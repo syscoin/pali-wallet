@@ -151,7 +151,8 @@ const normalizeControllerErrorMessage = (error: unknown): string => {
 
 export const controllerErrorResponse = (
   error: any,
-  trustedBatchHash?: { hash?: string }
+  trustedBatchHash?: { hash?: string },
+  approvedUtxoRequest = false
 ) => {
   const capacityRefusal =
     !trustedBatchHash?.hash &&
@@ -160,7 +161,7 @@ export const controllerErrorResponse = (
     ? EVM_SIGNED_STORAGE_FULL
     : normalizeControllerErrorMessage(error);
   const submission: {
-    code?: string;
+    code?: string | 4001;
     failedFeeRequest?: FailedDappFeeRequest;
     recipientBlockReason?: string;
     recipientBlockSeverity?: string;
@@ -174,6 +175,12 @@ export const controllerErrorResponse = (
   } else if (trustedBatchHash?.hash) submission.transactionNotBroadcast = false;
   else if (typeof error?.transactionNotBroadcast === 'boolean')
     submission.transactionNotBroadcast = error.transactionNotBroadcast;
+  if (
+    approvedUtxoRequest &&
+    error?.code === 4001 &&
+    submission.transactionNotBroadcast !== false
+  )
+    submission.code = 4001;
   if (
     error?.code === 'HARDWARE_REQUEST_CANCELLED' ||
     error?.code === 'UTXO_NETWORK_HAS_SAVED_TRANSFER' ||
@@ -384,6 +391,7 @@ export const handleMasterControllerResponses = (
 
       if (typeof targetMethod === 'function') {
         const finishSubmission = beginApprovalSubmission(sender, methods);
+        let approvedUtxoRequest = false;
         let assertUtxoSignatureCurrent: (() => void) | undefined;
         let batchAttempt = false;
         let acknowledgedBatchHash: string | undefined;
@@ -500,8 +508,10 @@ export const handleMasterControllerResponses = (
             const utxoApproval = utxoMethod
               ? captureDappUtxoSubmission(sender, utxoMethod, params?.[0])
               : undefined;
-            if (utxoApproval) await utxoApproval.checkDocument();
-            else if (
+            if (utxoApproval) {
+              await utxoApproval.checkDocument();
+              approvedUtxoRequest = true;
+            } else if (
               utxoMethod &&
               (utxoMethod === 'signSyscoinPsbt' ||
                 isExternalWalletUrl(sender.url) ||
@@ -766,7 +776,8 @@ export const handleMasterControllerResponses = (
               sendResponse(
                 controllerErrorResponse(
                   error,
-                  batchAttempt ? { hash: acknowledgedBatchHash } : undefined
+                  batchAttempt ? { hash: acknowledgedBatchHash } : undefined,
+                  approvedUtxoRequest
                 )
               );
             }
