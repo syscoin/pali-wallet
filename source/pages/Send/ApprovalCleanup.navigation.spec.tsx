@@ -62,6 +62,8 @@ jest.mock('utils/storageAPI', () => ({
 }));
 jest.mock('utils/browser', () => ({ dispatchBackgroundEvent: jest.fn() }));
 jest.mock('utils/errorHandling', () => ({
+  isUserCancellationError: jest.requireActual('utils/errorHandling')
+    .isUserCancellationError,
   handleTransactionError: () => false,
 }));
 jest.mock('utils/syscoinErrorSanitizer', () => ({
@@ -491,6 +493,20 @@ it.each([true, false])(
     );
   }
 );
+
+it('message-only device cancellation remains a provider rejection', async () => {
+  const message = 'Device signing cancelled';
+  mockEmitter.mockRejectedValueOnce(
+    Object.assign(new Error(message), { transactionNotBroadcast: true })
+  );
+  await prepareSign(false);
+  await act(async () => mockButtonHandlers['buttons.confirm']());
+  act(() => mockFailureDismiss());
+  expect(dispatchBackgroundEvent).toHaveBeenCalledWith(
+    'signPsbt.https://dapp.example',
+    { type: UTXO_APPROVAL_FAILED, code: 4001, message }
+  );
+});
 
 it('unmount invalidates a retained Sign failure dismissal', async () => {
   mockEmitter.mockRejectedValueOnce(new Error('Device signing cancelled'));

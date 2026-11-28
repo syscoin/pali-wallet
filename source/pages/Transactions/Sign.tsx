@@ -12,7 +12,10 @@ import { RootState } from 'state/store';
 import { UTXO_APPROVAL_FAILED } from 'utils/approvalClient';
 import { dispatchBackgroundEvent } from 'utils/browser';
 import { SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS } from 'utils/constants';
-import { handleTransactionError } from 'utils/errorHandling';
+import {
+  handleTransactionError,
+  isUserCancellationError,
+} from 'utils/errorHandling';
 import { sanitizeErrorMessage } from 'utils/syscoinErrorSanitizer';
 
 interface ISign {
@@ -203,10 +206,7 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
       }
       const setErrorMsg = (message: string) =>
         setFailure({
-          code:
-            error?.code === 4001 || error?.code === 'HARDWARE_REQUEST_CANCELLED'
-              ? 4001
-              : -32603,
+          code: isUserCancellationError(error) ? 4001 : -32603,
           lifetime,
           message,
         });
