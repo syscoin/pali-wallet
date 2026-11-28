@@ -345,6 +345,32 @@ describe('transaction approval submission lifetime', () => {
   });
 
   it.each([
+    ['sys_sign', 'signSyscoinPsbt', undefined],
+    ['sys_signAndSend', 'signSendAndSaveTransaction', true],
+  ] as const)(
+    'preserves a numeric rejection from the bound %s controller action',
+    async (request, method, transactionNotBroadcast) => {
+      const abort = new AbortController();
+      const { pending } = await begin(abort.signal, request);
+      const rejected = expect(pending).rejects.toMatchObject({ code: 4001 });
+      send.mockRejectedValueOnce(
+        Object.assign(new Error('Device returned status'), {
+          code: 4001,
+          transactionNotBroadcast,
+        })
+      );
+      await expect(
+        submit(method, sender(), [{ psbt: utxoPsbt }])
+      ).resolves.toMatchObject({
+        success: false,
+        error: { code: 4001, message: 'Device returned status' },
+      });
+      abort.abort();
+      await rejected;
+    }
+  );
+
+  it.each([
     ['sys_sign', 'signSyscoinPsbt', 4001],
     ['sys_signAndSend', 'signSendAndSaveTransaction', -32603],
   ] as const)(
