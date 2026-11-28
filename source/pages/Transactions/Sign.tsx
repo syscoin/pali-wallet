@@ -38,7 +38,12 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
   const [closing, setClosing] = useState(false);
   const [submissionUnknown, setSubmissionUnknown] = useState(false);
   const approvalActionRef = React.useRef<
-    'ready' | 'submitting' | 'outcome-unknown' | 'dismissed' | 'completed'
+    | 'ready'
+    | 'submitting'
+    | 'outcome-unknown'
+    | 'failed'
+    | 'dismissed'
+    | 'completed'
   >('ready');
   // Cleared callbacks may already be running; every exit must own its attempt.
   const approvalLifetimeRef = React.useRef(0);
@@ -71,11 +76,7 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
     approvalActionRef.current === action;
   const [initialLoading, setInitialLoading] = useState(true);
   const [confirmed, setConfirmed] = useState(false);
-  const [failure, setFailure] = useState<{
-    code: number;
-    lifetime: number;
-    message: string;
-  }>();
+  const [errorMessage, setErrorMessage] = useState('');
   const [reviewError, setReviewError] = useState<string | null>(
     'Transaction details are loading'
   );
@@ -121,17 +122,13 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
   const onSubmit = async () => {
     if (!mountedRef.current || approvalActionRef.current !== 'ready') return;
     if (reviewError) {
-      setFailure({
-        code: -32603,
-        lifetime: approvalLifetimeRef.current,
-        message: reviewError,
-      });
+      setErrorMessage(reviewError);
       return;
     }
 
     const lifetime = invalidateScheduledClose();
     approvalActionRef.current = 'submitting';
-    setFailure(undefined);
+    setErrorMessage('');
     setLoading(true);
 
     try {
@@ -196,31 +193,29 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
       if (!ownsLifetime(lifetime, 'submitting')) return;
       // A rejected response or timeout after invoking the atomic sender does
       // not prove that publication failed. Only its explicit pre-send marker
-      // can make this approval retryable; sign-only behavior is unchanged.
+      // allows reporting a definite failure.
       if (!signOnly && error?.transactionNotBroadcast !== true) {
         approvalActionRef.current = 'outcome-unknown';
         setSubmissionUnknown(true);
-        setFailure(undefined);
+        setErrorMessage('');
         setLoading(false);
         return;
       }
-      const setErrorMsg = (message: string) =>
-        setFailure({
-          code: isUserCancellationError(error) ? 4001 : -32603,
-          lifetime,
-          message,
-        });
+      let message = '';
+      const describeFailure = (description: string) => {
+        message = description;
+      };
 
       // Create custom alert object that routes to appropriate display method
       const customAlert = {
-        error: (msg: string) => setErrorMsg(msg),
-        info: setErrorMsg,
-        warning: (msg: string) => setErrorMsg(msg),
+        error: describeFailure,
+        info: describeFailure,
+        warning: describeFailure,
         success: (msg: string) => alert.success(msg),
       };
 
       // Handle all errors with centralized handler
-      const wasHandledSpecifically = handleTransactionError(
+      handleTransactionError(
         error,
         customAlert,
         t,
@@ -230,13 +225,16 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
         sanitizeErrorMessage
       );
 
-      if (!wasHandledSpecifically) {
-        // Fallback for non-structured errors
-        const sanitizedMessage = sanitizeErrorMessage(error);
-        setErrorMsg(sanitizedMessage);
-      }
-
-      approvalActionRef.current = 'ready';
+      message ||=
+        sanitizeErrorMessage(error) || t('transactions.signatureFailed');
+      approvalActionRef.current = 'failed';
+      // Deliver the outcome before the modal gives the user a way to close.
+      dispatchBackgroundEvent(`${eventName}.${host}`, {
+        type: UTXO_APPROVAL_FAILED,
+        code: isUserCancellationError(error) ? 4001 : -32603,
+        message,
+      });
+      setErrorMessage(message);
       setLoading(false);
     }
   };
@@ -244,7 +242,9 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
   const handleDismiss = () => {
     if (
       !mountedRef.current ||
-      !['ready', 'outcome-unknown'].includes(approvalActionRef.current)
+      !['ready', 'outcome-unknown', 'failed'].includes(
+        approvalActionRef.current
+      )
     )
       return;
     const lifetime = invalidateScheduledClose();
@@ -253,27 +253,14 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
     if (ownsLifetime(lifetime, 'dismissed')) window.close();
   };
 
-  const acknowledgeFailure = () => {
-    if (!failure || !ownsLifetime(failure.lifetime, 'ready')) return;
-    invalidateScheduledClose();
-    approvalActionRef.current = 'dismissed';
-    setClosing(true);
-    // Let the background settle the dapp request before closing the popup.
-    dispatchBackgroundEvent(`${eventName}.${host}`, {
-      type: UTXO_APPROVAL_FAILED,
-      code: failure.code,
-      message: failure.message,
-    });
-  };
-
   return (
     <>
       <ErrorModal
-        show={Boolean(failure?.message) && !closing}
-        onClose={acknowledgeFailure}
+        show={Boolean(errorMessage) && !closing}
+        onClose={handleDismiss}
         title={t('transactions.signatureFailed')}
         description={t('transactions.sorryWeCould')}
-        log={failure?.message || '...'}
+        log={errorMessage || '...'}
         buttonText={t('buttons.ok')}
       />
 
@@ -349,6 +336,7 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
                   closing ||
                   confirmed ||
                   submissionUnknown ||
+                  Boolean(errorMessage) ||
                   Boolean(reviewError)
                 }
                 loading={loading}

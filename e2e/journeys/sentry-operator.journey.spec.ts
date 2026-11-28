@@ -589,10 +589,16 @@ for (const scheme of ['bls-basic', 'slh-dsa-shake-128s'] as const) {
           ).toBeVisible();
           await capture(protectedPopup);
           const refused = await settle(page, protectedId, 15000);
-          expect(refused.error).toBeTruthy();
+          expect(refused.error).toMatchObject({
+            code: -32603,
+            message: expect.stringContaining(
+              'spends protected Sentry Node collateral'
+            ),
+          });
           expect(refused.result).toBeUndefined();
           expect(routes.deniedWrites).toEqual([]);
           expect(routes.syntheticBroadcasts).toEqual([]);
+          await protectedPopup.getByRole('button', { name: /^ok$/i }).click();
         }
       );
       await wallet.dispose('passed');

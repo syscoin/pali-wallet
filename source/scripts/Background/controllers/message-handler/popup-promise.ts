@@ -556,7 +556,7 @@ const openApprovalPopup = async (
         signal?.aborted ||
         (messageSignApproval && !messageSignApproval.isCurrent())
       ) {
-        return false;
+        return;
       }
       resolved = true;
       cleanup();
@@ -574,7 +574,6 @@ const openApprovalPopup = async (
       );
       if (error) reject(error);
       else resolve(result);
-      return true;
     };
     deliverEncryption = async (value, assertCurrent, onDispatch) => {
       if (resolved || processingResponse) throw dappSigningApprovalExpired();
@@ -629,7 +628,7 @@ const openApprovalPopup = async (
               onAbort?.();
               return;
             }
-            const accepted = settle(
+            settle(
               undefined,
               submissionStarted
                 ? cancellationError()
@@ -639,11 +638,6 @@ const openApprovalPopup = async (
                       : ethErrors.rpc.internal(message)
                   )
             );
-            // Remove the popup only after its failure reply has been accepted.
-            if (accepted)
-              chrome.windows.remove(popup.id, () => {
-                void chrome.runtime.lastError;
-              });
             return;
           }
           settle(result);

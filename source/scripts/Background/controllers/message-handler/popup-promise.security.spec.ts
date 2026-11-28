@@ -547,7 +547,7 @@ describe('approval popup boundary', () => {
     [MethodRoute.SignPsbt, -32603, 'The SYSX burn input is unavailable'],
     [MethodRoute.SignPsbt, 4001, 'User rejected the signing request'],
   ] as const)(
-    'rejects an acknowledged %s failure with code %s before closing',
+    'rejects a reported %s failure with code %s even if the popup closes',
     async (route, code, message) => {
       const { pending } = await begin(undefined, undefined, true, route);
       const reply = {
@@ -560,19 +560,10 @@ describe('approval popup boundary', () => {
       });
       expect(chrome.windows.remove).not.toHaveBeenCalled();
       const rejected = expect(pending).rejects.toMatchObject({ code, message });
-      (chrome.windows.remove as jest.Mock).mockImplementation(
-        (id, callback) => {
-          windowRemovalListener(id);
-          callback();
-        }
-      );
       messageListener({ source: source(`external/${route}`), data: reply });
+      windowRemovalListener(9);
       await rejected;
-      expect(chrome.windows.remove).toHaveBeenCalledTimes(1);
-      expect(chrome.windows.remove).toHaveBeenCalledWith(
-        9,
-        expect.any(Function)
-      );
+      expect(chrome.windows.remove).not.toHaveBeenCalled();
     }
   );
 
