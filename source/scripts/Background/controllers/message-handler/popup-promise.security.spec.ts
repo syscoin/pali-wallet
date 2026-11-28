@@ -11,7 +11,11 @@ import { beginApprovalSubmission } from '../../handlers/approvalSubmission';
 import { handleMasterControllerResponses } from '../../handlers/handleMasterControllerResponses';
 import { createExternalWalletView } from '../externalWalletCreation';
 import { KeyringAccountType } from 'types/network';
-import { APPROVAL_CLIENT_READY, APPROVAL_REGISTER } from 'utils/approvalClient';
+import {
+  APPROVAL_CLIENT_READY,
+  APPROVAL_REGISTER,
+  UTXO_APPROVAL_FAILED,
+} from 'utils/approvalClient';
 import type { IEvmTransactionContext } from 'utils/evmTransactionContext';
 
 import { popupPromise } from './popup-promise';
@@ -537,6 +541,62 @@ describe('approval popup boundary', () => {
       await rejected;
     }
   );
+
+  it.each([
+    [MethodRoute.SignTx, -32603, 'The SYSX burn input is unavailable'],
+    [MethodRoute.SignPsbt, -32603, 'The SYSX burn input is unavailable'],
+    [MethodRoute.SignPsbt, 4001, 'User rejected the signing request'],
+  ] as const)(
+    'rejects an acknowledged %s failure with code %s before closing',
+    async (route, code, message) => {
+      const { pending } = await begin(undefined, undefined, true, route);
+      const reply = {
+        eventName: `${POPUP_EVENT}.https://site.test`,
+        detail: JSON.stringify({ type: UTXO_APPROVAL_FAILED, code, message }),
+      };
+      messageListener({
+        source: source(`external/${route}`, 'different-client'),
+        data: reply,
+      });
+      expect(chrome.windows.remove).not.toHaveBeenCalled();
+      const rejected = expect(pending).rejects.toMatchObject({ code, message });
+      (chrome.windows.remove as jest.Mock).mockImplementation(
+        (id, callback) => {
+          windowRemovalListener(id);
+          callback();
+        }
+      );
+      messageListener({ source: source(`external/${route}`), data: reply });
+      await rejected;
+      expect(chrome.windows.remove).toHaveBeenCalledTimes(1);
+      expect(chrome.windows.remove).toHaveBeenCalledWith(
+        9,
+        expect.any(Function)
+      );
+    }
+  );
+
+  it('retains a possible UTXO submission outcome on a popup failure reply', async () => {
+    const route = MethodRoute.SignTx;
+    const { pending } = await begin(undefined, undefined, true, route);
+    startSubmission({}, ['wallet', 'signSendAndSaveTransaction'], route);
+    const rejected = expect(pending).rejects.toMatchObject({
+      code: -32603,
+      message: expect.stringContaining('submission outcome is unknown'),
+    });
+    messageListener({
+      source: source(`external/${route}`),
+      data: {
+        eventName: `${POPUP_EVENT}.https://site.test`,
+        detail: JSON.stringify({
+          type: UTXO_APPROVAL_FAILED,
+          code: 4001,
+          message: 'Device signing cancelled',
+        }),
+      },
+    });
+    await rejected;
+  });
 
   it.each(submissionRoutes)(
     'still delivers the actual late $method result if the popup remains open',

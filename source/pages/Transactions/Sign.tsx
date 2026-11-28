@@ -9,6 +9,7 @@ import { SyscoinTransactionDetailsFromPSBT } from 'components/TransactionDetails
 import { useQueryData, useUtils } from 'hooks/index';
 import { useController } from 'hooks/useController';
 import { RootState } from 'state/store';
+import { UTXO_APPROVAL_FAILED } from 'utils/approvalClient';
 import { dispatchBackgroundEvent } from 'utils/browser';
 import { SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS } from 'utils/constants';
 import { handleTransactionError } from 'utils/errorHandling';
@@ -67,7 +68,11 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
     approvalActionRef.current === action;
   const [initialLoading, setInitialLoading] = useState(true);
   const [confirmed, setConfirmed] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
+  const [failure, setFailure] = useState<{
+    code: number;
+    lifetime: number;
+    message: string;
+  }>();
   const [reviewError, setReviewError] = useState<string | null>(
     'Transaction details are loading'
   );
@@ -113,13 +118,17 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
   const onSubmit = async () => {
     if (!mountedRef.current || approvalActionRef.current !== 'ready') return;
     if (reviewError) {
-      setErrorMsg(reviewError);
+      setFailure({
+        code: -32603,
+        lifetime: approvalLifetimeRef.current,
+        message: reviewError,
+      });
       return;
     }
 
     const lifetime = invalidateScheduledClose();
     approvalActionRef.current = 'submitting';
-    setErrorMsg('');
+    setFailure(undefined);
     setLoading(true);
 
     try {
@@ -188,14 +197,24 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
       if (!signOnly && error?.transactionNotBroadcast !== true) {
         approvalActionRef.current = 'outcome-unknown';
         setSubmissionUnknown(true);
-        setErrorMsg('');
+        setFailure(undefined);
         setLoading(false);
         return;
       }
+      const setErrorMsg = (message: string) =>
+        setFailure({
+          code:
+            error?.code === 4001 || error?.code === 'HARDWARE_REQUEST_CANCELLED'
+              ? 4001
+              : -32603,
+          lifetime,
+          message,
+        });
+
       // Create custom alert object that routes to appropriate display method
       const customAlert = {
         error: (msg: string) => setErrorMsg(msg),
-        info: (msg: string) => alert.info(msg),
+        info: setErrorMsg,
         warning: (msg: string) => setErrorMsg(msg),
         success: (msg: string) => alert.success(msg),
       };
@@ -219,11 +238,6 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
 
       approvalActionRef.current = 'ready';
       setLoading(false);
-      closeTimeoutRef.current = setTimeout(() => {
-        if (!ownsLifetime(lifetime, 'ready')) return;
-        closeTimeoutRef.current = undefined;
-        void handleDismiss();
-      }, 4000);
     }
   };
 
@@ -239,14 +253,27 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
     if (ownsLifetime(lifetime, 'dismissed')) window.close();
   };
 
+  const acknowledgeFailure = () => {
+    if (!failure || !ownsLifetime(failure.lifetime, 'ready')) return;
+    invalidateScheduledClose();
+    approvalActionRef.current = 'dismissed';
+    setClosing(true);
+    // Let the background settle the dapp request before closing the popup.
+    dispatchBackgroundEvent(`${eventName}.${host}`, {
+      type: UTXO_APPROVAL_FAILED,
+      code: failure.code,
+      message: failure.message,
+    });
+  };
+
   return (
     <>
       <ErrorModal
-        show={Boolean(errorMsg)}
-        onClose={handleDismiss}
+        show={Boolean(failure?.message) && !closing}
+        onClose={acknowledgeFailure}
         title={t('transactions.signatureFailed')}
         description={t('transactions.sorryWeCould')}
-        log={errorMsg || '...'}
+        log={failure?.message || '...'}
         buttonText={t('buttons.ok')}
       />
 

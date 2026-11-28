@@ -17,7 +17,11 @@ import {
 } from '../../handlers/messageSignApproval';
 import { getController } from 'scripts/Background';
 import { KeyringAccountType } from 'types/network';
-import { APPROVAL_CLIENT_READY, APPROVAL_REGISTER } from 'utils/approvalClient';
+import {
+  APPROVAL_CLIENT_READY,
+  APPROVAL_REGISTER,
+  UTXO_APPROVAL_FAILED,
+} from 'utils/approvalClient';
 import cleanErrorStack from 'utils/cleanErrorStack';
 import type { IEvmTransactionContext } from 'utils/evmTransactionContext';
 
@@ -546,14 +550,13 @@ const openApprovalPopup = async (
       }
     };
 
-    // Safe resolve function that prevents double resolution
-    const safeResolve = (result: any) => {
+    const settle = (result: unknown, error?: Error) => {
       if (
         resolved ||
         signal?.aborted ||
         (messageSignApproval && !messageSignApproval.isCurrent())
       ) {
-        return;
+        return false;
       }
       resolved = true;
       cleanup();
@@ -569,14 +572,16 @@ const openApprovalPopup = async (
           }
         }
       );
-      resolve(result);
+      if (error) reject(error);
+      else resolve(result);
+      return true;
     };
     deliverEncryption = async (value, assertCurrent, onDispatch) => {
       if (resolved || processingResponse) throw dappSigningApprovalExpired();
       assertCurrent();
       onDispatch();
       processingResponse = true;
-      safeResolve(value);
+      settle(value);
       if (!resolved) throw dappSigningApprovalExpired();
     };
     const cancellationError = () =>
@@ -605,7 +610,44 @@ const openApprovalPopup = async (
         approvalId,
         approvalClientId,
         route,
-        safeResolve,
+        (result) => {
+          const failure = result as {
+            code?: unknown;
+            message?: unknown;
+            type?: unknown;
+          } | null;
+          if (
+            (route === MethodRoute.SignTx || route === MethodRoute.SignPsbt) &&
+            failure?.type === UTXO_APPROVAL_FAILED
+          ) {
+            const { code, message } = failure;
+            if (
+              typeof message !== 'string' ||
+              !message ||
+              (code !== -32603 && code !== 4001)
+            ) {
+              onAbort?.();
+              return;
+            }
+            const accepted = settle(
+              undefined,
+              submissionStarted
+                ? cancellationError()
+                : cleanErrorStack(
+                    code === 4001
+                      ? ethErrors.provider.userRejectedRequest(message)
+                      : ethErrors.rpc.internal(message)
+                  )
+            );
+            // Remove the popup only after its failure reply has been accepted.
+            if (accepted)
+              chrome.windows.remove(popup.id, () => {
+                void chrome.runtime.lastError;
+              });
+            return;
+          }
+          settle(result);
+        },
         sender,
         () => onAbort?.(),
         () => {

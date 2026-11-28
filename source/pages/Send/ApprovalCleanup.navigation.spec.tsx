@@ -9,6 +9,7 @@ import {
 import React from 'react';
 
 import Sign from '../Transactions/Sign';
+import { UTXO_APPROVAL_FAILED } from 'utils/approvalClient';
 import { dispatchBackgroundEvent } from 'utils/browser';
 import {
   getWalletNavigationScope,
@@ -29,6 +30,7 @@ let mockState: any;
 const mockGet = jest.fn();
 const mockSet = jest.fn();
 const mockRemove = jest.fn();
+let mockFailureDismiss: () => void;
 let mockButtonHandlers: Record<string, () => any>;
 const mockPsbtProps: unknown[] = [];
 
@@ -75,8 +77,11 @@ jest.mock('components/index', () => ({
     );
   },
   DeviceWaitingBanner: () => null,
-  ErrorModal: ({ show, onClose }: any) =>
-    show ? <button onClick={onClose}>Dismiss error</button> : null,
+  ErrorModal: ({ show, onClose, log }: any) => {
+    if (!show) return null;
+    mockFailureDismiss = onClose;
+    return <button onClick={onClose}>Dismiss error: {log}</button>;
+  },
 }));
 jest.mock('components/Loading', () => ({ LoadingComponent: () => null }));
 jest.mock('components/TransactionDetails', () => ({
@@ -270,7 +275,9 @@ it.each([
     if (mode === 'cancellation')
       fireEvent.click(screen.getByRole('button', { name: 'buttons.cancel' }));
     else if (mode === 'error dismissal')
-      fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }));
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Dismiss error: signing refused' })
+      );
     else {
       await act(async () => jest.advanceTimersByTime(2000));
       expect(dispatchBackgroundEvent).toHaveBeenCalledTimes(1);
@@ -279,7 +286,15 @@ it.each([
         result
       );
     }
-    expect(mockClose).toHaveBeenCalledTimes(1);
+    if (mode === 'error dismissal') {
+      expect(mockClose).not.toHaveBeenCalled();
+      expect(dispatchBackgroundEvent).toHaveBeenCalledWith(
+        'signPsbt.https://dapp.example',
+        { type: UTXO_APPROVAL_FAILED, code: -32603, message: 'signing refused' }
+      );
+    } else {
+      expect(mockClose).toHaveBeenCalledTimes(1);
+    }
     expect(mockGet).not.toHaveBeenCalled();
     expect(mockSet).not.toHaveBeenCalled();
     expect(mockRemove).not.toHaveBeenCalled();
@@ -364,11 +379,10 @@ it('a stale Cancel callback cannot close a Sign submission already in flight', a
 });
 
 it.each([true, false])(
-  'an old Sign error timer cannot close a pending retry (signOnly=%s)',
+  'a stale failure dismissal cannot affect a pending retry (signOnly=%s)',
   async (signOnly) => {
-    await draft();
     mockEmitter.mockRejectedValueOnce(
-      Object.assign(new Error('Device signing cancelled'), {
+      Object.assign(new Error('Lower the transaction fee'), {
         transactionNotBroadcast: true,
       })
     );
@@ -379,13 +393,12 @@ it.each([true, false])(
     await prepareSign(signOnly);
     const sign = mockButtonHandlers[signOnly ? 'send.sign' : 'buttons.confirm'];
     await act(async () => sign());
-    const oldTimer = lastCloseTimer();
-    mockGet.mockClear();
+    const dismiss = mockFailureDismiss;
     act(() => void sign());
-    await act(async () => oldTimer());
+    act(() => dismiss());
     expect(mockEmitter).toHaveBeenCalledTimes(2);
+    expect(dispatchBackgroundEvent).not.toHaveBeenCalled();
     expect(mockClose).not.toHaveBeenCalled();
-    expect(mockGet).not.toHaveBeenCalled();
     await act(async () => finishRetry('retry-response'));
   }
 );
@@ -448,122 +461,51 @@ it('a proven dapp pre-send fee rejection permits an explicit fresh approval atte
   );
 });
 
-it('only the latest failed Sign attempt owns its error exit', async () => {
-  await draft();
-  mockEmitter.mockRejectedValue(new Error('Device signing cancelled'));
-  await prepareSign();
-  const sign = mockButtonHandlers['send.sign'];
-  await act(async () => sign());
-  const firstTimer = lastCloseTimer();
-  await act(async () => sign());
-  const secondTimer = lastCloseTimer();
-  mockGet.mockClear();
-  await act(async () => firstTimer());
-  expect(mockClose).not.toHaveBeenCalled();
-  expect(mockGet).not.toHaveBeenCalled();
-  await act(async () => secondTimer());
-  expect(mockClose).toHaveBeenCalledTimes(1);
-  expect(mockGet).not.toHaveBeenCalled();
-  expect((await loadNavigationState())?.state.formValues.amount).toBe('3');
-  expect(dispatchBackgroundEvent).not.toHaveBeenCalled();
-});
+it.each([true, false])(
+  'a PSBT failure remains visible and reports its cause once (signOnly=%s)',
+  async (signOnly) => {
+    const message = 'The SYSX burn input is unavailable';
+    mockEmitter.mockRejectedValueOnce(
+      Object.assign(new Error(message), { transactionNotBroadcast: true })
+    );
+    await prepareSign(signOnly);
+    const sign = mockButtonHandlers[signOnly ? 'send.sign' : 'buttons.confirm'];
+    await act(async () => sign());
+    await act(async () => jest.advanceTimersByTime(8000));
+    expect(mockClose).not.toHaveBeenCalled();
+    expect(dispatchBackgroundEvent).not.toHaveBeenCalled();
 
-it('an old Sign error cannot replace successful retry completion', async () => {
-  await draft();
-  mockEmitter
-    .mockRejectedValueOnce(new Error('Device signing cancelled'))
-    .mockResolvedValueOnce('retry-response');
-  await prepareSign();
-  const sign = mockButtonHandlers['send.sign'];
-  await act(async () => sign());
-  const oldTimer = lastCloseTimer();
-  await act(async () => sign());
-  mockGet.mockClear();
-  await act(async () => oldTimer());
-  expect(mockClose).not.toHaveBeenCalled();
-  expect(mockGet).not.toHaveBeenCalled();
-  expect(dispatchBackgroundEvent).not.toHaveBeenCalled();
-  const completion = lastCloseTimer(2000);
-  await act(async () => completion());
-  await act(async () => completion());
-  expect(mockClose).toHaveBeenCalledTimes(1);
-  expect(dispatchBackgroundEvent).toHaveBeenCalledTimes(1);
-  expect(dispatchBackgroundEvent).toHaveBeenCalledWith(
-    'signPsbt.https://dapp.example',
-    'retry-response'
-  );
-});
+    const dismiss = mockFailureDismiss;
+    fireEvent.click(
+      screen.getByRole('button', { name: `Dismiss error: ${message}` })
+    );
+    await act(async () => {
+      dismiss();
+      await sign();
+    });
+    expect(mockEmitter).toHaveBeenCalledTimes(1);
+    expect(dispatchBackgroundEvent).toHaveBeenCalledTimes(1);
+    expect(dispatchBackgroundEvent).toHaveBeenCalledWith(
+      'signPsbt.https://dapp.example',
+      { type: UTXO_APPROVAL_FAILED, code: -32603, message }
+    );
+  }
+);
 
-it('the current Sign error exit closes once and blocks a retained retry', async () => {
-  await draft();
-  mockEmitter.mockRejectedValueOnce(new Error('Device signing cancelled'));
-  await prepareSign();
-  const sign = mockButtonHandlers['send.sign'];
-  await act(async () => sign());
-  const timer = lastCloseTimer();
-  mockGet.mockClear();
-  act(() => {
-    void timer();
-    void sign();
-    void timer();
-  });
-  expect(mockEmitter).toHaveBeenCalledTimes(1);
-  expect(
-    (screen.getByRole('button', { name: 'send.sign' }) as HTMLButtonElement)
-      .disabled
-  ).toBe(true);
-  expect(
-    (
-      screen.getByRole('button', {
-        name: 'buttons.cancel',
-      }) as HTMLButtonElement
-    ).disabled
-  ).toBe(true);
-  expect(mockClose).toHaveBeenCalledTimes(1);
-  expect(mockGet).not.toHaveBeenCalled();
-});
-
-it('a Sign error timer is inert after manual cancellation', async () => {
-  await draft();
-  mockEmitter.mockRejectedValueOnce(new Error('Device signing cancelled'));
-  await prepareSign();
-  await act(async () => mockButtonHandlers['send.sign']());
-  const timer = lastCloseTimer();
-  await act(async () => mockButtonHandlers['buttons.cancel']());
-  mockGet.mockClear();
-  await act(async () => timer());
-  expect(mockGet).not.toHaveBeenCalled();
-  expect(mockClose).toHaveBeenCalledTimes(1);
-});
-
-it('unmount invalidates a pending Sign error exit and retained Sign handler', async () => {
-  await draft();
+it('unmount invalidates a retained Sign failure dismissal', async () => {
   mockEmitter.mockRejectedValueOnce(new Error('Device signing cancelled'));
   const view = await prepareSign();
   const sign = mockButtonHandlers['send.sign'];
   await act(async () => sign());
-  const timer = lastCloseTimer();
+  const dismiss = mockFailureDismiss;
   view.unmount();
-  mockGet.mockClear();
   await act(async () => {
-    await timer();
+    dismiss();
     await sign();
-    jest.advanceTimersByTime(4000);
   });
   expect(mockEmitter).toHaveBeenCalledTimes(1);
-  expect(mockGet).not.toHaveBeenCalled();
   expect(mockClose).not.toHaveBeenCalled();
-});
-
-it('the current Sign error still exits after four seconds without a retry', async () => {
-  await draft();
-  mockEmitter.mockRejectedValueOnce(new Error('Device signing cancelled'));
-  await prepareSign();
-  await act(async () => mockButtonHandlers['send.sign']());
-  await act(async () => jest.advanceTimersByTime(3999));
-  expect(mockClose).not.toHaveBeenCalled();
-  await act(async () => jest.advanceTimersByTime(1));
-  expect(mockClose).toHaveBeenCalledTimes(1);
+  expect(dispatchBackgroundEvent).not.toHaveBeenCalled();
 });
 
 it.each(['resolved', 'rejected'])(
