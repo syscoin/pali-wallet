@@ -200,6 +200,7 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
     let records = new UtxoSignedRecords(storage.utxoSignedRecords!, storage.utxoSignedRecords!);
     let currentPostAuthority = assertCurrent;
     const calls: string[] = [];
+    let throttleFunding: (() => void) | undefined;
     let published: string | undefined;
     let ackId: string | undefined;
     let showSavedTransfer = true;
@@ -216,6 +217,12 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       assert(url.startsWith(network.endpoint + '/'), 'Only the original endpoint should receive a retained request');
       const path = url.slice(network.endpoint.length);
       calls.push(`${init?.method} ${path}`);
+      if (throttleFunding && path.startsWith('/api/v2/tx/')) {
+        throttleFunding();
+        const response = new Response(null, { status: 429, headers: { 'Retry-After': '4' } });
+        Object.defineProperty(response, 'url', { value: url });
+        return response;
+      }
       if (path === '/api/v2/') {
         const status = metadata(network);
         if (identityMismatch === 'coin') status.blockbook.coin = 'Wrong coin';
@@ -378,6 +385,27 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       const high = await send.prepare({ amount: '0.0004', recipient, max: true, feeChoice: { kind: 'custom', satPerVbyte: '14' } });
       assert(BigInt(high.outputs[0]!.amountSatoshis) < BigInt(low.outputs[0]!.amountSatoshis));
       send.cancel(); calls.length = 0;
+      quoteFreeFunding = true;
+      const firstRead = Promise.withResolvers<void>();
+      let throttledReads = 0;
+      const checking = send.prepare({ amount: '', recipient, max: true }, (completed, total) => {
+        assert.equal(completed, 0);
+        assert.equal(total, 2);
+        throttleFunding = () => { throttledReads++; firstRead.resolve(); };
+      });
+      try {
+        await Promise.race([firstRead.promise, checking.then(() => { throw new Error('Expected a throttled funding read'); })]);
+        await new Promise(resolve => setImmediate(resolve));
+        send.cancel();
+        await assert.rejects(checking, /CANCELLED/);
+        assert.equal(throttledReads, 1);
+        assert.deepEqual(posted, []);
+        assert.deepEqual(await retainedTransfers(), []);
+      } finally {
+        throttleFunding = undefined;
+        quoteFreeFunding = false;
+        calls.length = 0;
+      }
     }
 
     const protectFunding=async()=>{

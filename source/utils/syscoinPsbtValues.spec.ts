@@ -856,13 +856,17 @@ describe('Syscoin PSBT value summary', () => {
       return { hex: previousTransactionsById.get(txid)?.toHex() };
     });
 
+    const onProgress = jest.fn();
     await expect(
-      getVerifiedSyscoinPsbtValueSummary(psbt, fetchRawTransaction)
+      getVerifiedSyscoinPsbtValueSummary(psbt, fetchRawTransaction, onProgress)
     ).resolves.toMatchObject({ feeSatoshis: '100', inputAssets: [] });
+    expect(onProgress.mock.calls).toEqual(
+      [0, 1, 3, 5, 7, 9, 11, 12].map((completed) => [completed, 12])
+    );
     expect(fetchRawTransaction).toHaveBeenCalledTimes(
       previousTransactions.length
     );
-    expect(maximumActiveLookups).toBe(8);
+    expect(maximumActiveLookups).toBe(2);
   });
 
   it('stops scheduling witness prevout lookups after a failure', async () => {
@@ -919,21 +923,31 @@ describe('Syscoin PSBT value summary', () => {
           }
         })
     );
+    const onProgress = jest.fn();
     const verification = getVerifiedSyscoinPsbtValueSummary(
       psbt,
-      fetchRawTransaction
+      fetchRawTransaction,
+      onProgress
     );
 
     expect(fetchRawTransaction).toHaveBeenCalledTimes(1);
     await Promise.resolve();
     await Promise.resolve();
-    expect(fetchRawTransaction).toHaveBeenCalledTimes(9);
-    rejectFirstLookup?.(new Error('lookup failed'));
-    await expect(verification).rejects.toThrow('lookup failed');
+    expect(fetchRawTransaction).toHaveBeenCalledTimes(3);
+    // Even if the other parent succeeds, keep the rest behind the stalled pair.
     settleActiveLookups.forEach((settle) => settle());
     await Promise.resolve();
     await Promise.resolve();
-    expect(fetchRawTransaction).toHaveBeenCalledTimes(9);
+    expect(fetchRawTransaction).toHaveBeenCalledTimes(3);
+    rejectFirstLookup?.(new Error('lookup failed'));
+    await expect(verification).rejects.toThrow('lookup failed');
+    expect(onProgress.mock.calls).toEqual([
+      [0, 12],
+      [1, 12],
+    ]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fetchRawTransaction).toHaveBeenCalledTimes(3);
   });
 
   it('accepts a supported asset send whose inputs and outputs match exactly', async () => {

@@ -51,6 +51,7 @@ import {
   useSendDraftWriter,
   useSendPreparationGuard,
 } from './useSendDraftWriter';
+import type { UtxoFundingProgress } from '../../shared/utxoFundingProgress';
 
 type UtxoWalletFeeReview =
   import('utils/utxoSigningContext').UtxoWalletFeeReview;
@@ -134,6 +135,24 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
     initialSelectedAsset
   );
   const [isLoading, setIsLoading] = useState(false);
+  const [fundingProgress, setFundingProgress] = useState<UtxoFundingProgress>();
+  const activeFundingQuote = useRef<AbortController>();
+  useEffect(() => () => activeFundingQuote.current?.abort(), []);
+  const cancelFundingQuote = useCallback(() => {
+    if (!activeFundingQuote.current) return;
+    activeFundingQuote.current.abort();
+    activeFundingQuote.current = undefined;
+    setIsLoading(false);
+  }, []);
+  useEffect(() => {
+    if (!isUnlocked || controllerLoading || connectionUnavailable)
+      cancelFundingQuote();
+  }, [
+    isUnlocked,
+    controllerLoading,
+    connectionUnavailable,
+    cancelFundingQuote,
+  ]);
   const [isMaxSend, setIsMaxSend] = useState<boolean>(initialIsMaxSend);
   // Only explicit native MAX intent follows balance refreshes. A manually
   // entered amount remains fixed, even when it happened to equal the balance.
@@ -213,6 +232,7 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
   // Save typed values immediately, including before blur or a quick popup close.
   const handleFormValuesChange = useCallback(
     (changedValues: any, allValues: any) => {
+      cancelFundingQuote();
       if (Object.prototype.hasOwnProperty.call(changedValues, 'fee')) {
         feeWasChosen.current = true;
       }
@@ -223,7 +243,7 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
       formValuesRef.current = allValues;
       void saveCurrentState(allValues);
     },
-    [saveCurrentState]
+    [saveCurrentState, cancelFundingQuote]
   );
 
   // Save state when user blurs from input fields
@@ -248,15 +268,19 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
   const isRestoringRef = useRef(false);
 
   // ✅ MEMOIZED: Callbacks to prevent unnecessary re-renders
-  const handleFeeChange = useCallback((newFee: number) => {
-    feeWasChosen.current = true;
-    setFeeRate(newFee);
+  const handleFeeChange = useCallback(
+    (newFee: number) => {
+      cancelFundingQuote();
+      feeWasChosen.current = true;
+      setFeeRate(newFee);
 
-    // If in MAX send mode, recalculate the amount
-    // For UTXO, the backend handles fee subtraction for MAX sends
-    // So we keep the full balance in the amount field
-    // The isMaxSend flag tells the backend to subtract fees
-  }, []);
+      // If in MAX send mode, recalculate the amount
+      // For UTXO, the backend handles fee subtraction for MAX sends
+      // So we keep the full balance in the amount field
+      // The isMaxSend flag tells the backend to subtract fees
+    },
+    [cancelFundingQuote]
+  );
 
   const handleRawFeeChange = useCallback(
     (fee: string) => {
@@ -336,6 +360,7 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
       !isSptBalanceAvailable(current.selectedAsset.balance)
     )
       return;
+    cancelFundingQuote();
     maxIntentRevision.current += 1;
     nativeMaxIntent.current = !current.selectedAsset;
     // Simply fill in the full balance
@@ -344,7 +369,7 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
     // Validation still updates the field error; an invalid zero balance
     // is not an unhandled asynchronous failure of this click handler.
     void form.validateFields(['amount']).catch(() => undefined);
-  }, [form, isCurrentForm]);
+  }, [form, isCurrentForm, cancelFundingQuote]);
 
   // Restore form values if coming back from navigation
   useEffect(() => {
@@ -475,10 +500,11 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
         );
 
         claimDraft();
+        cancelFundingQuote();
         setSelectedAsset(getAsset || null);
       }
     },
-    [assets, claimDraft]
+    [assets, claimDraft, cancelFundingQuote]
   );
 
   const openAccountInExplorer = useCallback(() => {
@@ -525,13 +551,14 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
     (value: any) => {
       // For SPTs, the switch shows ZDAG, so we need to invert the value
       // When ZDAG is enabled (value=true), RBF should be disabled (false)
+      cancelFundingQuote();
       const rbfValue = selectedAsset ? !value : value;
       claimDraft();
       setRBF(rbfValue);
 
       form.setFieldsValue({ RBF: rbfValue });
     },
-    [selectedAsset, form, claimDraft]
+    [selectedAsset, form, claimDraft, cancelFundingQuote]
   );
 
   const nextStep = async ({ receiver, amount }: any) => {
@@ -572,10 +599,29 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
         nativeMaxIntent: nativeMaxIntent.current,
       });
     const submittedInputs = preparationInputs();
+    const quoteController = new AbortController();
     const isCurrentPreparation = () =>
-      isCurrentForm() && preparationInputs() === submittedInputs;
+      !quoteController.signal.aborted &&
+      isCurrentForm() &&
+      preparationInputs() === submittedInputs;
 
+    activeFundingQuote.current?.abort();
+    activeFundingQuote.current = quoteController;
+    const quoteOptions = {
+      signal: quoteController.signal,
+      onFundingProgress: (progress: UtxoFundingProgress) => {
+        if (!isCurrentPreparation()) return;
+        setFundingProgress((previous) =>
+          !previous ||
+          (progress.total === previous.total &&
+            progress.completed > previous.completed)
+            ? progress
+            : previous
+        );
+      },
+    };
     try {
+      setFundingProgress(undefined);
       setIsLoading(true);
 
       // Capture ALL form values at submission time
@@ -617,7 +663,9 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
                 token: null, // Explicitly pass null for native transactions
               },
             ],
-            SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS
+            SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
+            false,
+            quoteOptions
           )) as {
             fee: number;
             grossAmount?: string;
@@ -787,7 +835,9 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
                 },
               },
             ],
-            SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS
+            SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
+            false,
+            quoteOptions
           )) as { fee: number; psbt: any; utxoFeeReview: UtxoWalletFeeReview };
           if (!isCurrentPreparation()) return;
 
@@ -887,7 +937,11 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
       alert.error(t('send.internalError'));
     } finally {
       // A connection interruption cancels preparation while the same form can remain visible.
-      if (isCurrentForm(false)) setIsLoading(false);
+      if (activeFundingQuote.current === quoteController) {
+        quoteController.abort();
+        activeFundingQuote.current = undefined;
+        if (isCurrentForm(false)) setIsLoading(false);
+      }
     }
   };
 
@@ -1300,6 +1354,11 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
             type="submit"
             fullWidth
             loading={isLoading}
+            loadingLabel={
+              fundingProgress
+                ? t('send.verifyingFundsProgress', fundingProgress)
+                : t('send.verifyingBalance')
+            }
           >
             {t('buttons.next')}
           </Button>

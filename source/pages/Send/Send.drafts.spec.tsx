@@ -27,6 +27,10 @@ const mockAmountValidationErrors: unknown[] = [];
 const mockSave = jest.fn();
 const mockNavigate = jest.fn();
 const mockEmitter = jest.fn();
+const fundingQuoteOptions = expect.objectContaining({
+  signal: expect.any(AbortSignal),
+  onFundingProgress: expect.any(Function),
+});
 const mockAlert = { info: jest.fn(), error: jest.fn(), success: jest.fn() };
 const mockStatus = {
   isUnlocked: true,
@@ -708,7 +712,9 @@ describe('send forms across wallet navigation', () => {
       expect(mockEmitter).toHaveBeenCalledWith(
         ['wallet', 'getEstimateSysTransactionFee'],
         expect.any(Array),
-        SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS
+        SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
+        false,
+        fundingQuoteOptions
       );
       if (change === 'account') mockState.vault.activeAccount.id = 1;
       if (change === 'network') mockState.vault.activeNetwork.chainId = 57;
@@ -816,7 +822,9 @@ describe('send forms across wallet navigation', () => {
             token: { symbol: 'SYSX', guid: '123456' },
           }),
         ],
-        SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS
+        SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
+        false,
+        fundingQuoteOptions
       );
       // Exercise the actual selected-asset refresh effect while the unsigned
       // estimator is pending, not an object mutated behind a React ref.
@@ -896,7 +904,9 @@ describe('send forms across wallet navigation', () => {
       expect(mockEmitter).toHaveBeenCalledWith(
         ['wallet', 'getEstimateSysTransactionFee'],
         expect.any(Array),
-        SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS
+        SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
+        false,
+        fundingQuoteOptions
       );
       mockState.testAssets = {
         ethereum: [],
@@ -980,7 +990,9 @@ describe('send forms across wallet navigation', () => {
       expect(mockEmitter).toHaveBeenCalledWith(
         ['wallet', 'getEstimateSysTransactionFee'],
         expect.any(Array),
-        SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS
+        SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
+        false,
+        fundingQuoteOptions
       );
       if (field === 'asset') {
         fireEvent.click(screen.getByText('ALT').closest('button'));
@@ -1194,7 +1206,9 @@ describe('send forms across wallet navigation', () => {
         expect(mockEmitter).toHaveBeenCalledWith(
           ['wallet', 'getEstimateSysTransactionFee'],
           [expect.objectContaining({ amount, isMax })],
-          SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS
+          SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
+          false,
+          fundingQuoteOptions
         );
         const [path, options] = mockNavigate.mock.calls.find(
           ([target]) => target === '/send/confirm'
@@ -1606,7 +1620,9 @@ describe('send forms across wallet navigation', () => {
       expect(mockEmitter).not.toHaveBeenCalledWith(
         ['wallet', 'getEstimateSysTransactionFee'],
         expect.anything(),
-        SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS
+        SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
+        false,
+        fundingQuoteOptions
       );
     }
   );
@@ -1760,7 +1776,9 @@ describe('send forms across wallet navigation', () => {
               token: { symbol: 'PQAS', guid: '12' },
             }),
           ],
-          SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS
+          SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
+          false,
+          fundingQuoteOptions
         );
         const [path, options] = mockNavigate.mock.calls.find(
           ([target]) => target === '/send/confirm'
@@ -2087,7 +2105,9 @@ describe('send forms across wallet navigation', () => {
             nativeSweep: true,
           }),
         ],
-        SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS
+        SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
+        false,
+        fundingQuoteOptions
       );
       expect(navigateWithContext).toHaveBeenCalledWith(
         mockNavigate,
@@ -2295,7 +2315,9 @@ describe('send forms across wallet navigation', () => {
     expect(mockEmitter).toHaveBeenCalledWith(
       ['wallet', 'getEstimateSysTransactionFee'],
       [expect.objectContaining({ amount: '0.09775761', isMax: true })],
-      SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS
+      SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
+      false,
+      fundingQuoteOptions
     );
     expect(navigateWithContext).toHaveBeenCalledWith(
       mockNavigate,
@@ -2449,7 +2471,9 @@ describe('send forms across wallet navigation', () => {
     expect(mockEmitter).toHaveBeenLastCalledWith(
       ['wallet', 'getEstimateSysTransactionFee'],
       [expect.objectContaining({ amount: '0.09775761', isMax: true })],
-      SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS
+      SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
+      false,
+      fundingQuoteOptions
     );
     expect(navigateWithContext).toHaveBeenCalledTimes(1);
   });
@@ -2492,7 +2516,9 @@ describe('send forms across wallet navigation', () => {
       expect(mockEmitter).toHaveBeenCalledWith(
         ['wallet', 'getEstimateSysTransactionFee'],
         [expect.objectContaining({ amount, isMax: false })],
-        SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS
+        SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
+        false,
+        fundingQuoteOptions
       );
       if (fee === 1e-8) expect(navigateWithContext).toHaveBeenCalled();
       else {

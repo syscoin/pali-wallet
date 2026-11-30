@@ -27,7 +27,12 @@ jest.mock('react-redux', () => ({
 }));
 jest.mock('react-router-dom', () => ({ useLocation: () => mockLocation }));
 jest.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, options?: { completed: number; total: number }) =>
+      key === 'send.verifyingFundsProgress' && options
+        ? `Verifying ${options.completed}/${options.total}`
+        : key,
+  }),
 }));
 jest.mock('hooks/controllerStatus', () => ({
   getControllerStatus: () => ({
@@ -61,9 +66,9 @@ jest.mock('components/ToastActionFooter', () => ({
   ToastActionFooter: ({ children }: any) => <div>{children}</div>,
 }));
 jest.mock('components/index', () => ({
-  Button: ({ children, loading, type, className }: any) => (
+  Button: ({ children, loading, loadingLabel, type, className }: any) => (
     <button type={type} className={className} aria-busy={loading}>
-      {children}
+      {loading ? loadingLabel ?? children : children}
     </button>
   ),
   Fee: () => null,
@@ -297,6 +302,50 @@ it('still retires a pending native quote after the raw amount is edited', async 
   });
   expect(confirmations()).toHaveLength(0);
 });
+
+it.each(['close', 'account switch'])(
+  'retires a slow funding check on %s',
+  async (action) => {
+    let finish!: (result: unknown) => void;
+    const view = render(<SendSys />);
+    await fillAmount('1');
+    mockEmitter.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    await act(async () => mockForm.submit());
+    await waitFor(() => expect(estimateCalls()).toHaveLength(1));
+    const { signal, onFundingProgress } = estimateCalls()[0][4];
+    expect(
+      screen.getByRole('button', { name: 'send.verifyingBalance' })
+    ).toBeTruthy();
+    act(() => onFundingProgress({ completed: 7, total: 25 }));
+    act(() => onFundingProgress({ completed: 5, total: 25 }));
+    expect(screen.getByRole('button', { name: 'Verifying 7/25' })).toBeTruthy();
+    if (action === 'close') {
+      view.unmount();
+    } else {
+      mockState.vault.accounts.HDAccount[1] = {
+        ...mockState.vault.accounts.HDAccount[0],
+        id: 1,
+        address: 'other-sender',
+        xpub: 'other-public-xpub',
+      };
+      mockState.vault.activeAccount = { type: 'HDAccount', id: 1 };
+      view.rerender(<SendSys />);
+    }
+    expect(signal.aborted).toBe(true);
+    await act(async () => {
+      onFundingProgress({ completed: 25, total: 25 });
+      finish({ fee: 0.00001, psbt: {} });
+    });
+    expect(screen.queryByText('Verifying 25/25')).toBeNull();
+    expect(confirmations()).toHaveLength(0);
+    expect(mockAlert.error).not.toHaveBeenCalled();
+  }
+);
 
 it.each(['0.25', '0.00000001', '90071992.54740993'])(
   'submits a focused fractional amount %s through native form validation',

@@ -13,7 +13,7 @@ export const ALLOCATION_SEND_VERSION = 142;
 // Syscoin Core applies MoneyRange to each asset output and the total per GUID.
 const MAX_SPT_AMOUNT = BigInt('999999999999999999');
 const CORE_MAX_SCRIPT_SIZE = 10_000;
-const MAX_CONCURRENT_PREVOUT_LOOKUPS = 8;
+const PREVOUT_LOOKUP_BATCH_SIZE = 2;
 const CORE_WITNESS_COMMITMENT_HEADER = Buffer.from('aa21a9ed', 'hex');
 const SYSCOIN_ASSET_VERSIONS = new Set([
   ALLOCATION_BURN_TO_SYSCOIN_VERSION,
@@ -90,6 +90,7 @@ export const assertUtxoFeeReview = (
 };
 
 type RawTransactionFetcher = (txid: string) => Promise<unknown>;
+type FundingProgress = (completed: number, total: number) => void;
 
 const equalBytes = (left: Uint8Array, right: Uint8Array): boolean =>
   left.length === right.length &&
@@ -380,7 +381,8 @@ const verifyPreviousTransaction = (
 export const resolvePreviousTransactions = async (
   psbt: any,
   fetchRawTransaction: RawTransactionFetcher,
-  maxRawBytes?: number
+  maxRawBytes?: number,
+  onFundingProgress?: FundingProgress
 ): Promise<Transaction[]> => {
   const previousTransactions = new Array(psbt.txInputs.length);
   const remoteInputIndexesByTxid = new Map<string, number[]>();
@@ -406,53 +408,47 @@ export const resolvePreviousTransactions = async (
   });
 
   const lookups = Array.from(remoteInputIndexesByTxid.entries());
-  let nextLookupIndex = 0;
-  let lookupFailed = false;
-  const runLookupWorker = async (endIndex: number) => {
-    while (!lookupFailed && nextLookupIndex < endIndex) {
-      const [previousTxid, inputIndexes] = lookups[nextLookupIndex++]!;
-      try {
-        const response = await fetchRawTransaction(previousTxid);
-        const rawTransactionHex = getRawTransactionHex(response);
-        if (
-          !rawTransactionHex ||
-          (maxRawBytes !== undefined &&
-            rawTransactionHex.length > 2 * maxRawBytes) ||
-          rawTransactionHex.length % 2 !== 0 ||
-          !/^[0-9a-fA-F]+$/.test(rawTransactionHex)
-        ) {
-          throw new Error(
-            `Unable to verify PSBT input ${inputIndexes[0]} prevout`
-          );
-        }
-        const previousTransaction =
-          syscoinUtils.bitcoinjs.Transaction.fromHex(rawTransactionHex);
+  const verifyParent = async ([previousTxid, inputIndexes]: [
+    string,
+    number[]
+  ]) => {
+    const response = await fetchRawTransaction(previousTxid);
+    const rawTransactionHex = getRawTransactionHex(response);
+    if (
+      !rawTransactionHex ||
+      (maxRawBytes !== undefined &&
+        rawTransactionHex.length > 2 * maxRawBytes) ||
+      rawTransactionHex.length % 2 !== 0 ||
+      !/^[0-9a-fA-F]+$/.test(rawTransactionHex)
+    ) {
+      throw new Error(`Unable to verify PSBT input ${inputIndexes[0]} prevout`);
+    }
+    const previousTransaction =
+      syscoinUtils.bitcoinjs.Transaction.fromHex(rawTransactionHex);
 
-        for (const inputIndex of inputIndexes) {
-          verifyPreviousTransaction(psbt, inputIndex, previousTransaction);
-          previousTransactions[inputIndex] = previousTransaction;
-        }
-      } catch (error) {
-        lookupFailed = true;
-        throw error;
-      }
+    for (const inputIndex of inputIndexes) {
+      verifyPreviousTransaction(psbt, inputIndex, previousTransaction);
+      previousTransactions[inputIndex] = previousTransaction;
     }
   };
 
-  // If Blockbook is already rate-limiting reads, let one parent use its retry
-  // budget before sending the remaining requests in parallel.
-  await runLookupWorker(Math.min(1, lookups.length));
-  await Promise.all(
-    Array.from(
-      {
-        length: Math.min(
-          MAX_CONCURRENT_PREVOUT_LOOKUPS,
-          lookups.length - nextLookupIndex
-        ),
-      },
-      () => runLookupWorker(lookups.length)
-    )
-  );
+  // Probe first, then finish each pair (including any Retry-After) before
+  // querying more parents. A throttled review thus has at most two retrying GETs.
+  const first = lookups[0];
+  if (first) {
+    onFundingProgress?.(0, lookups.length);
+    await verifyParent(first);
+    onFundingProgress?.(1, lookups.length);
+  }
+  for (
+    let start = 1;
+    start < lookups.length;
+    start += PREVOUT_LOOKUP_BATCH_SIZE
+  ) {
+    const batch = lookups.slice(start, start + PREVOUT_LOOKUP_BATCH_SIZE);
+    await Promise.all(batch.map(verifyParent));
+    onFundingProgress?.(start + batch.length, lookups.length);
+  }
 
   return previousTransactions;
 };
@@ -668,7 +664,8 @@ export const getSyscoinPsbtValueSummary = (
 
 export const getVerifiedSyscoinPsbtValueSummary = async (
   psbt: any,
-  fetchRawTransaction: RawTransactionFetcher
+  fetchRawTransaction: RawTransactionFetcher,
+  onFundingProgress?: FundingProgress
 ): Promise<
   ReturnType<typeof getSyscoinPsbtValueSummary> & {
     inputAssets: ISyscoinPsbtInputAsset[];
@@ -678,7 +675,9 @@ export const getVerifiedSyscoinPsbtValueSummary = async (
 > => {
   const previousTransactions = await resolvePreviousTransactions(
     psbt,
-    fetchRawTransaction
+    fetchRawTransaction,
+    undefined,
+    onFundingProgress
   );
   const summary = getSyscoinPsbtValueSummary(psbt, previousTransactions);
   const transaction = psbt.extractTransaction(true, true);

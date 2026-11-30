@@ -280,9 +280,10 @@ export async function prepareUtxoSignedBinding(
   ports: Readonly<{
     assertCurrent: () => void;
     fetchPreviousTransaction: (txid: string) => Promise<unknown>;
+    onFundingProgress?: (completed: number, total: number) => void;
   }>
 ) {
-  const { assertCurrent, fetchPreviousTransaction } = ports;
+  const { assertCurrent, fetchPreviousTransaction, onFundingProgress } = ports;
   const check = () => assertBindingCurrent(assertCurrent);
   check();
   const intent: UtxoWalletPayment = Object.freeze({ ...payment });
@@ -367,6 +368,10 @@ export async function prepareUtxoSignedBinding(
       } finally {
         check();
       }
+    },
+    (completed, total) => {
+      check();
+      onFundingProgress?.(completed, total);
     }
   );
   check();

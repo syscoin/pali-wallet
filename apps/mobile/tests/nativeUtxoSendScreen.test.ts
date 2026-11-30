@@ -14,6 +14,7 @@ import ts from 'typescript';
 import { formatBaseUnits, parseDecimalAmount } from '../src/core/amounts.ts';
 import { getUtxoNetwork } from '../src/core/utxoNetworks.ts';
 import { isAssetAmountEqualToBalance, toEightDecimalBuilderAmount } from '../../../source/utils/syscoinAssetAmount.ts';
+import * as utxoFundingProgress from '../../../source/shared/utxoFundingProgress.ts';
 import * as utxoSendErrors from '../../../source/shared/utxoSendErrors.ts';
 import { snapshotUtxoRbf } from '../../../source/shared/utxoTransactionOptions.ts';
 import { SYSX_ASSET_GUID, SYSX_ASSET_DECIMALS } from '../../../source/shared/syscoinAssetIds.ts';
@@ -72,6 +73,7 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
     '../../../../source/shared/syscoinAssetIds': { SYSX_ASSET_GUID, SYSX_ASSET_DECIMALS },
     '../../../../source/utils/syscoinAssetAmount': { isAssetAmountEqualToBalance, toEightDecimalBuilderAmount },
     '../../../../source/shared/utxoSendErrors': utxoSendErrors,
+    '../../../../source/shared/utxoFundingProgress': utxoFundingProgress,
     '../../../../source/shared/utxoTransactionOptions': { snapshotUtxoRbf },
   };
   const prompt = screenFixture(new URL('../src/screens/SubmissionLeavePrompt.tsx', import.meta.url), 'SubmissionLeavePrompt', imports);
@@ -84,14 +86,16 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
   const openedTransactions: string[] = [];
   const networkDrafts: unknown[] = [];
   const reviews: NativeUtxoReview[] = [];
+  let fundingProgress: ((completed: number, total: number) => void) | undefined;
   const service = {
     cancel() { cancels++; },
     isReviewCurrent: (view: NativeUtxoReview) => view === reviews.at(-1),
-    async prepare(input: any): Promise<NativeUtxoReview> {
+    async prepare(input: any, onFundingProgress?: (completed: number, total: number) => void): Promise<NativeUtxoReview> {
+      fundingProgress = onFundingProgress;
       requests.push(structuredClone(input));
       if (gate) await gate; // Deliberately deliver a late result after cancellation.
       const view = { transactionOptions: { rbf: input.rbf, ...(input.asset ? { zdag: !input.rbf } : {}) }, feeSatoshis: '100',
-        outputs: [{ address: input.recipient, amountSatoshis: input.asset ? '294' : parseDecimalAmount(input.amount, network.decimals).toString(),
+        outputs: [{ address: input.recipient, amountSatoshis: input.asset ? '294' : parseDecimalAmount(input.max ? availableAmount! : input.amount, network.decimals).toString(),
           ...(input.asset ? { asset: { assetGuid: input.asset.assetGuid, rawAmount: parseDecimalAmount(input.amount, input.asset.decimals).toString() } } : {}) }],
         ...(input.asset ? { assetDisplay: input.asset } : {}) };
       reviews.push(view); return view;
@@ -113,6 +117,7 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
   const edit = (label: string, value: string) => { const input = all(render()).find((node) => node.type === 'Input' && node.props.accessibilityLabel === label); assert(input, label); input.props.onChangeText(value); };
   const review = () => { const screen = all(render()).find((node) => node.type === 'Screen')!; screen.props.footer.props.onPress(); };
   return { render, privacy(hidden: boolean) { privacyHidden = hidden; }, press, edit, review, requests, reviews, authorized, openedTransactions, networkDrafts, counts: () => ({ cancels, confirmations, networkChanges }),
+    progress(completed: number, total: number) { assert(fundingProgress); fundingProgress(completed, total); },
     hardware() { assert(hardware); return hardware(); }, backs: () => backs, backSubmissions,
     opens: () => opens,
     seedDraft(draft: NonNullable<typeof initialDraft>) { initialDraft = draft; },
@@ -142,6 +147,39 @@ for (const failure of ['DEVICE_UNLOCK_UNAVAILABLE', 'CANCELLED']) test(`${failur
   } finally { f.close(); }
 });
 
+test('MAX funding progress stays on the same review button and clears when preparation finishes', async () => {
+  const f = fixture(), button = () => all(f.render()).find(node => node.props.testID === 'native-utxo-review');
+  try {
+    assert.equal(button()?.props.title, 'Loading…'); await tick();
+    f.edit('Recipient address', 'bc1qfixture'); f.press('MAX'); f.hold(); f.review();
+    assert.equal(button()?.props.title, 'Verifying balance...');
+    assert.equal(button()?.props.busy, true); assert.equal(button()?.props.disabled, true);
+    f.progress(1, 2); assert.equal(button()?.props.compactTitle, undefined);
+    f.progress(7, 25); assert.equal(button()?.props.compactTitle, '7/25');
+    assert.match(button()?.props.title, /7\/25/);
+    f.release(); await tick();
+    assert.equal(button(), undefined);
+    const confirm = all(f.render()).find(node => node.props.testID === 'native-utxo-confirm')!;
+    assert.equal(confirm.props.title, 'Confirm and send'); assert.equal(confirm.props.busy, false);
+    assert.equal(f.signatures(), 0);
+  } finally { f.release(); f.close(); }
+});
+
+test('Back while preparing MAX cancels the draft before authorization', async () => {
+  const f = fixture(); f.render(); await tick();
+  try {
+    f.edit('Recipient address', 'bc1qfixture'); f.press('MAX'); f.hold(); f.review();
+    f.progress(1, 25);
+    const before = f.counts().cancels;
+    f.hardware();
+    assert.equal(f.counts().cancels, before + 1);
+    assert.equal(f.backs(), 1);
+    f.close(); f.release(); await tick();
+    assert.equal(f.counts().confirmations, 0);
+    assert.equal(f.signatures(), 0);
+  } finally { f.release(); }
+});
+
 test('native options start collapsed, preserve RBF default and bind a changed option to review', async () => {
   const f = fixture(); f.render(); await tick();
   assert(!all(f.render()).some((node) => node.props.title === 'Replace-by-fee enabled'));
@@ -160,7 +198,9 @@ test('UTXO confirmation directly requests device authorization once without a lo
   try {
     f.edit('Recipient address', 'bc1qfixture'); f.edit('Amount in BTC', '0.1'); f.review(); await tick();
     const reviewed = f.reviews[0]; f.holdConfirmation(held.promise);
-    f.press('Confirm and send'); f.press('Confirm and send');
+    const confirm = all(f.render()).find(node => node.props.testID === 'native-utxo-confirm')!;
+    confirm.props.onPress(); confirm.props.onPress();
+    assert.equal(all(f.render()).find(node => node.props.testID === 'native-utxo-confirm')?.props.title, 'Confirming…');
     assert.equal(f.counts().confirmations, 1); assert.equal(f.signatures(), 0);
     assert.equal(f.authorized[0]?.credential.method, 'device'); assert.strictEqual(f.authorized[0]?.review, reviewed);
     assert.equal(all(f.render()).some(node => node.type === 'TransactionAuthentication'), false);

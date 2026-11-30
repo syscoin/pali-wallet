@@ -7889,10 +7889,10 @@ export function createKeyringRuntimeFactory(
                 if (accountType === 'Trezor') await ensureTrezorAttempt();
                 return opened.prepareReplacement(replacement, feeChoice);
               },
-              async prepare(input) {
+              async prepare(input, onFundingProgress) {
                 const feeChoice = snapshotUtxoFeeChoice(input.feeChoice ?? AUTOMATIC_FEE);
                 if (accountType === 'Trezor') await ensureTrezorAttempt();
-                const view = await opened.prepare({ ...input, feeChoice });
+                const view = await opened.prepare({ ...input, feeChoice }, onFundingProgress);
                 if (trezorAttempt) await retainTrezorReview(Object.freeze({
                   id: pendingTrezor?.resume?.id ?? `trezor-${++trezorSequence}`,
                   kind: 'utxo', accountId: selected.id, networkId: network.id,

@@ -316,7 +316,8 @@ export function createNativeUtxoSend(
         asset?: NativeUtxoAsset;
         rbf?: boolean;
         feeChoice?: UtxoFeeChoice;
-      }>
+      }>,
+      onFundingProgress?: (completed: number, total: number) => void
     ): Promise<NativeUtxoReview> {
       return run(async () => {
         cancel();
@@ -434,6 +435,7 @@ export function createNativeUtxoSend(
             payment,
             {
               assertCurrent: check,
+              onFundingProgress,
               fetchPreviousTransaction: (txid) =>
                 syscoinUtils.fetchBackendRawTx(scope.network.url, txid, read),
             }

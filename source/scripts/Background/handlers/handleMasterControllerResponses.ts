@@ -11,6 +11,11 @@ import {
   isOwnedSmartAccountControllerCall,
   type SmartAccountControllerAuthority,
 } from '../../../shared/smartAccountControllerAuthority';
+import {
+  isOwnedUtxoQuoteCall,
+  MIN_FUNDING_PROGRESS_PARENTS,
+  UTXO_FUNDING_PROGRESS,
+} from '../../../shared/utxoFundingProgress';
 import { isUtxoFundingError } from '../../../shared/utxoSendErrors';
 import { walletTokenReviewError } from '../../../shared/walletTokenReview';
 import { createDappApprovalLifetime } from '../../../utils/dappApprovalLifetime';
@@ -286,7 +291,8 @@ export const handleMasterControllerResponses = (
     message: any,
     sender: chrome.runtime.MessageSender,
     sendResponse: (value: unknown) => void,
-    sourceAuthority: SmartAccountControllerAuthority | null
+    sourceAuthority: SmartAccountControllerAuthority | null,
+    fundingProgress?: (completed: number, total: number) => void
   ) => {
     const { type, data } = message;
 
@@ -305,10 +311,14 @@ export const handleMasterControllerResponses = (
 
       const { methods, params } = data;
       const ownedUtxoReplacement = isOwnedUtxoReplacementCall(methods);
+      const ownedUtxoQuote = isOwnedUtxoQuoteCall(methods);
       if (
-        ((isOwnedSmartAccountControllerCall(methods) || ownedUtxoReplacement) &&
+        ((isOwnedSmartAccountControllerCall(methods) ||
+          ownedUtxoReplacement ||
+          ownedUtxoQuote) &&
           !sourceAuthority) ||
-        (ownedUtxoReplacement && isExternalWalletUrl(sender.url))
+        ((ownedUtxoReplacement || ownedUtxoQuote) &&
+          isExternalWalletUrl(sender.url))
       )
         throw transactionApprovalExpired();
       sourceAuthority?.assertCurrent();
@@ -654,6 +664,8 @@ export const handleMasterControllerResponses = (
               argumentsForCall = [utxoApproval.input, utxoApproval.authority];
             } else if (utxoMethod) {
               argumentsForCall = [params[0]];
+            } else if (ownedUtxoQuote) {
+              argumentsForCall = [params[0], sourceAuthority, fundingProgress];
             } else if (ownedUtxoReplacement) {
               argumentsForCall = [
                 params[0],
@@ -942,7 +954,8 @@ export const handleMasterControllerResponses = (
           used ||
           request.type !== 'CONTROLLER_ACTION' ||
           (!isOwnedSmartAccountControllerCall(request.data?.methods) &&
-            !isOwnedUtxoReplacementCall(request.data?.methods)) ||
+            !isOwnedUtxoReplacementCall(request.data?.methods) &&
+            !isOwnedUtxoQuoteCall(request.data?.methods)) ||
           !Array.isArray(request.data?.params) ||
           request.data.params.length !==
             ([
@@ -968,7 +981,16 @@ export const handleMasterControllerResponses = (
               retire();
             }
           },
-          authority
+          authority,
+          (completed, total) => {
+            authority.assertCurrent();
+            if (total >= MIN_FUNDING_PROGRESS_PARENTS)
+              port.postMessage({
+                type: UTXO_FUNDING_PROGRESS,
+                completed,
+                total,
+              });
+          }
         );
       } catch (error) {
         try {

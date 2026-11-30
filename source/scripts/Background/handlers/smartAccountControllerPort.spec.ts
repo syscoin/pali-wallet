@@ -90,7 +90,12 @@ beforeEach(() => {
     getURL: (path = '') => `chrome-extension://pali/${path}`,
   });
   handleMasterControllerResponses({
-    wallet: Object.fromEntries(methods.map((method) => [method, operation])),
+    wallet: Object.fromEntries(
+      [...methods, 'getEstimateSysTransactionFee'].map((method) => [
+        method,
+        operation,
+      ])
+    ),
   } as any);
   jest.spyOn(console, 'error').mockImplementation();
 });
@@ -358,4 +363,30 @@ it('keeps financial finalization independent after handoff while a dead Port rec
   });
   expect(port.postMessage).not.toHaveBeenCalled();
   expect(operation).toHaveBeenCalledTimes(1);
+});
+
+it('retires the funding quote and its progress when the wallet popup closes', async () => {
+  let resume!: () => void;
+  const held = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  operation.mockImplementationOnce(async (_params, authority, progress) => {
+    progress(1, 25);
+    await held;
+    progress(3, 25);
+    return {};
+  });
+  const port = connect();
+  port.onMessage.emit(request('getEstimateSysTransactionFee'));
+  await tick();
+  expect(port.postMessage).toHaveBeenCalledWith({
+    type: 'UTXO_FUNDING_PROGRESS',
+    completed: 1,
+    total: 25,
+  });
+  port.onDisconnect.emit();
+  resume();
+  await tick();
+  expect(operation.mock.calls[0][1].signal.aborted).toBe(true);
+  expect(port.postMessage).toHaveBeenCalledTimes(1);
 });

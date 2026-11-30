@@ -1,11 +1,12 @@
 import { IdlePressable } from './screens/IdleActivityBoundary';
 import { useNativeTranslation } from './platform/localization';
 import { useWelcomeBackdropMotion } from './screens/useWelcomeBackdropMotion';
-import React, { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import React, { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { knownAssetIcon, type AssetIconIdentity } from '../../../source/shared/assetIconIdentity';
 import { CHAIN_IDS } from '../../../source/shared/evmNetworks';
 import { markNativeAssetIconFailed, nativeAssetIconKey, readNativeAssetIcon, subscribeNativeAssetIcon } from './portfolio/assetIconCache';
 import {
+  ActivityIndicator,
   Image,
   Animated,
   ScrollView,
@@ -308,12 +309,28 @@ export function Coin({ id, size = 42, fallbackSymbol, asset, registrationHash }:
   );
 }
 
+function ProgressButtonTitle({ title, compactTitle, style }: { title: string; compactTitle: string; style: TextProps['style'] }) {
+  const { width, fontScale } = useWindowDimensions();
+  const [clippedAt, setClippedAt] = useState<{ width: number; fontScale: number } | null>(null);
+  const compact = clippedAt?.width === width && clippedAt?.fontScale === fontScale;
+  // Measure the actual translated text while keeping the button a single line.
+  return <View style={{ flexShrink: 1, maxHeight: Math.ceil(22 * fontScale), overflow: 'hidden' }}>
+    <Text style={style} numberOfLines={compact ? 1 : undefined} adjustsFontSizeToFit={compact}
+      onTextLayout={event => {
+        if (!compact && event.nativeEvent.lines.length > 1) setClippedAt({ width, fontScale });
+      }}>{compact ? compactTitle : title}</Text>
+  </View>;
+}
+
 type ButtonProps = {
   title: string;
   onPress: () => void | Promise<void>;
   variant?: 'primary' | 'secondary' | 'quiet' | 'danger';
   disabled?: boolean;
   expanded?: boolean;
+  busy?: boolean;
+  compactTitle?: string;
+  singleLine?: boolean;
   icon?: string | React.ReactNode;
   style?: StyleProp<ViewStyle>;
   testID?: string;
@@ -326,6 +343,9 @@ export function Button({
   variant = 'primary',
   disabled = false,
   expanded,
+  busy,
+  compactTitle,
+  singleLine,
   icon,
   style,
   testID,
@@ -339,10 +359,15 @@ export function Button({
       : variant === 'quiet'
       ? colors.blue
       : colors.text;
+  const titleStyle: TextProps['style'] = {
+    color: foreground, fontWeight: '700', fontSize: 15, lineHeight: 22,
+    textAlign: 'center', flexShrink: 1, minWidth: 0,
+  };
   return (
     <IdlePressable
       accessibilityRole="button"
-      accessibilityState={{ disabled, expanded }}
+      accessibilityLabel={compactTitle ? title : undefined}
+      accessibilityState={{ disabled, expanded, busy }}
       aria-expanded={expanded}
       disabled={disabled}
       onPress={onPress}
@@ -362,29 +387,20 @@ export function Button({
           borderWidth: 1,
           borderColor: '#633447',
         },
-        disabled && { opacity: 0.42 },
+        disabled && !busy && { opacity: 0.42 },
         pressed && !disabled && { opacity: 0.72, transform: [{ scale: 0.99 }] },
         style,
       ]}
     >
-      {typeof icon === 'string' ? (
+      {busy ? (
+        <ActivityIndicator size="small" color={foreground} />
+      ) : typeof icon === 'string' ? (
         <Icon name={icon} size={20} color={foreground} />
       ) : (
         icon
       )}
-      <Text
-        style={{
-          color: foreground,
-          fontWeight: '700',
-          fontSize: 15,
-          lineHeight: 22,
-          textAlign: 'center',
-          flexShrink: 1,
-          minWidth: 0,
-        }}
-      >
-        {title}
-      </Text>
+      {compactTitle ? <ProgressButtonTitle title={title} compactTitle={compactTitle} style={titleStyle} />
+        : <Text style={titleStyle} numberOfLines={singleLine || busy ? 1 : undefined} adjustsFontSizeToFit={singleLine || busy}>{title}</Text>}
     </IdlePressable>
   );
 }

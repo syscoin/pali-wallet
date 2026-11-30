@@ -3694,9 +3694,11 @@ class MainController {
   public async getEstimateSysTransactionFee(
     params: Parameters<
       KeyringManager['syscoinTransaction']['getEstimateSysTransactionFee']
-    >[0]
+    >[0],
+    authority?: UtxoDappSigningAuthority,
+    onFundingProgress?: (completed: number, total: number) => void
   ) {
-    const signing = this.captureUtxoSigningContext();
+    const signing = this.captureUtxoSigningContext(undefined, authority);
     signing.assertSoftwareSpend([]);
     const collateral = await this.getProtectedSentryOutpoints();
     signing.assertCurrent();
@@ -3737,7 +3739,11 @@ class MainController {
       read.assertCurrent();
       if (!result?.psbt) return result;
       const envelope = capturePsbtEnvelope(result.psbt);
-      const { psbt, summary } = await this.verifySyscoinPsbt(envelope, read);
+      const { psbt, summary } = await this.verifySyscoinPsbt(
+        envelope,
+        read,
+        onFundingProgress
+      );
       read.assertCurrent();
       signing.assertSoftwareSpend(summary.inputScripts, psbt.txOutputs);
       await this.assertNoSentryCollateralInputs(psbt);
@@ -16172,7 +16178,8 @@ class MainController {
 
   private verifySyscoinPsbt = async (
     psbtData: any,
-    read: ReturnType<typeof createOwnedUtxoBlockbookRead>
+    read: ReturnType<typeof createOwnedUtxoBlockbookRead>,
+    onFundingProgress?: (completed: number, total: number) => void
   ) => {
     read.assertCurrent();
     const activeNetwork = store.getState().vault.activeNetwork;
@@ -16180,7 +16187,8 @@ class MainController {
       activeNetwork,
       psbtData,
       read,
-      read.assertCurrent
+      read.assertCurrent,
+      onFundingProgress
     );
   };
 

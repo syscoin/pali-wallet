@@ -224,14 +224,22 @@ export async function verifyPsbtEnvelope(
   network: PsbtNetwork,
   envelope: PsbtEnvelope,
   read: PsbtOwnedRead,
-  check: () => void
+  check: () => void,
+  onFundingProgress?: (completed: number, total: number) => void
 ) {
   check();
   const psbt: Psbt = PsbtUtils.fromPali(envelope, network);
-  const summary = await getVerifiedSyscoinPsbtValueSummary(psbt, (txid) => {
-    check();
-    return syscoinUtils.fetchBackendRawTx(network.url, txid, read);
-  });
+  const summary = await getVerifiedSyscoinPsbtValueSummary(
+    psbt,
+    (txid) => {
+      check();
+      return syscoinUtils.fetchBackendRawTx(network.url, txid, read);
+    },
+    (completed, total) => {
+      check();
+      onFundingProgress?.(completed, total);
+    }
+  );
   check();
   return { psbt, summary };
 }
