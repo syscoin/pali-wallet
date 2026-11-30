@@ -2565,6 +2565,48 @@ describe('SendTransaction error close lifetimes', () => {
     }
   );
 
+  it.each([
+    [true, 'send.smartAccountPendingReview'],
+    [false, 'transactions.replay.unknown'],
+  ])(
+    'maps a pending-state error on single dapp submit (not broadcast: %s)',
+    async (transactionNotBroadcast, key) => {
+      useSmartAccount();
+      await prepare();
+      mockHandleTransactionError.mockImplementationOnce(
+        jest.requireActual('utils/errorHandling').handleTransactionError
+      );
+      mockSmartSubmit.mockImplementationOnce(({ controllerEmitter }) =>
+        controllerEmitter(['wallet', 'submitSmartAccountExecution'], [{}])
+      );
+      mockEmitter
+        .mockResolvedValueOnce({ nativeBalance: '1' })
+        .mockRejectedValueOnce(
+          Object.assign(new Error('SMART_ACCOUNT_PENDING_STATE'), {
+            transactionNotBroadcast,
+          })
+        );
+      await act(async () => mockButtonHandlers['buttons.confirm']());
+      expect(mockAlert.error).toHaveBeenCalledWith(key);
+      expect(mockSmartSubmit).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('keeps the dapp review open with Activity guidance when Smart Account preparation is blocked', async () => {
+    useSmartAccount();
+    mockFee.mockRejectedValueOnce(new Error('SMART_ACCOUNT_PENDING_STATE'));
+    render(<SendTransaction />);
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      'send.smartAccountPendingReview'
+    );
+    expect(
+      screen.getByRole('button', { name: 'receive.retry' })
+    ).toHaveProperty('disabled', false);
+    expect(mockSmartSubmit).not.toHaveBeenCalled();
+    expect(mockAlert.error).not.toHaveBeenCalled();
+  });
+
   it('keeps a smart-account attempt consumed after its actual submit call times out', async () => {
     mockState.vault.accounts.HDAccount[0].isSmartAccount = true;
     mockState.vault.accounts.HDAccount[0].smartAccount = {};

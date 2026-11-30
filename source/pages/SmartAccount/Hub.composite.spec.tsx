@@ -293,6 +293,19 @@ it('submits a valid two-child policy once and closes after acknowledgement', asy
   expect(mockAlert.error).not.toHaveBeenCalled();
 });
 
+it('explains where to check a pending Smart Account transaction when saving a policy', async () => {
+  mockSubmit.mockRejectedValueOnce(new Error('SMART_ACCOUNT_PENDING_STATE'));
+  render(<SmartAccountHub />);
+  await open();
+  save();
+  await waitFor(() =>
+    expect(mockAlert.error).toHaveBeenCalledWith(
+      'send.smartAccountPendingReview'
+    )
+  );
+  expect(mockAlert.success).not.toHaveBeenCalled();
+});
+
 it('offers one enabled add-method button when combined approvals need another installed method', async () => {
   const value =
     mockState.vault.accounts[KeyringAccountType.SmartAccount][0].smartAccount;

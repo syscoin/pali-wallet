@@ -14,6 +14,7 @@ import {
   isSLHDSALocalSignerMissingError,
   isSmartAccountPrefundError,
   isSmartAccountSignatureError,
+  smartAccountPendingReviewKey,
 } from 'utils/smartAccountErrors';
 import { sanitizeSyscoinError } from 'utils/syscoinErrorSanitizer';
 import { UTXO_SIGNING_CONTEXT_CHANGED } from 'utils/utxoSigningContext';
@@ -209,6 +210,11 @@ export const handleTransactionError = (
       message === EVM_ASSET_REVIEW_MESSAGE)
   ) {
     alert.error(t('send.maxBalanceReviewRequired'));
+    return true;
+  }
+  const pendingKey = smartAccountPendingReviewKey(error);
+  if (pendingKey) {
+    alert.error(t(pendingKey));
     return true;
   }
   const legacyNonceKey = legacyEvmNonceErrorKey(error);

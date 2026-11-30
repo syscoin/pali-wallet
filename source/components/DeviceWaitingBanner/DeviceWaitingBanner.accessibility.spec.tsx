@@ -25,7 +25,13 @@ it.each([
       <DeviceWaitingBanner account={account} show={false} />
     );
     expect(screen.queryByRole('status')).toBeNull();
-    rerender(<DeviceWaitingBanner account={account} show />);
+    rerender(
+      <DeviceWaitingBanner
+        account={account}
+        show
+        waitingForPasskey={title === 'transactions.useYourPasskey'}
+      />
+    );
     const status = screen.getByRole('status');
     expect(status.textContent).toContain(title);
     expect(status.getAttribute('aria-live')).toBe('polite');

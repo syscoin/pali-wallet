@@ -145,12 +145,18 @@ it('maps only the explicit local-session code to the supplied translated guidanc
     code: 'PALI_INVALID_WALLET_SESSION',
   });
   expect(
-    getSmartAccountActionErrorMessage(raw, 'Sitzung erneut öffnen', 'Gas fehlt')
+    getSmartAccountActionErrorMessage(
+      raw,
+      createInstance().t,
+      'Sitzung erneut öffnen',
+      'Gas fehlt'
+    )
   ).toBe('Sitzung erneut öffnen');
   expect(raw.message).toBe('Invalid wallet session');
   expect(
     getSmartAccountActionErrorMessage(
       new Error('provider A&B'),
+      createInstance().t,
       'fallback',
       'gas'
     )

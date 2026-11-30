@@ -1,5 +1,6 @@
 import { defaultAbiCoder } from './ethersV6Compat.ts';
 import { SMART_ACCOUNT_PENDING_STATE } from './smartAccount/pendingStateError.ts';
+import type { TFunction } from 'i18next';
 
 const GUARDIAN_RECOVERY_POLICY_CHANGED =
   'PALI_GUARDIAN_RECOVERY_POLICY_CHANGED';
@@ -34,6 +35,16 @@ export const isSmartAccountPendingReviewError = (error: unknown): boolean => {
     Object.getOwnPropertyDescriptor(error, 'message')?.value ===
     SMART_ACCOUNT_PENDING_STATE
   );
+};
+
+export const smartAccountPendingReviewKey = (error: unknown) => {
+  if (!isSmartAccountPendingReviewError(error)) return undefined;
+  return typeof error === 'object' &&
+    error !== null &&
+    Object.getOwnPropertyDescriptor(error, 'transactionNotBroadcast')?.value ===
+      false
+    ? 'transactions.replay.unknown'
+    : 'send.smartAccountPendingReview';
 };
 
 /**
@@ -231,16 +242,18 @@ export const isRawRpcRevertMessage = (message: string): boolean => {
 
 export const getSmartAccountActionErrorMessage = (
   error: unknown,
-  fallback: string,
-  gasMessage: string,
-  slhDsaLocalSignerMessage = fallback
+  t: TFunction,
+  fallback = t('send.cantCompleteTxs'),
+  gasMessage = t('send.insufficientFundsForGas')
 ): string => {
   if ((error as any)?.code === 'PALI_INVALID_WALLET_SESSION') return fallback;
+  const pendingKey = smartAccountPendingReviewKey(error);
+  if (pendingKey) return t(pendingKey);
   if (isSmartAccountPrefundError(error) || isNativeGasError(error)) {
     return gasMessage;
   }
   if (isSLHDSALocalSignerMissingError(error)) {
-    return slhDsaLocalSignerMessage;
+    return t('settings.slhDsaLocalSignerMissing');
   }
 
   const message = (error as any)?.message;

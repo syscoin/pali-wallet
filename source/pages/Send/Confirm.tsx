@@ -50,7 +50,11 @@ import {
   selectEnsNameToAddress,
   selectValidEnsCache,
 } from 'state/vault/selectors';
-import { INetworkType, KeyringAccountType } from 'types/network';
+import {
+  INetworkType,
+  KeyringAccountType,
+  type SmartAccountValidatorModule,
+} from 'types/network';
 import {
   findEvmAddressPoisoningCollision,
   getTrustedEvmRecipients,
@@ -87,7 +91,7 @@ import { canPublishAccountAddress } from 'utils/smartAccount/addressIdentity';
 import { buildSmartAccountErc20Transfer } from 'utils/smartAccount/erc20Transfer';
 import { isSmartAccountPayerPendingError } from 'utils/smartAccount/executionSimulationError';
 import { buildSmartAccountNftTransfer } from 'utils/smartAccount/nftTransfer';
-import { isSmartAccountPendingReviewError } from 'utils/smartAccountErrors';
+import { smartAccountPendingReviewKey } from 'utils/smartAccountErrors';
 import { sanitizeErrorMessage } from 'utils/syscoinErrorSanitizer';
 import { getTokenTypeBadgeColor } from 'utils/tokens';
 
@@ -220,7 +224,8 @@ export const SendConfirm = () => {
   const [capacityNotice, setCapacityNotice] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
-  const [isPqSigning, setIsPqSigning] = useState(false);
+  const [signingAuthenticator, setSigningAuthenticator] =
+    useState<SmartAccountValidatorModule['id']>();
   const [customFee, setCustomFee] = useState<ICustomFeeParams>({
     isCustom: false,
     gasLimit: 0,
@@ -988,16 +993,14 @@ export const SendConfirm = () => {
     };
     prepare().catch((error) => {
       if (!cancelled && submission.isActive()) {
-        const pendingReview = isSmartAccountPendingReviewError(error);
+        const reviewKey = smartAccountPendingReviewKey(error);
         setSmartAccountQuoteError({
           message: t(
             isSmartAccountPayerPendingError(error)
               ? 'send.smartAccountPayerPending'
-              : pendingReview
-              ? 'send.smartAccountPendingReview'
-              : 'send.unableToCalculateFees'
+              : reviewKey || 'send.unableToCalculateFees'
           ),
-          pendingReview,
+          pendingReview: Boolean(reviewKey),
         });
       }
     });
@@ -1391,16 +1394,9 @@ export const SendConfirm = () => {
               publicationRequested = true;
               await submission.beforeBroadcast();
             },
-            onAuthenticatorSigningResolved: (authenticator) => {
-              if (authenticator === 'slh-dsa') {
-                setIsPqSigning(false);
-              }
-            },
-            onAuthenticatorSigningStarted: (authenticator) => {
-              if (authenticator === 'slh-dsa') {
-                setIsPqSigning(true);
-              }
-            },
+            onAuthenticatorSigningResolved: () =>
+              setSigningAuthenticator(undefined),
+            onAuthenticatorSigningStarted: setSigningAuthenticator,
             smartAccount: activeAccount.smartAccount,
           });
         } catch (error) {
@@ -1435,7 +1431,7 @@ export const SendConfirm = () => {
           }
           throw error;
         } finally {
-          setIsPqSigning(false);
+          setSigningAuthenticator(undefined);
         }
       };
 
@@ -3091,10 +3087,14 @@ export const SendConfirm = () => {
               </button>
             </div>
           )}
-          <DeviceWaitingBanner account={activeAccount} show={loading} />
+          <DeviceWaitingBanner
+            account={activeAccount}
+            show={loading}
+            waitingForPasskey={signingAuthenticator === 'p256-webauthn'}
+          />
           <PqSigningOverlay
             expectedSeconds={90}
-            show={isPqSigning}
+            show={signingAuthenticator === 'slh-dsa'}
             subtitle={t('settings.slhDsaSigningOverlayDescription')}
             title={t('settings.slhDsaSigningInProgress')}
             warningSeconds={180}
