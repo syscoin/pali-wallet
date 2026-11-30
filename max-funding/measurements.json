@@ -134,6 +134,34 @@
       52
     ],
     "signed": false,
-    "broadcast": false
+    "broadcast": false,
+    "largestDynamicType": {
+      "widthPt": 280,
+      "heightPt": 106.67,
+      "visibleText": "7/25",
+      "accessibleLabel": "Vérification 7/25"
+    }
+  },
+  "android": {
+    "platform": "Android API 35 emulator",
+    "fixture": "NativeUtxoSendScreen and local 25-parent transaction fixture",
+    "contentWidthDp": 320,
+    "locale": "fr",
+    "fontScale": [
+      1.0,
+      2.0
+    ],
+    "normalVisibleText": "Vérification 7/25",
+    "largeVisibleText": "7/25",
+    "largeAccessibleLabel": "Vérification 7/25",
+    "largeAccessibilityBusy": true,
+    "buttonBoundsUnchanged": [
+      true,
+      true
+    ],
+    "reachedConfirm": [
+      true,
+      true
+    ]
   }
 }
