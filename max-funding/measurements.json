@@ -163,5 +163,43 @@
       true,
       true
     ]
+  },
+  "activityReplacement": {
+    "source": "a45b9e6a0db3613570f106957d0a7e2262339983",
+    "fixture": "Production Chromium extension and isolated synthetic Blockbook, local signing and fee verification",
+    "checks": [
+      "original input spent by each replacement",
+      "valid wallet signature over each accepted transaction",
+      "exact reviewed fee",
+      "Speed Up preserved recipient and amount",
+      "Cancel sent every output back to the wallet",
+      "Activity showed each accepted replacement and its predecessor"
+    ],
+    "runs": [
+      {
+        "scenario": "Healthy provider",
+        "pass": true,
+        "elapsedSeconds": 5.9,
+        "injectedHttp429": 0,
+        "acceptedSyntheticTransactions": 3,
+        "extraTransactionsAfterDismissal": 0
+      },
+      {
+        "scenario": "Review read throttled",
+        "pass": true,
+        "elapsedSeconds": 12.4,
+        "injectedHttp429": 5,
+        "acceptedSyntheticTransactions": 3,
+        "extraTransactionsAfterDismissal": 0
+      },
+      {
+        "scenario": "Confirm read throttled",
+        "pass": true,
+        "elapsedSeconds": 15.6,
+        "injectedHttp429": 11,
+        "acceptedSyntheticTransactions": 3,
+        "extraTransactionsAfterDismissal": 0
+      }
+    ]
   }
 }
