@@ -21,7 +21,7 @@ import {
   installUtxoFixtureRoutes,
   startUtxoFixtureServer,
   UTXO_FIXTURE_SEED,
-  verifyCompletedSponsor,
+  verifyCompletedFixture,
   verifyFixtureSignature,
 } from '../harness/utxoFixture';
 
@@ -172,7 +172,11 @@ test('offline UTXO: normal sign, cancel, and mixed-owner sponsor boundary', asyn
           )
         ).toBe(true);
         result = {
-          completedSyntheticTxid: verifyCompletedSponsor(fixture, partial),
+          completedSyntheticTxid: verifyCompletedFixture(
+            fixture,
+            partial,
+            'mixed'
+          ),
           chainBroadcast: false,
         };
         expect(routes.deniedWrites).toEqual([]);

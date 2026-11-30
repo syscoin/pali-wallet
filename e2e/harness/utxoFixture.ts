@@ -342,11 +342,15 @@ export function verifyFixtureSignature(
   return psbt;
 }
 
-export function verifyCompletedSponsor(fixture: UtxoFixture, psbt: any) {
-  return verifyCompletedWitnesses(psbt.extractTransaction(), [
-    { address: fixture.userAddress, value: BigInt(100000) },
-    { address: fixture.sponsorAddress, value: BigInt(100000) },
-  ]);
+export function verifyCompletedFixture(
+  fixture: UtxoFixture,
+  psbt: any,
+  expected: 'single' | 'mixed'
+) {
+  const prevouts = [{ address: fixture.userAddress, value: BigInt(100000) }];
+  if (expected === 'mixed')
+    prevouts.push({ address: fixture.sponsorAddress, value: BigInt(100000) });
+  return verifyCompletedWitnesses(psbt.extractTransaction(), prevouts);
 }
 
 function verifyCompletedWitnesses(
