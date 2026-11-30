@@ -11004,12 +11004,13 @@ class MainController {
         if (transactionBinding) {
           signedTransaction = transactionBinding.bindSigned(verifiedSignedPsbt);
         } else {
-          const transaction = extractUtxoSignedTransaction(verifiedSignedPsbt);
+          const { transaction, feeSatoshis } =
+            extractUtxoSignedTransaction(verifiedSignedPsbt);
           signedTransaction = Object.freeze({
             txid: transaction.getId(),
             rawTransaction: transaction.toHex(),
             outpoints: Object.freeze(utxoInputOutpoints(transaction.ins)),
-            feeSatoshis: verifiedSignedPsbt.getFee().toString(),
+            feeSatoshis,
             virtualSize: transaction.virtualSize(),
           });
         }

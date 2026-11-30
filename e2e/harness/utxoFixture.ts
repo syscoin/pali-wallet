@@ -1,10 +1,13 @@
 import * as ecc from '@bitcoinerlab/secp256k1';
 import { findUtxoCoinByRegistration } from '@sidhujag/sysweb3-network/cjs/coin-utils.js';
 import http from 'http';
-import { utils as sys } from 'syscoinjs-lib';
+import { syscoin as Syscoin, utils as sys } from 'syscoinjs-lib';
+import { bufferUtils } from 'syscointx-js';
 
+import { SYSX_ASSET_GUID } from '../../source/shared/syscoinAssetIds';
 import { getSyscoinUTXOTestnetNetwork } from '../../source/utils/defaultNetworks';
 
+import { expectedProviderIdentity } from './extensionVersion';
 import type { BrowserContext } from '@playwright/test';
 
 // Public synthetic seed. Never use it on a public chain. No real UTXOs exist.
@@ -111,9 +114,120 @@ export function createUtxoFixture(nativeBalanceSatoshis = '100000') {
 
 export type UtxoFixture = ReturnType<typeof createUtxoFixture>;
 
+export async function createSysxBurnFixture(fixture: UtxoFixture) {
+  const amount = '1000000'; // 0.01 SYSX, held in a dust-sized mint output.
+  const asset = {
+    assetGuid: SYSX_ASSET_GUID,
+    symbol: 'SYSX',
+    assetType: 'SYSX',
+    decimals: 8,
+    maxSupply: '0',
+  };
+  const mint = new bitcoin.Transaction();
+  mint.version = 140;
+  mint.addInput(Buffer.alloc(32, 24), 0);
+  mint.addOutput(
+    bitcoin.address.toOutputScript(fixture.userAddress, network),
+    BigInt(294)
+  );
+  const allocation = bufferUtils.serializeAssetAllocations([
+    {
+      assetGuid: asset.assetGuid,
+      values: [{ n: 0, value: new sys.BN(amount) }],
+    },
+  ]);
+  const proof = bufferUtils.serializeMintSyscoin({
+    ethtxid: Buffer.alloc(32),
+    blockhash: Buffer.alloc(32),
+    txpos: 0,
+    txparentnodes: Buffer.alloc(32),
+    txpath: Buffer.alloc(1),
+    receiptpos: 0,
+    receiptparentnodes: Buffer.alloc(32),
+    txroot: Buffer.alloc(32),
+    receiptroot: Buffer.alloc(32),
+  });
+  mint.addOutput(
+    bitcoin.payments.embed({ data: [Buffer.concat([allocation, proof])] })
+      .output!,
+    BigInt(0)
+  );
+  const parents = [mint, fixture.parentTxs[0]];
+  const sdk = new Syscoin(undefined, null, network);
+  const { psbt, assets } = await sdk.assetAllocationBurn(
+    { ethaddress: Buffer.alloc(0) },
+    { rbf: true },
+    new Map([
+      [
+        asset.assetGuid,
+        {
+          changeAddress: fixture.userAddress,
+          outputs: [
+            { address: fixture.userAddress, value: new sys.BN(amount) },
+          ],
+        },
+      ],
+    ]),
+    fixture.userAddress,
+    new sys.BN(10),
+    fixture.userXpub,
+    {
+      utxos: parents.map((parent, index) => ({
+        txid: parent.getId(),
+        vout: 0,
+        value: parent.outs[0].value.toString(),
+        address: fixture.userAddress,
+        path: UTXO_FIXTURE_PATH,
+        confirmations: 10,
+        ...(index === 0 && {
+          assetInfo: { assetGuid: asset.assetGuid, value: amount },
+        }),
+      })),
+      assets: [asset],
+    }
+  );
+  const prevouts = psbt.txInputs.map(
+    (input: { hash: Uint8Array }, index: number) => {
+      const parent = parents.find((tx) =>
+        Buffer.from(input.hash).equals(tx.getHash())
+      );
+      if (!parent) throw new Error('Unexpected burn fixture input');
+      psbt.updateInput(index, { nonWitnessUtxo: parent.toBuffer() });
+      return { address: fixture.userAddress, value: parent.outs[0].value };
+    }
+  );
+  const reviewed = unsignedHex(psbt);
+  return {
+    envelope: sys.exportPsbtToJson(psbt, assets),
+    readState: () => ({
+      assets: { [asset.assetGuid]: asset },
+      rawTransactions: {
+        [mint.getId()]: {
+          txid: mint.getId(),
+          hex: mint.toHex(),
+          confirmations: 10,
+        },
+      },
+    }),
+    acceptBroadcast(raw: string) {
+      const tx = bitcoin.Transaction.fromHex(raw);
+      const unsigned = tx.clone();
+      unsigned.stripWitnesses();
+      if (
+        tx.version !== 138 ||
+        tx.outs[0]?.value !== BigInt(amount) ||
+        unsigned.toHex() !== reviewed
+      )
+        throw new Error('The broadcast must match the reviewed SYSX burn');
+      return { result: verifyCompletedWitnesses(tx, prevouts) };
+    },
+  };
+}
+
 // Read-only scenario data is supplied by a journey, never by the extension.
 // Exact origin, account and transaction allowlists still apply to every read.
 export type UtxoFixtureReadState = {
+  assets?: Record<string, unknown>;
   balance?: string;
   estimateFee?: string;
   omitUnconfirmedBalance?: boolean;
@@ -228,8 +342,23 @@ export function verifyFixtureSignature(
   return psbt;
 }
 
-export function verifyCompletedSponsor(fixture: UtxoFixture, psbt: any) {
-  const tx = psbt.extractTransaction();
+export function verifyCompletedFixture(
+  fixture: UtxoFixture,
+  psbt: any,
+  expected: 'single' | 'mixed'
+) {
+  const prevouts = [{ address: fixture.userAddress, value: BigInt(100000) }];
+  if (expected === 'mixed')
+    prevouts.push({ address: fixture.sponsorAddress, value: BigInt(100000) });
+  return verifyCompletedWitnesses(psbt.extractTransaction(), prevouts);
+}
+
+function verifyCompletedWitnesses(
+  tx: any,
+  prevouts: { address: string; value: bigint }[]
+) {
+  if (tx.ins.length !== prevouts.length)
+    throw new Error('Unexpected synthetic inputs');
   tx.ins.forEach((input: any, index: number) => {
     if (input.script.length !== 0)
       throw new Error('Unexpected completed native scriptSig');
@@ -239,21 +368,20 @@ export function verifyCompletedSponsor(fixture: UtxoFixture, psbt: any) {
       signature = bitcoin.script.signature.decode(encoded);
     const address = bitcoin.payments.p2wpkh({ pubkey, network }).address;
     if (
-      address !==
-        (index === 0 ? fixture.userAddress : fixture.sponsorAddress) ||
+      address !== prevouts[index].address ||
       signature.hashType !== 1 ||
       !ecc.verify(
         tx.hashForWitnessV0(
           index,
           bitcoin.payments.p2pkh({ pubkey, network }).output!,
-          BigInt(100000),
+          prevouts[index].value,
           1
         ),
         pubkey,
         signature.signature
       )
     ) {
-      throw new Error('Invalid completed sponsor witness');
+      throw new Error('Invalid completed fixture witness');
     }
   });
   return tx.getId();
@@ -278,6 +406,9 @@ export function fixtureRead(
       backend: { chain: 'test', blocks: 1 },
     };
   if (url.pathname === '/api/v2/block-index/0') return { blockHash: genesis };
+  const assetGuid = url.pathname.match(/^\/api\/v2\/asset\/(\d+)$/)?.[1];
+  if (assetGuid && state.assets?.[assetGuid])
+    return { asset: state.assets[assetGuid] };
   if (ownIdentifier('/api/v2/xpub/') || ownIdentifier('/api/v2/address/'))
     return {
       address: decodeURIComponent(url.pathname.split('/').pop()!),
@@ -353,7 +484,9 @@ window.__paliConformance={requests:[]};
 window.__paliConformanceProvider={request:async args=>{
  const row={id:window.__paliConformance.requests.length,method:args.method,params:args.params,started:Date.now()};
  window.__paliConformance.requests.push(row);
- try{return row.result=await window.pali.request(args);}catch(e){row.error={code:e.code,message:String(e.message)};throw e;}
+ try{return row.result=await window[${JSON.stringify(
+   expectedProviderIdentity(process.env).sysProviderKey
+ )}].request(args);}catch(e){row.error={code:e.code,message:String(e.message)};throw e;}
  finally{row.settled=true;row.durationMs=Date.now()-row.started;}
 }};</script>`;
 

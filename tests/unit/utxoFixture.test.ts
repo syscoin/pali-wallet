@@ -14,7 +14,7 @@ import {
   importFixturePsbt,
   startUtxoFixtureServer,
   UTXO_FIXTURE_SEED,
-  verifyCompletedSponsor,
+  verifyCompletedFixture,
   verifyFixtureSignature,
 } from '../../e2e/harness/utxoFixture';
 
@@ -77,7 +77,9 @@ describe('offline UTXO browser fixture', () => {
     const f = createUtxoFixture();
     const signed = await f.signUserOffline(importFixturePsbt(f.mixed));
     expect(signed.data.inputs[1].finalScriptWitness).toBeDefined();
-    expect(verifyCompletedSponsor(f, signed)).toMatch(/^[0-9a-f]{64}$/);
+    expect(verifyCompletedFixture(f, signed, 'mixed')).toMatch(
+      /^[0-9a-f]{64}$/
+    );
     expect(() =>
       verifyFixtureSignature(f, exportFixturePsbt(signed), true)
     ).toThrow('sponsor input');
@@ -122,7 +124,12 @@ describe('offline UTXO browser fixture', () => {
     const signed = await f.signUserOffline(importFixturePsbt(f.single));
     const response = exportFixturePsbt(signed);
     expect(verifyFixtureSignature(f, response, false)).toBeTruthy();
-    expect(verifyCompletedSponsor(f, signed)).toMatch(/^[0-9a-f]{64}$/);
+    expect(verifyCompletedFixture(f, signed, 'single')).toMatch(
+      /^[0-9a-f]{64}$/
+    );
+    expect(() => verifyCompletedFixture(f, signed, 'mixed')).toThrow(
+      'Unexpected synthetic inputs'
+    );
     const mutated = importFixturePsbt(response);
     const originalWitness = Buffer.from(
       mutated.data.inputs[0].finalScriptWitness
@@ -134,7 +141,7 @@ describe('offline UTXO browser fixture', () => {
     expect(() =>
       verifyFixtureSignature(f, exportFixturePsbt(mutated), false)
     ).toThrow('Unexpected native user scriptSig');
-    expect(() => verifyCompletedSponsor(f, mutated)).toThrow(
+    expect(() => verifyCompletedFixture(f, mutated, 'single')).toThrow(
       'Unexpected completed native scriptSig'
     );
     expect(verifyFixtureSignature(f, response, false)).toBeTruthy();
@@ -145,7 +152,9 @@ describe('offline UTXO browser fixture', () => {
     const completed = f.finishSponsor(
       importFixturePsbt(await signWithCurrentKeyring(f))
     );
-    expect(verifyCompletedSponsor(f, completed)).toMatch(/^[0-9a-f]{64}$/);
+    expect(verifyCompletedFixture(f, completed, 'mixed')).toMatch(
+      /^[0-9a-f]{64}$/
+    );
     // Reimport the response so bitcoinjs does not reuse its extracted-tx cache.
     const mutated = importFixturePsbt(exportFixturePsbt(completed));
     const originalWitness = Buffer.from(
@@ -155,7 +164,7 @@ describe('offline UTXO browser fixture', () => {
     expect(Buffer.from(mutated.data.inputs[1].finalScriptWitness)).toEqual(
       originalWitness
     );
-    expect(() => verifyCompletedSponsor(f, mutated)).toThrow(
+    expect(() => verifyCompletedFixture(f, mutated, 'mixed')).toThrow(
       'Unexpected completed native scriptSig'
     );
   });
@@ -196,7 +205,7 @@ describe('offline UTXO browser fixture', () => {
     expect(
       Buffer.from(psbt.data.inputs[0].finalScriptWitness).equals(witness)
     ).toBe(true);
-    expect(verifyCompletedSponsor(f, psbt)).toMatch(/^[0-9a-f]{64}$/);
+    expect(verifyCompletedFixture(f, psbt, 'mixed')).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it.each(['missing', 'fingerprint', 'path', 'public key'])(
@@ -237,7 +246,7 @@ describe('offline UTXO browser fixture', () => {
     expect(signed.data.inputs[1].bip32Derivation).toBeUndefined();
     expect(signed.data.inputs[1].finalScriptWitness).toBeUndefined();
     expect(signed.data.inputs[1].partialSig).toBeUndefined();
-    expect(verifyCompletedSponsor(f, f.finishSponsor(signed))).toMatch(
+    expect(verifyCompletedFixture(f, f.finishSponsor(signed), 'mixed')).toMatch(
       /^[0-9a-f]{64}$/
     );
   });
