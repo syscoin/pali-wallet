@@ -1,0 +1,59 @@
+{
+  "funding": "9ee0d07aae610e1e566fcc9d668d2756d72103bb307f40271d0b3348fc47be45",
+  "fundingBlock": "0a5bfaf897ffccf0c4fa81bf883c0416d04c035ca2a8a8795914fdb07ecc49e4",
+  "receipts": [
+    {
+      "version": 139,
+      "inputs": 1,
+      "txid": "170cf6338af5305541aad836d783f00ce8ec3c57d9ffa9aff27c7750f840572c",
+      "allowed": true
+    },
+    {
+      "version": 138,
+      "inputs": 2,
+      "txid": "1a3e04da2442a4b8b515b64253aae3ea97b87acd666d6d38cef59ed7d76a95a3",
+      "allowed": true
+    }
+  ],
+  "included": [
+    {
+      "version": 139,
+      "txid": "170cf6338af5305541aad836d783f00ce8ec3c57d9ffa9aff27c7750f840572c",
+      "block": "30a1fd5c5850daeede01401e3152459caaf08af2526746007b2dab4f11aab26b",
+      "confirmations": 1,
+      "outputs": [
+        {
+          "n": 0,
+          "amount": 0.4
+        },
+        {
+          "n": 1,
+          "amount": 0.00001,
+          "addr": "bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk"
+        }
+      ]
+    },
+    {
+      "version": 138,
+      "txid": "1a3e04da2442a4b8b515b64253aae3ea97b87acd666d6d38cef59ed7d76a95a3",
+      "block": "183267d735670ce5078f3ec2c3fc13933825e52133fe875cd7fd393ae73353d7",
+      "confirmations": 1,
+      "outputs": [
+        {
+          "n": 0,
+          "amount": 0.01,
+          "addr": "bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk"
+        },
+        {
+          "n": 1,
+          "amount": 0
+        },
+        {
+          "n": 2,
+          "amount": 0.0399862,
+          "addr": "bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk"
+        }
+      ]
+    }
+  ]
+}
