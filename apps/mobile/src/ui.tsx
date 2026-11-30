@@ -1,7 +1,7 @@
 import { IdlePressable } from './screens/IdleActivityBoundary';
 import { useNativeTranslation } from './platform/localization';
 import { useWelcomeBackdropMotion } from './screens/useWelcomeBackdropMotion';
-import React, { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { knownAssetIcon, type AssetIconIdentity } from '../../../source/shared/assetIconIdentity';
 import { CHAIN_IDS } from '../../../source/shared/evmNetworks';
 import { markNativeAssetIconFailed, nativeAssetIconKey, readNativeAssetIcon, subscribeNativeAssetIcon } from './portfolio/assetIconCache';
@@ -311,15 +311,9 @@ export function Coin({ id, size = 42, fallbackSymbol, asset, registrationHash }:
 
 function ProgressButtonTitle({ title, compactTitle, style }: { title: string; compactTitle: string; style: TextProps['style'] }) {
   const { width, fontScale } = useWindowDimensions();
-  const [clippedAt, setClippedAt] = useState<{ width: number; fontScale: number } | null>(null);
-  const compact = clippedAt?.width === width && clippedAt?.fontScale === fontScale;
-  // Measure the actual translated text while keeping the button a single line.
-  return <View style={{ flexShrink: 1, maxHeight: Math.ceil(22 * fontScale), overflow: 'hidden' }}>
-    <Text style={style} numberOfLines={compact ? 1 : undefined} adjustsFontSizeToFit={compact}
-      onTextLayout={event => {
-        if (!compact && event.nativeEvent.lines.length > 1) setClippedAt({ width, fontScale });
-      }}>{compact ? compactTitle : title}</Text>
-  </View>;
+  // Preserve the numeric count at large text sizes or on small screens.
+  const compact = fontScale >= 1.5 || width / fontScale < 300;
+  return <Text style={style} numberOfLines={1} adjustsFontSizeToFit>{compact ? compactTitle : title}</Text>;
 }
 
 type ButtonProps = {
