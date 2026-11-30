@@ -40,6 +40,7 @@ import {
   type SmartAccountExecutionIntent,
   type SmartAccountFeeQuote,
 } from 'utils/smartAccount';
+import { smartAccountPendingReviewKey } from 'utils/smartAccountErrors';
 
 import { AssetTransferSummary } from './components/AssetTransferSummary';
 import { useAssetTransferSummaries } from './useAssetTransferSummaries';
@@ -443,8 +444,11 @@ export const SendCalls = () => {
         setFeeQuoteNeedsRefresh(false);
       }
     };
-    quoteBatch().catch(() => {
-      if (!cancelled) setFeeQuoteError(t('send.unableToCalculateFees'));
+    quoteBatch().catch((error) => {
+      if (!cancelled)
+        setFeeQuoteError(
+          t(smartAccountPendingReviewKey(error) || 'send.unableToCalculateFees')
+        );
     });
     return () => {
       cancelled = true;
@@ -1007,13 +1011,15 @@ export const SendCalls = () => {
               }
             }
           }
-          const legacyKey = legacyEvmNonceErrorKey(error);
+          const reviewKey =
+            smartAccountPendingReviewKey(error) ||
+            legacyEvmNonceErrorKey(error);
           const errorMessage = unknown
             ? t('transactions.replay.unknown')
             : error?.message === SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED
             ? t('send.smartAccountPayerFeeExceeded')
-            : legacyKey
-            ? t(legacyKey)
+            : reviewKey
+            ? t(reviewKey)
             : getSafeSmartAccountCallErrorMessage(
                 error,
                 t('send.sendError'),

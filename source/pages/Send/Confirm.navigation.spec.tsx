@@ -147,9 +147,13 @@ jest.mock('components/index', () => ({
   IconButton: ({ children, onClick }: any) => (
     <button onClick={onClick}>{children}</button>
   ),
-  DeviceWaitingBanner: () => null,
+  DeviceWaitingBanner: jest.requireActual('components/DeviceWaitingBanner')
+    .DeviceWaitingBanner,
 }));
-jest.mock('components/Loading', () => ({ PqSigningOverlay: () => null }));
+jest.mock('components/Loading', () => ({
+  PqSigningOverlay: ({ show, title }: { show: boolean; title: string }) =>
+    show ? <div>{title}</div> : null,
+}));
 jest.mock('components/TransactionDetails', () => ({
   SyscoinTransactionDetailsFromPSBT: () => null,
 }));
@@ -1079,6 +1083,32 @@ it('uses trusted zero account-charge tank mode for native MAX without subtractin
   });
 });
 
+it.each([
+  [true, 'send.smartAccountPendingReview'],
+  [false, 'transactions.replay.unknown'],
+])(
+  'maps a Smart Account pending-state error on wallet submit (not broadcast: %s)',
+  async (transactionNotBroadcast, key) => {
+    prepareSmartAccountConfirmation();
+    mockHandleTransactionError.mockImplementationOnce(
+      jest.requireActual('utils/errorHandling').handleTransactionError
+    );
+    (signAndSubmitSmartAccountExecutions as jest.Mock).mockImplementation(
+      async (options) => {
+        await options.onBeforeSubmit();
+        throw Object.assign(new Error('SMART_ACCOUNT_PENDING_STATE'), {
+          transactionNotBroadcast,
+        });
+      }
+    );
+    render(<SendConfirm />);
+    await screen.findByText('0.00065 TSYS');
+    fireEvent.click(screen.getByRole('button', { name: 'buttons.confirm' }));
+    await waitFor(() => expect(mockAlert.error).toHaveBeenCalledWith(key));
+    expect(signAndSubmitSmartAccountExecutions).toHaveBeenCalledTimes(1);
+  }
+);
+
 it.each([undefined, false, true])(
   'preserves uncertain submission instead of refreshing a matching post-publication fee error (marker=%p)',
   async (marker) => {
@@ -1513,6 +1543,54 @@ it.each(['network', 'fee'])(
       })
     );
     expect(signAndSubmitSmartAccountExecutions).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['ecdsa', 'p256-webauthn'])(
+  'shows only the signer currently requested for an SLH-DSA + %s send',
+  async (secondSigner) => {
+    prepareSmartAccountConfirmation();
+    mockState.vault.accounts.HDAccount[0].smartAccount.auth = {
+      module: 'composite',
+    };
+    let finish!: () => void;
+    const submit = signAndSubmitSmartAccountExecutions as jest.Mock;
+    submit.mockImplementation(async () => {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return { hash: 'synthetic-sa-hash' };
+    });
+    render(<SendConfirm />);
+    const confirm = screen.getByRole('button', { name: 'buttons.confirm' });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    const {
+      onAuthenticatorSigningStarted: start,
+      onAuthenticatorSigningResolved: end,
+    } = submit.mock.calls[0][0];
+    const passkey = 'transactions.useYourPasskey';
+    const slh = 'settings.slhDsaSigningInProgress';
+
+    act(() => start('composite'));
+    expect(screen.queryByText(passkey)).toBeNull();
+    act(() => start('slh-dsa'));
+    expect(screen.getByText(slh)).toBeInTheDocument();
+    expect(screen.queryByText(passkey)).toBeNull();
+    act(() => end('slh-dsa'));
+    act(() => start(secondSigner));
+    expect(screen.queryByText(slh)).toBeNull();
+    if (secondSigner === 'p256-webauthn') {
+      expect(screen.getByText(passkey)).toBeInTheDocument();
+    } else {
+      expect(screen.queryByText(passkey)).toBeNull();
+    }
+    act(() => end(secondSigner));
+    expect(screen.queryByText(passkey)).toBeNull();
+    await act(async () => {
+      finish();
+    });
   }
 );
 

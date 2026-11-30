@@ -14,19 +14,15 @@ import { useTranslation } from 'react-i18next';
 export const DeviceWaitingBanner: React.FC<{
   account: any;
   show: boolean;
-}> = ({ account, show }) => {
+  waitingForPasskey?: boolean;
+}> = ({ account, show, waitingForPasskey = false }) => {
   const { t } = useTranslation();
 
   if (!show || !account) return null;
 
   const isHardware = account.isTrezorWallet || account.isLedgerWallet;
-  const authScheme =
-    account.smartAccount?.auth?.scheme || account.smartAccount?.auth?.module;
-  const usesPasskey =
-    account.isSmartAccount &&
-    (authScheme === 'p256-webauthn' || authScheme === 'composite');
-
-  if (!isHardware && !usesPasskey) return null;
+  if (!isHardware && !(account.isSmartAccount && waitingForPasskey))
+    return null;
 
   const deviceName = account.isTrezorWallet ? 'Trezor' : 'Ledger';
   const title = isHardware

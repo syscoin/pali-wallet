@@ -606,7 +606,7 @@
     "calculating": "Calculando...",
     "unableToLoad": "No se puede cargar",
     "smartAccountAuthorizationUnverified": "Pali no pudo verificar la autorización de la cuenta inteligente. Revisa Actividad antes de volver a intentarlo.",
-    "smartAccountPendingReview": "Una transacción guardada de la cuenta inteligente sigue sin resolverse. Abre Actividad para revisarla antes de enviar otra transacción.",
+    "smartAccountPendingReview": "Abre Actividad y comprueba si se confirmó la última transacción de tu cuenta inteligente antes de volver a intentarlo.",
     "smartAccountPayerPending": "Una transacción anterior de la cuenta que paga las comisiones debe confirmarse antes de continuar. Espera la confirmación y vuelve a intentarlo.",
     "requestedNativeValue": "Valor nativo solicitado",
     "feeEstimateReverted": "La red informó que la transacción se revirtió al estimar el gas.",

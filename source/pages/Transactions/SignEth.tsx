@@ -20,7 +20,10 @@ import { TypedOrderReview } from 'components/TypedOrderReview/TypedOrderReview';
 import { useQueryData, useUtils } from 'hooks/index';
 import { useController } from 'hooks/useController';
 import { RootState } from 'state/store';
-import { ISmartAccountMetadata } from 'types/network';
+import type {
+  ISmartAccountMetadata,
+  SmartAccountValidatorModule,
+} from 'types/network';
 import { IBlacklistCheckResult } from 'types/security';
 import { createTemporaryAlarm } from 'utils/alarmUtils';
 import { dispatchBackgroundEvent } from 'utils/browser';
@@ -63,7 +66,8 @@ const EthSign: React.FC<ISign> = () => {
   const [confirmed, setConfirmed] = useState(false);
   const [state, setState] = useState<string>('Details');
   const [errorMsg, setErrorMsg] = useState('');
-  const [isPqSigning, setIsPqSigning] = useState(false);
+  const [signingAuthenticator, setSigningAuthenticator] =
+    useState<SmartAccountValidatorModule['id']>();
   const [message, setMessage] = useState<string>('');
   const signingRef = React.useRef<'ready' | 'submitting' | 'completed'>(
     'ready'
@@ -351,16 +355,8 @@ const EthSign: React.FC<ISign> = () => {
         controllerEmitter,
         messageSignValidator: smartAccount.auth?.validator ?? '',
       }),
-      onAuthenticatorSigningResolved: (authenticator) => {
-        if (authenticator === 'slh-dsa') {
-          setIsPqSigning(false);
-        }
-      },
-      onAuthenticatorSigningStarted: (authenticator) => {
-        if (authenticator === 'slh-dsa') {
-          setIsPqSigning(true);
-        }
-      },
+      onAuthenticatorSigningResolved: () => setSigningAuthenticator(undefined),
+      onAuthenticatorSigningStarted: setSigningAuthenticator,
       smartAccount,
     });
 
@@ -1248,10 +1244,14 @@ const EthSign: React.FC<ISign> = () => {
 
           {/* Fixed button container at bottom */}
           <ToastActionFooter className="fixed bottom-0 left-0 right-0 bg-bkg-3 border-t border-brand-gray300 px-4 py-3 shadow-lg z-50">
-            <DeviceWaitingBanner account={activeAccount} show={loading} />
+            <DeviceWaitingBanner
+              account={activeAccount}
+              show={loading}
+              waitingForPasskey={signingAuthenticator === 'p256-webauthn'}
+            />
             <PqSigningOverlay
               expectedSeconds={90}
-              show={isPqSigning}
+              show={signingAuthenticator === 'slh-dsa'}
               subtitle={t('settings.slhDsaSigningOverlayDescription')}
               title={t('settings.slhDsaSigningInProgress')}
               warningSeconds={180}

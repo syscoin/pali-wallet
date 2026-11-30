@@ -17,6 +17,7 @@ import {
   EVM_SIGNED_STORAGE_FULL,
 } from './evmTransactionContext';
 import { SmartAccountPayerPendingError } from './smartAccount/executionSimulationError';
+import { getSmartAccountActionErrorMessage } from './smartAccountErrors';
 import { sanitizeErrorMessage } from './syscoinErrorSanitizer';
 
 jest.mock('utils/index', () => ({ truncate: (text: string) => text }));
@@ -46,6 +47,35 @@ describe.each(Object.keys(resources))(
       expect(alert.error).toHaveBeenCalledWith(
         i18n.t('send.smartAccountPayerPending')
       );
+    });
+
+    it('localizes pending Smart Account state in send and policy actions', () => {
+      const message = 'SMART_ACCOUNT_PENDING_STATE';
+      for (const error of [
+        new Error(message),
+        { message, transactionNotBroadcast: true },
+        message,
+      ]) {
+        const alert = { error: jest.fn() };
+        const guidance = i18n.t('send.smartAccountPendingReview');
+        expect(handleTransactionError(error, alert, i18n.t)).toBe(true);
+        expect(alert.error).toHaveBeenCalledWith(guidance);
+        expect(getSmartAccountActionErrorMessage(error, i18n.t)).toBe(guidance);
+      }
+      const unknown = { message, transactionNotBroadcast: false };
+      const alert = { error: jest.fn() };
+      expect(handleTransactionError(unknown, alert, i18n.t)).toBe(true);
+      expect(alert.error).toHaveBeenCalledWith(
+        i18n.t('transactions.replay.unknown')
+      );
+      expect(getSmartAccountActionErrorMessage(unknown, i18n.t)).toBe(
+        i18n.t('transactions.replay.unknown')
+      );
+      const wrapped = new Error(`RPC failed: ${message}`);
+      expect(getSmartAccountActionErrorMessage(wrapped, i18n.t)).toBe(
+        wrapped.message
+      );
+      expect(i18n.exists('send.smartAccountPendingReview')).toBe(true);
     });
 
     it('routes a definite saved-nonce conflict to localized Activity guidance', () => {

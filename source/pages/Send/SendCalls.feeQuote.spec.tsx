@@ -235,23 +235,52 @@ it('requires explicit fee refresh and a new approval after a fresh quote grows',
   expect(mockSubmit).toHaveBeenCalledTimes(1);
 });
 
-it('surfaces a preparation failure without signing and permits explicit retry', async () => {
-  mockQuote.mockRejectedValue(new Error('No validated fee data'));
-  render(<SendCalls />);
-  await waitFor(() =>
-    expect(
+it.each([
+  ['No validated fee data', 'send.unableToCalculateFees'],
+  ['SMART_ACCOUNT_PENDING_STATE', 'send.smartAccountPendingReview'],
+])(
+  'surfaces batch preparation failure %s without signing and permits explicit retry',
+  async (reason, guidance) => {
+    mockQuote.mockRejectedValue(new Error(reason));
+    render(<SendCalls />);
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'send.refreshFeeQuote' })
+      ).toBeTruthy()
+    );
+    expect(sign().disabled).toBe(true);
+    expect(screen.getByText('send.feeUnavailable')).toBeVisible();
+    expect(screen.getByText(guidance)).toBeVisible();
+    expect(screen.queryByText('send.calculating')).not.toBeInTheDocument();
+    expect(mockSubmit).not.toHaveBeenCalled();
+    mockQuote.mockResolvedValue(quote());
+    fireEvent.click(
       screen.getByRole('button', { name: 'send.refreshFeeQuote' })
-    ).toBeTruthy()
-  );
-  expect(sign().disabled).toBe(true);
-  expect(screen.getByText('send.feeUnavailable')).toBeVisible();
-  expect(screen.queryByText('send.calculating')).not.toBeInTheDocument();
-  expect(mockSubmit).not.toHaveBeenCalled();
-  mockQuote.mockResolvedValue(quote());
-  fireEvent.click(screen.getByRole('button', { name: 'send.refreshFeeQuote' }));
-  await ready();
-  expect(screen.queryByText('send.feeUnavailable')).not.toBeInTheDocument();
-});
+    );
+    await ready();
+    expect(screen.queryByText('send.feeUnavailable')).not.toBeInTheDocument();
+  }
+);
+
+it.each([
+  [true, 'send.smartAccountPendingReview'],
+  [false, 'transactions.replay.unknown'],
+])(
+  'maps a pending-state error on batch submit (not broadcast: %s)',
+  async (transactionNotBroadcast, key) => {
+    mockSubmit.mockImplementationOnce(async (params) => {
+      await params.onBeforeSubmit({ executionContextId: 'prepared' });
+      throw Object.assign(new Error('SMART_ACCOUNT_PENDING_STATE'), {
+        transactionNotBroadcast,
+      });
+    });
+    render(<SendCalls />);
+    await ready();
+    fireEvent.click(sign());
+    await waitFor(() => expect(mockAlert.error).toHaveBeenCalledWith(key));
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+  }
+);
 
 it('requires a fresh quoted context after definite payer-signing cancellation, without automatically signing again', async () => {
   mockQuote.mockResolvedValueOnce({

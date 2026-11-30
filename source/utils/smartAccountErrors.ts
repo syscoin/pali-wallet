@@ -36,6 +36,16 @@ export const isSmartAccountPendingReviewError = (error: unknown): boolean => {
   );
 };
 
+export const smartAccountPendingReviewKey = (error: unknown) => {
+  if (!isSmartAccountPendingReviewError(error)) return undefined;
+  return typeof error === 'object' &&
+    error !== null &&
+    Object.getOwnPropertyDescriptor(error, 'transactionNotBroadcast')?.value ===
+      false
+    ? 'transactions.replay.unknown'
+    : 'send.smartAccountPendingReview';
+};
+
 /**
  * Shared smart-account (ERC-4337) error classification helpers.
  *
@@ -231,16 +241,18 @@ export const isRawRpcRevertMessage = (message: string): boolean => {
 
 export const getSmartAccountActionErrorMessage = (
   error: unknown,
-  fallback: string,
-  gasMessage: string,
-  slhDsaLocalSignerMessage = fallback
+  t: (key: string) => string,
+  fallback = t('send.cantCompleteTxs'),
+  gasMessage = t('send.insufficientFundsForGas')
 ): string => {
   if ((error as any)?.code === 'PALI_INVALID_WALLET_SESSION') return fallback;
+  const pendingKey = smartAccountPendingReviewKey(error);
+  if (pendingKey) return t(pendingKey);
   if (isSmartAccountPrefundError(error) || isNativeGasError(error)) {
     return gasMessage;
   }
   if (isSLHDSALocalSignerMissingError(error)) {
-    return slhDsaLocalSignerMessage;
+    return t('settings.slhDsaLocalSignerMissing');
   }
 
   const message = (error as any)?.message;

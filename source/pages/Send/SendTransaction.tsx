@@ -20,7 +20,6 @@ import {
 } from '../../shared/approval';
 import { decodeAssetTransfer } from '../../shared/assetTransfer';
 import { createAssetTransferDisplay } from '../../shared/assetTransferDisplay';
-import type { FailedDappFeeRequest } from '../../shared/dappFeeReviewError';
 import { parseErc20Decimals } from '../../shared/erc20';
 import {
   evmDappFeeChoiceMatches,
@@ -37,6 +36,7 @@ import { useQueryData, useUtils } from 'hooks/index';
 import { useController } from 'hooks/useController';
 import store, { RootState } from 'state/store';
 import { selectEnsNameToAddress } from 'state/vault/selectors';
+import type { SmartAccountValidatorModule } from 'types/network';
 import {
   ICustomFeeParams,
   IDecodedTx,
@@ -74,6 +74,7 @@ import {
   SMART_ACCOUNT_FEE_QUOTE_CHANGED,
   type SmartAccountFeeOverrides,
 } from 'utils/smartAccount';
+import { smartAccountPendingReviewKey } from 'utils/smartAccountErrors';
 import { omitTransactionObjectData } from 'utils/transactions';
 import { validateTransactionDataValue } from 'utils/validateTransactionDataValue';
 
@@ -88,6 +89,7 @@ import { EditApprovedAllowanceValueModal } from './EditApprovedAllowanceValueMod
 import { EditPriorityModal } from './EditPriority';
 import { tabComponents, tabElements } from './mockedComponentsData/mockedTabs';
 import { useAssetTransferSummaries } from './useAssetTransferSummaries';
+import type { FailedDappFeeRequest } from '../../shared/dappFeeReviewError';
 
 type GenericFeeQuote = Readonly<{
   feeComparison: EvmDappFeeComparison;
@@ -289,7 +291,8 @@ export const SendTransaction = () => {
   const closeTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
-  const [isPqSigning, setIsPqSigning] = useState<boolean>(false);
+  const [signingAuthenticator, setSigningAuthenticator] =
+    useState<SmartAccountValidatorModule['id']>();
   const [initialLoading, setInitialLoading] = useState<boolean>(true);
   const [initialReviewError, setInitialReviewError] = useState<string>();
   const [failedFeeView, setFailedFeeView] = useState<{
@@ -948,7 +951,7 @@ export const SendTransaction = () => {
       alert.error(t('send.invalidFeeRate'));
       return;
     }
-    setIsPqSigning(false);
+    setSigningAuthenticator(undefined);
     setLoading(true);
 
     let balance = Number(activeAccount?.balances?.ethereum || 0);
@@ -1053,16 +1056,9 @@ export const SendTransaction = () => {
             expectedContext: approvedContext,
             onPrepared: assertApprovedQuoteCurrent,
             onBeforeSubmit: async () => assertApprovedQuoteCurrent(),
-            onAuthenticatorSigningResolved: (authenticator) => {
-              if (authenticator === 'slh-dsa') {
-                setIsPqSigning(false);
-              }
-            },
-            onAuthenticatorSigningStarted: (authenticator) => {
-              if (authenticator === 'slh-dsa') {
-                setIsPqSigning(true);
-              }
-            },
+            onAuthenticatorSigningResolved: () =>
+              setSigningAuthenticator(undefined),
+            onAuthenticatorSigningStarted: setSigningAuthenticator,
             smartAccount: activeAccount.smartAccount,
           });
         } else {
@@ -1203,7 +1199,7 @@ export const SendTransaction = () => {
         }
         return error;
       } finally {
-        setIsPqSigning(false);
+        setSigningAuthenticator(undefined);
       }
     } else {
       setLoading(false);
@@ -1239,7 +1235,7 @@ export const SendTransaction = () => {
       // uncaught promise or permanently disabling cancellation.
       if (mountedRef.current && generation === closeGenerationRef.current) {
         setLoading(false);
-        setIsPqSigning(false);
+        setSigningAuthenticator(undefined);
         logError('preparation failed', 'Transaction', error);
         alert.error(
           t(
@@ -1587,6 +1583,11 @@ export const SendTransaction = () => {
                 ? 'send.insufficientFundsForGas'
                 : 'send.unableToCalculateFees'
             );
+            return;
+          }
+          const pendingKey = smartAccountPendingReviewKey(e);
+          if (pendingKey) {
+            setInitialReviewError(pendingKey);
             return;
           }
           logError('error getting fees', 'Transaction', e);
@@ -2464,10 +2465,14 @@ export const SendTransaction = () => {
 
           {/* Fixed button container at bottom */}
           <ToastActionFooter className="fixed bottom-0 left-0 right-0 bg-bkg-3 border-t border-brand-gray300 px-4 py-3 shadow-lg z-50">
-            <DeviceWaitingBanner account={activeAccount} show={loading} />
+            <DeviceWaitingBanner
+              account={activeAccount}
+              show={loading}
+              waitingForPasskey={signingAuthenticator === 'p256-webauthn'}
+            />
             <PqSigningOverlay
               expectedSeconds={90}
-              show={isPqSigning}
+              show={signingAuthenticator === 'slh-dsa'}
               subtitle={t('settings.slhDsaSigningOverlayDescription')}
               title={t('settings.slhDsaSigningInProgress')}
               warningSeconds={180}

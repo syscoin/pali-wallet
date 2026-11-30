@@ -260,14 +260,7 @@ export const SmartAccountModuleConsent = () => {
         if (!cancelled) setCheckedScope(scopeKey);
       } catch (err: any) {
         if (!cancelled) {
-          setError(
-            getSmartAccountActionErrorMessage(
-              err,
-              t('send.cantCompleteTxs'),
-              t('send.insufficientFundsForGas'),
-              t('settings.slhDsaLocalSignerMissing')
-            )
-          );
+          setError(getSmartAccountActionErrorMessage(err, t));
         }
       } finally {
         if (!cancelled) setChecking(false);
@@ -484,12 +477,7 @@ export const SmartAccountModuleConsent = () => {
                   ? 'smartAccountHub.moduleMetadataSaveFailed'
                   : 'smartAccountHub.moduleMetadataRemoveFailed'
               )
-            : getSmartAccountActionErrorMessage(
-                err,
-                t('send.cantCompleteTxs'),
-                t('send.insufficientFundsForGas'),
-                t('settings.slhDsaLocalSignerMissing')
-              )
+            : getSmartAccountActionErrorMessage(err, t)
         );
       }
     } finally {

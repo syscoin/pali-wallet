@@ -102,7 +102,7 @@ import {
   isGuardianRecoveryPolicyChangedError,
   isGuardianRecoveryNotReadyError,
   isNativeGasError,
-  isSmartAccountPendingReviewError,
+  smartAccountPendingReviewKey,
   isSmartAccountPrefundError,
   isSmartAccountSignatureError,
 } from 'utils/smartAccountErrors';
@@ -353,6 +353,7 @@ const SmartAccountPolicy = () => {
     entry: string;
     message:
       | 'send.smartAccountPendingReview'
+      | 'transactions.replay.unknown'
       | 'send.smartAccountAuthorizationUnverified';
   }>();
   const guardianObservationScope = JSON.stringify([
@@ -1690,15 +1691,14 @@ const SmartAccountPolicy = () => {
       if (isCurrentUi()) alert.success(t('settings.smartAccountRegistered'));
     } catch (error: any) {
       if (!isCurrentUi()) return;
+      const reviewKey = smartAccountPendingReviewKey(error);
       if (
-        isSmartAccountPendingReviewError(error) ||
+        reviewKey ||
         error?.message === 'SMART_ACCOUNT_AUTHORIZATION_CORRUPT'
       ) {
         setRegistrationReview({
           entry: metadataEntryKey,
-          message: isSmartAccountPendingReviewError(error)
-            ? 'send.smartAccountPendingReview'
-            : 'send.smartAccountAuthorizationUnverified',
+          message: reviewKey || 'send.smartAccountAuthorizationUnverified',
         });
         return;
       }
@@ -1707,12 +1707,7 @@ const SmartAccountPolicy = () => {
         alert.error(
           error?.message === SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED
             ? t('send.smartAccountPayerFeeExceeded')
-            : getSmartAccountActionErrorMessage(
-                error,
-                t('send.cantCompleteTxs'),
-                t('send.insufficientFundsForGas'),
-                t('settings.slhDsaLocalSignerMissing')
-              )
+            : getSmartAccountActionErrorMessage(error, t)
         );
       }
     } finally {
@@ -1897,12 +1892,7 @@ const SmartAccountPolicy = () => {
         const message =
           isSmartAccountPrefundError(error) || isNativeGasError(error)
             ? t('settings.smartAccountNeedsGasForAuthenticatorUpdate')
-            : getSmartAccountActionErrorMessage(
-                error,
-                t('send.cantCompleteTxs'),
-                t('send.insufficientFundsForGas'),
-                t('settings.slhDsaLocalSignerMissing')
-              );
+            : getSmartAccountActionErrorMessage(error, t);
         alert.error(message);
       }
     } finally {
@@ -2042,14 +2032,7 @@ const SmartAccountPolicy = () => {
       if (!isCurrentUi()) return;
       const wasHandled = handleWalletLockedError(error);
       if (!wasHandled) {
-        alert.error(
-          getSmartAccountActionErrorMessage(
-            error,
-            t('send.cantCompleteTxs'),
-            t('send.insufficientFundsForGas'),
-            t('settings.slhDsaLocalSignerMissing')
-          )
-        );
+        alert.error(getSmartAccountActionErrorMessage(error, t));
       }
     } finally {
       if (walletAuthenticatorBusy.current === run)
@@ -2223,12 +2206,7 @@ const SmartAccountPolicy = () => {
         const message =
           isSmartAccountPrefundError(error) || isNativeGasError(error)
             ? t('settings.smartAccountNeedsGasForAuthenticatorUpdate')
-            : getSmartAccountActionErrorMessage(
-                error,
-                t('send.cantCompleteTxs'),
-                t('send.insufficientFundsForGas'),
-                t('settings.slhDsaLocalSignerMissing')
-              );
+            : getSmartAccountActionErrorMessage(error, t);
         alert.error(message);
       }
     } finally {
@@ -2271,14 +2249,7 @@ const SmartAccountPolicy = () => {
         if (!isCurrentUi()) return;
         const wasHandled = handleWalletLockedError(error);
         if (!wasHandled) {
-          alert.error(
-            getSmartAccountActionErrorMessage(
-              error,
-              t('send.cantCompleteTxs'),
-              t('send.insufficientFundsForGas'),
-              t('settings.slhDsaLocalSignerMissing')
-            )
-          );
+          alert.error(getSmartAccountActionErrorMessage(error, t));
         }
       })
       .finally(() => {
@@ -3155,9 +3126,9 @@ const SmartAccountPolicy = () => {
             ? t('settings.smartAccountGuardianRecoveryAlreadyStarted')
             : getSmartAccountActionErrorMessage(
                 error,
+                t,
                 t('settings.smartAccountGuardianRecoveryStartFailed'),
-                t('settings.smartAccountGuardianRecoveryGuardianNeedsGas'),
-                t('settings.slhDsaLocalSignerMissing')
+                t('settings.smartAccountGuardianRecoveryGuardianNeedsGas')
               );
 
         alert.error(errorMessage);
@@ -3431,9 +3402,8 @@ const SmartAccountPolicy = () => {
                 })
             : getSmartAccountActionErrorMessage(
                 error,
-                t('settings.smartAccountGuardianRecoveryFinalizeFailed'),
-                t('send.insufficientFundsForGas'),
-                t('settings.slhDsaLocalSignerMissing')
+                t,
+                t('settings.smartAccountGuardianRecoveryFinalizeFailed')
               );
 
         alert.error(errorMessage);
@@ -3824,8 +3794,8 @@ const SmartAccountPolicy = () => {
                 </p>
                 <span className="shrink-0 rounded-full bg-brand-blue500 bg-opacity-20 px-2 py-1 text-[10px] font-semibold text-brand-blue100">
                   {registrationNeedsReview &&
-                  registrationReview.message ===
-                    'send.smartAccountPendingReview'
+                  registrationReview.message !==
+                    'send.smartAccountAuthorizationUnverified'
                     ? t('transactions.unconfirmed')
                     : isUndeployedSmartAccount
                     ? t('settings.smartAccountInfrastructureNotReadyStatus')

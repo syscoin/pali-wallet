@@ -453,14 +453,7 @@ const SmartAccountHub = () => {
           isCurrentScope(scope) &&
           opening === uninstallOpenGeneration.current
         )
-          alert.error(
-            getSmartAccountActionErrorMessage(
-              error,
-              t('send.cantCompleteTxs'),
-              t('send.insufficientFundsForGas'),
-              t('settings.slhDsaLocalSignerMissing')
-            )
-          );
+          alert.error(getSmartAccountActionErrorMessage(error, t));
       }
     },
     [
@@ -551,14 +544,7 @@ const SmartAccountHub = () => {
       } catch (error) {
         if (acknowledged) finishAcknowledged(true);
         else if (isCurrentScope(scope) && uninstallScope.current === scope)
-          alert.error(
-            getSmartAccountActionErrorMessage(
-              error,
-              t('send.cantCompleteTxs'),
-              t('send.insufficientFundsForGas'),
-              t('settings.slhDsaLocalSignerMissing')
-            )
-          );
+          alert.error(getSmartAccountActionErrorMessage(error, t));
       } finally {
         if (uninstallJob.current === job) {
           uninstallJob.current = undefined;
@@ -607,14 +593,7 @@ const SmartAccountHub = () => {
       setCustomInstall({ ...INITIAL_CUSTOM_INSTALL });
     } catch (error) {
       if (isCurrentScope(scope) && opening === customOpenGeneration.current)
-        alert.error(
-          getSmartAccountActionErrorMessage(
-            error,
-            t('send.cantCompleteTxs'),
-            t('send.insufficientFundsForGas'),
-            t('settings.slhDsaLocalSignerMissing')
-          )
-        );
+        alert.error(getSmartAccountActionErrorMessage(error, t));
     }
   }, [
     account?.address,
@@ -682,14 +661,7 @@ const SmartAccountHub = () => {
       }
     } catch (error) {
       if (isCurrentScope(scope) && customScope.current === scope)
-        alert.error(
-          getSmartAccountActionErrorMessage(
-            error,
-            t('send.cantCompleteTxs'),
-            t('send.insufficientFundsForGas'),
-            t('settings.slhDsaLocalSignerMissing')
-          )
-        );
+        alert.error(getSmartAccountActionErrorMessage(error, t));
     } finally {
       if (customJob.current === job) {
         customJob.current = undefined;
@@ -796,14 +768,7 @@ const SmartAccountHub = () => {
     } catch (error) {
       if (acknowledged) finishAcknowledged(true);
       else if (isCurrentScope(scope) && customScope.current === scope) {
-        alert.error(
-          getSmartAccountActionErrorMessage(
-            error,
-            t('send.cantCompleteTxs'),
-            t('send.insufficientFundsForGas'),
-            t('settings.slhDsaLocalSignerMissing')
-          )
-        );
+        alert.error(getSmartAccountActionErrorMessage(error, t));
       }
     } finally {
       if (customJob.current === job) {
@@ -861,14 +826,7 @@ const SmartAccountHub = () => {
       });
     } catch (error) {
       if (isCurrentScope(scope) && opening === compositeOpenGeneration.current)
-        alert.error(
-          getSmartAccountActionErrorMessage(
-            error,
-            t('send.cantCompleteTxs'),
-            t('send.insufficientFundsForGas'),
-            t('settings.slhDsaLocalSignerMissing')
-          )
-        );
+        alert.error(getSmartAccountActionErrorMessage(error, t));
     }
   }, [
     account?.address,
@@ -945,14 +903,7 @@ const SmartAccountHub = () => {
       }
     } catch (error) {
       if (isCurrentScope(scope))
-        alert.error(
-          getSmartAccountActionErrorMessage(
-            error,
-            t('send.cantCompleteTxs'),
-            t('send.insufficientFundsForGas'),
-            t('settings.slhDsaLocalSignerMissing')
-          )
-        );
+        alert.error(getSmartAccountActionErrorMessage(error, t));
     } finally {
       if (compositeSaveJob.current === job) {
         compositeSaveJob.current = undefined;
