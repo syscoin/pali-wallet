@@ -1,0 +1,139 @@
+{
+  "fixture": "Synthetic, isolated Blockbook funding parents",
+  "chromium": {
+    "candidate": "e86aec9d8",
+    "viewportCssPx": [
+      320,
+      600
+    ],
+    "healthy": [
+      {
+        "locale": "en",
+        "parents": 25,
+        "parentGets": 25,
+        "roundTripMs": 100,
+        "peak": 2,
+        "elapsedMs": 1414,
+        "label": "Verifying 13/25",
+        "footerBoundsBefore": {
+          "x": 40,
+          "y": 536,
+          "w": 240,
+          "h": 40
+        },
+        "footerBoundsDuring": {
+          "x": 40,
+          "y": 536,
+          "w": 240,
+          "h": 40
+        },
+        "horizontalOverflowPx": 0
+      },
+      {
+        "locale": "es",
+        "parents": 25,
+        "parentGets": 25,
+        "roundTripMs": 100,
+        "peak": 2,
+        "elapsedMs": 1412,
+        "label": "Verificando 13/25",
+        "footerBoundsBefore": {
+          "x": 40,
+          "y": 536,
+          "w": 240,
+          "h": 40
+        },
+        "footerBoundsDuring": {
+          "x": 40,
+          "y": 536,
+          "w": 240,
+          "h": 40
+        },
+        "horizontalOverflowPx": 0
+      }
+    ],
+    "cancellations": [
+      {
+        "parents": 25,
+        "parentGets": 3,
+        "activeAtClick": 2,
+        "startedAtClick": 3,
+        "gesture": "Back",
+        "observationAfterReturningHomeMs": 2300,
+        "broadcastAttempts": 0,
+        "abortedHttpRequests": 2
+      },
+      {
+        "parents": 25,
+        "parentGets": 1,
+        "activeAtClick": 0,
+        "startedAtClick": 1,
+        "gesture": "Close",
+        "observationAfterReturningHomeMs": 2300,
+        "broadcastAttempts": 0
+      }
+    ]
+  },
+  "controlledRateLimit": {
+    "capacity": 20,
+    "refillSecondsPerRead": 3,
+    "responseDelayMs": 100,
+    "parents": 24,
+    "baseline": "a3ec6d03",
+    "candidate": "e86aec9d8",
+    "measurements": [
+      {
+        "revision": "a3ec6d03",
+        "earlierReads": 0,
+        "parentGets": 33,
+        "http429": 10,
+        "peakConcurrent": 8,
+        "elapsedMs": 10744,
+        "completed": false
+      },
+      {
+        "revision": "a3ec6d03",
+        "earlierReads": 6,
+        "parentGets": 43,
+        "http429": 26,
+        "peakConcurrent": 8,
+        "elapsedMs": 10618,
+        "completed": false
+      },
+      {
+        "revision": "e86aec9d8",
+        "earlierReads": 0,
+        "parentGets": 29,
+        "http429": 5,
+        "peakConcurrent": 2,
+        "elapsedMs": 12778,
+        "completed": true
+      },
+      {
+        "revision": "e86aec9d8",
+        "earlierReads": 6,
+        "parentGets": 38,
+        "http429": 14,
+        "peakConcurrent": 2,
+        "elapsedMs": 30359,
+        "completed": true
+      }
+    ]
+  },
+  "iphone": {
+    "device": "iPhone 17 Pro Simulator",
+    "fixture": "NativeUtxoSendScreen with 25 distinct synthetically funded inputs. The eighth fetch was held while the shared verifier reported 7 of 25 verified.",
+    "normalContentWidthPt": 402,
+    "frenchContentWidthPt": 320,
+    "normalButtonWidthHeightPt": [
+      362,
+      52
+    ],
+    "frenchButtonWidthHeightPt": [
+      280,
+      52
+    ],
+    "signed": false,
+    "broadcast": false
+  }
+}
