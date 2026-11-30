@@ -4,6 +4,7 @@ import path from 'path';
 
 import { E2E_CONFIG } from '../harness/config';
 import { dismissRejectedApproval } from '../harness/dismissRejectedApproval';
+import { expectedProviderIdentity } from '../harness/extensionVersion';
 import { PaliWallet } from '../harness/pali';
 import { inspectPsbtReviewHeader } from '../harness/psbtReviewHeader';
 import {
@@ -15,6 +16,7 @@ import {
   startRequest,
 } from '../harness/testDappConformance';
 import {
+  createSysxBurnFixture,
   createUtxoFixture,
   installUtxoFixtureRoutes,
   startUtxoFixtureServer,
@@ -42,13 +44,15 @@ test('offline UTXO: normal sign, cancel, and mixed-owner sponsor boundary', asyn
   let wallet: PaliWallet | undefined;
   let result: unknown;
   try {
+    const burn = await createSysxBurnFixture(fixture);
     wallet = await PaliWallet.launch('offline-utxo-psbt', {
       offlineHttpProxy: server.url,
     });
     const routes = await installUtxoFixtureRoutes(
       wallet.context,
       fixture,
-      server.url
+      server.url,
+      { readState: burn.readState, onSyntheticBroadcast: burn.acceptBroadcast }
     );
     await wallet.step(
       'import disposable synthetic seed and select UTXO testnet',
@@ -62,7 +66,10 @@ test('offline UTXO: normal sign, cancel, and mixed-owner sponsor boundary', asyn
     // dapp so ordinary step screenshots never target an empty about:blank tab.
     const dapp = wallet.page;
     await dapp.goto(server.url);
-    await dapp.waitForFunction(() => Boolean((window as any).pali));
+    await dapp.waitForFunction(
+      (key) => Boolean((window as any)[key]),
+      expectedProviderIdentity(process.env).sysProviderKey
+    );
     await wallet.step(
       'ordinary sys_requestAccounts connects only the synthetic account',
       async (capture) => {
@@ -171,6 +178,22 @@ test('offline UTXO: normal sign, cancel, and mixed-owner sponsor boundary', asyn
         expect(routes.deniedWrites).toEqual([]);
       }
     );
+    await wallet.step(
+      'sys_signAndSend burns 0.01 SYSX to SYS and returns the submitted txid',
+      async (capture) => {
+        expect(routes.syntheticBroadcasts).toEqual([]);
+        const sent = await approve(
+          wallet!.context,
+          dapp,
+          await startRequest(dapp, 'sys_signAndSend', [burn.envelope]),
+          capture
+        );
+        expect(sent.error).toBeUndefined();
+        expect(sent.result?.txid).toMatch(/^[a-f0-9]{64}$/);
+        expect(routes.syntheticBroadcasts).toEqual([sent.result.txid]);
+        expect(routes.deniedWrites).toEqual([]);
+      }
+    );
     fs.writeFileSync(
       path.join(E2E_CONFIG.artifactsDir, 'utxo-psbt.json'),
       JSON.stringify(
@@ -179,6 +202,7 @@ test('offline UTXO: normal sign, cancel, and mixed-owner sponsor boundary', asyn
           simulated: true,
           liveBridgeTested: false,
           result,
+          sysxBurnTxid: routes.syntheticBroadcasts[0],
           fixtureReads: routes.reads,
           deniedWrites: routes.deniedWrites,
           proxyDeniedConnections: server.blocked.length,

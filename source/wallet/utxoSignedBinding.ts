@@ -9,9 +9,11 @@ import { assertUtxoSoftwareSpend } from '../shared/utxoSoftwareCustody.ts';
 import { inspectUtxoRbf } from '../shared/utxoTransactionOptions.ts';
 import { assertPsbtWorkBudget } from '../utils/psbtWorkBudget.ts';
 import {
+  ALLOCATION_BURN_TO_SYSCOIN_VERSION,
   ALLOCATION_SEND_VERSION,
   assertPlainAllocationSendData,
   createUtxoFeeReview,
+  getSyscoinPsbtValueSummary,
   getVerifiedSyscoinPsbtValueSummary,
   isPositiveSptAmount,
 } from '../utils/syscoinPsbtValues.ts';
@@ -104,24 +106,38 @@ function assertBindingCurrent(assertCurrent: () => void): void {
   throw new Error('UTXO binding requires a synchronous owner');
 }
 
-/** Preserve finalization and bitcoinjs' maximum-fee-rate check for every lane. */
-export function extractUtxoSignedTransaction(finalized: Psbt): Transaction {
+const excessiveUtxoFee = () =>
+  Object.assign(
+    new Error(
+      'Transaction fee exceeds the wallet safety limit. Lower the fee and try again.'
+    ),
+    { code: 'UTXO_FEE_RATE_EXCEEDED' }
+  );
+
+export function extractUtxoSignedTransaction(finalized: Psbt) {
+  let transaction: Transaction;
   try {
-    return finalized.extractTransaction();
+    transaction = finalized.extractTransaction();
   } catch (error) {
     if (
       error instanceof Error &&
       error.message.startsWith('Warning: You are paying around ') &&
       error.message.includes('setMaximumFeeRate')
     )
-      throw Object.assign(
-        new Error(
-          'Transaction fee exceeds the wallet safety limit. Lower the fee and try again.'
-        ),
-        { code: 'UTXO_FEE_RATE_EXCEEDED' }
-      );
+      throw excessiveUtxoFee();
     throw error;
   }
+  if (transaction.version !== ALLOCATION_BURN_TO_SYSCOIN_VERSION)
+    return { transaction, feeSatoshis: finalized.getFee().toString() };
+
+  // The SDK subtracts the protocol-funded SYS mint from its finalized fee.
+  // Apply the same mint validation as the review and enforce the PSBT's limit
+  // against the economic fee and the actual signed transaction size.
+  const { feeSatoshis } = getSyscoinPsbtValueSummary(finalized);
+  const maximumFeeRate = BigInt(finalized['opts'].maximumFeeRate);
+  if (BigInt(feeSatoshis) >= maximumFeeRate * BigInt(transaction.virtualSize()))
+    throw excessiveUtxoFee();
+  return { transaction, feeSatoshis };
 }
 
 /** Bind an authenticated quote to the final bytes in either wallet host. */
@@ -152,10 +168,11 @@ export function createUtxoTransactionBinding(
       check();
       if (unsignedTransactionHex(finalized) !== unsigned)
         throw changed('Signed PSBT differs from the reviewed transaction');
-      const transaction = extractUtxoSignedTransaction(finalized);
+      const { transaction, feeSatoshis: signedFee } =
+        extractUtxoSignedTransaction(finalized);
       if (
         withoutSignatures(transaction) !== unsigned ||
-        finalized.getFee().toString() !== review.feeSatoshis
+        signedFee !== review.feeSatoshis
       )
         throw changed(
           'Signed transaction differs from the reviewed inputs or fee'

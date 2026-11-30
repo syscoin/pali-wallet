@@ -1,10 +1,13 @@
 jest.unmock('syscoinjs-lib');
 
 import { PsbtUtils } from '@sidhujag/sysweb3-keyring/cjs/utils/psbt.js';
-import { utils as syscoinUtils } from 'syscoinjs-lib';
+import { syscoin as Syscoin, utils as syscoinUtils } from 'syscoinjs-lib';
+
+import { getSyscoinPsbtValueSummary } from '../utils/syscoinPsbtValues';
 
 import {
   createUtxoTransactionBinding,
+  extractUtxoSignedTransaction,
   prepareUtxoSignedBinding,
 } from './utxoSignedBinding';
 
@@ -35,6 +38,80 @@ const scope = () => ({
 });
 const recipient = { address: receiver.address, amountSatoshis: '90000' };
 const request = { kind: 'native' as const, ...recipient };
+
+it.each(['1000', '1000000'])(
+  'binds the reviewed network fee after a bridge burn of %s SYSX base units',
+  async (amount) => {
+    const sysNetwork = syscoinUtils.syscoinNetworks.mainnet;
+    const payer = bitcoin.payments.p2wpkh({
+      pubkey: pair.publicKey,
+      network: sysNetwork,
+    });
+    const sdk = new Syscoin(undefined, null, sysNetwork);
+    const assetGuid = '123456';
+    const inputValue = '100000';
+    const { psbt } = await sdk.assetAllocationBurn(
+      { ethaddress: Buffer.alloc(0) },
+      { rbf: true },
+      new Map([
+        [
+          assetGuid,
+          {
+            changeAddress: payer.address,
+            outputs: [
+              { address: payer.address, value: new syscoinUtils.BN(amount) },
+            ],
+          },
+        ],
+      ]),
+      payer.address,
+      new syscoinUtils.BN(10),
+      payer.address,
+      {
+        utxos: [
+          {
+            txid: 'ab'.repeat(32),
+            vout: 0,
+            value: inputValue,
+            address: payer.address,
+            confirmations: 10,
+            assetInfo: { assetGuid, value: '40000000' },
+          },
+        ],
+        assets: [{ assetGuid, maxSupply: '0', decimals: 8 }],
+      }
+    );
+    expect(psbt.version).toBe(138);
+    const { feeSatoshis } = getSyscoinPsbtValueSummary(psbt);
+    const binding = createUtxoTransactionBinding(
+      psbt,
+      feeSatoshis,
+      () => undefined
+    );
+    const signed = psbt.signInput(0, pair).finalizeAllInputs();
+    const final = extractUtxoSignedTransaction(signed);
+    const outputValue = final.transaction.outs.reduce(
+      (sum, output) => sum + output.value,
+      BigInt(0)
+    );
+    expect(BigInt(final.feeSatoshis)).toBe(
+      BigInt(inputValue) + BigInt(amount) - outputValue
+    );
+    expect(final.feeSatoshis).toBe(feeSatoshis);
+    expect(binding.bindSigned(signed)).toMatchObject({
+      feeSatoshis,
+      rawTransaction: final.transaction.toHex(),
+      txid: final.transaction.getId(),
+    });
+
+    signed.setMaximumFeeRate(
+      Number(BigInt(feeSatoshis) / BigInt(final.transaction.virtualSize()))
+    );
+    expect(() => binding.bindSigned(signed)).toThrow(
+      expect.objectContaining({ code: 'UTXO_FEE_RATE_EXCEEDED' })
+    );
+  }
+);
 
 function fixture(witness = true, inputScript?: Uint8Array) {
   const payer = bitcoin.payments[witness ? 'p2wpkh' : 'p2pkh']({

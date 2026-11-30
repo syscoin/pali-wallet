@@ -5,7 +5,7 @@ import { SYSX_ASSET_GUID } from '../shared/syscoinAssetIds.ts';
 
 import type { Transaction } from 'bitcoinjs-lib';
 
-const ALLOCATION_BURN_TO_SYSCOIN_VERSION = 138;
+export const ALLOCATION_BURN_TO_SYSCOIN_VERSION = 138;
 const SYSCOIN_BURN_TO_ALLOCATION_VERSION = 139;
 const ALLOCATION_MINT_VERSION = 140;
 const ALLOCATION_BURN_TO_ETHEREUM_VERSION = 141;
