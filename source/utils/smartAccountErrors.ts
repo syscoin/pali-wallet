@@ -1,6 +1,5 @@
 import { defaultAbiCoder } from './ethersV6Compat.ts';
 import { SMART_ACCOUNT_PENDING_STATE } from './smartAccount/pendingStateError.ts';
-import type { TFunction } from 'i18next';
 
 const GUARDIAN_RECOVERY_POLICY_CHANGED =
   'PALI_GUARDIAN_RECOVERY_POLICY_CHANGED';
@@ -242,7 +241,7 @@ export const isRawRpcRevertMessage = (message: string): boolean => {
 
 export const getSmartAccountActionErrorMessage = (
   error: unknown,
-  t: TFunction,
+  t: (key: string) => string,
   fallback = t('send.cantCompleteTxs'),
   gasMessage = t('send.insufficientFundsForGas')
 ): string => {
