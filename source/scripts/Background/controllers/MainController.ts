@@ -1708,16 +1708,23 @@ class MainController {
       this.assertAssetMutationContext(expectedScope);
     if (kind !== 'speed-up' && kind !== 'cancel')
       throw new Error('Invalid UTXO replacement action');
-    const signing = this.captureReplacementSigning(authority);
+    authority?.assertCurrent();
+    // The quote port owns preparation reads. The binding also lives through
+    // Confirm, where signing is guarded by its own document and the same wallet scope.
+    const signing = this.captureReplacementSigning();
     const network = { ...store.getState().vault.activeNetwork };
     const owner = this.utxoRecordOwner(network, signing.context.account);
-    const predecessor = await this.readUtxoReplacementCandidate(signing, txid);
+    const predecessor = await this.readUtxoReplacementCandidate(signing, txid, {
+      signal: authority?.signal,
+    });
+    authority?.assertCurrent();
     if (
       !predecessor ||
       !availableUtxoReplacementKinds(predecessor).includes(kind)
     )
       throw new Error('UTXO replacement unavailable');
     const profileId = await signing.keyring.getPrivateRecordProfileId();
+    authority?.assertCurrent();
     const { context, assertWalletReviewCurrent } = signing;
     assertWalletReviewCurrent();
     const scope: UtxoSignedScope = {
@@ -1751,7 +1758,8 @@ class MainController {
       );
       read.assertCurrent();
       return prepared;
-    });
+    }, authority?.signal);
+    authority?.assertCurrent();
     assertWalletReviewCurrent();
     if (this.utxoReplacementReview?.started)
       throw new Error('UTXO replacement already in progress');
@@ -16688,7 +16696,8 @@ class MainController {
       withRead: <T>(
         operation: (
           read: ReturnType<typeof createOwnedUtxoBlockbookRead>
-        ) => Promise<T>
+        ) => Promise<T>,
+        readSignal?: AbortSignal
       ) =>
         this.withOwnedUtxoRead(
           {
@@ -16723,7 +16732,7 @@ class MainController {
                 },
               })
             ),
-          approvalSignal
+          approvalSignal ?? readSignal
         ),
     };
   }

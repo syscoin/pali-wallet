@@ -49,6 +49,7 @@ import {
 import { webcrypto } from 'crypto';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 
+import * as utxoReplacement from '../../../wallet/utxoReplacement';
 import {
   UtxoSignedRecords,
   type UtxoDurableSubmission,
@@ -381,6 +382,60 @@ describe('PSBT approval context', () => {
       .mockImplementation(() => syntheticPsbt(BigInt(1000)));
   });
   afterEach(() => jest.restoreAllMocks());
+
+  it('retains the replacement binding under its wallet scope after the quote document closes', async () => {
+    const document = new AbortController();
+    const authority = {
+      signal: document.signal,
+      assertCurrent: () => document.signal.throwIfAborted(),
+    };
+    wallet.readUtxoReplacementCandidate = jest.fn(async () => ({
+      txid: 'ab'.repeat(32),
+    }));
+    keyring.getPrivateRecordProfileId = jest.fn(
+      async () => '0x' + 'ab'.repeat(32)
+    );
+    jest
+      .spyOn(utxoReplacement, 'availableUtxoReplacementKinds')
+      .mockReturnValue(['cancel']);
+    jest
+      .spyOn(utxoReplacement, 'readUtxoReplacementFee')
+      .mockResolvedValue(undefined);
+    let assertBindingScope!: () => void;
+    jest
+      .spyOn(utxoReplacement, 'prepareUtxoReplacement')
+      .mockImplementation(async (request) => {
+        assertBindingScope = request.assertCurrent;
+        const recipient = { address: 'wallet-change', amountSatoshis: '5000' };
+        return {
+          kind: request.kind,
+          psbt: quoteEnvelope(),
+          bindSigned: jest.fn(),
+          review: {
+            outpoints: [],
+            outputs: [recipient],
+            recipient,
+            feeSatoshis: '1000',
+            minimumFeeSatoshis: '900',
+            previousFeeSatoshis: '800',
+          },
+        };
+      });
+    const review = await wallet.prepareUtxoReplacement(
+      'ab'.repeat(32),
+      'cancel',
+      undefined,
+      authority
+    );
+    try {
+      document.abort();
+      expect(assertBindingScope).not.toThrow();
+      wallet.networkRequestGeneration++;
+      expect(assertBindingScope).toThrow(UTXO_SIGNING_CONTEXT_CHANGED);
+    } finally {
+      wallet.discardUtxoReplacement(review.id);
+    }
+  });
 
   const decoderController = () => {
     // Initialize the actual decoder arrow field without starting unrelated
