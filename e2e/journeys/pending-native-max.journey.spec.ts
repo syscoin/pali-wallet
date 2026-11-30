@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { E2E_CONFIG } from '../harness/config';
+import { observeNativeMaxQuotes } from '../harness/observeNativeMaxQuotes';
 import { PaliWallet } from '../harness/pali';
 import { createPendingNativeChain } from '../harness/pendingNativeChain';
 import { extensionEvidence } from '../harness/testDappConformance';
@@ -72,38 +73,7 @@ test('offline native MAX signs four linked pending self-spends with local fixtur
       }
     );
 
-    // Observe only public synthetic estimator fields, forwarding the original
-    // transport and callback unchanged. No quote/signature is substituted.
-    await page.evaluate(() => {
-      (window as any).__pendingNativeQuotes = [];
-      const send = chrome.runtime.sendMessage.bind(chrome.runtime) as any;
-      chrome.runtime.sendMessage = ((...args: any[]) => {
-        const message = args[0];
-        if (
-          message?.type === 'CONTROLLER_ACTION' &&
-          message.data?.methods?.join('.') ===
-            'wallet.getEstimateSysTransactionFee' &&
-          typeof args[args.length - 1] === 'function'
-        ) {
-          const callback = args[args.length - 1];
-          const request = message.data.params[0];
-          args[args.length - 1] = (response: any) => {
-            (window as any).__pendingNativeQuotes.push({
-              amount: request.amount,
-              nativeSweep: request.nativeSweep,
-              isMax: request.isMax,
-              token: request.token,
-              fee: response?.fee,
-              grossAmount: response?.grossAmount,
-              recipientAmount: response?.recipientAmount,
-              hasPsbt: Boolean(response?.psbt),
-            });
-            callback(response);
-          };
-        }
-        return send(...args);
-      }) as typeof chrome.runtime.sendMessage;
-    });
+    await observeNativeMaxQuotes(page);
 
     for (let index = 0; index < 4; index++) {
       await wallet.step(
@@ -124,7 +94,7 @@ test('offline native MAX signs four linked pending self-spends with local fixtur
           await page.getByRole('button', { name: 'Next', exact: true }).click();
           await expect(page).toHaveURL(/#\/send\/confirm$/);
           const quotes = await page.evaluate(
-            () => (window as any).__pendingNativeQuotes
+            () => (window as any).__nativeMaxQuotes
           );
           expect(quotes).toHaveLength(index + 1);
           const quote = quotes[index];
@@ -192,7 +162,7 @@ test('offline native MAX signs four linked pending self-spends with local fixtur
           allTransactionsRemainUnconfirmed: true,
           replayProtectionUnitTested: true,
           estimatorQuotes: await page.evaluate(
-            () => (window as any).__pendingNativeQuotes
+            () => (window as any).__nativeMaxQuotes
           ),
           transactions: chain.accepted,
           fixtureReads: routes.reads,
