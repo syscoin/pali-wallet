@@ -897,10 +897,20 @@ describe('Syscoin PSBT value summary', () => {
         transaction,
       ])
     );
+    const unavailable = jest
+      .fn()
+      .mockRejectedValue(new Error('Blockbook rate limited'));
+    await expect(
+      getVerifiedSyscoinPsbtValueSummary(psbt, unavailable)
+    ).rejects.toThrow('Blockbook rate limited');
+    expect(unavailable).toHaveBeenCalledTimes(1);
+
     const fetchRawTransaction = jest.fn(
       (txid: string) =>
         new Promise((resolve, reject) => {
-          if (!rejectFirstLookup) {
+          if (txid === previousTransactions[0]!.getId()) {
+            resolve({ hex: previousTransactions[0]!.toHex() });
+          } else if (!rejectFirstLookup) {
             rejectFirstLookup = reject;
           } else {
             settleActiveLookups.push(() =>
@@ -914,13 +924,16 @@ describe('Syscoin PSBT value summary', () => {
       fetchRawTransaction
     );
 
-    expect(fetchRawTransaction).toHaveBeenCalledTimes(8);
+    expect(fetchRawTransaction).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fetchRawTransaction).toHaveBeenCalledTimes(9);
     rejectFirstLookup?.(new Error('lookup failed'));
     await expect(verification).rejects.toThrow('lookup failed');
     settleActiveLookups.forEach((settle) => settle());
     await Promise.resolve();
     await Promise.resolve();
-    expect(fetchRawTransaction).toHaveBeenCalledTimes(8);
+    expect(fetchRawTransaction).toHaveBeenCalledTimes(9);
   });
 
   it('accepts a supported asset send whose inputs and outputs match exactly', async () => {

@@ -236,7 +236,13 @@ export async function verifyPsbtEnvelope(
   return { psbt, summary };
 }
 
-type VerifiedPsbt = Awaited<ReturnType<typeof verifyPsbtEnvelope>>;
+export type VerifiedSigningPsbt = {
+  psbt: Psbt;
+  summary: Pick<
+    Awaited<ReturnType<typeof getVerifiedSyscoinPsbtValueSummary>>,
+    'feeSatoshis' | 'inputScripts'
+  >;
+};
 
 async function verifyFee(
   host: PsbtSigningPorts,
@@ -298,7 +304,7 @@ export async function signVerifiedPsbt(
     read: PsbtOwnedRead;
     review: UtxoFeeReview | null;
     signal: AbortSignal;
-    verified: VerifiedPsbt;
+    verified: VerifiedSigningPsbt;
   }>
 ): Promise<PsbtEnvelope> {
   checkSigningPorts(host);

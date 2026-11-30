@@ -123,6 +123,10 @@ import {
 } from '../../../shared/nativeCoinQuotes';
 import { snapshotNftTransferIntent } from '../../../shared/nftTransfer';
 import { getPrivacyPoolActivity } from '../../../shared/privacyPoolActivity';
+import {
+  capturePsbtEnvelope,
+  type PsbtEnvelope,
+} from '../../../shared/psbtEnvelope';
 import { readPublicJson } from '../../../shared/publicMarketRead';
 import { isRecoveryPhraseWordCount } from '../../../shared/recoveryPhrase';
 import { createRpcReadCapabilitiesOwner } from '../../../shared/rpcReadCapabilities';
@@ -199,6 +203,7 @@ import {
   signVerifiedPsbt,
   verifyPsbtEnvelope,
   type PsbtSigningPorts,
+  type VerifiedSigningPsbt,
 } from '../../../wallet/psbtApprovals';
 import { createSlhDsaProfileStateCrypto } from '../../../wallet/slhDsaStateCrypto';
 import {
@@ -3627,15 +3632,26 @@ class MainController {
     }
   }
 
-  private utxoWalletReviewMessage(scope: string, review: UtxoFeeReview) {
+  private utxoWalletReviewMessage(
+    scope: string,
+    review: UtxoFeeReview,
+    envelope: PsbtEnvelope
+  ) {
     return new TextEncoder().encode(
-      JSON.stringify([scope, review.feeSatoshis, review.unsignedHash])
+      JSON.stringify([
+        scope,
+        review.feeSatoshis,
+        review.unsignedHash,
+        envelope.psbt,
+        envelope.assets,
+      ])
     );
   }
 
   private async attestUtxoWalletReview(
     scope: string,
-    review: UtxoFeeReview
+    review: UtxoFeeReview,
+    envelope: PsbtEnvelope
   ): Promise<UtxoWalletFeeReview> {
     this.utxoWalletReviewKey ??= crypto.subtle.generateKey(
       { name: 'HMAC', hash: 'SHA-256' },
@@ -3645,7 +3661,7 @@ class MainController {
     const signature = await crypto.subtle.sign(
       'HMAC',
       await this.utxoWalletReviewKey,
-      this.utxoWalletReviewMessage(scope, review)
+      this.utxoWalletReviewMessage(scope, review, envelope)
     );
     return Object.freeze({
       ...review,
@@ -3655,7 +3671,8 @@ class MainController {
 
   private async assertUtxoWalletReview(
     scope: string,
-    review: UtxoWalletFeeReview | undefined
+    review: UtxoWalletFeeReview | undefined,
+    envelope: PsbtEnvelope
   ): Promise<void> {
     if (
       !review ||
@@ -3664,7 +3681,7 @@ class MainController {
         'HMAC',
         await this.utxoWalletReviewKey,
         Uint8Array.from(Buffer.from(review.approvalTag, 'hex')),
-        this.utxoWalletReviewMessage(scope, review)
+        this.utxoWalletReviewMessage(scope, review, envelope)
       ))
     )
       throw Object.assign(new Error(UTXO_SIGNING_CONTEXT_CHANGED), {
@@ -3719,7 +3736,8 @@ class MainController {
         });
       read.assertCurrent();
       if (!result?.psbt) return result;
-      const { psbt, summary } = await this.verifySyscoinPsbt(result.psbt, read);
+      const envelope = capturePsbtEnvelope(result.psbt);
+      const { psbt, summary } = await this.verifySyscoinPsbt(envelope, read);
       read.assertCurrent();
       signing.assertSoftwareSpend(summary.inputScripts, psbt.txOutputs);
       await this.assertNoSentryCollateralInputs(psbt);
@@ -3734,10 +3752,11 @@ class MainController {
           psbt,
           summary.feeSatoshis,
           read.assertCurrent
-        ).review
+        ).review,
+        envelope
       );
       signing.assertWalletReviewCurrent();
-      return { ...result, utxoFeeReview };
+      return { ...result, psbt: envelope, utxoFeeReview };
     });
   }
 
@@ -10893,11 +10912,18 @@ class MainController {
                 approvalTag: params.utxoFeeReview.approvalTag,
               })
             : undefined;
+        const envelope = ordinary
+          ? capturePsbtEnvelope(params.psbt)
+          : params.psbt;
         if (ordinary) {
-          await this.assertUtxoWalletReview(signing.walletReviewScope, review);
+          await this.assertUtxoWalletReview(
+            signing.walletReviewScope,
+            review,
+            envelope
+          );
           assertCurrent();
         }
-        const approvedPsbt = PsbtUtils.fromPali(params.psbt, activeNetwork);
+        const approvedPsbt = PsbtUtils.fromPali(envelope, activeNetwork);
         // Reject a different unsigned envelope before resolving its inputs.
         // The actual fee is checked separately against verified prevouts.
         if (review)
@@ -10921,16 +10947,31 @@ class MainController {
           this.assertOrdinaryUtxoInputsCurrent(approvedPsbt, signing.context);
         }
 
-        // Step 1: Sign the PSBT
+        // The wallet HMAC binds the exact witness data checked against the parents at review.
+        // Confirm still reads the selected outpoints immediately before signing.
+        const verifiedWitnessPsbt =
+          review && approvedPsbt.data.inputs.every((input) => input.witnessUtxo)
+            ? {
+                psbt: approvedPsbt,
+                summary: {
+                  feeSatoshis: review.feeSatoshis,
+                  inputScripts: approvedPsbt.data.inputs.map(
+                    (input) => input.witnessUtxo!.script
+                  ),
+                },
+              }
+            : undefined;
         const signedPsbt = await this.signReviewedSyscoinPsbt(
           {
-            psbt: params.psbt,
+            psbt: envelope,
             isTrezor: params.isTrezor,
             isLedger: params.isLedger,
             ...(review && { utxoFeeReview: review }),
             verifyAvailableInputs: ordinary,
           },
-          signing
+          signing,
+          undefined,
+          verifiedWitnessPsbt
         );
         assertCurrent();
 
@@ -16699,7 +16740,8 @@ class MainController {
       'expectedContext'
     > & { verifyAvailableInputs?: boolean },
     signing: ReturnType<MainController['captureUtxoSigningContext']>,
-    sdk: PsbtSigningPorts['sdk'] = signing.transactions
+    sdk: PsbtSigningPorts['sdk'] = signing.transactions,
+    verifiedWitnessPsbt?: VerifiedSigningPsbt
   ) {
     const assertCurrent = signing.assertWalletReviewCurrent;
     const network = Object.freeze({ ...store.getState().vault.activeNetwork });
@@ -16751,7 +16793,9 @@ class MainController {
     };
     signing.assertSoftwareSpend([]);
     return signing.withRead(async (read) => {
-      const verified = await this.verifySyscoinPsbt(params.psbt, read);
+      const verified =
+        verifiedWitnessPsbt ??
+        (await this.verifySyscoinPsbt(params.psbt, read));
       assertCurrent();
       const confirmedHost = params.verifyAvailableInputs
         ? {

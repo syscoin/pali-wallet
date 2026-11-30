@@ -572,39 +572,44 @@ describe('SysTransactionController rapid polling', () => {
     );
   });
 
-  it('rapid polling skips the history fetch when the basic summary is unchanged', async () => {
-    const xpub = 'zpub-rapid-unchanged';
-    const controller = SysTransactionController();
+  it.each(['zpub-rapid-unchanged', 'sys1q-address'])(
+    'shares the signed balance delta and skips unchanged history for %s',
+    async (identifier) => {
+      const controller = SysTransactionController();
+      const summary = {
+        balance: '100000000',
+        unconfirmedBalance: '-226',
+        txs: 1,
+        unconfirmedTxs: 1,
+      };
+      const pending = { txid: 'pending', confirmations: 0 };
+      fetchBackendAccountCachedMock.mockResolvedValueOnce(
+        txsResponse({ ...summary, transactions: [pending] })
+      );
+      const history = await controller.pollingSysTransactions(identifier, URL);
+      vaultState = buildVaultState(history);
 
-    // Seed the activity snapshot with a history fetch
-    fetchBackendAccountCachedMock.mockResolvedValueOnce(txsResponse());
-    await controller.pollingSysTransactions(xpub, URL, false);
-
-    const localTxs = [{ txid: 'tx1', confirmations: 10 }];
-    vaultState = buildVaultState(localTxs);
-
-    // Rapid poll: basic probe reports the same summary -> no txs fetch
-    fetchBackendAccountCachedMock.mockClear();
-    fetchBackendAccountCachedMock.mockResolvedValueOnce({
-      balance: '100000000',
-      unconfirmedBalance: '0',
-      txs: 1,
-      unconfirmedTxs: 0,
-    });
-
-    const result = await controller.pollingSysTransactions(xpub, URL, true);
-
-    expect(fetchBackendAccountCachedMock).toHaveBeenCalledTimes(1);
-    expect(fetchBackendAccountCachedMock).toHaveBeenCalledWith(
-      URL,
-      xpub,
-      'details=basic&pageSize=0',
-      true,
-      undefined
-    );
-    // Local state is returned untouched
-    expect(result).toEqual(localTxs);
-  });
+      fetchBackendAccountCachedMock.mockClear();
+      // Real Blockbook omits the pending balance delta from basic responses.
+      fetchBackendAccountCachedMock.mockImplementationOnce(
+        async (_url, _account, options) =>
+          options === 'details=tokenBalances&tokens=used'
+            ? summary
+            : { balance: summary.balance, txs: 1, unconfirmedTxs: 1 }
+      );
+      expect(
+        await controller.pollingSysTransactions(identifier, URL, true)
+      ).toEqual(history);
+      expect(fetchBackendAccountCachedMock).toHaveBeenCalledTimes(1);
+      expect(fetchBackendAccountCachedMock).toHaveBeenCalledWith(
+        URL,
+        identifier,
+        'details=tokenBalances&tokens=used',
+        true,
+        undefined
+      );
+    }
+  );
 
   it('rapid polling compares addrTxCount when txsummary deduplicates xpub transactions', async () => {
     const xpub = 'zpub-rapid-xpub-deduped-count';
@@ -644,7 +649,7 @@ describe('SysTransactionController rapid polling', () => {
     expect(fetchBackendAccountCachedMock).toHaveBeenCalledWith(
       URL,
       xpub,
-      'details=basic&pageSize=0',
+      'details=tokenBalances&tokens=used',
       true,
       undefined
     );
@@ -659,7 +664,7 @@ describe('SysTransactionController rapid polling', () => {
     await controller.pollingSysTransactions(xpub, URL, false);
 
     fetchBackendAccountCachedMock.mockClear();
-    // Basic probe: a new unconfirmed tx appeared
+    // A new unconfirmed transaction changed the pending balance.
     fetchBackendAccountCachedMock
       .mockResolvedValueOnce({
         balance: '100000000',
@@ -690,7 +695,7 @@ describe('SysTransactionController rapid polling', () => {
       1,
       URL,
       xpub,
-      'details=basic&pageSize=0',
+      'details=tokenBalances&tokens=used',
       true,
       undefined
     );
@@ -702,6 +707,105 @@ describe('SysTransactionController rapid polling', () => {
       true
     );
     expect(result.some((tx: any) => tx.txid === 'tx2')).toBe(true);
+  });
+
+  it('refreshes the transaction placement on confirmation and on return to the mempool', async () => {
+    const controller = SysTransactionController();
+    const identifier = 'zpub-rapid-placement';
+    const txid = 'ab'.repeat(32);
+    const pending = { txid, confirmations: 0 };
+    const mined = {
+      txid,
+      confirmations: 1,
+      blockHeight: 120,
+      blockHash: 'cd'.repeat(32),
+    };
+    const mempool = {
+      txs: 0,
+      unconfirmedTxs: 1,
+      balance: '1000',
+      unconfirmedBalance: '-226',
+    };
+    const confirmed = {
+      txs: 1,
+      unconfirmedTxs: 0,
+      balance: '774',
+      unconfirmedBalance: '0',
+    };
+    fetchBackendAccountCachedMock.mockResolvedValueOnce({
+      ...mempool,
+      transactions: [pending],
+    });
+    vaultState = buildVaultState(
+      await controller.pollingSysTransactions(identifier, URL)
+    );
+    for (const [summary, row] of [
+      [confirmed, mined],
+      [mempool, pending],
+    ] as const) {
+      fetchBackendAccountCachedMock.mockClear();
+      fetchBackendAccountCachedMock
+        .mockResolvedValueOnce(summary)
+        .mockResolvedValueOnce({ ...summary, transactions: [row] });
+      const rows = await controller.pollingSysTransactions(
+        identifier,
+        URL,
+        true
+      );
+      expect(fetchBackendAccountCachedMock).toHaveBeenCalledTimes(2);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].confirmations).toBe(row.confirmations);
+      expect(rows[0].blockHash).toBe(
+        row.confirmations ? mined.blockHash : undefined
+      );
+      vaultState = buildVaultState(rows);
+    }
+  });
+
+  it('observes a new block placement on the next full refresh when account totals stay equal', async () => {
+    const controller = SysTransactionController();
+    const identifier = 'zpub-rapid-same-totals-reorg';
+    const summary = {
+      balance: '100000000',
+      unconfirmedBalance: '0',
+      txs: 1,
+      unconfirmedTxs: 0,
+    };
+    const prior = {
+      txid: 'ab'.repeat(32),
+      confirmations: 3,
+      blockHash: '11'.repeat(32),
+      blockHeight: 120,
+    };
+    const reorged = {
+      ...prior,
+      confirmations: 1,
+      blockHash: '22'.repeat(32),
+      blockHeight: 122,
+    };
+    fetchBackendAccountCachedMock
+      .mockResolvedValueOnce({ ...summary, transactions: [prior] })
+      .mockResolvedValueOnce(summary)
+      .mockResolvedValueOnce({ ...summary, transactions: [reorged] });
+    vaultState = buildVaultState(
+      await controller.pollingSysTransactions(identifier, URL)
+    );
+    const rapid = await controller.pollingSysTransactions(
+      identifier,
+      URL,
+      true
+    );
+    expect(rapid[0].blockHash).toBe(prior.blockHash);
+    const full = await controller.pollingSysTransactions(identifier, URL);
+    expect(full).toHaveLength(1);
+    expect(full[0]).toMatchObject(reorged);
+    expect(
+      fetchBackendAccountCachedMock.mock.calls.map((call) => call[2])
+    ).toEqual([
+      'details=txsummary&pageSize=30',
+      'details=tokenBalances&tokens=used',
+      'details=txsummary&pageSize=30',
+    ]);
   });
 
   it('rapid polling without a prior snapshot goes straight to the history fetch', async () => {
@@ -720,7 +824,94 @@ describe('SysTransactionController rapid polling', () => {
     );
   });
 
-  it('rapid polling falls back to the history fetch when the basic probe fails', async () => {
+  it('retires the previous snapshot when full history contains rows but lacks account totals', async () => {
+    const controller = SysTransactionController();
+    const identifier = 'zpub-rapid-incomplete-history';
+    const { transactions } = txsResponse();
+    fetchBackendAccountCachedMock.mockResolvedValueOnce(txsResponse());
+    await controller.pollingSysTransactions(identifier, URL);
+    fetchBackendAccountCachedMock.mockResolvedValueOnce({ transactions });
+    vaultState = buildVaultState(
+      await controller.pollingSysTransactions(identifier, URL)
+    );
+
+    fetchBackendAccountCachedMock.mockClear();
+    fetchBackendAccountCachedMock.mockResolvedValueOnce(txsResponse());
+    expect(
+      await controller.pollingSysTransactions(identifier, URL, true)
+    ).toHaveLength(1);
+    expect(
+      fetchBackendAccountCachedMock.mock.calls.map((call) => call[2])
+    ).toEqual(['details=txsummary&pageSize=30']);
+  });
+
+  it.each([
+    {},
+    { balance: '-1', unconfirmedBalance: '0', txs: 1, unconfirmedTxs: 0 },
+    {
+      balance: 100000000,
+      unconfirmedBalance: Number.MAX_SAFE_INTEGER + 1,
+      txs: 1,
+      unconfirmedTxs: 0,
+    },
+    { balance: '100000000', unconfirmedBalance: '0', txs: 1 },
+    {
+      balance: '100000000',
+      unconfirmedBalance: '0',
+      txs: 1,
+      addrTxCount: 'bad',
+      unconfirmedTxs: 0,
+    },
+    { ...txsResponse(), addrTxCount: null },
+    { ...txsResponse(), addrTxCount: 1, txs: 'bad' },
+    { ...txsResponse(), error: 'unavailable' },
+  ])(
+    'refreshes existing history when the balance summary is incomplete or invalid (%#)',
+    async (probe) => {
+      const controller = SysTransactionController();
+      const identifier = 'zpub-rapid-invalid-probe';
+      fetchBackendAccountCachedMock.mockResolvedValueOnce(txsResponse());
+      vaultState = buildVaultState(
+        await controller.pollingSysTransactions(identifier, URL)
+      );
+
+      fetchBackendAccountCachedMock.mockClear();
+      fetchBackendAccountCachedMock
+        .mockResolvedValueOnce(probe)
+        .mockResolvedValueOnce(txsResponse());
+      expect(
+        await controller.pollingSysTransactions(identifier, URL, true)
+      ).toHaveLength(1);
+      expect(
+        fetchBackendAccountCachedMock.mock.calls.map((call) => call[2])
+      ).toEqual([
+        'details=tokenBalances&tokens=used',
+        'details=txsummary&pageSize=30',
+      ]);
+    }
+  );
+
+  it('coalesces a valid unchanged zero balance and transaction counts', async () => {
+    const controller = SysTransactionController();
+    const identifier = 'sys1q-zero-activity';
+    const summary = {
+      balance: '0',
+      unconfirmedBalance: '0',
+      txs: 0,
+      unconfirmedTxs: 0,
+    };
+    fetchBackendAccountCachedMock.mockResolvedValue(summary);
+    await controller.pollingSysTransactions(identifier, URL);
+    fetchBackendAccountCachedMock.mockClear();
+    expect(
+      await controller.pollingSysTransactions(identifier, URL, true)
+    ).toEqual([]);
+    expect(
+      fetchBackendAccountCachedMock.mock.calls.map((call) => call[2])
+    ).toEqual(['details=tokenBalances&tokens=used']);
+  });
+
+  it('rapid polling falls back to the history fetch when the balance summary fails', async () => {
     const xpub = 'zpub-rapid-probe-fail';
     const controller = SysTransactionController();
 
@@ -829,7 +1020,7 @@ describe('SysTransactionController validated history responses', () => {
     expect(fetchBackendAccountCachedMock).toHaveBeenCalledWith(
       networkUrl,
       xpub,
-      'details=basic&pageSize=0',
+      'details=tokenBalances&tokens=used',
       true,
       undefined
     );

@@ -408,12 +408,9 @@ export const resolvePreviousTransactions = async (
   const lookups = Array.from(remoteInputIndexesByTxid.entries());
   let nextLookupIndex = 0;
   let lookupFailed = false;
-  const runLookupWorker = async () => {
-    while (!lookupFailed) {
-      const lookup = lookups[nextLookupIndex++];
-      if (!lookup) return;
-
-      const [previousTxid, inputIndexes] = lookup;
+  const runLookupWorker = async (endIndex: number) => {
+    while (!lookupFailed && nextLookupIndex < endIndex) {
+      const [previousTxid, inputIndexes] = lookups[nextLookupIndex++]!;
       try {
         const response = await fetchRawTransaction(previousTxid);
         const rawTransactionHex = getRawTransactionHex(response);
@@ -442,10 +439,18 @@ export const resolvePreviousTransactions = async (
     }
   };
 
+  // If Blockbook is already rate-limiting reads, let one parent use its retry
+  // budget before sending the remaining requests in parallel.
+  await runLookupWorker(Math.min(1, lookups.length));
   await Promise.all(
     Array.from(
-      { length: Math.min(MAX_CONCURRENT_PREVOUT_LOOKUPS, lookups.length) },
-      runLookupWorker
+      {
+        length: Math.min(
+          MAX_CONCURRENT_PREVOUT_LOOKUPS,
+          lookups.length - nextLookupIndex
+        ),
+      },
+      () => runLookupWorker(lookups.length)
     )
   );
 
