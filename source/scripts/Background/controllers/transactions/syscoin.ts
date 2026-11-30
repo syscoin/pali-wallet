@@ -3,6 +3,7 @@ import * as sys from 'syscoinjs-lib';
 
 import {
   createBlockbookAccountHistory,
+  isHistoryResponseObject,
   readHistoryCount,
 } from '../../../../shared/blockbookAccountHistory';
 import { mergeFreshBlockbookHistory } from '../../../../shared/blockbookHistoryMerge';
@@ -19,8 +20,7 @@ import { ISysTransaction, ISysTransactionsController } from './types';
 import { treatAndSortTransactions } from './utils';
 
 // Snapshot of the Blockbook account summary captured at the last history fetch.
-// Used by rapid polling to detect whether anything changed via a cheap
-// `details=basic` probe before paying for transaction history.
+// Rapid polling compares these fields with the summary used for balances.
 interface IAccountActivitySnapshot {
   balance: string;
   hasMore?: boolean;
@@ -97,15 +97,39 @@ const assertHistoryReadCurrent = (signal?: AbortSignal) => {
 const getSnapshotKey = (networkUrl: string, xpubOrAddress: string) =>
   `${networkUrl}::${xpubOrAddress}`;
 
-const buildActivitySnapshot = (accountData: any): IAccountActivitySnapshot => ({
-  balance: String(accountData?.balance ?? ''),
-  // XPUB `details=basic` may expose the per-address aggregate count while
-  // history details expose deduplicated wallet transactions. Compare the stable
-  // aggregate when Blockbook provides it.
-  txs: Number(accountData?.addrTxCount ?? accountData?.txs ?? 0),
-  unconfirmedBalance: String(accountData?.unconfirmedBalance ?? ''),
-  unconfirmedTxs: Number(accountData?.unconfirmedTxs ?? 0),
-});
+const snapshotAmount = (value: unknown, pattern: RegExp) => {
+  if (typeof value !== 'string' && !Number.isSafeInteger(value)) return null;
+  const amount = String(value);
+  return pattern.test(amount) ? amount : null;
+};
+
+const buildActivitySnapshot = (
+  accountData: any
+): IAccountActivitySnapshot | null => {
+  if (!isHistoryResponseObject(accountData)) return null;
+  // XPUB balance summaries can have per-address totals while history reports
+  // deduplicated transactions. Use the stable aggregate when it is present.
+  const transactionCount = readHistoryCount(accountData.txs);
+  if (transactionCount === null) return null;
+  const txs =
+    accountData.addrTxCount === undefined
+      ? transactionCount
+      : readHistoryCount(accountData.addrTxCount);
+  const unconfirmedTxs = readHistoryCount(accountData.unconfirmedTxs);
+  const balance = snapshotAmount(accountData.balance, /^\d+$/);
+  const unconfirmedBalance = snapshotAmount(
+    accountData.unconfirmedBalance,
+    /^-?\d+$/
+  );
+  if (
+    txs === null ||
+    unconfirmedTxs === null ||
+    balance === null ||
+    unconfirmedBalance === null
+  )
+    return null;
+  return { txs, unconfirmedTxs, balance, unconfirmedBalance };
+};
 
 const snapshotsEqual = (
   a: IAccountActivitySnapshot,
@@ -180,10 +204,16 @@ const SysTransactionController = (): ISysTransactionsController => {
     assertHistoryReadCurrent(signal);
 
     const rows = historyRows(accountData, 1);
-    storeActivitySnapshot(getSnapshotKey(networkUrl, xpubOrAddress), {
-      ...buildActivitySnapshot(accountData),
-      hasMore: getBlockbookHistoryHasMore(rows),
-    });
+    const snapshotKey = getSnapshotKey(networkUrl, xpubOrAddress);
+    const snapshot = buildActivitySnapshot(accountData);
+    if (snapshot) {
+      storeActivitySnapshot(snapshotKey, {
+        ...snapshot,
+        hasMore: getBlockbookHistoryHasMore(rows),
+      });
+    } else {
+      accountActivitySnapshots.delete(snapshotKey);
+    }
     return rows;
   };
 
@@ -203,28 +233,28 @@ const SysTransactionController = (): ISysTransactionsController => {
       ]?.[activeNetwork.chainId] || []
     ) as ISysTransaction[];
 
-    // Rapid polling (post-send confirmation checks) probes the cheap
-    // `details=basic` summary first and only fetches transaction history
-    // when the account actually changed since the last history fetch. The
-    // basic probe shares the same request the balance controller fires in
-    // the same cycle (deduplicated).
+    // Use the balance controller's exact request so both reads coalesce in
+    // either order. Blockbook omits the pending balance delta at basic detail.
     if (isRapidPolling) {
       const snapshotKey = getSnapshotKey(networkUrl, xpubOrAddress);
       const previousSnapshot = accountActivitySnapshots.get(snapshotKey);
 
       if (previousSnapshot) {
         try {
-          const basicData = await fetchBackendAccountCached(
+          const balanceSummary = await fetchBackendAccountCached(
             networkUrl,
             xpubOrAddress,
-            'details=basic&pageSize=0',
+            'details=tokenBalances&tokens=used',
             true,
             signal
           );
           assertHistoryReadCurrent(signal);
-          const currentSnapshot = buildActivitySnapshot(basicData);
+          const currentSnapshot = buildActivitySnapshot(balanceSummary);
 
-          if (snapshotsEqual(previousSnapshot, currentSnapshot)) {
+          if (
+            currentSnapshot &&
+            snapshotsEqual(previousSnapshot, currentSnapshot)
+          ) {
             // Nothing changed on the backend - keep current local state
             return withContinuation(
               syscoinUserTransactions,
@@ -235,7 +265,7 @@ const SysTransactionController = (): ISysTransactionsController => {
           assertHistoryReadCurrent(signal);
           // Probe failed - fall through to the history fetch below
           console.warn(
-            '[SysTransactionController] Rapid poll basic probe failed, falling back to history fetch:',
+            '[SysTransactionController] Rapid poll balance summary failed, falling back to history fetch:',
             error
           );
         }

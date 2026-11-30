@@ -49,6 +49,7 @@ import {
 import { webcrypto } from 'crypto';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 
+import * as utxoReplacement from '../../../wallet/utxoReplacement';
 import {
   UtxoSignedRecords,
   type UtxoDurableSubmission,
@@ -104,6 +105,11 @@ const syntheticPsbt = (fee: bigint, finalized = true, replaceable = false) => {
   return psbt;
 };
 
+const quoteEnvelope = (psbt = syntheticPsbt(BigInt(1000), false)) => ({
+  psbt: psbt.toBase64(),
+  assets: '[]',
+});
+
 const signedEnvelope = () => ({
   psbt: syntheticPsbt(BigInt(1000)).toBase64(),
   assets: '[]',
@@ -146,7 +152,8 @@ describe('PSBT approval context', () => {
   ) =>
     wallet.attestUtxoWalletReview(
       wallet.captureUtxoSigningContext().walletReviewScope,
-      createUtxoFeeReview(psbt, feeSatoshis)
+      createUtxoFeeReview(psbt, feeSatoshis),
+      quoteEnvelope(psbt)
     );
   const authorize = {
     assertCurrent: () => undefined,
@@ -306,7 +313,7 @@ describe('PSBT approval context', () => {
       syscoinTransaction: {
         getEstimateSysTransactionFee: jest
           .fn()
-          .mockResolvedValue({ psbt: 'estimate-fixture', fee: 0.00001 }),
+          .mockResolvedValue({ psbt: quoteEnvelope(), fee: 0.00001 }),
         signPSBT: jest.fn(async () => signedEnvelope()),
         decodeRawTransaction: jest.fn(),
         sendTransaction: jest.fn(dispatch),
@@ -375,6 +382,60 @@ describe('PSBT approval context', () => {
       .mockImplementation(() => syntheticPsbt(BigInt(1000)));
   });
   afterEach(() => jest.restoreAllMocks());
+
+  it('retains the replacement binding under its wallet scope after the quote document closes', async () => {
+    const document = new AbortController();
+    const authority = {
+      signal: document.signal,
+      assertCurrent: () => document.signal.throwIfAborted(),
+    };
+    wallet.readUtxoReplacementCandidate = jest.fn(async () => ({
+      txid: 'ab'.repeat(32),
+    }));
+    keyring.getPrivateRecordProfileId = jest.fn(
+      async () => '0x' + 'ab'.repeat(32)
+    );
+    jest
+      .spyOn(utxoReplacement, 'availableUtxoReplacementKinds')
+      .mockReturnValue(['cancel']);
+    jest
+      .spyOn(utxoReplacement, 'readUtxoReplacementFee')
+      .mockResolvedValue(undefined);
+    let assertBindingScope!: () => void;
+    jest
+      .spyOn(utxoReplacement, 'prepareUtxoReplacement')
+      .mockImplementation(async (request) => {
+        assertBindingScope = request.assertCurrent;
+        const recipient = { address: 'wallet-change', amountSatoshis: '5000' };
+        return {
+          kind: request.kind,
+          psbt: quoteEnvelope(),
+          bindSigned: jest.fn(),
+          review: {
+            outpoints: [],
+            outputs: [recipient],
+            recipient,
+            feeSatoshis: '1000',
+            minimumFeeSatoshis: '900',
+            previousFeeSatoshis: '800',
+          },
+        };
+      });
+    const review = await wallet.prepareUtxoReplacement(
+      'ab'.repeat(32),
+      'cancel',
+      undefined,
+      authority
+    );
+    try {
+      document.abort();
+      expect(assertBindingScope).not.toThrow();
+      wallet.networkRequestGeneration++;
+      expect(assertBindingScope).toThrow(UTXO_SIGNING_CONTEXT_CHANGED);
+    } finally {
+      wallet.discardUtxoReplacement(review.id);
+    }
+  });
 
   const decoderController = () => {
     // Initialize the actual decoder arrow field without starting unrelated
@@ -545,7 +606,7 @@ describe('PSBT approval context', () => {
         operation === 'quote'
           ? wallet.getEstimateSysTransactionFee({ amount: '1' })
           : wallet.signSendAndSaveTransaction({
-              psbt: 'fixture',
+              psbt: quoteEnvelope(syntheticPsbt(BigInt(1000))),
               ordinaryWalletSend: true,
               isLedger: true, // The caller cannot change the signer route.
               utxoFeeReview: await reviewedFee(
@@ -597,7 +658,7 @@ describe('PSBT approval context', () => {
         result = wallet.getEstimateSysTransactionFee({ amount: '0.00099' });
       } else if (operation === 'submit') {
         result = wallet.signSendAndSaveTransaction({
-          psbt: 'fixture',
+          psbt: quoteEnvelope(psbt),
           ordinaryWalletSend: true,
           utxoFeeReview: await reviewedFee(psbt, '1000'),
         });
@@ -705,10 +766,68 @@ describe('PSBT approval context', () => {
         utxoFeeReview: quote.utxoFeeReview,
       })
     ).resolves.toEqual({ txid: defaultTxid });
+    expect(wallet.verifySyscoinPsbt).toHaveBeenCalledTimes(1);
     expect(fundingReads).toHaveLength(2);
     expect(fundingReads[0]).toBe(fundingReads[1]);
     expect(keyring.syscoinTransaction.signPSBT).toHaveBeenCalledTimes(1);
     expect(keyring.syscoinTransaction.sendTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['value', 'script', 'assets', 'account', 'network'] as const)(
+    'rejects a wallet fee review when its %s changes before Confirm',
+    async (change) => {
+      const quote = await wallet.getEstimateSysTransactionFee({ amount: '1' });
+      const envelope = { ...quote.psbt };
+      if (change === 'value' || change === 'script') {
+        const psbt = syscoinUtils.bitcoinjs.Psbt.fromBase64(envelope.psbt);
+        const witness = psbt.data.inputs[0]!.witnessUtxo!;
+        if (change === 'value') witness.value += BigInt(1);
+        else witness.script = Buffer.from('0014' + '01'.repeat(20), 'hex');
+        envelope.psbt = psbt.toBase64();
+        expect(
+          createUtxoFeeReview(psbt, quote.utxoFeeReview.feeSatoshis)
+            .unsignedHash
+        ).toBe(quote.utxoFeeReview.unsignedHash);
+      } else if (change === 'assets') envelope.assets = '[ ]';
+      else if (change === 'account') wallet.walletSessionGeneration++;
+      else wallet.networkRequestGeneration++;
+      await expect(
+        wallet.signSendAndSaveTransaction({
+          psbt: envelope,
+          ordinaryWalletSend: true,
+          utxoFeeReview: quote.utxoFeeReview,
+        })
+      ).rejects.toMatchObject({
+        code: UTXO_SIGNING_CONTEXT_CHANGED,
+        transactionNotBroadcast: true,
+      });
+      expect(keyring.syscoinTransaction.signPSBT).not.toHaveBeenCalled();
+      expect(keyring.syscoinTransaction.sendTransaction).not.toHaveBeenCalled();
+    }
+  );
+
+  it('verifies the parent again when the reviewed envelope lacks witness data', async () => {
+    const psbt = syntheticPsbt(BigInt(1000), false);
+    const summary = syntheticSummary(psbt);
+    delete psbt.data.inputs[0]!.witnessUtxo;
+    (PsbtUtils.fromPali as jest.Mock).mockReturnValue(psbt);
+    keyring.syscoinTransaction.getEstimateSysTransactionFee.mockResolvedValue({
+      fee: 0.00001,
+      psbt: quoteEnvelope(psbt),
+    });
+    wallet.verifySyscoinPsbt
+      .mockResolvedValueOnce({ psbt, summary })
+      .mockRejectedValueOnce(new Error('Previous transaction unavailable'));
+    const quote = await wallet.getEstimateSysTransactionFee({ amount: '1' });
+    await expect(
+      wallet.signSendAndSaveTransaction({
+        ordinaryWalletSend: true,
+        psbt: quote.psbt,
+        utxoFeeReview: quote.utxoFeeReview,
+      })
+    ).rejects.toThrow('Previous transaction unavailable');
+    expect(wallet.verifySyscoinPsbt).toHaveBeenCalledTimes(2);
+    expect(keyring.syscoinTransaction.signPSBT).not.toHaveBeenCalled();
   });
 
   it.each(['missing', 'unavailable'])(
@@ -1194,7 +1313,7 @@ describe('PSBT approval context', () => {
           expect(ids).toEqual(
             new Set(points.map(({ txid, vout }) => `${txid}:${vout}`))
           );
-          return { psbt: 'estimate-fixture', fee: 0.00001 };
+          return { psbt: quoteEnvelope(), fee: 0.00001 };
         }
       );
       const quoted = wallet.getEstimateSysTransactionFee({ amount: '1' });
@@ -1863,12 +1982,12 @@ describe('PSBT approval context', () => {
     wallet.verifySyscoinPsbt.mockClear();
     await expect(
       wallet.signSendAndSaveTransaction({
-        psbt: 'substituted',
+        psbt: quoteEnvelope(syntheticPsbt(BigInt(1000), false, true)),
         ordinaryWalletSend: true,
         utxoFeeReview: quote.utxoFeeReview,
       })
     ).rejects.toMatchObject({
-      code: 'UTXO_QUOTE_FEE_CHANGED',
+      code: UTXO_SIGNING_CONTEXT_CHANGED,
       transactionNotBroadcast: true,
     });
     expect(wallet.verifySyscoinPsbt).not.toHaveBeenCalled();
@@ -1880,7 +1999,7 @@ describe('PSBT approval context', () => {
     retainAcknowledgedInput();
     await expect(
       wallet.signSendAndSaveTransaction({
-        psbt: 'fixture',
+        psbt: quoteEnvelope(syntheticPsbt(BigInt(1000))),
         ordinaryWalletSend: true,
         utxoFeeReview: await reviewedFee(syntheticPsbt(BigInt(1000)), '1000'),
       })
@@ -1905,7 +2024,7 @@ describe('PSBT approval context', () => {
     });
     await expect(
       wallet.signSendAndSaveTransaction({
-        psbt: 'fixture',
+        psbt: quoteEnvelope(psbt),
         ordinaryWalletSend: true,
         utxoFeeReview: await reviewedFee(psbt, '1000'),
       })
@@ -1918,7 +2037,7 @@ describe('PSBT approval context', () => {
   });
 
   it('rejects a changed signed transaction even when its fee stayed the same', async () => {
-    const psbt = syntheticPsbt(BigInt(1000));
+    const psbt = syntheticPsbt(BigInt(1000), false);
     wallet.verifySyscoinPsbt.mockResolvedValue({
       psbt,
       summary: syntheticSummary(psbt),
@@ -1930,7 +2049,7 @@ describe('PSBT approval context', () => {
     );
     await expect(
       wallet.signSendAndSaveTransaction({
-        psbt: 'fixture',
+        psbt: quoteEnvelope(psbt),
         ordinaryWalletSend: true,
         utxoFeeReview: await reviewedFee(psbt, '1000'),
       })
@@ -1943,7 +2062,7 @@ describe('PSBT approval context', () => {
   });
 
   it('rejects altered final bytes even when the signed PSBT retains the attested hash and fee', async () => {
-    const psbt = syntheticPsbt(BigInt(1000));
+    const psbt = syntheticPsbt(BigInt(1000), false);
     const signed = syntheticPsbt(BigInt(1000));
     const altered = signed.extractTransaction().clone();
     altered.outs[0]!.value -= BigInt(1);
@@ -1957,7 +2076,7 @@ describe('PSBT approval context', () => {
     );
     await expect(
       wallet.signSendAndSaveTransaction({
-        psbt: 'fixture',
+        psbt: quoteEnvelope(psbt),
         ordinaryWalletSend: true,
         utxoFeeReview: await reviewedFee(psbt, '1000'),
       })

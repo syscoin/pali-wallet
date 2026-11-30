@@ -11,6 +11,10 @@ import {
   isOwnedSmartAccountControllerCall,
   type SmartAccountControllerAuthority,
 } from '../../../shared/smartAccountControllerAuthority';
+import {
+  isOwnedUtxoQuoteCall,
+  UTXO_FUNDING_PROGRESS,
+} from '../../../shared/utxoFundingProgress';
 import { isUtxoFundingError } from '../../../shared/utxoSendErrors';
 import { walletTokenReviewError } from '../../../shared/walletTokenReview';
 import { createDappApprovalLifetime } from '../../../utils/dappApprovalLifetime';
@@ -286,7 +290,8 @@ export const handleMasterControllerResponses = (
     message: any,
     sender: chrome.runtime.MessageSender,
     sendResponse: (value: unknown) => void,
-    sourceAuthority: SmartAccountControllerAuthority | null
+    sourceAuthority: SmartAccountControllerAuthority | null,
+    fundingProgress?: (completed: number, total: number) => void
   ) => {
     const { type, data } = message;
 
@@ -305,10 +310,14 @@ export const handleMasterControllerResponses = (
 
       const { methods, params } = data;
       const ownedUtxoReplacement = isOwnedUtxoReplacementCall(methods);
+      const ownedUtxoQuote = isOwnedUtxoQuoteCall(methods);
       if (
-        ((isOwnedSmartAccountControllerCall(methods) || ownedUtxoReplacement) &&
+        ((isOwnedSmartAccountControllerCall(methods) ||
+          ownedUtxoReplacement ||
+          ownedUtxoQuote) &&
           !sourceAuthority) ||
-        (ownedUtxoReplacement && isExternalWalletUrl(sender.url))
+        ((ownedUtxoReplacement || ownedUtxoQuote) &&
+          isExternalWalletUrl(sender.url))
       )
         throw transactionApprovalExpired();
       sourceAuthority?.assertCurrent();
@@ -654,6 +663,17 @@ export const handleMasterControllerResponses = (
               argumentsForCall = [utxoApproval.input, utxoApproval.authority];
             } else if (utxoMethod) {
               argumentsForCall = [params[0]];
+            } else if (ownedUtxoQuote) {
+              argumentsForCall =
+                methods[1] === 'prepareUtxoReplacement'
+                  ? [
+                      params[0],
+                      params[1],
+                      params[2],
+                      sourceAuthority,
+                      fundingProgress,
+                    ]
+                  : [params[0], sourceAuthority, fundingProgress];
             } else if (ownedUtxoReplacement) {
               argumentsForCall = [
                 params[0],
@@ -942,17 +962,21 @@ export const handleMasterControllerResponses = (
           used ||
           request.type !== 'CONTROLLER_ACTION' ||
           (!isOwnedSmartAccountControllerCall(request.data?.methods) &&
-            !isOwnedUtxoReplacementCall(request.data?.methods)) ||
+            !isOwnedUtxoReplacementCall(request.data?.methods) &&
+            !isOwnedUtxoQuoteCall(request.data?.methods)) ||
           !Array.isArray(request.data?.params) ||
-          request.data.params.length !==
-            ([
-              'signSmartAccountPreparedOwner',
-              'approveSmartAccountExecutionFeeQuote',
-              'signSmartAccountCompositeOwner',
-              'verifySmartAccountCompositePossession',
-            ].includes((request.data.methods as string[])[1])
-              ? 2
-              : 1)
+          ((request.data.methods as string[])[1] === 'prepareUtxoReplacement'
+            ? request.data.params.length !== 2 &&
+              request.data.params.length !== 3
+            : request.data.params.length !==
+              ([
+                'signSmartAccountPreparedOwner',
+                'approveSmartAccountExecutionFeeQuote',
+                'signSmartAccountCompositeOwner',
+                'verifySmartAccountCompositePossession',
+              ].includes((request.data.methods as string[])[1])
+                ? 2
+                : 1))
         )
           throw transactionApprovalExpired();
         used = true;
@@ -968,7 +992,11 @@ export const handleMasterControllerResponses = (
               retire();
             }
           },
-          authority
+          authority,
+          (completed, total) => {
+            authority.assertCurrent();
+            port.postMessage({ type: UTXO_FUNDING_PROGRESS, completed, total });
+          }
         );
       } catch (error) {
         try {

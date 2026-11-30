@@ -94,3 +94,27 @@ it.each([
     expect(action).not.toHaveBeenCalled();
   }
 );
+
+it('shows an explicit progress label in the action while it is busy', () => {
+  const { rerender } = render(
+    <Button variant="neutral" loading loadingLabel="Checking funds">
+      Next
+    </Button>
+  );
+  const busy = screen.getByRole('button', { name: 'Checking funds' });
+  expect((busy as HTMLButtonElement).disabled).toBe(true);
+  expect(busy.getAttribute('aria-busy')).toBe('true');
+  expect(screen.getByText('Checking funds').classList.contains('sr-only')).toBe(
+    false
+  );
+  expect(busy.querySelector('svg')).toBeTruthy();
+  rerender(
+    <Button variant="neutral" loadingLabel="Checking funds">
+      Next
+    </Button>
+  );
+  expect(
+    (screen.getByRole('button', { name: 'Next' }) as HTMLButtonElement).disabled
+  ).toBe(false);
+  expect(screen.queryByText('Checking funds')).toBeNull();
+});

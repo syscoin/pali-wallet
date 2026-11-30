@@ -224,19 +224,34 @@ export async function verifyPsbtEnvelope(
   network: PsbtNetwork,
   envelope: PsbtEnvelope,
   read: PsbtOwnedRead,
-  check: () => void
+  check: () => void,
+  onFundingProgress?: (completed: number, total: number) => void
 ) {
   check();
   const psbt: Psbt = PsbtUtils.fromPali(envelope, network);
-  const summary = await getVerifiedSyscoinPsbtValueSummary(psbt, (txid) => {
-    check();
-    return syscoinUtils.fetchBackendRawTx(network.url, txid, read);
-  });
+  const summary = await getVerifiedSyscoinPsbtValueSummary(
+    psbt,
+    (txid) => {
+      check();
+      return syscoinUtils.fetchBackendRawTx(network.url, txid, read);
+    },
+    (completed, total) => {
+      check();
+      onFundingProgress?.(completed, total);
+    },
+    onFundingProgress ? 'interactive' : 'fixed-deadline'
+  );
   check();
   return { psbt, summary };
 }
 
-type VerifiedPsbt = Awaited<ReturnType<typeof verifyPsbtEnvelope>>;
+export type VerifiedSigningPsbt = {
+  psbt: Psbt;
+  summary: Pick<
+    Awaited<ReturnType<typeof getVerifiedSyscoinPsbtValueSummary>>,
+    'feeSatoshis' | 'inputScripts'
+  >;
+};
 
 async function verifyFee(
   host: PsbtSigningPorts,
@@ -298,7 +313,7 @@ export async function signVerifiedPsbt(
     read: PsbtOwnedRead;
     review: UtxoFeeReview | null;
     signal: AbortSignal;
-    verified: VerifiedPsbt;
+    verified: VerifiedSigningPsbt;
   }>
 ): Promise<PsbtEnvelope> {
   checkSigningPorts(host);

@@ -7,7 +7,6 @@ import { nativeI18n, useNativeTranslation } from '../platform/localization';
 import { normalizeDecimalInput } from '../../../../source/shared/decimalInput';
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  ActivityIndicator,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
@@ -18,6 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { isAssetAmountEqualToBalance, toEightDecimalBuilderAmount } from '../../../../source/utils/syscoinAssetAmount';
 import { UTXO_FUNDING_UNAVAILABLE, UTXO_REVIEW_FUNDING_CHANGED } from '../../../../source/shared/utxoSendErrors';
+import { MIN_FUNDING_PROGRESS_PARENTS, type UtxoFundingProgress } from '../../../../source/shared/utxoFundingProgress';
 import { snapshotUtxoRbf } from '../../../../source/shared/utxoTransactionOptions';
 
 import { formatBaseUnits } from '../core/amounts';
@@ -154,9 +154,10 @@ export function NativeUtxoSendScreen({
   const feeChoice = feeSelection.open === open && feeSelection.network === network ? feeSelection.choice : AUTOMATIC_FEE;
   const [feeDialog, setFeeDialog] = useState<{ open: typeof open; network: UtxoNetwork } | null>(null);
   const feeOpen = feeDialog?.open === open && feeDialog.network === network;
-  const [working, setBusy] = useState(true);
+  const [phase, setPhase] = useState<'opening' | 'preparing' | 'confirming' | null>('opening');
+  const [fundingProgress, setFundingProgress] = useState<UtxoFundingProgress | null>(null);
   const [closingHardware, setClosingHardware] = useState(false);
-  const busy = working || closingHardware;
+  const busy = phase !== null || closingHardware;
   const [review, setReview] = useState<NativeUtxoReview | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [error, setError] = useState('');
@@ -206,7 +207,7 @@ export function NativeUtxoSendScreen({
         if (lifetime.revision === revision) setError(describe(cause));
       })
       .finally(() => {
-        if (lifetime.revision === revision) setBusy(false);
+        if (lifetime.revision === revision) setPhase(null);
       });
     return () => {
       scannerOwner.current = null;
@@ -253,12 +254,13 @@ export function NativeUtxoSendScreen({
     );
     return () => subscription.remove();
   });
-  const run = (work: (current: () => boolean) => Promise<void>, summary?: ReviewedTransferSummary) => {
+  const run = (operation: 'preparing' | 'confirming', work: (current: () => boolean) => Promise<void>, summary?: ReviewedTransferSummary) => {
     if (inFlight.current || closing.current) return;
     const revision = owner.current.revision, draft = draftRevision.current,
       current = () => revision === owner.current.revision && draft === draftRevision.current;
     inFlight.current = true;
-    setBusy(true);
+    setFundingProgress(null);
+    setPhase(operation);
     setError('');
     Keyboard.dismiss();
     void work(current)
@@ -282,7 +284,7 @@ export function NativeUtxoSendScreen({
       })
       .finally(() => {
         inFlight.current = false;
-        if (revision === owner.current.revision) setBusy(false);
+        if (revision === owner.current.revision) setPhase(null);
       });
   };
   const invalidateDraft = () => {
@@ -345,7 +347,7 @@ export function NativeUtxoSendScreen({
     if (!review || !send || currentReview.current !== review) return;
     const approved = review;
     const summary = summarizeReview(approved);
-    run(async (current) => {
+    run('confirming', async (current) => {
       const attempt = Symbol();
       confirmation.current = attempt;
       try {
@@ -370,7 +372,9 @@ export function NativeUtxoSendScreen({
   };
   const confirm = review && (
     <Button
-      title={t(replacement?.mode === 'cancel' ? 'mobile.sendAssetViews.evm.submitCancellation' : replacement ? 'mobile.sendAssetViews.evm.submitSpeedUp' : 'mobile.sendAssetViews.evm.confirmAndSend')}
+      title={t(phase === 'confirming' ? 'mobile.sentryViews.confirming' : replacement?.mode === 'cancel' ? 'mobile.sendAssetViews.evm.submitCancellation' : replacement ? 'mobile.sendAssetViews.evm.submitSpeedUp' : 'mobile.sendAssetViews.evm.confirmAndSend')}
+      busy={busy}
+      singleLine
       disabled={busy || !ledgerReady}
       onPress={() => {
         if (ledgerConnection && !ledgerConnection.isConnected()) return;
@@ -389,16 +393,26 @@ export function NativeUtxoSendScreen({
     </View>
   ) : review ? confirm : (
     <Button
-      title={t('mobile.smartSendViews.reviewTransfer')}
+      title={phase === 'opening' ? t('buttons.loading') : phase === 'preparing'
+        ? fundingProgress ? t('send.verifyingFundsProgress', fundingProgress)
+          : t(max && !asset ? 'send.verifyingBalance' : 'privacy.deposit.preparing')
+        : t('mobile.smartSendViews.reviewTransfer')}
+      busy={busy}
+      singleLine
+      compactTitle={phase === 'preparing' && fundingProgress ? `${fundingProgress.completed}/${fundingProgress.total}` : undefined}
       disabled={!send || busy || (!replacement && (!address.trim() || !(amount || max)))}
       onPress={() => {
-        run(async (current) => {
+        run('preparing', async (current) => {
+          const active = () => current() && screenActive.current;
+          const onFundingProgress = (completed: number, total: number) => {
+            if (active() && total >= MIN_FUNDING_PROGRESS_PARENTS) setFundingProgress({ completed, total });
+          };
           if (replacement) {
             try {
-              const next = await send!.prepareReplacement(replacement, feeChoice);
-              if (current()) setReview(next);
+              const next = await send!.prepareReplacement(replacement, feeChoice, onFundingProgress);
+              if (active()) setReview(next);
             } catch {
-              if (current()) setError(t('transactions.utxoReplacement.unavailable'));
+              if (active()) setError(t('transactions.utxoReplacement.unavailable'));
             }
             return;
           }
@@ -409,8 +423,8 @@ export function NativeUtxoSendScreen({
             asset,
             rbf,
             feeChoice,
-          });
-          if (current()) setReview(next);
+          }, onFundingProgress);
+          if (active()) setReview(next);
         });
       }}
       testID="native-utxo-review"
@@ -440,12 +454,6 @@ export function NativeUtxoSendScreen({
             subtitle={subtitle}
             onBack={close}
           />
-          {busy && (
-            <ActivityIndicator
-              accessibilityLabel={t('mobile.sendAssetViews.utxo.working')}
-              color={colors.pink}
-            />
-          )}
           {!!error && (
             <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.errorText}>
               {error}

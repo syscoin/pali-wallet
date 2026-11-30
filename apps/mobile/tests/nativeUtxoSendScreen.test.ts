@@ -14,10 +14,11 @@ import ts from 'typescript';
 import { formatBaseUnits, parseDecimalAmount } from '../src/core/amounts.ts';
 import { getUtxoNetwork } from '../src/core/utxoNetworks.ts';
 import { isAssetAmountEqualToBalance, toEightDecimalBuilderAmount } from '../../../source/utils/syscoinAssetAmount.ts';
+import * as utxoFundingProgress from '../../../source/shared/utxoFundingProgress.ts';
 import * as utxoSendErrors from '../../../source/shared/utxoSendErrors.ts';
 import { snapshotUtxoRbf } from '../../../source/shared/utxoTransactionOptions.ts';
 import { SYSX_ASSET_GUID, SYSX_ASSET_DECIMALS } from '../../../source/shared/syscoinAssetIds.ts';
-import type { NativeUtxoAsset, NativeUtxoReview } from '../src/custody/utxoSend.ts';
+import type { NativeUtxoAsset, NativeUtxoReview, NativeUtxoReplacement } from '../src/custody/utxoSend.ts';
 import type { NativeOperationCredential } from '../src/custody/types.ts';
 
 type Element = { type: unknown; props: Record<string, any>; children: unknown[] };
@@ -30,6 +31,7 @@ const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKi
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativeTranslationFixture) {
+  let replacement: NativeUtxoReplacement | undefined;
   let initialDraft: Extract<ReturnType<typeof trezorResumeDraft>, { kind: 'utxo' }>['draft'] | undefined;
   let network = getUtxoNetwork(asset ? 'syscoin' : 'bitcoin');
   let availableAmount: string | undefined = '1.25000001', privacyHidden = false;
@@ -72,6 +74,7 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
     '../../../../source/shared/syscoinAssetIds': { SYSX_ASSET_GUID, SYSX_ASSET_DECIMALS },
     '../../../../source/utils/syscoinAssetAmount': { isAssetAmountEqualToBalance, toEightDecimalBuilderAmount },
     '../../../../source/shared/utxoSendErrors': utxoSendErrors,
+    '../../../../source/shared/utxoFundingProgress': utxoFundingProgress,
     '../../../../source/shared/utxoTransactionOptions': { snapshotUtxoRbf },
   };
   const prompt = screenFixture(new URL('../src/screens/SubmissionLeavePrompt.tsx', import.meta.url), 'SubmissionLeavePrompt', imports);
@@ -84,17 +87,24 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
   const openedTransactions: string[] = [];
   const networkDrafts: unknown[] = [];
   const reviews: NativeUtxoReview[] = [];
+  let fundingProgress: ((completed: number, total: number) => void) | undefined;
   const service = {
     cancel() { cancels++; },
     isReviewCurrent: (view: NativeUtxoReview) => view === reviews.at(-1),
-    async prepare(input: any): Promise<NativeUtxoReview> {
+    async prepare(input: any, onFundingProgress?: (completed: number, total: number) => void): Promise<NativeUtxoReview> {
+      fundingProgress = onFundingProgress;
       requests.push(structuredClone(input));
       if (gate) await gate; // Deliberately deliver a late result after cancellation.
       const view = { transactionOptions: { rbf: input.rbf, ...(input.asset ? { zdag: !input.rbf } : {}) }, feeSatoshis: '100',
-        outputs: [{ address: input.recipient, amountSatoshis: input.asset ? '294' : parseDecimalAmount(input.amount, network.decimals).toString(),
+        outputs: [{ address: input.recipient, amountSatoshis: input.asset ? '294' : parseDecimalAmount(input.max ? availableAmount! : input.amount, network.decimals).toString(),
           ...(input.asset ? { asset: { assetGuid: input.asset.assetGuid, rawAmount: parseDecimalAmount(input.amount, input.asset.decimals).toString() } } : {}) }],
         ...(input.asset ? { assetDisplay: input.asset } : {}) };
       reviews.push(view); return view;
+    },
+    async prepareReplacement(_input: NativeUtxoReplacement, _fee: unknown, onProgress: (completed: number, total: number) => void) {
+      fundingProgress = onProgress;
+      if (gate) await gate;
+      throw Error('CANCELLED');
     },
     async confirm(review: NativeUtxoReview, credential: NativeOperationCredential) {
       const cancelAtStart = cancels; confirmations++; authorized.push({ review, credential });
@@ -107,14 +117,16 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
   let opens = 0;
   const open = async () => { opens++; return service; };
   const render = () => { cursor = 0; const tree = module.exports.NativeUtxoSendScreen({ accountLabel: 'Account', asset,
-    initialDraft, maximumAmount: maximum, availableAmount, network, open, onChangeNetwork(draft: unknown) { networkDrafts.push(draft); networkChanges++; }, onViewTransaction(txid: string) { openedTransactions.push(txid); }, onBack(submitted?: boolean) { backs++; backSubmissions.push(submitted); } }) as Element;
+    initialDraft, replacement, maximumAmount: maximum, availableAmount, network, open, onChangeNetwork(draft: unknown) { networkDrafts.push(draft); networkChanges++; }, onViewTransaction(txid: string) { openedTransactions.push(txid); }, onBack(submitted?: boolean) { backs++; backSubmissions.push(submitted); } }) as Element;
     effects.splice(0).forEach((run) => run()); return tree; };
   const press = (title: string) => { const button = all(render()).find((node) => node.type === 'Button' && node.props.title === title); assert(button, title); button.props.onPress(); };
   const edit = (label: string, value: string) => { const input = all(render()).find((node) => node.type === 'Input' && node.props.accessibilityLabel === label); assert(input, label); input.props.onChangeText(value); };
   const review = () => { const screen = all(render()).find((node) => node.type === 'Screen')!; screen.props.footer.props.onPress(); };
   return { render, privacy(hidden: boolean) { privacyHidden = hidden; }, press, edit, review, requests, reviews, authorized, openedTransactions, networkDrafts, counts: () => ({ cancels, confirmations, networkChanges }),
+    progress(completed: number, total: number) { assert(fundingProgress); fundingProgress(completed, total); },
     hardware() { assert(hardware); return hardware(); }, backs: () => backs, backSubmissions,
     opens: () => opens,
+    setReplacement(mode: NativeUtxoReplacement['mode']) { replacement = { txid: 'ab'.repeat(32), mode }; },
     seedDraft(draft: NonNullable<typeof initialDraft>) { initialDraft = draft; },
     holdConfirmation(wait: Promise<void>) { confirmationGate = wait; }, signatures: () => signatures,
     failConfirmation(message: string) { confirmationFailure = new Error(message); },
@@ -142,6 +154,42 @@ for (const failure of ['DEVICE_UNLOCK_UNAVAILABLE', 'CANCELLED']) test(`${failur
   } finally { f.close(); }
 });
 
+test('MAX funding progress stays on the same review button and clears when preparation finishes', async () => {
+  const f = fixture(), button = () => all(f.render()).find(node => node.props.testID === 'native-utxo-review');
+  try {
+    assert.equal(button()?.props.title, 'Loading…'); await tick();
+    f.edit('Recipient address', 'bc1qfixture'); f.press('MAX'); f.hold(); f.review();
+    assert.equal(button()?.props.title, 'Verifying balance...');
+    assert.equal(button()?.props.busy, true); assert.equal(button()?.props.disabled, true);
+    f.progress(1, 2); assert.equal(button()?.props.compactTitle, undefined);
+    f.progress(7, 25); assert.equal(button()?.props.compactTitle, '7/25');
+    assert.match(button()?.props.title, /7\/25/);
+    f.release(); await tick();
+    assert.equal(button(), undefined);
+    const confirm = all(f.render()).find(node => node.props.testID === 'native-utxo-confirm')!;
+    assert.equal(confirm.props.title, 'Confirm and send'); assert.equal(confirm.props.busy, false);
+    assert.equal(f.signatures(), 0);
+  } finally { f.release(); f.close(); }
+});
+
+for (const action of ['MAX', 'speed-up', 'cancel'] as const) test(`Back while preparing ${action} cancels the draft before authorization`, async () => {
+  const f = fixture();
+  if (action !== 'MAX') f.setReplacement(action);
+  f.render(); await tick();
+  try {
+    if (action === 'MAX') { f.edit('Recipient address', 'bc1qfixture'); f.press('MAX'); }
+    f.hold(); f.review(); f.progress(1, 25);
+    assert.equal(all(f.render()).find(node => node.props.testID === 'native-utxo-review')?.props.compactTitle, '1/25');
+    const before = f.counts().cancels;
+    f.hardware();
+    assert.equal(f.counts().cancels, before + 1);
+    assert.equal(f.backs(), 1);
+    f.close(); f.release(); await tick();
+    assert.equal(f.counts().confirmations, 0);
+    assert.equal(f.signatures(), 0);
+  } finally { f.release(); }
+});
+
 test('native options start collapsed, preserve RBF default and bind a changed option to review', async () => {
   const f = fixture(); f.render(); await tick();
   assert(!all(f.render()).some((node) => node.props.title === 'Replace-by-fee enabled'));
@@ -160,7 +208,9 @@ test('UTXO confirmation directly requests device authorization once without a lo
   try {
     f.edit('Recipient address', 'bc1qfixture'); f.edit('Amount in BTC', '0.1'); f.review(); await tick();
     const reviewed = f.reviews[0]; f.holdConfirmation(held.promise);
-    f.press('Confirm and send'); f.press('Confirm and send');
+    const confirm = all(f.render()).find(node => node.props.testID === 'native-utxo-confirm')!;
+    confirm.props.onPress(); confirm.props.onPress();
+    assert.equal(all(f.render()).find(node => node.props.testID === 'native-utxo-confirm')?.props.title, 'Confirming…');
     assert.equal(f.counts().confirmations, 1); assert.equal(f.signatures(), 0);
     assert.equal(f.authorized[0]?.credential.method, 'device'); assert.strictEqual(f.authorized[0]?.review, reviewed);
     assert.equal(all(f.render()).some(node => node.type === 'TransactionAuthentication'), false);

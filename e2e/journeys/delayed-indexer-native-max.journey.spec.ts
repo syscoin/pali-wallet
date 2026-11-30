@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { E2E_CONFIG } from '../harness/config';
+import { observeNativeMaxQuotes } from '../harness/observeNativeMaxQuotes';
 import { PaliWallet } from '../harness/pali';
 import { createPendingNativeChain } from '../harness/pendingNativeChain';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
@@ -104,46 +105,19 @@ test('native MAX must not prepare an acknowledged spent parent while the indexer
         await wallet!.ensureOnHome();
       }
     );
-    const observeQuotes = async () =>
-      page.evaluate(() => {
-        const win = window as any;
-        win.__delayedIndexerQuotes = [];
-        const send = chrome.runtime.sendMessage.bind(chrome.runtime) as any;
-        chrome.runtime.sendMessage = ((...args: any[]) => {
-          const message = args[0];
-          if (
-            message?.type === 'CONTROLLER_ACTION' &&
-            message.data?.methods?.join('.') ===
-              'wallet.getEstimateSysTransactionFee' &&
-            typeof args[args.length - 1] === 'function'
-          ) {
-            const callback = args[args.length - 1];
-            args[args.length - 1] = (response: any) => {
-              // Observe public synthetic quote fields; forward the original
-              // transport response and callback unchanged, never substitute it.
-              win.__delayedIndexerQuotes.push({
-                psbt: response?.psbt,
-                errorCode: response?.error?.code || response?.code,
-              });
-              callback(response);
-            };
-          }
-          return send(...args);
-        }) as typeof chrome.runtime.sendMessage;
-      });
-    await observeQuotes();
+    await observeNativeMaxQuotes(page, { includePsbt: true });
     const prepare = async (phase: string) => {
       const priorCount = await page.evaluate(
-        () => (window as any).__delayedIndexerQuotes.length
+        () => (window as any).__nativeMaxQuotes.length
       );
       await page.getByRole('button', { name: 'Next', exact: true }).click();
       await expect
         .poll(() =>
-          page.evaluate(() => (window as any).__delayedIndexerQuotes.length)
+          page.evaluate(() => (window as any).__nativeMaxQuotes.length)
         )
         .toBe(priorCount + 1);
       const quote = await page.evaluate(
-        (index) => (window as any).__delayedIndexerQuotes[index],
+        (index) => (window as any).__nativeMaxQuotes[index],
         priorCount
       );
       const observation = {
@@ -220,7 +194,7 @@ test('native MAX must not prepare an acknowledged spent parent while the indexer
             if (await page.locator('#unlock-btn').isVisible())
               await wallet!.unlock();
             await wallet!.ensureOnHome();
-            await observeQuotes();
+            await observeNativeMaxQuotes(page, { includePsbt: true });
             popupDocumentReopened = true;
             if (index === 2)
               await verifyExecutingWorker(

@@ -44,6 +44,7 @@ type ReplacementRequest = Readonly<{
   ) => readonly string[] | Promise<readonly string[]>;
   isOwnedAddress: (address: string) => boolean | Promise<boolean>;
   kind: UtxoReplacementKind;
+  onFundingProgress?: (completed: number, total: number) => void;
   ownedAddress?: string;
   predecessor: Predecessor;
   scope: UtxoSignedScope;
@@ -254,6 +255,7 @@ export async function prepareUtxoReplacement({
   getPathHints,
   fetchPreviousTransaction,
   assertCurrent,
+  onFundingProgress,
 }: ReplacementRequest) {
   const check = () => {
     const result: unknown = assertCurrent();
@@ -386,7 +388,12 @@ export async function prepareUtxoReplacement({
         check();
       }
     },
-    PSBT_WORK_LIMITS.bytes
+    PSBT_WORK_LIMITS.bytes,
+    onFundingProgress &&
+      ((completed, total) => {
+        check();
+        onFundingProgress(completed, total);
+      })
   );
   check();
   const funding = original.ins.map(({ index }, i) => {

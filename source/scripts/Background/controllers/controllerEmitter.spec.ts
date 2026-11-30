@@ -128,7 +128,7 @@ describe('controller submission timeout', () => {
   });
 });
 
-describe('Smart account document-owned controller calls', () => {
+describe('Document-owned controller calls', () => {
   const fee = (id = 'fee-1') => ({
     id,
     maximumFeeUnits: '42000',
@@ -185,6 +185,51 @@ describe('Smart account document-owned controller calls', () => {
   afterEach(() => {
     jest.useRealTimers();
     jest.restoreAllMocks();
+  });
+  it('keeps an advancing funding quote alive and disconnects immediately on Cancel', async () => {
+    jest.useFakeTimers();
+    const fixture = portFixture();
+    const controller = new AbortController();
+    const progress = jest.fn();
+    const pending = controllerEmitter(
+      ['wallet', 'getEstimateSysTransactionFee'],
+      [{}],
+      1000,
+      false,
+      {
+        signal: controller.signal,
+        onFundingProgress: progress,
+      }
+    );
+    await jest.advanceTimersByTimeAsync(750);
+    fixture.receive({ type: 'UTXO_FUNDING_PROGRESS', completed: 1, total: 25 });
+    await jest.advanceTimersByTimeAsync(750);
+    expect(fixture.port.disconnect).not.toHaveBeenCalled();
+    expect(progress).toHaveBeenCalledWith({ completed: 1, total: 25 });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    fixture.receive({ type: 'UTXO_FUNDING_PROGRESS', completed: 3, total: 25 });
+    expect(progress).toHaveBeenCalledTimes(1);
+    expect(fixture.port.disconnect).toHaveBeenCalledTimes(1);
+    expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
+  });
+  it('extends an advancing small replacement quote without displaying parent counts', async () => {
+    jest.useFakeTimers();
+    const fixture = portFixture();
+    const progress = jest.fn();
+    const pending = controllerEmitter(
+      ['wallet', 'prepareUtxoReplacement'],
+      ['hash', 'cancel'],
+      35_000,
+      false,
+      { onFundingProgress: progress }
+    );
+    await jest.advanceTimersByTimeAsync(20_000);
+    fixture.receive({ type: 'UTXO_FUNDING_PROGRESS', completed: 3, total: 7 });
+    await jest.advanceTimersByTimeAsync(20_000);
+    fixture.receive({ id: 'review' });
+    await expect(pending).resolves.toEqual({ id: 'review' });
+    expect(progress).not.toHaveBeenCalled();
   });
   it('waits for explicit fee consent on the same Port before acknowledging an envelope', async () => {
     const fixture = portFixture();

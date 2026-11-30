@@ -69,6 +69,7 @@ export interface IButtonProps {
   icon?: React.ReactNode;
   id?: string;
   loading?: boolean;
+  loadingLabel?: string;
   onClick?: () => any;
   size?: ButtonSize;
   type?: 'button' | 'reset' | 'submit';
@@ -137,6 +138,7 @@ export const Button = React.forwardRef<HTMLButtonElement, IButtonProps>(
       icon,
       id = '',
       loading = false,
+      loadingLabel,
       onClick,
       size = 'md',
       type,
@@ -149,7 +151,14 @@ export const Button = React.forwardRef<HTMLButtonElement, IButtonProps>(
     const isBlocked = disabled || loading;
     const accessibleLabel =
       ariaLabel ??
-      (loading && typeof children === 'string' ? children : undefined);
+      (loading
+        ? loadingLabel ?? (typeof children === 'string' ? children : undefined)
+        : undefined);
+    const progressLabel = loadingLabel ? (
+      <span className="whitespace-nowrap tabular-nums">{loadingLabel}</span>
+    ) : (
+      <span className="sr-only">{children}</span>
+    );
 
     if (variant === 'unstyled') {
       // Legacy generic button: caller supplies all visual classes.
@@ -178,7 +187,7 @@ export const Button = React.forwardRef<HTMLButtonElement, IButtonProps>(
               <span aria-hidden="true">
                 <LoadingIconPrimary inherit />
               </span>
-              <span className="sr-only">{children}</span>
+              {progressLabel}
             </>
           ) : (
             children
@@ -224,7 +233,7 @@ export const Button = React.forwardRef<HTMLButtonElement, IButtonProps>(
                 <LoadingIconForeground />
               )}
             </span>
-            <span className="sr-only">{children}</span>
+            {progressLabel}
           </>
         ) : (
           <>

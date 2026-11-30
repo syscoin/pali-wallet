@@ -161,15 +161,17 @@ export function UtxoReplacementActions({
   const active = useRef(false);
   const pending = useRef(false);
   const reviewId = useRef<string>();
+  const preparation = useRef<AbortController>();
 
   useEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
+      preparation.current?.abort();
       if (reviewId.current) discardReview(reviewId.current);
       reviewId.current = undefined;
     };
-  }, [txid]);
+  }, [txid, menu?.scope.account, menu?.scope.network]);
 
   const reportReviewFailure = (reason: 'unavailable' | 'reviewExpired') => {
     if (menu)
@@ -217,24 +219,31 @@ export function UtxoReplacementActions({
     pending.current = true;
     setBusy(true);
     setFeedback(undefined);
+    const quote = new AbortController();
+    preparation.current = quote;
     try {
       const prepared = (await controllerEmitter(
         ['wallet', 'prepareUtxoReplacement'],
         menu ? [txid, kind, menu.scope] : [txid, kind],
         35_000,
-        false
+        false,
+        { signal: quote.signal }
       )) as ExtensionUtxoReplacementReview;
-      if (!active.current) {
+      if (!active.current || quote.signal.aborted) {
         discardReview(prepared.id);
         return;
       }
       reviewId.current = prepared.id;
       setReview(prepared);
     } catch {
-      if (active.current) reportReviewFailure('unavailable');
+      if (active.current && !quote.signal.aborted)
+        reportReviewFailure('unavailable');
     } finally {
-      pending.current = false;
-      if (active.current) setBusy(false);
+      if (preparation.current === quote) {
+        preparation.current = undefined;
+        pending.current = false;
+        if (active.current) setBusy(false);
+      }
     }
   };
 
@@ -315,8 +324,17 @@ export function UtxoReplacementActions({
       {menu && (
         <TransactionOptionsMenu
           pending
-          onDetails={menu.onDetails}
-          onExplorer={menu.onExplorer}
+          onDetails={() => {
+            preparation.current?.abort();
+            menu.onDetails();
+          }}
+          onExplorer={
+            menu.onExplorer &&
+            (() => {
+              preparation.current?.abort();
+              menu.onExplorer?.();
+            })
+          }
         >
           {!outcome && (
             <UtxoReplacementMenuItems

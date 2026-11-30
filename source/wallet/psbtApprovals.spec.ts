@@ -11,6 +11,7 @@ import {
   capturePsbtAssetMetadata,
   preparePsbtApproval,
   psbtAssetMetadataUrl,
+  verifyPsbtEnvelope,
   type PsbtApprovalHost,
 } from './psbtApprovals';
 import { createOwnedUtxoBlockbookRead } from './utxoBlockbookReads';
@@ -233,6 +234,57 @@ function fixture(partial = false, asset = false) {
     },
   };
 }
+
+it('cancels a throttled parent pair without querying the remaining inputs or publishing more progress', async () => {
+  jest.useFakeTimers();
+  try {
+    const f = fixture();
+    const owner = new AbortController();
+    const onProgress = jest.fn();
+    const firstParent = f.readFetch.getMockImplementation()!;
+    const additionalParents = [2, 3, 4].map((byte) => {
+      const tx = new bitcoin.Transaction();
+      tx.addInput(Buffer.alloc(32, byte), 0);
+      tx.addOutput(payer.output, BigInt(100_000));
+      f.psbt.addInput({ hash: tx.getId(), index: 0, witnessUtxo: tx.outs[0] });
+      return `${network.url}/api/v2/tx/${tx.getId()}`;
+    });
+    f.readFetch.mockImplementation(async (url) =>
+      additionalParents.includes(url)
+        ? new Response(null, { status: 429, headers: { 'Retry-After': '2' } })
+        : firstParent(url)
+    );
+    const pending = f.host.withRead(
+      f.host.assertCurrent,
+      owner.signal,
+      (read) =>
+        verifyPsbtEnvelope(
+          network,
+          PsbtUtils.toPali(f.psbt),
+          read,
+          f.host.assertCurrent,
+          onProgress
+        )
+    );
+    const rejected = expect(pending).rejects.toThrow();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(f.readFetch).toHaveBeenCalledTimes(3);
+    expect(onProgress.mock.calls).toEqual([
+      [0, 4],
+      [1, 4],
+    ]);
+    owner.abort();
+    await rejected;
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(f.readFetch).toHaveBeenCalledTimes(3);
+    expect(onProgress.mock.calls).toEqual([
+      [0, 4],
+      [1, 4],
+    ]);
+  } finally {
+    jest.useRealTimers();
+  }
+});
 
 function bridgeBurnFixture(prefixed: boolean, displayedByte = 0x22) {
   const f = fixture();

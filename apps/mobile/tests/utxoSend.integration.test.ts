@@ -200,6 +200,7 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
     let records = new UtxoSignedRecords(storage.utxoSignedRecords!, storage.utxoSignedRecords!);
     let currentPostAuthority = assertCurrent;
     const calls: string[] = [];
+    let throttleFunding: (() => void) | undefined;
     let published: string | undefined;
     let ackId: string | undefined;
     let showSavedTransfer = true;
@@ -216,6 +217,12 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       assert(url.startsWith(network.endpoint + '/'), 'Only the original endpoint should receive a retained request');
       const path = url.slice(network.endpoint.length);
       calls.push(`${init?.method} ${path}`);
+      if (throttleFunding && path.startsWith('/api/v2/tx/')) {
+        throttleFunding();
+        const response = new Response(null, { status: 429, headers: { 'Retry-After': '4' } });
+        Object.defineProperty(response, 'url', { value: url });
+        return response;
+      }
       if (path === '/api/v2/') {
         const status = metadata(network);
         if (identityMismatch === 'coin') status.blockbook.coin = 'Wrong coin';
@@ -360,6 +367,34 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       () => performance.now() + clockOffset,
     );
     const send = openSend(assertCurrent);
+    async function cancelThrottledReview(expectedParents: number,
+      prepare: (onProgress: (completed: number, total: number) => void) => Promise<unknown>) {
+      const firstRead = Promise.withResolvers<void>();
+      const priorTxids = (await retainedTransfers()).map(row => row.txid).sort();
+      const priorPosts = posted.length;
+      const signer = t.mock.method(ring.syscoinTransaction, 'signPSBT');
+      let throttledReads = 0;
+      const checking = prepare((completed, total) => {
+        assert.equal(completed, 0);
+        assert.equal(total, expectedParents);
+        throttleFunding = () => { throttledReads++; firstRead.resolve(); };
+      });
+      try {
+        await Promise.race([firstRead.promise, checking.then(() => { throw new Error('Expected a throttled funding read'); })]);
+        await new Promise(resolve => setImmediate(resolve));
+        send.cancel();
+        await assert.rejects(checking, /CANCELLED/);
+        assert.equal(throttledReads, 1);
+        assert.equal(signer.mock.callCount(), 0);
+        assert.equal(posted.length, priorPosts);
+        assert.deepEqual((await retainedTransfers()).map(row => row.txid).sort(), priorTxids);
+      } finally {
+        throttleFunding = undefined;
+        signer.mock.restore();
+        calls.length = 0;
+      }
+    }
+
     for (const mismatch of ['coin', 'backend', 'genesis'] as const) {
       identityMismatch = mismatch;
       const before = calls.length;
@@ -378,6 +413,12 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       const high = await send.prepare({ amount: '0.0004', recipient, max: true, feeChoice: { kind: 'custom', satPerVbyte: '14' } });
       assert(BigInt(high.outputs[0]!.amountSatoshis) < BigInt(low.outputs[0]!.amountSatoshis));
       send.cancel(); calls.length = 0;
+      quoteFreeFunding = true;
+      try {
+        await cancelThrottledReview(2, progress => send.prepare({ amount: '', recipient, max: true }, progress));
+      } finally {
+        quoteFreeFunding = false;
+      }
     }
 
     const protectFunding=async()=>{
@@ -766,6 +807,8 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
         const speedUp = { txid: originalId, mode: 'speed-up' as const };
         feeEstimate = '0';
         replacementTest.after(() => { feeEstimate = '0.00001024'; });
+        for (const mode of ['speed-up', 'cancel'] as const)
+          await cancelThrottledReview(1, progress => send.prepareReplacement({ txid: originalId, mode }, fee, progress));
         const initialReview = await send.prepareReplacement(speedUp, fee);
         assert.deepEqual(initialReview.outputs[0], original.outputs[0]);
         assert(BigInt(initialReview.feeSatoshis) > BigInt(original.feeSatoshis));

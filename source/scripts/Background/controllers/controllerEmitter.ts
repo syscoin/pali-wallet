@@ -6,10 +6,21 @@ import {
   type SmartAccountControllerCallOptions,
   type SmartAccountControllerFeeReview,
 } from '../../../shared/smartAccountControllerAuthority';
+import {
+  MIN_FUNDING_PROGRESS_PARENTS,
+  isOwnedUtxoQuoteCall,
+  isUtxoFundingProgressMessage,
+  type UtxoFundingProgress,
+} from '../../../shared/utxoFundingProgress';
 import { assertJsonWorkBudget } from '../../../utils/requestPayloadBudget';
 
 import type { IMasterController } from '.';
 import { isOwnedUtxoReplacementCall } from './utxoReplacementReview';
+
+type ControllerCallOptions = Partial<SmartAccountControllerCallOptions> & {
+  onFundingProgress?: (progress: UtxoFundingProgress) => void;
+  signal?: AbortSignal;
+};
 
 type Methods<T> = {
   [K in keyof T]: T[K] extends (...args: any[]) => any
@@ -55,17 +66,22 @@ function ownedControllerCall(
   methods: readonly string[],
   params: any[],
   timeout: number,
-  options?: SmartAccountControllerCallOptions
+  options?: ControllerCallOptions
 ): Promise<unknown> {
   return new Promise((resolve, reject) => {
     let port: chrome.runtime.Port | undefined,
       settled = false;
+    const quote = isOwnedUtxoQuoteCall(methods);
+    const quoteSignal = quote ? options?.signal : undefined;
+    const cancelled = () =>
+      finish(new DOMException('Funding review cancelled', 'AbortError'));
     const lifetime = new AbortController();
     let feePending: object | undefined;
     const feeIds = new Set<string>();
     const finish = (error: unknown, response?: unknown) => {
       if (settled) return;
       settled = true;
+      quoteSignal?.removeEventListener('abort', cancelled);
       lifetime.abort();
       clearTimeout(timer);
       port?.onDisconnect.removeListener(disconnected);
@@ -81,6 +97,17 @@ function ownedControllerCall(
     const disconnected = () =>
       finish(new Error('Wallet approval document disconnected'));
     const received = (response: unknown) => {
+      if (quote && isUtxoFundingProgressMessage(response)) {
+        clearTimeout(timer);
+        timer = setTimeout(timedOut, timeout);
+        if (response.total >= MIN_FUNDING_PROGRESS_PARENTS) {
+          options?.onFundingProgress?.({
+            completed: response.completed,
+            total: response.total,
+          });
+        }
+        return;
+      }
       if (
         response &&
         typeof response === 'object' &&
@@ -111,7 +138,7 @@ function ownedControllerCall(
           const attempt = {};
           feePending = attempt;
           void Promise.resolve()
-            .then(() => options.confirmFee(review, lifetime.signal))
+            .then(() => options.confirmFee!(review, lifetime.signal))
             .then((id) => {
               if (settled || feePending !== attempt || lifetime.signal.aborted)
                 return;
@@ -132,10 +159,10 @@ function ownedControllerCall(
       }
       finish(controllerResponseError(response), response);
     };
-    const timer = setTimeout(
-      () => finish(new Error('Network request timed out')),
-      timeout
-    );
+    const timedOut = () => finish(new Error('Network request timed out'));
+    let timer = setTimeout(timedOut, timeout);
+    if (quoteSignal?.aborted) return cancelled();
+    quoteSignal?.addEventListener('abort', cancelled, { once: true });
     try {
       if (!isRuntimeAvailable())
         throw new Error(
@@ -165,11 +192,12 @@ export async function controllerEmitter<
   params?: any[],
   timeout = 10000,
   retryConnection = true,
-  options?: SmartAccountControllerCallOptions
+  options?: ControllerCallOptions
 ) {
   if (
     isOwnedSmartAccountControllerCall(methods) ||
-    isOwnedUtxoReplacementCall(methods)
+    isOwnedUtxoReplacementCall(methods) ||
+    isOwnedUtxoQuoteCall(methods)
   )
     return ownedControllerCall(
       methods as readonly string[],
