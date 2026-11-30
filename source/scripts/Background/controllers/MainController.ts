@@ -1700,13 +1700,15 @@ class MainController {
   public async prepareUtxoReplacement(
     txid: string,
     kind: UtxoReplacementKind,
-    expectedScope?: IWalletNavigationScope
+    expectedScope?: IWalletNavigationScope,
+    authority?: UtxoDappSigningAuthority,
+    onFundingProgress?: (completed: number, total: number) => void
   ): Promise<ExtensionUtxoReplacementReview> {
     if (expectedScope !== undefined)
       this.assertAssetMutationContext(expectedScope);
     if (kind !== 'speed-up' && kind !== 'cancel')
       throw new Error('Invalid UTXO replacement action');
-    const signing = this.captureReplacementSigning();
+    const signing = this.captureReplacementSigning(authority);
     const network = { ...store.getState().vault.activeNetwork };
     const owner = this.utxoRecordOwner(network, signing.context.account);
     const predecessor = await this.readUtxoReplacementCandidate(signing, txid);
@@ -1742,6 +1744,7 @@ class MainController {
         ...utxoReplacementReads(scope, read),
         isOwnedAddress: (address) => address === context.account.address,
         assertCurrent: assertWalletReviewCurrent,
+        onFundingProgress,
       });
       await this.assertNoSentryCollateralInputs(
         PsbtUtils.fromPali(prepared.psbt, network)

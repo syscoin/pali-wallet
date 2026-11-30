@@ -367,6 +367,34 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       () => performance.now() + clockOffset,
     );
     const send = openSend(assertCurrent);
+    async function cancelThrottledReview(expectedParents: number,
+      prepare: (onProgress: (completed: number, total: number) => void) => Promise<unknown>) {
+      const firstRead = Promise.withResolvers<void>();
+      const priorTxids = (await retainedTransfers()).map(row => row.txid).sort();
+      const priorPosts = posted.length;
+      const signer = t.mock.method(ring.syscoinTransaction, 'signPSBT');
+      let throttledReads = 0;
+      const checking = prepare((completed, total) => {
+        assert.equal(completed, 0);
+        assert.equal(total, expectedParents);
+        throttleFunding = () => { throttledReads++; firstRead.resolve(); };
+      });
+      try {
+        await Promise.race([firstRead.promise, checking.then(() => { throw new Error('Expected a throttled funding read'); })]);
+        await new Promise(resolve => setImmediate(resolve));
+        send.cancel();
+        await assert.rejects(checking, /CANCELLED/);
+        assert.equal(throttledReads, 1);
+        assert.equal(signer.mock.callCount(), 0);
+        assert.equal(posted.length, priorPosts);
+        assert.deepEqual((await retainedTransfers()).map(row => row.txid).sort(), priorTxids);
+      } finally {
+        throttleFunding = undefined;
+        signer.mock.restore();
+        calls.length = 0;
+      }
+    }
+
     for (const mismatch of ['coin', 'backend', 'genesis'] as const) {
       identityMismatch = mismatch;
       const before = calls.length;
@@ -386,25 +414,10 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       assert(BigInt(high.outputs[0]!.amountSatoshis) < BigInt(low.outputs[0]!.amountSatoshis));
       send.cancel(); calls.length = 0;
       quoteFreeFunding = true;
-      const firstRead = Promise.withResolvers<void>();
-      let throttledReads = 0;
-      const checking = send.prepare({ amount: '', recipient, max: true }, (completed, total) => {
-        assert.equal(completed, 0);
-        assert.equal(total, 2);
-        throttleFunding = () => { throttledReads++; firstRead.resolve(); };
-      });
       try {
-        await Promise.race([firstRead.promise, checking.then(() => { throw new Error('Expected a throttled funding read'); })]);
-        await new Promise(resolve => setImmediate(resolve));
-        send.cancel();
-        await assert.rejects(checking, /CANCELLED/);
-        assert.equal(throttledReads, 1);
-        assert.deepEqual(posted, []);
-        assert.deepEqual(await retainedTransfers(), []);
+        await cancelThrottledReview(2, progress => send.prepare({ amount: '', recipient, max: true }, progress));
       } finally {
-        throttleFunding = undefined;
         quoteFreeFunding = false;
-        calls.length = 0;
       }
     }
 
@@ -794,6 +807,8 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
         const speedUp = { txid: originalId, mode: 'speed-up' as const };
         feeEstimate = '0';
         replacementTest.after(() => { feeEstimate = '0.00001024'; });
+        for (const mode of ['speed-up', 'cancel'] as const)
+          await cancelThrottledReview(1, progress => send.prepareReplacement({ txid: originalId, mode }, fee, progress));
         const initialReview = await send.prepareReplacement(speedUp, fee);
         assert.deepEqual(initialReview.outputs[0], original.outputs[0]);
         assert(BigInt(initialReview.feeSatoshis) > BigInt(original.feeSatoshis));

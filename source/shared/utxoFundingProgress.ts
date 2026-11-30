@@ -23,7 +23,7 @@ export function isUtxoFundingProgressMessage(
     Number.isSafeInteger(completed) &&
     typeof total === 'number' &&
     Number.isSafeInteger(total) &&
-    total >= MIN_FUNDING_PROGRESS_PARENTS &&
+    total > 0 &&
     total <= PSBT_WORK_LIMITS.inputs &&
     completed >= 0 &&
     completed <= total
@@ -34,4 +34,5 @@ export const isOwnedUtxoQuoteCall = (methods: unknown): boolean =>
   Array.isArray(methods) &&
   methods.length === 2 &&
   methods[0] === 'wallet' &&
-  methods[1] === 'getEstimateSysTransactionFee';
+  (methods[1] === 'getEstimateSysTransactionFee' ||
+    methods[1] === 'prepareUtxoReplacement');

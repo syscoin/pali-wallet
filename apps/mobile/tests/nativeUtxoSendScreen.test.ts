@@ -18,7 +18,7 @@ import * as utxoFundingProgress from '../../../source/shared/utxoFundingProgress
 import * as utxoSendErrors from '../../../source/shared/utxoSendErrors.ts';
 import { snapshotUtxoRbf } from '../../../source/shared/utxoTransactionOptions.ts';
 import { SYSX_ASSET_GUID, SYSX_ASSET_DECIMALS } from '../../../source/shared/syscoinAssetIds.ts';
-import type { NativeUtxoAsset, NativeUtxoReview } from '../src/custody/utxoSend.ts';
+import type { NativeUtxoAsset, NativeUtxoReview, NativeUtxoReplacement } from '../src/custody/utxoSend.ts';
 import type { NativeOperationCredential } from '../src/custody/types.ts';
 
 type Element = { type: unknown; props: Record<string, any>; children: unknown[] };
@@ -31,6 +31,7 @@ const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKi
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativeTranslationFixture) {
+  let replacement: NativeUtxoReplacement | undefined;
   let initialDraft: Extract<ReturnType<typeof trezorResumeDraft>, { kind: 'utxo' }>['draft'] | undefined;
   let network = getUtxoNetwork(asset ? 'syscoin' : 'bitcoin');
   let availableAmount: string | undefined = '1.25000001', privacyHidden = false;
@@ -100,6 +101,11 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
         ...(input.asset ? { assetDisplay: input.asset } : {}) };
       reviews.push(view); return view;
     },
+    async prepareReplacement(_input: NativeUtxoReplacement, _fee: unknown, onProgress: (completed: number, total: number) => void) {
+      fundingProgress = onProgress;
+      if (gate) await gate;
+      throw Error('CANCELLED');
+    },
     async confirm(review: NativeUtxoReview, credential: NativeOperationCredential) {
       const cancelAtStart = cancels; confirmations++; authorized.push({ review, credential });
       if (confirmationGate) await confirmationGate;
@@ -111,7 +117,7 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
   let opens = 0;
   const open = async () => { opens++; return service; };
   const render = () => { cursor = 0; const tree = module.exports.NativeUtxoSendScreen({ accountLabel: 'Account', asset,
-    initialDraft, maximumAmount: maximum, availableAmount, network, open, onChangeNetwork(draft: unknown) { networkDrafts.push(draft); networkChanges++; }, onViewTransaction(txid: string) { openedTransactions.push(txid); }, onBack(submitted?: boolean) { backs++; backSubmissions.push(submitted); } }) as Element;
+    initialDraft, replacement, maximumAmount: maximum, availableAmount, network, open, onChangeNetwork(draft: unknown) { networkDrafts.push(draft); networkChanges++; }, onViewTransaction(txid: string) { openedTransactions.push(txid); }, onBack(submitted?: boolean) { backs++; backSubmissions.push(submitted); } }) as Element;
     effects.splice(0).forEach((run) => run()); return tree; };
   const press = (title: string) => { const button = all(render()).find((node) => node.type === 'Button' && node.props.title === title); assert(button, title); button.props.onPress(); };
   const edit = (label: string, value: string) => { const input = all(render()).find((node) => node.type === 'Input' && node.props.accessibilityLabel === label); assert(input, label); input.props.onChangeText(value); };
@@ -120,6 +126,7 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
     progress(completed: number, total: number) { assert(fundingProgress); fundingProgress(completed, total); },
     hardware() { assert(hardware); return hardware(); }, backs: () => backs, backSubmissions,
     opens: () => opens,
+    setReplacement(mode: NativeUtxoReplacement['mode']) { replacement = { txid: 'ab'.repeat(32), mode }; },
     seedDraft(draft: NonNullable<typeof initialDraft>) { initialDraft = draft; },
     holdConfirmation(wait: Promise<void>) { confirmationGate = wait; }, signatures: () => signatures,
     failConfirmation(message: string) { confirmationFailure = new Error(message); },
@@ -165,11 +172,14 @@ test('MAX funding progress stays on the same review button and clears when prepa
   } finally { f.release(); f.close(); }
 });
 
-test('Back while preparing MAX cancels the draft before authorization', async () => {
-  const f = fixture(); f.render(); await tick();
+for (const action of ['MAX', 'speed-up', 'cancel'] as const) test(`Back while preparing ${action} cancels the draft before authorization`, async () => {
+  const f = fixture();
+  if (action !== 'MAX') f.setReplacement(action);
+  f.render(); await tick();
   try {
-    f.edit('Recipient address', 'bc1qfixture'); f.press('MAX'); f.hold(); f.review();
-    f.progress(1, 25);
+    if (action === 'MAX') { f.edit('Recipient address', 'bc1qfixture'); f.press('MAX'); }
+    f.hold(); f.review(); f.progress(1, 25);
+    assert.equal(all(f.render()).find(node => node.props.testID === 'native-utxo-review')?.props.compactTitle, '1/25');
     const before = f.counts().cancels;
     f.hardware();
     assert.equal(f.counts().cancels, before + 1);

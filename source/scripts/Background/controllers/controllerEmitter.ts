@@ -7,6 +7,7 @@ import {
   type SmartAccountControllerFeeReview,
 } from '../../../shared/smartAccountControllerAuthority';
 import {
+  MIN_FUNDING_PROGRESS_PARENTS,
   isOwnedUtxoQuoteCall,
   isUtxoFundingProgressMessage,
   type UtxoFundingProgress,
@@ -99,10 +100,12 @@ function ownedControllerCall(
       if (quote && isUtxoFundingProgressMessage(response)) {
         clearTimeout(timer);
         timer = setTimeout(timedOut, timeout);
-        options?.onFundingProgress?.({
-          completed: response.completed,
-          total: response.total,
-        });
+        if (response.total >= MIN_FUNDING_PROGRESS_PARENTS) {
+          options?.onFundingProgress?.({
+            completed: response.completed,
+            total: response.total,
+          });
+        }
         return;
       }
       if (

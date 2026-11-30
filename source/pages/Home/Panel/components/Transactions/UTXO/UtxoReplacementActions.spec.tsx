@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 
 import '@testing-library/jest-dom';
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 
@@ -225,7 +225,8 @@ it('opens the same fee review from a scoped Activity row menu without signing ea
     ['wallet', 'prepareUtxoReplacement'],
     [original, 'speed-up', scope],
     35_000,
-    false
+    false,
+    { signal: expect.any(AbortSignal) }
   );
   expect(mockEmitter).toHaveBeenCalledTimes(2);
   await user.click(dialog.getByRole('button', { name: 'buttons.confirm' }));
@@ -242,6 +243,69 @@ it('opens the same fee review from a scoped Activity row menu without signing ea
   );
   expect(screen.queryByText(replacement)).toBeNull();
 });
+
+it.each(['leave Activity', 'open Explorer', 'switch account'])(
+  'cancels an outstanding row preparation when the user chooses to %s',
+  async (action) => {
+    const user = userEvent.setup();
+    const menu = {
+      alert: { success: jest.fn(), info: jest.fn(), error: jest.fn() },
+      scope: { account: 'account-a', network: 'network-a' },
+      onDetails: jest.fn(),
+      onExplorer: jest.fn(),
+    };
+    let finish!: (review: unknown) => void;
+    mockEmitter
+      .mockResolvedValueOnce({ cancel: true, speedUp: true })
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      )
+      .mockResolvedValue(undefined);
+    const node = (scope = menu.scope) => (
+      <UtxoReplacementActions
+        txid={original}
+        currency="SYS"
+        menu={{ ...menu, scope }}
+      />
+    );
+    const view = render(node());
+    const pencil = screen.getByRole('button', {
+      name: 'transactions.transactionOptions',
+    });
+    await user.click(pencil);
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'buttons.cancel' })
+    );
+    const signal = mockEmitter.mock.calls[1]?.[4]?.signal;
+    expect(signal?.aborted).toBe(false);
+    if (action === 'leave Activity') view.unmount();
+    else if (action === 'switch account') {
+      view.rerender(node({ ...menu.scope, account: 'account-b' }));
+    } else {
+      await user.click(pencil);
+      await user.click(
+        await screen.findByRole('menuitem', {
+          name: 'transactions.seeOnBlockExplorer',
+        })
+      );
+      expect(menu.onExplorer).toHaveBeenCalledTimes(1);
+    }
+    expect(signal?.aborted).toBe(true);
+    await act(async () => {
+      finish({ id: 'stale-review' });
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(menu.alert.error).not.toHaveBeenCalled();
+    expect(mockEmitter).toHaveBeenCalledWith(
+      ['wallet', 'discardUtxoReplacement'],
+      ['stale-review'],
+      10_000,
+      false
+    );
+  }
+);
 
 it.each([true, false])(
   'reports a failed row submission by toast and permits retry only when it was not broadcast (%s)',

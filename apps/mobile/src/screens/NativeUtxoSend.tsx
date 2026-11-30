@@ -403,12 +403,16 @@ export function NativeUtxoSendScreen({
       disabled={!send || busy || (!replacement && (!address.trim() || !(amount || max)))}
       onPress={() => {
         run('preparing', async (current) => {
+          const active = () => current() && screenActive.current;
+          const onFundingProgress = (completed: number, total: number) => {
+            if (active() && total >= MIN_FUNDING_PROGRESS_PARENTS) setFundingProgress({ completed, total });
+          };
           if (replacement) {
             try {
-              const next = await send!.prepareReplacement(replacement, feeChoice);
-              if (current()) setReview(next);
+              const next = await send!.prepareReplacement(replacement, feeChoice, onFundingProgress);
+              if (active()) setReview(next);
             } catch {
-              if (current()) setError(t('transactions.utxoReplacement.unavailable'));
+              if (active()) setError(t('transactions.utxoReplacement.unavailable'));
             }
             return;
           }
@@ -419,10 +423,8 @@ export function NativeUtxoSendScreen({
             asset,
             rbf,
             feeChoice,
-          }, (completed, total) => {
-            if (current() && screenActive.current && total >= MIN_FUNDING_PROGRESS_PARENTS) setFundingProgress({ completed, total });
-          });
-          if (current()) setReview(next);
+          }, onFundingProgress);
+          if (active()) setReview(next);
         });
       }}
       testID="native-utxo-review"

@@ -13,7 +13,6 @@ import {
 } from '../../../shared/smartAccountControllerAuthority';
 import {
   isOwnedUtxoQuoteCall,
-  MIN_FUNDING_PROGRESS_PARENTS,
   UTXO_FUNDING_PROGRESS,
 } from '../../../shared/utxoFundingProgress';
 import { isUtxoFundingError } from '../../../shared/utxoSendErrors';
@@ -665,7 +664,16 @@ export const handleMasterControllerResponses = (
             } else if (utxoMethod) {
               argumentsForCall = [params[0]];
             } else if (ownedUtxoQuote) {
-              argumentsForCall = [params[0], sourceAuthority, fundingProgress];
+              argumentsForCall =
+                methods[1] === 'prepareUtxoReplacement'
+                  ? [
+                      params[0],
+                      params[1],
+                      params[2],
+                      sourceAuthority,
+                      fundingProgress,
+                    ]
+                  : [params[0], sourceAuthority, fundingProgress];
             } else if (ownedUtxoReplacement) {
               argumentsForCall = [
                 params[0],
@@ -957,15 +965,18 @@ export const handleMasterControllerResponses = (
             !isOwnedUtxoReplacementCall(request.data?.methods) &&
             !isOwnedUtxoQuoteCall(request.data?.methods)) ||
           !Array.isArray(request.data?.params) ||
-          request.data.params.length !==
-            ([
-              'signSmartAccountPreparedOwner',
-              'approveSmartAccountExecutionFeeQuote',
-              'signSmartAccountCompositeOwner',
-              'verifySmartAccountCompositePossession',
-            ].includes((request.data.methods as string[])[1])
-              ? 2
-              : 1)
+          ((request.data.methods as string[])[1] === 'prepareUtxoReplacement'
+            ? request.data.params.length !== 2 &&
+              request.data.params.length !== 3
+            : request.data.params.length !==
+              ([
+                'signSmartAccountPreparedOwner',
+                'approveSmartAccountExecutionFeeQuote',
+                'signSmartAccountCompositeOwner',
+                'verifySmartAccountCompositePossession',
+              ].includes((request.data.methods as string[])[1])
+                ? 2
+                : 1))
         )
           throw transactionApprovalExpired();
         used = true;
@@ -984,12 +995,7 @@ export const handleMasterControllerResponses = (
           authority,
           (completed, total) => {
             authority.assertCurrent();
-            if (total >= MIN_FUNDING_PROGRESS_PARENTS)
-              port.postMessage({
-                type: UTXO_FUNDING_PROGRESS,
-                completed,
-                total,
-              });
+            port.postMessage({ type: UTXO_FUNDING_PROGRESS, completed, total });
           }
         );
       } catch (error) {

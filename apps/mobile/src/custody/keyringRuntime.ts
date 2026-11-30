@@ -7883,11 +7883,11 @@ export function createKeyringRuntimeFactory(
               isReviewCurrent: view => opened.isReviewCurrent(view),
               feeRecommendations: signal => opened.feeRecommendations(signal),
               availableReplacements: (txid, assertCurrent) => opened.availableReplacements(txid, assertCurrent),
-              async prepareReplacement(input, inputFeeChoice) {
+              async prepareReplacement(input, inputFeeChoice, onFundingProgress) {
                 const replacement = Object.freeze({ txid: input.txid, mode: input.mode });
                 const feeChoice = snapshotUtxoFeeChoice(inputFeeChoice);
                 if (accountType === 'Trezor') await ensureTrezorAttempt();
-                return opened.prepareReplacement(replacement, feeChoice);
+                return opened.prepareReplacement(replacement, feeChoice, onFundingProgress);
               },
               async prepare(input, onFundingProgress) {
                 const feeChoice = snapshotUtxoFeeChoice(input.feeChoice ?? AUTOMATIC_FEE);

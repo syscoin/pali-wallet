@@ -213,6 +213,24 @@ describe('Document-owned controller calls', () => {
     expect(fixture.port.disconnect).toHaveBeenCalledTimes(1);
     expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
   });
+  it('extends an advancing small replacement quote without displaying parent counts', async () => {
+    jest.useFakeTimers();
+    const fixture = portFixture();
+    const progress = jest.fn();
+    const pending = controllerEmitter(
+      ['wallet', 'prepareUtxoReplacement'],
+      ['hash', 'cancel'],
+      35_000,
+      false,
+      { onFundingProgress: progress }
+    );
+    await jest.advanceTimersByTimeAsync(20_000);
+    fixture.receive({ type: 'UTXO_FUNDING_PROGRESS', completed: 3, total: 7 });
+    await jest.advanceTimersByTimeAsync(20_000);
+    fixture.receive({ id: 'review' });
+    await expect(pending).resolves.toEqual({ id: 'review' });
+    expect(progress).not.toHaveBeenCalled();
+  });
   it('waits for explicit fee consent on the same Port before acknowledging an envelope', async () => {
     const fixture = portFixture();
     let approve!: (id: string | null) => void;

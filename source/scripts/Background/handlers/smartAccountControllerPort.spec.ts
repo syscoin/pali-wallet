@@ -91,10 +91,11 @@ beforeEach(() => {
   });
   handleMasterControllerResponses({
     wallet: Object.fromEntries(
-      [...methods, 'getEstimateSysTransactionFee'].map((method) => [
-        method,
-        operation,
-      ])
+      [
+        ...methods,
+        'getEstimateSysTransactionFee',
+        'prepareUtxoReplacement',
+      ].map((method) => [method, operation])
     ),
   } as any);
   jest.spyOn(console, 'error').mockImplementation();
@@ -390,3 +391,28 @@ it('retires the funding quote and its progress when the wallet popup closes', as
   expect(operation.mock.calls[0][1].signal.aborted).toBe(true);
   expect(port.postMessage).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  ['original', 'cancel', undefined],
+  ['original', 'speed-up', { accountId: 1 }],
+])(
+  'provides document-owned replacement preparation for %s %s',
+  async (hash, kind, scope) => {
+    const port = connect();
+    port.onMessage.emit(
+      request(
+        'prepareUtxoReplacement',
+        scope ? [hash, kind, scope] : [hash, kind]
+      )
+    );
+    await tick();
+    expect(operation).toHaveBeenCalledWith(
+      hash,
+      kind,
+      scope,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      expect.any(Function)
+    );
+    expect(port.postMessage).toHaveBeenCalledWith({ hash: 'acknowledged' });
+  }
+);

@@ -867,6 +867,22 @@ describe('Syscoin PSBT value summary', () => {
       previousTransactions.length
     );
     expect(maximumActiveLookups).toBe(2);
+
+    // Fixed-lifetime approvals retain the original window for large valid PSBTs.
+    maximumActiveLookups = 0;
+    fetchRawTransaction.mockClear();
+    await expect(
+      getVerifiedSyscoinPsbtValueSummary(
+        psbt,
+        fetchRawTransaction,
+        undefined,
+        'fixed-deadline'
+      )
+    ).resolves.toMatchObject({ feeSatoshis: '100', inputAssets: [] });
+    expect(fetchRawTransaction).toHaveBeenCalledTimes(
+      previousTransactions.length
+    );
+    expect(maximumActiveLookups).toBe(8);
   });
 
   it('stops scheduling witness prevout lookups after a failure', async () => {

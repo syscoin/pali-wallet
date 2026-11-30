@@ -238,7 +238,8 @@ export async function verifyPsbtEnvelope(
     (completed, total) => {
       check();
       onFundingProgress?.(completed, total);
-    }
+    },
+    onFundingProgress ? 'interactive' : 'fixed-deadline'
   );
   check();
   return { psbt, summary };

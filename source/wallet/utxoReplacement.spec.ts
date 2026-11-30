@@ -132,6 +132,50 @@ it.each(['speed-up', 'cancel'] as const)(
   }
 );
 
+it('reports advancing verified parents during a slow cancellation review', async () => {
+  const { request, parent, original } = fixture();
+  const parents = [parent];
+  for (let i = 1; i < 9; i++) {
+    const next = parent.clone();
+    next.locktime = i;
+    parents.push(next);
+    original.addInput(next.getHash(), 0, 0xfffffffd);
+    original.setWitness(i, [Buffer.alloc(72), key.publicKey]);
+  }
+  original.outs[1]!.value += BigInt(8) * parent.outs[0]!.value;
+  const unsigned = original.clone();
+  unsigned.stripWitnesses();
+  const predecessor = {
+    ...request.predecessor,
+    unsignedTransaction: unsigned.toHex(),
+    txid: original.getId(),
+    virtualSize: original.virtualSize(),
+    outpoints: parents.map((tx) => tx.getId() + ':0'),
+  };
+  const encoded = new Map(parents.map((tx) => [tx.getId(), tx.toHex()]));
+  const progress = jest.fn();
+  jest.useFakeTimers();
+  try {
+    const preparation = prepareUtxoReplacement({
+      ...request,
+      kind: 'cancel',
+      predecessor,
+      onFundingProgress: progress,
+      async fetchPreviousTransaction(id) {
+        await new Promise((resolve) => setTimeout(resolve, 10_000));
+        return { hex: encoded.get(id) };
+      },
+    });
+    await jest.advanceTimersByTimeAsync(35_000);
+    expect(progress).toHaveBeenLastCalledWith(5, 9);
+    await jest.advanceTimersByTimeAsync(15_000);
+    expect((await preparation).kind).toBe('cancel');
+    expect(progress).toHaveBeenLastCalledWith(9, 9);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it('keeps positive fee quotes and rejects malformed quotes, HTTP failures and mismatched scope', async () => {
   const { url } = fixture().request.scope.network;
   await expect(

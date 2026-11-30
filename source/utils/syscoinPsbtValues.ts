@@ -14,6 +14,9 @@ export const ALLOCATION_SEND_VERSION = 142;
 const MAX_SPT_AMOUNT = BigInt('999999999999999999');
 const CORE_MAX_SCRIPT_SIZE = 10_000;
 const PREVOUT_LOOKUP_BATCH_SIZE = 2;
+// DApp approvals have a fixed lifetime and cannot renew it from read progress.
+const FIXED_DEADLINE_PREVOUT_WORKERS = 8;
+type FundingReadSchedule = 'interactive' | 'fixed-deadline';
 const CORE_WITNESS_COMMITMENT_HEADER = Buffer.from('aa21a9ed', 'hex');
 const SYSCOIN_ASSET_VERSIONS = new Set([
   ALLOCATION_BURN_TO_SYSCOIN_VERSION,
@@ -382,7 +385,8 @@ export const resolvePreviousTransactions = async (
   psbt: any,
   fetchRawTransaction: RawTransactionFetcher,
   maxRawBytes?: number,
-  onFundingProgress?: FundingProgress
+  onFundingProgress?: FundingProgress,
+  schedule: FundingReadSchedule = 'interactive'
 ): Promise<Transaction[]> => {
   const previousTransactions = new Array(psbt.txInputs.length);
   const remoteInputIndexesByTxid = new Map<string, number[]>();
@@ -439,6 +443,29 @@ export const resolvePreviousTransactions = async (
     onFundingProgress?.(0, lookups.length);
     await verifyParent(first);
     onFundingProgress?.(1, lookups.length);
+  }
+  if (schedule === 'fixed-deadline' && lookups.length > 1) {
+    let next = 1;
+    let failed = false;
+    const worker = async () => {
+      while (!failed && next < lookups.length) {
+        try {
+          await verifyParent(lookups[next++]!);
+        } catch (error) {
+          failed = true;
+          throw error;
+        }
+      }
+    };
+    await Promise.all(
+      Array.from(
+        {
+          length: Math.min(lookups.length - 1, FIXED_DEADLINE_PREVOUT_WORKERS),
+        },
+        worker
+      )
+    );
+    return previousTransactions;
   }
   for (
     let start = 1;
@@ -665,7 +692,8 @@ export const getSyscoinPsbtValueSummary = (
 export const getVerifiedSyscoinPsbtValueSummary = async (
   psbt: any,
   fetchRawTransaction: RawTransactionFetcher,
-  onFundingProgress?: FundingProgress
+  onFundingProgress?: FundingProgress,
+  schedule: FundingReadSchedule = 'interactive'
 ): Promise<
   ReturnType<typeof getSyscoinPsbtValueSummary> & {
     inputAssets: ISyscoinPsbtInputAsset[];
@@ -677,7 +705,8 @@ export const getVerifiedSyscoinPsbtValueSummary = async (
     psbt,
     fetchRawTransaction,
     undefined,
-    onFundingProgress
+    onFundingProgress,
+    schedule
   );
   const summary = getSyscoinPsbtValueSummary(psbt, previousTransactions);
   const transaction = psbt.extractTransaction(true, true);

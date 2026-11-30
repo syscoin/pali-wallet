@@ -240,7 +240,11 @@ export function createNativeUtxoSend(
       const retained = await candidate(txid, () => { session.assertCurrent(); assertCurrent(); }, true);
       return retained ? availableUtxoReplacementKinds(retained) : [];
     },
-    async prepareReplacement(input: NativeUtxoReplacement, inputFeeChoice: UtxoFeeChoice): Promise<NativeUtxoReview> {
+    async prepareReplacement(
+      input: NativeUtxoReplacement,
+      inputFeeChoice: UtxoFeeChoice,
+      onFundingProgress?: (completed: number, total: number) => void
+    ): Promise<NativeUtxoReview> {
       const { txid, mode } = input;
       const feeChoice = snapshotUtxoFeeChoice(inputFeeChoice);
       return run(async () => {
@@ -272,6 +276,7 @@ export function createNativeUtxoSend(
             isOwnedAddress: address => address === scope.account.address,
             ...utxoReplacementReads(scope, read),
             assertCurrent: check,
+            onFundingProgress,
           });
           check();
           await assertUnprotected(binding.review.outpoints, check);
