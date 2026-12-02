@@ -1,0 +1,208 @@
+{
+  "packageSha256": "4fb95864bb76e4d9c68aa0b4df474023bb79dfecca81b8ed1e1d9fcb4cf76289",
+  "releaseSource": "1bf417b3d35c1fea40bad31fe672d68c17da8170",
+  "results": {
+    "baseline": {
+      "browser": "Chrome/149.0.7827.55",
+      "inputs": 65,
+      "reviewMs": 141634,
+      "fundingTxReads": {
+        "200": 65,
+        "429": 71
+      },
+      "confirmFundingReads": {
+        "GET /api/v2/xpub/[account]?details=tokenBalances&tokens=used 429": 2,
+        "GET /api/v2/xpub/[account]?details=tokenBalances&tokens=used 200": 1,
+        "GET /api/v2/utxo/[account] 429": 1,
+        "GET /api/v2/utxo/[account] 200": 1
+      },
+      "submissionResponses": [
+        429
+      ],
+      "minedTransaction": null,
+      "minedInputCount": null,
+      "expectedResultMatched": true
+    },
+    "candidate": {
+      "browser": "Chrome/149.0.7827.55",
+      "inputs": 65,
+      "reviewMs": 138897,
+      "fundingTxReads": {
+        "200": 65,
+        "429": 2
+      },
+      "confirmFundingReads": {
+        "GET /api/v2/xpub/[account]?details=tokenBalances&tokens=used 429": 2,
+        "GET /api/v2/xpub/[account]?details=tokenBalances&tokens=used 200": 1,
+        "GET /api/v2/utxo/[account] 429": 1,
+        "GET /api/v2/utxo/[account] 200": 1
+      },
+      "submissionResponses": [
+        200
+      ],
+      "minedTransaction": "e222bb20067c5aa5d33d0d4df5fc795c92ab28e7776cd13669ba7a4cc0d3e47b",
+      "minedInputCount": 65,
+      "expectedResultMatched": true
+    },
+    "pressure": {
+      "browser": "Chrome/149.0.7827.55",
+      "inputs": 65,
+      "reviewMs": 126956,
+      "fundingTxReads": {
+        "200": 65,
+        "429": 1
+      },
+      "confirmFundingReads": {
+        "GET /api/v2/xpub/[account]?details=tokenBalances&tokens=used 200": 1,
+        "GET /api/v2/utxo/[account] 200": 1
+      },
+      "submissionResponses": [
+        200
+      ],
+      "minedTransaction": "565033f4939d722ea9777299be477f7c26034420263369ac3af1c0e881082361",
+      "minedInputCount": 65,
+      "expectedResultMatched": true
+    },
+    "128-input": {
+      "browser": "Chrome/149.0.7827.55",
+      "inputs": 128,
+      "reviewMs": 45031,
+      "fundingTxReads": {
+        "200": 128,
+        "429": 3
+      },
+      "confirmFundingReads": {
+        "GET /api/v2/xpub/[account]?details=tokenBalances&tokens=used 200": 1,
+        "GET /api/v2/utxo/[account] 200": 1
+      },
+      "submissionResponses": [
+        200
+      ],
+      "minedTransaction": "a9cb3ae980bb17afdb12f0877fe164f678d8d70833b76b71fc2b2b22f5dea93a",
+      "minedInputCount": 128,
+      "expectedResultMatched": true
+    },
+    "post-limited": {
+      "browser": "Chrome/149.0.7827.55",
+      "inputs": 65,
+      "reviewMs": 2322,
+      "fundingTxReads": {
+        "200": 65
+      },
+      "confirmFundingReads": {
+        "GET /api/v2/xpub/[account]?details=tokenBalances&tokens=used 200": 1,
+        "GET /api/v2/utxo/[account] 200": 1
+      },
+      "submissionResponses": [
+        429
+      ],
+      "minedTransaction": null,
+      "minedInputCount": null,
+      "expectedResultMatched": true
+    },
+    "unknown-ack": {
+      "browser": "Chrome/149.0.7827.55",
+      "inputs": 65,
+      "reviewMs": 2322,
+      "fundingTxReads": {
+        "200": 65
+      },
+      "confirmFundingReads": {
+        "GET /api/v2/xpub/[account]?details=tokenBalances&tokens=used 200": 1,
+        "GET /api/v2/utxo/[account] 200": 1
+      },
+      "submissionResponses": [
+        502
+      ],
+      "minedTransaction": "327237469a3ebcfe64d67ba8300f42c56c8c3ac508e8748c447d963ebec2f968",
+      "minedInputCount": 65,
+      "expectedResultMatched": true
+    },
+    "brave-final-rate-limited": {
+      "browser": "Brave 1.100.59, Chrome/158.0.8127.92",
+      "source": "24d50fdc2",
+      "inputs": 65,
+      "reviewMs": 1831,
+      "fundingTxReads": {
+        "200": 65
+      },
+      "confirmFundingReads": {
+        "GET /api/v2/xpub/[account]?details=tokenBalances&tokens=used 200": 1,
+        "GET /api/v2/utxo/[account] 200": 1
+      },
+      "submissionResponses": [
+        429
+      ],
+      "minedTransaction": null,
+      "minedInputCount": null,
+      "expectedResultMatched": true,
+      "displayedCandidateIDMatchesDecodedTransaction": true
+    },
+    "brave-final-confirmed": {
+      "browser": "Brave 1.100.59, Chrome/158.0.8127.92",
+      "source": "24d50fdc2",
+      "inputs": 65,
+      "reviewMs": 1834,
+      "fundingTxReads": {
+        "200": 65
+      },
+      "confirmFundingReads": {
+        "GET /api/v2/xpub/[account]?details=tokenBalances&tokens=used 200": 1,
+        "GET /api/v2/utxo/[account] 200": 1
+      },
+      "submissionResponses": [
+        200
+      ],
+      "minedTransaction": "16258a55a6c7b0e4e98d1b5da49851d8b571c0c020a181fb8167c86f2085071b",
+      "minedInputCount": 65,
+      "expectedResultMatched": true,
+      "detailsSettled": true
+    },
+    "brave-default-candidate": {
+      "browser": "Brave 1.100.59, Chrome/158.0.8127.92",
+      "source": "candidate-2-a5197ca3",
+      "inputs": 65,
+      "reviewMs": 139143,
+      "fundingTxReads": {
+        "200": 65,
+        "429": 2
+      },
+      "confirmFundingReads": {
+        "GET /api/v2/xpub/[account]?details=tokenBalances&tokens=used 429": 2,
+        "GET /api/v2/xpub/[account]?details=tokenBalances&tokens=used 200": 1,
+        "GET /api/v2/utxo/[account] 429": 1,
+        "GET /api/v2/utxo/[account] 200": 1
+      },
+      "submissionResponses": [
+        200
+      ],
+      "minedTransaction": "9b54cd458015834c6b624fba65d9f674287d2401a3fd885a76213689e9ff1ee2",
+      "minedInputCount": 65,
+      "expectedResultMatched": true
+    },
+    "brave-default-control": {
+      "browser": "Brave 1.100.59, Chrome/158.0.8127.92",
+      "source": "1bf417b3d35c1fea40bad31fe672d68c17da8170",
+      "inputs": 65,
+      "reviewMs": 139123,
+      "fundingTxReads": {
+        "200": 65,
+        "429": 69
+      },
+      "confirmFundingReads": {
+        "GET /api/v2/xpub/[account]?details=tokenBalances&tokens=used 429": 2,
+        "GET /api/v2/xpub/[account]?details=tokenBalances&tokens=used 200": 1,
+        "GET /api/v2/utxo/[account] 429": 1,
+        "GET /api/v2/utxo/[account] 200": 1
+      },
+      "submissionResponses": [
+        429
+      ],
+      "minedTransaction": null,
+      "minedInputCount": null,
+      "expectedResultMatched": true
+    }
+  },
+  "finalCommit": "24d50fdc2",
+  "finalPackageSha256": "567d5283c0f98b9b7bce4f0d6f319599683a05900ac229e2b7f42a91f03d4b0d"
+}
