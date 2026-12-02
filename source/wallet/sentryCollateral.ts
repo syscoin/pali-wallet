@@ -17,7 +17,8 @@ export const isSentryCollateralReservation = (
   item &&
   /^[0-9a-f]{64}$/.test(item.txid) &&
   (item.rolloverFor === undefined ||
-    (item.pendingRegistration === true &&
+    (typeof item.rolloverFor === 'string' &&
+      item.pendingRegistration === true &&
       item.proTxHash === undefined &&
       /^[0-9a-f]{64}$/.test(item.rolloverFor))) &&
   (item.proTxHash === undefined

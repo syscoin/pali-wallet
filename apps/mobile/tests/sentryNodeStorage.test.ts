@@ -322,6 +322,7 @@ test('native domain refuses malformed/oversized records and never treats null co
       { ...good, collateral: [{ ...good.collateral[0], unknown: true }] },
       { ...good, collateral: [{ ...good.collateral[0], rolloverFor: 'ac'.repeat(32) }] },
       { ...good, collateral: [{ txid: 'ac'.repeat(32), vout: 0, pendingRegistration: true, rolloverFor: 'invalid' }] },
+      { ...good, collateral: [{ txid: 'ac'.repeat(32), vout: 0, pendingRegistration: true, rolloverFor: ['cd'.repeat(32)] }] },
       { ...good, linkedNodes: Array(1001).fill(good.linkedNodes[0]) },
     ]) {
       await assert.rejects(
