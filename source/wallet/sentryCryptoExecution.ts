@@ -1,3 +1,4 @@
+import { signP2MRPaymentInWorker } from './p2mrPaymentWasm.ts';
 import {
   importSentryAuthorityKey,
   isSentryOwnerDraft,
@@ -121,6 +122,11 @@ export async function executeSentryCryptoJob<T extends SentryCryptoResult>(
   };
   check();
   try {
+    if (job.type === 'signPayment') {
+      return complete({
+        signature: await signP2MRPaymentInWorker(job.secretKey, job.digest),
+      });
+    }
     if (job.type === 'deriveOwner') {
       return complete(await deriveSentryOwnerKey(job.secretKey, job.path));
     }

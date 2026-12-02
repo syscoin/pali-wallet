@@ -234,6 +234,7 @@ import { createSentryCollateralCoordinator } from '../../../../source/wallet/sen
 import { createNativeSentryCollateral, createNativeSentryNodeManagement, type NativeSentryNodeManagement } from './sentryNodeManagement.ts';
 import { createNativeSentryApprovals, createNativeSentryJsonReader, type NativeSentryApprovals } from './sentryApprovals.ts';
 import { createNativeSentryWalletAuthority } from './sentryWalletAuthority.ts';
+import { bindP2MRPaymentSigner } from '../../../../source/wallet/p2mrPaymentSigner.ts';
 import type { RunSentryCrypto } from '../../../../source/wallet/sentryCryptoJobs.ts';
 import { createNativeHardwareDappSigning, type NativeHardwareDappAccount, type NativeHardwareDappSigning, type NativeHardwareDappSession } from '../hardware/dappSigning.ts';
 import { createOwnedKeyringTransfer } from '../hardware/ownedKeyringTransfer.ts';
@@ -553,7 +554,8 @@ export function createKeyringRuntimeFactory(
         let preparedLedger: { account: IKeyringAccountState; generation: number; snapshot: NativeWalletCatalogueSnapshot } | undefined;
         const ledgerHost = createNativeLedgerHost(() => ledgerTransport);
         const openKeyring = (scope: State, trezorHost?: TrezorHost) => {
-          const options = { captureEvmSubmission: null, secretLifetime: 'operation' as const };
+          const options = { captureEvmSubmission: null, secretLifetime: 'operation' as const,
+            signP2MRPayment: bindP2MRPaymentSigner(dependencies.runSentryCrypto) };
           const instance = new sdk.HostKeyring(host, options, () => {
             const hardware = sdk.createLedgerHardware(ledgerHost);
             if (!trezorHost) return hardware;

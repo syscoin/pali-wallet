@@ -1,3 +1,4 @@
+import { execute as executePaymentWorker } from './fixtures/sentryWorker.ts';
 import { prepareRecoveryCredential } from './fixtures/recoveryCredential.ts';
 import { testHdKeyExportRuntime } from './fixtures/hdKeyExport.ts';
 import { createTestPrivateAuthentication } from './fixtures/privateAuthentication.ts';
@@ -1730,6 +1731,7 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
   const reader = createUtxoBalanceReader({ fetch: fetcher });
   const storage = await SqliteWalletStorage.open(nodeConnection(file).connection, digest, INSTALLATION, true);
   const factory = createKeyringRuntimeFactory({ credentialPort: createTestCredentialPort(),
+    runSentryCrypto: executePaymentWorker,
     ensureCryptoReady: async () => undefined, openStorage: async () => storage, loadSdk: loadNativeKeyringSdk,
     privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null,
     isAuthenticationActive: () => false, utxoFetch: fetcher, readUtxoAccount: reader.readAccount, readUtxoBalance: reader.readBalance });

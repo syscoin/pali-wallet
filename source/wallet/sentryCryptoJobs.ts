@@ -19,6 +19,7 @@ import type {
 import type { SentryAuthorityKey } from './sentryKeyVault.ts';
 
 export type SentryCryptoJob =
+  | { type: 'signPayment'; secretKey: string; digest: string }
   | { type: 'importOwnerMaster'; secretKey: string; genesisHash: string }
   | {
       type: 'deriveOwner';
@@ -65,6 +66,7 @@ export type SentryCryptoJob =
     };
 
 export type SentryCryptoResult =
+  | { signature: string }
   | SentryAuthorityKey
   | SentryOperationResponse
   | SentryManagementResponse

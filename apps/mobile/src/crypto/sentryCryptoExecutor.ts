@@ -94,7 +94,7 @@ export function createSentryCryptoExecutor(
     try {
       job = capture(input);
       const needsIsolation =
-        job.type === 'deriveOwner' || job.type === 'importOwnerMaster' ||
+        job.type === 'signPayment' || job.type === 'deriveOwner' || job.type === 'importOwnerMaster' ||
         (job.type === 'import' && job.scheme === 'slh-dsa-shake-128s') ||
         ('key' in job && job.key.scheme === 'slh-dsa-shake-128s') ||
         ('context' in job && job.context.chain.era === 'pq-v4');

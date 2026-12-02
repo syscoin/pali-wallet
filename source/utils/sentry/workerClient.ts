@@ -11,6 +11,15 @@ export const runSentryCrypto = async <T extends SentryCryptoResult>(
   assertCurrent: () => void
 ): Promise<T> => {
   assertCurrent();
+  if (
+    job.type === 'signPayment' &&
+    typeof chrome.offscreen?.createDocument !== 'function'
+  ) {
+    const { runBackgroundPaymentWorker } = await import(
+      './backgroundPaymentWorker'
+    );
+    return runBackgroundPaymentWorker<T>(job, assertCurrent);
+  }
   await ensureOffscreenDocument();
   assertCurrent();
   const response = await chrome.runtime.sendMessage({

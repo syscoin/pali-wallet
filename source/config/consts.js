@@ -26,7 +26,7 @@ const MV2_OPTIONS = {
     'declarativeNetRequestWithHostAccess',
     'http://localhost:8545/',
   ],
-  content_security_policy: "script-src 'self'; object-src 'self'",
+  content_security_policy: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
   author: 'Syscoin',
   minimum_chrome_version: '49',
   browser_action: {

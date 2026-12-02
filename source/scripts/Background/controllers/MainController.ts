@@ -1,3 +1,5 @@
+import { runSentryCrypto } from 'utils/sentry/workerClient';
+import { bindP2MRPaymentSigner } from '../../../wallet/p2mrPaymentSigner';
 // Removed unused import: ethErrors
 
 import {
@@ -3433,6 +3435,7 @@ class MainController {
     ));
     let controls: DeviceUnlockControls | undefined;
     const keyring = new KeyringManager(host, {
+      signP2MRPayment: bindP2MRPaymentSigner(runSentryCrypto),
       receiveDeviceUnlock: (value) => {
         controls = value;
       },

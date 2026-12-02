@@ -1,3 +1,4 @@
+import { execute } from './fixtures/sentryWorker.ts';
 import assert from 'node:assert/strict';
 import { createHash, webcrypto } from 'node:crypto';
 import { createNativeSentryKeyManagement } from '../src/custody/sentryKeyManagement.ts';
@@ -8,7 +9,7 @@ import { on, once } from 'node:events';
 import test from 'node:test';
 import { Worker } from 'node:worker_threads';
 import { URL } from 'node:url';
-import { sentryP2MRRoot } from '@sidhujag/sysweb3-sentry/p2mr';
+import { sentryP2MRRoot, verifyP2MRLeafSignature } from '@sidhujag/sysweb3-sentry/p2mr';
 import type { SentryGovernanceVoteRequest, SentryGovernanceVoteResponse } from '@sidhujag/sysweb3-sentry';
 import { qualifyNativeSentryIsolated } from '../qualification/native-sentry-isolated.ts';
 import { nativeSentryCryptoFixture } from './fixtures/nativeSentryCrypto.ts';
@@ -25,45 +26,19 @@ import type {
 const ID = '00000000-0000-4000-8000-000000000001';
 const SECRET = '37'.repeat(48) + 'df7468cb62f0ff4e6ec27cbe18019216';
 const PUBLIC = '37'.repeat(16) + 'df7468cb62f0ff4e6ec27cbe18019216';
-async function execute<T extends SentryCryptoResult>(
-  job: SentryCryptoJob
-): Promise<T> {
-  const worker = new Worker(
-    new URL('./sentryCryptoWorkerThread.mjs', import.meta.url)
+test('isolated payment signer returns a Core SHAKE-128s signature for the fixed spend context', async () => {
+  const digest = '42'.repeat(32);
+  const job = { type: 'signPayment', secretKey: SECRET, digest } as const;
+  const result = await execute<{ signature: string }>(job);
+  const signature = Buffer.from(result.signature, 'hex');
+  assert.equal(signature.length, 7856);
+  const verify = (domain: string) => verifyP2MRLeafSignature(
+    0xc2, Buffer.from(PUBLIC, 'hex'), Buffer.from(digest, 'hex'), signature, new TextEncoder().encode(domain)
   );
-  try {
-    assert.deepEqual((await once(worker, 'message'))[0], { type: 'ready' });
-    let sdkStarted = false;
-    const result = new Promise<T>((resolve, reject) => {
-      worker.on('error', reject);
-      worker.on('message', (message) => {
-        if (message.type === 'started') return;
-        try {
-          const value = readNativeSentryMessage(
-            JSON.stringify(message),
-            ID,
-            job
-          );
-          if (value.type === 'sdk-start') {
-            assert.equal(sdkStarted, false);
-            sdkStarted = true;
-            return;
-          }
-          if (value.type !== 'success')
-            throw new Error('SENTRY_EXECUTION_FAILED');
-          assert.equal(sdkStarted, true);
-          resolve(value.result as T);
-        } catch (error) {
-          reject(error);
-        }
-      });
-    });
-    worker.postMessage({ version: 1, kind: 'sentry', id: ID, job });
-    return await result;
-  } finally {
-    await worker.terminate();
-  }
-}
+  assert.equal(await verify('SYS_P2MR_SLH128S_SPEND_V1'), true);
+  assert.equal(await verify('SYS_P2MR_SLH128S_SPEND_V2'), false);
+  await assert.rejects(execute({ ...job, secretKey: SECRET.slice(0, -2) + '00' }), /SENTRY_EXECUTION_FAILED/);
+});
 
 test('exact production SDK worker performs real SHAKE key validation, service and management signatures off the caller thread', async () => {
   let ticks = 0;

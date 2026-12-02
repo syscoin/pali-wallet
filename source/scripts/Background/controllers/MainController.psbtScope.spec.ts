@@ -1,3 +1,4 @@
+import { signP2MRPaymentInWorker } from '../../../wallet/p2mrPaymentWasm';
 jest.unmock('syscoinjs-lib');
 
 jest.mock('..', () => ({ getController: jest.fn() }));
@@ -992,7 +993,7 @@ describe('PSBT approval context', () => {
           return true;
         },
       }),
-      { captureEvmSubmission: null }
+      { captureEvmSubmission: null, signP2MRPayment: signP2MRPaymentInWorker }
     );
   }
 

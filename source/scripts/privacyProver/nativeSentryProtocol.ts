@@ -79,6 +79,7 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
     import: ['type', 'role', 'scheme', 'secretKey'],
     importOwnerMaster: ['type', 'secretKey', 'genesisHash'],
     deriveOwner: ['type', 'secretKey'],
+    signPayment: ['type', 'secretKey', 'digest'],
     sign: ['type', 'context', 'request', 'key'],
     signManagement: ['type', 'context', 'request', 'key', 'authorizationId'],
     signVote: ['type', 'context', 'request', 'key', 'proTxHash'],
@@ -118,6 +119,11 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
     job.type === 'importOwnerMaster' &&
     ((!hex(job.secretKey, 64) && !isCoreOwnerBackup(job.secretKey)) ||
       !hex(job.genesisHash, 32))
+  )
+    throw failed();
+  if (
+    job.type === 'signPayment' &&
+    (!hex(job.secretKey, 64) || !hex(job.digest, 32))
   )
     throw failed();
   if (job.type === 'deriveOwner') {
@@ -162,6 +168,15 @@ function assertResult(
   result: unknown,
   job: SentryCryptoJob
 ): asserts result is SentryCryptoResult {
+  if (job.type === 'signPayment') {
+    if (
+      !object(result) ||
+      !exact(result, ['signature']) ||
+      !hex(result.signature, 7856)
+    )
+      throw failed();
+    return;
+  }
   if (job.type === 'importOwnerMaster' || job.type === 'deriveOwner') {
     const master = job.type === 'importOwnerMaster';
     if (
