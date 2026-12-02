@@ -59,6 +59,19 @@ const scope = {
     assertRequestCurrent() {},
   },
   lifetime = { assertCurrent() {}, signal: new AbortController().signal };
+const prior = new utils.bitcoinjs.Transaction();
+prior.addInput(
+  Buffer.alloc(32),
+  0xffffffff,
+  0xffffffff,
+  Buffer.from('0103', 'hex')
+);
+prior.addOutput(Buffer.from(script, 'hex'), BigInt(network.collateralSatoshis));
+const priorOut = { txid: prior.getId(), vout: 0 };
+const transactionsById = new Map([
+  [tx.getId(), prev],
+  [priorOut.txid, prior.toHex()],
+]);
 const nodeId = '43'.repeat(32),
   metadata = {};
 const host = {
@@ -73,10 +86,16 @@ const host = {
   network: () => 'testnet',
   runCrypto: executeSentryCryptoJob,
   captureCollateralAdmission: async () => ({ key: 'a', generation: 0 }),
-  readJson: async (url) =>
-    url.includes('/api/v2/tx/')
-      ? { hex: prev }
-      : { chain, node: metadata.node },
+  readJson: async (url) => {
+    const pathname = new URL(url).pathname;
+    if (pathname.startsWith('/api/v2/tx/')) {
+      const txid = pathname.slice('/api/v2/tx/'.length);
+      const hex = transactionsById.get(txid);
+      assert.ok(hex, `Missing fixture transaction ${txid}`);
+      return { hex };
+    }
+    return { chain, node: metadata.node, allowOwnerPreparation: true };
+  },
   runExclusive: async (work) => work(),
   withSigningMaterial: async (info, work) => {
     assert.equal(info.authentication, 'fixture');
@@ -260,7 +279,7 @@ metadata.node = {
   votingKeyId: '00'.repeat(20),
   payoutScript: payout,
   pqVotingCommitment: '63'.repeat(32),
-  collateralOutpoint: { txid: '65'.repeat(32), vout: 0 },
+  collateralOutpoint: priorOut,
   pqOwnerRecord: {
     commitment: sentryP2MRRoot(
       chain.genesisHash,
@@ -275,6 +294,7 @@ const boundContext = {
   chain,
   network: network.encoding,
   node: metadata.node,
+  registeredCollateralTransactionHex: prior.toHex(),
   previousTransactions: [prev],
   maxFeeSatoshis: '2000',
 };
@@ -313,21 +333,6 @@ console.log(
   'Pali PQ internal registration, reservation, fee grant, and blinded owner rotation verified'
 );
 
-const prior = new utils.bitcoinjs.Transaction();
-prior.addInput(
-  Buffer.alloc(32),
-  0xffffffff,
-  0xffffffff,
-  Buffer.from('0103', 'hex')
-);
-prior.addOutput(Buffer.from(script, 'hex'), BigInt(network.collateralSatoshis));
-const priorId = prior.getId(),
-  priorOut = { txid: priorId, vout: 0 };
-metadata.node.collateralOutpoint = priorOut;
-host.readJson = async (url) =>
-  url.includes('/api/v2/tx/')
-    ? { hex: url.endsWith(priorId) ? prior.toHex() : prev }
-    : { chain, node: metadata.node };
 const keyCommitment = 'ba'.repeat(32);
 const dest =
   '5220' + sentryCollateralRootFromCommitment(chain.genesisHash, keyCommitment);
