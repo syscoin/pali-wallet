@@ -16822,6 +16822,7 @@ class MainController {
       ReturnType<MainController['getSentryController']>
     >;
     const host: PsbtSigningPorts = {
+      ledger: signing.context.account.type === KeyringAccountType.Ledger,
       network,
       sdk,
       assertCurrent,

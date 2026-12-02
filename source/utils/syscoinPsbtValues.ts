@@ -387,20 +387,10 @@ export const resolvePreviousTransactions = async (
   maxRawBytes?: number,
   onFundingProgress?: FundingProgress,
   schedule: FundingReadSchedule = 'interactive',
-  reviewedParentHex?: readonly string[]
+  reviewedParents?: ReadonlyMap<string, Transaction>
 ): Promise<Transaction[]> => {
   const previousTransactions = new Array(psbt.txInputs.length);
   const remoteInputIndexesByTxid = new Map<string, number[]>();
-  // Sentry grants retain the hash-verified parents of this exact fee transaction.
-  // Use them before planning Blockbook reads, with the same per-input checks.
-  const reviewedParents =
-    reviewedParentHex &&
-    new Map(
-      reviewedParentHex.map((raw) => {
-        const parent = syscoinUtils.bitcoinjs.Transaction.fromHex(raw);
-        return [parent.getId(), parent] as const;
-      })
-    );
 
   psbt.txInputs.forEach((txInput: any, inputIndex: number) => {
     const input = psbt.data.inputs[inputIndex];
@@ -713,7 +703,7 @@ export const getVerifiedSyscoinPsbtValueSummary = async (
   fetchRawTransaction: RawTransactionFetcher,
   onFundingProgress?: FundingProgress,
   schedule: FundingReadSchedule = 'interactive',
-  reviewedParentHex?: readonly string[]
+  reviewedParents?: ReadonlyMap<string, Transaction>
 ): Promise<
   ReturnType<typeof getSyscoinPsbtValueSummary> & {
     inputAssets: ISyscoinPsbtInputAsset[];
@@ -727,7 +717,7 @@ export const getVerifiedSyscoinPsbtValueSummary = async (
     undefined,
     onFundingProgress,
     schedule,
-    reviewedParentHex
+    reviewedParents
   );
   const summary = getSyscoinPsbtValueSummary(psbt, previousTransactions);
   const transaction = psbt.extractTransaction(true, true);

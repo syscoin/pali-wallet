@@ -91,7 +91,8 @@ export function NativePsbtReview({ review, controller, ledgerConnection }: { rev
     {details && <>
       {review.method === 'sys_sign' && <Text style={s.body}>{t('mobile.connections.psbt.partialBody')}</Text>}
       <Card style={s.card}>
-        <Text style={s.muted}>{t('mobile.connections.psbt.transactionType')}</Text><Text style={s.value}>{details.transactionType}</Text>
+        <Text style={s.muted}>{t('mobile.connections.psbt.transactionType')}</Text>
+        <Text style={s.value}>{details.sentry ? t('sentry.feeType') : details.transactionType}</Text>
         <Text style={s.muted}>{t('send.networkFee')}</Text><Text testID="native-psbt-fee">{formatBaseUnits(details.feeSatoshis, review.decimals)} {review.symbol}</Text>
         <Text>{t('send.inputs')}: {details.inputs.length}</Text>
         <Text>{t('transactions.rbfLabel')} {details.transactionOptions.rbf ? t('components.enabled') : t('components.disabled')}</Text>

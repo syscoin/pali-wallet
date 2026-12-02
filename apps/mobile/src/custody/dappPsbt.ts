@@ -20,7 +20,7 @@ type Ports = Readonly<{
   records: UtxoSignedRecords;
   fetch: typeof globalThis.fetch;
   collateral: ReturnType<typeof createNativeSentryCollateral> | null;
-  sentry: NativeSentryApprovals['operations'] | null;
+  sentry: Pick<NativeSentryApprovals['operations'], 'prepareFeePsbt' | 'getFeeParents' | 'reviewFeePsbt' | 'beginFeeSigning'> | null;
 }>;
 
 /** Captured custody ports feed the same external-PSBT engine as the extension. */
@@ -81,6 +81,7 @@ export async function prepareNativeDappPsbt(request: NativePsbtRequest, lifetime
     return { id, sentry: ports.sentry };
   };
   const host: PsbtApprovalHost = {
+    ledger: scope.account.type === 'Ledger',
     network: scope.network,
     sdk: sender,
     assertCurrent: check,
