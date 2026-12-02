@@ -386,10 +386,21 @@ export const resolvePreviousTransactions = async (
   fetchRawTransaction: RawTransactionFetcher,
   maxRawBytes?: number,
   onFundingProgress?: FundingProgress,
-  schedule: FundingReadSchedule = 'interactive'
+  schedule: FundingReadSchedule = 'interactive',
+  reviewedParentHex?: readonly string[]
 ): Promise<Transaction[]> => {
   const previousTransactions = new Array(psbt.txInputs.length);
   const remoteInputIndexesByTxid = new Map<string, number[]>();
+  // Sentry grants retain the hash-verified parents of this exact fee transaction.
+  // Use them before planning Blockbook reads, with the same per-input checks.
+  const reviewedParents =
+    reviewedParentHex &&
+    new Map(
+      reviewedParentHex.map((raw) => {
+        const parent = syscoinUtils.bitcoinjs.Transaction.fromHex(raw);
+        return [parent.getId(), parent] as const;
+      })
+    );
 
   psbt.txInputs.forEach((txInput: any, inputIndex: number) => {
     const input = psbt.data.inputs[inputIndex];
@@ -403,6 +414,14 @@ export const resolvePreviousTransactions = async (
     }
 
     const previousTxid = Buffer.from(txInput.hash).reverse().toString('hex');
+    if (reviewedParents) {
+      const parent = reviewedParents.get(previousTxid);
+      if (!parent)
+        throw new Error(`Missing reviewed parent for PSBT input ${inputIndex}`);
+      verifyPreviousTransaction(psbt, inputIndex, parent);
+      previousTransactions[inputIndex] = parent;
+      return;
+    }
     const inputIndexes = remoteInputIndexesByTxid.get(previousTxid);
     if (inputIndexes) {
       inputIndexes.push(inputIndex);
@@ -693,7 +712,8 @@ export const getVerifiedSyscoinPsbtValueSummary = async (
   psbt: any,
   fetchRawTransaction: RawTransactionFetcher,
   onFundingProgress?: FundingProgress,
-  schedule: FundingReadSchedule = 'interactive'
+  schedule: FundingReadSchedule = 'interactive',
+  reviewedParentHex?: readonly string[]
 ): Promise<
   ReturnType<typeof getSyscoinPsbtValueSummary> & {
     inputAssets: ISyscoinPsbtInputAsset[];
@@ -706,7 +726,8 @@ export const getVerifiedSyscoinPsbtValueSummary = async (
     fetchRawTransaction,
     undefined,
     onFundingProgress,
-    schedule
+    schedule,
+    reviewedParentHex
   );
   const summary = getSyscoinPsbtValueSummary(psbt, previousTransactions);
   const transaction = psbt.extractTransaction(true, true);

@@ -245,9 +245,7 @@ export class SharedSentryOperationApprovals {
         }
         const raw = tx?.hex;
         if (typeof raw !== 'string' || !/^(?:[0-9a-fA-F]{2})+$/.test(raw))
-          throw new Error(
-            'The raw Sentry transaction is missing or malformed'
-          );
+          throw new Error('The raw Sentry transaction is missing or malformed');
         if (txid === registeredTxid) {
           rawById.set(
             txid,
@@ -504,6 +502,15 @@ export class SharedSentryOperationApprovals {
       origin,
       this.host.captureScope().identity
     );
+  }
+
+  public getFeeParents(id: string, transactionHex: string): readonly string[] {
+    const grant = this.feeAuthorizations.get(
+      id,
+      transactionHex,
+      this.host.captureScope().identity
+    );
+    return grant.context.previousTransactions;
   }
 
   public beginFeeSigning(id: string, transactionHex: string) {

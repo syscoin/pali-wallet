@@ -331,11 +331,17 @@ test('actual runtime carries a disclosed Sentry operation into one child fee PSB
     const first = await authorize();
     assert.equal(fundingReads, 1);
     assert.equal(contextReads, 2, 'preparation and signing check mutable context independently');
+    const mismatched = PsbtUtils.fromPali(first.child.psbt, { currency: 'sys', slip44: 57 });
+    mismatched.data.inputs[0].witnessUtxo!.value = BigInt(100001);
+    await assert.rejects(runtime.prepareConnectionPsbt({ ...first.child, psbt: PsbtUtils.toPali(mismatched) },
+      new AbortController().signal, checkGrant, softwarePsbtHandoff, null), /Conflicting PSBT input/);
+    assert.equal(fundingReads, 1, 'a conflicting witness UTXO is rejected against the granted parent');
     const prepared = await runtime.prepareConnectionPsbt(first.child, new AbortController().signal, checkGrant, softwarePsbtHandoff, null);
     assert.equal(prepared.review.sentry?.operation, 'updateService'); assert.equal(prepared.review.feeSatoshis, '1000');
     const signed = await prepared.approve(); assert('psbt' in signed);
     const transaction = PsbtUtils.fromPali(signed, { currency: 'sys', slip44: 57 }).extractTransaction();
     assert(transaction.ins[0].witness.length > 0);
+    assert.equal(fundingReads, 1, 'fee review and signing reuse the parent checked during authority approval');
     assert(await sentry.verifySentryOperation({ ...request, transactionHex: transaction.toHex() }, { chain, node, previousTransactions: [funding.toHex()], maxFeeSatoshis: '10000' }));
     assert.throws(() => manager.operations.prepareFeePsbt(first.result.transactionHex, origin)); prepared.dispose();
     const second = await authorize(), child = new AbortController();

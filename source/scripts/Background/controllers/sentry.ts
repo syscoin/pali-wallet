@@ -446,6 +446,9 @@ export class SentryController {
   public prepareFeePsbt(transactionHex: string, origin: string) {
     return this.operations.prepareFeePsbt(transactionHex, origin);
   }
+  public getFeeParents(id: string, transactionHex: string) {
+    return this.operations.getFeeParents(id, transactionHex);
+  }
   public beginFeeSigning(id: string, transactionHex: string) {
     return this.operations.beginFeeSigning(id, transactionHex);
   }

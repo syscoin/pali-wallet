@@ -335,7 +335,12 @@ it('retires completed operation fee consent with its original site grant', async
   await f.operations.sign({ id, keyId: 'operator', password: 'password' });
   f.operations.publishFeeAuthorization(id);
   const token = f.operations.prepareFeePsbt('0102', 'https://dapp.example');
+  expect(f.operations.getFeeParents(token, '0102')).toHaveLength(1);
+  expect(() => f.operations.getFeeParents(token, 'changed')).toThrow(
+    'AUTHORIZATION_REQUIRED'
+  );
   f.revokeRequest();
+  expect(() => f.operations.getFeeParents(token, '0102')).toThrow();
   expect(() =>
     f.operations.prepareFeePsbt('0102', 'https://dapp.example')
   ).toThrow();
@@ -420,6 +425,9 @@ it('shares public operation review and remembers only the exact completed transa
   ).toThrow('AUTHORIZATION_REQUIRED');
   const finish = f.operations.beginFeeSigning(fee, response.transactionHex);
   finish(true);
+  expect(() =>
+    f.operations.getFeeParents(fee, response.transactionHex)
+  ).toThrow('AUTHORIZATION_REQUIRED');
   await expect(
     f.operations.reviewFeePsbt(fee, response.transactionHex, {
       assertCurrent: () => undefined,

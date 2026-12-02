@@ -16224,7 +16224,14 @@ class MainController {
       psbtData,
       read,
       read.assertCurrent,
-      onFundingProgress
+      onFundingProgress,
+      async (transactionHex) => {
+        const id = psbtData?.sentryFeeAuthorization;
+        if (!id) throw new Error('SENTRY_FEE_AUTHORIZATION_REQUIRED');
+        const sentry = await this.getSentryController();
+        read.assertCurrent();
+        return sentry.getFeeParents(id, transactionHex);
+      }
     );
   };
 
@@ -16307,7 +16314,11 @@ class MainController {
     const reservations = await this.getProtectedSentryOutpoints();
     const protectedIds = new Set(
       reservations
-        .filter(({ txid, vout }) => txid !== authorizedCollateralInput?.txid || vout !== authorizedCollateralInput.vout)
+        .filter(
+          ({ txid, vout }) =>
+            txid !== authorizedCollateralInput?.txid ||
+            vout !== authorizedCollateralInput.vout
+        )
         .map(({ txid, vout }) => `${txid}:${vout}`)
     );
     if (!protectedIds.size) return;
@@ -16817,7 +16828,10 @@ class MainController {
       assertSoftwareSpend: signing.assertSoftwareSpend,
       assertUnprotected: async (resolve, check, authorizedCollateralInput) => {
         check();
-        await this.assertNoSentryCollateralInputs(resolve, authorizedCollateralInput);
+        await this.assertNoSentryCollateralInputs(
+          resolve,
+          authorizedCollateralInput
+        );
         check();
       },
       withSignatureRelease: (operation) =>

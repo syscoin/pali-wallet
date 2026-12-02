@@ -105,6 +105,9 @@ export type PsbtSigningPorts = Readonly<{
       capability: unknown,
       check: () => void
     ): (disclosed?: boolean) => void;
+    getParents?(
+      transactionHex: string
+    ): Promise<readonly string[]> | readonly string[];
     verify(
       psbt: Psbt,
       capability: unknown,
@@ -229,10 +232,18 @@ export async function verifyPsbtEnvelope(
   envelope: PsbtEnvelope,
   read: PsbtOwnedRead,
   check: () => void,
-  onFundingProgress?: (completed: number, total: number) => void
+  onFundingProgress?: (completed: number, total: number) => void,
+  getFeeParents?: PsbtSigningPorts['fee']['getParents']
 ) {
   check();
   const psbt: Psbt = PsbtUtils.fromPali(envelope, network);
+  const parents =
+    isSentryTransactionVersion(psbt.version) && getFeeParents
+      ? await getFeeParents(
+          Buffer.from(psbt.data.globalMap.unsignedTx.toBuffer()).toString('hex')
+        )
+      : undefined;
+  check();
   const summary = await getVerifiedSyscoinPsbtValueSummary(
     psbt,
     (txid) => {
@@ -243,7 +254,8 @@ export async function verifyPsbtEnvelope(
       check();
       onFundingProgress?.(completed, total);
     },
-    onFundingProgress ? 'interactive' : 'fixed-deadline'
+    onFundingProgress ? 'interactive' : 'fixed-deadline',
+    parents
   );
   check();
   return { psbt, summary };
@@ -301,7 +313,9 @@ export async function signReviewedPsbt(
       host.network,
       envelope,
       read,
-      check
+      check,
+      undefined,
+      host.fee.getParents
     );
     return signVerifiedPsbt(host, { ...input, psbt: envelope, verified, read });
   });
@@ -451,12 +465,29 @@ export async function preparePsbtApproval(
     disposed = true;
     controller.abort();
   };
+  // A Sentry fee PSBT is sign-only. Reject a submission before resolving its parents.
+  const getSentryFeeParents =
+    method === 'sys_signAndSend'
+      ? () => {
+          throw new Error(
+            'Sentry operations require sys_sign for fee inputs and submission through the node-management service.'
+          );
+        }
+      : host.fee.getParents;
   try {
     check();
     const { psbt, summary } = await host.withRead(
       check,
       controller.signal,
-      (read) => verifyPsbtEnvelope(network, envelope, read, check)
+      (read) =>
+        verifyPsbtEnvelope(
+          network,
+          envelope,
+          read,
+          check,
+          undefined,
+          getSentryFeeParents
+        )
     );
     if (
       method === 'sys_signAndSend' &&
@@ -464,13 +495,6 @@ export async function preparePsbtApproval(
     )
       throw new Error(
         'This wallet can sign PoDA PSBTs for external submission'
-      );
-    if (
-      method === 'sys_signAndSend' &&
-      isSentryTransactionVersion(psbt.version)
-    )
-      throw new Error(
-        'Sentry operations require sys_sign for fee inputs and submission through the node-management service.'
       );
     const sentry = await verifyFee(
       capturedHost,

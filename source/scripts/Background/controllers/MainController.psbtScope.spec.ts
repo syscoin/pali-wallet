@@ -1150,6 +1150,87 @@ describe('PSBT approval context', () => {
     );
   });
 
+  it.each(['match', 'amount', 'script', 'parent'] as const)(
+    'verifies witness-only Sentry fee inputs against the grant during decode and signing (%s)',
+    async (change) => {
+      // Leave the fixture gateway unavailable for this parent, as with an oversized Blockbook response.
+      delete wallet.verifySyscoinPsbt;
+      const controller = decoderController();
+      const previous = new syscoinUtils.bitcoinjs.Transaction();
+      const script = Buffer.from('0014' + '31'.repeat(20), 'hex');
+      previous.addInput(Buffer.alloc(32, 2), 0);
+      previous.addOutput(script, BigInt(1000000));
+      const psbt = new syscoinUtils.bitcoinjs.Psbt();
+      psbt.setVersion(82);
+      psbt.addInput({
+        hash: previous.getId(),
+        index: 0,
+        witnessUtxo: {
+          script:
+            change === 'script'
+              ? Buffer.from('0014' + '32'.repeat(20), 'hex')
+              : script,
+          value: BigInt(change === 'amount' ? 1001000 : 1000000),
+        },
+      });
+      psbt.addOutput({ script, value: BigInt(999000) });
+      const bytes = Buffer.from(
+        psbt.data.globalMap.unsignedTx.toBuffer()
+      ).toString('hex');
+      const grant = 'local-token';
+      const review = { operation: 'updateRegistrar', feeSatoshis: '1000' };
+      const parents = jest.fn(() =>
+        change === 'parent' ? [] : [previous.toHex()]
+      );
+      controller.getSentryController = jest.fn(async () => ({
+        getFeeParents: parents,
+        reviewFeePsbt: jest.fn(async () => review),
+        beginFeeSigning: () => jest.fn(),
+      }));
+      const envelope = {
+        ...quoteEnvelope(psbt),
+        sentryFeeAuthorization: grant,
+      };
+      (PsbtUtils.fromPali as jest.Mock).mockReturnValue(psbt);
+      keyring.syscoinTransaction.decodeRawTransaction.mockImplementation(
+        () => ({ vout: [{}] })
+      );
+      keyring.syscoinTransaction.signPSBT.mockResolvedValue(
+        quoteEnvelope(psbt)
+      );
+      if (change === 'match') {
+        await expect(
+          controller.decodeRawTransaction(envelope)
+        ).resolves.toMatchObject({ feeSatoshis: '1000', sentry: review });
+        await expect(
+          controller.signSyscoinPsbt({ psbt: envelope })
+        ).resolves.toEqual(quoteEnvelope(psbt));
+        expect(keyring.syscoinTransaction.signPSBT).toHaveBeenCalledTimes(1);
+      } else {
+        const error =
+          change === 'parent'
+            ? /Missing reviewed parent/
+            : /Conflicting PSBT input/;
+        await expect(controller.decodeRawTransaction(envelope)).rejects.toThrow(
+          error
+        );
+        await expect(
+          controller.signSyscoinPsbt({ psbt: envelope })
+        ).rejects.toThrow(error);
+        expect(keyring.syscoinTransaction.signPSBT).not.toHaveBeenCalled();
+      }
+      expect(parents.mock.calls).toEqual([
+        [grant, bytes],
+        [grant, bytes],
+      ]);
+      expect(
+        jest
+          .mocked(globalThis.fetch)
+          .mock.calls.some(([url]) => String(url).includes('/api/v2/tx/'))
+      ).toBe(false);
+    }
+  );
+
   it('rejects direct Sentry fee signing without a local authorization token before the signer', async () => {
     const psbt = syntheticPsbt(BigInt(1000), false);
     psbt.setVersion(81);

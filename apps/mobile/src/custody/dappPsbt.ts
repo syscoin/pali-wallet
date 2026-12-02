@@ -72,6 +72,14 @@ export async function prepareNativeDappPsbt(request: NativePsbtRequest, lifetime
   };
   let feeAuthorization: string | undefined;
   const transactionHex = (psbt: Parameters<PsbtApprovalHost['fee']['verify']>[0]) => Buffer.from(psbt.data.globalMap.unsignedTx.toBuffer()).toString('hex');
+  const feeGrant = (hex: string) => {
+    check();
+    if (request.method !== 'sys_sign' || !ports.sentry) throw new Error('SENTRY_FEE_AUTHORIZATION_REQUIRED');
+    const id = ports.sentry.prepareFeePsbt(hex, request.origin);
+    if (feeAuthorization !== undefined && feeAuthorization !== id) throw new Error('SENTRY_FEE_AUTHORIZATION_REQUIRED');
+    feeAuthorization = id;
+    return { id, sentry: ports.sentry };
+  };
   const host: PsbtApprovalHost = {
     network: scope.network,
     sdk: sender,
@@ -113,20 +121,21 @@ export async function prepareNativeDappPsbt(request: NativePsbtRequest, lifetime
       return collateral ? collateral.registry.withSentryCollateralSignatureRelease(collateral.scope, operation) : operation(() => undefined);
     },
     fee: {
+      getParents(hex) {
+        const { id, sentry } = feeGrant(hex);
+        return sentry.getFeeParents(id, hex);
+      },
       async verify(psbt, capability, current, signal) {
         check(); current();
         if (capability !== null && capability !== undefined) throw new Error('SENTRY_FEE_AUTHORIZATION_REQUIRED');
         if (!isSentryTransactionVersion(psbt.version)) return null;
-        if (request.method !== 'sys_sign' || !ports.sentry) throw new Error('SENTRY_FEE_AUTHORIZATION_REQUIRED');
         const hex = transactionHex(psbt);
-        const id = ports.sentry.prepareFeePsbt(hex, request.origin);
-        if (feeAuthorization !== undefined && feeAuthorization !== id) throw new Error('SENTRY_FEE_AUTHORIZATION_REQUIRED');
-        feeAuthorization = id;
+        const { id, sentry } = feeGrant(hex);
         const controller = new AbortController(), abort = () => controller.abort();
         signal.addEventListener('abort', abort, { once: true });
         lifetime.addEventListener('abort', abort, { once: true });
         const owned = () => { check(); current(); if (signal.aborted || controller.signal.aborted) throw new Error('CONTEXT_CHANGED'); };
-        try { owned(); return await ports.sentry.reviewFeePsbt(id, hex, { assertCurrent: owned, signal: controller.signal }); }
+        try { owned(); return await sentry.reviewFeePsbt(id, hex, { assertCurrent: owned, signal: controller.signal }); }
         finally { signal.removeEventListener('abort', abort); lifetime.removeEventListener('abort', abort); controller.abort(); }
       },
       acquire(psbt, capability, current) {

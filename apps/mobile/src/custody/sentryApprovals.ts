@@ -369,6 +369,10 @@ export function createNativeSentryApprovals(ports: Ports) {
         check();
         return operations.prepareFeePsbt(transactionHex, origin);
       },
+      getFeeParents: (id: string, transactionHex: string) => {
+        check();
+        return operations.getFeeParents(id, transactionHex);
+      },
       beginFeeSigning: (id: string, transactionHex: string) => {
         check();
         return operations.beginFeeSigning(id, transactionHex);
