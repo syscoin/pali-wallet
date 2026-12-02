@@ -16,7 +16,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { isAssetAmountEqualToBalance, toEightDecimalBuilderAmount } from '../../../../source/utils/syscoinAssetAmount';
-import { UTXO_FUNDING_UNAVAILABLE, UTXO_REVIEW_FUNDING_CHANGED } from '../../../../source/shared/utxoSendErrors';
+import { UTXO_FUNDING_UNAVAILABLE, UTXO_REVIEW_FUNDING_CHANGED, utxoAdmissionNotice } from '../../../../source/shared/utxoSendErrors';
 import { MIN_FUNDING_PROGRESS_PARENTS, type UtxoFundingProgress } from '../../../../source/shared/utxoFundingProgress';
 import { snapshotUtxoRbf } from '../../../../source/shared/utxoTransactionOptions';
 
@@ -59,6 +59,7 @@ type ReviewedTransferSummary = Readonly<{
 type Outcome = Readonly<{
   txid: string;
   phase: 'submitted' | 'unknown';
+  rateLimited?: boolean;
   summary?: ReviewedTransferSummary;
 }>;
 
@@ -77,6 +78,8 @@ function summarizeReview(review: NativeUtxoReview): ReviewedTransferSummary {
 }
 
 function describe(error: unknown): string {
+  const admission = utxoAdmissionNotice(error);
+  if (admission) return t(admission.key, { txid: admission.txid });
   const code = error instanceof Error ? error.message : '';
   if (code === 'INVALID_CREDENTIAL') return t('mobile.accounts.invalidCredential');
   if (code === 'DEVICE_UNLOCK_UNAVAILABLE') return t('mobile.accounts.invalidCredential');
@@ -270,11 +273,11 @@ export function NativeUtxoSendScreen({
           cause &&
           typeof cause === 'object' &&
           'code' in cause &&
-          cause.code === 'UTXO_SUBMISSION_UNKNOWN' &&
+          (cause.code === 'UTXO_SUBMISSION_UNKNOWN' || cause.code === 'UTXO_SUBMISSION_RATE_LIMITED') &&
           'txid' in cause &&
           typeof cause.txid === 'string'
         ) {
-          setOutcome({ phase: 'unknown', txid: cause.txid, ...(summary ? { summary } : {}) });
+          setOutcome({ phase: 'unknown', rateLimited: cause.code === 'UTXO_SUBMISSION_RATE_LIMITED', txid: cause.txid, ...(summary ? { summary } : {}) });
           return;
         }
         const code = cause instanceof Error ? cause.message : '';
@@ -385,7 +388,7 @@ export function NativeUtxoSendScreen({
   );
   const footer = outcome ? (
     <View style={s.card}>
-      {onViewTransaction && <Button title={t('mobile.sendAssetViews.evm.viewTransaction')} disabled={busy} onPress={() => {
+      {onViewTransaction && <Button title={t(outcome.rateLimited ? 'buttons.activity' : 'mobile.sendAssetViews.evm.viewTransaction')} disabled={busy} onPress={() => {
         if (!screenActive.current || inFlight.current || currentOutcome.current !== outcome || currentNetwork.current.network !== network) return;
         onViewTransaction(outcome.txid);
       }} />}
@@ -475,7 +478,7 @@ export function NativeUtxoSendScreen({
                     : replacement ? t('transactions.utxoReplacement.submitted')
                     : t('mobile.sendAssetViews.utxo.submitted')
                 }
-                body={outcome.phase === 'unknown'
+                body={outcome.rateLimited ? t('transactions.replay.rateLimited') : outcome.phase === 'unknown'
                   ? t(replacement ? 'transactions.utxoReplacement.unknown' : 'mobile.sendAssetViews.evm.thisTransactionMayAlreadyHaveBeenSentCheckActivityBefore')
                   : replacement?.mode === 'cancel' ? t('transactions.transactionCancelSubmitted')
                   : onViewTransaction ? t('mobile.sendAssetViews.evm.viewThisTransactionInActivityToTrackConfirmation') : undefined}
@@ -495,8 +498,8 @@ export function NativeUtxoSendScreen({
                   </>}
                   <Text style={styles.muted}>{t('send.networkFee')}</Text>
                   <Text testID="native-utxo-outcome-fee">{units(outcome.summary.feeSatoshis)}</Text>
-                  <Text style={styles.muted}>{t('send.transactionId')}</Text>
                 </>}
+                <Text style={styles.muted}>{t('send.transactionId')}</Text>
                 <Text selectable style={s.address}>
                   {outcome.txid}
                 </Text>

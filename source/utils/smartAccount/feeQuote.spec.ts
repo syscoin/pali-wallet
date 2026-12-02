@@ -26,6 +26,58 @@ const prepared = () => ({
 });
 
 describe('trusted smart-account fee quote', () => {
+  it.each([
+    [2, false],
+    [1, false],
+    [2, true],
+  ] as const)(
+    'checks the prepared policy with threshold %s and signer available %s',
+    async (threshold, available) => {
+      const composite = '0x' + '33'.repeat(20);
+      const slh = '0x' + '66'.repeat(20);
+      const config = { keyId: 'fixture', pkRoot: 'root', pkSeed: 'seed' };
+      const controllerEmitter = jest
+        .fn()
+        .mockResolvedValueOnce({
+          ...prepared(),
+          smartAccount: {
+            auth: { validator: composite },
+            installedModules: [
+              {
+                type: 'validator',
+                id: 'composite',
+                address: composite,
+                config: { threshold, childValidators: [sender, slh] },
+              },
+              { type: 'validator', id: 'slh-dsa', address: slh, config },
+            ],
+          },
+        })
+        .mockResolvedValueOnce(available);
+      const quote = prepareSmartAccountFeeQuote({
+        accountAddress: sender,
+        controllerEmitter,
+        executions,
+        requireLocalSlhSigner: true,
+      });
+      if (threshold === 2 && !available)
+        await expect(quote).rejects.toHaveProperty(
+          'code',
+          'SLH_DSA_LOCAL_SIGNER_MISSING'
+        );
+      else
+        await expect(quote).resolves.toHaveProperty(
+          'executionContextId',
+          'read-only-quote'
+        );
+      expect(controllerEmitter.mock.calls.length).toBe(threshold === 2 ? 2 : 1);
+      if (threshold === 2)
+        expect(controllerEmitter).toHaveBeenLastCalledWith(
+          ['wallet', 'hasSLHDSALocalSignerState'],
+          [config]
+        );
+    }
+  );
   it.each([undefined, false, true])(
     'recognizes only a typed definite pre-broadcast fee error (%s)',
     (transactionNotBroadcast) => {

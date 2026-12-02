@@ -1,4 +1,5 @@
 import {
+  AddressZero,
   defaultAbiCoder,
   getAddress,
   isHexString,
@@ -20,7 +21,10 @@ import {
   getPaliModuleAddress,
   paliSmartAccountInterface,
 } from './contracts.ts';
-import { buildCompositeValidatorExecutions } from './moduleCommands.ts';
+import {
+  buildCompositeValidatorExecutions,
+  buildCustomValidatorInstallExecutions,
+} from './moduleCommands.ts';
 import { createSmartAccountTypedSigningIntent } from './ownerSigningIntent.ts';
 import type {
   ISmartAccountMetadata,
@@ -97,6 +101,7 @@ export function captureCompositePolicyChange(
     ) ?? [];
   let target: string | undefined;
   let initData: string | undefined;
+  let precedingInstall: { address: string; data: string } | undefined;
   for (const call of input.executions) {
     if (getAddress(call.target) !== accountAddress) continue;
     let decoded;
@@ -123,12 +128,23 @@ export function captureCompositePolicyChange(
       }
     }
     if (
-      decoded?.name === 'installModule' &&
-      BigInt(decoded.args[0]) === BigInt(1) &&
-      getAddress(decoded.args[1]) === target
+      decoded.name === 'installModule' &&
+      BigInt(decoded.args[0]) === BigInt(1)
     ) {
-      if (initData !== undefined) return invalid();
-      initData = decoded.args[2];
+      const moduleAddress = getAddress(decoded.args[1]);
+      if (moduleAddress === target) {
+        if (initData !== undefined) return invalid();
+        initData = decoded.args[2];
+      } else if (
+        input.executions.length === 2 &&
+        call === input.executions[0] &&
+        moduleAddress !== AddressZero &&
+        !installed.some(
+          (module) => getAddress(module.address) === moduleAddress
+        )
+      ) {
+        precedingInstall = { address: moduleAddress, data: decoded.args[2] };
+      }
     } else if (
       decoded?.name === 'rotateValidator' &&
       getAddress(decoded.args[0]) === target
@@ -151,7 +167,7 @@ export function captureCompositePolicyChange(
       initData.toLowerCase()
   )
     return invalid();
-  const expected = buildCompositeValidatorExecutions({
+  let expected = buildCompositeValidatorExecutions({
     accountAddress,
     metadata,
     children: addresses,
@@ -160,6 +176,29 @@ export function captureCompositePolicyChange(
     isAlgorithmAvailable: (module) =>
       ['ecdsa', 'p256-webauthn', 'slh-dsa'].includes(module.id),
   });
+  // Adding a method installs it, then reactivates the identical combined policy.
+  // Both calls remain bound to the possession challenge and the transaction approval.
+  if (
+    precedingInstall &&
+    expected.length === 1 &&
+    metadata.auth?.module === 'composite' &&
+    getAddress(metadata.auth.validator) === target &&
+    metadata.auth.data.toLowerCase() === initData.toLowerCase() &&
+    installed.some(
+      (module) =>
+        module.id === 'composite' &&
+        getAddress(module.address) === target &&
+        module.data?.toLowerCase() === initData.toLowerCase()
+    )
+  ) {
+    expected = buildCustomValidatorInstallExecutions({
+      accountAddress,
+      activeValidatorAddress: target,
+      activeValidatorData: initData,
+      customValidatorAddress: precedingInstall.address,
+      customInitData: precedingInstall.data,
+    });
+  }
   if (encodedCalls(expected) !== encodedCalls(input.executions))
     return invalid();
   const children = addresses.map((address) => {

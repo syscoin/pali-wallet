@@ -140,7 +140,8 @@ export function createOwnedUtxoBlockbookRead(
         check,
         deadline,
         true,
-        funding
+        funding,
+        wallet
       );
       check();
       if (response.redirected || response.url !== url) {

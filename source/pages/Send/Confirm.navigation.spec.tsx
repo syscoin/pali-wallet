@@ -1217,6 +1217,32 @@ it.each([
   }
 );
 
+it('offers signer regeneration before signing a restored account', async () => {
+  prepareSmartAccountConfirmation();
+  (prepareSmartAccountFeeQuote as jest.Mock).mockRejectedValue(
+    Object.assign(new Error('Signer missing'), {
+      code: 'SLH_DSA_LOCAL_SIGNER_MISSING',
+    })
+  );
+  render(<SendConfirm />);
+  const repair = await screen.findByRole('button', {
+    name: 'settings.smartAccountAccountPolicy',
+  });
+  expect(prepareSmartAccountFeeQuote).toHaveBeenCalledWith(
+    expect.objectContaining({ requireLocalSlhSigner: true })
+  );
+  expect(
+    screen.getByRole('button', { name: 'buttons.confirm' })
+  ).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'buttons.cancel' })).toBeEnabled();
+  fireEvent.click(repair);
+  expect(mockNavigate).toHaveBeenCalledWith(
+    '/settings/account/smart-account-policy',
+    { replace: true }
+  );
+  expect(signAndSubmitSmartAccountExecutions).not.toHaveBeenCalled();
+});
+
 it('keeps generic fee retry for text merely containing the pending error name', async () => {
   prepareSmartAccountConfirmation();
   (prepareSmartAccountFeeQuote as jest.Mock).mockRejectedValue(
@@ -2176,6 +2202,30 @@ it.each(['isLoading', 'connectionUnavailable'] as const)(
     });
   }
 );
+
+it('opens Activity with a rate-limit alert after an explicit UTXO submission 429', async () => {
+  mockControllerEmitter.mockImplementation(async ([, method]: string[]) => {
+    if (method === 'signSendAndSaveTransaction')
+      throw Object.assign(new Error('Blockbook rate limited the submission.'), {
+        code: 'UTXO_SUBMISSION_RATE_LIMITED',
+        transactionNotBroadcast: false,
+        txid: 'ab'.repeat(32),
+      });
+    return { nativeBalance: '100' };
+  });
+  render(<SendConfirm />);
+  fireEvent.click(screen.getByRole('button', { name: 'buttons.confirm' }));
+  await waitFor(() =>
+    expect(mockAlert.error).toHaveBeenCalledWith(
+      `transactions.replay.rateLimited\nsend.transactionId: ${'ab'.repeat(32)}`,
+      expect.objectContaining({ closeOnClick: false, pauseOnHover: true })
+    )
+  );
+  expect(mockNavigate).toHaveBeenLastCalledWith('/home?tab=activity', {
+    replace: true,
+  });
+  expect(mockAlert.error).toHaveBeenCalledTimes(1);
+});
 
 it('an ambiguous attempt opens Activity without restoring its draft after trust recovers', async () => {
   mockLocation.state.returnContext.returnContext = {

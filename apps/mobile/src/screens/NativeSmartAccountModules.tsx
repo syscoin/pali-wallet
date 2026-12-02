@@ -5,7 +5,7 @@ import { ActivityIndicator, AppState, KeyboardAvoidingView, Platform, StyleSheet
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { ISmartAccountMetadata, SmartAccountValidatorModule } from '../../../../source/types/network';
 import { listCompositeChildCandidates, type CustomValidatorPreflightResult } from '../../../../source/utils/smartAccount/custom';
-import { canRemoveValidatorModule, type SmartAccountAuthenticatorPurpose } from '../../../../source/utils/smartAccount/moduleCommands';
+import { canRemoveValidatorModule, isActiveCompositePolicy, type SmartAccountAuthenticatorPurpose } from '../../../../source/utils/smartAccount/moduleCommands';
 import { useNativeTranslation } from '../platform/localization';
 import type { NativeSmartModuleManagement } from '../smartAccount/moduleManagement';
 import type { NativeSmartModuleDraft } from '../smartAccount/modules';
@@ -117,6 +117,7 @@ export function NativeSmartAccountModulesScreen({ open, onBack, ledgerConnection
   const checked = preflight?.address === address.trim() ? preflight.result : undefined;
   const validInit = /^0x(?:[0-9a-fA-F]{2})*$/.test(initData.trim());
   const validComposite = children.length > 0 && /^\d+$/.test(threshold) && Number.isSafeInteger(Number(threshold)) && Number(threshold) >= 1 && Number(threshold) <= children.length;
+  const canSaveComposite = validComposite && !isActiveCompositePolicy(metadata, children, Number(threshold));
   const blocked = busy || closing;
   return <SafeAreaView style={s.safe} edges={['top', 'bottom']}>
     <KeyboardAvoidingView style={s.safe} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -125,7 +126,7 @@ export function NativeSmartAccountModulesScreen({ open, onBack, ledgerConnection
             if (checked?.ok && validInit) review({ kind: 'install-custom', address: address.trim(), name: name.trim(), initData: initData.trim() });
           }} />)}
 {!closing && metadata && mode === 'passkey' && <Button title={t('settings.smartAccountPasskeyRecreateConfirmButton')} icon="fingerprint" disabled={blocked} onPress={() => openPasskey(true, passkeyPurpose)} />}
-{!closing && metadata && mode === 'composite' && (<Button title={t('smartAccountHub.compositeSavePolicy')} icon="check" disabled={blocked || !validComposite} onPress={() => { if (validComposite) review({ kind: 'composite', children: [...children], threshold: Number(threshold) }); }} />)}
+{!closing && metadata && mode === 'composite' && (<Button title={t('smartAccountHub.compositeSavePolicy')} icon="check" disabled={blocked || !canSaveComposite} onPress={() => { if (canSaveComposite) review({ kind: 'composite', children: [...children], threshold: Number(threshold) }); }} />)}
 <Button title={t('buttons.close')} icon="close" variant="secondary" size="compact" disabled={closing} onPress={close} />
 </>}>
       <Header title={t(mode === 'custom' ? 'smartAccountHub.customModule' : mode === 'composite' ? 'settings.compositeAuthenticator' : mode === 'passkey' ? 'settings.passkeyAuthenticator' : 'mobile.smartAccountModules.title')}

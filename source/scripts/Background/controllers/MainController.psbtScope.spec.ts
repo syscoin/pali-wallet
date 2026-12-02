@@ -1649,6 +1649,32 @@ describe('PSBT approval context', () => {
     expect(keyring.syscoinTransaction.sendTransaction).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps automatic polling out of the signed transfer until its one authorized broadcast finishes', async () => {
+    const quote = await wallet.getEstimateSysTransactionFee({ amount: '1' });
+    wallet.latestUpdate = {};
+    const previous = wallet.latestUpdate;
+    keyring.syscoinTransaction.sendTransaction.mockImplementationOnce(
+      async (...args: Parameters<typeof dispatch>) => {
+        await wallet.getLatestUpdateForCurrentAccount(true);
+        expect(wallet.latestUpdate).toBe(previous);
+        return dispatch(...args);
+      }
+    );
+    await expect(
+      wallet.signSendAndSaveTransaction({
+        psbt: quote.psbt,
+        ordinaryWalletSend: true,
+        utxoFeeReview: quote.utxoFeeReview,
+      })
+    ).resolves.toEqual({ txid: defaultTxid });
+    expect(
+      jest
+        .mocked(globalThis.fetch)
+        .mock.calls.filter(([, init]) => init?.method === 'POST')
+    ).toHaveLength(1);
+    expect(wallet.activeUtxoSpends.size).toBe(0);
+  });
+
   it('returns an acknowledged broadcast after context changes without filing it under another account', async () => {
     keyring.syscoinTransaction.sendTransaction.mockImplementation(
       async (...args: Parameters<typeof dispatch>) => {

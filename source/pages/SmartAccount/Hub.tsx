@@ -43,15 +43,18 @@ import {
   getPaliModuleAddress,
   getSmartAccountLocalOwnerContexts,
   listCompositeChildCandidates,
+  prepareSmartAccountFeeQuote,
   signAndSubmitSmartAccountExecutions,
 } from 'utils/smartAccount';
 import type { CustomValidatorPreflightResult } from 'utils/smartAccount';
 import { hasVerifiedSmartAccountAddress } from 'utils/smartAccount/addressIdentity';
+import type { SmartAccountFeeQuote } from 'utils/smartAccount/execution';
 import {
   buildCompositeValidatorExecutions,
   buildCustomValidatorInstallExecutions,
   buildValidatorUninstallExecutions,
   canRemoveValidatorModule,
+  isActiveCompositePolicy,
   SmartAccountModuleCommandError,
 } from 'utils/smartAccount/moduleCommands';
 import { getSmartAccountActionErrorMessage } from 'utils/smartAccountErrors';
@@ -170,7 +173,7 @@ const SmartAccountHub = () => {
   trusted.current = Boolean(isUnlocked && !isLoading && !connectionUnavailable);
   const compositeScope = useRef<ApprovalScope>();
   const compositeOpenGeneration = useRef(0);
-  const compositeSaveJob = useRef<object>();
+  const compositeSaveJob = useRef<{ approved: boolean }>();
   const customScope = useRef<ApprovalScope>();
   const customOpenGeneration = useRef(0);
   const customJob = useRef<object>();
@@ -371,7 +374,8 @@ const SmartAccountHub = () => {
   const submitExecutions = useCallback(
     async (
       executions: Array<{ data: string; target: string; value: string }>,
-      scope: ApprovalScope
+      scope: ApprovalScope,
+      approvedFeeQuote?: SmartAccountFeeQuote
     ) => {
       if (!account?.isSmartAccount || !metadata) return;
       if (scope) assertCurrentScope(scope);
@@ -381,14 +385,20 @@ const SmartAccountHub = () => {
         authenticatorContexts: getLocalOwnerContexts(),
         controllerEmitter,
         executions,
-        feeConsent: forExecution({
-          account: scope.expectedContext.account.address,
-          smartAccount: account.address,
-          chainId: activeNetwork.chainId,
-          symbol: activeNetwork.currency,
-          label: t('settings.smartAccountAccountPolicy'),
-          assertCurrent: () => assertCurrentScope(scope),
-        }),
+        approvedFeeQuote,
+        feeConsent: approvedFeeQuote
+          ? undefined
+          : forExecution(
+              {
+                account: scope.expectedContext.account.address,
+                smartAccount: account.address,
+                chainId: activeNetwork.chainId,
+                symbol: activeNetwork.currency,
+                label: t('settings.smartAccountAccountPolicy'),
+                assertCurrent: () => assertCurrentScope(scope),
+              },
+              true
+            ),
         ...(scope
           ? {
               expectedContext: scope.expectedContext,
@@ -796,9 +806,21 @@ const SmartAccountHub = () => {
   const installedComposite = installedValidators.find(
     (module) => module.id === 'composite'
   );
+  const unchangedComposite = Boolean(
+    compositeBuilder &&
+      isActiveCompositePolicy(
+        metadata,
+        compositeBuilder.children,
+        compositeBuilder.threshold
+      )
+  );
 
   const closeCompositeBuilder = useCallback(() => {
-    if (compositeSaveJob.current) return;
+    if (compositeSaveJob.current?.approved) return;
+    if (compositeSaveJob.current) {
+      compositeSaveJob.current = undefined;
+      setBusyKey('');
+    }
     compositeOpenGeneration.current += 1;
     compositeScope.current = undefined;
     setCompositeBuilder(null);
@@ -844,6 +866,7 @@ const SmartAccountHub = () => {
     const scope = compositeScope.current;
     if (
       !compositeBuilder ||
+      unchangedComposite ||
       !account?.address ||
       !metadata ||
       !scope ||
@@ -878,31 +901,51 @@ const SmartAccountHub = () => {
       alert.error(t(key));
       return;
     }
-    const job = {};
+    const job = { approved: false };
     compositeSaveJob.current = job;
     setBusyKey('composite:save');
     try {
-      assertCurrentScope(scope);
-      const sessionGeneration = await controllerEmitter(
-        ['wallet', 'getWalletSessionGeneration'],
-        []
-      );
-      assertCurrentScope(scope);
-      if (
-        typeof sessionGeneration !== 'number' ||
-        sessionGeneration !== scope.expectedContext.sessionGeneration
-      )
-        throw Object.assign(new Error('PALI_TRANSACTION_CONTEXT_CHANGED'), {
-          transactionNotBroadcast: true,
-        });
-      await submitExecutions(executions, scope);
+      const assertReviewCurrent = () => {
+        assertCurrentScope(scope);
+        if (compositeSaveJob.current !== job)
+          throw new Error('PALI_TRANSACTION_CONTEXT_CHANGED');
+      };
+      await assertApprovalSession(scope);
+      assertReviewCurrent();
+      const quote = await prepareSmartAccountFeeQuote({
+        accountAddress: account.address,
+        accountId: account.id,
+        controllerEmitter,
+        executions,
+        expectedContext: scope.expectedContext,
+        includePayerBudget: true,
+      });
+      assertReviewCurrent();
+      if (!quote.payerBudget || !quote.executionContextId)
+        throw new Error('Invalid smart account fee quote');
+      const accepted = await forExecution({
+        account: scope.expectedContext.account.address,
+        smartAccount: account.address,
+        chainId: activeNetwork.chainId,
+        symbol: activeNetwork.currency,
+        label: t('settings.compositeAuthenticator'),
+        assertCurrent: assertReviewCurrent,
+      }).confirmEntryPoint({
+        ...quote,
+        executionContextId: quote.executionContextId,
+      });
+      assertReviewCurrent();
+      if (accepted !== quote.executionContextId) return;
+      job.approved = true;
+      setBusyKey('composite:sign');
+      await submitExecutions(executions, scope, quote);
       if (isCurrentScope(scope)) {
         alert.success(t('smartAccountHub.compositeSaved'));
         compositeScope.current = undefined;
         setCompositeBuilder(null);
       }
     } catch (error) {
-      if (isCurrentScope(scope))
+      if (compositeSaveJob.current === job && isCurrentScope(scope))
         alert.error(getSmartAccountActionErrorMessage(error, t));
     } finally {
       if (compositeSaveJob.current === job) {
@@ -912,11 +955,16 @@ const SmartAccountHub = () => {
     }
   }, [
     account?.address,
+    account?.id,
     activeNetwork.chainId,
+    activeNetwork.currency,
     alert,
+    assertApprovalSession,
     assertCurrentScope,
     compositeBuilder,
+    unchangedComposite,
     controllerEmitter,
+    forExecution,
     installedComposite?.address,
     marketplaceModules,
     metadata,
@@ -1198,7 +1246,7 @@ const SmartAccountHub = () => {
 
       {/* Uninstall confirmation */}
       <ConfirmationModal
-        show={Boolean(confirmUninstall)}
+        show={Boolean(confirmUninstall && !feeConfirmation)}
         title={t('smartAccountHub.uninstallTitle')}
         description={t('smartAccountHub.uninstallDescription')}
         buttonText={t('smartAccountHub.uninstall')}
@@ -1208,7 +1256,7 @@ const SmartAccountHub = () => {
       />
 
       {/* BYO validator dialog */}
-      {customInstall && (
+      {customInstall && !feeConfirmation && (
         <DialogPrimitive show onClose={closeCustomInstall}>
           <CenterPanel padded={false} scroll={false} className="flex flex-col">
             <DialogHeader
@@ -1363,11 +1411,13 @@ const SmartAccountHub = () => {
       )}
 
       {/* Composite builder dialog */}
-      {compositeBuilder && (
+      {compositeBuilder && !feeConfirmation && (
         <CompositeApprovalDialog
           candidates={compositeCandidates}
           value={compositeBuilder}
-          saving={busyKey === 'composite:save'}
+          saving={busyKey.startsWith('composite:')}
+          unchanged={unchangedComposite}
+          allowCancelWhileSaving={busyKey === 'composite:save'}
           onChange={(value) => {
             if (
               !compositeSaveJob.current &&

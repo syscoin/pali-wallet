@@ -10,6 +10,7 @@ import React from 'react';
 import { guardianRecoveryFixture } from 'tests/fixtures/guardianRecoveryClaim';
 
 import { KeyringAccountType } from 'types/network';
+import { getSLHDSAKeyId } from 'utils/slhDsa/constants';
 import { getPaliModuleAddress } from 'utils/smartAccount/contracts';
 import { getGuardianRecoveryOperationId } from 'utils/smartAccount/guardianStatus';
 
@@ -26,6 +27,7 @@ let mockScope: string;
 let mockChainTimestamp: number;
 let mockLocale = 'en';
 const mockDateAlert = jest.fn();
+const mockSuccessAlert = jest.fn();
 const mockEmitter = jest.fn();
 const mockLocation = {
   hash: '',
@@ -46,7 +48,8 @@ jest.mock('antd', () => ({
 jest.mock('components/Icon/Icon', () => ({ LoadingSvg: () => <span /> }));
 jest.mock('components/index', () => ({
   Button: jest.requireActual('components/Button').Button,
-  ConfirmationModal: () => null,
+  ConfirmationModal: ({ show, onClick, buttonText }: any) =>
+    show ? <button onClick={onClick}>{buttonText}</button> : null,
   Icon: () => <span />,
 }));
 jest.mock('components/Loading', () => ({
@@ -68,7 +71,7 @@ jest.mock('hooks/controllerStatus', () => ({
 }));
 jest.mock('hooks/useUtils', () => ({
   useUtils: () => ({
-    alert: { error: mockDateAlert, success: jest.fn() },
+    alert: { error: mockDateAlert, success: mockSuccessAlert },
     navigate: jest.fn(),
     useCopyClipboard: () => [null, jest.fn()],
   }),
@@ -115,6 +118,7 @@ const finalize = () =>
     name: 'settings.smartAccountGuardianRecoveryFinalize',
   }) as HTMLButtonElement;
 beforeEach(() => {
+  mockLocation.state.smartAccountPolicyView = 'recovery';
   jest.useFakeTimers();
   jest.setSystemTime(NOW);
   jest.clearAllMocks();
@@ -222,6 +226,70 @@ afterEach(() => {
   jest.restoreAllMocks();
   jest.useRealTimers();
 });
+
+it.each([true, false])(
+  'regenerates only local state for a combined signer, with matching public key %s',
+  async (matches) => {
+    mockLocation.state.smartAccountPolicyView = '';
+    const metadata = mockVault.accounts.SmartAccount[1].smartAccount;
+    const composite = getPaliModuleAddress(CHAIN_ID, 'composite');
+    const slh = getPaliModuleAddress(CHAIN_ID, 'slh-dsa');
+    const pkRoot = '0x' + '11'.repeat(16) + '00'.repeat(16);
+    const pkSeed = '0x' + '22'.repeat(16) + '00'.repeat(16);
+    const config = {
+      pkRoot,
+      pkSeed,
+      keyId: getSLHDSAKeyId({ pkRoot, pkSeed }),
+      parameterSet: 'SLH-DSA-SHA2-128-24',
+      signatureLimit: 1000,
+    };
+    metadata.auth = { validator: composite, module: 'composite', data: '0x' };
+    metadata.installedModules.push(
+      {
+        address: composite,
+        type: 'validator',
+        id: 'composite',
+        config: {
+          childValidators: [metadata.installedModules[0].address, slh],
+          threshold: 2,
+        },
+      },
+      { address: slh, type: 'validator', id: 'slh-dsa', config }
+    );
+    const previous = mockEmitter.getMockImplementation()!;
+    mockEmitter.mockImplementation(async (path, ...args) => {
+      if (path[1] === 'getSLHDSAPreparedSmartAccountSigner') return null;
+      if (path[1] === 'startSLHDSASmartAccountValidatorSetup')
+        return {
+          status: 'ready',
+          canFinalize: true,
+          updatedAt: 1,
+          config: { ...config, pkRoot: matches ? pkRoot : pkSeed },
+        };
+      return previous(path, ...args);
+    });
+    render(<SmartAccountPolicy />);
+    await settle();
+    const action = 'settings.slhDsaRegenerateLocalSigner';
+    fireEvent.click(screen.getByRole('button', { name: action }));
+    const buttons = screen.getAllByRole('button', { name: action });
+    fireEvent.click(buttons[buttons.length - 1]);
+    await settle();
+    if (matches)
+      expect(mockSuccessAlert).toHaveBeenCalledWith(
+        'settings.smartAccountAuthenticatorConfigured'
+      );
+    else
+      expect(mockDateAlert).toHaveBeenCalledWith(
+        'settings.slhDsaLocalSignerMissing'
+      );
+    const methods = mockEmitter.mock.calls.map(([[, method]]) => method);
+    expect(methods).toContain('startSLHDSASmartAccountValidatorSetup');
+    expect(methods).not.toContain('getSmartAccountNativeGasStatus');
+    expect(methods).not.toContain('prepareSmartAccountExecutions');
+    expect(methods).not.toContain('submitSmartAccountExecution');
+  }
+);
 
 it('enables Finalize only after an explicit refresh observes the chain deadline', async () => {
   render(<SmartAccountPolicy />);

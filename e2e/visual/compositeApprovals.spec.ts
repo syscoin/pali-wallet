@@ -356,7 +356,7 @@ test('Combined approvals: isolated real-extension interaction and layout', async
     await expect(summary).toContainText(
       en.smartAccountHub.compositeRecoveryHint
     );
-    await expect(save).toBeEnabled();
+    await expect(save).toBeDisabled();
     for (const text of [
       en.settings.ecdsaAuthenticator,
       en.settings.slhDsaAuthenticator,
@@ -365,10 +365,11 @@ test('Combined approvals: isolated real-extension interaction and layout', async
     ]) {
       await expectReadableContrast(dialog.getByText(text, { exact: true }));
     }
-    await expectReadableContrast(save);
     await capture(page, '600x800-two-of-two', info);
 
     await threshold.selectOption('1');
+    await expect(save).toBeEnabled();
+    await expectReadableContrast(save);
     await expect(summary).toContainText(en.smartAccountHub.compositeAnyOne);
     await expect(summary).not.toContainText(
       en.smartAccountHub.compositeRecoveryHint

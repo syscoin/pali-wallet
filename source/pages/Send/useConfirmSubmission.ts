@@ -73,7 +73,9 @@ export const useConfirmSubmission = ({
     definitelyNotBroadcast: boolean;
     mayBroadcast: boolean;
     ownsPendingTransport?: () => boolean;
+    rateLimited?: boolean;
     successful: boolean;
+    utxoTxid?: string;
   } | null>(null);
   const [blocked, setBlocked] = useState(consumed);
   const [pending, setPending] = useState(false);
@@ -205,6 +207,12 @@ export const useConfirmSubmission = ({
   const recordError = (error: any) => {
     if (attemptRef.current && error?.transactionNotBroadcast === true) {
       attemptRef.current.definitelyNotBroadcast = true;
+    } else if (
+      attemptRef.current &&
+      error?.code === 'UTXO_SUBMISSION_RATE_LIMITED'
+    ) {
+      attemptRef.current.rateLimited = true;
+      attemptRef.current.utxoTxid = error.txid;
     }
   };
   const dispatch = async <T>(
@@ -306,6 +314,13 @@ export const useConfirmSubmission = ({
     blocked: blocked || scopeChanged || !trustedAuth,
     pending,
     unknown,
+    unknownMessage: attemptRef.current?.rateLimited
+      ? ('transactions.replay.rateLimited' as const)
+      : ('transactions.replay.unknown' as const),
+    unknownTxid:
+      !scopeChanged && trustedAuth && ownsRoute()
+        ? attemptRef.current?.utxoTxid
+        : undefined,
     hasUnconfirmedSubmission,
     draftId,
     canOpenActivity:

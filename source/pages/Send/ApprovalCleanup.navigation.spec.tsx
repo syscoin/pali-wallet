@@ -378,6 +378,31 @@ it('a stale Cancel callback cannot close a Sign submission already in flight', a
   expect(mockClose).not.toHaveBeenCalled();
 });
 
+it('shows the known transaction ID on a rate-limited dapp send without offering another submission', async () => {
+  await draft();
+  const txid = 'ab'.repeat(32);
+  mockEmitter.mockRejectedValueOnce(
+    Object.assign(new Error('rate limited'), {
+      code: 'UTXO_SUBMISSION_RATE_LIMITED',
+      transactionNotBroadcast: false,
+      txid,
+    })
+  );
+  await prepareSign(false);
+  await act(async () => mockButtonHandlers['buttons.confirm']());
+  const notice = screen.getByRole('status').textContent;
+  expect(notice).toContain('transactions.replay.rateLimited');
+  expect(notice?.split(txid)).toHaveLength(2);
+  expect(
+    (
+      screen.getByRole('button', {
+        name: 'buttons.confirm',
+      }) as HTMLButtonElement
+    ).disabled
+  ).toBe(true);
+  expect(dispatchBackgroundEvent).not.toHaveBeenCalled();
+});
+
 it('a dapp send timeout consumes its approval and cannot be retried by a retained handler', async () => {
   await draft();
   mockEmitter.mockRejectedValueOnce(new Error('Network request timed out'));

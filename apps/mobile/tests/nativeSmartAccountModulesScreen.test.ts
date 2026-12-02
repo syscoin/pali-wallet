@@ -6,7 +6,7 @@ import test from 'node:test';
 import { screenElements, screenFixture } from './screenFixture.ts';
 import { nativeTranslationFixture, englishI18n } from './localizationFixture.ts';
 import { listCompositeChildCandidates } from '../../../source/utils/smartAccount/custom.ts';
-import { canRemoveValidatorModule } from '../../../source/utils/smartAccount/moduleCommands.ts';
+import { canRemoveValidatorModule, isActiveCompositePolicy } from '../../../source/utils/smartAccount/moduleCommands.ts';
 import { formatBaseUnits } from '../src/core/amounts.ts';
 import { getNativeNetwork, getNativeSendContext } from '../src/custody/networkContext.ts';
 import type { ISmartAccountMetadata } from '../../../source/types/network.ts';
@@ -49,7 +49,7 @@ function fixture(passkeys = false, observed = metadata()) {
   const screen = screenFixture(new URL('../src/screens/NativeSmartAccountModules.tsx', import.meta.url), 'NativeSmartAccountModulesScreen', {
     'react-native': native, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, '../ui': ui,
     '../../../../source/utils/smartAccount/custom': { listCompositeChildCandidates },
-    '../../../../source/utils/smartAccount/moduleCommands': { canRemoveValidatorModule },
+    '../../../../source/utils/smartAccount/moduleCommands': { canRemoveValidatorModule, isActiveCompositePolicy },
     '../custody/privateAuthentication': privateAuthentication,
     './privateAuthenticationLifecycle': { allowsPrivateAuthenticationInterruption },
     '../platform/localization': nativeTranslationFixture,
@@ -139,6 +139,22 @@ test('composite editor restores installed choices and threshold and admits only 
     f.edit(t('smartAccountHub.compositeThreshold'), '3'); assert(f.button(t('smartAccountHub.compositeSavePolicy')).props.disabled);
     f.edit(t('smartAccountHub.compositeThreshold'), '1'); f.button(t('smartAccountHub.compositeSavePolicy')).props.onPress(); await tick();
     assert.deepEqual(JSON.parse(JSON.stringify(f.drafts)), [{ kind: 'composite', children: [ownerAddress, childAddress], threshold: 1 }]);
+  } finally { f.close(); }
+});
+
+test('the active combined policy opens review only for a change', async () => {
+  const source = metadata();
+  source.auth = { validator: compositeAddress, module: 'composite', data: '0x' };
+  const f = fixture(false, source); f.render(); await tick();
+  try {
+    f.button(t('settings.compositeAuthenticator')).props.onPress();
+    const button = () => f.button(t('smartAccountHub.compositeSavePolicy'));
+    assert.equal(button().props.disabled, true);
+    button().props.onPress(); await tick(); assert.equal(f.drafts.length, 0);
+    f.edit(t('smartAccountHub.compositeThreshold'), '2');
+    assert.equal(button().props.disabled, false);
+    button().props.onPress(); await tick();
+    assert.deepEqual(JSON.parse(JSON.stringify(f.drafts)), [{ kind: 'composite', children: [ownerAddress, childAddress], threshold: 2 }]);
   } finally { f.close(); }
 });
 

@@ -34,6 +34,77 @@ function retryNotBefore(value: string | null): number {
   return Number.isFinite(date) ? Math.max(Date.now(), date) : 0;
 }
 
+// Blockbook charges funding reads and sendtx to the same client bucket.
+// Keep its observed refill interval only while the wallet is actively using it.
+const throttledOrigins = new Map<
+  string,
+  { expires: number; interval: number; lastLimit: number; next: number }
+>();
+const IDLE_EXPIRY_MS = 60_000;
+
+function observeFundingRateLimit(url: string, retryAt: number) {
+  const now = Date.now();
+  for (const [origin, state] of throttledOrigins) {
+    if (state.expires <= now) throttledOrigins.delete(origin);
+  }
+  const origin = new URL(url).origin;
+  const previous = throttledOrigins.get(origin);
+  const remaining = Math.max(retryAt - now, 1000);
+  // Retry-After gives the remaining cooldown. A rejection after a full paced
+  // interval means that interval was too short. Count concurrent rejections once.
+  const interval =
+    previous && now - previous.lastLimit >= previous.interval
+      ? previous.interval + remaining
+      : Math.max(previous?.interval ?? 0, remaining);
+  throttledOrigins.set(origin, {
+    interval,
+    lastLimit: now,
+    next: Math.max(previous?.next ?? 0, now + interval),
+    expires: now + IDLE_EXPIRY_MS,
+  });
+}
+
+async function waitUntil(time: number, signal: AbortSignal) {
+  const wait = time - Date.now();
+  if (wait <= 0) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await abortable(
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, wait);
+      }),
+      signal
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function waitForUtxoRequestSlot(
+  url: string,
+  signal: AbortSignal,
+  assertCurrent: () => void,
+  deadline: number
+) {
+  const origin = new URL(url).origin;
+  // Recheck at wake-up: two waiting parents must not spend the same slot.
+  for (;;) {
+    checkAborted(signal);
+    assertCurrent();
+    const now = Date.now();
+    const state = throttledOrigins.get(origin);
+    if (now >= deadline) throw new Error('Blockbook request timed out');
+    if (!state || now >= state.expires) return;
+    if (state.next >= deadline) throw new Error('Blockbook request timed out');
+    if (state.next <= now) {
+      state.next = now + state.interval;
+      state.expires = now + IDLE_EXPIRY_MS;
+      return;
+    }
+    await waitUntil(state.next, signal);
+  }
+}
+
 /** Retry only read responses, inside the caller's existing ownership and time budget. */
 export async function fetchUtxoRead(
   transport: (input: string, initOptions: RequestInit) => Promise<Response>,
@@ -42,7 +113,8 @@ export async function fetchUtxoRead(
   assertCurrent: () => void,
   deadline = Date.now() + 12_000,
   retry = true,
-  retryNetworkFailure = false
+  retryNetworkFailure = false,
+  paceFunding = false
 ): Promise<Response> {
   const signal = init.signal;
   if (
@@ -66,23 +138,12 @@ export async function fetchUtxoRead(
       async () => {
         try {
           check();
-          const wait = notBefore - Date.now();
           if (Date.now() >= deadline || notBefore >= deadline)
             throw new Error('Blockbook read unavailable');
-          if (wait > 0) {
-            let timer: ReturnType<typeof setTimeout> | undefined;
-            try {
-              await abortable(
-                new Promise<void>((resolve) => {
-                  timer = setTimeout(resolve, wait);
-                }),
-                signal
-              );
-            } finally {
-              clearTimeout(timer);
-            }
-            check();
-          }
+          if (notBefore > Date.now()) await waitUntil(notBefore, signal);
+          if (paceFunding && throttledOrigins.has(new URL(url).origin))
+            await waitForUtxoRequestSlot(url, signal, check, deadline);
+          check();
           if (Date.now() >= deadline)
             throw new Error('Blockbook read unavailable');
           const pending = transport(url, request).then(
@@ -124,6 +185,8 @@ export async function fetchUtxoRead(
             cancelResponseBody(response);
             if (notBefore >= deadline)
               throw new Error('Blockbook read unavailable');
+            if (paceFunding && response.status === 429)
+              observeFundingRateLimit(url, notBefore);
             throw new RetryableBlockbookRead(response.status);
           }
           return response;

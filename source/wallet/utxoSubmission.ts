@@ -6,9 +6,8 @@ import {
   cancelResponseBody,
   checkAborted,
 } from '../shared/boundedHttp.ts';
-import type { UtxoActivityReplacement } from '../shared/utxoActivityStatus.ts';
 
-import { fetchUtxoRead } from './utxoReadRetry.ts';
+import { fetchUtxoRead, waitForUtxoRequestSlot } from './utxoReadRetry.ts';
 import { HASH, RAW_BYTES } from './utxoSignedBundle.ts';
 import {
   matchesUtxoSignedDigest,
@@ -21,6 +20,7 @@ import type {
   UtxoRetainedSubmission,
   UtxoSignedRecords,
 } from './utxoSignedRecords.ts';
+import type { UtxoActivityReplacement } from '../shared/utxoActivityStatus.ts';
 import type { ISyscoinTransactions } from '@sidhujag/sysweb3-keyring';
 
 const ACK_TIMEOUT_MS = 12_000;
@@ -87,7 +87,8 @@ async function post(
   transport: typeof globalThis.fetch,
   url: string,
   raw: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onRateLimited: () => void
 ): Promise<Response> {
   const pending = transport(url, {
     method: 'POST',
@@ -104,6 +105,12 @@ async function post(
   const response = await abortable(pending, signal);
   if (!response.ok || response.redirected !== false || response.url !== url) {
     cancelResponseBody(response);
+    if (
+      response.status === 429 &&
+      response.redirected === false &&
+      response.url === url
+    )
+      onRateLimited();
     throw new Error('Blockbook submission response is unavailable');
   }
   const text = await boundedResponseText(response, signal, ACK_BYTES);
@@ -171,15 +178,15 @@ export function observeRetainedUtxo({
 }: Readonly<{
   backendChain: string;
   fetch: typeof globalThis.fetch;
+  onReplacementObservation?: (
+    txid: string,
+    replacement: UtxoActivityReplacement | undefined
+  ) => void;
   owner: UtxoRecordOwner;
   records: UtxoSignedRecords;
   session: UtxoRecordSession;
   signal: AbortSignal;
   txid: string;
-  onReplacementObservation?: (
-    txid: string,
-    replacement: UtxoActivityReplacement | undefined
-  ) => void;
 }>) {
   const currentSession = {
     ...session,
@@ -190,7 +197,7 @@ export function observeRetainedUtxo({
     },
   };
   let canonical:
-    | { record: UtxoRetainedSubmission; blockHash: string }
+    | { blockHash: string; record: UtxoRetainedSubmission }
     | undefined;
   return records.observeRetained(
     currentSession,
@@ -251,11 +258,11 @@ export function observeRetainedUtxo({
         );
         if (onReplacementObservation && retained.replacementOf) {
           const observed = transaction as {
-            txid?: unknown;
-            hex?: unknown;
-            confirmations?: number;
             blockHash?: string;
             blockHeight?: number;
+            confirmations?: number;
+            hex?: unknown;
+            txid?: unknown;
           } | null;
           if (
             observed?.txid === retained.txid &&
@@ -346,9 +353,16 @@ export async function submitReviewedUtxo({
   let admitted = false;
   let preparing = false;
   let attempted = false;
+  let rateLimited = false;
   let dispatchClosed = false;
   let admissionFailure: unknown;
   try {
+    await waitForUtxoRequestSlot(
+      url,
+      controller.signal,
+      assertCurrent,
+      Date.now() + ACK_TIMEOUT_MS
+    );
     assertCurrent();
     const ack = await records.admit(
       session,
@@ -399,7 +413,10 @@ export async function submitReviewedUtxo({
                 fetch,
                 url,
                 rawTransaction,
-                controller.signal
+                controller.signal,
+                () => {
+                  rateLimited = true;
+                }
               );
               release();
               return pending;
@@ -433,8 +450,12 @@ export async function submitReviewedUtxo({
   } catch {
     if (attempted)
       throw submissionError(
-        'UTXO_SUBMISSION_UNKNOWN',
-        'Transaction submission could not be verified.',
+        rateLimited
+          ? 'UTXO_SUBMISSION_RATE_LIMITED'
+          : 'UTXO_SUBMISSION_UNKNOWN',
+        rateLimited
+          ? 'Blockbook rate limited the submission.'
+          : 'Transaction submission could not be verified.',
         false,
         txid
       );
@@ -445,7 +466,10 @@ export async function submitReviewedUtxo({
       throw submissionError(
         admissionFailure.message,
         'Transaction could not be safely saved for submission.',
-        true
+        true,
+        admissionFailure.message === 'UTXO_SIGNED_RECORD_ALREADY_RETAINED'
+          ? txid
+          : undefined
       );
     throw submissionError(
       'UTXO_SUBMISSION_NOT_DISPATCHED',

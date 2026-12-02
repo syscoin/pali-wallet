@@ -89,6 +89,7 @@ import {
   type SmartAccountAuthenticatorPurpose,
   type SmartAccountBuiltinInstall,
 } from 'utils/smartAccount/moduleCommands';
+import { getActiveSlhDsaSigner } from 'utils/smartAccount/modules';
 import {
   assertSmartAccountValidatorSwitchApplied,
   assertSmartAccountValidatorSwitchCurrent,
@@ -604,7 +605,9 @@ const SmartAccountPolicy = () => {
   const slhDsaFinalizeRef = useRef(false);
   const slhDsaSetupOwnerRef = useRef('');
   const slhDsaApprovalRef = useRef<PolicyApprovalScope | null>(null);
-  const slhDsaPurposeRef = useRef<SmartAccountAuthenticatorPurpose>('replace');
+  const slhDsaPurposeRef = useRef<
+    SmartAccountAuthenticatorPurpose | 'regenerate'
+  >('replace');
   const validatorSwitchRef = useRef<{
     key: string;
     promise: Promise<void>;
@@ -982,12 +985,7 @@ const SmartAccountPolicy = () => {
       configuredGuardianAddress.toLowerCase() !==
         normalizedGuardianAddress.toLowerCase() ||
       configuredGuardianDelaySeconds !== guardianDelaySeconds);
-  const activeValidatorModule = metadata?.installedModules?.find(
-    (module) =>
-      module.type === 'validator' &&
-      metadata.auth?.validator?.toLowerCase() === module.address.toLowerCase()
-  );
-  const isActiveSLHDSAApproval = activeValidatorModule?.id === 'slh-dsa';
+  const isActiveSLHDSAApproval = Boolean(getActiveSlhDsaSigner(metadata));
   const guardianActionLoading = loading || guardianLoading;
   const isReplacementAuthenticatorReady =
     replacementAuthenticator === 'p256-webauthn' ||
@@ -1466,14 +1464,17 @@ const SmartAccountPolicy = () => {
         approvedFeeQuote: options.approvedFeeQuote,
         feeConsent: options.approvedFeeQuote
           ? undefined
-          : forExecution({
-              account: approval.expectedContext.account.address,
-              smartAccount: account.address,
-              chainId: activeNetwork.chainId,
-              symbol: activeNetwork.currency,
-              label: t('settings.smartAccountAccountPolicy'),
-              assertCurrent: approval.assertCurrent,
-            }),
+          : forExecution(
+              {
+                account: approval.expectedContext.account.address,
+                smartAccount: account.address,
+                chainId: activeNetwork.chainId,
+                symbol: activeNetwork.currency,
+                label: t('settings.smartAccountAccountPolicy'),
+                assertCurrent: approval.assertCurrent,
+              },
+              true
+            ),
         onBeforeAuthentication: approval.assertCurrent,
         onPrepared: approval.assertCurrent,
         onBeforeSubmit: async () => {
@@ -1575,14 +1576,17 @@ const SmartAccountPolicy = () => {
         controllerEmitter,
         executions: command.executions.map((execution) => ({ ...execution })),
         expectedContext: approval.expectedContext,
-        feeConsent: forExecution({
-          account: approval.expectedContext.account.address,
-          smartAccount: account.address,
-          chainId: activeNetwork.chainId,
-          symbol: activeNetwork.currency,
-          label: t('settings.smartAccountAccountPolicy'),
-          assertCurrent: approval.assertCurrent,
-        }),
+        feeConsent: forExecution(
+          {
+            account: approval.expectedContext.account.address,
+            smartAccount: account.address,
+            chainId: activeNetwork.chainId,
+            symbol: activeNetwork.currency,
+            label: t('settings.smartAccountAccountPolicy'),
+            assertCurrent: approval.assertCurrent,
+          },
+          true
+        ),
         onBeforeAuthentication: approval.assertCurrent,
         onPrepared: approval.assertCurrent,
         onBeforeSubmit: async () => {
@@ -2047,13 +2051,30 @@ const SmartAccountPolicy = () => {
   const finalizeSLHDSASetup = async (
     config: Parameters<typeof buildSLHDSAAuthenticator>[0]['config'],
     approval: PolicyApprovalScope,
-    purpose: SmartAccountAuthenticatorPurpose
+    purpose: SmartAccountAuthenticatorPurpose | 'regenerate'
   ) => {
     if (!account?.isSmartAccount || !metadata) {
       return;
     }
     const isCurrentUi = createUiGuard();
     await assertApprovalSession(approval);
+
+    if (purpose === 'regenerate') {
+      const current = getActiveSlhDsaSigner(await refreshMetadata(approval));
+      await assertApprovalSession(approval);
+      if (
+        !current ||
+        normalizeSLHDSAConfig(current.config).keyId !==
+          normalizeSLHDSAConfig(config).keyId
+      ) {
+        throw new Error(
+          'Prepared SLH-DSA key does not match the active validator'
+        );
+      }
+      if (isCurrentUi())
+        alert.success(t('settings.smartAccountAuthenticatorConfigured'));
+      return;
+    }
 
     const activeSLHDSAValidator = metadata.installedModules?.find(
       (module) =>
@@ -2123,13 +2144,14 @@ const SmartAccountPolicy = () => {
     }
     const isCurrentUi = createUiGuard();
     slhDsaSetupOwnerRef.current = `${scopeKey}:${selectedAccountKey}`;
-    const purpose =
-      slhDsaSetupIntent === 'add-to-combined' ? 'add-to-combined' : 'replace';
+    const purpose = slhDsaSetupIntent === 'use' ? 'replace' : slhDsaSetupIntent;
     slhDsaPurposeRef.current = purpose;
 
     setIsSLHDSASetupConfirmOpen(false);
     setLoading(true);
-    setModuleActionKey(`slh-dsa:${purpose === 'replace' ? 'use' : 'add'}`);
+    setModuleActionKey(
+      `slh-dsa:${purpose === 'add-to-combined' ? 'add' : 'use'}`
+    );
     setSlhDsaActionStartedAt(Date.now());
     try {
       const approval = await capturePolicyApproval();
@@ -2142,7 +2164,7 @@ const SmartAccountPolicy = () => {
           metadata.auth?.validator?.toLowerCase() ===
             module.address.toLowerCase()
       );
-      if (!isActiveSLHDSAValidator) {
+      if (!forceRegenerate && !isActiveSLHDSAValidator) {
         await assertSmartAccountHasAuthenticatorGas();
         await assertApprovalSession(approval);
       }
@@ -2237,7 +2259,9 @@ const SmartAccountPolicy = () => {
     slhDsaFinalizeRef.current = true;
     setLoading(true);
     setModuleActionKey(
-      `slh-dsa:${slhDsaPurposeRef.current === 'replace' ? 'use' : 'add'}`
+      `slh-dsa:${
+        slhDsaPurposeRef.current === 'add-to-combined' ? 'add' : 'use'
+      }`
     );
     setSlhDsaActionStartedAt(Date.now());
     finalizeSLHDSASetup(
@@ -4313,6 +4337,8 @@ const SmartAccountPolicy = () => {
         buttonText={t(
           slhDsaSetupIntent === 'add-to-combined'
             ? 'settings.addToCombinedApprovals'
+            : slhDsaSetupIntent === 'regenerate'
+            ? 'settings.slhDsaRegenerateLocalSigner'
             : 'settings.useSmartAccountValidator'
         )}
         isButtonLoading={loading}

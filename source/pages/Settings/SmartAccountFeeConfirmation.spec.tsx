@@ -401,8 +401,11 @@ test.each(['cancel', 'scope', 'unmount', 'guard', 'expiry'])(
     fireEvent.click(screen.getByText('Prepare'));
     expect(screen.getByRole('dialog')).toBeTruthy();
     if (reason === 'cancel') fireEvent.click(screen.getByText('Cancel'));
-    else if (reason === 'scope') view.rerender(<Harness scope="other" />);
-    else if (reason === 'unmount') view.unmount();
+    else if (reason === 'scope') {
+      view.rerender(<Harness scope="other" />);
+      view.rerender(<Harness />);
+      expect(screen.queryByRole('dialog')).toBeNull();
+    } else if (reason === 'unmount') view.unmount();
     else if (reason === 'guard') {
       mockCurrent = false;
       fireEvent.click(screen.getByText('buttons.confirm'));

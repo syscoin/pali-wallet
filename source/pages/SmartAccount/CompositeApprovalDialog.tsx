@@ -26,20 +26,24 @@ export interface ICompositeApprovalValue {
 }
 
 interface ICompositeApprovalDialogProps {
+  allowCancelWhileSaving?: boolean;
   candidates: SmartAccountValidatorModule[];
   onChange: (value: ICompositeApprovalValue) => void;
   onClose: () => void;
   onSave: () => void | Promise<void>;
   saving: boolean;
+  unchanged?: boolean;
   value: ICompositeApprovalValue;
 }
 
 const CompositeApprovalDialog = ({
+  allowCancelWhileSaving = false,
   candidates,
   onChange,
   onClose,
   onSave,
   saving,
+  unchanged = false,
   value,
 }: ICompositeApprovalDialogProps) => {
   const { t } = useTranslation();
@@ -61,8 +65,9 @@ const CompositeApprovalDialog = ({
   ).length;
   const enoughLocalApprovals = availableApprovals >= value.threshold;
   const valid = selectionValid && thresholdValid && enoughLocalApprovals;
+  const canClose = !saving || allowCancelWhileSaving;
   const close = () => {
-    if (!saving) onClose();
+    if (canClose) onClose();
   };
   const summary = !count
     ? t('smartAccountHub.compositeSelectMethods')
@@ -93,14 +98,14 @@ const CompositeApprovalDialog = ({
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
-            if (valid && !saving) void onSave();
+            if (valid && !saving && !unchanged) void onSave();
           }}
         >
           <DialogHeader
             title={t('settings.compositeAuthenticator')}
             icon={<ShieldCheckIcon />}
             onClose={close}
-            disabled={saving}
+            disabled={!canClose}
           />
 
           <DialogBody className="space-y-5">
@@ -279,7 +284,7 @@ const CompositeApprovalDialog = ({
             </p>
             <DialogActions>
               <DialogActionButton
-                disabled={saving}
+                disabled={!canClose}
                 fullWidth
                 onClick={close}
                 type="button"
@@ -288,7 +293,7 @@ const CompositeApprovalDialog = ({
                 {t('buttons.cancel')}
               </DialogActionButton>
               <DialogActionButton
-                disabled={!valid || saving}
+                disabled={!valid || saving || unchanged}
                 fullWidth
                 type="submit"
               >

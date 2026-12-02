@@ -36,6 +36,7 @@ import {
   snapshotSmartAccountExpectedErc20Transfers,
   type SmartAccountExpectedErc20Transfer,
 } from './erc20Transfer';
+import { getActiveSlhDsaSigner } from './modules';
 import { assertSmartAccountOwnerSigningIntent } from './ownerSigningIntent';
 import type { SmartAccountAuthenticatorSignature } from './signature';
 import { canUseReservedSLHDSASignature } from './slhDsaPurpose';
@@ -156,6 +157,7 @@ export type SmartAccountExecutionFeeConsent =
     confirmEntryPoint(
       quote: SmartAccountFeeQuote & { executionContextId: string }
     ): Promise<string | null>;
+    includePayerBudget?: true;
   };
 
 export type SubmitSmartAccountExecutionsParams = {
@@ -205,6 +207,7 @@ export const prepareSmartAccountFeeQuote = async ({
   includePayerBudget,
   maximumGasUnits,
   nativeMaximum,
+  requireLocalSlhSigner,
 }: {
   accountAddress: string;
   accountId?: number;
@@ -216,6 +219,7 @@ export const prepareSmartAccountFeeQuote = async ({
   includePayerBudget?: true;
   maximumGasUnits?: string;
   nativeMaximum?: true;
+  requireLocalSlhSigner?: true;
 }): Promise<SmartAccountFeeQuote & { nativeAmountWei?: string }> => {
   const quantity = (value: unknown) => {
     if (
@@ -320,6 +324,23 @@ export const prepareSmartAccountFeeQuote = async ({
       userOp.gasFees !== '0x' + '0'.repeat(64))
   )
     throw new Error(INVALID_FEE_QUOTE_ERROR);
+  if (requireLocalSlhSigner) {
+    // A fresh install may only learn its deployed policy during this preparation.
+    const signer = getActiveSlhDsaSigner(prepared?.smartAccount);
+    if (signer?.required) {
+      const { keyId, pkRoot, pkSeed } = signer.config;
+      if (
+        !(await controllerEmitter(
+          ['wallet', 'hasSLHDSALocalSignerState'],
+          [{ keyId, pkRoot, pkSeed }]
+        ))
+      )
+        throw Object.assign(
+          new Error('SLH-DSA encrypted local signer state was not found'),
+          { code: 'SLH_DSA_LOCAL_SIGNER_MISSING' }
+        );
+    }
+  }
   return {
     executionContextId: prepared.executionContextId,
     feePayer: {
@@ -553,7 +574,9 @@ export const signAndSubmitSmartAccountExecutions = async (
         accountId,
         {
           ...(expectedContext ? { expectedContext } : {}),
-          ...(approvedFeeQuote?.payerBudget && !retainedContextId
+          ...((approvedFeeQuote?.payerBudget ||
+            feeConsent?.includePayerBudget) &&
+          !retainedContextId
             ? { includePayerBudget: true }
             : {}),
           feeOverrides,
@@ -633,7 +656,9 @@ export const signAndSubmitSmartAccountExecutions = async (
           entryPointQuote.cancellationPayerBudget,
           approvedFeeQuote?.cancellationPayerBudget
         ) ||
-        (entryPointQuote.payerBudget !== undefined && !approvedFeeQuote) ||
+        (!approvedFeeQuote &&
+          (entryPointQuote.payerBudget !== undefined) !==
+            (feeConsent?.includePayerBudget === true)) ||
         entryPointQuote.feePayer.id !== prepared.gasPayer?.id ||
         entryPointQuote.feePayer.type !== prepared.gasPayer?.type ||
         entryPointQuote.feePayer.address.toLowerCase() !==

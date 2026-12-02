@@ -1,5 +1,6 @@
 import { getAddress } from '../ethersV6Compat';
 
+import { encodeCompositeValidatorInitData } from './account';
 import {
   captureCompositePolicyChange,
   collectCompositePolicyPossession,
@@ -7,7 +8,10 @@ import {
   verifyCompositePolicyPossession,
 } from './compositePossession';
 import { getPaliModuleAddress } from './contracts';
-import { buildCompositeValidatorExecutions } from './moduleCommands';
+import {
+  buildCompositeValidatorExecutions,
+  buildCustomValidatorInstallExecutions,
+} from './moduleCommands';
 import type {
   ISmartAccountMetadata,
   SmartAccountValidatorModule,
@@ -67,6 +71,80 @@ const proposal = (
 const noop = () => undefined;
 
 describe('combined policy possession', () => {
+  it('binds both calls when adding a passkey and retaining the active combined policy', () => {
+    const current = proposal(1, [ecdsa.address]).smartAccount;
+    const observed = {
+      ...current,
+      installedModules: current.installedModules!.filter(
+        (module) => module.address !== passkey.address
+      ),
+    };
+    const active = observed.auth!;
+    const input = {
+      accountAddress: account,
+      activeValidatorAddress: active.validator,
+      activeValidatorData: active.data,
+      customValidatorAddress: passkey.address,
+      customInitData: passkey.data!,
+    };
+    const executions = buildCustomValidatorInstallExecutions(input);
+    const capture = (calls: typeof executions) =>
+      captureCompositePolicyChange({
+        accountAddress: account,
+        metadata: observed,
+        executions: calls,
+      });
+    const preserved = capture(executions)!;
+    expect(preserved.children.map((child) => child.address)).toEqual([
+      ecdsa.address,
+    ]);
+    expect(preserved.executions.map((call) => call.data)).toEqual(
+      executions.map((call) => call.data)
+    );
+    // The custom-validator review uses this same builder after preflight and
+    // risk consent. Arbitrary extra calls are never part of that command.
+    const custom = buildCustomValidatorInstallExecutions({
+      ...input,
+      customValidatorAddress: address(300),
+      customInitData: '0xcafe',
+    });
+    expect(capture(custom)!.executions.map((call) => call.data)).toEqual(
+      custom.map((call) => call.data)
+    );
+    expect(() => capture([executions[0], ...custom])).toThrow();
+    expect(() => capture([custom[1], custom[0]])).toThrow();
+    expect(() =>
+      capture(
+        buildCustomValidatorInstallExecutions({
+          ...input,
+          customValidatorAddress: address(0),
+        })
+      )
+    ).toThrow();
+    expect(() =>
+      capture(
+        buildCustomValidatorInstallExecutions({
+          ...input,
+          customValidatorAddress: ecdsa.address,
+        })
+      )
+    ).toThrow();
+    expect(() =>
+      capture(
+        buildCustomValidatorInstallExecutions({
+          ...input,
+          activeValidatorData: encodeCompositeValidatorInitData(
+            [passkey.address],
+            1
+          ),
+        })
+      )
+    ).toThrow();
+    expect(() =>
+      capture([{ ...executions[0], value: '0x1' }, executions[1]])
+    ).toThrow();
+    expect(() => capture([...executions, executions[0]])).toThrow();
+  });
   it('recognizes actual canonical calls and freezes the exact proposed child order/configurations', () => {
     const value = proposal();
     expect(value.children.map((child) => child.address)).toEqual([

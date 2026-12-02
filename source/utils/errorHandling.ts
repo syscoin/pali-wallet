@@ -1,5 +1,8 @@
 // Utility functions for handling transaction errors with specific messaging
-import { UTXO_FUNDING_UNAVAILABLE } from '../shared/utxoSendErrors';
+import {
+  UTXO_FUNDING_UNAVAILABLE,
+  utxoAdmissionNotice,
+} from '../shared/utxoSendErrors';
 import {
   EVM_ASSET_REVIEW_MESSAGE,
   EVM_ASSET_REVIEW_REQUIRED,
@@ -189,6 +192,11 @@ export const handleTransactionError = (
   sanitizeErrorMessage?: (errorInput: any) => string
 ): boolean => {
   const message = typeof error === 'string' ? error : error?.message;
+  const admission = utxoAdmissionNotice(error);
+  if (admission) {
+    alert.error(t(admission.key, { txid: admission.txid }));
+    return true;
+  }
   if (
     error?.code === UTXO_FUNDING_UNAVAILABLE &&
     error?.transactionNotBroadcast === true

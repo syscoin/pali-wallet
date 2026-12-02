@@ -130,7 +130,7 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
     seedDraft(draft: NonNullable<typeof initialDraft>) { initialDraft = draft; },
     holdConfirmation(wait: Promise<void>) { confirmationGate = wait; }, signatures: () => signatures,
     failConfirmation(message: string) { confirmationFailure = new Error(message); },
-    failSubmissionUnknown() { confirmationFailure = Object.assign(new Error('UTXO_SUBMISSION_UNKNOWN'), { code: 'UTXO_SUBMISSION_UNKNOWN', txid: 'ab'.repeat(32) }); },
+    failSubmissionUnknown(code = 'UTXO_SUBMISSION_UNKNOWN') { confirmationFailure = Object.assign(new Error(code), { code, txid: 'ab'.repeat(32) }); },
     changeBalance(value: string) { maximum = value; },
     changeNetwork(id: string) { network = getUtxoNetwork(id); },
     changeAvailable(value: string | undefined) { availableAmount = value; },
@@ -488,17 +488,21 @@ test('unknown SPT submission retains its exact public summary and opens Activity
   } finally { f.close(); }
 });
 
-test('unknown UTXO outcome opens Activity without another submission', async () => {
+for (const code of ['UTXO_SUBMISSION_UNKNOWN', 'UTXO_SUBMISSION_RATE_LIMITED']) test(`UTXO outcome ${code} opens Activity without another submission`, async () => {
   const f = fixture();
   try {
     f.render(); await tick();
     f.edit('Recipient address', 'bc1qreviewedrecipient'); f.edit('Amount in BTC', '0.12345678');
-    f.review(); await tick(); f.failSubmissionUnknown();
+    f.review(); await tick(); f.failSubmissionUnknown(code);
     f.press('Confirm and send'); await tick();
     const shown = all(f.render());
+    if (code === 'UTXO_SUBMISSION_RATE_LIMITED') {
+      assert(shown.some(node => node.type === 'Notice' && node.props.body === 'Blockbook reached its request limit. Check Activity or a block explorer before sending again.'));
+      assert.equal(shown.filter(node => node.type === 'Text' && node.props.selectable && node.children.includes('ab'.repeat(32))).length, 1);
+    }
     assert(!shown.some(node => ['Review saved transfer', 'Resend saved transfer'].includes(String(node.props.title))));
     assert(!shown.some(node => node.props.title === 'Check status'));
-    f.press('View transaction');
+    f.press(code === 'UTXO_SUBMISSION_RATE_LIMITED' ? 'Activity' : 'View transaction');
     assert.deepEqual(f.openedTransactions, ['ab'.repeat(32)]);
     assert.equal(f.counts().confirmations, 1);
   } finally { f.close(); }

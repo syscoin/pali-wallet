@@ -3,7 +3,7 @@ jest.unmock('syscoinjs-lib');
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 
 import { createOwnedUtxoBlockbookRead } from './utxoBlockbookReads';
-import { fetchUtxoRead } from './utxoReadRetry';
+import { fetchUtxoRead, waitForUtxoRequestSlot } from './utxoReadRetry';
 
 const url = 'https://blockbook.invalid/api/v2/utxo/captured-address';
 const current = () => undefined;
@@ -14,6 +14,150 @@ const options = (signal = new AbortController().signal) => ({
 
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
+
+it('paces distinct funding parents and the first broadcast on the throttled host', async () => {
+  const base = 'https://fragmented.invalid/api/v2';
+  const owner = new AbortController();
+  const init = options(owner.signal);
+  const started = Date.now();
+  const deadline = started + 12_000;
+  const transport = jest
+    .fn()
+    .mockResolvedValueOnce(
+      new Response('', { status: 429, headers: { 'Retry-After': '2' } })
+    )
+    .mockImplementation(async () => Response.json({}));
+  const read = (path: string) =>
+    fetchUtxoRead(
+      transport,
+      base + path,
+      init,
+      current,
+      deadline,
+      true,
+      false,
+      true
+    );
+  const first = read('/tx/first');
+  await jest.advanceTimersByTimeAsync(2000);
+  await first;
+  const others = Promise.all([read('/tx/second'), read('/utxo/account')]);
+  await jest.advanceTimersByTimeAsync(3999);
+  expect(transport).toHaveBeenCalledTimes(3);
+  await jest.advanceTimersByTimeAsync(1);
+  await others;
+  const next = jest.fn();
+  const sending = waitForUtxoRequestSlot(
+    base + '/sendtx/',
+    owner.signal,
+    current,
+    deadline
+  ).then(next);
+  await waitForUtxoRequestSlot(
+    'https://healthy.invalid/api/v2/sendtx/',
+    owner.signal,
+    current,
+    deadline
+  );
+  await jest.advanceTimersByTimeAsync(1999);
+  expect(next).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(1);
+  await sending;
+  expect(next).toHaveBeenCalledTimes(1);
+  expect(transport).toHaveBeenCalledTimes(4);
+});
+
+it('learns the full refill time when Retry-After reports only the remaining second', async () => {
+  const base = 'https://partial-refill.invalid/api/v2';
+  const started = Date.now();
+  const calls: number[] = [];
+  let nextToken = started + 2000;
+  const owner = new AbortController();
+  const deadline = started + 20_000;
+  const transport = async () => {
+    const now = Date.now();
+    calls.push(now - started);
+    if (now < nextToken) {
+      return new Response('', {
+        status: 429,
+        headers: { 'Retry-After': String(Math.ceil((nextToken - now) / 1000)) },
+      });
+    }
+    nextToken = now + 3000;
+    return Response.json({});
+  };
+  const run = async () => {
+    for (const path of ['/tx/first', '/tx/second', '/utxo/account']) {
+      await fetchUtxoRead(
+        transport,
+        base + path,
+        options(owner.signal),
+        current,
+        deadline,
+        true,
+        false,
+        true
+      );
+    }
+    await waitForUtxoRequestSlot(
+      base + '/sendtx/',
+      owner.signal,
+      current,
+      deadline
+    );
+    expect(Date.now()).toBeGreaterThanOrEqual(nextToken);
+  };
+  const done = run();
+  await jest.advanceTimersByTimeAsync(16_000);
+  await done;
+  expect(calls).toEqual([0, 2000, 4000, 7000, 10000]);
+});
+
+it('retiring a queued funding request leaves the next slot free', async () => {
+  const base = 'https://cancel-queue.invalid/api/v2';
+  const owner = new AbortController();
+  const deadline = Date.now() + 12_000;
+  const transport = jest
+    .fn()
+    .mockResolvedValueOnce(
+      new Response('', { status: 429, headers: { 'Retry-After': '2' } })
+    )
+    .mockResolvedValue(Response.json({}));
+  const first = fetchUtxoRead(
+    transport,
+    base + '/tx/first',
+    options(),
+    current,
+    deadline,
+    true,
+    false,
+    true
+  );
+  await jest.advanceTimersByTimeAsync(2000);
+  await first;
+  const waiting = waitForUtxoRequestSlot(
+    base + '/sendtx/',
+    owner.signal,
+    current,
+    deadline
+  );
+  const rejected = expect(waiting).rejects.toHaveProperty('name', 'AbortError');
+  owner.abort();
+  await rejected;
+  const next = fetchUtxoRead(
+    transport,
+    base + '/utxo/account',
+    options(),
+    current,
+    deadline,
+    true,
+    false,
+    true
+  );
+  await jest.advanceTimersByTimeAsync(2000);
+  await next;
+  expect(transport).toHaveBeenCalledTimes(3);
+});
 
 it.each(['60', new Date(Date.now() + 60_000).toUTCString()])(
   'does not retry an advertised cooldown beyond the owner deadline (%s)',

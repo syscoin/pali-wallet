@@ -16,6 +16,10 @@ import {
 } from 'scripts/Background/controllers/utxoReplacementReview';
 import { formatSyscoinValue } from 'utils/formatSyscoinValue';
 import { getWalletNavigationScope } from 'utils/navigationState';
+import {
+  utxoRateLimitMessage,
+  utxoTxidToast,
+} from 'utils/utxoRateLimitFeedback';
 
 import { openUtxoReplacementTab } from './utxoReplacementNavigation';
 
@@ -154,7 +158,7 @@ export function UtxoReplacementActions({
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<'unavailable' | 'reviewExpired'>();
   const [outcome, setOutcome] = useState<{
-    status: 'submitted' | 'unknown';
+    status: 'submitted' | 'unknown' | 'rateLimited';
     txid?: string;
   }>();
   const [status, setStatus] = useState<'seen' | 'confirmed' | 'unknown'>();
@@ -275,10 +279,16 @@ export function UtxoReplacementActions({
           typeof error?.txid === 'string' && /^[0-9a-f]{64}$/.test(error.txid)
             ? error.txid
             : undefined;
-        setOutcome({ status: 'unknown', txid: signedTxid });
+        const rateLimited = error?.code === 'UTXO_SUBMISSION_RATE_LIMITED';
+        setOutcome({
+          status: rateLimited ? 'rateLimited' : 'unknown',
+          txid: signedTxid,
+        });
         menu?.alert.info(
-          t('transactions.replay.unknown'),
-          undefined,
+          rateLimited
+            ? utxoRateLimitMessage(t, signedTxid)
+            : t('transactions.replay.unknown'),
+          rateLimited ? utxoTxidToast : undefined,
           () => active.current
         );
       }
@@ -351,7 +361,9 @@ export function UtxoReplacementActions({
         <div className="space-y-2 text-sm">
           <p role="status">
             {t(
-              outcome.status === 'unknown' && !outcome.txid
+              outcome.status === 'rateLimited'
+                ? 'transactions.replay.rateLimited'
+                : outcome.status === 'unknown' && !outcome.txid
                 ? 'transactions.replay.unknown'
                 : `transactions.utxoReplacement.${outcome.status}`
             )}
