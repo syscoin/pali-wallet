@@ -3,6 +3,7 @@ import { bufferUtils as syscoinBufferUtils } from 'syscointx-js';
 
 import { SYSX_ASSET_GUID } from '../shared/syscoinAssetIds.ts';
 
+import { isP2MRScript } from './p2mrPaymentPsbt.ts';
 import type { Transaction } from 'bitcoinjs-lib';
 
 export const ALLOCATION_BURN_TO_SYSCOIN_VERSION = 138;
@@ -611,11 +612,12 @@ export const getSyscoinPsbtValueSummary = (
     if (inputValue === undefined) {
       throw new Error(`Unable to verify PSBT input ${index}`);
     }
-    const isTaproot =
+    const supportsDefaultSighash =
       inputScript instanceof Uint8Array &&
-      inputScript.length === 34 &&
-      inputScript[0] === syscoinUtils.bitcoinjs.opcodes.OP_1 &&
-      inputScript[1] === 32;
+      (isP2MRScript(inputScript) ||
+        (inputScript.length === 34 &&
+          inputScript[0] === syscoinUtils.bitcoinjs.opcodes.OP_1 &&
+          inputScript[1] === 32));
     const baseSighashType =
       input.sighashType === undefined
         ? undefined
@@ -625,7 +627,7 @@ export const getSyscoinPsbtValueSummary = (
       input.sighashType !== undefined &&
       baseSighashType !== syscoinUtils.bitcoinjs.Transaction.SIGHASH_ALL &&
       !(
-        isTaproot &&
+        supportsDefaultSighash &&
         input.sighashType === syscoinUtils.bitcoinjs.Transaction.SIGHASH_DEFAULT
       )
     ) {

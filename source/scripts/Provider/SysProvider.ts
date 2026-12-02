@@ -109,7 +109,8 @@ export const SysProvider = (host: string) => {
       return sentryDappCapabilities();
     },
     // Connection & Account methods
-    getAccount: () => projectWalletAccount(getAccount()),
+    getAccount: () =>
+      projectWalletAccount(getAccount(), store.getState().vault.activeNetwork),
     isConnected,
     getNetwork,
     getPublicKey,

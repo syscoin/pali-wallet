@@ -1,3 +1,4 @@
+import { projectPaymentCommitment } from '../../../../source/shared/p2mrPaymentCommitment.ts';
 import { UTXO_ACTIVITY_LIMITS } from '../core/utxoActivity.ts';
 import type { DappSyscoinReadRequest } from '../../../../source/shared/dappSyscoinReads.ts';
 import { projectDappSyscoinTransactions } from '../../../../source/shared/dappSyscoinReads.ts';
@@ -42,7 +43,11 @@ export function createNativeDappSyscoinHost(ports: Readonly<{
       if (account.identifier !== owner.xpub) throw new Error('CONTEXT_CHANGED');
       switch (request.method) {
         case 'sys_requestAccounts': return [owner.address];
-        case 'sys_getAccount': return { id: owner.index, label: owner.label, address: owner.address, xpub: owner.xpub };
+        case 'wallet_getAccount':
+        case 'sys_getAccount': {
+          const paymentCommitment = projectPaymentCommitment({ ...owner, isImported: owner.type === 'Imported' }, { ...network, kind: 'syscoin' });
+          return { id: owner.index, label: owner.label, address: owner.address, xpub: owner.xpub, ...(paymentCommitment && { paymentCommitment }) };
+        }
         case 'sys_isConnected': return true;
         case 'sys_getNetwork': return getUtxoSdkNetwork(network);
         case 'sys_getPublicKey': return owner.xpub;

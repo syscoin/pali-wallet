@@ -232,6 +232,7 @@ export interface IKeyringAccountState {
   isSmartAccount?: boolean;
   isTrezorWallet: boolean;
   label: string;
+  paymentCommitment?: string;
   // Native balances are network-specific even though `balances` retains the
   // legacy active-chain shape used throughout the UI.
   nativeBalanceCache?: Record<string, INativeBalanceCacheEntry>;

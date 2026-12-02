@@ -7258,6 +7258,7 @@ export function createKeyringRuntimeFactory(
                           type,
                           address: account.address,
                           xpub: source.xpub,
+                          ...(source.paymentCommitment && { paymentCommitment: source.paymentCommitment }),
                           label: account.label,
                         }),
                       ];

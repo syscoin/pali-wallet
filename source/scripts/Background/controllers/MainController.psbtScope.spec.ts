@@ -1192,6 +1192,7 @@ describe('PSBT approval context', () => {
       await expect(create()).rejects.toThrow('requires active PQ preparation');
       preparationActive = true;
       const account = await create();
+      expect(account.paymentCommitment).toMatch(/^[0-9a-f]{64}$/);
       const recovery = wallet.storeCreatedAccount.mock.calls[0][3];
       const { readImportedRecoverySecret } = jest.requireActual(
         '../../../wallet/importedAccountRecovery'
@@ -1202,9 +1203,9 @@ describe('PSBT approval context', () => {
         recovery.identity,
         () => undefined
       );
-      expect(
-        (await wallet.previewP2MRPaymentBackup(recovered.secret)).address
-      ).toBe(account.address);
+      expect(await wallet.previewP2MRPaymentBackup(recovered.secret)).toEqual({
+        address: account.address,
+      });
       state.vault.activeAccount = {
         id: account.id,
         type: KeyringAccountType.Imported,

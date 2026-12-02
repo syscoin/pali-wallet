@@ -328,7 +328,9 @@ export class WalletMethodHandler implements IMethodHandler {
           return wallet.getChangeAddress(account.id);
 
         case 'getAccount':
-          return wallet.isUnlocked() ? projectWalletAccount(account) : null;
+          return wallet.isUnlocked()
+            ? projectWalletAccount(account, activeNetwork)
+            : null;
 
         case 'getBalance':
           return projectWalletBalance(

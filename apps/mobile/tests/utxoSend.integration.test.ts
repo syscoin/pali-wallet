@@ -1746,6 +1746,10 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
   address = owner.getSnapshot().account!.address;
   assert.match(address, /^tsys1z/);
   const id = owner.getCatalogue()!.active.accountId;
+  const paymentCommitmentFor = async (accountId: string) =>
+    (await runtime.openConnectionHost()).context().accounts.find(account => account.id === accountId)?.paymentCommitment;
+  const paymentCommitment = await paymentCommitmentFor(id);
+  assert.match(paymentCommitment!, /^[0-9a-f]{64}$/);
   const flow = new HdKeyExportFlow(owner, () => runtime.keyExport && testHdKeyExportRuntime(runtime.keyExport));
   const revealed = await flow.begin();
   assert.match(revealed.privateKey, /^syspqkey1:[0-9a-f]{214}$/);
@@ -1763,6 +1767,7 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
   await owner.importAccount({ privateKey: revealed.privateKey, label: 'Restored payment', expectedAddress: address },
     owner.getSnapshot().revision, owner.getCatalogue()!.revision, new AbortController().signal, createTestPrivateAuthentication(check));
   assert.equal(owner.getSnapshot().account!.address, address);
+  assert.equal(await paymentCommitmentFor(owner.getCatalogue()!.active.accountId), paymentCommitment);
   previous = new bitcoin.Transaction();
   previous.addInput(Buffer.alloc(32, 19), 0);
   previous.addOutput(bitcoin.address.toOutputScript(address, network.addressNetwork), 100000n);

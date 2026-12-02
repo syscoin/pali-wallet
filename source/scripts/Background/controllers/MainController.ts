@@ -3808,7 +3808,7 @@ class MainController {
     assertCurrent();
     if (store.getState().vault.activeNetwork !== network)
       throw new Error('Account import network changed. Please retry.');
-    return result;
+    return { address: result.address };
   }
 
   public getChangeAddress(id: number) {
@@ -3955,8 +3955,8 @@ class MainController {
     return (await this.getSentryController()).saveSettings(params);
   }
   public async importSentryKey(params: {
-    ownerMaster?: true;
     label: string;
+    ownerMaster?: true;
     password: string;
     role?: SentryAuthorityRole;
     scheme: SentryAuthorityScheme;
@@ -3968,8 +3968,8 @@ class MainController {
     return (await this.getSentryController()).removeKey(params);
   }
   public async importSentryKeys(params: {
-    ownerMaster?: true;
     entries: Array<{ label: string; secretKey: string }>;
+    ownerMaster?: true;
     password: string;
     role?: SentryAuthorityRole;
     scheme: SentryAuthorityScheme;

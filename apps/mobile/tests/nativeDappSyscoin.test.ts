@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { paymentP2MRKeyCommitment, paymentP2MRRoot, sentryP2MRAddress } from '@sidhujag/sysweb3-sentry/p2mr';
 import test from 'node:test';
 import { createNativeDappSyscoinHost } from '../src/custody/dappSyscoin.ts';
 import { getUtxoNetwork } from '../src/core/utxoNetworks.ts';
@@ -51,4 +52,16 @@ for (const fault of ['genesis', 'owner'] as const) test(`history refuses ${fault
   const f = fixture(fault);
   await assert.rejects(f.host.read(normalizeDappSyscoinRead('sys_getTransactions', []), account, new AbortController().signal, f.check));
   assert.equal(f.calls.filter(url => url.includes('/xpub/')).length, 0);
+});
+
+test('both Syscoin account reads expose only the registered ordinary payment commitment', async () => {
+  const publicKey = '202122232425262728292a2b2c2d2e2f89fd81fdbb5b94129b14761bdc6bf682';
+  const address = sentryP2MRAddress(paymentP2MRRoot(network.genesisHash, publicKey), 'sys');
+  const paymentCommitment = paymentP2MRKeyCommitment(network.genesisHash, publicKey);
+  const owner = { ...account, type: 'Imported' as const, address, xpub: address, paymentCommitment };
+  const f = fixture(), signal = new AbortController().signal;
+  for (const method of ['sys_getAccount', 'wallet_getAccount']) {
+    const result = await f.host.read(normalizeDappSyscoinRead(method, []), owner, signal, f.check);
+    assert.deepEqual(result, { id: owner.index, label: owner.label, address, xpub: address, paymentCommitment });
+  }
 });

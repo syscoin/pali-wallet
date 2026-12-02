@@ -356,6 +356,8 @@ async function stageWallet(
             )
               invalid();
             account.xprv = restored.xprv;
+            if (restored.paymentCommitment)
+              account.paymentCommitment = restored.paymentCommitment;
             usedCopies.add(copy);
           } else if (account.xprv && !(creating && type === 'HDAccount')) {
             // Never leave an unsupported password-encrypted key readable only
