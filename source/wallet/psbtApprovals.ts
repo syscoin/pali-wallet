@@ -350,7 +350,30 @@ export async function signVerifiedPsbt(
   if (sentry && typeof finishFee !== 'function')
     throw new Error('Invalid PSBT fee authority');
   try {
-    host.assertSoftwareSpend(summary.inputScripts, psbt.txOutputs);
+    let checkedOutputs = psbt.txOutputs;
+    const collateral = sentry?.collateralOutput;
+    if (collateral) {
+      const output = checkedOutputs[collateral.outputIndex];
+      const expected =
+        (psbt.version === 80 && sentry.operation === 'register') ||
+        (psbt.version === 82 && sentry.operation === 'updateRegistrar');
+      if (
+        !expected ||
+        !Number.isSafeInteger(collateral.outputIndex) ||
+        !output ||
+        !/^5220[0-9a-f]{64}$/.test(collateral.scriptHex) ||
+        Buffer.from(output.script).toString('hex') !== collateral.scriptHex ||
+        output.value.toString() !== collateral.valueSatoshis
+      )
+        throw new Error(
+          'The Sentry collateral output differs from the fee authorization'
+        );
+      // Funding a checked P2MR output requires no P2MR input signer.
+      checkedOutputs = checkedOutputs.filter(
+        (_, index) => index !== collateral.outputIndex
+      );
+    }
+    host.assertSoftwareSpend(summary.inputScripts, checkedOutputs);
     const result = await host.sdk.signPSBT(
       { psbt: PsbtUtils.toPali(psbt) },
       input.read

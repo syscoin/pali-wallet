@@ -14,6 +14,11 @@ export type SentryFeeReview = (
   | SentryManagementReview
 ) & {
   authorizedCollateralInput?: { txid: string; vout: number };
+  collateralOutput?: {
+    outputIndex: number;
+    scriptHex: string;
+    valueSatoshis: string;
+  };
 };
 
 export const isSentryTransactionVersion = (version: number) =>

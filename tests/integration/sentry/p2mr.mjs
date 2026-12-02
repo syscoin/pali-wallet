@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { utils } from 'syscoinjs-lib';
+import { PsbtUtils } from '@sidhujag/sysweb3-keyring/cjs/utils/psbt.js';
+import { signVerifiedPsbt } from '../../../source/wallet/psbtApprovals.ts';
+import { assertUtxoSoftwareSpend } from '../../../source/shared/utxoSoftwareCustody.ts';
 import {
   buildSentryRegistration,
   buildSentryRegistrarUpdate,
@@ -15,7 +18,11 @@ import { SharedSentryOperationApprovals } from '../../../source/wallet/sentryOpe
 import { SharedSentryVoteApprovals } from '../../../source/wallet/sentryVoteApprovals.ts';
 import { executeSentryCryptoJob } from '../../../source/wallet/sentryCryptoExecution.ts';
 import { SENTRY_NETWORKS } from '../../../source/shared/sentryNetworks.ts';
-const script = '0014' + '12'.repeat(20),
+const spendKey = utils.bitcoinjs.ECPair.fromPrivateKey(Buffer.alloc(32, 12));
+const payerScript = utils.bitcoinjs.payments.p2wpkh({
+  pubkey: spendKey.publicKey,
+}).output;
+const script = Buffer.from(payerScript).toString('hex'),
   payout = '0014' + '13'.repeat(20);
 const network = SENTRY_NETWORKS.testnet,
   chain = { genesisHash: network.genesisHash, era: 'pq-v4' };
@@ -112,6 +119,118 @@ assert.equal(
   (await wallet.reviewFeePsbt(fid, result.transactionHex, lifetime)).operation,
   'register'
 );
+async function signFunding(result, token, parents, protectedInput) {
+  const raw = utils.bitcoinjs.Transaction.fromHex(result.transactionHex);
+  const psbt = new utils.bitcoinjs.Psbt({
+    network: utils.syscoinNetworks.testnet,
+  });
+  psbt.setVersion(raw.version).setLocktime(raw.locktime);
+  const prevouts = raw.ins.map((input) => {
+    const txid = Buffer.from(input.hash).reverse().toString('hex');
+    const utxo = parents.find((tx) => tx.getId() === txid).outs[input.index];
+    psbt.addInput({
+      hash: input.hash,
+      index: input.index,
+      sequence: input.sequence,
+      witnessUtxo: utxo,
+    });
+    return utxo;
+  });
+  raw.outs.forEach((out) => psbt.addOutput(out));
+  const selectedNetwork = {
+    chainId: 5700,
+    slip44: 1,
+    isTestnet: true,
+    currency: 'tsys',
+    kind: 'syscoin',
+    url: 'https://fixture.example',
+  };
+  const unsignedHex = (tx) =>
+    Buffer.from(tx.data.globalMap.unsignedTx.toBuffer()).toString('hex');
+  const inputScripts = prevouts.map((o) => o.script);
+  assert.throws(
+    () =>
+      assertUtxoSoftwareSpend(selectedNetwork, [
+        ...inputScripts,
+        ...raw.outs.map((out) => out.script),
+      ]),
+    { code: 'UTXO_SOFTWARE_SPEND_UNSUPPORTED' }
+  );
+  const ports = {
+    network: selectedNetwork,
+    assertCurrent() {},
+    assertSoftwareSpend(inputs, outputs) {
+      assert.deepEqual(inputs, inputScripts);
+      assert.equal(outputs.length, raw.outs.length - 1);
+      assertUtxoSoftwareSpend(selectedNetwork, [
+        ...inputs,
+        ...outputs.map((o) => o.script),
+      ]);
+    },
+    async assertUnprotected(_resolve, check, authorized) {
+      check();
+      assert.deepEqual(authorized, protectedInput);
+    },
+    withSignatureRelease: (work) => work(() => {}),
+    fee: {
+      verify: (tx, id) => wallet.reviewFeePsbt(id, unsignedHex(tx), lifetime),
+      acquire: (tx, id) => wallet.beginFeeSigning(id, unsignedHex(tx)),
+    },
+    sdk: {
+      async signPSBT({ psbt: envelope }) {
+        const signed = PsbtUtils.fromPali(envelope, selectedNetwork);
+        signed.signAllInputs(spendKey);
+        assert.ok(
+          signed.validateSignaturesOfAllInputs((pubkey, digest, sig) =>
+            utils.bitcoinjs.ECPair.fromPublicKey(Buffer.from(pubkey)).verify(
+              Buffer.from(digest),
+              Buffer.from(sig)
+            )
+          )
+        );
+        signed.finalizeAllInputs();
+        return PsbtUtils.toPali(signed);
+      },
+    },
+  };
+  const sumValues = (outs) => outs.reduce((sum, out) => sum + out.value, 0n);
+  const feeSatoshis = (sumValues(prevouts) - sumValues(raw.outs)).toString();
+  const signing = {
+    assertCurrent() {},
+    feeAuthorization: token,
+    psbt: PsbtUtils.toPali(psbt),
+    read: undefined,
+    review: null,
+    signal: lifetime.signal,
+    verified: { psbt, summary: { feeSatoshis, inputScripts } },
+  };
+  const wrongAmount = {
+    ...ports,
+    fee: {
+      ...ports.fee,
+      async verify(tx, id) {
+        const review = await ports.fee.verify(tx, id);
+        return {
+          ...review,
+          collateralOutput: { ...review.collateralOutput, valueSatoshis: '1' },
+        };
+      },
+    },
+  };
+  await assert.rejects(
+    signVerifiedPsbt(wrongAmount, signing),
+    /collateral output differs/
+  );
+  const signed = await signVerifiedPsbt(ports, signing);
+  const transaction = PsbtUtils.fromPali(
+    signed,
+    selectedNetwork
+  ).extractTransaction();
+  assert.equal(transaction.getId(), raw.getId());
+  assert.ok(transaction.ins.every((i) => i.witness.length === 2));
+}
+
+await signFunding(result, fid, [tx], undefined);
 const master =
   '77'.repeat(32) +
   Buffer.from(chain.genesisHash, 'hex').reverse().toString('hex');
@@ -246,6 +365,7 @@ assert.deepEqual(
     .authorizedCollateralInput,
   priorOut
 );
+await signFunding(rolled, token, [tx, prior], priorOut);
 console.log(
   'Pali blinded native-witness collateral rollover verified through replacement reservation and original-input fee authorization'
 );

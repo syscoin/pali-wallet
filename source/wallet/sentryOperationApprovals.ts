@@ -498,16 +498,25 @@ export class SharedSentryOperationApprovals {
     );
     this.feeAuthorizations.get(id, transactionHex, scope.identity);
     this.assertCurrent(scope, lifetime);
-    if (
-      entry.request.operation === 'updateRegistrar' &&
-      fresh.context.approvedCollateralScript
-    ) {
-      const prior = fresh.context.node?.collateralOutpoint;
-      if (!prior) throw new Error('Missing reviewed collateral input');
-      return {
-        ...review,
-        authorizedCollateralInput: { txid: prior.txid, vout: prior.vout },
-      };
+    if (fresh.context.approvedCollateralScript) {
+      const sdk = await loadSdk();
+      this.assertCurrent(scope, lifetime);
+      const inspection = sdk.inspectSentryManagementOperation(entry.request);
+      const cold = inspection.fundedCollateral ?? inspection.rollover;
+      if (!cold || cold.scriptHex !== fresh.context.approvedCollateralScript)
+        throw new Error(
+          'The reviewed collateral output does not match the fee transaction'
+        );
+      if (inspection.rollover) {
+        const prior = fresh.context.node?.collateralOutpoint;
+        if (!prior) throw new Error('Missing reviewed collateral input');
+        return {
+          ...review,
+          collateralOutput: cold,
+          authorizedCollateralInput: { txid: prior.txid, vout: prior.vout },
+        };
+      }
+      return { ...review, collateralOutput: cold };
     }
     return review;
   }
