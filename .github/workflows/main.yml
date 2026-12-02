@@ -279,9 +279,13 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: syscoin/sysnode-backend
-          ref: 4312e660cfa9a06a03a398cecf40a87c904bb095
+          ref: b3af65a791f14217368fa83862bef9212fba0e72
           path: .sentry-backend-fixture
           persist-credentials: false
+      - name: Verify the reviewed Sentry package for the backend fixture
+        if: needs.reviewed-sdk.result == 'success'
+        working-directory: .sentry-backend-fixture
+        run: node scripts/cache-reviewed-sentry-sdk.cjs "$RUNNER_TEMP/reviewed-sdk"
       - name: Install Sentry adapter fixture dependencies
         working-directory: .sentry-backend-fixture
         env:

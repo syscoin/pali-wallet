@@ -405,6 +405,7 @@ const voteNode = {
   votingKeyVersion: 2,
   votingKeyActivatedHeight: 1700,
   ownerEnrolledHeight: 1600,
+  ownerCommitment: metadata.node.pqOwnerRecord.commitment,
   valid: true,
 };
 const voteRequest = {
