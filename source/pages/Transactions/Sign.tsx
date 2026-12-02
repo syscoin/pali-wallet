@@ -2,8 +2,9 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 
+import { usesP2MRPaymentSigner } from '../../utils/syscoinPsbtReview';
 import { Button, DeviceWaitingBanner, ErrorModal } from 'components/index';
-import { LoadingComponent } from 'components/Loading';
+import { LoadingComponent, PqSigningOverlay } from 'components/Loading';
 import { PageActionFooter } from 'components/PageActionFooter';
 import { SyscoinTransactionDetailsFromPSBT } from 'components/TransactionDetails';
 import { useQueryData, useUtils } from 'hooks/index';
@@ -102,6 +103,12 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
   const activeNetwork = useSelector(
     (state: RootState) => state.vault.activeNetwork,
     (prev, next) => prev?.chainId === next?.chainId && prev?.url === next?.url
+  );
+
+  const isPaymentSigner = usesP2MRPaymentSigner(
+    activeAccountData.type,
+    activeAccount,
+    activeNetwork
   );
 
   // Handle initial data loading
@@ -319,6 +326,18 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
           {/* Fixed button container at bottom */}
           <PageActionFooter className="bg-bkg-3 border-t border-brand-gray300 px-4 py-3 shadow-lg z-50">
             <DeviceWaitingBanner account={activeAccount} show={loading} />
+            {isPaymentSigner && (
+              <>
+                <p className="mb-2 text-center text-sm text-content-secondary">
+                  {t('settings.p2mrSigningConsent')}
+                </p>
+                <PqSigningOverlay
+                  show={loading}
+                  title={t('settings.slhDsaSigningInProgress')}
+                  subtitle={t('settings.slhDsaSigningOverlayDescription')}
+                />
+              </>
+            )}
             {submissionNotice && (
               <p
                 role="status"

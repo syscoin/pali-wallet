@@ -684,6 +684,11 @@
     "balanceUnavailable": "残高を取得できません"
   },
   "settings": {
+    "paymentAccountType": "アカウントの種類",
+    "p2mrRecommended": "P2MR（推奨）",
+    "p2mrInactive": "このネットワークではまだ P2MR 決済が有効になっていません。",
+    "p2mrAvailabilityUnknown": "Pali は P2MR の有効化を確認できませんでした。従来型のアカウントを作成するには ECDSA を選択してください。",
+    "p2mrSigningConsent": "この取引を承認すると、Pali は P2MR 決済鍵（SLH-DSA）を使って端末内で署名します。",
     "createP2MRPaymentAccount": "P2MR 支払いアカウントを作成",
     "createP2MRPaymentAccountDescription": "復元時は同じネットワークで同じ順序で支払いアカウントを追加してください。ランダムに生成したフレーズの量子探索には、12語で約2^64回、24語で約2^128回の試行が必要です。",
     "p2mrPaymentPreview": "{{network}} の P2MR 支払いアドレス：{{address}}",

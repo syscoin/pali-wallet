@@ -197,24 +197,33 @@ export function createOwnedUtxoBlockbookRead(
   const reads = new Map<string, ReturnType<typeof read>>();
   signal.addEventListener('abort', () => reads.clear(), { once: true });
 
+  async function getP2MRPaymentActive(genesisHash: string): Promise<boolean> {
+    const { body, status } = await read(base + '/api/v2/');
+    check();
+    const backend =
+      status === 200 && body ? JSON.parse(body)?.backend : undefined;
+    const rules = backend?.p2mr;
+    if (
+      !rules ||
+      backend.error ||
+      !Number.isSafeInteger(backend.blocks) ||
+      backend.blocks < 0 ||
+      rules.genesisHash !== genesisHash ||
+      rules.nextBlockHeight !== backend.blocks + 1 ||
+      typeof rules.preparationActive !== 'boolean'
+    )
+      throw new Error(
+        'P2MR payment requires active PQ preparation on the selected network.'
+      );
+    return rules.preparationActive;
+  }
+
   return Object.freeze({
     signal,
     assertCurrent: check,
+    getP2MRPaymentActive,
     async assertP2MRPaymentActive(genesisHash: string) {
-      const { body, status } = await read(base + '/api/v2/');
-      check();
-      const backend =
-        status === 200 && body ? JSON.parse(body)?.backend : undefined;
-      const rules = backend?.p2mr;
-      if (
-        !rules ||
-        backend.error ||
-        !Number.isSafeInteger(backend.blocks) ||
-        backend.blocks < 0 ||
-        rules.genesisHash !== genesisHash ||
-        rules.nextBlockHeight !== backend.blocks + 1 ||
-        rules.preparationActive !== true
-      )
+      if (!(await getP2MRPaymentActive(genesisHash)))
         throw new Error(
           'P2MR payment requires active PQ preparation on the selected network.'
         );

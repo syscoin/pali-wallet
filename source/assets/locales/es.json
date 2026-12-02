@@ -684,6 +684,11 @@
     "balanceUnavailable": "Saldo no disponible"
   },
   "settings": {
+    "paymentAccountType": "Tipo de cuenta",
+    "p2mrRecommended": "P2MR (recomendado)",
+    "p2mrInactive": "Los pagos P2MR aún no están activos en esta red.",
+    "p2mrAvailabilityUnknown": "Pali no pudo verificar la activación de P2MR. Selecciona ECDSA para crear una cuenta convencional.",
+    "p2mrSigningConsent": "Al aprobar esta transacción, autorizas a Pali a firmarla localmente con tu clave de pagos P2MR (SLH-DSA).",
     "createP2MRPaymentAccount": "Crear cuenta de pagos P2MR",
     "createP2MRPaymentAccountDescription": "Para recuperar esta cuenta de pagos, añádela de nuevo en la misma red y en el mismo orden. Con frases aleatorias, una búsqueda cuántica requiere unos 2^64 intentos con 12 palabras o 2^128 con 24.",
     "p2mrPaymentPreview": "Dirección de pago P2MR en {{network}}: {{address}}",

@@ -684,6 +684,11 @@
     "balanceUnavailable": "잔액을 확인할 수 없습니다"
   },
   "settings": {
+    "paymentAccountType": "계정 유형",
+    "p2mrRecommended": "P2MR (권장)",
+    "p2mrInactive": "이 네트워크에서는 아직 P2MR 결제가 활성화되지 않았습니다.",
+    "p2mrAvailabilityUnknown": "Pali가 P2MR 활성화를 확인할 수 없습니다. 기존 방식의 계정을 만들려면 ECDSA를 선택하세요.",
+    "p2mrSigningConsent": "거래를 승인하면 Pali가 기기에서 P2MR 결제 키(SLH-DSA)로 서명합니다.",
     "createP2MRPaymentAccount": "P2MR 결제 계정 만들기",
     "createP2MRPaymentAccountDescription": "복구할 때 같은 네트워크에서 같은 순서로 결제 계정을 추가하세요. 무작위로 생성한 문구의 양자 검색에는 12단어의 경우 약 2^64회, 24단어의 경우 약 2^128회의 시도가 필요합니다.",
     "p2mrPaymentPreview": "{{network}}의 P2MR 결제 주소: {{address}}",

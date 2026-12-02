@@ -44,6 +44,7 @@ export interface NativeAccountView {
   subscribe(listener: () => void): () => void;
   execute(request: NativeAccountRequest, contextRevision: number, catalogueRevision: number): Promise<void>;
   cancel(): void;
+  getP2MRPaymentActive?(signal: AbortSignal): Promise<boolean>;
   supportsSmartAccounts?(): boolean;
 }
 

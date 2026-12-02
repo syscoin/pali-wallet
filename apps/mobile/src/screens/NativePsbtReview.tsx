@@ -7,18 +7,20 @@ import { formatBaseUnits } from '../core/amounts';
 import type { NativePsbtReview as Review } from '../connections/psbtRequests';
 import type { NativeConnectionsView } from '../connections/types';
 import { Button, Card, colors, Header, Notice, Screen, Text } from '../ui';
+import { NativeP2MRSigningProgress } from './NativeP2MRSigningProgress';
 import { DappSiteStatus } from './DappSiteStatus';
 import type { NativeLedgerConnectionView } from '../custody/ledgerAccounts';
 import { useDappLedgerConnection } from './useDappLedgerConnection';
 import { allowsPrivateAuthenticationInterruption } from './privateAuthenticationLifecycle';
 
 /** Only the common engine's verified public review enters this screen. */
-export function NativePsbtReview({ review, controller, ledgerConnection }: { review: Review; controller: Pick<NativeConnectionsView, 'approvePsbt' | 'rejectPsbt' | 'getSnapshot' | 'backgroundSigning' | 'isRequestAuthenticating'>; ledgerConnection?: NativeLedgerConnectionView }) {
+export function NativePsbtReview({ review, controller, ledgerConnection, p2mrAccount }: { review: Review; p2mrAccount?: boolean; controller: Pick<NativeConnectionsView, 'approvePsbt' | 'rejectPsbt' | 'getSnapshot' | 'backgroundSigning' | 'isRequestAuthenticating'>; ledgerConnection?: NativeLedgerConnectionView }) {
   const ledger = useDappLedgerConnection({ review, controller, ledgerConnection });
   const { t } = useNativeTranslation();
   const requestId = review.id;
   const authentication = useMemo(() => ({ isAuthenticating: () => controller.isRequestAuthenticating(requestId) }), [controller, requestId]);
   const identity = `${review.id}:${review.expiresAt}`, details = review.details;
+  const signsP2MR = p2mrAccount && details?.inputs.some(input => /^5220[0-9a-f]{64}$/.test(input.scriptHex));
   const [retired, setRetired] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -77,6 +79,7 @@ export function NativePsbtReview({ review, controller, ledgerConnection }: { rev
     : { title: t('mobile.connections.psbt.unavailableTitle'), body: review.admissionNotice
       ? t(review.admissionNotice.key, { txid: review.admissionNotice.txid }) : t('mobile.connections.psbt.unavailableBody') };
   return <SafeAreaView edges={['top', 'bottom']} style={s.root}><Screen footer={<>
+    {signsP2MR && <Text style={s.muted}>{t('settings.p2mrSigningConsent')}</Text>}
     {ledger.showConnect && <Button title={t('mobile.accounts.connectLedger')} variant="secondary" onPress={ledger.connect} />}
     <Button title={review.busy || submitting === identity ? t('send.signing') : action} disabled={blocked} onPress={approve} testID="native-psbt-approve" />
     <Button title={review.attempted ? t('buttons.close') : t('buttons.reject')} variant="secondary" onPress={reject} />
@@ -136,7 +139,9 @@ export function NativePsbtReview({ review, controller, ledgerConnection }: { rev
     {(review.error && review.error !== 'BLOCKED_SITE' && review.error !== 'SITE_MISMATCH' || failed === identity && !review.error) && <Notice
       title={errorText.title} body={errorText.body} />}
     {review.txid && <><Text style={s.muted}>{t('send.transactionId')}</Text><Text selectable style={s.value}>{review.txid}</Text></>}
-  </Screen>{ledger.modal}</SafeAreaView>;
+  </Screen>{ledger.modal}
+    {signsP2MR && submitting === identity && <NativeP2MRSigningProgress onBack={reject} />}
+  </SafeAreaView>;
 }
 const s = StyleSheet.create({ root: { flex: 1, backgroundColor: colors.bg }, card: { padding: 20, gap: 10 },
   heading: { fontSize: 18, fontWeight: '700' }, muted: { color: colors.muted }, body: { marginVertical: 12 },

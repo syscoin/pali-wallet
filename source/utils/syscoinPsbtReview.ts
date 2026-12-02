@@ -82,6 +82,34 @@ export const p2mrPaymentNetwork = (network?: {
     ? 'testnet'
     : undefined;
 
+export function usesP2MRPaymentSigner(
+  type: string,
+  account: { address: string; xpub?: string } | undefined,
+  network: { chainId: number; kind?: string; slip44: number }
+): boolean {
+  const chain = p2mrPaymentNetwork(network);
+  if (
+    network.kind !== 'syscoin' ||
+    !chain ||
+    type !== 'Imported' ||
+    !account?.address ||
+    account.xpub !== account.address
+  )
+    return false;
+  try {
+    const { prefix, version, data } = syscoinUtils.bitcoinjs.address.fromBech32(
+      account.address
+    );
+    return (
+      prefix === (chain === 'mainnet' ? 'sys' : 'tsys') &&
+      version === 2 &&
+      data.length === 32
+    );
+  } catch {
+    return false;
+  }
+}
+
 export const getCanonicalOutputRecipient = (
   output: NonNullable<IDecodedReviewTransaction['vout']>[number] | undefined,
   network?: { chainId: number; slip44: number }

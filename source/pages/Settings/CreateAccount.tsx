@@ -1,9 +1,11 @@
 import { Form, Input } from 'antd';
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 import { useNavigate, useLocation } from 'react-router-dom';
 
+import { usePaymentAccountType } from '../../shared/usePaymentAccountType';
+import { p2mrPaymentNetwork } from '../../utils/syscoinPsbtReview';
 import { Button, Icon, PageActionFooter } from 'components/index';
 import { CreatedAccountSuccessfully } from 'components/Modal/WarningBaseModal';
 import { useController } from 'hooks/useController';
@@ -31,17 +33,33 @@ const CreateAccount = () => {
   const isP2MRPaymentSupported =
     !smartAccountOnly &&
     activeNetwork.kind === INetworkType.Syscoin &&
-    [57, 5700].includes(activeNetwork.chainId);
+    !!p2mrPaymentNetwork(activeNetwork);
+  const checkActivation = useCallback(async () => {
+    const result = await controllerEmitter(['wallet', 'getP2MRPaymentActive']);
+    if (typeof result !== 'boolean') throw new Error('Invalid P2MR status');
+    return result;
+  }, [controllerEmitter]);
+  const payment = usePaymentAccountType(
+    isP2MRPaymentSupported
+      ? JSON.stringify([activeNetwork.chainId, activeNetwork.url])
+      : undefined,
+    checkActivation
+  );
 
   const onSubmit = async ({ label }: { label?: string }) => {
-    if (creationPending.current) return;
+    if (creationPending.current || isContextChanging || !payment.type) return;
     creationPending.current = true;
     setLoading(true);
     setError('');
 
     try {
       const { address: newAddress } = (await controllerEmitter(
-        ['wallet', 'createAccount'],
+        [
+          'wallet',
+          payment.type === 'p2mr'
+            ? 'createP2MRPaymentAccount'
+            : 'createAccount',
+        ],
         [label?.trim() ? label : undefined]
       )) as any;
 
@@ -93,32 +111,6 @@ const CreateAccount = () => {
         );
         console.error('Error creating smart account:', caughtError);
       }
-    } finally {
-      creationPending.current = false;
-      setLoading(false);
-    }
-  };
-
-  const createP2MRPaymentAccount = async () => {
-    if (
-      loading ||
-      creationPending.current ||
-      isContextChanging ||
-      !isP2MRPaymentSupported
-    )
-      return;
-    creationPending.current = true;
-    setLoading(true);
-    setError('');
-    try {
-      const account = (await controllerEmitter(
-        ['wallet', 'createP2MRPaymentAccount'],
-        [accountName.trim() || undefined]
-      )) as { address: string };
-      setAddress(account.address);
-    } catch (caughtError: any) {
-      if (!handleWalletLockedError(caughtError))
-        setError(caughtError?.message || t('send.cantCompleteTxs'));
     } finally {
       creationPending.current = false;
       setLoading(false);
@@ -203,37 +195,44 @@ const CreateAccount = () => {
           )}
 
           {isP2MRPaymentSupported && (
-            <button
-              type="button"
-              className="flex w-full cursor-pointer items-center justify-between gap-4 rounded-lg bg-alpha-whiteAlpha100 px-4 py-4 text-left hover:bg-brand-blue500 hover:bg-opacity-20"
+            <fieldset
+              className="w-full space-y-3 text-left"
               disabled={loading || isContextChanging}
-              onClick={createP2MRPaymentAccount}
             >
-              <span className="flex min-w-0 flex-1 items-center gap-3">
-                <Icon
-                  name="Lock"
-                  isSvg
-                  size={30}
-                  className="shrink-0 opacity-90"
-                />
-                <span className="min-w-0">
-                  <span className="block text-sm font-medium text-white">
-                    {t('settings.createP2MRPaymentAccount')}
-                  </span>
-                  <span className="mt-1 block text-xs text-brand-graylight">
-                    {t('settings.createP2MRPaymentAccountDescription')}
-                  </span>
-                </span>
-              </span>
-              <span className="ml-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-alpha-whiteAlpha100">
-                <Icon
-                  name="arrowright"
-                  isSvg
-                  size={18}
-                  className="opacity-90"
-                />
-              </span>
-            </button>
+              <legend className="mb-2 font-medium">
+                {t('settings.paymentAccountType')}
+              </legend>
+              {(['p2mr', 'ecdsa'] as const).map((type) => (
+                <label key={type} className="flex items-center gap-3">
+                  <input
+                    type="radio"
+                    name="paymentAccountType"
+                    checked={payment.type === type}
+                    disabled={
+                      type === 'p2mr' && payment.activation !== 'active'
+                    }
+                    onChange={() => payment.select(type)}
+                  />
+                  {type === 'p2mr' ? t('settings.p2mrRecommended') : 'ECDSA'}
+                </label>
+              ))}
+              {payment.activation !== 'active' && (
+                <p role="status" className="text-sm text-brand-graylight">
+                  {t(
+                    payment.activation === 'checking'
+                      ? 'buttons.loading'
+                      : payment.activation === 'inactive'
+                      ? 'settings.p2mrInactive'
+                      : 'settings.p2mrAvailabilityUnknown'
+                  )}
+                </p>
+              )}
+              {payment.type === 'p2mr' && (
+                <p className="text-sm text-brand-graylight">
+                  {t('settings.createP2MRPaymentAccountDescription')}
+                </p>
+              )}
+            </fieldset>
           )}
 
           <PageActionFooter error={error}>
@@ -243,8 +242,9 @@ const CreateAccount = () => {
               type="submit"
               disabled={
                 loading ||
-                (smartAccountOnly &&
-                  (isContextChanging || !isSmartAccountSupported))
+                isContextChanging ||
+                !payment.type ||
+                (smartAccountOnly && !isSmartAccountSupported)
               }
               loading={loading}
               id="create-btn"

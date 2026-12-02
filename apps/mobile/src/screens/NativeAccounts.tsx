@@ -1,3 +1,4 @@
+import { usePaymentAccountType } from '../../../../source/shared/usePaymentAccountType';
 import { WalletBackHandler as BackHandler } from '../ui/WalletBackHandler';
 import type { TFunction } from 'i18next';
 import { useNativeTranslation } from '../platform/localization';
@@ -38,7 +39,7 @@ import {
 
 type Form = {
   accountType?: 'HDAccount' | 'Imported' | 'SmartAccount' | 'Ledger' | 'Trezor';
-  kind: 'create' | 'create-p2mr' | 'create-smart' | 'rename' | 'remove';
+  kind: 'create' | 'create-smart' | 'rename' | 'remove';
   id?: string;
   index?: number;
   label: string;
@@ -131,6 +132,15 @@ export function NativeAccounts({
     controller.getSnapshot,
     controller.getSnapshot
   );
+  const showPaymentTypes = p2mrAvailable && form?.kind === 'create';
+  const checkActivation = useCallback(async (signal: AbortSignal) => {
+    if (!controller.getP2MRPaymentActive) throw new Error('NOT_READY');
+    return controller.getP2MRPaymentActive(signal);
+  }, [controller]);
+  const payment = usePaymentAccountType(
+    showPaymentTypes ? JSON.stringify([form.catalogueRevision, snapshot?.active.networkId]) : undefined,
+    checkActivation
+  );
   const close = useCallback(() => {
     lifetime.current.epoch++;
     controller.cancel();
@@ -219,14 +229,15 @@ export function NativeAccounts({
     if (
       !form ||
       busy ||
+      (form.kind === 'create' && !payment.type) ||
       (form.kind === 'remove' &&
         form.accountType === 'Imported' &&
         !removeAcknowledged)
     )
       return;
     const request: NativeAccountRequest =
-      form.kind === 'create' || form.kind === 'create-p2mr' || form.kind === 'create-smart'
-        ? { kind: form.kind, label: name.trim() }
+      form.kind === 'create' || form.kind === 'create-smart'
+        ? { kind: form.kind === 'create' && payment.type === 'p2mr' ? 'create-p2mr' : form.kind, label: name.trim() }
         : form.kind === 'remove'
         ? { kind: 'remove', id: form.id! }
         : { kind: 'rename', id: form.id!, label: name.trim() };
@@ -257,7 +268,6 @@ export function NativeAccounts({
   );
   const title = !form
     ? t('mobile.accounts.title')
-    : form.kind === 'create-p2mr' ? t('settings.createP2MRPaymentAccount')
     : form.kind === 'create-smart'
     ? t('mobile.accounts.createSmartTitle')
     : form.kind === 'create'
@@ -290,7 +300,6 @@ export function NativeAccounts({
                 {t('mobile.accounts.choose')}</Text>
               {adding && <Card>
                 <Row title={t('mobile.accounts.create')} icon="plus" onPress={() => open({ kind: 'create', label: '' })} dense />
-                {p2mrAvailable && <Row title={t('settings.createP2MRPaymentAccount')} icon="plus" onPress={() => open({ kind: 'create-p2mr', label: '' })} dense />}
                 {controller.supportsSmartAccounts?.() && <Row title={t('mobile.accounts.createSmart')} icon="wallet" onPress={() => open({ kind: 'create-smart', label: '' })} dense />}
                 {onLedger && <Row title={t('mobile.accounts.connectLedger')} icon="shield" onPress={onLedger} dense />}
                 {onTrezor && <Row title={t('mobile.accounts.connectTrezor')} icon="shield" onPress={onTrezor} dense />}
@@ -388,7 +397,7 @@ export function NativeAccounts({
             form ? (
               <Button
                 title={
-                  form.kind === 'create-p2mr' ? t('settings.createP2MRPaymentAccount') : form.kind === 'create-smart' ? t('mobile.accounts.createSmart')
+                  form.kind === 'create-smart' ? t('mobile.accounts.createSmart')
                     : form.kind === 'create' ? t('mobile.accounts.create')
                     : form.kind === 'remove'
                     ? t('mobile.accounts.removeDevice')
@@ -396,6 +405,7 @@ export function NativeAccounts({
                 }
                 disabled={
                   busy ||
+                  (form.kind === 'create' && !payment.type) ||
                   (form.kind !== 'remove' && !name.trim()) ||
                   (form.kind === 'remove' &&
                     form.accountType === 'Imported' &&
@@ -462,10 +472,27 @@ export function NativeAccounts({
               ) : (
                 <>
                   {field(t('mobile.accounts.accountName'), name, setName)}
+                  {showPaymentTypes && <Card style={s.identity}>
+                    <Text style={s.label}>{t('settings.paymentAccountType')}</Text>
+                    {(['p2mr', 'ecdsa'] as const).map(type => {
+                      const disabled = type === 'p2mr' && payment.activation !== 'active';
+                      return <IdlePressable key={type} accessibilityRole="radio"
+                        accessibilityState={{ checked: payment.type === type, disabled }}
+                        disabled={disabled} onPress={() => payment.select(type)} style={s.paymentOption}>
+                        <Text style={disabled ? styles.muted : undefined}>
+                          {payment.type === type ? '◉' : '○'}  {type === 'p2mr' ? t('settings.p2mrRecommended') : 'ECDSA'}
+                        </Text>
+                      </IdlePressable>;
+                    })}
+                    {payment.activation !== 'active' && <Text accessibilityLiveRegion="polite" style={styles.muted}>
+                      {t(payment.activation === 'checking' ? 'buttons.loading' :
+                        payment.activation === 'inactive' ? 'settings.p2mrInactive' : 'settings.p2mrAvailabilityUnknown')}
+                    </Text>}
+                  </Card>}
                   {form.kind !== 'rename' && (
                     <Notice
-                      title={form.kind === 'create-p2mr' ? t('mobile.accounts.phrase') : form.kind === 'create-smart' ? t('mobile.accounts.managed') : t('mobile.accounts.derived')}
-                      body={form.kind === 'create-p2mr' ? t('settings.createP2MRPaymentAccountDescription') : form.kind === 'create-smart' ? t('mobile.accounts.smartBody') : t('mobile.accounts.derivedBody')}
+                      title={form.kind === 'create' && payment.type === 'p2mr' ? t('mobile.accounts.phrase') : form.kind === 'create-smart' ? t('mobile.accounts.managed') : t('mobile.accounts.derived')}
+                      body={form.kind === 'create' && payment.type === 'p2mr' ? t('settings.createP2MRPaymentAccountDescription') : form.kind === 'create-smart' ? t('mobile.accounts.smartBody') : t('mobile.accounts.derivedBody')}
                     />
                   )}
                 </>
@@ -517,6 +544,7 @@ const s = StyleSheet.create({
   name: { fontSize: 17, fontWeight: '600', flexShrink: 1 },
   selected: { color: colors.green, fontSize: 12 },
   kind: { color: colors.muted, fontSize: 12, lineHeight: 20, marginTop: 6 },
+  paymentOption: { minHeight: 44, justifyContent: 'center' },
   acknowledgement: { paddingVertical: 12 },
   address: { fontSize: 13, lineHeight: 22, color: colors.muted, marginTop: 10 },
   listAddress: { marginTop: 4 },

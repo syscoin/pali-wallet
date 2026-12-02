@@ -7,7 +7,12 @@ import { SENTRY_NETWORKS } from '../shared/sentryNetworks.ts';
 import { supportsSptUtxoChain } from '../shared/sptInventory.ts';
 import { assertUtxoSoftwareSpend } from '../shared/utxoSoftwareCustody.ts';
 import { inspectUtxoRbf } from '../shared/utxoTransactionOptions.ts';
+import {
+  isP2MRScript,
+  attachVerifiedP2MRParents,
+} from '../utils/p2mrPaymentPsbt.ts';
 import { assertPsbtWorkBudget } from '../utils/psbtWorkBudget.ts';
+import { p2mrPaymentNetwork } from '../utils/syscoinPsbtReview.ts';
 import {
   ALLOCATION_BURN_TO_SYSCOIN_VERSION,
   ALLOCATION_SEND_VERSION,
@@ -18,12 +23,6 @@ import {
   isPositiveSptAmount,
 } from '../utils/syscoinPsbtValues.ts';
 import { utxoInputOutpoints } from '../utils/utxoAcknowledgedInputs.ts';
-
-import {
-  isP2MRScript,
-  attachVerifiedP2MRParents,
-} from '../utils/p2mrPaymentPsbt.ts';
-import { p2mrPaymentNetwork } from '../utils/syscoinPsbtReview.ts';
 
 import type { Psbt, Transaction } from 'bitcoinjs-lib';
 
@@ -475,6 +474,7 @@ export async function prepareUtxoSignedBinding(
     psbt: usesPaymentInput ? snapshotPsbt(PsbtUtils.toPali(parsed)) : psbt,
     review,
     usesP2MRPayment: usesPayment,
+    signsP2MRInputs: usesPaymentInput,
     rbf: inspectUtxoRbf(parsed.txInputs),
     // Only the trusted host's finalized SDK signing result can enter this seam.
     bindSigned(signed: PsbtData) {

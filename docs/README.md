@@ -31,6 +31,6 @@ For portal development, translations, and production preview instructions, see t
 
 ### Recovering P2MR payment accounts
 
-Pali derives new software P2MR payment accounts from the wallet recovery phrase. After restoring the phrase in a fresh installation, select the original Syscoin network and add P2MR payment accounts again in creation order. Each account recovers its original receiving address and spending key. Pali does not automatically discover these accounts. New wallets default to 24 words, and 12-word generation remains available.
+On Syscoin, open Add Account and choose Create. Once the selected network activates P2MR payments, the account type defaults to P2MR. You can select ECDSA for a conventional account. Pali derives new software P2MR payment accounts from the wallet recovery phrase. After restoring the phrase in a fresh installation, select the original Syscoin network and add P2MR payment accounts again in creation order. Each account recovers its original receiving address and spending key. Pali does not automatically discover these accounts. New wallets default to 24 words, and 12-word generation remains available.
 
 Imported payment keys and payment accounts created with earlier independent random keys require their own exported `syspqkey1:` backup for recovery on a fresh installation. Export the account key while the wallet is accessible and store it securely. Reimport it on the original network.

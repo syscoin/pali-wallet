@@ -14,7 +14,7 @@ const translation = (key: string, args: Record<string, unknown> = {}) => {
   assert.equal(typeof value, 'string', `Missing canonical message ${key}`);
   return value.replace(/{{(.*?)}}/g, (_: string, field: string) => String(args[field]));
 };
-function fixture(method: 'sys_sign' | 'sys_signAndSend' = 'sys_sign') {
+function fixture(method: 'sys_sign' | 'sys_signAndSend' = 'sys_sign', p2mrAccount = false) {
   let clock = 100, serial = 0, back: (() => boolean) | undefined;
   const appListeners = new Map<string, (state: string) => void>();
   const timers = new Map<number, () => void>(), approvals: unknown[][] = [], rejections: string[] = [];
@@ -38,11 +38,12 @@ function fixture(method: 'sys_sign' | 'sys_signAndSend' = 'sys_sign') {
     'react-native': native, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
     '../ui': { ...Object.fromEntries(['Button', 'Card', 'Header', 'Notice', 'Screen', 'Text'].map(name => [name, name])), colors: {} },
     './useDappLedgerConnection': { useDappLedgerConnection: () => ({ blocked: false, canApprove: () => true, showConnect: false, modal: null }) },
+    './NativeP2MRSigningProgress': { NativeP2MRSigningProgress: 'P2MRSigningProgress' },
     './DappSiteStatus': { DappSiteStatus: 'Site' }, '../core/amounts': { formatBaseUnits },
     '../platform/localization': { useNativeTranslation: () => ({ t: translation }) },
     './privateAuthenticationLifecycle': { allowsPrivateAuthenticationInterruption },
   }, { Date: { now: () => clock }, setTimeout: (fn: () => void) => { timers.set(++serial, fn); return serial; }, clearTimeout: (id: number) => timers.delete(id) });
-  const render = () => screenElements(screen.render({ review, controller }));
+  const render = () => screenElements(screen.render({ review, controller, p2mrAccount }));
   const button = () => render().find(element => element.props.testID === 'native-psbt-approve')!;
   return { review, controller, authentication, render, button, approvals, rejections, close: screen.close,
     hold: (wait: Promise<void>) => { approveWait = wait; }, back: () => back?.(),
@@ -214,4 +215,20 @@ for (const boundary of ['foreign-prompt', 'foreign-prompt-blur', 'foreign-signal
     f.event('active'); held.resolve(); await proof; await pending; press();
     assert.deepEqual(f.approvals, [['psbt-1', 7]]);
   } finally { held.resolve(); await proof.catch(() => undefined); scope.retire(); f.close(); }
+});
+
+
+for (const method of ['sys_sign', 'sys_signAndSend'] as const) test(`${method} displays P2MR consent and progress only after explicit approval`, async () => {
+  const f = fixture(method, true);
+  Object.assign(f.review.details!, { inputs: [{ scriptHex: '5220' + 'ab'.repeat(32) }] });
+  let finish!: () => void;
+  f.hold(new Promise(resolve => { finish = resolve; }));
+  try {
+    assert(text(f.render()).includes(translation('settings.p2mrSigningConsent')));
+    assert(!f.render().some(element => element.type === 'P2MRSigningProgress'));
+    const signing = f.button().props.onPress();
+    assert(f.render().some(element => element.type === 'P2MRSigningProgress'));
+    finish(); await signing;
+    assert(!f.render().some(element => element.type === 'P2MRSigningProgress'));
+  } finally { f.close(); }
 });

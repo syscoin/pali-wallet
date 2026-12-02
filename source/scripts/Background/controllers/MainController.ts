@@ -8897,6 +8897,24 @@ class MainController {
     return importedAccount;
   }
 
+  public async getP2MRPaymentActive() {
+    const { assertCurrent } = this.accountMutationContext();
+    const network = store.getState().vault.activeNetwork;
+    const guard = () => {
+      assertCurrent();
+      if (store.getState().vault.activeNetwork !== network)
+        throw new Error('Account creation network changed. Please retry.');
+    };
+    return this.withOwnedUtxoRead(
+      { kind: 'status', url: network.url },
+      guard,
+      (read) =>
+        read.getP2MRPaymentActive(
+          SENTRY_NETWORKS[getSentryNetwork(network)].genesisHash
+        )
+    );
+  }
+
   public async createP2MRPaymentAccount(label?: string) {
     const { keyring, assertCurrent } = this.accountMutationContext();
     const network = store.getState().vault.activeNetwork;

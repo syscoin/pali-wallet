@@ -684,6 +684,11 @@
     "balanceUnavailable": "Баланс недоступен"
   },
   "settings": {
+    "paymentAccountType": "Тип аккаунта",
+    "p2mrRecommended": "P2MR (рекомендуется)",
+    "p2mrInactive": "Платежи P2MR ещё не активированы в этой сети.",
+    "p2mrAvailabilityUnknown": "Pali не удалось проверить активацию P2MR. Выберите ECDSA, чтобы создать обычный аккаунт.",
+    "p2mrSigningConsent": "Подтверждая транзакцию, вы разрешаете Pali подписать её на этом устройстве вашим платёжным ключом P2MR (SLH-DSA).",
     "createP2MRPaymentAccount": "Создать платёжный аккаунт P2MR",
     "createP2MRPaymentAccountDescription": "Для восстановления добавьте платёжный аккаунт в той же сети и в том же порядке. Для случайной фразы квантовый поиск требует примерно 2^64 попыток для 12 слов или 2^128 для 24.",
     "p2mrPaymentPreview": "Платёжный адрес P2MR в сети {{network}}: {{address}}",

@@ -69,6 +69,7 @@ type QuotedAmount =
 export type NativeUtxoReplacement = Readonly<{ txid: string; mode: UtxoReplacementKind }>;
 
 export type NativeUtxoReview = Readonly<{
+  signsP2MRInputs?: true;
   transactionOptions: UtxoTransactionOptions;
   assetDisplay?: NativeUtxoAsset;
   feeSatoshis: string;
@@ -451,6 +452,7 @@ export function createNativeUtxoSend(
           await assertUnprotected(binding.review.outpoints,check);
           assertUtxoBuilderFee(result.fee, binding.review.feeSatoshis);
           const view = Object.freeze({
+            ...(binding.signsP2MRInputs && { signsP2MRInputs: true as const }),
             transactionOptions: reviewUtxoTransactionOptions(binding.rbf, amount.kind === 'spt', rbf),
             feeSatoshis: binding.review.feeSatoshis,
             outputs: binding.review.outputs,
