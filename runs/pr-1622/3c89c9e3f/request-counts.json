@@ -1,0 +1,39 @@
+{
+  "source": {
+    "pali": "3c89c9e3ffe94b91fc2d927ddbd046f0db690d60",
+    "blockbook": "378dd6ff96359f00c14d503f598491d8967d9018"
+  },
+  "environment": "Brave, private Syscoin Core regtest, local fully indexed Blockbook. Test adapter translates regtest address encoding and registration identity. All wallet REST data, fee estimation and broadcast come from Blockbook. One wallet shares the default 20 requests/minute bucket.",
+  "browser": "Chrome/158.0.8127.92",
+  "inputs": 65,
+  "batchSizes": [
+    25,
+    25,
+    15
+  ],
+  "rawParentGetRequestsDuringReview": 0,
+  "reviewHttp": {
+    "GET /api/v2/utxo/[account]": [
+      200
+    ],
+    "GET /api/v2/": [
+      200
+    ],
+    "POST /api/v2/rawtxs": [
+      200,
+      200,
+      200
+    ]
+  },
+  "broadcastHttp": [
+    200
+  ],
+  "transactionsMined": 1,
+  "txid": "ebe5aaa753e3f7c589380b50901cb6d79502757f71fcfa8f4733d027304a80dd",
+  "activityStatus": "Confirmed",
+  "activityConfirmations": 1,
+  "postConfirmationDetailHttp": [
+    429,
+    200
+  ]
+}
