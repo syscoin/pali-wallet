@@ -1,0 +1,53 @@
+{
+  "paliCommit": "ce3fc035fbf22ca0324d80e3b504c0293cf58fe4",
+  "productionZipSha256": "04f6fa18fa0b45900e5dd22bfd83532cf7135bef38c63ea67b9af9b1fae80916",
+  "browser": "Brave 1.100.59",
+  "dataBackend": "Private Syscoin Core regtest with Blockbook-format API adapter",
+  "requestsPerMinute": 20,
+  "burst": 20,
+  "tests": {
+    "comparison": {
+      "reviewMilliseconds": 139180,
+      "parentReads": {
+        "200": 65
+      },
+      "confirmationRequests": {
+        "GET /api/v2/xpub/[account]?details=tokenBalances&tokens=used": {
+          "200": 1
+        },
+        "GET /api/v2/utxo/[account]": {
+          "200": 1
+        },
+        "POST /api/v2/sendtx/": {
+          "200": 1
+        }
+      },
+      "matchingMempoolTransactions": 1,
+      "minedTransaction": "9b413b9a9c1b606b19d22bd50d6ff38c3e9c4662d91ea193a8c6c2a2a11f5864",
+      "inputs": 65
+    },
+    "blockbook-go-limiter": {
+      "reviewMilliseconds": 169892,
+      "parentReads": {
+        "200": 65,
+        "429": 3
+      },
+      "confirmationRequests": {
+        "GET /api/v2/xpub/[account]?details=tokenBalances&tokens=used": {
+          "200": 1
+        },
+        "GET /api/v2/utxo/[account]": {
+          "429": 1,
+          "200": 1
+        },
+        "POST /api/v2/sendtx/": {
+          "200": 1
+        }
+      },
+      "matchingMempoolTransactions": 1,
+      "minedTransaction": "5ec4111729b244f8cc9bdc80b92a3b46b85cec9130df00ccc8a22a6e668a0aa0",
+      "inputs": 65,
+      "blockbookRevision": "183c7c4aa"
+    }
+  }
+}
