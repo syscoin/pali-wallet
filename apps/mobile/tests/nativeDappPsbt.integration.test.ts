@@ -47,10 +47,11 @@ for (const custody of ['HDAccount', 'Ledger'] as const) test(`${custody} native 
           const candidate = bitcoin.Psbt.fromBase64(request.psbtBase64);
           const hd = new syscoinUtils.HDSigner(phrase, '', false);
           candidate.signAllInputs(hd.deriveKeypair("m/84'/0'/0'/0/0"));
-          const signatures = candidate.data.inputs.map((input, inputIndex) => {
+          const signatures = [];
+          for (const [inputIndex, input] of candidate.data.inputs.entries()) {
             const partial = input.partialSig![0]!;
-            return { inputIndex, pubkeyHex: Buffer.from(partial.pubkey).toString('hex'), signatureHex: Buffer.from(partial.signature).toString('hex') };
-          });
+            signatures.push({ inputIndex, pubkeyHex: Buffer.from(partial.pubkey).toString('hex'), signatureHex: Buffer.from(partial.signature).toString('hex') });
+          }
           return { fingerprint: Buffer.from(hd.getMasterFingerprint()).toString('hex'), signatures };
         } },
     } as NativeLedgerTransport['host'], observeDevices: unavailable, dispose: async () => undefined,
