@@ -15,8 +15,13 @@ protocol's **SLH-DSA SHAKE-128s**. For PQ owner, voting and collateral keys,
 the inventory displays the role-specific P2MR address to register. The operator
 continues to use its full operator public key.
 
-For automatic owner rotation, select the Core owner master and import its
-64-byte hexadecimal material for the selected network. Pali derives the current
+For automatic owner rotation, select **Core owner master** and paste the complete
+`syspqkey1:` record from Core’s `dumppqkey <owner-address>` into the private-key
+field. The existing 64-byte hexadecimal master is also supported. Pali checks the
+export’s checksum, owner role, network, initial public key and any derived owner
+address. This import adds the master to Sentry management. Keep the original
+Core export for restoring historical payment addresses and opening history in
+Core. Pali derives the current
 signer using the registered version and nonce. On approval of a blinded update
 it derives a fresh successor and signs the same reviewed action. A standalone
 owner signer can transfer to an explicitly supplied successor address. Keep the

@@ -1649,7 +1649,7 @@
     "importSentryKey": "Sentryキーをインポート",
     "trustedDataService": "信頼するデータサービス",
     "noSentryKeysImportedOnThisNetwork": "このネットワークにはSentryキーがインポートされていません。",
-    "ownerMaster": "Core 所有者マスターキー（64 バイトの 16 進数）",
+    "ownerMaster": "Core 所有者マスターキー (dumppqkey / hex)",
     "copyPublicKey": "公開キーをコピー",
     "removeLocalKey": "ローカルキーを削除",
     "protectedCollateral": "保護された担保",

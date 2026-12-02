@@ -1,5 +1,6 @@
 import { PQ_FUNDING_VOTE_BYTES } from '@sidhujag/sysweb3-sentry/p2mr';
 
+import { isCoreOwnerBackup } from '../../shared/sentryOwnerBackup.ts';
 import { assertJsonTextBudget } from '../../shared/jsonTextBudget.ts';
 import {
   isAllowedSentryKeyRoleScheme,
@@ -115,7 +116,8 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
     throw failed();
   if (
     job.type === 'importOwnerMaster' &&
-    (!hex(job.secretKey, 64) || !hex(job.genesisHash, 32))
+    ((!hex(job.secretKey, 64) && !isCoreOwnerBackup(job.secretKey)) ||
+      !hex(job.genesisHash, 32))
   )
     throw failed();
   if (job.type === 'deriveOwner') {

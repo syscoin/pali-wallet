@@ -19,6 +19,7 @@ import {
   type SentryKeySummary,
 } from '../../../../source/wallet/sentryKeyVault';
 import { sentryKeyPublicIdentity, usesSentryP2MR } from '../../../../source/shared/sentryKeyIdentity';
+import { CORE_OWNER_BACKUP_MAX } from '../../../../source/shared/sentryOwnerBackup';
 import { containsSentryPrivateKey } from '../../../../source/utils/sentry/importBatch';
 import type {
   NativeSentryKeyManagement,
@@ -697,7 +698,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
                     value={privateKey}
                     onChange={(value) => {
                       if (!editable()) return;
-                      if (value.length > 130) {
+                      if (value.length > (ownerMaster ? CORE_OWNER_BACKUP_MAX : 130)) {
                         setPrivateKey('');
                         setNotice({
                           text: t("mobile.sentryViews.enterOneCompletePrivateKey"),

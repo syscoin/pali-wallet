@@ -10,7 +10,11 @@ import {
   usesSentryP2MR,
 } from '../../shared/sentryKeyIdentity';
 import type { SentryCollateralReservation } from 'utils/sentry/collateral';
-import { parseSentryKeyBatch } from 'utils/sentry/importBatch';
+import { CORE_OWNER_BACKUP_MAX } from '../../shared/sentryOwnerBackup';
+import {
+  parseSentryKeyBatch,
+  sentryImportTextLimit,
+} from 'utils/sentry/importBatch';
 import { getSentryNetwork } from 'utils/sentry/network';
 import type { SentrySettings } from 'utils/sentry/types';
 
@@ -81,7 +85,8 @@ const SentryKeys = () => {
   const batch = parseSentryKeyBatch(
     batchText,
     scheme,
-    t('sentry.batchDefaultLabel')
+    t('sentry.batchDefaultLabel'),
+    ownerMaster
   );
   const canImport = isBatchImport
     ? batch.entries.length > 0 &&
@@ -656,7 +661,7 @@ const SentryKeys = () => {
                   rows={6}
                   autoComplete="off"
                   spellCheck={false}
-                  maxLength={6000}
+                  maxLength={sentryImportTextLimit(ownerMaster)}
                   disabled={busy}
                   value={batchText}
                   onChange={(e) => {
@@ -713,7 +718,9 @@ const SentryKeys = () => {
           {isSingleImport &&
             inputField(
               t(
-                scheme === 'secp256k1'
+                ownerMaster
+                  ? 'sentry.ownerMaster'
+                  : scheme === 'secp256k1'
                   ? 'sentry.sentryPrivateKeyHexOrWif'
                   : 'sentry.sentryPrivateKeyHex'
               ),
@@ -726,7 +733,8 @@ const SentryKeys = () => {
                 type: 'password',
                 autoComplete: 'new-password',
                 spellCheck: false,
-                maxLength: 130,
+                // Leave room for one extra character so an oversized paste is rejected in full.
+                maxLength: ownerMaster ? CORE_OWNER_BACKUP_MAX + 1 : 130,
               }
             )}
           <label className="flex items-start gap-3 text-sm">

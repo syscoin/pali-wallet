@@ -1649,7 +1649,7 @@
     "importSentryKey": "Sentry 키 가져오기",
     "trustedDataService": "신뢰할 수 있는 데이터 서비스",
     "noSentryKeysImportedOnThisNetwork": "이 네트워크에 가져온 Sentry 키가 없습니다.",
-    "ownerMaster": "Core 소유자 마스터 키(64바이트 16진수)",
+    "ownerMaster": "Core 소유자 마스터 키 (dumppqkey / hex)",
     "copyPublicKey": "공개 키 복사",
     "removeLocalKey": "로컬 키 제거",
     "protectedCollateral": "보호된 담보",

@@ -1649,7 +1649,7 @@
     "importSentryKey": "Sentry-Schlüssel importieren",
     "trustedDataService": "Vertrauenswürdiger Datendienst",
     "noSentryKeysImportedOnThisNetwork": "Auf diesem Netzwerk wurden keine Sentry-Schlüssel importiert.",
-    "ownerMaster": "Core-Owner-Masterschlüssel (64 Byte, Hex)",
+    "ownerMaster": "Core-Owner-Masterschlüssel (dumppqkey / hex)",
     "copyPublicKey": "Öffentlichen Schlüssel kopieren",
     "removeLocalKey": "Lokalen Schlüssel entfernen",
     "protectedCollateral": "Geschützte Sicherheit",

@@ -1649,7 +1649,7 @@
     "importSentryKey": "Импортировать ключ Sentry",
     "trustedDataService": "Доверенный сервис данных",
     "noSentryKeysImportedOnThisNetwork": "В этой сети нет импортированных ключей Sentry.",
-    "ownerMaster": "Мастер-ключ владельца Core (64 байта в hex)",
+    "ownerMaster": "Мастер-ключ владельца Core (dumppqkey / hex)",
     "copyPublicKey": "Копировать открытый ключ",
     "removeLocalKey": "Удалить локальный ключ",
     "protectedCollateral": "Защищённый залог",

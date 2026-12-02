@@ -2,6 +2,11 @@ import { utils as syscoinUtils } from 'syscoinjs-lib';
 import type { RunSentryCrypto } from '../../../../source/wallet/sentryCryptoJobs.ts';
 import { isSentryKeyValidationBusy } from '../core/sentryKeyValidation.ts';
 
+import {
+  CORE_OWNER_PREFIX,
+  CORE_OWNER_MASTER_OFFSET,
+  CORE_OWNER_MASTER_END,
+} from '../../../../source/shared/sentryOwnerBackup.ts';
 import { SENTRY_NETWORKS, type SentryNetwork } from '../../../../source/shared/sentryNetworks.ts';
 import {
   normalizeSentryKeyImportEntries,
@@ -219,9 +224,10 @@ export function createNativeSentryKeyManagement(ports: Ports) {
   function readEntries(
     input: string,
     scheme: SentryAuthorityScheme,
-    approval: Approval
+    approval: Approval,
+    ownerMaster: boolean
   ) {
-    const parsed = parseSentryKeyBatch(input, scheme);
+    const parsed = parseSentryKeyBatch(input, scheme, undefined, ownerMaster);
     if (!parsed.entries.length || parsed.issues.length)
       throw invalid(parsed.issues);
     try {
@@ -236,15 +242,17 @@ export function createNativeSentryKeyManagement(ports: Ports) {
         } finally {
           privateKey.fill(0);
         }
-      }).map(({ label, secretKey }, index) => {
-        const secret = new Uint8Array(secretKey.length / 2);
+      }, ownerMaster).map(({ label, secretKey }, index) => {
+        const portable = secretKey.startsWith(CORE_OWNER_PREFIX);
+        const hex = portable ? secretKey.slice(CORE_OWNER_PREFIX.length) : secretKey;
+        const secret = new Uint8Array(hex.length / 2);
         approval.secrets.push(secret);
         for (let offset = 0; offset < secret.length; offset++)
           secret[offset] = Number.parseInt(
-            secretKey.slice(offset * 2, offset * 2 + 2),
+            hex.slice(offset * 2, offset * 2 + 2),
             16
           );
-        return { label, line: parsed.entries[index]!.line, secret };
+        return { label, line: parsed.entries[index]!.line, secret, portable };
       });
     } catch {
       throw invalid();
@@ -325,19 +333,21 @@ export function createNativeSentryKeyManagement(ports: Ports) {
               !isAllowedSentryKeyRoleScheme(role, scheme)
             )
               throw invalid();
-            entries = readEntries(input, scheme, approval);
+            entries = readEntries(input, scheme, approval, ownerMaster);
           } finally {
             input = '';
           }
           const known = new Set((await inventory(approval)).map(keyIdentity));
           const keys: PreparedKey[] = [];
-          for (const { label, line, secret } of entries) {
+          for (const { label, line, secret, portable } of entries) {
             check(approval);
             let publicKey: unknown;
             try {
               if (ownerMaster) {
                 const key = await ports.runCrypto!<SentryAuthorityKey>({
-                  type: 'importOwnerMaster', secretKey: toSecretHex(secret), genesisHash: SENTRY_NETWORKS[network].genesisHash,
+                  type: 'importOwnerMaster',
+                  secretKey: (portable ? CORE_OWNER_PREFIX : '') + toSecretHex(secret),
+                  genesisHash: SENTRY_NETWORKS[network].genesisHash,
                 }, () => check(approval));
                 publicKey = key.publicKey;
                 key.secretKey = '';
@@ -357,7 +367,10 @@ export function createNativeSentryKeyManagement(ports: Ports) {
             if (known.has(identity))
               throw new NativeSentryKeysError('DUPLICATE');
             known.add(identity);
-            keys.push({ key, label, secret });
+            // The worker authenticated the complete Core record. Store only its canonical master.
+            const master = portable
+              ? secret.subarray(CORE_OWNER_MASTER_OFFSET, CORE_OWNER_MASTER_END) : secret;
+            keys.push({ key, label, secret: master });
           }
           const review: SentryKeyImportReview = Object.freeze({
             expiresAt: approval.deadline,

@@ -350,7 +350,8 @@ export class SentryController {
           );
           if (!pair.privateKey) throw new Error('Unsupported key');
           return Buffer.from(pair.privateKey).toString('hex');
-        }
+        },
+        params.ownerMaster
       );
       const seed = await this.host.getSeed(params.password);
       this.assertCurrent(scope);

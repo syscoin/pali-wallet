@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict';
+import { createHash, webcrypto } from 'node:crypto';
+import { createNativeSentryKeyManagement } from '../src/custody/sentryKeyManagement.ts';
+import { createSentryKeyVault, type ISentryKeyVaultHost, type ISentryKeyStore } from '../../../source/wallet/sentryKeyVault.ts';
+import { INITIAL_OWNER_RECORD, DERIVED_OWNER_RECORD } from '../../../tests/integration/sentry/coreOwnerBackup.ts';
+import { SENTRY_NETWORKS } from '../../../source/shared/sentryNetworks.ts';
 import { on, once } from 'node:events';
 import test from 'node:test';
 import { Worker } from 'node:worker_threads';
@@ -281,4 +286,68 @@ test('isolated owner master is network-bound and derives a separate successor', 
   });
   assert.notEqual(next.publicKey, added.publicKey);
   assert.equal(next.ownerMaster, undefined);
+});
+
+test('isolated Sentry authenticates portable Core owner exports including retired addresses', async () => {
+  const genesisHash = SENTRY_NETWORKS.testnet.genesisHash;
+  const master = Array.from({ length: 32 }, (_, i) => i.toString(16).padStart(2, '0')).join('') +
+    Buffer.from(genesisHash, 'hex').reverse().toString('hex');
+  const base = INITIAL_OWNER_RECORD.slice(10, -8);
+  const derived = DERIVED_OWNER_RECORD.slice(10, -8);
+  const withChecksum = (hex: string) => {
+    const hash = (data: Uint8Array) => createHash('sha256').update(data).digest();
+    return 'syspqkey1:' + hex + hash(hash(Buffer.from(hex, 'hex'))).subarray(0, 4).toString('hex');
+  };
+  const load = (secretKey: string, network: string = genesisHash) =>
+    execute<import('../../../source/wallet/sentryKeyVault.ts').SentryAuthorityKey>(
+      { type: 'importOwnerMaster', secretKey, genesisHash: network });
+  for (const record of [INITIAL_OWNER_RECORD, withChecksum(base + '01'), DERIVED_OWNER_RECORD,
+    withChecksum(derived.slice(0, -2)), 'syspqkey1:' + INITIAL_OWNER_RECORD.slice(10).toUpperCase()]) {
+    const key = await load(record);
+    assert.equal(key.secretKey, master);
+    assert.equal(key.publicKey, base.slice(14, 78));
+    assert.equal(key.ownerMaster, true);
+  }
+  await assert.rejects(load(INITIAL_OWNER_RECORD, SENTRY_NETWORKS.mainnet.genesisHash));
+  await assert.rejects(load(INITIAL_OWNER_RECORD.slice(0, -8) + '00000000'));
+  await assert.rejects(load(INITIAL_OWNER_RECORD + 'ff'));
+  for (const offset of [0, 4, 5, 6, 7, 39, 103, 135, 167, 171, 203]) {
+    const bytes = Buffer.from(derived, 'hex');
+    bytes[offset]! ^= 1;
+    await assert.rejects(load(withChecksum(bytes.toString('hex'))));
+  }
+});
+
+test('native import stores the canonical owner master from a Core record after approval', async () => {
+  const seed = 'synthetic Pali encryption passphrase';
+  const vaultId = 'ab'.repeat(32);
+  let stored: ISentryKeyStore | undefined;
+  const host: ISentryKeyVaultHost = {
+    crypto: () => webcrypto as unknown as Crypto,
+    read: async () => stored,
+    write: async (_key, expected, value, check) => {
+      check();
+      assert.equal(stored, expected);
+      stored = value;
+    },
+  };
+  const manager = createNativeSentryKeyManagement({
+    assertCurrent() {}, async authenticate() {}, derivePublicKey: async () => assert.fail('wrong signer'),
+    lifetime: new AbortController().signal, network: 'testnet', readSeed: async () => seed,
+    run: async operation => operation(), runCrypto: async (job, check) => { check(); return execute(job); },
+    vaultHost: host, vaultId, readSettings: async () => undefined, writeSettings: async () => {},
+  });
+  try {
+    const preview = await manager.prepareImport('Delegated node | ' + DERIVED_OWNER_RECORD, 'owner', 'slh-dsa-shake-128s', true);
+    assert.equal(preview.keys[0]?.ownerMaster, true);
+    assert.equal(stored, undefined);
+    const [added] = await manager.confirmImport(preview);
+    const key = await createSentryKeyVault(host).loadSentryKey({
+      id: added!.id, vaultId, network: 'testnet', seed, assertCurrent() {},
+    });
+    assert.equal(key.secretKey, INITIAL_OWNER_RECORD.slice(10 + 78, 10 + 206));
+    assert.equal(key.publicKey, INITIAL_OWNER_RECORD.slice(10 + 14, 10 + 78));
+  } finally {
+    manager.dispose();
+  }
 });

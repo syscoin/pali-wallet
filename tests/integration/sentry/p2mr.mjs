@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { DERIVED_OWNER_RECORD } from './coreOwnerBackup.ts';
 import { utils } from 'syscoinjs-lib';
 import { PsbtUtils } from '@sidhujag/sysweb3-keyring/cjs/utils/psbt.js';
 import { signVerifiedPsbt } from '../../../source/wallet/psbtApprovals.ts';
@@ -251,12 +252,12 @@ async function signFunding(result, token, parents, protectedInput) {
 
 await signFunding(result, fid, [tx], undefined);
 const master =
-  '77'.repeat(32) +
+  Array.from({ length: 32 }, (_, i) => i.toString(16).padStart(2, '0')).join('') +
   Buffer.from(chain.genesisHash, 'hex').reverse().toString('hex');
 metadata.key = await executeSentryCryptoJob(
   {
     type: 'importOwnerMaster',
-    secretKey: master,
+    secretKey: DERIVED_OWNER_RECORD,
     genesisHash: chain.genesisHash,
   },
   () => {}

@@ -1649,7 +1649,7 @@
     "importSentryKey": "导入 Sentry 密钥",
     "trustedDataService": "受信任的数据服务",
     "noSentryKeysImportedOnThisNetwork": "尚未在此网络上导入 Sentry 密钥。",
-    "ownerMaster": "Core 所有者主密钥（64 字节十六进制）",
+    "ownerMaster": "Core 所有者主密钥 (dumppqkey / hex)",
     "copyPublicKey": "复制公钥",
     "removeLocalKey": "移除本地密钥",
     "protectedCollateral": "受保护的抵押",
