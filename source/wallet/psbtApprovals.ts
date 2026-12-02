@@ -22,6 +22,7 @@ import {
   bindVerifiedSyscoinBurn,
   getAssetReviewRows,
   getCanonicalOutputRecipient,
+  p2mrPaymentNetwork,
   getSyscoinPsbtReviewError,
   type IAssetMetadata,
 } from '../utils/syscoinPsbtReview.ts';
@@ -50,6 +51,7 @@ import {
   submitReviewedUtxo,
   type UtxoSubmissionDisposition,
 } from './utxoSubmission.ts';
+import { SENTRY_NETWORKS } from '../shared/sentryNetworks.ts';
 import type { ISyscoinTransactions } from '@sidhujag/sysweb3-keyring';
 import type { Psbt, Transaction } from 'bitcoinjs-lib';
 
@@ -61,7 +63,9 @@ export type PsbtNetwork = Readonly<{
   slip44: number;
   url: string;
 }>;
-export type PsbtOwnedRead = Parameters<ISyscoinTransactions['signPSBT']>[1];
+export type PsbtOwnedRead = Parameters<ISyscoinTransactions['signPSBT']>[1] & {
+  assertP2MRPaymentActive?(genesisHash: string): Promise<void>;
+};
 export type PsbtApprovalReview = Readonly<{
   burnDestination?: string;
   complete: boolean;
@@ -232,6 +236,9 @@ function checkHost(host: PsbtSigningHost) {
     throw new Error('Explicit PSBT read and submission ports are required');
 }
 
+export const isP2MRScript = (script: Uint8Array) =>
+  script.length === 34 && script[0] === 0x52 && script[1] === 0x20;
+
 export async function verifyPsbtEnvelope(
   network: PsbtNetwork,
   envelope: PsbtEnvelope,
@@ -257,6 +264,7 @@ export async function verifyPsbtEnvelope(
         return [tx.getId(), tx] as const;
       })
     );
+  let verifiedParents: readonly Transaction[] | undefined;
   const summary = await getVerifiedSyscoinPsbtValueSummary(
     psbt,
     (txid) => {
@@ -268,8 +276,42 @@ export async function verifyPsbtEnvelope(
       onFundingProgress?.(completed, total);
     },
     onFundingProgress ? 'interactive' : 'fixed-deadline',
-    reviewedParents
+    reviewedParents,
+    (parents) => {
+      verifiedParents = parents;
+    }
   );
+  check();
+  const usesP2MRInput = summary.inputScripts.some(isP2MRScript);
+  if (
+    !isSentryTransactionVersion(psbt.version) &&
+    (usesP2MRInput || psbt.txOutputs.some(({ script }) => isP2MRScript(script)))
+  ) {
+    const selected = p2mrPaymentNetwork(network);
+    if (!selected || !read.assertP2MRPaymentActive)
+      throw new Error(
+        'P2MR payment requires active PQ preparation on the selected network.'
+      );
+    await read.assertP2MRPaymentActive(SENTRY_NETWORKS[selected].genesisHash);
+    check();
+  }
+  // A BIP341 P2MR signature commits to the values and scripts of every
+  // input. Carry the parents already verified above into the signer, which
+  // must not trust a witnessUtxo supplied by an untrusted PSBT alone.
+  if (usesP2MRInput) {
+    if (!verifiedParents || verifiedParents.length !== psbt.data.inputs.length)
+      throw new Error('Missing verified P2MR payment prevouts');
+    for (const [index, input] of psbt.data.inputs.entries()) {
+      if (input.nonWitnessUtxo) continue;
+      const parent = verifiedParents[index]!.clone();
+      parent.ins.forEach((txInput) => {
+        txInput.witness = [];
+      });
+      psbt.updateInput(index, { nonWitnessUtxo: parent.toBuffer() });
+      if (psbt.toBuffer().length > PSBT_WORK_LIMITS.bytes)
+        throw payloadBudgetError('maximum 512 KiB decoded PSBT');
+    }
+  }
   check();
   return { psbt, summary, reviewedParents };
 }
@@ -593,7 +635,7 @@ export async function preparePsbtApproval(
       summary.assetAllocations.map((asset) => asset.assetGuid)
     ))
       metadata[guid] = await readMetadata(guid);
-    const error = getSyscoinPsbtReviewError(verified, metadata);
+    const error = getSyscoinPsbtReviewError(verified, metadata, network);
     if (error) throw new Error(error);
     const feeReview = createUtxoFeeReview(psbt, summary.feeSatoshis);
     const binding = createUtxoTransactionBinding(
@@ -601,7 +643,7 @@ export async function preparePsbtApproval(
       summary.feeSatoshis,
       check
     );
-    const assetRows = getAssetReviewRows(verified, metadata);
+    const assetRows = getAssetReviewRows(verified, metadata, network);
     const review: PsbtApprovalReview = Object.freeze({
       ...(burn ? { burnDestination: burn.ethaddress } : {}),
       method,
@@ -637,7 +679,8 @@ export async function preparePsbtApproval(
             throw new Error('Verified PSBT output is missing');
           return Object.freeze({
             index,
-            address: getCanonicalOutputRecipient(decoded.vout[index]) || null,
+            address:
+              getCanonicalOutputRecipient(decoded.vout[index], network) || null,
             scriptHex: Buffer.from(output.script).toString('hex'),
             valueSatoshis,
             assets: Object.freeze(

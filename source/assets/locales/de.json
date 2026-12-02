@@ -684,6 +684,9 @@
     "balanceUnavailable": "Kontostand nicht verfügbar"
   },
   "settings": {
+    "createP2MRPaymentAccount": "P2MR-Zahlungskonto erstellen",
+    "createP2MRPaymentAccountDescription": "Empfangen und senden Sie SYS mit einem separaten Post-Quanten-Zahlungsschlüssel. Sichern Sie den exportierten Schlüssel.",
+    "p2mrPaymentPreview": "P2MR-Zahlungsadresse auf {{network}}: {{address}}",
     "clearUtxoActivity": "Aktivität löschen",
     "clearUtxoActivityWarning": "Gespeicherte Aktivitäten löschen und lokale Eingabereservierungen für {{account}} auf {{network}} aufheben? Die Aktivitäten werden erneut aus Blockbook geladen. Ausstehende Transaktionen können weiterhin bestätigt werden.",
     "clearUtxoActivitySuccess": "Gespeicherte Aktivitäten gelöscht.",

@@ -703,7 +703,8 @@ export const getVerifiedSyscoinPsbtValueSummary = async (
   fetchRawTransaction: RawTransactionFetcher,
   onFundingProgress?: FundingProgress,
   schedule: FundingReadSchedule = 'interactive',
-  reviewedParents?: ReadonlyMap<string, Transaction>
+  reviewedParents?: ReadonlyMap<string, Transaction>,
+  onVerifiedParents?: (parents: readonly Transaction[]) => void
 ): Promise<
   ReturnType<typeof getSyscoinPsbtValueSummary> & {
     inputAssets: ISyscoinPsbtInputAsset[];
@@ -731,6 +732,7 @@ export const getVerifiedSyscoinPsbtValueSummary = async (
   const inputOutputs = previousTransactions.map(
     (previous, index) => previous.outs[psbt.txInputs[index].index]!
   );
+  onVerifiedParents?.(previousTransactions);
   return {
     ...summary,
     inputAssets,

@@ -971,30 +971,12 @@ describe('PSBT approval context', () => {
     expect(keyring.syscoinTransaction.signPSBT).not.toHaveBeenCalled();
   });
 
-  it.each([
-    {
-      chainId: 5700,
-      slip44: 1,
-      currency: 'tsys',
-      label: 'Syscoin Testnet',
-      backend: 'test',
-    },
-    {
-      chainId: 2,
-      slip44: 2,
-      currency: 'ltc',
-      label: 'Litecoin',
-      backend: 'Provider-main_2',
-    },
-  ])('rejects a mismatched $label WIF prevout', async (registration) => {
+  function makePaymentTestKeyring() {
     const { SoftwareKeyring, createKeyringHost } = jest.requireActual(
       '@sidhujag/sysweb3-keyring/cjs/software.js'
     );
-    const actualPsbtUtils = jest.requireActual(
-      '@sidhujag/sysweb3-keyring/cjs/utils/psbt.js'
-    ).PsbtUtils;
     const storage = new Map<string, unknown>();
-    const ring = new SoftwareKeyring(
+    return new SoftwareKeyring(
       createKeyringHost({
         get: async (key: string) => storage.get(key),
         set: async (key: string, value: unknown) => {
@@ -1012,6 +994,28 @@ describe('PSBT approval context', () => {
       }),
       { captureEvmSubmission: null }
     );
+  }
+
+  it.each([
+    {
+      chainId: 5700,
+      slip44: 1,
+      currency: 'tsys',
+      label: 'Syscoin Testnet',
+      backend: 'test',
+    },
+    {
+      chainId: 2,
+      slip44: 2,
+      currency: 'ltc',
+      label: 'Litecoin',
+      backend: 'Provider-main_2',
+    },
+  ])('rejects a mismatched $label WIF prevout', async (registration) => {
+    const actualPsbtUtils = jest.requireActual(
+      '@sidhujag/sysweb3-keyring/cjs/utils/psbt.js'
+    ).PsbtUtils;
+    const ring = makePaymentTestKeyring();
     const bitcoin = syscoinUtils.bitcoinjs;
     const coin = findUtxoCoinByRegistration(registration)!;
     const { networks } = getNetworkConfigFromCoin(coin);
@@ -1128,6 +1132,188 @@ describe('PSBT approval context', () => {
       await ring.destroy();
     }
   });
+
+  it('quotes and signs a prepared P2MR payment with verified parents and P2MR change', async () => {
+    const actualPsbtUtils = jest.requireActual(
+      '@sidhujag/sysweb3-keyring/cjs/utils/psbt.js'
+    ).PsbtUtils;
+    const ring = makePaymentTestKeyring();
+    const bitcoin = syscoinUtils.bitcoinjs;
+    const network = state.vault.activeNetwork;
+    const coin = findUtxoCoinByRegistration(network)!;
+    const bitcoinNetwork = getNetworkConfigFromCoin(coin).networks.mainnet;
+    state.vault.accounts = {
+      HDAccount: {},
+      Imported: {},
+      Ledger: {},
+      Trezor: {},
+      SmartAccount: {},
+    };
+    ring.setVaultStateGetter(() => state.vault);
+    wallet.getActiveKeyring.mockReturnValue(ring);
+    wallet.verifySyscoinPsbt = MainController.prototype['verifySyscoinPsbt'];
+    jest
+      .mocked(PsbtUtils.fromPali)
+      .mockImplementation(actualPsbtUtils.fromPali);
+    jest.spyOn(PsbtUtils, 'toPali').mockImplementation(actualPsbtUtils.toPali);
+    try {
+      state.vault.accounts.HDAccount[0] = await ring.initializeWalletSecurely(
+        'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
+        'synthetic test password'
+      );
+      const fetch = jest.mocked(globalThis.fetch);
+      const fallback = fetch.getMockImplementation()!;
+      let preparationActive = false;
+      fetch.mockImplementation(async (url, init) => {
+        if (String(url).endsWith('/api/v2/'))
+          return jsonFrom(url, {
+            blockbook: {
+              coin: coin.coinLabel,
+              network: coin.coinShortcut,
+              decimals: coin.decimals,
+            },
+            backend: {
+              chain: 'main',
+              blocks: 99,
+              p2mr: {
+                genesisHash: coin.hashGenesisBlock,
+                nextBlockHeight: 100,
+                preparationActive,
+              },
+            },
+          });
+        return fallback(url, init);
+      });
+      wallet.storeCreatedAccount = jest.fn(async (record, _type, check) => {
+        check();
+        state.vault.accounts.Imported[record.id] = record;
+      });
+      const create = () => wallet.createP2MRPaymentAccount('Payment account');
+      await expect(create()).rejects.toThrow('requires active PQ preparation');
+      preparationActive = true;
+      const account = await create();
+      const recovery = wallet.storeCreatedAccount.mock.calls[0][3];
+      const { readImportedRecoverySecret } = jest.requireActual(
+        '../../../wallet/importedAccountRecovery'
+      );
+      const recovered = await readImportedRecoverySecret(
+        ring,
+        recovery,
+        recovery.identity,
+        () => undefined
+      );
+      expect(
+        (await wallet.previewP2MRPaymentBackup(recovered.secret)).address
+      ).toBe(account.address);
+      state.vault.activeAccount = {
+        id: account.id,
+        type: KeyringAccountType.Imported,
+      };
+      const previous = new bitcoin.Transaction();
+      previous.addInput(Buffer.alloc(32, 20), 0);
+      previous.addOutput(
+        bitcoin.address.toOutputScript(account.address, bitcoinNetwork),
+        BigInt(100000)
+      );
+      const txid = previous.getId();
+      const statusRead = fetch.getMockImplementation()!;
+      preparationActive = false;
+      fetch.mockImplementation(async (url, init) => {
+        if (String(url).endsWith('/api/v2/utxo/' + account.address))
+          return jsonFrom(url, [
+            { txid, vout: 0, value: '100000', confirmations: 10 },
+          ]);
+        if (String(url).endsWith('/api/v2/tx/' + txid))
+          return jsonFrom(url, { hex: previous.toHex() });
+        return statusRead(url, init);
+      });
+      const request = {
+        amount: '0.0004',
+        receivingAddress: bitcoin.payments.p2pkh({
+          hash: Buffer.alloc(20, 19),
+          network: bitcoinNetwork,
+        }).address,
+        feeRate: 0.00000002,
+      };
+      await expect(
+        wallet.getEstimateSysTransactionFee(request)
+      ).rejects.toThrow('requires active PQ preparation');
+      preparationActive = true;
+      const quote = await wallet.getEstimateSysTransactionFee(request);
+      const unsigned = actualPsbtUtils.fromPali(quote.psbt, network);
+      expect(unsigned.txOutputs.map(({ address }) => address)).toContain(
+        account.address
+      );
+      const { getCanonicalOutputRecipient } = jest.requireActual(
+        'utils/syscoinPsbtReview'
+      );
+      const decoded = ring.syscoinTransaction.decodeRawTransaction(quote.psbt);
+      const change =
+        decoded.vout[
+          unsigned.txOutputs.findIndex(
+            ({ address }) => address === account.address
+          )
+        ];
+      expect(getCanonicalOutputRecipient(change, network)).toBe(
+        account.address
+      );
+      expect(
+        getCanonicalOutputRecipient(change, { chainId: 5700, slip44: 1 })
+      ).toBeUndefined();
+      const { preparePsbtApproval } = jest.requireActual(
+        '../../../wallet/psbtApprovals'
+      );
+      const scope = wallet.captureUtxoSigningContext();
+      const approval = await preparePsbtApproval(
+        {
+          network,
+          sdk: ring.syscoinTransaction,
+          assertCurrent: scope.assertCurrent,
+          assertSoftwareSpend: scope.assertSoftwareSpend,
+          assertUnprotected: jest.fn(),
+          withSignatureRelease: jest.fn(),
+          withRead: (_check, _signal, operation) => scope.withRead(operation),
+          fee: { verify: async () => null, acquire: jest.fn() },
+          broadcast: {
+            owner: jest.fn(),
+            records: {},
+            session: {},
+            withAdmission: jest.fn(),
+          },
+          readAssetMetadata: jest.fn(),
+        },
+        {
+          method: 'sys_sign',
+          origin: 'https://dapp.invalid',
+          psbt: quote.psbt,
+          feeAuthorization: null,
+        }
+      );
+      expect(approval.review.outputs.map(({ address }) => address)).toContain(
+        account.address
+      );
+      approval.dispose();
+      const sign = () =>
+        wallet.signSyscoinPsbt({
+          psbt: quote.psbt,
+          utxoFeeReview: quote.utxoFeeReview,
+        });
+      preparationActive = false;
+      await expect(sign()).rejects.toThrow('requires active PQ preparation');
+      preparationActive = true;
+      const signed = actualPsbtUtils
+        .fromPali(await sign(), network)
+        .extractTransaction();
+      expect(signed.ins[0].witness.map((value) => value.length)).toEqual([
+        7856, 32, 68, 33,
+      ]);
+      expect(Number(quote.utxoFeeReview.feeSatoshis)).toBeGreaterThanOrEqual(
+        signed.virtualSize() * 2
+      );
+    } finally {
+      await ring.destroy();
+    }
+  }, 90000);
 
   it('signs an unchanged account after prevout verification', async () => {
     await expect(

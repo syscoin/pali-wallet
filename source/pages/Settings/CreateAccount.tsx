@@ -28,6 +28,10 @@ const CreateAccount = () => {
     (state: RootState) => state.vault.activeNetwork
   );
   const isSmartAccountSupported = activeNetwork.kind === INetworkType.Ethereum;
+  const isP2MRPaymentSupported =
+    !smartAccountOnly &&
+    activeNetwork.kind === INetworkType.Syscoin &&
+    [57, 5700].includes(activeNetwork.chainId);
 
   const onSubmit = async ({ label }: { label?: string }) => {
     if (creationPending.current) return;
@@ -89,6 +93,32 @@ const CreateAccount = () => {
         );
         console.error('Error creating smart account:', caughtError);
       }
+    } finally {
+      creationPending.current = false;
+      setLoading(false);
+    }
+  };
+
+  const createP2MRPaymentAccount = async () => {
+    if (
+      loading ||
+      creationPending.current ||
+      isContextChanging ||
+      !isP2MRPaymentSupported
+    )
+      return;
+    creationPending.current = true;
+    setLoading(true);
+    setError('');
+    try {
+      const account = (await controllerEmitter(
+        ['wallet', 'createP2MRPaymentAccount'],
+        [accountName.trim() || undefined]
+      )) as { address: string };
+      setAddress(account.address);
+    } catch (caughtError: any) {
+      if (!handleWalletLockedError(caughtError))
+        setError(caughtError?.message || t('send.cantCompleteTxs'));
     } finally {
       creationPending.current = false;
       setLoading(false);
@@ -158,6 +188,40 @@ const CreateAccount = () => {
                   </span>
                   <span className="mt-1 block text-xs text-brand-graylight">
                     {t('settings.createSmartAccountDescription')}
+                  </span>
+                </span>
+              </span>
+              <span className="ml-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-alpha-whiteAlpha100">
+                <Icon
+                  name="arrowright"
+                  isSvg
+                  size={18}
+                  className="opacity-90"
+                />
+              </span>
+            </button>
+          )}
+
+          {isP2MRPaymentSupported && (
+            <button
+              type="button"
+              className="flex w-full cursor-pointer items-center justify-between gap-4 rounded-lg bg-alpha-whiteAlpha100 px-4 py-4 text-left hover:bg-brand-blue500 hover:bg-opacity-20"
+              disabled={loading || isContextChanging}
+              onClick={createP2MRPaymentAccount}
+            >
+              <span className="flex min-w-0 flex-1 items-center gap-3">
+                <Icon
+                  name="Lock"
+                  isSvg
+                  size={30}
+                  className="shrink-0 opacity-90"
+                />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium text-white">
+                    {t('settings.createP2MRPaymentAccount')}
+                  </span>
+                  <span className="mt-1 block text-xs text-brand-graylight">
+                    {t('settings.createP2MRPaymentAccountDescription')}
                   </span>
                 </span>
               </span>

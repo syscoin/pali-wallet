@@ -684,6 +684,9 @@
     "balanceUnavailable": "잔액을 확인할 수 없습니다"
   },
   "settings": {
+    "createP2MRPaymentAccount": "P2MR 결제 계정 만들기",
+    "createP2MRPaymentAccountDescription": "별도의 양자 내성 결제 키로 SYS를 받고 보냅니다. 내보낸 키를 백업하세요.",
+    "p2mrPaymentPreview": "{{network}}의 P2MR 결제 주소: {{address}}",
     "clearUtxoActivity": "활동 지우기",
     "clearUtxoActivityWarning": "{{network}}의 {{account}}에 저장된 활동을 지우고 입력의 로컬 예약을 해제하시겠습니까? Blockbook에서 활동을 다시 불러옵니다. 대기 중인 거래는 여전히 확정될 수 있습니다.",
     "clearUtxoActivitySuccess": "저장된 활동을 지웠습니다.",

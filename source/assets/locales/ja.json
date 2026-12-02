@@ -684,6 +684,9 @@
     "balanceUnavailable": "残高を取得できません"
   },
   "settings": {
+    "createP2MRPaymentAccount": "P2MR 支払いアカウントを作成",
+    "createP2MRPaymentAccountDescription": "専用の耐量子支払い鍵で SYS を受け取り、送金します。エクスポートした鍵をバックアップしてください。",
+    "p2mrPaymentPreview": "{{network}} の P2MR 支払いアドレス：{{address}}",
     "clearUtxoActivity": "アクティビティを消去",
     "clearUtxoActivityWarning": "{{network}} 上の {{account}} の保存済みアクティビティを消去し、入力のローカル予約を解除しますか？ アクティビティは Blockbook から再取得されます。保留中のトランザクションは引き続き承認される可能性があります。",
     "clearUtxoActivitySuccess": "保存済みアクティビティを消去しました。",

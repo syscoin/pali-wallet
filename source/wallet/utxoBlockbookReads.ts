@@ -13,7 +13,7 @@ import { UTXO_DETAIL_RESPONSE_BYTES } from '../shared/utxoTransactionDetailCache
 import { fetchUtxoRead } from './utxoReadRetry.ts';
 
 export type UtxoBlockbookReadScope =
-  | Readonly<{ kind: 'fee'; url: string }>
+  | Readonly<{ kind: 'fee' | 'status'; url: string }>
   | Readonly<{ kind: 'detail'; txid: string; url: string }>
   | Readonly<{ assetGuid: string; kind: 'asset'; url: string }>
   | Readonly<{
@@ -93,7 +93,7 @@ export function createOwnedUtxoBlockbookRead(
     if (!/^[a-f0-9]{64}$/.test(scope.txid))
       throw new Error('Invalid owned Blockbook transaction');
     allowed.add(`/api/v2/tx/${scope.txid}`);
-  } else {
+  } else if (scope.kind !== 'status') {
     allowed.add(FEE);
   }
   let addressDiscovery: string | undefined;
@@ -200,6 +200,25 @@ export function createOwnedUtxoBlockbookRead(
   return Object.freeze({
     signal,
     assertCurrent: check,
+    async assertP2MRPaymentActive(genesisHash: string) {
+      const { body, status } = await read(base + '/api/v2/');
+      check();
+      const backend =
+        status === 200 && body ? JSON.parse(body)?.backend : undefined;
+      const rules = backend?.p2mr;
+      if (
+        !rules ||
+        backend.error ||
+        !Number.isSafeInteger(backend.blocks) ||
+        backend.blocks < 0 ||
+        rules.genesisHash !== genesisHash ||
+        rules.nextBlockHeight !== backend.blocks + 1 ||
+        rules.preparationActive !== true
+      )
+        throw new Error(
+          'P2MR payment requires active PQ preparation on the selected network.'
+        );
+    },
     async assertReviewedInputsAvailable(outpoints: readonly string[]) {
       check();
       if (!walletFunding || !outpoints.length)

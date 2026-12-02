@@ -684,6 +684,9 @@
     "balanceUnavailable": "Баланс недоступен"
   },
   "settings": {
+    "createP2MRPaymentAccount": "Создать платёжный аккаунт P2MR",
+    "createP2MRPaymentAccountDescription": "Получайте и отправляйте SYS с помощью отдельного постквантового платёжного ключа. Сохраните резервную копию экспортированного ключа.",
+    "p2mrPaymentPreview": "Платёжный адрес P2MR в сети {{network}}: {{address}}",
     "clearUtxoActivity": "Очистить историю",
     "clearUtxoActivityWarning": "Очистить сохранённую историю аккаунта {{account}} в сети {{network}} и снять локальное резервирование входов? История будет заново загружена из Blockbook. Ожидающие транзакции всё ещё могут быть подтверждены.",
     "clearUtxoActivitySuccess": "Сохранённая история очищена.",

@@ -684,6 +684,9 @@
     "balanceUnavailable": "Saldo no disponible"
   },
   "settings": {
+    "createP2MRPaymentAccount": "Crear cuenta de pagos P2MR",
+    "createP2MRPaymentAccountDescription": "Recibe y envía SYS con una clave de pago poscuántica independiente. Guarda una copia de la clave exportada.",
+    "p2mrPaymentPreview": "Dirección de pago P2MR en {{network}}: {{address}}",
     "clearUtxoActivity": "Borrar actividad",
     "clearUtxoActivityWarning": "¿Borrar la actividad guardada y liberar las reservas locales de entradas de {{account}} en {{network}}? La actividad se volverá a cargar desde Blockbook. Las transacciones pendientes aún pueden confirmarse.",
     "clearUtxoActivitySuccess": "Actividad guardada borrada.",

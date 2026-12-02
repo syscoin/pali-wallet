@@ -684,6 +684,9 @@
     "balanceUnavailable": "Solde indisponible"
   },
   "settings": {
+    "createP2MRPaymentAccount": "Créer un compte de paiement P2MR",
+    "createP2MRPaymentAccountDescription": "Recevez et envoyez des SYS avec une clé de paiement post-quantique distincte. Sauvegardez la clé exportée.",
+    "p2mrPaymentPreview": "Adresse de paiement P2MR sur {{network}} : {{address}}",
     "clearUtxoActivity": "Effacer l’activité",
     "clearUtxoActivityWarning": "Effacer l’activité enregistrée et libérer les entrées réservées localement pour {{account}} sur {{network}} ? L’activité sera rechargée depuis Blockbook. Les transactions en attente peuvent encore être confirmées.",
     "clearUtxoActivitySuccess": "Activité enregistrée effacée.",

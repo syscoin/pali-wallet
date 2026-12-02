@@ -684,6 +684,9 @@
     "balanceUnavailable": "Balance unavailable"
   },
   "settings": {
+    "createP2MRPaymentAccount": "Create P2MR payment account",
+    "createP2MRPaymentAccountDescription": "Receive and spend SYS with a separate post-quantum payment key. Back up its exported key.",
+    "p2mrPaymentPreview": "P2MR payment address on {{network}}: {{address}}",
     "clearUtxoActivity": "Clear activity",
     "clearUtxoActivityWarning": "Clear saved activity and release local input reservations for {{account}} on {{network}}? Activity will reload from Blockbook. Pending transactions can still confirm.",
     "clearUtxoActivitySuccess": "Saved activity cleared.",
