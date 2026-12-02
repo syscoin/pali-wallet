@@ -27,6 +27,7 @@ on:
       - 'apps/mobile/tests/crypto-vectors.json'
       - 'apps/mobile/index.ts'
       - 'apps/mobile/package*.json'
+      - '.github/scripts/cache-reviewed-native-sdk.cjs'
       - 'apps/mobile/app.json'
       - 'apps/mobile/app.config.cjs'
       - 'apps/mobile/babel.config.cjs'
@@ -120,7 +121,39 @@ env:
   PALI_NATIVE_FULL_SLH_QUALIFICATION: ${{ inputs.full_slh && '1' || '0' }}
 
 jobs:
+  reviewed-sdk:
+    name: Build locked SDK packages for the P2MR PR
+    if: github.event_name == 'pull_request' && github.head_ref == 'codex/p2mr-sentry-wallet'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: sidhujag/sysweb3
+          ref: cd2af16d8147723b4a1b666b407fe7b651237bb3
+          path: sdk-review
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: '.nvmrc'
+      - name: Build reviewed dependency packages
+        working-directory: sdk-review
+        run: |
+          npm install --global yarn@1.22.22 --ignore-scripts
+          bash scripts/prepare-keyring-source-ci.sh "$RUNNER_TEMP/reviewed-sdk"
+          (cd packages/sysweb3-keyring && npm run build && npm run copy && npm pack ./dist --ignore-scripts --pack-destination "$RUNNER_TEMP/reviewed-sdk")
+          node ../.github/scripts/cache-reviewed-native-sdk.cjs "$RUNNER_TEMP/reviewed-sdk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: reviewed-native-sdk
+          path: ${{ runner.temp }}/reviewed-sdk/*.tgz
+          if-no-files-found: error
+
   ios:
+    needs: reviewed-sdk
+    if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
     name: ${{ inputs.full_slh && 'iOS full SLH fixture protected-storage refusal (no durability claim)' || inputs.private_proof && 'iOS Simulator limited private proof Release scenario' || inputs.public_pool && 'iOS Simulator offline public pool Release fixture' || 'iOS Simulator HTTP, crypto and protected-storage refusal' }}
     runs-on: macos-26
     timeout-minutes: 90
@@ -141,6 +174,14 @@ jobs:
           node-version-file: '.nvmrc'
           cache: npm
           cache-dependency-path: apps/mobile/package-lock.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.reviewed-sdk.result == 'success'
+        with:
+          name: reviewed-native-sdk
+          path: ${{ runner.temp }}/reviewed-sdk
+      - name: Cache integrity-checked SDK tarballs
+        if: needs.reviewed-sdk.result == 'success'
+        run: node ../../.github/scripts/cache-reviewed-native-sdk.cjs "$RUNNER_TEMP/reviewed-sdk"
       - run: npm ci --ignore-scripts
       - run: npm run postinstall
       - run: node scripts/qualification-sdk.cjs
@@ -226,6 +267,8 @@ jobs:
           retention-days: 14
 
   android:
+    needs: reviewed-sdk
+    if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
     name: ${{ inputs.full_slh && 'Android full native SLH execution and cold restart' || inputs.private_proof && 'Android emulator limited private proof Release scenario' || inputs.public_pool && 'Android emulator offline public pool Release fixture' || 'Android native custody and cold restart' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -266,6 +309,14 @@ jobs:
           echo "$PALI_SDK_ROOT/cmdline-tools/pali-15859902/bin" >> "$GITHUB_PATH"
           echo "$PALI_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           echo "$PALI_SDK_ROOT/emulator" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.reviewed-sdk.result == 'success'
+        with:
+          name: reviewed-native-sdk
+          path: ${{ runner.temp }}/reviewed-sdk
+      - name: Cache integrity-checked SDK tarballs
+        if: needs.reviewed-sdk.result == 'success'
+        run: node ../../.github/scripts/cache-reviewed-native-sdk.cjs "$RUNNER_TEMP/reviewed-sdk"
       - run: npm ci --ignore-scripts
       - run: npm run postinstall
       - run: node scripts/qualification-sdk.cjs
