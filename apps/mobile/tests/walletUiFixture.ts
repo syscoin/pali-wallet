@@ -20,7 +20,7 @@ export function walletUiFixture(name: string, ports: Record<string, any>): Recor
   if ((name === '../core/utxoReadSession' || name === './src/core/utxoReadSession') && !Object.hasOwn(ports, name)) return { readNativeP2MRPaymentActive, readWatchP2MRPaymentActive };
   if (name === '../../../../source/shared/p2mrPublication') return p2mrPublication;
   const path = hookPaths[name];
-  if (path && !Object.hasOwn(ports, name)) {
+  if (path && Object.keys(ports[name] ?? {}).length === 0) {
     if (!paymentHookCode.has(path)) paymentHookCode.set(path, ts.transpileModule(
       readFileSync(new URL(path, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }
     ).outputText);
