@@ -123,6 +123,7 @@ export function createNativeUtxoSend(
     binding: Pick<Prepared, 'psbt' | 'review'> & {
       bindSigned(signed: Parameters<Prepared['bindSigned']>[0]): Pick<ReturnType<Prepared['bindSigned']>, 'record'>;
     };
+    usesP2MRPayment?: boolean;
     predecessor?: UtxoRetainedSubmission;
   };
   let review: Review | undefined;
@@ -441,6 +442,7 @@ export function createNativeUtxoSend(
             {
               assertCurrent: check,
               onFundingProgress,
+              assertP2MRPaymentActive: read.assertP2MRPaymentActive,
               fetchPreviousTransaction: (txid) =>
                 syscoinUtils.fetchBackendRawTx(scope.network.url, txid, read),
             }
@@ -454,7 +456,7 @@ export function createNativeUtxoSend(
             outputs: binding.review.outputs,
             ...(amount.kind === 'spt' ? { assetDisplay: amount.asset } : {}),
           });
-          review = { expires, binding, view };
+          review = { expires, binding, view, usesP2MRPayment: binding.usesP2MRPayment };
           return view;
         } catch (error) {
           check();
@@ -491,6 +493,10 @@ export function createNativeUtxoSend(
               await read.assertReviewedInputsAvailable(
                 selected.binding.review.outpoints
               );
+            }
+            if (selected.usesP2MRPayment) {
+              await read.assertP2MRPaymentActive(scope.network.genesisHash);
+              check();
             }
             const signed = await authorization.sign(receipt,
               { psbt: selected.binding.psbt },

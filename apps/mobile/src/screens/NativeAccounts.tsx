@@ -38,7 +38,7 @@ import {
 
 type Form = {
   accountType?: 'HDAccount' | 'Imported' | 'SmartAccount' | 'Ledger' | 'Trezor';
-  kind: 'create' | 'create-smart' | 'rename' | 'remove';
+  kind: 'create' | 'create-p2mr' | 'create-smart' | 'rename' | 'remove';
   id?: string;
   index?: number;
   label: string;
@@ -76,6 +76,7 @@ export function NativeAccounts({
   controller,
   onBack,
   onImport,
+  p2mrAvailable,
   onLedger,
   onTrezor,
   networkLabel = 'EVM',
@@ -84,6 +85,7 @@ export function NativeAccounts({
   networkLabel?: string;
   onBack(): void;
   onImport?(): void;
+  p2mrAvailable?: boolean;
   onLedger?(): void;
   onTrezor?(): void;
 }) {
@@ -223,7 +225,7 @@ export function NativeAccounts({
     )
       return;
     const request: NativeAccountRequest =
-      form.kind === 'create' || form.kind === 'create-smart'
+      form.kind === 'create' || form.kind === 'create-p2mr' || form.kind === 'create-smart'
         ? { kind: form.kind, label: name.trim() }
         : form.kind === 'remove'
         ? { kind: 'remove', id: form.id! }
@@ -255,6 +257,7 @@ export function NativeAccounts({
   );
   const title = !form
     ? t('mobile.accounts.title')
+    : form.kind === 'create-p2mr' ? t('settings.createP2MRPaymentAccount')
     : form.kind === 'create-smart'
     ? t('mobile.accounts.createSmartTitle')
     : form.kind === 'create'
@@ -287,6 +290,7 @@ export function NativeAccounts({
                 {t('mobile.accounts.choose')}</Text>
               {adding && <Card>
                 <Row title={t('mobile.accounts.create')} icon="plus" onPress={() => open({ kind: 'create', label: '' })} dense />
+                {p2mrAvailable && <Row title={t('settings.createP2MRPaymentAccount')} icon="plus" onPress={() => open({ kind: 'create-p2mr', label: '' })} dense />}
                 {controller.supportsSmartAccounts?.() && <Row title={t('mobile.accounts.createSmart')} icon="wallet" onPress={() => open({ kind: 'create-smart', label: '' })} dense />}
                 {onLedger && <Row title={t('mobile.accounts.connectLedger')} icon="shield" onPress={onLedger} dense />}
                 {onTrezor && <Row title={t('mobile.accounts.connectTrezor')} icon="shield" onPress={onTrezor} dense />}
@@ -384,7 +388,7 @@ export function NativeAccounts({
             form ? (
               <Button
                 title={
-                  form.kind === 'create-smart' ? t('mobile.accounts.createSmart')
+                  form.kind === 'create-p2mr' ? t('settings.createP2MRPaymentAccount') : form.kind === 'create-smart' ? t('mobile.accounts.createSmart')
                     : form.kind === 'create' ? t('mobile.accounts.create')
                     : form.kind === 'remove'
                     ? t('mobile.accounts.removeDevice')
@@ -460,8 +464,8 @@ export function NativeAccounts({
                   {field(t('mobile.accounts.accountName'), name, setName)}
                   {form.kind !== 'rename' && (
                     <Notice
-                      title={form.kind === 'create-smart' ? t('mobile.accounts.managed') : t('mobile.accounts.derived')}
-                      body={form.kind === 'create-smart' ? t('mobile.accounts.smartBody') : t('mobile.accounts.derivedBody')}
+                      title={form.kind === 'create-p2mr' ? t('mobile.importAccount.backupTitle') : form.kind === 'create-smart' ? t('mobile.accounts.managed') : t('mobile.accounts.derived')}
+                      body={form.kind === 'create-p2mr' ? t('settings.createP2MRPaymentAccountDescription') : form.kind === 'create-smart' ? t('mobile.accounts.smartBody') : t('mobile.accounts.derivedBody')}
                     />
                   )}
                 </>

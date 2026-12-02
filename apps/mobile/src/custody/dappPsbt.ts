@@ -1,3 +1,7 @@
+import { isP2MRScript } from '../../../../source/utils/p2mrPaymentPsbt.ts';
+import { p2mrPaymentNetwork } from '../../../../source/utils/syscoinPsbtReview.ts';
+import { isP2MRPaymentAddress } from '../core/utxoAddresses.ts';
+import { utils as syscoinUtils } from 'syscoinjs-lib';
 import { preparePsbtApproval, psbtAssetMetadataUrl, type PreparedPsbtApproval, type PsbtApprovalHost } from '../../../../source/wallet/psbtApprovals.ts';
 import { createOwnedUtxoBlockbookRead } from '../../../../source/wallet/utxoBlockbookReads.ts';
 import { isSentryTransactionVersion } from '../../../../source/wallet/sentryFeeAuthorizations.ts';
@@ -87,8 +91,14 @@ export async function prepareNativeDappPsbt(request: NativePsbtRequest, lifetime
     assertCurrent: check,
     assertSoftwareSpend(inputs, outputs) {
       check();
-      if (scope.account.type !== 'Ledger' && scope.account.type !== 'Trezor')
-        assertUtxoSoftwareSpend(scope.network, [...inputs, ...outputs.map(output => output.script)]);
+      if (scope.account.type !== 'Ledger' && scope.account.type !== 'Trezor') {
+        const selectedPayment = scope.account.type === 'Imported' && scope.account.xpub === scope.account.address &&
+          isP2MRPaymentAddress(scope.account.address, network)
+          ? syscoinUtils.bitcoinjs.address.toOutputScript(scope.account.address, network.addressNetwork) : undefined;
+        const ordinaryInputs = inputs.filter(script => !selectedPayment || !Buffer.from(script).equals(selectedPayment));
+        const ordinaryOutputs = outputs.map(output => output.script).filter(script => !p2mrPaymentNetwork(network) || !isP2MRScript(script));
+        assertUtxoSoftwareSpend(scope.network, [...ordinaryInputs, ...ordinaryOutputs]);
+      }
     },
     async withRead(current, signal, operation) {
       const controller = new AbortController();

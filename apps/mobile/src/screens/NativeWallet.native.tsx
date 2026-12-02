@@ -21,7 +21,8 @@ import { NativeSmartTransactionReviewScreen } from './NativeSmartTransactionRevi
 import { NativeSmartAccountOperationRoute } from './NativeSmartAccountOperation';
 import { NativeSmartAccountAuthenticator } from './NativeSmartAccountAuthenticator';
 import { findUtxoNetwork, supportsUtxoSoftwareCustody } from '../core/utxoNetworks';
-import { findWifAddressType, UTXO_IMPORT_LABELS, UTXO_IMPORT_TYPES, type UtxoImportAddressType } from '../core/utxoAddresses';
+import { p2mrPaymentNetwork } from '../../../../source/utils/syscoinPsbtReview';
+import { isP2MRPaymentAddress, findWifAddressType, UTXO_IMPORT_LABELS, UTXO_IMPORT_TYPES, type UtxoImportAddressType } from '../core/utxoAddresses';
 import { walletFetch } from '../platform/http';
 import { custodyIdle, publicViewLock, securityPreferences } from '../platform/security';
 import { authorizePublicView, isNativeCredentialPromptActive } from '../platform/credential';
@@ -1994,11 +1995,11 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       rootOrigin.current = null; setStage('choose');
     }} />;
   if (stage === 'manage-hd' && accountView && ['ready', 'authenticating'].includes(snapshot.phase))
-    return <NativeAccounts controller={accountView} networkLabel={utxo?.name} onTrezor={trezorView ? () => { trezorVisit.current = {}; setStage('trezor'); } : undefined} onLedger={ledgerView ? () => setStage('ledger') : undefined} onImport={canSign || canSendUtxo ? openImport : undefined} onBack={() => setStage(accounts ? 'accounts' : 'choose')} />;
+    return <NativeAccounts controller={accountView} p2mrAvailable={!!utxo && !!p2mrPaymentNetwork(utxo) && canSendUtxo} networkLabel={utxo?.name} onTrezor={trezorView ? () => { trezorVisit.current = {}; setStage('trezor'); } : undefined} onLedger={ledgerView ? () => setStage('ledger') : undefined} onImport={canSign || canSendUtxo ? openImport : undefined} onBack={() => setStage(accounts ? 'accounts' : 'choose')} />;
   if (stage === 'import-key' && importScope && ['ready', 'authenticating'].includes(snapshot.phase) &&
       (snapshot.revision === importScope.contextRevision || importActiveToken === importScope.token && snapshot.revision === importScope.contextRevision + 1))
     return <NativeImport key={`${importScope.token}:${importScope.contextRevision}:${importScope.catalogueRevision}`} imports={importScope.imports} contextRevision={importScope.contextRevision} catalogueRevision={importScope.catalogueRevision}
-      networkLabel={importScope.networkLabel} utxo={importScope.utxo} utxoAddressTypes={importScope.utxoAddressTypes}
+      networkLabel={importScope.networkLabel} utxo={importScope.utxo} p2mrAvailable={!!utxo && !!p2mrPaymentNetwork(utxo)} utxoAddressTypes={importScope.utxoAddressTypes}
       onSubmitStart={() => { if (mounted.current && importRequest.current.token === importScope.token) { importRequest.current.active = true; setImportActiveToken(importScope.token); } }}
       onSubmitEnd={() => {
         if (importRequest.current.token !== importScope.token) return;
@@ -2115,6 +2116,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     const script = utxo && !extended ? findWifAddressType(selected.address, utxo) : undefined;
     const keyFormat = selected.type === 'Ledger' || selected.type === 'Trezor' ? null : canSign ? 'evm' : utxo && extended
       ? { kind: 'extended' as const, networkLabel: utxo.name, addressType: UTXO_IMPORT_LABELS.p2wpkh }
+      : utxo && isP2MRPaymentAddress(selected.address, utxo) ? { kind: 'p2mr' as const, networkLabel: utxo.name, addressType: 'P2MR' }
       : utxo && script ? { kind: 'wif' as const, networkLabel: utxo.name, addressType: UTXO_IMPORT_LABELS[script] } : null;
     return <NativeSecurity key={`${snapshot.revision}:${catalogue.active.accountId}:${snapshot.account.network}`}
       keyExport={keyExportView} keyFormat={keyFormat} accountId={selected.id} accountType={selected.type} accountLabel={accountLabel} address={snapshot.account.address} backupConfirmed={snapshot.backup === 'confirmed'}

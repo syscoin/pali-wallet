@@ -1,7 +1,8 @@
 import { id } from 'ethers/hash';
 import { parseNativeAccountId } from './accountIdentity.ts';
 import type { NativeCustodyAuthority } from './authority.ts';
-import { isUtxoAccountPrivateKey, isUtxoWifText } from './importedAccounts.ts';
+import { isP2MRPaymentAddress } from '../core/utxoAddresses.ts';
+import { isP2MRPaymentBackup, isUtxoAccountPrivateKey, isUtxoWifText } from './importedAccounts.ts';
 import { getNativeNetwork } from './networkContext.ts';
 import type { NativeWalletCatalogueSnapshot } from './walletCatalogue.ts';
 import { CustodyRuntimeError } from './types.ts';
@@ -165,7 +166,7 @@ export class HdKeyExportFlow {
       const selected = catalogue?.accounts.find(({ id }) => id === expected.accountId);
       const extended = accountType === 'HDAccount' || selected?.utxoExtended === true;
       const keyMatchesFormat = utxo
-        ? extended ? isUtxoAccountPrivateKey(privateKey, utxo.testnet) : isUtxoWifText(privateKey)
+        ? extended ? isUtxoAccountPrivateKey(privateKey, utxo.testnet) : isP2MRPaymentAddress(expected.address, utxo) ? isP2MRPaymentBackup(privateKey) : isUtxoWifText(privateKey)
         : typeof privateKey === 'string' && /^0x[0-9a-f]{64}$/.test(privateKey);
       if (!keyMatchesFormat) throw new Error('UNAVAILABLE');
       const id = globalThis.crypto.randomUUID();

@@ -1,3 +1,5 @@
+import { isP2MRPaymentBackup } from '../../../../source/shared/utxoPrivateKey.ts';
+export { isP2MRPaymentBackup } from '../../../../source/shared/utxoPrivateKey.ts';
 import { computeAddress } from 'ethers/transaction';
 import { SigningKey } from 'ethers/crypto';
 import { nativeAccountId } from './accountIdentity.ts';
@@ -32,6 +34,7 @@ export function isUtxoAccountPrivateKey(value: unknown, testnet?: boolean): valu
 /** Bound the form input before the SDK validates the key for the selected chain. */
 export function normalizeUtxoImport(input: NativeUtxoImportDraft): NativeUtxoImportDraft {
   const { privateKey, utxoAddressType } = input;
+  if (utxoAddressType === undefined && isP2MRPaymentBackup(privateKey)) return Object.freeze({ privateKey });
   if (typeof privateKey !== 'string' || privateKey.length > 128) return invalid();
   const key = privateKey.trim();
   if (utxoAddressType === undefined && isUtxoAccountPrivateKey(key))

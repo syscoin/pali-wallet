@@ -19,6 +19,12 @@ import {
 } from '../utils/syscoinPsbtValues.ts';
 import { utxoInputOutpoints } from '../utils/utxoAcknowledgedInputs.ts';
 
+import {
+  isP2MRScript,
+  attachVerifiedP2MRParents,
+} from '../utils/p2mrPaymentPsbt.ts';
+import { p2mrPaymentNetwork } from '../utils/syscoinPsbtReview.ts';
+
 import type { Psbt, Transaction } from 'bitcoinjs-lib';
 
 export type UtxoSignedScope = Readonly<{
@@ -296,6 +302,7 @@ export async function prepareUtxoSignedBinding(
   payment: UtxoWalletPayment,
   ports: Readonly<{
     assertCurrent: () => void;
+    assertP2MRPaymentActive?: (genesisHash: string) => Promise<void>;
     fetchPreviousTransaction: (txid: string) => Promise<unknown>;
     onFundingProgress?: (completed: number, total: number) => void;
   }>
@@ -376,6 +383,7 @@ export async function prepareUtxoSignedBinding(
     throw new Error('PSBT does not match the ordinary SPT review');
   }
 
+  let parents: readonly Transaction[] | undefined;
   const summary = await getVerifiedSyscoinPsbtValueSummary(
     parsed,
     async (txid) => {
@@ -389,13 +397,49 @@ export async function prepareUtxoSignedBinding(
     (completed, total) => {
       check();
       onFundingProgress?.(completed, total);
+    },
+    'interactive',
+    undefined,
+    (verified) => {
+      parents = verified;
     }
   );
   check();
-  assertUtxoSoftwareSpend(scope.network, [
-    ...summary.inputScripts,
-    ...outputs.map(({ script: outputScript }) => outputScript),
-  ]);
+  const paymentChain = p2mrPaymentNetwork(scope.network);
+  const inputs = summary.inputScripts;
+  const outputScripts = outputs.map(({ script }) => script);
+  const usesPaymentInput = inputs.some(isP2MRScript);
+  const usesPayment = usesPaymentInput || outputScripts.some(isP2MRScript);
+  const scripts = [...inputs, ...outputScripts];
+  assertUtxoSoftwareSpend(
+    scope.network,
+    paymentChain ? scripts.filter((script) => !isP2MRScript(script)) : scripts
+  );
+  if (usesPayment) {
+    if (
+      intent.kind !== 'native' ||
+      !paymentChain ||
+      SENTRY_NETWORKS[paymentChain].genesisHash !== scope.network.genesisHash ||
+      !ports.assertP2MRPaymentActive
+    )
+      throw new Error(
+        'P2MR payment requires active PQ preparation on the selected network.'
+      );
+    if (usesPaymentInput) {
+      const selectedScript = toScript(scope.account.address);
+      if (
+        scope.account.type !== 'Imported' ||
+        scope.account.xpub !== scope.account.address ||
+        inputs.some((script) => !Buffer.from(script).equals(selectedScript))
+      )
+        throw new Error(
+          'P2MR inputs must belong to the selected payment account.'
+        );
+    }
+    await ports.assertP2MRPaymentActive(scope.network.genesisHash);
+    check();
+    if (usesPaymentInput) attachVerifiedP2MRParents(parsed, parents);
+  }
   if (
     intent.kind === 'native' &&
     (summary.inputAssets.length || summary.assetAllocations.length)
@@ -428,8 +472,9 @@ export async function prepareUtxoSignedBinding(
   });
 
   return Object.freeze({
-    psbt,
+    psbt: usesPaymentInput ? snapshotPsbt(PsbtUtils.toPali(parsed)) : psbt,
     review,
+    usesP2MRPayment: usesPayment,
     rbf: inspectUtxoRbf(parsed.txInputs),
     // Only the trusted host's finalized SDK signing result can enter this seam.
     bindSigned(signed: PsbtData) {

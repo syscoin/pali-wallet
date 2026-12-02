@@ -13,6 +13,11 @@ import {
   reviewUtxoTransactionOptions,
   type UtxoTransactionOptions,
 } from '../shared/utxoTransactionOptions.ts';
+import {
+  attachVerifiedP2MRParents,
+  isP2MRScript,
+} from '../utils/p2mrPaymentPsbt.ts';
+export { isP2MRScript } from '../utils/p2mrPaymentPsbt.ts';
 import { PSBT_WORK_LIMITS } from '../utils/psbtWorkBudget.ts';
 import {
   assertJsonWorkBudget,
@@ -236,9 +241,6 @@ function checkHost(host: PsbtSigningHost) {
     throw new Error('Explicit PSBT read and submission ports are required');
 }
 
-export const isP2MRScript = (script: Uint8Array) =>
-  script.length === 34 && script[0] === 0x52 && script[1] === 0x20;
-
 export async function verifyPsbtEnvelope(
   network: PsbtNetwork,
   envelope: PsbtEnvelope,
@@ -295,23 +297,7 @@ export async function verifyPsbtEnvelope(
     await read.assertP2MRPaymentActive(SENTRY_NETWORKS[selected].genesisHash);
     check();
   }
-  // A BIP341 P2MR signature commits to the values and scripts of every
-  // input. Carry the parents already verified above into the signer, which
-  // must not trust a witnessUtxo supplied by an untrusted PSBT alone.
-  if (usesP2MRInput) {
-    if (!verifiedParents || verifiedParents.length !== psbt.data.inputs.length)
-      throw new Error('Missing verified P2MR payment prevouts');
-    for (const [index, input] of psbt.data.inputs.entries()) {
-      if (input.nonWitnessUtxo) continue;
-      const parent = verifiedParents[index]!.clone();
-      parent.ins.forEach((txInput) => {
-        txInput.witness = [];
-      });
-      psbt.updateInput(index, { nonWitnessUtxo: parent.toBuffer() });
-      if (psbt.toBuffer().length > PSBT_WORK_LIMITS.bytes)
-        throw payloadBudgetError('maximum 512 KiB decoded PSBT');
-    }
-  }
+  if (usesP2MRInput) attachVerifiedP2MRParents(psbt, verifiedParents);
   check();
   return { psbt, summary, reviewedParents };
 }

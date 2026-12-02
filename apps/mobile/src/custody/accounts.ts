@@ -17,6 +17,7 @@ export type NativeNetworkSelectionReceipt = NativeNetworkSelectionProof & Readon
 /** UI requests contain no SDK records, private keys or arbitrary method names. */
 export type NativeAccountRequest =
   | Readonly<{ kind: 'create'; label: string }>
+  | Readonly<{ kind: 'create-p2mr'; label: string }>
   | Readonly<{ kind: 'create-smart'; label: string }>
   | Readonly<{ kind: 'import-ledger'; label: string }>
   | Readonly<{ kind: 'import-trezor'; label: string }>
