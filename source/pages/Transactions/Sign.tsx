@@ -111,6 +111,13 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
     activeNetwork
   );
 
+  const signingTimeout =
+    activeAccount.isTrezorWallet ||
+    activeAccount.isLedgerWallet ||
+    isPaymentSigner
+      ? 300_000
+      : SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS;
+
   // Handle initial data loading
   useEffect(() => {
     const processInitialData = async () => {
@@ -158,9 +165,7 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
               isLedger: activeAccount.isLedgerWallet,
             },
           ],
-          activeAccount.isTrezorWallet || activeAccount.isLedgerWallet
-            ? 300000 // 5 minutes timeout for hardware wallet operations
-            : SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
+          signingTimeout,
           false
         );
       } else {
@@ -175,9 +180,7 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
               isLedger: activeAccount.isLedgerWallet,
             },
           ],
-          activeAccount.isTrezorWallet || activeAccount.isLedgerWallet
-            ? 300000 // 5 minutes timeout for hardware wallet operations
-            : SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
+          signingTimeout,
           false
         );
       }

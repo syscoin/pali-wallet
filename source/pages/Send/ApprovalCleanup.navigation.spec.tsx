@@ -580,6 +580,7 @@ it.each([true, false])(
       signing =
         mockButtonHandlers[signOnly ? 'send.sign' : 'buttons.confirm']();
     });
+    expect(mockEmitter.mock.calls.at(-1)?.[2]).toBe(300_000);
     expect(view.getByText('P2MR signing')).toBeDefined();
     await act(async () => {
       finish('signed-result');

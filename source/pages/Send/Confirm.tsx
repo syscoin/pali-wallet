@@ -1507,8 +1507,10 @@ export const SendConfirm = () => {
                   isLedger: activeAccount.isLedgerWallet,
                 },
               ],
-              activeAccount.isTrezorWallet || activeAccount.isLedgerWallet
-                ? 300000 // 5 minutes timeout for hardware wallet operations
+              activeAccount.isTrezorWallet ||
+                activeAccount.isLedgerWallet ||
+                isPaymentSigner
+                ? 300_000
                 : SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS
             );
 
