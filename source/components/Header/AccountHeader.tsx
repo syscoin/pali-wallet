@@ -1,3 +1,5 @@
+import { p2mrAddressChain } from '../../shared/p2mrPublication';
+import { useP2MRPublication } from 'hooks/useP2MRPublication';
 import { toSvg } from 'jdenticon';
 import React, {
   useEffect,
@@ -61,7 +63,7 @@ export const AccountHeader: React.FC = () => {
   const activeAccount = useSelector(
     (state: RootState) => state.vault.activeAccount
   );
-  const canPublishAddress = canPublishAccountAddress(
+  const canPublishIdentity = canPublishAccountAddress(
     currentAccount,
     activeAccount?.type,
     activeNetwork.chainId
@@ -96,6 +98,11 @@ export const AccountHeader: React.FC = () => {
     networkStatus,
     isSwitchingAccount,
   ]);
+  const publication = useP2MRPublication(
+    currentAccount?.address,
+    verificationScope
+  );
+  const canPublishAddress = canPublishIdentity && publication.active;
   const [copied, copy, isCurrentCopy] = useCopyClipboard(
     1000,
     JSON.stringify(identityScope)
@@ -168,7 +175,7 @@ export const AccountHeader: React.FC = () => {
     [activeAccount?.type, navigate, location]
   );
 
-  const openAccountInExplorer = useCallback(() => {
+  const openAccountInExplorer = useCallback(async () => {
     const accountAddress = currentAccount?.address;
     const xpub = (currentAccount as any)?.xpub as string | undefined;
     const isImported = Boolean((currentAccount as any)?.isImported);
@@ -194,6 +201,8 @@ export const AccountHeader: React.FC = () => {
         : xpub!
       : accountAddress;
 
+    if (p2mrAddressChain(accountAddress) && !(await publication.check()))
+      return;
     window.open(buildExplorerUrl(explorer, pathSegment, identifier), '_blank');
   }, [
     currentAccount?.address,
@@ -202,6 +211,7 @@ export const AccountHeader: React.FC = () => {
     isBitcoinBased,
     explorer,
     canPublishAddress,
+    publication.check,
   ]);
 
   const handleVerifyAddress = useCallback(async () => {
@@ -263,9 +273,14 @@ export const AccountHeader: React.FC = () => {
     }
   }, [isLedger, isTrezor, isBitcoinBased]);
 
-  const copyAddress = useCallback(() => {
-    if (canPublishAddress) copy(currentAccount?.address ?? '');
-  }, [canPublishAddress, copy, currentAccount?.address]);
+  const copyAddress = useCallback(async () => {
+    if (
+      canPublishAddress &&
+      (!p2mrAddressChain(currentAccount?.address) ||
+        (await publication.check()))
+    )
+      copy(currentAccount?.address ?? '');
+  }, [canPublishAddress, copy, currentAccount?.address, publication.check]);
 
   useEffect(() => {
     const placeholder = document.querySelector('.add-identicon');

@@ -640,6 +640,7 @@ it('matches the PQ delegate to the voting root and signs against the reviewed bl
         votingKeyVersion: 2,
         votingKeyActivatedHeight: 1634,
         ownerEnrolledHeight: 1600,
+        ownerCommitment: '12'.repeat(32),
       },
     ],
   };
@@ -648,6 +649,10 @@ it('matches the PQ delegate to the voting root and signs against the reviewed bl
     .spyOn(f.host, 'getSettings')
     .mockResolvedValue({ ...settings, keys: [voteKey] });
   const reads = jest.spyOn(f.host, 'readJson').mockResolvedValue(context);
+  const contextWithOwner = (ownerCommitment: string) => ({
+    ...context,
+    nodes: [{ ...context.nodes[0], ownerCommitment }],
+  });
   const fallback = jest.spyOn(f.host, 'hasWalletAuthority');
   jest
     .spyOn(f.host, 'loadKey')
@@ -660,11 +665,40 @@ it('matches the PQ delegate to the voting root and signs against the reviewed bl
   );
   expect(f.votes.getApproval(id).nodes[0].keyId).toBe('pq-voter');
   await f.votes.sign({ id, password: 'password' });
-  const query = new URL(reads.mock.calls[1][0]).searchParams;
+  const query = new URL(
+    reads.mock.calls.filter(([url]) => url.includes('/voting-context'))[1][0]
+  ).searchParams;
   expect(query.get('signingHeight')).toBe(String(signingBlock.height));
   expect(query.get('signingBlockHash')).toBe(signingBlock.hash);
   expect(fallback).not.toHaveBeenCalled();
 
+  expect(reads.mock.calls).toHaveLength(2);
+  const makeApproval = () =>
+    f.votes.prepare(
+      { ...voteRequest, chain: pqChain },
+      'https://node.example',
+      scope,
+      lifetime
+    );
+  for (const invalid of ['', '00'.repeat(32), 'AA'.repeat(32)]) {
+    reads.mockResolvedValue(contextWithOwner(invalid));
+    await expect(makeApproval()).rejects.toThrow(
+      'current Sentry owner commitment'
+    );
+  }
+  reads.mockResolvedValue(
+    contextWithOwner(sentryP2MRRoot(chain.genesisHash, 'owner', publicKey))
+  );
+  await expect(makeApproval()).rejects.toThrow(
+    'voting key exposes the current Sentry owner'
+  );
+  reads.mockResolvedValue(context);
+  const rotated = await makeApproval();
+  reads.mockResolvedValue(contextWithOwner('13'.repeat(32)));
+  await expect(
+    f.votes.sign({ id: rotated, password: 'password' })
+  ).rejects.toThrow('Review the vote again');
+  reads.mockResolvedValue(context);
   const second = await f.votes.prepare(
     { ...voteRequest, chain: pqChain },
     'https://node.example',

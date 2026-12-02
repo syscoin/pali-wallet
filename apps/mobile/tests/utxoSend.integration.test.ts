@@ -1703,10 +1703,13 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
   const directory = await mkdtemp(join(tmpdir(), 'pali-native-payment-'));
   const file = join(directory, 'wallet.sqlite');
   let active = true;
+  let offline = false;
+  let offlineRequests = 0;
   let address = '';
   let previous: InstanceType<typeof bitcoin.Transaction> | undefined;
   let submitted: InstanceType<typeof bitcoin.Transaction> | undefined;
   const fetcher: typeof fetch = async (input, init) => {
+    if (offline) { offlineRequests++; throw new Error('Offline'); }
     const url = String(input);
     assert(url.startsWith(network.endpoint + '/'));
     const path = url.slice(network.endpoint.length);
@@ -1763,11 +1766,13 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
   const preview = () => owner.previewUtxoImport({ privateKey: revealed.privateKey }, owner.getSnapshot().revision,
     owner.getCatalogue()!.revision, new AbortController().signal, createTestPrivateAuthentication(check), check);
   active = false;
-  await assert.rejects(preview());
-  active = true;
+  offline = true;
   assert.equal(await preview(), address);
   await owner.importAccount({ privateKey: revealed.privateKey, label: 'Restored payment', expectedAddress: address },
     owner.getSnapshot().revision, owner.getCatalogue()!.revision, new AbortController().signal, createTestPrivateAuthentication(check));
+  assert.equal(offlineRequests, 0);
+  offline = false;
+  active = true;
   assert.equal(owner.getSnapshot().account!.address, address);
   assert.equal(await paymentCommitmentFor(owner.getCatalogue()!.active.accountId), paymentCommitment);
   previous = new bitcoin.Transaction();

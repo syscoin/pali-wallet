@@ -1,3 +1,5 @@
+import { p2mrAddressChain } from '../../../../source/shared/p2mrPublication';
+import { useNativeP2MRPublication } from './useNativeP2MRPublication';
 import { WalletBackHandler as BackHandler } from '../ui/WalletBackHandler';
 import { WalletModal as Modal } from '../ui/WalletModal';
 import { CopyableAddress } from './CopyableAddress';
@@ -35,6 +37,7 @@ import { useNativeTranslation } from '../platform/localization';
 
 export type NativePortfolioProps = {
   source: PublicCustodySource;
+  getP2MRPaymentActive?(signal: AbortSignal, address?: string): Promise<boolean>;
   hardwareRequest?: React.ReactNode;
   smartAccount?: NativeCatalogueAccount['smartAccount'];
   onRefreshSmartAccount?(): Promise<void>;
@@ -74,7 +77,7 @@ type ReceiveWarning = ReceiveAcknowledgement & Readonly<{ account: NativePortfol
 const scopeOf = (account: NativePortfolioAccount) => `${account.revision}:${account.network}:${account.address}`;
 
 /** Only the custody authority's public account projection reaches this screen. */
-export function NativePortfolio({ hardwareRequest, source, smartAccount, onRefreshSmartAccount, onDeploySmartAccount, onUseWalletAuthenticator, onManageSlhDsa, onManageSmartAccountModules, onExit, onLock, onViewRecovery, onBackup, onSecurity, onSend, onSendSpt, onSendToken, onSendCollectible, reader, accountLabel = 'Account 1', onManageAccounts, onManageNetworks, onChangeReceiveNetwork, initialReceive, onReceiveIntentConsumed, onReceiveWarningChange, onActivity, tokenView, navigation, onOverviewBack, openReceive, initialTokenContract }: Props) {
+export function NativePortfolio({ hardwareRequest, source, getP2MRPaymentActive, smartAccount, onRefreshSmartAccount, onDeploySmartAccount, onUseWalletAuthenticator, onManageSlhDsa, onManageSmartAccountModules, onExit, onLock, onViewRecovery, onBackup, onSecurity, onSend, onSendSpt, onSendToken, onSendCollectible, reader, accountLabel = 'Account 1', onManageAccounts, onManageNetworks, onChangeReceiveNetwork, initialReceive, onReceiveIntentConsumed, onReceiveWarningChange, onActivity, tokenView, navigation, onOverviewBack, openReceive, initialTokenContract }: Props) {
   const balanceReader = useMemo(() => reader ?? createBalanceReader({ fetch: walletFetch, registrations: () => source.getCatalogue?.()?.networks }), [reader, source]);
   const model = useMemo(() => new NativePortfolioController(source, balanceReader), [source, balanceReader]);
   const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
@@ -96,10 +99,10 @@ export function NativePortfolio({ hardwareRequest, source, smartAccount, onRefre
     setNativeDetailOwner(current => current === nativeDetailContext ? null : current);
   }, [nativeDetailContext]);
   const scope = snapshot.account ? scopeOf(snapshot.account) : 'unavailable';
-  return <NativePortfolioContent nativeDetail={nativeDetail} openNativeDetail={openNativeDetail} closeNativeDetail={closeNativeDetail} initialTokenContract={initialTokenContract} onOverviewBack={onOverviewBack} openReceive={openReceive} initialReceive={initialReceive} onReceiveIntentConsumed={onReceiveIntentConsumed} onReceiveWarningChange={onReceiveWarningChange} onChangeReceiveNetwork={onChangeReceiveNetwork} hardwareRequest={hardwareRequest} smartAccount={smartAccount} onRefreshSmartAccount={onRefreshSmartAccount} onDeploySmartAccount={onDeploySmartAccount} onUseWalletAuthenticator={onUseWalletAuthenticator} onManageSlhDsa={onManageSlhDsa} onManageSmartAccountModules={onManageSmartAccountModules} key={scope} model={model} snapshot={snapshot} backupRequired={custody.backup === 'unconfirmed'} requiresBackup={requiresBackup} onExit={onExit} onLock={onLock} onViewRecovery={onViewRecovery} onBackup={onBackup} onSecurity={onSecurity} onSend={onSend} onSendSpt={onSendSpt} onSendToken={onSendToken} onSendCollectible={onSendCollectible} accountLabel={accountLabel} onManageAccounts={onManageAccounts} onManageNetworks={onManageNetworks} onActivity={onActivity} tokenView={tokenView} navigation={navigation} />;
+  return <NativePortfolioContent getP2MRPaymentActive={getP2MRPaymentActive} nativeDetail={nativeDetail} openNativeDetail={openNativeDetail} closeNativeDetail={closeNativeDetail} initialTokenContract={initialTokenContract} onOverviewBack={onOverviewBack} openReceive={openReceive} initialReceive={initialReceive} onReceiveIntentConsumed={onReceiveIntentConsumed} onReceiveWarningChange={onReceiveWarningChange} onChangeReceiveNetwork={onChangeReceiveNetwork} hardwareRequest={hardwareRequest} smartAccount={smartAccount} onRefreshSmartAccount={onRefreshSmartAccount} onDeploySmartAccount={onDeploySmartAccount} onUseWalletAuthenticator={onUseWalletAuthenticator} onManageSlhDsa={onManageSlhDsa} onManageSmartAccountModules={onManageSmartAccountModules} key={scope} model={model} snapshot={snapshot} backupRequired={custody.backup === 'unconfirmed'} requiresBackup={requiresBackup} onExit={onExit} onLock={onLock} onViewRecovery={onViewRecovery} onBackup={onBackup} onSecurity={onSecurity} onSend={onSend} onSendSpt={onSendSpt} onSendToken={onSendToken} onSendCollectible={onSendCollectible} accountLabel={accountLabel} onManageAccounts={onManageAccounts} onManageNetworks={onManageNetworks} onActivity={onActivity} tokenView={tokenView} navigation={navigation} />;
 }
 
-function NativePortfolioContent({ nativeDetail, openNativeDetail, closeNativeDetail, hardwareRequest, model, snapshot, backupRequired, requiresBackup, smartAccount, onRefreshSmartAccount, onDeploySmartAccount, onUseWalletAuthenticator, onManageSlhDsa, onManageSmartAccountModules, onExit, onLock, onViewRecovery, onBackup, onSecurity, onSend, onSendSpt, onSendToken, onSendCollectible, accountLabel, onManageAccounts, onManageNetworks, onChangeReceiveNetwork, initialReceive, onReceiveIntentConsumed, onReceiveWarningChange, onActivity, tokenView, navigation, onOverviewBack, openReceive, initialTokenContract }: Omit<Props, 'source' | 'reader' | 'accountLabel'> & {
+function NativePortfolioContent({ getP2MRPaymentActive, nativeDetail, openNativeDetail, closeNativeDetail, hardwareRequest, model, snapshot, backupRequired, requiresBackup, smartAccount, onRefreshSmartAccount, onDeploySmartAccount, onUseWalletAuthenticator, onManageSlhDsa, onManageSmartAccountModules, onExit, onLock, onViewRecovery, onBackup, onSecurity, onSend, onSendSpt, onSendToken, onSendCollectible, accountLabel, onManageAccounts, onManageNetworks, onChangeReceiveNetwork, initialReceive, onReceiveIntentConsumed, onReceiveWarningChange, onActivity, tokenView, navigation, onOverviewBack, openReceive, initialTokenContract }: Omit<Props, 'source' | 'reader' | 'accountLabel'> & {
   model: NativePortfolioController; snapshot: NativePortfolioSnapshot; accountLabel: string;
   backupRequired: boolean; requiresBackup(): boolean;
   nativeDetail: boolean; openNativeDetail(account: NativePortfolioAccount): void; closeNativeDetail(): void;
@@ -132,7 +135,9 @@ function NativePortfolioContent({ nativeDetail, openNativeDetail, closeNativeDet
   const networkName = network.name;
   const symbol = network.symbol;
   const scope = account ? scopeOf(account) : null;
-  const canReceive = !!account && (!utxo || canUseUtxoCustodyAddress(account.address, utxo));
+  const paymentChain = p2mrAddressChain(account?.address);
+  const publication = useNativeP2MRPublication(account?.address, JSON.stringify([scope, receiveScope, nativeDetail]), getP2MRPaymentActive);
+  const canReceive = !!account && publication.canShow(account.address) && (!utxo || canUseUtxoCustodyAddress(account.address, utxo));
   const receiving = canReceive && receiveScope === scope && (!backupRequired || acknowledgedReceiveScope?.scope === scope && acknowledgedReceiveScope.model === model);
   const warning = receiveWarning?.scope === scope && receiveWarning.model === model ? receiveWarning : null;
   useLayoutEffect(() => {
@@ -195,7 +200,8 @@ function NativePortfolioContent({ nativeDetail, openNativeDetail, closeNativeDet
     const request = ++lifecycle.current.epoch;
     setPendingAction(kind); setFeedback(null);
     try {
-      if (!model.isCurrent(current)) return;
+      if (paymentChain && !(await publication.check()) || !model.isCurrent(current) ||
+          !lifecycle.current.alive || lifecycle.current.epoch !== request || AppState.currentState !== 'active') return;
       let completed = true;
       if (kind === 'copy') {
         const copied = await Clipboard.setStringAsync(current.address);

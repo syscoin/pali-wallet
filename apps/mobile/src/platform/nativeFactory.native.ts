@@ -54,9 +54,7 @@ import { createErc20Reader } from '../portfolio/erc20ReadRpc.ts';
 import { createNftEnumerationReader, createNftOwnershipReader } from '../portfolio/nftOwnershipReadRpc.ts';
 import { createOwnedTokenReader } from '../portfolio/ownedTokenReader.ts';
 import { findUtxoNetwork, hasUtxoEndpointOverride, type UtxoNetwork } from '../core/utxoNetworks.ts';
-import { createOwnedUtxoBlockbookRead } from '../../../../source/wallet/utxoBlockbookReads.ts';
-import { p2mrPaymentNetwork } from '../../../../source/utils/syscoinPsbtReview.ts';
-import { exactUtxoResponseFetch } from '../core/utxoReadSession.ts';
+import { exactUtxoResponseFetch, readNativeP2MRPaymentActive } from '../core/utxoReadSession.ts';
 import { createNativeUtxoActivity } from '../custody/utxoActivity.ts';
 import { createUtxoActivityReader } from '../core/utxoActivity.ts';
 import { createUtxoBalanceReader } from '../core/utxoBalanceReader.ts';
@@ -502,20 +500,15 @@ export function createNativeWalletControllers() {
       }
       return authority.manageAccounts(...args);
     },
-    getP2MRPaymentActive: async (signal: AbortSignal) => {
+    getP2MRPaymentActive: async (signal: AbortSignal, address?: string) => {
       const catalogue = authority.getCatalogue(), revision = authority.getSnapshot().revision;
       const network = catalogue && findUtxoNetwork(catalogue.active.networkId, catalogue.utxoNetworks);
-      if (!network || !p2mrPaymentNetwork(network)) throw new CustodyOperationError('NOT_READY');
+      if (!network) throw new CustodyOperationError('NOT_READY');
       const guard = () => {
         if (authority.getSnapshot().revision !== revision || authority.getCatalogue() !== catalogue)
           throw new CustodyOperationError('CANCELLED');
       };
-      const fetchStatus = exactUtxoResponseFetch(walletFetch);
-      const read = createOwnedUtxoBlockbookRead({ kind: 'status', url: network.endpoint }, signal, guard, (input, init) => {
-        if (typeof input !== 'string' || !init) throw new CustodyOperationError('INVALID_INPUT');
-        return fetchStatus(input, init);
-      });
-      return read.getP2MRPaymentActive(network.genesisHash);
+      return readNativeP2MRPaymentActive(network, address, signal, guard, walletFetch);
     },
     supportsSmartAccounts: () => runtime?.accounts?.supportsSmartAccounts?.() === true,
     cancel: () => authority.cancelAccountOperation(),

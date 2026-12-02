@@ -103,6 +103,19 @@ export class SharedSentryVoteApprovals {
       throw new Error(
         'Sentry service could not verify the registered proposal.'
       );
+    if (
+      request.chain.era === 'pq-v4' &&
+      (!Array.isArray(context.nodes) ||
+        context.nodes.some(
+          (node) =>
+            typeof node.ownerCommitment !== 'string' ||
+            !/^[0-9a-f]{64}$/.test(node.ownerCommitment) ||
+            /^0+$/.test(node.ownerCommitment)
+        ))
+    )
+      throw new Error(
+        'The current Sentry owner commitment could not be verified'
+      );
     // Time is a wallet observation, not a server-controlled authorization window.
     return {
       settings,
@@ -176,6 +189,15 @@ export class SharedSentryVoteApprovals {
       const key = pq
         ? pqKeys.get(node.votingKeyId)
         : votingKeys.find((item) => item.publicKey === publicKey);
+      if (
+        pq &&
+        key &&
+        sentryP2MRRoot(request.chain.genesisHash, 'owner', key.publicKey) ===
+          node.ownerCommitment
+      )
+        throw new Error(
+          'The selected voting key exposes the current Sentry owner key'
+        );
       const address =
         key || pq
           ? null

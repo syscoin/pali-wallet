@@ -1,3 +1,4 @@
+import { p2mrAddressChain } from '../../../shared/p2mrPublication';
 import { runSentryCrypto } from 'utils/sentry/workerClient';
 import { bindP2MRPaymentSigner } from '../../../wallet/p2mrPaymentSigner';
 // Removed unused import: ethErrors
@@ -8900,9 +8901,16 @@ class MainController {
     return importedAccount;
   }
 
-  public async getP2MRPaymentActive() {
+  public async getP2MRPaymentActive(address?: string) {
     const { assertCurrent } = this.accountMutationContext();
     const network = store.getState().vault.activeNetwork;
+    if (
+      address !== undefined &&
+      (p2mrAddressChain(address) !== network.chainId ||
+        network.kind !== INetworkType.Syscoin ||
+        network.slip44 !== (network.chainId === 57 ? 57 : 1))
+    )
+      return false;
     const guard = () => {
       assertCurrent();
       if (store.getState().vault.activeNetwork !== network)

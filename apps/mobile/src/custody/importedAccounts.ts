@@ -1,10 +1,10 @@
 import { isP2MRPaymentBackup } from '../../../../source/shared/utxoPrivateKey.ts';
-export { isP2MRPaymentBackup } from '../../../../source/shared/utxoPrivateKey.ts';
 import { computeAddress } from 'ethers/transaction';
 import { SigningKey } from 'ethers/crypto';
 import { nativeAccountId } from './accountIdentity.ts';
 import { UTXO_IMPORT_TYPES, type UtxoImportAddressType } from '../core/utxoAddresses.ts';
 import type { NativePrivateAuthentication, NativePrivateAuthenticationScope } from './privateAuthentication.ts';
+export { isP2MRPaymentBackup } from '../../../../source/shared/utxoPrivateKey.ts';
 
 export type ImportedKeyIdentity = Readonly<{ id: string; index: number; address: string; publicKey: string }>;
 export type NativeUtxoImportDraft = Readonly<{ privateKey: string; utxoAddressType?: UtxoImportAddressType }>;

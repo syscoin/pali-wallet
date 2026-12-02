@@ -3630,12 +3630,8 @@ export function createKeyringRuntimeFactory(
               const { privateKey, utxoAddressType } = normalizeUtxoImport(input);
               if (!supportsUtxoSoftwareCustody(network, utxoAddressType === 'p2tr' ? 1 : 0))
                 throw new KeyringRuntimeError('INVALID_INPUT');
-              if (isP2MRPaymentBackup(privateKey)) {
-                if (!p2mrPaymentNetwork(network)) throw new KeyringRuntimeError('INVALID_INPUT');
-                const read = createOwnedUtxoBlockbookRead({ kind: 'status', url: network.endpoint },
-                  signal, guard, dependencies.utxoFetch);
-                await read.assertP2MRPaymentActive(network.genesisHash);
-              }
+              if (isP2MRPaymentBackup(privateKey) && !p2mrPaymentNetwork(network))
+                throw new KeyringRuntimeError('INVALID_INPUT');
               guard();
               const account = await withSoftwareSecret('account-change', signal, guard,
                 () => ring.importAccount(privateKey, undefined, utxoAddressType ? { utxoAddressType } : undefined), null, null, { authentication, assertCurrent: checkOwnership }, true);
@@ -3716,12 +3712,6 @@ export function createKeyringRuntimeFactory(
                       catalogueSnapshot.active.networkId !== networkId) throw new KeyringRuntimeError('CANCELLED');
                   if (catalogueSnapshot.accounts.some((account) => account.address === request.expectedAddress))
                     throw new KeyringRuntimeError('DUPLICATE_ACCOUNT');
-                  if (utxo && isP2MRPaymentBackup(request.privateKey)) {
-                    const read = createOwnedUtxoBlockbookRead({ kind: 'status', url: utxo.endpoint },
-                      cancellation.signal, guard, dependencies.utxoFetch!);
-                    await read.assertP2MRPaymentActive(utxo.genesisHash);
-                    guard();
-                  }
                   const created = await withSoftwareSecret('account-change', cancellation.signal, guard, async () => {
                     importEntered = true;
                     const prepared = await importAccountWithRecovery(keyring, { secret: request.privateKey, label: request.label,

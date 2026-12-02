@@ -1,3 +1,5 @@
+import { p2mrAddressChain } from '../../../../source/shared/p2mrPublication';
+import { useNativeP2MRPublication } from './useNativeP2MRPublication';
 import { usePaymentAccountType } from '../../../../source/shared/usePaymentAccountType';
 import { WalletBackHandler as BackHandler } from '../ui/WalletBackHandler';
 import type { TFunction } from 'i18next';
@@ -132,6 +134,8 @@ export function NativeAccounts({
     controller.getSnapshot,
     controller.getSnapshot
   );
+  const savedAddress = snapshot?.accounts.find(account => p2mrAddressChain(account.address))?.address;
+  const { canShow: mayShowAddress } = useNativeP2MRPublication(savedAddress, JSON.stringify([snapshot?.revision, controller.getContextRevision(), form?.kind]), controller.getP2MRPaymentActive);
   const showPaymentTypes = p2mrAvailable && form?.kind === 'create';
   const checkActivation = useCallback(async (signal: AbortSignal) => {
     if (!controller.getP2MRPaymentActive) throw new Error('NOT_READY');
@@ -342,9 +346,9 @@ export function NativeAccounts({
                     : account.type === 'SmartAccount' ? t('mobile.accounts.smart')
                     : account.type === 'Ledger' ? t('mobile.accounts.ledger') : account.type === 'Trezor' ? 'Trezor' : t('mobile.accounts.phrase')}
                 </Text>
-                <Text accessibilityLabel={account.address} style={[s.address, s.listAddress]}>
+                {mayShowAddress(account.address) && <Text accessibilityLabel={account.address} style={[s.address, s.listAddress]}>
                   {account.address.length > 20 ? `${account.address.slice(0, 10)}…${account.address.slice(-6)}` : account.address}
-                </Text>
+                </Text>}
               </IdlePressable>
               <View style={s.actions}>
                 <IconButton
@@ -433,7 +437,7 @@ export function NativeAccounts({
             />
           ) : form ? (
             <>
-              {!!form.address && (
+              {!!form.address && mayShowAddress(form.address) && (
                 <Card style={s.identity}>
                   <Text style={s.name}>{form.label}</Text>
                   <Text selectable style={s.address}>

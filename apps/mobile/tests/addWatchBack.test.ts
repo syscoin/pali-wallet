@@ -403,7 +403,7 @@ async function fixture(path: 'app' | 'accounts', order: 'parent-first' | 'child-
     react: render.api, 'react-native': native, 'react-native-safe-area-context': safeArea,
     'expo-status-bar': { StatusBar: 'StatusBar' }, 'expo-clipboard': {}, 'react-native-qrcode-svg': 'QRCode', './src/ui': ui,
     './src/screens/Onboarding': onboarding, './src/screens/NativeWallet': {}, './src/screens/WalletAccounts': accounts,
-    './src/screens/WatchSession': {}, './src/core/watchAccounts': { WatchAccounts }, './src/core/accountDirectory': {},
+    './src/platform/http': {}, './src/screens/WatchSession': {}, './src/core/watchAccounts': { WatchAccounts }, './src/core/accountDirectory': {},
     './src/screens/NetworkSourceSheet': { NetworkSourceSheet: 'NetworkSourceSheet' },
     './src/notifications/choices': { watchNotificationChoices },
     './src/notifications/permissionReturn': { NotificationPermissionReturn },

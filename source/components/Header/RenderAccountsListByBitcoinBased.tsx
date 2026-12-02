@@ -1,3 +1,5 @@
+import { p2mrAddressChain } from '../../shared/p2mrPublication';
+import { useP2MRAccountListPublication } from 'hooks/useP2MRPublication';
 /* eslint-disable react/prop-types */
 import { Menu } from '@headlessui/react';
 import React, {
@@ -191,12 +193,30 @@ const RenderAccountsListByBitcoinBased =
       [activeAccount]
     );
 
+    const publication = useP2MRAccountListPublication(
+      accounts,
+      activeNetwork.chainId,
+      JSON.stringify([
+        activeNetwork.kind,
+        activeNetwork.chainId,
+        activeNetwork.url,
+        activeAccount,
+        backgroundSwitching,
+      ])
+    );
     const handleCopyAddress = useCallback(
       async (key: string, address: string) => {
         const sequence = ++copySequenceRef.current;
         if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
         setCopiedKey(null);
         try {
+          if (
+            p2mrAddressChain(address) &&
+            (!(await publication.check()) ||
+              sequence !== copySequenceRef.current ||
+              !mountedRef.current)
+          )
+            return;
           await navigator.clipboard.writeText(address);
           if (sequence !== copySequenceRef.current) return;
           // Keyboard activation closes the menu before clipboard completion.
@@ -215,7 +235,7 @@ const RenderAccountsListByBitcoinBased =
             alert.error(t('transactions.copyFailed'));
         }
       },
-      [alert, t]
+      [alert, t, publication.check]
     );
 
     // Memoized account rendering to prevent recreation
@@ -383,17 +403,22 @@ const RenderAccountsListByBitcoinBased =
             .map((account, index) => ({
               account,
               accountType: accountType as KeyringAccountType,
-              address: canPublishAccountAddress(
-                account,
-                accountType,
-                activeNetwork.chainId
-              )
-                ? account.address
-                : undefined,
+              address:
+                (!p2mrAddressChain(account.address) ||
+                  (p2mrAddressChain(account.address) ===
+                    activeNetwork.chainId &&
+                    publication.active)) &&
+                canPublishAccountAddress(
+                  account,
+                  accountType,
+                  activeNetwork.chainId
+                )
+                  ? account.address
+                  : undefined,
               index,
             }))
         ),
-      [accounts, activeNetwork.chainId, activeNetwork.kind]
+      [accounts, activeNetwork, publication.active]
     );
 
     const isAnySwitching = backgroundSwitching || switchingAccount !== null;

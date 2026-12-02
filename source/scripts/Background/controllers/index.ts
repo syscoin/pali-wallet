@@ -192,7 +192,8 @@ const MasterController = (
     dapp = Object.freeze(
       DAppController(
         () => wallet?.isUnlocked() === true,
-        () => wallet?.getWalletStateGeneration() ?? 0
+        () => wallet?.getWalletStateGeneration() ?? 0,
+        (address) => wallet.getP2MRPaymentActive(address)
       )
     );
     wallet = new MainController();

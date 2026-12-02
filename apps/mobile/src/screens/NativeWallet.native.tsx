@@ -1912,7 +1912,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   if ((stage === 'choose' || stage === 'connections') && snapshot.phase === 'ready' && connectionView && connectionSnapshot?.callsStatus)
     return <NativeCallsStatus key={connectionSnapshot.callsStatus.id} view={connectionSnapshot.callsStatus} controller={connectionView} />;
   if (stage === 'connections' && snapshot.phase === 'ready' && connectionView)
-    return <NativeConnections controller={connectionView} incomingPairing={incomingPairing} onPairingHandled={onPairingHandled}
+    return <NativeConnections controller={connectionView} getP2MRPaymentActive={accountView?.getP2MRPaymentActive} incomingPairing={incomingPairing} onPairingHandled={onPairingHandled}
       initialScan={scanIntentExpiresAt !== null} onScanStarted={scanStarted} onScanFinished={scanFinished} onBack={() => {
       scanFinished();
       if (incomingPairing) onPairingHandled?.(incomingPairing.id);
@@ -1926,7 +1926,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       setStage(removalScope.local.authority.getSnapshot().phase === 'ready' ? 'security' : 'choose');
     }} onContinue={(outcome) => finishRemoval(removalScope, outcome)} />;
   if (stage === 'accounts' && accounts && snapshot.phase !== 'authenticating')
-    return <WalletAccounts {...accounts} catalogue={catalogue} active={catalogue ? nativeAccountSelection(catalogue.active.accountId) : null}
+    return <WalletAccounts {...accounts} getP2MRPaymentActive={accountView?.getP2MRPaymentActive} catalogue={catalogue} active={catalogue ? nativeAccountSelection(catalogue.active.accountId) : null}
       onBack={() => { onExplicitNavigation?.(); closeStage(); }} onSelect={async (selection) => {
         if (selection.kind === 'watch') { selectWatch(selection); return; }
         const origin = rootOrigin.current, local = controllersRef.current, captured = epoch.current;
@@ -2226,7 +2226,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   else if (snapshot.phase === 'ready' && publicSource) {
     const onAccounts = () => openStage(accounts ? 'accounts' : 'manage-hd');
     let content: React.ReactNode;
-    if (shell.tab === 'wallet') content = <NativePortfolioRoute onReceiveWarningChange={onReceiveWarningChange} onSourceNavigationChange={onSourceNavigationChange} overview={utxo ? null : accountPortfolio} selectNetwork={selectPortfolioNetwork} sendFrom={sendFromPortfolio} detail={visiblePortfolioDetail} closeDetail={() => setPortfolioDetail(null)} navigateDetail={openPortfolioDetail} navigateActivity={openPortfolioActivity} cancelSelection={() => { if (accountNavigation.current) revoke(); else controllersRef.current?.authority.cancelAccountOperation(); }}
+    if (shell.tab === 'wallet') content = <NativePortfolioRoute getP2MRPaymentActive={accountView?.getP2MRPaymentActive} onReceiveWarningChange={onReceiveWarningChange} onSourceNavigationChange={onSourceNavigationChange} overview={utxo ? null : accountPortfolio} selectNetwork={selectPortfolioNetwork} sendFrom={sendFromPortfolio} detail={visiblePortfolioDetail} closeDetail={() => setPortfolioDetail(null)} navigateDetail={openPortfolioDetail} navigateActivity={openPortfolioActivity} cancelSelection={() => { if (accountNavigation.current) revoke(); else controllersRef.current?.authority.cancelAccountOperation(); }}
     hardwareRequest={trezorView ? <NativeTrezorResumeNotice controller={trezorView} onResume={() => openStage('trezor')} /> : undefined}
     smartAccount={selectedCatalogueAccount?.smartAccount}
     onRefreshSmartAccount={selectedCatalogueAccount?.smartAccount ? refreshVisibleSmartAccount : undefined}

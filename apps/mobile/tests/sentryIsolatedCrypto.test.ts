@@ -18,10 +18,7 @@ import {
   readNativeSentryMessage,
   NATIVE_SENTRY_MESSAGE_LIMIT,
 } from '../../../source/scripts/privacyProver/nativeSentryProtocol.ts';
-import type {
-  SentryCryptoJob,
-  SentryCryptoResult,
-} from '../../../source/wallet/sentryCryptoJobs.ts';
+import type { SentryCryptoJob } from '../../../source/wallet/sentryCryptoJobs.ts';
 
 const ID = '00000000-0000-4000-8000-000000000001';
 const SECRET = '37'.repeat(48) + 'df7468cb62f0ff4e6ec27cbe18019216';
@@ -231,9 +228,12 @@ test('isolated Sentry validates a pinned PQ vote and returns the funding envelop
     signal: 'funding', outcome: 'yes', timestamp: 1700000000,
   };
   const context = { chain, signingBlock, now: request.timestamp, proposalHash: request.proposalHash,
-    nodes: [{ ...node, valid: true as const, votingKeyVersion: 4, votingKeyActivatedHeight: 1700, ownerEnrolledHeight: 1650,
+    nodes: [{ ...node, valid: true as const, votingKeyVersion: 4, votingKeyActivatedHeight: 1700, ownerEnrolledHeight: 1650, ownerCommitment: '23'.repeat(32),
       votingKeyId: sentryP2MRRoot(chain.genesisHash, 'voting', PUBLIC) }] };
   assert.deepEqual(await execute({ type: 'validateVote', request }), request);
+  await assert.rejects(execute({ type: 'validateVote', request: { ...request,
+    nodes: [{ ...node, ownerCommitment: '23'.repeat(32) }] } }));
+
   const result = await execute<SentryGovernanceVoteResponse>({ type: 'signVote', request, context,
     proTxHash: node.proTxHash, key: { role: 'voting', scheme: 'slh-dsa-shake-128s',
       publicKey: PUBLIC, secretKey: SECRET } });

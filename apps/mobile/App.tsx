@@ -45,6 +45,8 @@ import { isNotificationPermissionPromptActive, nativeActivityNotifications } fro
 import { watchNotificationChoices } from './src/notifications/choices';
 import { NotificationPermissionReturn, type NotificationReturn } from './src/notifications/permissionReturn';
 import type { NativeNotificationScope, NotificationPermissionResult } from './src/notifications/types';
+import { readWatchP2MRPaymentActive } from './src/core/utxoReadSession';
+import { walletFetch } from './src/platform/http';
 import { WalletAccounts } from './src/screens/WalletAccounts';
 import { WatchSession } from './src/screens/WatchSession';
 import { WatchAccounts } from './src/core/watchAccounts';
@@ -796,7 +798,10 @@ function AppContent({ availableWatchNetworks }: AppProps) {
     networkSettings: watchUtxoNetworkSettings,
     onNetworksChanged: async () => { await loadAccounts(); },
   } : {};
-  const accountActions = { ...watchNetworkActions, watch: watchState, watchConnection: { status: watchConnection, accountIds: watchAuthority?.getSnapshot().accounts.map(account => account.id) ?? [] }, onAdd: addAccount, onRename: renameWatch, onRemove: removeWatch, onRetry: async () => { await loadAccounts(); setStartupError(''); }, availableWatchNetworks };
+  const accountActions = { ...watchNetworkActions, watchGeneration: snapshot.generation,
+    getWatchP2MRPaymentActive: async (network: NetworkId, address: string, signal: AbortSignal) =>
+      !!watchAuthority && authority.current === watchAuthority && await readWatchP2MRPaymentActive(watchAuthority, network, address, signal, walletFetch)
+        && authority.current === watchAuthority, watch: watchState, watchConnection: { status: watchConnection, accountIds: watchAuthority?.getSnapshot().accounts.map(account => account.id) ?? [] }, onAdd: addAccount, onRename: renameWatch, onRemove: removeWatch, onRetry: async () => { await loadAccounts(); setStartupError(''); }, availableWatchNetworks };
   const selectionNotice = selectionError ? <Notice title={nativeI18n.t('mobile.shellViews.app.accountChoiceNotSaved')} body={selectionError} tone="amber" /> : null;
   if (route === 'native') return <><NativeWalletScreen onExit={exit} incomingPairing={incomingPairing} onPairingHandled={pairingHandled}
     initialAccountId={requestedHdId} initialSetup={initialSetup} onWalletRemoved={walletRemoved}

@@ -1,13 +1,12 @@
 import { id } from 'ethers/hash';
 import { parseNativeAccountId } from './accountIdentity.ts';
 import type { NativeCustodyAuthority } from './authority.ts';
-import { isP2MRPaymentAddress } from '../core/utxoAddresses.ts';
+import { isP2MRPaymentAddress, normalizeUtxoAddress } from '../core/utxoAddresses.ts';
 import { isP2MRPaymentBackup, isUtxoAccountPrivateKey, isUtxoWifText } from './importedAccounts.ts';
 import { getNativeNetwork } from './networkContext.ts';
 import type { NativeWalletCatalogueSnapshot } from './walletCatalogue.ts';
 import { CustodyRuntimeError } from './types.ts';
 import { normalizePublicAddress } from '../core/addresses.ts';
-import { normalizeUtxoAddress } from '../core/utxoAddresses.ts';
 import { findUtxoNetwork, getUtxoSdkNetwork, type UtxoNetwork } from '../core/utxoNetworks.ts';
 import { decodeStorageValue, encodeStorageValue } from '../storage/json.ts';
 import { createNativePrivateAuthenticationScope, type NativePrivateAuthenticationScope } from './privateAuthentication.ts';

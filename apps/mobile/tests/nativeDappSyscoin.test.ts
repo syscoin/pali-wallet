@@ -11,7 +11,7 @@ import type { NativeConnectionAccount } from '../src/connections/host.ts';
 
 const network = getUtxoNetwork('syscoin'), identifier = parseUtxoPublicIdentifier(XPUB, network);
 const account: NativeConnectionAccount = { id: 'hd:57:0', index: 0, type: 'HDAccount', xpub: identifier.identifier, address: identifier.address, label: 'Syscoin account' };
-function fixture(fault?: 'genesis' | 'owner') {
+function fixture(fault?: 'genesis' | 'owner' | 'redirect', paymentActive?: boolean) {
   let valid = true;
   const calls: string[] = [], publicCalls: unknown[] = [];
   const check = () => { if (!valid) throw new Error('CONTEXT_CHANGED'); };
@@ -23,12 +23,18 @@ function fixture(fault?: 'genesis' | 'owner') {
       calls.push(url); const route = new URL(url).pathname;
       if (fault === 'owner') valid = false;
       let result: unknown;
-      if (route === '/api/v2/' || route === '/api/v2') result = metadata(network);
+      if (route === '/api/v2/' || route === '/api/v2') {
+        const status = metadata(network);
+        result = paymentActive === undefined ? status : { ...status, backend: { ...status.backend, blocks: 123,
+          p2mr: { genesisHash: fault === 'genesis' ? 'ff'.repeat(32) : network.genesisHash, nextBlockHeight: 124, preparationActive: paymentActive } } };
+      }
       else if (route === '/api/v2/block-index/0') result = { blockHash: fault === 'genesis' ? network.genesisHash.slice(0, 32) + 'ff'.repeat(16) : network.genesisHash };
       else if (route.startsWith('/api/v2/block-index/')) result = { blockHash: 'ab'.repeat(32) };
       else if (route.startsWith('/api/v2/xpub/')) result = { txs: 1, unconfirmedTxs: 0, totalPages: 1, transactions: [{ txid: 'cd'.repeat(32), addressValueIn: '0', addressValueOut: '1', localAcknowledgedInputs: { backend: 'private' }, [UTXO_SUMMARY_OBSERVATION]: 'local' }] };
       else throw new Error('Unexpected path');
-      return Response.json(result);
+      const response = Response.json(result);
+      Object.defineProperty(response, 'url', { value: fault === 'redirect' ? url + '/elsewhere' : url });
+      return response;
     },
   });
   return { host, check, calls, publicCalls };
@@ -64,4 +70,16 @@ test('both Syscoin account reads expose only the registered ordinary payment com
     const result = await f.host.read(normalizeDappSyscoinRead(method, []), owner, signal, f.check);
     assert.deepEqual(result, { id: owner.index, label: owner.label, address, xpub: address, paymentCommitment });
   }
+});
+
+test('native provider publishes a payment address only on the live matching registered network', async () => {
+  const address = sentryP2MRAddress(paymentP2MRRoot(network.genesisHash, 'aa'.repeat(32)), 'sys');
+  const status = fixture(undefined, true), signal = new AbortController().signal;
+  await status.host.assertPaymentPublication!(address, signal, status.check);
+  assert.equal(status.calls.length, 1);
+  for (const f of [fixture(undefined, false), fixture('genesis', true), fixture('owner', true), fixture('redirect', true), fixture()])
+    await assert.rejects(f.host.assertPaymentPublication!(address, signal, f.check));
+  const wrongNetwork = fixture(undefined, true);
+  await assert.rejects(wrongNetwork.host.assertPaymentPublication!('tsys1zq', signal, wrongNetwork.check));
+  assert.deepEqual(wrongNetwork.calls, []);
 });
