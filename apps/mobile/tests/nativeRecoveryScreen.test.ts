@@ -986,13 +986,13 @@ for (const wordCount of [12, 24] as const) test(`wallet creation submits ${wordC
     const selector = all(tree).find(node => node.type === 'SegmentedControl');
     assert(selector);
     assert.equal(selector.props.label, 'Recovery phrase length');
-    assert.equal(selector.props.value, 12);
+    assert.equal(selector.props.value, 24);
     const options = selector.props.options as { value: number; label: string }[];
     assert.deepEqual(Array.from(options, option => option.label), ['12 words', '24 words']);
-    if (wordCount === 24) {
-      (selector.props.onChange as (value: number) => void)(24);
+    if (wordCount === 12) {
+      (selector.props.onChange as (value: number) => void)(12);
       tree = f.render();
-      assert.equal(all(tree).find(node => node.type === 'SegmentedControl')?.props.value, 24);
+      assert.equal(all(tree).find(node => node.type === 'SegmentedControl')?.props.value, 12);
     }
     assert.equal(button(tree, 'Create wallet').props.disabled, false);
     press(button(tree, 'Create wallet')); await new Promise(resolve => setImmediate(resolve));

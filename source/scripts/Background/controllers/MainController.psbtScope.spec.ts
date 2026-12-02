@@ -1133,6 +1133,58 @@ describe('PSBT approval context', () => {
     }
   });
 
+  it.each(['abandon '.repeat(11) + 'about', 'abandon '.repeat(23) + 'art'])(
+    'restores successive payment addresses from a fresh phrase-only wallet',
+    async (phrase) => {
+      async function derive(network: typeof state.vault.activeNetwork) {
+        const ring = makePaymentTestKeyring();
+        const vault = {
+          ...state.vault,
+          activeNetwork: network,
+          accounts: {
+            HDAccount: {},
+            Imported: {},
+            Ledger: {},
+            Trezor: {},
+            SmartAccount: {},
+          },
+        };
+        ring.setVaultStateGetter(() => vault);
+        try {
+          await ring.initializeWalletSecurely(phrase, 'synthetic password');
+          const first = await ring.generateP2MRPaymentBackup();
+          const imported = await ring.importAccount(first.backup);
+          Object.assign(vault.accounts.Imported, { 7: imported });
+          const next = await ring.generateP2MRPaymentBackup();
+          expect([
+            first.paymentDerivationIndex,
+            next.paymentDerivationIndex,
+          ]).toEqual([0, 1]);
+          const second = await ring.previewP2MRPaymentBackup(next.backup);
+          expect(imported.address).not.toBe(second.address);
+          return [imported.paymentCommitment, second.paymentCommitment];
+        } finally {
+          await ring.destroy();
+        }
+      }
+      const main = state.vault.activeNetwork;
+      const original = await derive(main);
+      expect(original.every((value) => /^[a-f0-9]{64}$/.test(value))).toBe(
+        true
+      );
+      expect(await derive(main)).toEqual(original);
+      const testnet = {
+        ...main,
+        chainId: 5700,
+        slip44: 1,
+        currency: 'tsys',
+        isTestnet: true,
+      };
+      expect(await derive(testnet)).not.toEqual(original);
+    },
+    90000
+  );
+
   it('quotes and signs a prepared P2MR payment with verified parents and P2MR change', async () => {
     const actualPsbtUtils = jest.requireActual(
       '@sidhujag/sysweb3-keyring/cjs/utils/psbt.js'
@@ -1158,7 +1210,7 @@ describe('PSBT approval context', () => {
     jest.spyOn(PsbtUtils, 'toPali').mockImplementation(actualPsbtUtils.toPali);
     try {
       state.vault.accounts.HDAccount[0] = await ring.initializeWalletSecurely(
-        'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
+        'abandon '.repeat(23) + 'art',
         'synthetic test password'
       );
       const fetch = jest.mocked(globalThis.fetch);

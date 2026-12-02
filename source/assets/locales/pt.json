@@ -685,7 +685,7 @@
   },
   "settings": {
     "createP2MRPaymentAccount": "Criar conta de pagamentos P2MR",
-    "createP2MRPaymentAccountDescription": "Receba e envie SYS com uma chave de pagamento pós-quântica separada. Guarde uma cópia da chave exportada.",
+    "createP2MRPaymentAccountDescription": "Para restaurar esta conta de pagamentos, adicione-a novamente na mesma rede e na mesma ordem. Para frases aleatórias, uma busca quântica requer cerca de 2^64 tentativas com 12 palavras ou 2^128 com 24.",
     "p2mrPaymentPreview": "Endereço de pagamento P2MR na rede {{network}}: {{address}}",
     "clearUtxoActivity": "Limpar atividade",
     "clearUtxoActivityWarning": "Limpar a atividade salva e liberar as entradas reservadas localmente para {{account}} em {{network}}? A atividade será recarregada do Blockbook. As transações pendentes ainda podem ser confirmadas.",

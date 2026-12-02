@@ -685,7 +685,7 @@
   },
   "settings": {
     "createP2MRPaymentAccount": "Create P2MR payment account",
-    "createP2MRPaymentAccountDescription": "Receive and spend SYS with a separate post-quantum payment key. Back up its exported key.",
+    "createP2MRPaymentAccountDescription": "Restore this payment account by adding it again on the same network in the same order. For randomly generated phrases, quantum search takes roughly 2^64 guesses with 12 words or 2^128 with 24.",
     "p2mrPaymentPreview": "P2MR payment address on {{network}}: {{address}}",
     "clearUtxoActivity": "Clear activity",
     "clearUtxoActivityWarning": "Clear saved activity and release local input reservations for {{account}} on {{network}}? Activity will reload from Blockbook. Pending transactions can still confirm.",

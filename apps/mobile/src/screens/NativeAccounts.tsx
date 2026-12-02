@@ -329,7 +329,7 @@ export function NativeAccounts({
                   )}
                 </View>
                 <Text style={s.kind}>
-                  {account.type === 'Imported' ? t('mobile.accounts.imported')
+                  {account.type === 'Imported' && account.paymentDerivationIndex === undefined ? t('mobile.accounts.imported')
                     : account.type === 'SmartAccount' ? t('mobile.accounts.smart')
                     : account.type === 'Ledger' ? t('mobile.accounts.ledger') : account.type === 'Trezor' ? 'Trezor' : t('mobile.accounts.phrase')}
                 </Text>
@@ -464,7 +464,7 @@ export function NativeAccounts({
                   {field(t('mobile.accounts.accountName'), name, setName)}
                   {form.kind !== 'rename' && (
                     <Notice
-                      title={form.kind === 'create-p2mr' ? t('mobile.importAccount.backupTitle') : form.kind === 'create-smart' ? t('mobile.accounts.managed') : t('mobile.accounts.derived')}
+                      title={form.kind === 'create-p2mr' ? t('mobile.accounts.phrase') : form.kind === 'create-smart' ? t('mobile.accounts.managed') : t('mobile.accounts.derived')}
                       body={form.kind === 'create-p2mr' ? t('settings.createP2MRPaymentAccountDescription') : form.kind === 'create-smart' ? t('mobile.accounts.smartBody') : t('mobile.accounts.derivedBody')}
                     />
                   )}

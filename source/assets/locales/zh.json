@@ -685,7 +685,7 @@
   },
   "settings": {
     "createP2MRPaymentAccount": "创建 P2MR 支付账户",
-    "createP2MRPaymentAccountDescription": "使用独立的后量子支付密钥接收和发送 SYS。请备份导出的密钥。",
+    "createP2MRPaymentAccountDescription": "恢复时，请在同一网络上按原顺序再次添加付款账户。对于随机生成的助记词，量子搜索所需的尝试次数在 12 个词时约为 2^64，在 24 个词时约为 2^128。",
     "p2mrPaymentPreview": "{{network}} 上的 P2MR 支付地址：{{address}}",
     "clearUtxoActivity": "清除活动记录",
     "clearUtxoActivityWarning": "清除 {{account}} 在 {{network}} 上保存的活动记录并解除本地输入锁定？活动记录将从 Blockbook 重新加载。待处理交易仍可能获得确认。",

@@ -5,7 +5,7 @@ import type { NativePrivateAuthenticationScope } from '../custody/privateAuthent
 import { allowsPrivateAuthenticationInterruption } from './privateAuthenticationLifecycle';
 import { NativeInfrastructure as NativeInfrastructureScreen } from './NativeInfrastructure';
 import { PALI_RECOVERY_ALERTS_URL } from '../../../../source/shared/smartAccountLinks.ts';
-import { GENERATED_PHRASE_WORD_COUNTS, type GeneratedPhraseWordCount } from '../../../../source/shared/recoveryPhrase';
+import { DEFAULT_GENERATED_PHRASE_WORD_COUNT, GENERATED_PHRASE_WORD_COUNTS, type GeneratedPhraseWordCount } from '../../../../source/shared/recoveryPhrase';
 import { getNativeGuardianRecoveryChoices } from '../smartAccount/guardianRecovery';
 import { NativeNoteMaintenance } from './NativeNoteMaintenance';
 import { NativePrivacyControls } from './NativePrivacyControls';
@@ -337,7 +337,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   const closePrivateLeaf = useCallback(() => setStage('private-notes'), []);
   const [authenticationStatus, setAuthenticationStatus] = useState<'ready' | 'missing' | 'unsupported' | null>(null);
   const [credentialPresent, setCredentialPresent] = useState<boolean | null>(null);
-  const [creationWordCount, setCreationWordCount] = useState<GeneratedPhraseWordCount>(12);
+  const [creationWordCount, setCreationWordCount] = useState<GeneratedPhraseWordCount>(DEFAULT_GENERATED_PHRASE_WORD_COUNT);
   const [phrase, setPhrase] = useState('');
   const [presentation, setPresentation] = useState<SeedBackupPresentation | null>(null);
   const backupCopyOwner = useRef<{ local: Controllers; epoch: number; presentation: SeedBackupPresentation } | null>(null);
@@ -1787,7 +1787,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       <Header title={t("mobile.walletViews.setUpYourWallet")} onBack={exit} />
       <Text style={styles.muted}>{t("mobile.walletViews.createAWalletOrBringOneYouAlreadyUse")}</Text>
       <Card>
-        <Row title={t("mobile.walletViews.createAWallet")} subtitle={t("mobile.walletViews.startWithANewRecoveryPhrase")} icon="plus" onPress={() => { setCreationWordCount(12); setStage('create'); }} />
+        <Row title={t("mobile.walletViews.createAWallet")} subtitle={t("mobile.walletViews.startWithANewRecoveryPhrase")} icon="plus" onPress={() => { setCreationWordCount(DEFAULT_GENERATED_PHRASE_WORD_COUNT); setStage('create'); }} />
         <Row title={t("mobile.walletViews.importExistingWallet")} subtitle={t("mobile.walletViews.useYourRecoveryPhrase")} icon="key" onPress={() => setStage('import')} last={!accounts} />
         {accounts && <Row title={t("mobile.welcome.watch")} subtitle={t("mobile.walletViews.followAnAddressWithoutItsPrivateKeys")} icon="eye" onPress={() => setStage('accounts')} last />}
       </Card>

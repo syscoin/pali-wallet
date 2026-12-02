@@ -1738,7 +1738,7 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
   t.after(async () => { await owner.dispose(); await rm(directory, { recursive: true, force: true }); });
   const check = () => undefined;
   await owner.initialize();
-  await owner.importPhrase(phrase);
+  await owner.importPhrase('abandon '.repeat(23) + 'art');
   await owner.selectNetwork(network.id, owner.getSnapshot().revision, owner.getCatalogue()!.revision, check);
   const manage = (request: Parameters<typeof owner.manageAccounts>[0]) => owner.manageAccounts(
     request, owner.getSnapshot().revision, owner.getCatalogue()!.revision);

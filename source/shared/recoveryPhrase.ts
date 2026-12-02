@@ -1,4 +1,5 @@
 export const RECOVERY_PHRASE_WORD_COUNTS = [12, 15, 18, 21, 24] as const;
+export const DEFAULT_GENERATED_PHRASE_WORD_COUNT = 24;
 export const GENERATED_PHRASE_WORD_COUNTS = [12, 24] as const;
 
 export type GeneratedPhraseWordCount =

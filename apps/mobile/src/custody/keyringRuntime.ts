@@ -2,7 +2,7 @@ import isEqual from 'lodash/isEqual.js';
 import { createBoundedRpcFetch } from './boundedRpcFetch.ts';
 import { createSmartAccountInfrastructureReader } from '../../../../source/utils/smartAccount/infrastructureObservation.ts';
 import { createRpcReadCapabilitiesOwner } from '../../../../source/shared/rpcReadCapabilities.ts';
-import { isGeneratedPhraseWordCount, isRecoveryPhraseWordCount, type GeneratedPhraseWordCount } from '../../../../source/shared/recoveryPhrase.ts';
+import { DEFAULT_GENERATED_PHRASE_WORD_COUNT, isGeneratedPhraseWordCount, isRecoveryPhraseWordCount, type GeneratedPhraseWordCount } from '../../../../source/shared/recoveryPhrase.ts';
 import { buildSmartAccountBuiltinInstall, assertSmartAccountBuiltinInstallApplied, type SmartAccountAuthenticatorPurpose } from '../../../../source/utils/smartAccount/moduleCommands.ts';
 import { isAccountCompatibleWithNetwork } from '../../../../source/utils/accountCompatibility.ts';
 import type { PaliRecoveryTarget } from '../../../../source/utils/smartAccount/account.ts';
@@ -3484,12 +3484,12 @@ export function createKeyringRuntimeFactory(
                     await read.assertP2MRPaymentActive(network.genesisHash);
                     guard();
                     const next = await withSoftwareSecret('account-change', cancellation.signal, guard, async () => {
-                      const { backup } = await keyring.generateP2MRPaymentBackup();
+                      const { backup, paymentDerivationIndex } = await keyring.generateP2MRPaymentBackup();
                       guard();
                       const prepared = await importAccountWithRecovery(keyring, {
                         secret: backup, label: request.label, network: { kind: 'syscoin', slip44: network.slip44 },
                       }, guard);
-                      const account = checkedUtxoImport(prepared.account, network, 'address');
+                      const account = { ...checkedUtxoImport(prepared.account, network, 'address'), paymentDerivationIndex };
                       guard();
                       committing = true;
                       return catalogue.mutate(expectedRevision, { kind: 'import', account, recovery: prepared.recovery }, guard);
@@ -7521,7 +7521,7 @@ export function createKeyringRuntimeFactory(
             },
           },
           session: {
-            createWallet: (wordCount: GeneratedPhraseWordCount = 12) => run(async (captured) => {
+            createWallet: (wordCount: GeneratedPhraseWordCount = DEFAULT_GENERATED_PHRASE_WORD_COUNT) => run(async (captured) => {
               current(captured);
               if (!isGeneratedPhraseWordCount(wordCount)) throw new KeyringRuntimeError('INVALID_INPUT');
               const phrase = keyring.createNewSeed(wordCount);

@@ -128,7 +128,10 @@ import {
   type PsbtEnvelope,
 } from '../../../shared/psbtEnvelope';
 import { readPublicJson } from '../../../shared/publicMarketRead';
-import { isRecoveryPhraseWordCount } from '../../../shared/recoveryPhrase';
+import {
+  DEFAULT_GENERATED_PHRASE_WORD_COUNT,
+  isRecoveryPhraseWordCount,
+} from '../../../shared/recoveryPhrase';
 import { createRpcReadCapabilitiesOwner } from '../../../shared/rpcReadCapabilities';
 import {
   filterSmartAccountNativeRecipientOperations,
@@ -4139,7 +4142,9 @@ class MainController {
     return this.getActiveKeyring().getActiveAccount();
   }
 
-  public createNewSeed(wordCount = 12) {
+  public createNewSeed(
+    wordCount: number = DEFAULT_GENERATED_PHRASE_WORD_COUNT
+  ) {
     if (!isRecoveryPhraseWordCount(wordCount)) {
       throw new RangeError('Unsupported BIP39 word count');
     }
@@ -8914,7 +8919,8 @@ class MainController {
           SENTRY_NETWORKS[getSentryNetwork(network)].genesisHash
         )
     );
-    const { backup } = await keyring.generateP2MRPaymentBackup();
+    const { backup, paymentDerivationIndex } =
+      await keyring.generateP2MRPaymentBackup();
     checkImportContext();
     const imported = await importAccountWithRecovery(
       keyring,
@@ -8926,13 +8932,14 @@ class MainController {
       checkImportContext
     );
     checkImportContext();
+    const account = { ...imported.account, paymentDerivationIndex };
     await this.storeCreatedAccount(
-      imported.account,
+      account,
       KeyringAccountType.Imported,
       checkImportContext,
       imported.recovery
     );
-    return imported.account;
+    return account;
   }
 
   public validateWatchOnlyIdentifier(identifier: unknown): boolean {
