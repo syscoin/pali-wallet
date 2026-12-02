@@ -40,9 +40,9 @@ export async function executeSentryCryptoJob<T extends SentryCryptoResult>(
       if (
         job.type === 'importOwnerMaster' &&
         (!/^[a-f0-9]{64}$/.test(job.genesisHash) ||
-          Buffer.from(job.secretKey.slice(64), 'hex')
-            .reverse()
-            .toString('hex') !== job.genesisHash)
+          // The master stores the genesis hash in wire byte order.
+          job.secretKey.slice(64).toLowerCase() !==
+            job.genesisHash.match(/../g)?.reverse().join(''))
       ) {
         throw new Error('Owner master belongs to a different network');
       }

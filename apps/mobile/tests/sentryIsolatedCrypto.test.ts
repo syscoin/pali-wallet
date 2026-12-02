@@ -274,6 +274,8 @@ test('isolated owner master is network-bound and derives a separate successor', 
   assert.equal(added.ownerMaster, true);
   assert.equal(added.secretKey, master);
   await assert.rejects(execute({ type: 'importOwnerMaster', secretKey: master, genesisHash: '22'.repeat(32) }));
+  await assert.rejects(execute({ type: 'importOwnerMaster', secretKey: master.slice(0, -2), genesisHash }));
+  await assert.rejects(execute({ type: 'importOwnerMaster', secretKey: '55'.repeat(32) + genesisHash, genesisHash }));
   const next = await execute<import('../../../source/wallet/sentryKeyVault.ts').SentryAuthorityKey>({
     type: 'deriveOwner', secretKey: master, path: { proTxHash: '33'.repeat(32), keyVersion: 2, nonce: '66'.repeat(32) },
   });
