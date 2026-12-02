@@ -244,9 +244,11 @@ test('isolated Sentry validates a pinned PQ vote and returns the funding envelop
     proTxHash: node.proTxHash, key: { role: 'voting', scheme: 'slh-dsa-shake-128s',
       publicKey: PUBLIC, secretKey: SECRET } });
   const envelope = Buffer.from(result.voteSig, 'base64');
-  assert.equal(envelope.length, 7962);
-  assert.equal(envelope.readUInt16LE(), 2);
-  assert.equal(envelope.subarray(74, 106).toString('hex'), PUBLIC);
+  assert.equal(envelope.length, 7963);
+  assert.equal(envelope[0], 1);
+  assert.equal(envelope[1], 1);
+  assert.equal(envelope[74], 0xc2);
+  assert.equal(envelope.subarray(75, 107).toString('hex'), PUBLIC);
 });
 
 test('isolated owner master is network-bound and derives a separate successor', async () => {

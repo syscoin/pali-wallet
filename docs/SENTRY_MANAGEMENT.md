@@ -183,8 +183,10 @@ signing. Exact hashes, node identities and the trusted source remain available
 under **Review nodes and vote details**.
 
 PQ funding votes use the SLH voting key whose role-specific P2MR root matches
-the delegate registered at the independently checked signing block. A PQ vote
-reveals the delegate's public key in the Core authorization envelope.
+the delegate registered at the independently checked signing block. The signed envelope
+reveals the delegate's key and carries its P2MR leaf version. Core checks that
+they open the registered root. Owner updates carry the same leaf version in
+their owner opening.
 
 Legacy funding votes use a matching secp256k1 **voting** key. Legacy
 compressed and uncompressed voting identities are supported, including a

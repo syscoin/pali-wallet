@@ -158,7 +158,7 @@ export async function qualifyNativeSentryIsolated(
       ownerReview.authorizations.length !== 1 ||
       !ownerReview.authorizations[0]?.signed ||
       ownerReview.authorizations[0].digest !==
-        '901f5447644e0b24becd92640a7e4c1fe15dd033bf85dd2b4c88184faac5b389'
+        '4f26287fc1e77a62776c6caa62542d4fbf355e2f66458a7015d2f290105d4178'
     )
       throw new Error('QUALIFICATION_SENTRY_SHAKE_OWNER_FAILED');
     check();

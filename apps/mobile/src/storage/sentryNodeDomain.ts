@@ -113,6 +113,7 @@ export function inspectSentryNodeStore(
       'txid',
       'vout',
       ...(entry.proTxHash === undefined ? [] : ['proTxHash']),
+      ...(entry.rolloverFor === undefined ? [] : ['rolloverFor']),
       ...(entry.pendingRegistration === undefined
         ? []
         : ['pendingRegistration']),

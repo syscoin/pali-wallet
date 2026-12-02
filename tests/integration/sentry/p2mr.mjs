@@ -8,9 +8,11 @@ import {
   sentryP2MRAddress,
   decodeSentryTransaction,
   verifySentryManagementOperation,
+  verifySentryGovernanceVote,
   matchesSentryManagementIntent,
 } from '@sidhujag/sysweb3-sentry';
 import { SharedSentryOperationApprovals } from '../../../source/wallet/sentryOperationApprovals.ts';
+import { SharedSentryVoteApprovals } from '../../../source/wallet/sentryVoteApprovals.ts';
 import { executeSentryCryptoJob } from '../../../source/wallet/sentryCryptoExecution.ts';
 import { SENTRY_NETWORKS } from '../../../source/shared/sentryNetworks.ts';
 const script = '0014' + '12'.repeat(20),
@@ -246,4 +248,89 @@ assert.deepEqual(
 );
 console.log(
   'Pali blinded native-witness collateral rollover verified through replacement reservation and original-input fee authorization'
+);
+
+const voter = await executeSentryCryptoJob(
+  {
+    type: 'deriveOwner',
+    secretKey:
+      '75'.repeat(32) +
+      Buffer.from(chain.genesisHash, 'hex').reverse().toString('hex'),
+  },
+  () => {}
+);
+metadata.key = { ...voter, role: 'voting' };
+metadata.keys = [
+  {
+    id: 'delegate',
+    role: 'voting',
+    label: 'Delegate',
+    scheme: voter.scheme,
+    publicKey: voter.publicKey,
+    network: 'testnet',
+  },
+];
+const signingBlock = { height: 1800, hash: '5b'.repeat(32) };
+const proposalHash = '56'.repeat(32);
+const voteNode = {
+  proTxHash: nodeId,
+  collateralOutpoint: priorOut,
+  votingKeyId: sentryP2MRRoot(chain.genesisHash, 'voting', voter.publicKey),
+  votingKeyVersion: 2,
+  votingKeyActivatedHeight: 1700,
+  valid: true,
+};
+const voteRequest = {
+  version: 1,
+  chain,
+  proposalHash,
+  signal: 'funding',
+  outcome: 'yes',
+  timestamp: Math.floor(Date.now() / 1000),
+  nodes: [{ proTxHash: nodeId, collateralOutpoint: priorOut }],
+};
+const voteContext = {
+  chain,
+  signingBlock,
+  proposalHash,
+  proposal: { name: 'Fixture proposal' },
+  nodes: [voteNode],
+};
+let voteRead = 0;
+host.readJson = async (url) => {
+  const query = new URL(url).searchParams;
+  assert.equal(query.get('proTxHashes'), nodeId);
+  if (++voteRead === 2) {
+    assert.equal(query.get('signingBlockHash'), signingBlock.hash);
+    assert.equal(query.get('signingHeight'), String(signingBlock.height));
+  }
+  return voteContext;
+};
+const votes = new SharedSentryVoteApprovals(host);
+const vid = await votes.prepare(voteRequest, origin, scope, lifetime);
+assert.equal(votes.getApproval(vid).nodes[0].keyId, 'delegate');
+const batch = await votes.sign({ id: vid, password: 'fixture' });
+assert.equal(batch.votes.length, 1);
+assert.ok(
+  await verifySentryGovernanceVote(
+    voteRequest,
+    { ...voteContext, now: voteRequest.timestamp },
+    batch.votes[0]
+  )
+);
+const authorization = Buffer.from(batch.votes[0].voteSig, 'base64');
+assert.equal(authorization.length, 7963);
+assert.equal(authorization[74], 0xc2);
+const wrongLeaf = Buffer.from(authorization);
+wrongLeaf[74] = 0xc0;
+assert.equal(
+  await verifySentryGovernanceVote(
+    voteRequest,
+    { ...voteContext, now: voteRequest.timestamp },
+    { ...batch.votes[0], voteSig: wrongLeaf.toString('base64') }
+  ),
+  false
+);
+console.log(
+  'Pali funded governance vote matched the registered delegate and the explicit P2MR leaf version'
 );

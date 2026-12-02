@@ -1,3 +1,5 @@
+import { PQ_FUNDING_VOTE_BYTES } from '@sidhujag/sysweb3-sentry/p2mr';
+
 import { assertJsonTextBudget } from '../../shared/jsonTextBudget.ts';
 import {
   isAllowedSentryKeyRoleScheme,
@@ -11,8 +13,8 @@ import type {
 } from '../../wallet/sentryCryptoJobs.ts';
 
 export const NATIVE_SENTRY_MESSAGE_LIMIT = 4 * 1024 * 1024;
-// Core serializes a fixed 7,962-byte PQ funding envelope, with no base64 padding.
-const PQ_FUNDING_BASE64_LENGTH = 10_616;
+// Bound the bridge message before accepting a result from the signing worker.
+const PQ_FUNDING_BASE64_LENGTH = 4 * Math.ceil(PQ_FUNDING_VOTE_BYTES / 3);
 const failed = () => new Error('SENTRY_EXECUTION_FAILED');
 const object = (value: unknown): value is Record<string, any> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -249,7 +251,7 @@ function assertResult(
       !(job.request.chain.era === 'pq-v4'
         ? job.key.scheme === 'slh-dsa-shake-128s' &&
           result.voteSig.length === PQ_FUNDING_BASE64_LENGTH &&
-          /^[A-Za-z0-9+/]+$/.test(result.voteSig)
+          /^[A-Za-z0-9+/]+[AQgw]==$/.test(result.voteSig)
         : job.key.scheme === 'secp256k1' &&
           /^[A-Za-z0-9+/]{87}=$/.test(result.voteSig)) ||
       !hex(result.signatureHash, 32) ||
