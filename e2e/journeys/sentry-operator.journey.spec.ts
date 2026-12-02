@@ -263,7 +263,11 @@ for (const scheme of ['bls-basic', 'slh-dsa-shake-128s'] as const) {
         ? {
             globalKeyVersion: 1,
             pqOwnerRecord: {
-              commitment: sdk.sentryP2MRRoot(chain.genesisHash, 'owner', '61'.repeat(32)),
+              commitment: sdk.sentryP2MRRoot(
+                chain.genesisHash,
+                'owner',
+                '61'.repeat(32)
+              ),
               keyVersion: 1,
               activatedHeight: 1000,
             },
@@ -273,7 +277,7 @@ for (const scheme of ['bls-basic', 'slh-dsa-shake-128s'] as const) {
               keyVersion: 1,
               publicKey: key.publicKey,
               childKeyCommitmentHex:
-                '01000100eb0010000100000064000000' +
+                '01000200eb0010000100000064000000' +
                 '66'.repeat(32) +
                 '77'.repeat(32),
               activatedHeight: 1000,
