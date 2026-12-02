@@ -40,6 +40,7 @@ import { createNoteBackupCodec } from '../../../source/wallet/noteBackup.ts';
 import * as networkContext from '../src/custody/networkContext.ts';
 import { isAllowedSentryKeyRoleScheme, type SentryKeySummary } from '../../../source/wallet/sentryKeyVault.ts';
 import * as sentryKeyIdentity from '../../../source/shared/sentryKeyIdentity.ts';
+import * as sentryOwnerBackup from '../../../source/shared/sentryOwnerBackup.ts';
 import { containsSentryPrivateKey, parseSentryKeyBatch } from '../../../source/utils/sentry/importBatch.ts';
 import { createNativeSentryKeyManagement, type NativeSentryKeyManagement } from '../src/custody/sentryKeyManagement.ts';
 import type { NativeConnectionsSnapshot, NativeConnectionsView } from '../src/connections/types.ts';
@@ -1018,6 +1019,7 @@ test('actual native Sentry surface reviews once, copies only public data and ret
     './NativeSentrySettings': { NativeSentrySettings: () => null },
     './NoteBackupPasswordField': secure,
     '../../../../source/shared/sentryKeyIdentity': sentryKeyIdentity,
+    '../../../../source/shared/sentryOwnerBackup': sentryOwnerBackup,
     '../../../../source/wallet/sentryKeyVault': { isAllowedSentryKeyRoleScheme },
     '../../../../source/utils/sentry/importBatch': { containsSentryPrivateKey, parseSentryKeyBatch },
     'expo-clipboard': { async setStringAsync(value: string) { copied.push(value); return true; } },
@@ -1186,6 +1188,7 @@ for (const interruption of ['owned', 'background', 'unowned'] as const) test(`Se
     ...common, './NativeSentrySettings': { NativeSentrySettings: () => null },
     './NoteBackupPasswordField': evaluate(load('NoteBackupPasswordField'), common),
     '../../../../source/shared/sentryKeyIdentity': sentryKeyIdentity,
+    '../../../../source/shared/sentryOwnerBackup': sentryOwnerBackup,
     '../../../../source/wallet/sentryKeyVault': { isAllowedSentryKeyRoleScheme },
     '../../../../source/utils/sentry/importBatch': { containsSentryPrivateKey }, 'expo-clipboard': {},
   }).NativeSentryKeys as (props: object) => Element;
@@ -1257,6 +1260,7 @@ test('Sentry batch paste reviews ordered public keys and rejects duplicates, ove
     './NativeSentrySettings': { NativeSentrySettings: () => null },
     './NoteBackupPasswordField': evaluate(load('NoteBackupPasswordField'), common),
     '../../../../source/shared/sentryKeyIdentity': sentryKeyIdentity,
+    '../../../../source/shared/sentryOwnerBackup': sentryOwnerBackup,
     '../../../../source/wallet/sentryKeyVault': { isAllowedSentryKeyRoleScheme },
     '../../../../source/utils/sentry/importBatch': { containsSentryPrivateKey },
     'expo-clipboard': { getStringAsync: () => pendingClipboard ?? Promise.resolve(clipboard), setStringAsync: async () => true },
@@ -1337,6 +1341,7 @@ for (const parentLast of [false, true]) test(`Sentry settings Android Back drain
     ...common(parent), './NativeSentrySettings': { NativeSentrySettings: 'SettingsChild' },
     './NoteBackupPasswordField': evaluate(load('NoteBackupPasswordField'), common(parent)),
     '../../../../source/shared/sentryKeyIdentity': sentryKeyIdentity,
+    '../../../../source/shared/sentryOwnerBackup': sentryOwnerBackup,
     '../../../../source/wallet/sentryKeyVault': { isAllowedSentryKeyRoleScheme },
     '../../../../source/utils/sentry/importBatch': { containsSentryPrivateKey },
     'expo-clipboard': {},

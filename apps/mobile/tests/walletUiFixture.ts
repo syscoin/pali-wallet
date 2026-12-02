@@ -6,6 +6,11 @@ import { readNativeP2MRPaymentActive, readWatchP2MRPaymentActive } from '../src/
 import * as p2mrPublication from '../../../source/shared/p2mrPublication.ts';
 import * as recoveryPhrase from '../../../source/shared/recoveryPhrase.ts';
 
+const hookPaths: Record<string, string> = {
+  './useNativeP2MRPublication': '../src/screens/useNativeP2MRPublication.ts',
+  '../../../../source/shared/useP2MRAddressPublication': '../../../source/shared/useP2MRAddressPublication.ts',
+  '../../../../source/shared/usePaymentAccountType': '../../../source/shared/usePaymentAccountType.ts',
+};
 const paymentHookCode = new Map<string, string>();
 let smartSubmissionLeaveCode: string | undefined;
 
@@ -14,8 +19,8 @@ export function walletUiFixture(name: string, ports: Record<string, any>): Recor
   if (name === './src/platform/http' && !Object.hasOwn(ports, name)) return { walletFetch: async () => { throw new Error('No wallet HTTP fixture'); } };
   if ((name === '../core/utxoReadSession' || name === './src/core/utxoReadSession') && !Object.hasOwn(ports, name)) return { readNativeP2MRPaymentActive, readWatchP2MRPaymentActive };
   if (name === '../../../../source/shared/p2mrPublication') return p2mrPublication;
-  if (name === './useNativeP2MRPublication' || name === '../../../../source/shared/useP2MRAddressPublication') {
-    const path = name === './useNativeP2MRPublication' ? '../src/screens/useNativeP2MRPublication.ts' : '../../../source/shared/useP2MRAddressPublication.ts';
+  const path = hookPaths[name];
+  if (path && !Object.hasOwn(ports, name)) {
     if (!paymentHookCode.has(path)) paymentHookCode.set(path, ts.transpileModule(
       readFileSync(new URL(path, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }
     ).outputText);

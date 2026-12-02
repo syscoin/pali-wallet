@@ -7,6 +7,8 @@
     "types": ["node"],
     "target": "ES2022",
     "paths": {
+      "react": ["./node_modules/@types/react/index.d.ts"],
+      "@noble/hashes/*": ["./node_modules/@noble/hashes/*.d.ts"],
       "@noble/curves/bn254": ["./node_modules/@noble/curves/bn254"],
       "@noble/curves/abstract/edwards": [
         "./node_modules/@noble/curves/abstract/edwards.d.ts"

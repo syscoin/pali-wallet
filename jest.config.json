@@ -13,7 +13,8 @@
     "^.+\\.(js|jsx|mjs|cjs|ts|tsx)$": [
       "ts-jest",
       {
-        "isolatedModules": true
+        "isolatedModules": true,
+        "tsconfig": { "target": "ES2020" }
       }
     ]
   },

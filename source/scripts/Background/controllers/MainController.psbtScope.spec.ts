@@ -1884,7 +1884,9 @@ describe('PSBT approval context', () => {
       psbt,
       summary: syntheticSummary(psbt),
     });
-    expect(() => psbt.extractTransaction()).toThrow('10272 satoshi per byte');
+    expect(() => psbt.extractTransaction()).toThrow(
+      '10272 satoshis per virtual byte'
+    );
     (PsbtUtils.fromPali as jest.Mock).mockImplementation((value) =>
       value?.psbt === signedEnvelope().psbt ? psbt : syntheticPsbt(BigInt(1000))
     );
