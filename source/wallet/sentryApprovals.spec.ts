@@ -631,6 +631,7 @@ it('matches the PQ delegate to the voting root and signs against the reviewed bl
         votingKeyId: sentryP2MRRoot(chain.genesisHash, 'voting', publicKey),
         votingKeyVersion: 2,
         votingKeyActivatedHeight: 1634,
+        ownerEnrolledHeight: 1600,
       },
     ],
   };

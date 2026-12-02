@@ -237,7 +237,7 @@ test('isolated Sentry validates a pinned PQ vote and returns the funding envelop
     signal: 'funding', outcome: 'yes', timestamp: 1700000000,
   };
   const context = { chain, signingBlock, now: request.timestamp, proposalHash: request.proposalHash,
-    nodes: [{ ...node, valid: true as const, votingKeyVersion: 4, votingKeyActivatedHeight: 1700,
+    nodes: [{ ...node, valid: true as const, votingKeyVersion: 4, votingKeyActivatedHeight: 1700, ownerEnrolledHeight: 1650,
       votingKeyId: sentryP2MRRoot(chain.genesisHash, 'voting', PUBLIC) }] };
   assert.deepEqual(await execute({ type: 'validateVote', request }), request);
   const result = await execute<SentryGovernanceVoteResponse>({ type: 'signVote', request, context,

@@ -262,6 +262,11 @@ for (const scheme of ['bls-basic', 'slh-dsa-shake-128s'] as const) {
       ...(scheme === 'slh-dsa-shake-128s'
         ? {
             globalKeyVersion: 1,
+            pqOwnerRecord: {
+              commitment: sdk.sentryP2MRRoot(chain.genesisHash, 'owner', '61'.repeat(32)),
+              keyVersion: 1,
+              activatedHeight: 1000,
+            },
             pqRecord: {
               version: 1,
               profile: 1,

@@ -398,6 +398,7 @@ const voteNode = {
   votingKeyId: sentryP2MRRoot(chain.genesisHash, 'voting', voter.publicKey),
   votingKeyVersion: 2,
   votingKeyActivatedHeight: 1700,
+  ownerEnrolledHeight: 1600,
   valid: true,
 };
 const voteRequest = {
