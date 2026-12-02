@@ -40,11 +40,11 @@ function fundingError(
   });
 }
 
-function parseFundingOutpoints(body: string): Set<string> {
+function parseFundingOutpoints(body: string): Map<string, string | undefined> {
   const payload = JSON.parse(body);
   const rows: unknown = Array.isArray(payload) ? payload : payload?.utxos;
   if (!Array.isArray(rows)) throw new Error('Invalid funding response');
-  const outpoints = new Set<string>();
+  const outpoints = new Map<string, string | undefined>();
   for (const row of rows) {
     const { txid, txId, vout } = row ?? {};
     const hash = txid ?? txId;
@@ -61,7 +61,14 @@ function parseFundingOutpoints(body: string): Set<string> {
       vout > 0xffffffff
     )
       throw new Error('Invalid funding response');
-    outpoints.add(`${hash.toLowerCase()}:${vout}`);
+    const outpoint = `${hash.toLowerCase()}:${vout}`;
+    const value =
+      typeof row.value === 'string' && /^(0|[1-9]\d{0,19})$/.test(row.value)
+        ? row.value
+        : undefined;
+    if (outpoints.has(outpoint) && outpoints.get(outpoint) !== value)
+      throw new Error('Conflicting funding response');
+    outpoints.set(outpoint, value);
   }
   return outpoints;
 }
@@ -112,6 +119,7 @@ export function createOwnedUtxoBlockbookRead(
     }
   }
   const wallet = scope.kind === 'wallet';
+  let fundingSnapshot: ReturnType<typeof parseFundingOutpoints> | undefined;
   let consumed = 0;
   const check = () => {
     assertCurrent();
@@ -284,14 +292,26 @@ export function createOwnedUtxoBlockbookRead(
     signal,
     fetchPreviousTransactions,
     assertCurrent: check,
-    async assertReviewedInputsAvailable(outpoints: readonly string[]) {
+    getFundingValue(outpoint: string) {
+      check();
+      return fundingSnapshot?.get(outpoint);
+    },
+    async assertReviewedInputsAvailable(
+      outpoints: readonly string[],
+      singleInputValue?: string
+    ) {
       check();
       if (!walletFunding || !outpoints.length)
         throw fundingError(UTXO_FUNDING_UNAVAILABLE);
       // One fresh snapshot for the reviewed account, with bounded GET retries.
       const { outpoints: available } = await readFunding(base + walletFunding);
       check();
-      if (outpoints.some((point) => !available.has(point)))
+      if (
+        outpoints.some((point) => !available.has(point)) ||
+        (singleInputValue !== undefined &&
+          (outpoints.length !== 1 ||
+            available.get(outpoints[0]!) !== singleInputValue))
+      )
         throw fundingError(UTXO_REVIEW_FUNDING_CHANGED);
     },
     async fetch(
@@ -314,8 +334,9 @@ export function createOwnedUtxoBlockbookRead(
         throw new Error('Invalid owned Blockbook route');
 
       if (wallet && path.startsWith('/api/v2/utxo/')) {
-        const { body } = await readFunding(url);
+        const { body, outpoints } = await readFunding(url);
         check();
+        if (path === walletFunding) fundingSnapshot = outpoints;
         return new Response(body);
       }
 

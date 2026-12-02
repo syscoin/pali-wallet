@@ -384,6 +384,7 @@ const verifyPreviousTransaction = (
   ) {
     throw new Error(`Conflicting PSBT input ${inputIndex} UTXO data`);
   }
+  return previousOutput;
 };
 
 export const resolvePreviousTransactions = async (
@@ -592,25 +593,11 @@ export const getSyscoinPsbtValueSummary = (
       const previousTransaction =
         previousTransactions?.[index] ||
         syscoinUtils.bitcoinjs.Transaction.fromBuffer(input.nonWitnessUtxo);
-      if (
-        !equalBytes(psbt.txInputs[index].hash, previousTransaction.getHash())
-      ) {
-        throw new Error(`PSBT input ${index} previous transaction mismatch`);
-      }
-      const previousOutput =
-        previousTransaction.outs?.[psbt.txInputs[index].index];
-      if (!previousOutput) {
-        throw new Error(`Unable to verify PSBT input ${index}`);
-      }
-
-      if (
-        input.witnessUtxo &&
-        (toBigIntValue(input.witnessUtxo.value, `PSBT input ${index}`) !==
-          toBigIntValue(previousOutput.value, `PSBT input ${index}`) ||
-          !equalBytes(input.witnessUtxo.script, previousOutput.script))
-      ) {
-        throw new Error(`Conflicting PSBT input ${index} UTXO data`);
-      }
+      const previousOutput = verifyPreviousTransaction(
+        psbt,
+        index,
+        previousTransaction
+      );
       inputScript = previousOutput.script;
       inputValue = previousOutput.value;
     } else if (input.witnessUtxo?.value !== undefined) {

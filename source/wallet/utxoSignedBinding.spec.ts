@@ -8,6 +8,7 @@ import { getSyscoinPsbtValueSummary } from '../utils/syscoinPsbtValues';
 import {
   createUtxoTransactionBinding,
   extractUtxoSignedTransaction,
+  getSingleInputWalletFeeSummary,
   prepareUtxoSignedBinding,
 } from './utxoSignedBinding';
 
@@ -200,6 +201,53 @@ it.each(['input', 'change'])(
     expect(f.fetchPreviousTransaction).toHaveBeenCalledTimes(1);
   }
 );
+
+it('limits the account funding shortcut to a locally built one-input software send', () => {
+  const f = fixture();
+  const network = f.signingScope.network;
+  const value = jest.fn(() => '110000');
+  const quote = f.makePsbt();
+  expect(
+    getSingleInputWalletFeeSummary(quote, network, 'Ledger', value)
+  ).toBeUndefined();
+  expect(
+    getSingleInputWalletFeeSummary(quote, network, 'Trezor', value)
+  ).toBeUndefined();
+  expect(
+    getSingleInputWalletFeeSummary(
+      quote,
+      { ...network, genesisHash: '0'.repeat(64) },
+      'HDAccount',
+      value
+    )
+  ).toBeUndefined();
+  const partial = f.makePsbt().signInput(0, pair);
+  expect(
+    getSingleInputWalletFeeSummary(partial, network, 'HDAccount', value)
+  ).toBeUndefined();
+  quote.updateInput(0, {
+    sighashType:
+      bitcoin.Transaction.SIGHASH_ALL |
+      bitcoin.Transaction.SIGHASH_ANYONECANPAY,
+  });
+  expect(
+    getSingleInputWalletFeeSummary(quote, network, 'HDAccount', value)
+  ).toBeUndefined();
+  expect(value).not.toHaveBeenCalled();
+  expect(
+    getSingleInputWalletFeeSummary(
+      f.makePsbt(),
+      network,
+      'HDAccount',
+      () => undefined
+    )
+  ).toBeUndefined();
+  expect(
+    getSingleInputWalletFeeSummary(f.makePsbt(), network, 'HDAccount', value)
+      ?.feeSatoshis
+  ).toBe('1000');
+  expect(value).toHaveBeenCalledWith(`${f.previous.getId()}:0`);
+});
 
 it.each([true, false])(
   'shares the attested quote and final byte contract across hosts (witness %s)',

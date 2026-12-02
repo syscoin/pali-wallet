@@ -1,10 +1,12 @@
 import { PsbtUtils } from '@sidhujag/sysweb3-keyring/cjs/utils/psbt.js';
+import { findUtxoCoinByRegistration } from '@sidhujag/sysweb3-network/cjs/coin-utils.js';
 import { getNetworkConfig } from '@sidhujag/sysweb3-network/cjs/networks.js';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 import { coinSelect } from 'syscointx-js';
 
 import { SENTRY_NETWORKS } from '../shared/sentryNetworks.ts';
 import { supportsSptUtxoChain } from '../shared/sptInventory.ts';
+import { UTXO_REVIEW_FUNDING_CHANGED } from '../shared/utxoSendErrors.ts';
 import { assertUtxoSoftwareSpend } from '../shared/utxoSoftwareCustody.ts';
 import { inspectUtxoRbf } from '../shared/utxoTransactionOptions.ts';
 import { assertPsbtWorkBudget } from '../utils/psbtWorkBudget.ts';
@@ -73,6 +75,65 @@ function snapshotPsbt({ psbt, assets }: PsbtData): PsbtData {
   const data = Object.freeze({ psbt, assets });
   assertPsbtWorkBudget(data);
   return data;
+}
+
+/** Only for a wallet-built native send. Its single P2WPKH signature commits
+ * to the funding amount and every output, including change. */
+export function getSingleInputWalletFeeSummary(
+  psbt: Psbt,
+  network: Pick<
+    UtxoSignedScope['network'],
+    'chainId' | 'slip44' | 'genesisHash'
+  >,
+  accountType: string,
+  getFundingValue: (outpoint: string) => string | undefined
+) {
+  if (
+    (accountType !== 'HDAccount' && accountType !== 'Imported') ||
+    network.chainId !== network.slip44 ||
+    (network.slip44 !== 0 && network.slip44 !== 2) ||
+    psbt.version !== 2 ||
+    psbt.inputCount !== 1 ||
+    findUtxoCoinByRegistration(network)?.hashGenesisBlock !==
+      network.genesisHash
+  )
+    return undefined;
+  const input = psbt.data.inputs[0]!;
+  const witness = input.witnessUtxo;
+  if (
+    !witness ||
+    witness.script.length !== 22 ||
+    witness.script[0] !== 0 ||
+    witness.script[1] !== 20 ||
+    (input.sighashType !== undefined &&
+      input.sighashType !== syscoinUtils.bitcoinjs.Transaction.SIGHASH_ALL) ||
+    Object.keys(input).some(
+      (key) =>
+        ![
+          'witnessUtxo',
+          'sighashType',
+          'unknownKeyVals',
+          'bip32Derivation',
+        ].includes(key)
+    ) ||
+    input.unknownKeyVals?.some(
+      ({ key }) => !['path', 'address'].includes(Buffer.from(key).toString())
+    )
+  )
+    return undefined;
+  const value = getFundingValue(utxoInputOutpoints(psbt.txInputs)[0]!);
+  if (value === undefined) return undefined;
+  if (value !== witness.value.toString())
+    throw Object.assign(new Error(UTXO_REVIEW_FUNDING_CHANGED), {
+      code: UTXO_REVIEW_FUNDING_CHANGED,
+      transactionNotBroadcast: true,
+    });
+  return {
+    ...getSyscoinPsbtValueSummary(psbt),
+    inputAssets: [],
+    inputScripts: [witness.script],
+    inputValuesSatoshis: [value],
+  };
 }
 
 /** Match the owned SyscoinJS send path under the captured Blockbook base. */
@@ -299,6 +360,7 @@ export async function prepareUtxoSignedBinding(
     assertCurrent: () => void;
     fetchPreviousTransaction: (txid: string) => Promise<unknown>;
     fetchPreviousTransactions?: RawTransactionBatchFetcher;
+    getFundingValue?: (outpoint: string) => string | undefined;
     onFundingProgress?: (completed: number, total: number) => void;
   }>
 ) {
@@ -378,23 +440,34 @@ export async function prepareUtxoSignedBinding(
     throw new Error('PSBT does not match the ordinary SPT review');
   }
 
-  const summary = await getVerifiedSyscoinPsbtValueSummary(
-    parsed,
-    async (txid) => {
-      check();
-      try {
-        return await fetchPreviousTransaction(txid);
-      } finally {
+  const singleInput =
+    intent.kind === 'native' && ports.getFundingValue
+      ? getSingleInputWalletFeeSummary(
+          parsed,
+          scope.network,
+          scope.account.type,
+          ports.getFundingValue
+        )
+      : undefined;
+  const summary =
+    singleInput ??
+    (await getVerifiedSyscoinPsbtValueSummary(
+      parsed,
+      async (txid) => {
         check();
-      }
-    },
-    (completed, total) => {
-      check();
-      onFundingProgress?.(completed, total);
-    },
-    'interactive',
-    ports.fetchPreviousTransactions
-  );
+        try {
+          return await fetchPreviousTransaction(txid);
+        } finally {
+          check();
+        }
+      },
+      (completed, total) => {
+        check();
+        onFundingProgress?.(completed, total);
+      },
+      'interactive',
+      ports.fetchPreviousTransactions
+    ));
   check();
   assertUtxoSoftwareSpend(scope.network, [
     ...summary.inputScripts,
@@ -434,6 +507,7 @@ export async function prepareUtxoSignedBinding(
   return Object.freeze({
     psbt,
     review,
+    singleInputValue: singleInput?.inputValuesSatoshis[0],
     rbf: inspectUtxoRbf(parsed.txInputs),
     // Only the trusted host's finalized SDK signing result can enter this seam.
     bindSigned(signed: PsbtData) {

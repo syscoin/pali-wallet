@@ -231,7 +231,22 @@ export async function verifyPsbtEnvelope(
   onFundingProgress?: (completed: number, total: number) => void
 ) {
   check();
-  const psbt: Psbt = PsbtUtils.fromPali(envelope, network);
+  return verifyParsedPsbt(
+    network,
+    PsbtUtils.fromPali(envelope, network),
+    read,
+    check,
+    onFundingProgress
+  );
+}
+
+export async function verifyParsedPsbt(
+  network: PsbtNetwork,
+  psbt: Psbt,
+  read: PsbtOwnedRead,
+  check: () => void,
+  onFundingProgress?: (completed: number, total: number) => void
+) {
   const summary = await getVerifiedSyscoinPsbtValueSummary(
     psbt,
     (txid) => {
