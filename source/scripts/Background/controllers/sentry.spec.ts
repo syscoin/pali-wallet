@@ -20,6 +20,7 @@ import { SentryController, SentryWalletScope } from './sentry';
 jest.mock(
   '@sidhujag/sysweb3-sentry',
   () => ({
+    isSentryOwnerDraft: () => false,
     validateSentryOperationRequest: (value: unknown) => value,
     validateSentryManagementRequest: (value: unknown) => value,
     inspectSentryManagementOperation: (value: any) =>

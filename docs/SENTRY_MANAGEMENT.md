@@ -11,7 +11,16 @@ Open **Sentry operators** in the wallet menu. The key-import form keeps owner,
 operator, voting and collateral roles separate. Pre-PQ operator keys use standard
 BLS Basic, not the obsolete BLS legacy scheme;
 legacy owner/voting/collateral keys use secp256k1. PQ Sentry authorities use the
-protocol's **SLH-DSA SHAKE-128s**, not the smart-account SHA2 parameter set.
+protocol's **SLH-DSA SHAKE-128s**. For PQ owner, voting and collateral keys,
+the inventory displays the role-specific P2MR address to register. The operator
+continues to use its full operator public key.
+
+For automatic owner rotation, select the Core owner master and import its
+64-byte hexadecimal material for the selected network. Pali derives the current
+signer using the registered version and nonce. On approval of a blinded update
+it derives a fresh successor and signs the same reviewed action. A standalone
+owner signer can transfer to an explicitly supplied successor address. Keep the
+master or the independently backed-up successor required to control the node.
 
 Use **Batch import** to add up to 20 keys of the selected role and scheme.
 Each line accepts a private key, or `label | private key`. Pali identifies invalid
@@ -116,6 +125,13 @@ abandoned, release it explicitly in Pali after reviewing the stop-node warning.
 }
 ```
 
+Registration can fund a dedicated P2MR collateral output inside the transaction.
+The review shows its full destination address and value before authorizing fees.
+Pali can roll over an existing wallet-controlled native P2WPKH collateral input
+to a P2MR output. For both paths the funding inputs must use native witness
+scripts so fee signing preserves the replacement collateral transaction ID.
+Pali reserves the new output before releasing the fee authorization.
+
 Supported typed operations are registration, service/NEVM update, registrar
 update, operator preparation/rotation and revocation. The wallet's shared SDK
 decodes the actual bytes, checks protocol/activation, input amounts, maximum
@@ -166,7 +182,11 @@ configured service, displays the decision, and checks that state again before
 signing. Exact hashes, node identities and the trusted source remain available
 under **Review nodes and vote details**.
 
-Voting uses a matching secp256k1 **voting** key, not a BLS operator key. Legacy
+PQ funding votes use the SLH voting key whose role-specific P2MR root matches
+the delegate registered at the independently checked signing block. A PQ vote
+reveals the delegate's public key in the Core authorization envelope.
+
+Legacy funding votes use a matching secp256k1 **voting** key. Legacy
 compressed and uncompressed voting identities are supported, including a
 matching authenticated software wallet account. Missing-key guidance appears
 only inside Pali's approval; the provider does not enumerate stored keys.
@@ -176,7 +196,7 @@ message locally. It returns the complete batch of compact signatures and
 vote hashes; it never broadcasts votes or returns partial signing results.
 The dapp verifies and submits the votes through its configured backend.
 Existing encrypted browser-vault voting, including phone voting, remains a
-separate custody option in Sysnode. PQ governance voting is not enabled.
+separate custody option in Sysnode.
 
 ## Repeatable checks
 

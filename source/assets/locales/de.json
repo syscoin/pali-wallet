@@ -1613,6 +1613,10 @@
     "feeHelp": "Autorisiert die Eingänge für die Netzwerkgebühr dieses Vorgangs. Die Website übermittelt die signierte Transaktion.",
     "feeChanges": "Autorisierte Änderungen",
     "managementFields": {
+      "ownerAddress": "Eigentümeradresse",
+      "votingAddress": "Abstimmungsadresse",
+      "collateralAddress": "Sicherheitenadresse",
+      "ownerSuccessorMode": "Rotation des Eigentümerschlüssels",
       "action": "Aktion",
       "childKeyCommitment": "Commitment des untergeordneten Schlüssels",
       "collateralSatoshis": "Sicherheit (Satoshis)",
@@ -1645,6 +1649,7 @@
     "importSentryKey": "Sentry-Schlüssel importieren",
     "trustedDataService": "Vertrauenswürdiger Datendienst",
     "noSentryKeysImportedOnThisNetwork": "Auf diesem Netzwerk wurden keine Sentry-Schlüssel importiert.",
+    "ownerMaster": "Core-Owner-Masterschlüssel (64 Byte, Hex)",
     "copyPublicKey": "Öffentlichen Schlüssel kopieren",
     "removeLocalKey": "Lokalen Schlüssel entfernen",
     "protectedCollateral": "Geschützte Sicherheit",

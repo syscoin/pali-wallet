@@ -1,5 +1,4 @@
 import type {
-  SentryAuthorityKey,
   SentryAuthorityRole,
   SentryAuthorityScheme,
   SentryManagementRequest,
@@ -17,7 +16,15 @@ import type {
   SentryManagementReview,
 } from '@sidhujag/sysweb3-sentry';
 
+import type { SentryAuthorityKey } from './sentryKeyVault.ts';
+
 export type SentryCryptoJob =
+  | { type: 'importOwnerMaster'; secretKey: string; genesisHash: string }
+  | {
+      type: 'deriveOwner';
+      secretKey: string;
+      path?: { proTxHash: string; keyVersion: number; nonce: string };
+    }
   | {
       context: SentryManagementContext;
       request: SentryOperationRequest | SentryManagementRequest;

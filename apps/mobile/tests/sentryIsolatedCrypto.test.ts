@@ -3,6 +3,8 @@ import { on, once } from 'node:events';
 import test from 'node:test';
 import { Worker } from 'node:worker_threads';
 import { URL } from 'node:url';
+import { sentryP2MRRoot } from '@sidhujag/sysweb3-sentry/p2mr';
+import type { SentryGovernanceVoteRequest, SentryGovernanceVoteResponse } from '@sidhujag/sysweb3-sentry';
 import { qualifyNativeSentryIsolated } from '../qualification/native-sentry-isolated.ts';
 import { nativeSentryCryptoFixture } from './fixtures/nativeSentryCrypto.ts';
 import {
@@ -223,4 +225,42 @@ test('termination drains a real SHAKE worker before its held result is published
       await worker.terminate();
     }
   }
+});
+
+
+test('isolated Sentry validates a pinned PQ vote and returns the funding envelope', async () => {
+  const chain = { era: 'pq-v4' as const, genesisHash: '11'.repeat(32) };
+  const signingBlock = { height: 1805, hash: '12345678'.repeat(8) };
+  const node = { proTxHash: '33'.repeat(32), collateralOutpoint: { txid: '44'.repeat(32), vout: 1 } };
+  const request: SentryGovernanceVoteRequest = {
+    version: 1, chain, signingBlock, proposalHash: '22'.repeat(32), nodes: [node],
+    signal: 'funding', outcome: 'yes', timestamp: 1700000000,
+  };
+  const context = { chain, signingBlock, now: request.timestamp, proposalHash: request.proposalHash,
+    nodes: [{ ...node, valid: true as const, votingKeyVersion: 4, votingKeyActivatedHeight: 1700,
+      votingKeyId: sentryP2MRRoot(chain.genesisHash, 'voting', PUBLIC) }] };
+  assert.deepEqual(await execute({ type: 'validateVote', request }), request);
+  const result = await execute<SentryGovernanceVoteResponse>({ type: 'signVote', request, context,
+    proTxHash: node.proTxHash, key: { role: 'voting', scheme: 'slh-dsa-shake-128s',
+      publicKey: PUBLIC, secretKey: SECRET } });
+  const envelope = Buffer.from(result.voteSig, 'base64');
+  assert.equal(envelope.length, 7962);
+  assert.equal(envelope.readUInt16LE(), 2);
+  assert.equal(envelope.subarray(74, 106).toString('hex'), PUBLIC);
+});
+
+test('isolated owner master is network-bound and derives a separate successor', async () => {
+  const genesisHash = '01234567'.repeat(8);
+  const master = '55'.repeat(32) + Buffer.from(genesisHash, 'hex').reverse().toString('hex');
+  const added = await execute<import('../../../source/wallet/sentryKeyVault.ts').SentryAuthorityKey>({
+    type: 'importOwnerMaster', secretKey: master, genesisHash,
+  });
+  assert.equal(added.ownerMaster, true);
+  assert.equal(added.secretKey, master);
+  await assert.rejects(execute({ type: 'importOwnerMaster', secretKey: master, genesisHash: '22'.repeat(32) }));
+  const next = await execute<import('../../../source/wallet/sentryKeyVault.ts').SentryAuthorityKey>({
+    type: 'deriveOwner', secretKey: master, path: { proTxHash: '33'.repeat(32), keyVersion: 2, nonce: '66'.repeat(32) },
+  });
+  assert.notEqual(next.publicKey, added.publicKey);
+  assert.equal(next.ownerMaster, undefined);
 });

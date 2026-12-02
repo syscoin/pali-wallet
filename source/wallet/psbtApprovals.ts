@@ -94,7 +94,11 @@ export type PsbtSigningPorts = Readonly<{
     inputScripts: readonly Uint8Array[],
     outputs: readonly { script: Uint8Array }[]
   ): void;
-  assertUnprotected(resolve: () => Psbt, check: () => void): Promise<void>;
+  assertUnprotected(
+    resolve: () => Psbt,
+    check: () => void,
+    authorizedCollateralInput?: { txid: string; vout: number }
+  ): Promise<void>;
   fee: Readonly<{
     acquire(
       psbt: Psbt,
@@ -334,7 +338,11 @@ export async function signVerifiedPsbt(
     check,
     input.signal
   );
-  await host.assertUnprotected(() => psbt, check);
+  await host.assertUnprotected(
+    () => psbt,
+    check,
+    sentry?.authorizedCollateralInput
+  );
   check();
   const finishFee = sentry
     ? host.fee.acquire(psbt, input.feeAuthorization, check)
@@ -352,7 +360,11 @@ export async function signVerifiedPsbt(
     const signedPsbt = PsbtUtils.fromPali(signed, host.network);
     assertUtxoFeeReview(signedPsbt, summary.feeSatoshis, review);
     return await host.withSignatureRelease(async (markDisclosed) => {
-      await host.assertUnprotected(() => signedPsbt, check);
+      await host.assertUnprotected(
+        () => signedPsbt,
+        check,
+        sentry?.authorizedCollateralInput
+      );
       check();
       if (sentry)
         await verifyFee(

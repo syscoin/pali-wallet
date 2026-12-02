@@ -11,7 +11,7 @@ import type {
 } from './sentryCollateral.ts';
 import type { RunSentryCrypto } from './sentryCryptoJobs.ts';
 import type { WalletAuthentication } from '../shared/walletAuthentication.ts';
-import type { SentryAuthorityKey } from '@sidhujag/sysweb3-sentry';
+import type { SentryAuthorityKey } from './sentryKeyVault.ts';
 
 export type SentryWalletAuthorityRequest = Readonly<{
   address: string;

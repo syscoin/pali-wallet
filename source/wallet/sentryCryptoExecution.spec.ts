@@ -6,6 +6,7 @@ const mockVerify = jest.fn();
 jest.mock(
   '@sidhujag/sysweb3-sentry',
   () => ({
+    isSentryOwnerDraft: () => false,
     signSentryGovernanceVote: (...args: unknown[]) => mockSign(...args),
     verifySentryGovernanceVote: (...args: unknown[]) => mockVerify(...args),
   }),

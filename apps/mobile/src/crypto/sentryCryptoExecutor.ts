@@ -85,6 +85,7 @@ export function createSentryCryptoExecutor(
     try {
       job = capture(input);
       const needsIsolation =
+        job.type === 'deriveOwner' || job.type === 'importOwnerMaster' ||
         (job.type === 'import' && job.scheme === 'slh-dsa-shake-128s') ||
         ('key' in job && job.key.scheme === 'slh-dsa-shake-128s') ||
         ('context' in job && job.context.chain.era === 'pq-v4');
@@ -139,7 +140,7 @@ export function createSentryCryptoExecutor(
       throw nativeExecutionError('SENTRY_EXECUTION_FAILED', error);
     } finally {
       if (job && 'key' in job) job.key.secretKey = '';
-      if (job?.type === 'import') job.secretKey = '';
+      if (job && 'secretKey' in job) job.secretKey = '';
     }
   };
 }

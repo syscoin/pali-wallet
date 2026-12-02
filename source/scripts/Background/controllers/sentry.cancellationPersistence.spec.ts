@@ -17,6 +17,7 @@ jest.unmock('syscoinjs-lib');
 jest.mock(
   '@sidhujag/sysweb3-sentry',
   () => ({
+    isSentryOwnerDraft: () => false,
     validateSentryManagementRequest: (value: unknown) => value,
     inspectSentryManagementOperation: () => ({
       operation: 'register',

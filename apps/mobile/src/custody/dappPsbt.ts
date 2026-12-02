@@ -60,13 +60,14 @@ export async function prepareNativeDappPsbt(request: NativePsbtRequest, lifetime
       },
     }),
   };
-  const assertUnprotected: PsbtApprovalHost['assertUnprotected'] = async (resolve, current) => {
+  const assertUnprotected: PsbtApprovalHost['assertUnprotected'] = async (resolve, current, authorizedCollateralInput) => {
     check(); current();
     if (!collateral) return;
     const reservations = await collateral.registry.getSentryCollateralReservations(collateral.scope);
     check(); current();
     const protectedSet = new Set(reservations.map(item => `${item.txid}:${item.vout}`));
-    if (utxoInputOutpoints(resolve().txInputs).some(point => protectedSet.has(point)))
+    const authorized = authorizedCollateralInput && `${authorizedCollateralInput.txid}:${authorizedCollateralInput.vout}`;
+    if (utxoInputOutpoints(resolve().txInputs).some(point => point !== authorized && protectedSet.has(point)))
       throw new Error('PSBT_PROTECTED_COLLATERAL');
   };
   let feeAuthorization: string | undefined;

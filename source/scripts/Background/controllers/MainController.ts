@@ -3944,6 +3944,7 @@ class MainController {
     return (await this.getSentryController()).saveSettings(params);
   }
   public async importSentryKey(params: {
+    ownerMaster?: true;
     label: string;
     password: string;
     role?: SentryAuthorityRole;
@@ -3956,6 +3957,7 @@ class MainController {
     return (await this.getSentryController()).removeKey(params);
   }
   public async importSentryKeys(params: {
+    ownerMaster?: true;
     entries: Array<{ label: string; secretKey: string }>;
     password: string;
     role?: SentryAuthorityRole;
@@ -16299,11 +16301,14 @@ class MainController {
   private async assertNoSentryCollateralInputs(
     psbtOrResolve:
       | { txInputs: { hash: Uint8Array; index: number }[] }
-      | (() => { txInputs: { hash: Uint8Array; index: number }[] })
+      | (() => { txInputs: { hash: Uint8Array; index: number }[] }),
+    authorizedCollateralInput?: { txid: string; vout: number }
   ) {
     const reservations = await this.getProtectedSentryOutpoints();
     const protectedIds = new Set(
-      reservations.map(({ txid, vout }) => `${txid}:${vout}`)
+      reservations
+        .filter(({ txid, vout }) => txid !== authorizedCollateralInput?.txid || vout !== authorizedCollateralInput.vout)
+        .map(({ txid, vout }) => `${txid}:${vout}`)
     );
     if (!protectedIds.size) return;
     const psbt =
@@ -16810,9 +16815,9 @@ class MainController {
       sdk,
       assertCurrent,
       assertSoftwareSpend: signing.assertSoftwareSpend,
-      assertUnprotected: async (resolve, check) => {
+      assertUnprotected: async (resolve, check, authorizedCollateralInput) => {
         check();
-        await this.assertNoSentryCollateralInputs(resolve);
+        await this.assertNoSentryCollateralInputs(resolve, authorizedCollateralInput);
         check();
       },
       withSignatureRelease: (operation) =>

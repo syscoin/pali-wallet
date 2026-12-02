@@ -650,7 +650,7 @@ test('legacy operator preparation cannot route a PQ authorization through the cl
       publicKey: '23'.repeat(32),
       activatedHeight: 0,
       childKeyCommitmentHex:
-        '01000100eb0010000100000000000000' + '11'.repeat(32) + '22'.repeat(32),
+        '01000200eb0010000100000000000000' + '11'.repeat(32) + '22'.repeat(32),
     },
     inputs: [{ txid: f.funding.getId(), vout: 0 }],
     outputs: [{ valueSatoshis: '99000', scriptHex: '51' }],

@@ -2,6 +2,7 @@ import type { SentryLinkedNode } from '../shared/sentryNodeLookup.ts';
 
 export type SentryCollateralReservation = {
   pendingRegistration?: true;
+  rolloverFor?: string;
   proTxHash?: string;
   txid: string;
   vout: number;
@@ -15,6 +16,10 @@ export const isSentryCollateralReservation = (
 ) =>
   item &&
   /^[0-9a-f]{64}$/.test(item.txid) &&
+  (item.rolloverFor === undefined ||
+    (item.pendingRegistration === true &&
+      item.proTxHash === undefined &&
+      /^[0-9a-f]{64}$/.test(item.rolloverFor))) &&
   (item.proTxHash === undefined
     ? item.pendingRegistration === true
     : /^[0-9a-f]{64}$/.test(item.proTxHash)) &&
@@ -170,10 +175,20 @@ export function createSentryCollateralRegistry(
       );
       if (
         sameNode &&
+        !(
+          params.linkedNode &&
+          existing?.rolloverFor === params.reservation.proTxHash
+        ) &&
         (sameNode.txid !== params.reservation.txid ||
           sameNode.vout !== params.reservation.vout)
       )
         throw new Error('Registered Sentry collateral changed unexpectedly');
+      if (
+        existing?.rolloverFor &&
+        (params.reservation.proTxHash ?? params.reservation.rolloverFor) !==
+          existing.rolloverFor
+      )
+        throw new Error('Collateral belongs to another Sentry rollover');
       if (
         existing?.proTxHash &&
         params.reservation.proTxHash &&
@@ -197,6 +212,20 @@ export function createSentryCollateralRegistry(
           throw new Error(
             'The protected Sentry collateral limit has been reached'
           );
+        if (
+          sameNode &&
+          existing !== sameNode &&
+          params.linkedNode &&
+          existing?.rolloverFor === sameNode.proTxHash
+        ) {
+          // Keep the retired outpoint protected if a reorg restores it.
+          items[items.indexOf(sameNode)] = {
+            txid: sameNode.txid,
+            vout: sameNode.vout,
+            pendingRegistration: true,
+            rolloverFor: sameNode.proTxHash,
+          };
+        }
         if (existing) items.splice(items.indexOf(existing), 1);
         items.push({ ...params.reservation });
         await host.write(

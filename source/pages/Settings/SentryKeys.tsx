@@ -5,6 +5,10 @@ import { useSelector } from 'react-redux';
 import { Button, Icon, PageActionFooter } from 'components/index';
 import { useController } from 'hooks/useController';
 import { RootState } from 'state/store';
+import {
+  sentryKeyPublicIdentity,
+  usesSentryP2MR,
+} from '../../shared/sentryKeyIdentity';
 import type { SentryCollateralReservation } from 'utils/sentry/collateral';
 import { parseSentryKeyBatch } from 'utils/sentry/importBatch';
 import { getSentryNetwork } from 'utils/sentry/network';
@@ -47,6 +51,11 @@ const SentryKeys = () => {
   >('list');
   const [role, setRole] = useState<SentryAuthorityRole>('operator');
   const [scheme, setScheme] = useState<SentryAuthorityScheme>('bls-basic');
+  const [ownerMaster, setOwnerMaster] = useState(false);
+  const ownerImport =
+    ownerMaster && role === 'owner' && scheme === 'slh-dsa-shake-128s'
+      ? { ownerMaster: true as const }
+      : {};
   const [label, setLabel] = useState('');
   const [secret, setSecret] = useState('');
   const [importMode, setImportMode] = useState<'single' | 'batch'>('single');
@@ -176,6 +185,7 @@ const SentryKeys = () => {
               ? {
                   role,
                   scheme,
+                  ...ownerImport,
                   entries: batch.entries.map(
                     ({ label: entryLabel, secretKey }) => ({
                       label: entryLabel,
@@ -184,7 +194,14 @@ const SentryKeys = () => {
                   ),
                   password,
                 }
-              : { role, scheme, label, secretKey: secret, password },
+              : {
+                  role,
+                  scheme,
+                  label,
+                  secretKey: secret,
+                  password,
+                  ...ownerImport,
+                },
           ],
           180000,
           false
@@ -328,7 +345,9 @@ const SentryKeys = () => {
           : t('sentry.sLHDSASHAKE128s')}{' '}
         · {t(`sentry.roles.${key.role}`)}
       </p>
-      <p className="mt-3 break-all font-mono text-xs">{key.publicKey}</p>
+      <p className="mt-3 break-all font-mono text-xs">
+        {sentryKeyPublicIdentity(key)}
+      </p>
     </>
   );
   const inputField = (
@@ -446,17 +465,34 @@ const SentryKeys = () => {
               {keyDetails(key)}
               <button
                 type="button"
-                aria-label={t('sentry.copyPublicKeyFor', { label: key.label })}
+                aria-label={
+                  usesSentryP2MR(key)
+                    ? [t('transactions.copyAddress'), key.label].join(' · ')
+                    : t('sentry.copyPublicKeyFor', { label: key.label })
+                }
                 className="mt-2 min-h-11 rounded-lg px-3 text-sm hover:bg-bkg-2 focus-visible:outline focus-visible:outline-2"
                 onClick={() => {
-                  void navigator.clipboard.writeText(key.publicKey).then(
-                    () => setNotice(t('sentry.publicKeyCopied')),
-                    () =>
-                      setError(t('sentry.unableToCopyPublicKeyYouCanSelect'))
-                  );
+                  void navigator.clipboard
+                    .writeText(sentryKeyPublicIdentity(key))
+                    .then(
+                      () =>
+                        setNotice(
+                          t(
+                            usesSentryP2MR(key)
+                              ? 'home.addressCopied'
+                              : 'sentry.publicKeyCopied'
+                          )
+                        ),
+                      () =>
+                        setError(t('sentry.unableToCopyPublicKeyYouCanSelect'))
+                    );
                 }}
               >
-                {t('sentry.copyPublicKey')}
+                {t(
+                  usesSentryP2MR(key)
+                    ? 'transactions.copyAddress'
+                    : 'sentry.copyPublicKey'
+                )}
               </button>
               <button
                 type="button"
@@ -553,6 +589,7 @@ const SentryKeys = () => {
               onChange={(e) => {
                 const next = e.target.value as SentryAuthorityRole;
                 setRole(next);
+                setOwnerMaster(false);
                 setScheme(next === 'operator' ? 'bls-basic' : 'secp256k1');
                 setSecret('');
                 setBatchText('');
@@ -570,10 +607,15 @@ const SentryKeys = () => {
             <select
               aria-label={t('sentry.keyType')}
               className={fieldClass}
-              value={scheme}
+              value={ownerMaster ? 'owner-master' : scheme}
               disabled={busy}
               onChange={(e) => {
-                setScheme(e.target.value as SentryAuthorityScheme);
+                setScheme(
+                  e.target.value === 'owner-master'
+                    ? 'slh-dsa-shake-128s'
+                    : (e.target.value as SentryAuthorityScheme)
+                );
+                setOwnerMaster(e.target.value === 'owner-master');
                 setSecret('');
                 setBatchText('');
                 setBackup(false);
@@ -584,10 +626,11 @@ const SentryKeys = () => {
               ) : (
                 <option value="secp256k1">{t('sentry.legacySecp256k1')}</option>
               )}
-              {role !== 'collateral' && (
-                <option value="slh-dsa-shake-128s">
-                  {t('sentry.sLHDSASHAKE128sSentryPQ')}
-                </option>
+              <option value="slh-dsa-shake-128s">
+                {t('sentry.sLHDSASHAKE128sSentryPQ')}
+              </option>
+              {role === 'owner' && (
+                <option value="owner-master">{t('sentry.ownerMaster')}</option>
               )}
             </select>
           </label>

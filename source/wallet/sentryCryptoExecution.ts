@@ -1,5 +1,7 @@
 import {
   importSentryAuthorityKey,
+  isSentryOwnerDraft,
+  reviewSentryOwnerDraft,
   signSentryManagementOperation,
   signSentryOperation,
   signSentryGovernanceVote,
@@ -12,6 +14,8 @@ import {
   verifySentryOperation,
   verifySentryManagementOperation,
 } from '@sidhujag/sysweb3-sentry';
+
+import { deriveSentryOwnerKey } from '@sidhujag/sysweb3-sentry/p2mr';
 
 import { assertSynchronousEvmFeeGuard } from '../shared/evmFeeGuard.ts';
 
@@ -32,8 +36,33 @@ export async function executeSentryCryptoJob<T extends SentryCryptoResult>(
   };
   check();
   try {
+    if (job.type === 'importOwnerMaster' || job.type === 'deriveOwner') {
+      if (
+        job.type === 'importOwnerMaster' &&
+        (!/^[a-f0-9]{64}$/.test(job.genesisHash) ||
+          Buffer.from(job.secretKey.slice(64), 'hex')
+            .reverse()
+            .toString('hex') !== job.genesisHash)
+      ) {
+        throw new Error('Owner master belongs to a different network');
+      }
+      const signer = await deriveSentryOwnerKey(
+        job.secretKey,
+        job.type === 'deriveOwner' ? job.path : undefined
+      );
+      if (job.type === 'deriveOwner') return complete(signer);
+      signer.secretKey = '';
+      return complete({
+        ...signer,
+        secretKey: job.secretKey,
+        ownerMaster: true,
+      });
+    }
     if (job.type === 'verifyFee' || job.type === 'reviewOperation') {
       const service = job.request.operation === 'updateService';
+      if (job.type === 'reviewOperation' && isSentryOwnerDraft(job.request)) {
+        return complete(reviewSentryOwnerDraft(job.request, job.context));
+      }
       const valid =
         job.type === 'reviewOperation' ||
         (service

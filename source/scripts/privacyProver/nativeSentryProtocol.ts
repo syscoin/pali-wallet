@@ -11,6 +11,8 @@ import type {
 } from '../../wallet/sentryCryptoJobs.ts';
 
 export const NATIVE_SENTRY_MESSAGE_LIMIT = 4 * 1024 * 1024;
+// Core serializes a fixed 7,962-byte PQ funding envelope, with no base64 padding.
+const PQ_FUNDING_BASE64_LENGTH = 10_616;
 const failed = () => new Error('SENTRY_EXECUTION_FAILED');
 const object = (value: unknown): value is Record<string, any> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -65,13 +67,19 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
     reviewVote: ['type', 'request', 'context'],
     votingIdentities: ['type', 'publicKeys'],
     import: ['type', 'role', 'scheme', 'secretKey'],
+    importOwnerMaster: ['type', 'secretKey', 'genesisHash'],
+    deriveOwner: ['type', 'secretKey'],
     sign: ['type', 'context', 'request', 'key'],
     signManagement: ['type', 'context', 'request', 'key', 'authorizationId'],
     signVote: ['type', 'context', 'request', 'key', 'proTxHash'],
   };
   if (
     !Object.hasOwn(fields, job.type) ||
-    !exact(job, fields[job.type as SentryCryptoJob['type']])
+    !exact(
+      job,
+      fields[job.type as SentryCryptoJob['type']],
+      job.type === 'deriveOwner' ? ['path'] : []
+    )
   )
     throw failed();
   if ('context' in job && (!object(job.context) || !object(job.context.chain)))
@@ -90,6 +98,24 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
       !hex(job.secretKey, job.scheme === 'slh-dsa-shake-128s' ? 64 : 32))
   )
     throw failed();
+  if (
+    job.type === 'importOwnerMaster' &&
+    (!hex(job.secretKey, 64) || !hex(job.genesisHash, 32))
+  )
+    throw failed();
+  if (job.type === 'deriveOwner') {
+    if (!hex(job.secretKey, 64)) throw failed();
+    if (
+      job.path !== undefined &&
+      (!exact(job.path, ['proTxHash', 'keyVersion', 'nonce']) ||
+        !hex(job.path.proTxHash, 32) ||
+        !hex(job.path.nonce, 32) ||
+        !Number.isSafeInteger(job.path.keyVersion) ||
+        job.path.keyVersion < 2 ||
+        job.path.keyVersion > 0xffffffff)
+    )
+      throw failed();
+  }
   if (job.type === 'signManagement' && !authIds.includes(job.authorizationId))
     throw failed();
   if (job.type === 'signVote' && !hex(job.proTxHash, 32)) throw failed();
@@ -112,13 +138,31 @@ export function eraseNativeSentryInput(job: SentryCryptoJob | undefined) {
     typeof job.key === 'object'
   )
     job.key.secretKey = '';
-  if (job?.type === 'import') job.secretKey = '';
+  if (job && 'secretKey' in job) job.secretKey = '';
 }
 
 function assertResult(
   result: unknown,
   job: SentryCryptoJob
 ): asserts result is SentryCryptoResult {
+  if (job.type === 'importOwnerMaster' || job.type === 'deriveOwner') {
+    const master = job.type === 'importOwnerMaster';
+    if (
+      !exact(result, [
+        'role',
+        'scheme',
+        'publicKey',
+        'secretKey',
+        ...(master ? ['ownerMaster'] : []),
+      ]) ||
+      !isSentryAuthorityKey(result) ||
+      result.role !== 'owner' ||
+      result.scheme !== 'slh-dsa-shake-128s' ||
+      (master && result.ownerMaster !== true)
+    )
+      throw failed();
+    return;
+  }
   if (job.type === 'import') {
     if (
       !exact(result, ['publicKey', 'role', 'scheme', 'secretKey']) ||
@@ -202,25 +246,34 @@ function assertResult(
       result.collateralOutpoint.txid !== node.collateralOutpoint.txid ||
       result.collateralOutpoint.vout !== node.collateralOutpoint.vout ||
       typeof result.voteSig !== 'string' ||
-      !/^[A-Za-z0-9+/]{87}=$/.test(result.voteSig) ||
+      !(job.request.chain.era === 'pq-v4'
+        ? job.key.scheme === 'slh-dsa-shake-128s' &&
+          result.voteSig.length === PQ_FUNDING_BASE64_LENGTH &&
+          /^[A-Za-z0-9+/]+$/.test(result.voteSig)
+        : job.key.scheme === 'secp256k1' &&
+          /^[A-Za-z0-9+/]{87}=$/.test(result.voteSig)) ||
       !hex(result.signatureHash, 32) ||
       !hex(result.voteHash, 32)
     )
       throw failed();
   } else if (job.type === 'validateVote') {
     if (
-      !exact(result, [
-        'version',
-        'chain',
-        'proposalHash',
-        'signal',
-        'outcome',
-        'timestamp',
-        'nodes',
-      ]) ||
+      !exact(
+        result,
+        [
+          'version',
+          'chain',
+          'proposalHash',
+          'signal',
+          'outcome',
+          'timestamp',
+          'nodes',
+        ],
+        ['signingBlock']
+      ) ||
       result.version !== 1 ||
       !object(result.chain) ||
-      result.chain.era !== 'legacy-v3' ||
+      !['legacy-v3', 'pq-v4'].includes(result.chain.era) ||
       !hex(result.chain.genesisHash, 32) ||
       !hex(result.proposalHash, 32) ||
       result.signal !== 'funding' ||
@@ -233,7 +286,14 @@ function assertResult(
       throw failed();
   } else if (job.type === 'reviewVote') {
     if (
-      !exact(result, ['request', 'nodes'], ['proposal']) ||
+      !exact(
+        result,
+        ['request', 'nodes'],
+        [
+          'proposal',
+          ...(job.request.chain.era === 'pq-v4' ? ['signingBlock'] : []),
+        ]
+      ) ||
       !object(result.request) ||
       !Array.isArray(result.nodes) ||
       result.request.proposalHash !== job.request.proposalHash ||

@@ -1613,6 +1613,10 @@
     "feeHelp": "授权本次操作的网络费输入。网站会提交已签名的交易。",
     "feeChanges": "已授权的更改",
     "managementFields": {
+      "ownerAddress": "所有者地址",
+      "votingAddress": "投票地址",
+      "collateralAddress": "抵押地址",
+      "ownerSuccessorMode": "所有者密钥轮换",
       "action": "操作",
       "childKeyCommitment": "子密钥承诺",
       "collateralSatoshis": "抵押额（聪）",
@@ -1645,6 +1649,7 @@
     "importSentryKey": "导入 Sentry 密钥",
     "trustedDataService": "受信任的数据服务",
     "noSentryKeysImportedOnThisNetwork": "尚未在此网络上导入 Sentry 密钥。",
+    "ownerMaster": "Core 所有者主密钥（64 字节十六进制）",
     "copyPublicKey": "复制公钥",
     "removeLocalKey": "移除本地密钥",
     "protectedCollateral": "受保护的抵押",

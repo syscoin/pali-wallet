@@ -2456,6 +2456,7 @@ export function createKeyringRuntimeFactory(
                 assertCurrent();
               },
               derivePublicKey,
+              runCrypto: dependencies.runSentryCrypto,
               lifetime,
               network,
               async readSeed(assertCurrent, signal) {

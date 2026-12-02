@@ -1,7 +1,8 @@
 import { utils as syscoinUtils } from 'syscoinjs-lib';
+import type { RunSentryCrypto } from '../../../../source/wallet/sentryCryptoJobs.ts';
 import { isSentryKeyValidationBusy } from '../core/sentryKeyValidation.ts';
 
-import type { SentryNetwork } from '../../../../source/shared/sentryNetworks.ts';
+import { SENTRY_NETWORKS, type SentryNetwork } from '../../../../source/shared/sentryNetworks.ts';
 import {
   normalizeSentryKeyImportEntries,
   parseSentryKeyBatch,
@@ -88,6 +89,7 @@ type Ports = Readonly<{
   assertCurrent(): void;
   authenticate(check: () => void, signal: AbortSignal): Promise<void>;
   derivePublicKey: DeriveSentryPublicKey;
+  runCrypto?: RunSentryCrypto;
   lifetime: AbortSignal;
   network: SentryNetwork;
   readSeed(check: () => void, signal: AbortSignal): Promise<string>;
@@ -312,13 +314,14 @@ export function createNativeSentryKeyManagement(ports: Ports) {
     list() {
       return ports.run(() => inventory());
     },
-    prepareImport(input: string, role: Role, scheme: SentryAuthorityScheme) {
+    prepareImport(input: string, role: Role, scheme: SentryAuthorityScheme, ownerMaster = false) {
       return ports.run(() =>
         prepare(async (approval) => {
           let entries: ReturnType<typeof readEntries>;
           try {
             if (
               typeof input !== 'string' ||
+              (ownerMaster && (role !== 'owner' || scheme !== 'slh-dsa-shake-128s' || !ports.runCrypto)) ||
               !isAllowedSentryKeyRoleScheme(role, scheme)
             )
               throw invalid();
@@ -332,7 +335,15 @@ export function createNativeSentryKeyManagement(ports: Ports) {
             check(approval);
             let publicKey: unknown;
             try {
-              publicKey = await derive(role, scheme, secret, approval);
+              if (ownerMaster) {
+                const key = await ports.runCrypto!<SentryAuthorityKey>({
+                  type: 'importOwnerMaster', secretKey: toSecretHex(secret), genesisHash: SENTRY_NETWORKS[network].genesisHash,
+                }, () => check(approval));
+                publicKey = key.publicKey;
+                key.secretKey = '';
+              } else {
+                publicKey = await derive(role, scheme, secret, approval);
+              }
             } catch (error) {
               check(approval);
               if (isSentryKeyValidationBusy(error)) throw new NativeSentryKeysError('BUSY');
@@ -341,7 +352,7 @@ export function createNativeSentryKeyManagement(ports: Ports) {
             check(approval);
             if (!isSentryAuthorityPublicKey(scheme, publicKey))
               throw invalid([{ line, reason: 'key' }]);
-            const key = { role, scheme, publicKey };
+            const key = { role, scheme, publicKey, ...(ownerMaster && { ownerMaster: true as const }) };
             const identity = keyIdentity(key);
             if (known.has(identity))
               throw new NativeSentryKeysError('DUPLICATE');
@@ -355,9 +366,7 @@ export function createNativeSentryKeyManagement(ports: Ports) {
               keys.map(({ label, key }) =>
                 Object.freeze({
                   label,
-                  role: key.role,
-                  scheme: key.scheme,
-                  publicKey: key.publicKey,
+                  ...key,
                 })
               )
             ),

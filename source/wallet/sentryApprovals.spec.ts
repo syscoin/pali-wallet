@@ -1,4 +1,5 @@
 import { webcrypto } from 'crypto';
+import { sentryP2MRRoot } from '@sidhujag/sysweb3-sentry/p2mr';
 
 import { SENTRY_NETWORKS } from '../shared/sentryNetworks';
 import { HOST_WALLET_AUTHENTICATION } from '../shared/walletAuthentication';
@@ -88,6 +89,7 @@ jest.mock('syscoinjs-lib', () => ({
 jest.mock(
   '@sidhujag/sysweb3-sentry',
   () => ({
+    isSentryOwnerDraft: () => false,
     validateSentryOperationRequest: (value: unknown) => structuredClone(value),
     validateSentryManagementRequest: (value: unknown) => structuredClone(value),
     inspectSentryOperation: () => ({ proTxHash: 'ab'.repeat(32) }),
@@ -600,4 +602,71 @@ it('passes the fresh child signal to every owned fee read and aborts a held revi
   expect(f.operations.prepareFeePsbt('0102', 'https://dapp.example')).toBe(
     token
   );
+});
+
+it('matches the PQ delegate to the voting root and signs against the reviewed block', async () => {
+  const f = fixture();
+  const scope = f.scope();
+  const lifetime = { assertCurrent() {}, signal: new AbortController().signal };
+  const pqChain = { ...chain, era: 'pq-v4' as const };
+  const signingBlock = { height: 1840, hash: '54'.repeat(32) };
+  const publicKey = '68'.repeat(32);
+  const voteKey = {
+    id: 'pq-voter',
+    network: 'mainnet' as const,
+    label: 'PQ delegate',
+    role: 'voting' as const,
+    scheme: 'slh-dsa-shake-128s' as const,
+    publicKey,
+  };
+  const context = {
+    chain: pqChain,
+    proposal: { name: 'Test proposal' },
+    proposalHash: voteRequest.proposalHash,
+    signingBlock,
+    nodes: [
+      {
+        ...node,
+        valid: true,
+        votingKeyId: sentryP2MRRoot(chain.genesisHash, 'voting', publicKey),
+        votingKeyVersion: 2,
+        votingKeyActivatedHeight: 1634,
+      },
+    ],
+  };
+  const settings = await f.host.getSettings(scope);
+  jest
+    .spyOn(f.host, 'getSettings')
+    .mockResolvedValue({ ...settings, keys: [voteKey] });
+  const reads = jest.spyOn(f.host, 'readJson').mockResolvedValue(context);
+  const fallback = jest.spyOn(f.host, 'hasWalletAuthority');
+  jest
+    .spyOn(f.host, 'loadKey')
+    .mockResolvedValue({ ...voteKey, secretKey: '69'.repeat(64) });
+  const id = await f.votes.prepare(
+    { ...voteRequest, chain: pqChain },
+    'https://node.example',
+    scope,
+    lifetime
+  );
+  expect(f.votes.getApproval(id).nodes[0].keyId).toBe('pq-voter');
+  await f.votes.sign({ id, password: 'password' });
+  const query = new URL(reads.mock.calls[1][0]).searchParams;
+  expect(query.get('signingHeight')).toBe(String(signingBlock.height));
+  expect(query.get('signingBlockHash')).toBe(signingBlock.hash);
+  expect(fallback).not.toHaveBeenCalled();
+
+  const second = await f.votes.prepare(
+    { ...voteRequest, chain: pqChain },
+    'https://node.example',
+    scope,
+    lifetime
+  );
+  reads.mockResolvedValue({
+    ...context,
+    signingBlock: { height: 1841, hash: '55'.repeat(32) },
+  });
+  await expect(
+    f.votes.sign({ id: second, password: 'password' })
+  ).rejects.toThrow('reviewed funding vote block');
 });

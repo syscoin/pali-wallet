@@ -1613,6 +1613,10 @@
     "feeHelp": "Разрешает использовать входы для сетевой комиссии этой операции. Сайт отправляет подписанную транзакцию.",
     "feeChanges": "Разрешённые изменения",
     "managementFields": {
+      "ownerAddress": "Адрес владельца",
+      "votingAddress": "Адрес для голосования",
+      "collateralAddress": "Адрес обеспечения",
+      "ownerSuccessorMode": "Смена ключа владельца",
       "action": "Действие",
       "childKeyCommitment": "Коммитмент дочернего ключа",
       "collateralSatoshis": "Залог (сатоши)",
@@ -1645,6 +1649,7 @@
     "importSentryKey": "Импортировать ключ Sentry",
     "trustedDataService": "Доверенный сервис данных",
     "noSentryKeysImportedOnThisNetwork": "В этой сети нет импортированных ключей Sentry.",
+    "ownerMaster": "Мастер-ключ владельца Core (64 байта в hex)",
     "copyPublicKey": "Копировать открытый ключ",
     "removeLocalKey": "Удалить локальный ключ",
     "protectedCollateral": "Защищённый залог",

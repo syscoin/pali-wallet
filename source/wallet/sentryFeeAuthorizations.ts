@@ -9,7 +9,12 @@ import type {
   SentryOperationReview,
 } from '@sidhujag/sysweb3-sentry';
 
-export type SentryFeeReview = SentryOperationReview | SentryManagementReview;
+export type SentryFeeReview = (
+  | SentryOperationReview
+  | SentryManagementReview
+) & {
+  authorizedCollateralInput?: { txid: string; vout: number };
+};
 
 export const isSentryTransactionVersion = (version: number) =>
   [80, 81, 82, 83, 86].includes(version);

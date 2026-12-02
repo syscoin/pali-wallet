@@ -29,6 +29,7 @@ export type SentrySettings = {
 export type SentryLinkApproval = SentryNodeLinkReview;
 
 export type SentryApproval = {
+  fundingOnly?: true;
   id: string;
   keys: Array<
     SentryKeySummary & { authorizationId?: SentryRequiredAuthorization['id'] }

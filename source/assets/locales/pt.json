@@ -1613,6 +1613,10 @@
     "feeHelp": "Autoriza as entradas da taxa de rede desta operação. O site envia a transação assinada.",
     "feeChanges": "Alterações autorizadas",
     "managementFields": {
+      "ownerAddress": "Endereço do proprietário",
+      "votingAddress": "Endereço de votação",
+      "collateralAddress": "Endereço da garantia",
+      "ownerSuccessorMode": "Rotação da chave do proprietário",
       "action": "Ação",
       "childKeyCommitment": "Compromisso da chave filha",
       "collateralSatoshis": "Garantia (satoshis)",
@@ -1645,6 +1649,7 @@
     "importSentryKey": "Importar chave Sentry",
     "trustedDataService": "Serviço de dados confiável",
     "noSentryKeysImportedOnThisNetwork": "Nenhuma chave Sentry importada nesta rede.",
+    "ownerMaster": "Chave mestra do proprietário do Core (64 bytes em hexadecimal)",
     "copyPublicKey": "Copiar chave pública",
     "removeLocalKey": "Remover chave local",
     "protectedCollateral": "Garantia protegida",

@@ -306,6 +306,7 @@ export class SentryController {
   }
 
   public async importKey(params: {
+    ownerMaster?: true;
     label: string;
     password: string;
     role?: SentryAuthorityRole;
@@ -313,6 +314,7 @@ export class SentryController {
     secretKey: string;
   }) {
     const results = await this.importKeys({
+      ownerMaster: params.ownerMaster,
       password: params.password,
       role: params.role,
       scheme: params.scheme,
@@ -322,6 +324,7 @@ export class SentryController {
   }
 
   public async importKeys(params: {
+    ownerMaster?: true;
     entries: Array<{ label: string; secretKey: string }>;
     password: string;
     role?: SentryAuthorityRole;
@@ -330,6 +333,13 @@ export class SentryController {
     const scope = this.host.captureScope();
     return this.mutex.runExclusive(async () => {
       this.assertCurrent(scope);
+      if (
+        params.ownerMaster !== undefined &&
+        (params.ownerMaster !== true ||
+          params.role !== 'owner' ||
+          params.scheme !== 'slh-dsa-shake-128s')
+      )
+        throw new Error('An owner master requires the PQ owner role');
       const entries = normalizeSentryKeyImportEntries(
         params.entries,
         params.scheme,
@@ -349,12 +359,20 @@ export class SentryController {
         let key: SentryAuthorityKey;
         try {
           key = await runSentryCrypto<SentryAuthorityKey>(
-            {
-              type: 'import',
-              role: params.role || 'operator',
-              scheme: params.scheme,
-              secretKey: entry.secretKey,
-            },
+            params.ownerMaster
+              ? {
+                  type: 'importOwnerMaster',
+                  secretKey: entry.secretKey,
+                  genesisHash:
+                    SENTRY_NETWORKS[getSentryNetwork(scope.network)]
+                      .genesisHash,
+                }
+              : {
+                  type: 'import',
+                  role: params.role || 'operator',
+                  scheme: params.scheme,
+                  secretKey: entry.secretKey,
+                },
             () => this.assertCurrent(scope)
           );
         } catch {
