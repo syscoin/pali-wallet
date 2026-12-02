@@ -38,7 +38,13 @@ function retryNotBefore(value: string | null): number {
 // Keep its observed refill interval only while the wallet is actively using it.
 const throttledOrigins = new Map<
   string,
-  { expires: number; interval: number; lastLimit: number; next: number }
+  {
+    expires: number;
+    interval: number;
+    lastLimit: number;
+    next: number;
+    successfulReads: number;
+  }
 >();
 const IDLE_EXPIRY_MS = 60_000;
 
@@ -50,15 +56,18 @@ function observeFundingRateLimit(url: string, retryAt: number) {
   const origin = new URL(url).origin;
   const previous = throttledOrigins.get(origin);
   const remaining = Math.max(retryAt - now, 1000);
-  // Retry-After gives the remaining cooldown. A rejection after a full paced
-  // interval means that interval was too short. Count concurrent rejections once.
+  // The first successful retry followed by another 429 is evidence that our
+  // cadence is too fast. Once multiple reads succeed, treat a new 429 as fresh
+  // pressure and honor its cooldown without accumulating earlier cooldowns.
   const interval =
-    previous && now - previous.lastLimit >= previous.interval
+    previous?.successfulReads === 1 &&
+    now - previous.lastLimit >= previous.interval
       ? previous.interval + remaining
       : Math.max(previous?.interval ?? 0, remaining);
   throttledOrigins.set(origin, {
     interval,
     lastLimit: now,
+    successfulReads: 0,
     next: Math.max(previous?.next ?? 0, now + interval),
     expires: now + IDLE_EXPIRY_MS,
   });
@@ -134,6 +143,7 @@ export async function fetchUtxoRead(
     checkAborted(signal);
   };
   try {
+    const origin = paceFunding ? new URL(url).origin : undefined;
     return await syscoinUtils.retryWithBackoff(
       async () => {
         try {
@@ -141,8 +151,9 @@ export async function fetchUtxoRead(
           if (Date.now() >= deadline || notBefore >= deadline)
             throw new Error('Blockbook read unavailable');
           if (notBefore > Date.now()) await waitUntil(notBefore, signal);
-          if (paceFunding && throttledOrigins.has(new URL(url).origin))
+          if (origin && throttledOrigins.has(origin))
             await waitForUtxoRequestSlot(url, signal, check, deadline);
+          const pacing = origin && throttledOrigins.get(origin);
           check();
           if (Date.now() >= deadline)
             throw new Error('Blockbook read unavailable');
@@ -189,6 +200,8 @@ export async function fetchUtxoRead(
               observeFundingRateLimit(url, notBefore);
             throw new RetryableBlockbookRead(response.status);
           }
+          if (response.ok && pacing && pacing.successfulReads < 2)
+            pacing.successfulReads++;
           return response;
         } catch (error) {
           // Only explicitly classified failures may reach the SDK retry policy.

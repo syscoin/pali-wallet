@@ -67,6 +67,37 @@ it('paces distinct funding parents and the first broadcast on the throttled host
   expect(transport).toHaveBeenCalledTimes(4);
 });
 
+it('honors fresh rate limits without adding old cooldowns after the cadence worked', async () => {
+  const base = 'https://renewed-pressure.invalid/api/v2/tx/';
+  const started = Date.now();
+  const calls: number[] = [];
+  const transport = async () => {
+    calls.push(Date.now() - started);
+    return [1, 5, 9].includes(calls.length)
+      ? new Response(null, { status: 429, headers: { 'Retry-After': '4' } })
+      : Response.json({});
+  };
+  const result = (async () => {
+    for (let index = 0; index < 7; index++) {
+      await fetchUtxoRead(
+        transport,
+        base + index,
+        options(),
+        current,
+        Date.now() + 12_000,
+        true,
+        false,
+        true
+      );
+    }
+  })().catch((error) => error);
+  await jest.advanceTimersByTimeAsync(60_000);
+  expect(await result).toBeUndefined();
+  expect(calls).toEqual([
+    0, 4000, 8000, 12000, 16000, 20000, 24000, 28000, 32000, 36000,
+  ]);
+});
+
 it('learns the full refill time when Retry-After reports only the remaining second', async () => {
   const base = 'https://partial-refill.invalid/api/v2';
   const started = Date.now();
