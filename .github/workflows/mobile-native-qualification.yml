@@ -28,6 +28,8 @@ on:
       - 'apps/mobile/index.ts'
       - 'apps/mobile/package*.json'
       - '.github/scripts/cache-reviewed-native-sdk.cjs'
+      - '.github/actions/install-reviewed-sdk/action.yml'
+      - '.github/workflows/reviewed-sdk.yml'
       - 'apps/mobile/app.json'
       - 'apps/mobile/app.config.cjs'
       - 'apps/mobile/babel.config.cjs'
@@ -122,34 +124,10 @@ env:
 
 jobs:
   reviewed-sdk:
-    name: Build locked SDK packages for the P2MR PR
     if: github.event_name == 'pull_request' && github.head_ref == 'codex/p2mr-sentry-wallet'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: sidhujag/sysweb3
-          ref: 739dd796f6665ec218782dbc5bb8a236c515daea
-          path: sdk-review
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version-file: '.nvmrc'
-      - name: Build reviewed dependency packages
-        working-directory: sdk-review
-        run: |
-          npm install --global yarn@1.22.22 --ignore-scripts
-          bash scripts/prepare-keyring-source-ci.sh "$RUNNER_TEMP/reviewed-sdk"
-          (cd packages/sysweb3-keyring && npm run build && npm run copy && npm pack ./dist --ignore-scripts --pack-destination "$RUNNER_TEMP/reviewed-sdk")
-          node ../.github/scripts/cache-reviewed-native-sdk.cjs "$RUNNER_TEMP/reviewed-sdk"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: reviewed-native-sdk
-          path: ${{ runner.temp }}/reviewed-sdk/*.tgz
-          if-no-files-found: error
+    uses: ./.github/workflows/reviewed-sdk.yml
+    permissions:
+      contents: read
 
   ios:
     needs: reviewed-sdk
@@ -174,14 +152,8 @@ jobs:
           node-version-file: '.nvmrc'
           cache: npm
           cache-dependency-path: apps/mobile/package-lock.json
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: ./.github/actions/install-reviewed-sdk
         if: needs.reviewed-sdk.result == 'success'
-        with:
-          name: reviewed-native-sdk
-          path: ${{ runner.temp }}/reviewed-sdk
-      - name: Cache integrity-checked SDK tarballs
-        if: needs.reviewed-sdk.result == 'success'
-        run: node ../../.github/scripts/cache-reviewed-native-sdk.cjs "$RUNNER_TEMP/reviewed-sdk"
       - run: npm ci --ignore-scripts
       - run: npm run postinstall
       - run: node scripts/qualification-sdk.cjs
@@ -309,14 +281,8 @@ jobs:
           echo "$PALI_SDK_ROOT/cmdline-tools/pali-15859902/bin" >> "$GITHUB_PATH"
           echo "$PALI_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           echo "$PALI_SDK_ROOT/emulator" >> "$GITHUB_PATH"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: ./.github/actions/install-reviewed-sdk
         if: needs.reviewed-sdk.result == 'success'
-        with:
-          name: reviewed-native-sdk
-          path: ${{ runner.temp }}/reviewed-sdk
-      - name: Cache integrity-checked SDK tarballs
-        if: needs.reviewed-sdk.result == 'success'
-        run: node ../../.github/scripts/cache-reviewed-native-sdk.cjs "$RUNNER_TEMP/reviewed-sdk"
       - run: npm ci --ignore-scripts
       - run: npm run postinstall
       - run: node scripts/qualification-sdk.cjs
