@@ -130,10 +130,13 @@ export async function verifySavedUtxoEndpoint(
   options: Readonly<{ fetch: UtxoFetch; timeoutMs: number }>,
   signal: AbortSignal,
   assertCurrent: () => void
-): Promise<void> {
+): Promise<boolean> {
+  let rawTxBatch = false;
   await verifyUtxoRegistration({
     endpoint: network.endpoint, name: network.name, explorer: network.explorer,
-  }, network, { ...options, fetch: exactUtxoResponseFetch(options.fetch) }, signal, assertCurrent);
+  }, network, { ...options, fetch: exactUtxoResponseFetch(options.fetch) }, signal, assertCurrent,
+    (supported) => { rawTxBatch = supported; });
+  return rawTxBatch;
 }
 
 /** Discover or reverify a registration without any address or account-key requests. */
@@ -142,7 +145,8 @@ export async function verifyUtxoRegistration(
   expected: UtxoNetwork | undefined,
   options: Readonly<{ fetch: UtxoFetch; timeoutMs: number }>,
   external: AbortSignal,
-  assertCurrent: () => void
+  assertCurrent: () => void,
+  onRawTxBatch?: (supported: boolean) => void
 ): Promise<UtxoNetwork> {
   const endpoint = canonicalUtxoEndpoint(draft.endpoint);
   const explorer = draft.explorer ? canonicalUtxoEndpoint(draft.explorer) : endpoint;
@@ -151,7 +155,13 @@ export async function verifyUtxoRegistration(
   const transport = openUtxoTransport(endpoint, options, external, 64 * 1024, 32 * 1024, assertCurrent);
   const owner = {
     assertCurrent: transport.check, signal: transport.signal,
-    readJson: (url: string, signal: AbortSignal) => transport.read(transport.identityPath(url, signal)),
+    async readJson(url: string, signal: AbortSignal) {
+      const path = transport.identityPath(url, signal);
+      const body = await transport.read(path);
+      if (path === '/api/v2/' && onRawTxBatch)
+        onRawTxBatch(utxoObject(utxoObject(body).blockbook).rawTxBatch === true);
+      return body;
+    },
   };
   try {
     if (selected) {

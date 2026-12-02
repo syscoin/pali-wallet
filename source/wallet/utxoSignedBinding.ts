@@ -15,6 +15,7 @@ import {
   createUtxoFeeReview,
   getSyscoinPsbtValueSummary,
   getVerifiedSyscoinPsbtValueSummary,
+  type RawTransactionBatchFetcher,
   isPositiveSptAmount,
 } from '../utils/syscoinPsbtValues.ts';
 import { utxoInputOutpoints } from '../utils/utxoAcknowledgedInputs.ts';
@@ -297,6 +298,7 @@ export async function prepareUtxoSignedBinding(
   ports: Readonly<{
     assertCurrent: () => void;
     fetchPreviousTransaction: (txid: string) => Promise<unknown>;
+    fetchPreviousTransactions?: RawTransactionBatchFetcher;
     onFundingProgress?: (completed: number, total: number) => void;
   }>
 ) {
@@ -389,7 +391,9 @@ export async function prepareUtxoSignedBinding(
     (completed, total) => {
       check();
       onFundingProgress?.(completed, total);
-    }
+    },
+    'interactive',
+    ports.fetchPreviousTransactions
   );
   check();
   assertUtxoSoftwareSpend(scope.network, [

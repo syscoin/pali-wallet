@@ -10,7 +10,7 @@ import {
 } from '../shared/utxoSendErrors.ts';
 import { UTXO_DETAIL_RESPONSE_BYTES } from '../shared/utxoTransactionDetailCache.ts';
 
-import { fetchUtxoRead } from './utxoReadRetry.ts';
+import { fetchUtxoRawTxPage, fetchUtxoRead } from './utxoReadRetry.ts';
 
 export type UtxoBlockbookReadScope =
   | Readonly<{ kind: 'fee'; url: string }>
@@ -19,6 +19,7 @@ export type UtxoBlockbookReadScope =
   | Readonly<{
       address: string;
       kind: 'wallet';
+      rawTxBatch?: boolean;
       reuseAddressDiscovery?: true;
       url: string;
       xpub: string;
@@ -118,7 +119,13 @@ export function createOwnedUtxoBlockbookRead(
   };
   check();
 
-  async function read(url: string, funding = false) {
+  const infoUrl = base + '/api/v2/';
+  async function read(
+    url: string,
+    funding = false,
+    txids?: readonly string[],
+    fetcher = transport
+  ) {
     const controller = new AbortController();
     const cancel = () => controller.abort();
     signal.addEventListener('abort', cancel, { once: true });
@@ -126,23 +133,33 @@ export function createOwnedUtxoBlockbookRead(
     const deadline = Date.now() + READ_TIMEOUT_MS;
     try {
       check();
-      const response = await fetchUtxoRead(
-        transport,
-        url,
-        {
-          method: 'GET',
-          cache: 'no-store',
-          credentials: 'omit',
-          redirect: 'error',
-          referrerPolicy: 'no-referrer',
-          signal: controller.signal,
-        },
-        check,
-        deadline,
-        true,
-        funding,
-        wallet
-      );
+      const init = {
+        method: 'GET',
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'error',
+        referrerPolicy: 'no-referrer',
+        signal: controller.signal,
+      } as const;
+      const response = txids
+        ? await fetchUtxoRawTxPage(
+            transport,
+            base,
+            txids,
+            init,
+            check,
+            deadline
+          )
+        : await fetchUtxoRead(
+            fetcher,
+            url,
+            init,
+            check,
+            deadline,
+            true,
+            funding,
+            wallet
+          );
       check();
       if (response.redirected || response.url !== url) {
         cancelResponseBody(response);
@@ -162,9 +179,11 @@ export function createOwnedUtxoBlockbookRead(
       const body = await boundedResponseText(
         response,
         controller.signal,
-        scope.kind === 'detail'
+        txids
+          ? OPERATION_BYTES
+          : scope.kind === 'detail'
           ? UTXO_DETAIL_RESPONSE_BYTES
-          : scope.kind === 'asset'
+          : scope.kind === 'asset' || url === infoUrl
           ? 64 * 1024
           : RESPONSE_BYTES,
         (bytes) => {
@@ -197,8 +216,73 @@ export function createOwnedUtxoBlockbookRead(
   const reads = new Map<string, ReturnType<typeof read>>();
   signal.addEventListener('abort', () => reads.clear(), { once: true });
 
+  let rawTxBatch = scope.kind === 'wallet' ? scope.rawTxBatch : false;
+
+  async function fetchPreviousTransactions(txids: readonly string[]) {
+    check();
+    if (rawTxBatch === undefined) {
+      // An older or restricted endpoint can serve individual transactions even
+      // when its optional capability document is absent or fails to load.
+      let throttled = false;
+      try {
+        const info = await read(
+          infoUrl,
+          false,
+          undefined,
+          async (url, init) => {
+            const response = await transport(url, init);
+            if (response.status === 429 || response.status === 503)
+              throttled = true;
+            return response;
+          }
+        );
+        rawTxBatch =
+          info.status === 200 &&
+          info.body !== null &&
+          JSON.parse(info.body)?.blockbook?.rawTxBatch === true;
+      } catch (error) {
+        check();
+        if (error instanceof ResponseSizeLimitError || throttled) throw error;
+        rawTxBatch = false;
+      }
+    }
+    if (!rawTxBatch) return undefined;
+    const { body, status } = await read(base + '/api/v2/rawtxs', false, txids);
+    if (status === 413) return undefined;
+    if (status !== 200 || body === null)
+      throw new Error('Blockbook parent transactions unavailable');
+    const rows = JSON.parse(body)?.transactions;
+    if (!Array.isArray(rows) || rows.length !== txids.length)
+      throw new Error('Incomplete Blockbook parent transaction batch');
+    const hexes = rows.map((row, index) => {
+      if (
+        row?.txid !== txids[index] ||
+        typeof row.hex !== 'string' ||
+        row.hex.length > RESPONSE_BYTES ||
+        !row.hex.length ||
+        row.hex.length % 2 ||
+        !/^[a-fA-F0-9]+$/.test(row.hex)
+      )
+        throw new Error('Invalid Blockbook parent transaction batch');
+      return row.hex as string;
+    });
+    // Only wallet-scoped reads reach this port. Ledger enrichment can reuse
+    // the same bytes after PSBT validation; Activity details use a separate read.
+    rows.forEach((row) =>
+      reads.set(
+        '/api/v2/tx/' + row.txid,
+        Promise.resolve({
+          body: JSON.stringify({ txid: row.txid, hex: row.hex }),
+          status,
+        })
+      )
+    );
+    return hexes;
+  }
+
   return Object.freeze({
     signal,
+    fetchPreviousTransactions,
     assertCurrent: check,
     async assertReviewedInputsAvailable(outpoints: readonly string[]) {
       check();

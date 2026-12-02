@@ -726,6 +726,9 @@ describe('PSBT approval context', () => {
     state.vault.activeAccount.type = KeyringAccountType.Ledger;
     state.vault.accounts.Ledger = { 0: { address: 'ledger', xpub: 'ledger' } };
     const quote = await wallet.getEstimateSysTransactionFee({ amount: '1' });
+    wallet.verifySyscoinPsbt.mockClear();
+    const fetch = jest.mocked(globalThis.fetch);
+    fetch.mockClear();
     await expect(
       wallet.signSendAndSaveTransaction({
         psbt: quote.psbt,
@@ -733,6 +736,19 @@ describe('PSBT approval context', () => {
         utxoFeeReview: quote.utxoFeeReview,
       })
     ).resolves.toEqual({ txid: defaultTxid });
+    expect(wallet.verifySyscoinPsbt).toHaveBeenCalledTimes(1);
+    const fundingRead = fetch.mock.calls.findIndex(
+      ([input, init]) =>
+        init?.method === 'GET' && String(input).endsWith('/api/v2/utxo/ledger')
+    );
+    expect(fundingRead).toBeGreaterThanOrEqual(0);
+    const fundingOrder = fetch.mock.invocationCallOrder[fundingRead]!;
+    expect(wallet.verifySyscoinPsbt.mock.invocationCallOrder[0]).toBeLessThan(
+      fundingOrder
+    );
+    expect(fundingOrder).toBeLessThan(
+      keyring.syscoinTransaction.signPSBT.mock.invocationCallOrder[0]
+    );
     expect(keyring.syscoinTransaction.signPSBT).toHaveBeenCalledTimes(1);
     expect(keyring.syscoinTransaction.sendTransaction).toHaveBeenCalledTimes(1);
     expect(wallet.sendAndSaveTransaction).toHaveBeenCalledWith(

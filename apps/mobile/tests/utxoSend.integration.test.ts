@@ -227,7 +227,15 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
         const status = metadata(network);
         if (identityMismatch === 'coin') status.blockbook.coin = 'Wrong coin';
         if (identityMismatch === 'backend') status.backend.chain = network.backendChain === 'main' ? 'test' : 'main';
-        return reply(url, status);
+        return reply(url, { ...status, blockbook: { ...status.blockbook, ...(fragmented ? { rawTxBatch: true } : {}) } });
+      }
+      if (path === '/api/v2/rawtxs') {
+        assert(fragmented);
+        assert.equal(init?.method, 'POST');
+        const { txids } = JSON.parse(String(init.body));
+        assert.deepEqual([...txids].sort(), fragments.map(tx => tx.getId()).sort());
+        const byId = new Map(fragments.map(tx => [tx.getId(), tx.toHex()]));
+        return reply(url, { transactions: txids.map((txid: string) => ({ txid, hex: byId.get(txid) })) });
       }
       if (path === '/api/v2/block-index/0') return reply(url, { blockHash: identityMismatch === 'genesis' ? 'c'.repeat(64) : network.genesisHash });
       if (path === '/api/v2/estimatefee/1')
@@ -403,6 +411,25 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       assert.equal(posted.length, 0);
     }
     identityMismatch = undefined; calls.length = 0;
+    if (network.id === 'bitcoin' || network === litecoinRegistration) {
+      await t.test('MAX verifies both parents individually on an older Blockbook', async () => {
+        quoteFreeFunding = true;
+        const before = calls.length;
+        try {
+          const review = await send.prepare({ amount: '', recipient, max: true });
+          assert(BigInt(review.outputs[0]!.amountSatoshis) > 100000n);
+          const traffic = calls.slice(before);
+          assert.deepEqual(traffic.filter(call => call.startsWith('GET /api/v2/tx/')).sort(),
+            [previousId, freeFundingId].map(txid => 'GET /api/v2/tx/' + txid).sort());
+          assert(!traffic.some(call => call.endsWith('/api/v2/rawtxs')));
+        } finally {
+          send.cancel();
+          quoteFreeFunding = false;
+          calls.length = 0;
+        }
+      });
+    }
+
     if (network.id === 'bitcoin') {
       const core = ring.syscoinTransaction as unknown as { createUnsignedPSBT(input: { feeRateBN: { toString(): string } }): Promise<unknown> };
       const builder = t.mock.method(core, 'createUnsignedPSBT');
@@ -482,9 +509,13 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       assert.equal(maximum.outputs.slice(1).some((output) => output.asset), false);
       maxQuote.mock.restore();
       fragmented = true;
+      const fragmentStart = calls.length;
       const large = await send.prepare({ ...draft, amount: assetMaximum, max: true });
       assert.deepEqual(large.transactionOptions, { rbf: true, zdag: false, zdagUnavailable: true });
       assert.equal(large.outputs[0]?.asset?.rawAmount, '200000000');
+      const fragmentReads = calls.slice(fragmentStart);
+      assert.equal(fragmentReads.filter(call => call === 'POST /api/v2/rawtxs').length, 1);
+      assert.equal(fragmentReads.filter(call => call.startsWith('GET /api/v2/tx/')).length, 0);
       fragmented = false;
       assert.equal(sign.mock.callCount(), 0);
       assert.deepEqual(await retainedTransfers(), []);

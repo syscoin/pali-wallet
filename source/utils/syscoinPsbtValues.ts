@@ -2,6 +2,7 @@ import { utils as syscoinUtils } from 'syscoinjs-lib';
 import { bufferUtils as syscoinBufferUtils } from 'syscointx-js';
 
 import { SYSX_ASSET_GUID } from '../shared/syscoinAssetIds.ts';
+import { UTXO_RAW_TX_BATCH_SIZE } from '../wallet/utxoReadRetry.ts';
 
 import type { Transaction } from 'bitcoinjs-lib';
 
@@ -91,6 +92,10 @@ export const assertUtxoFeeReview = (
       }
     );
 };
+
+export type RawTransactionBatchFetcher = (
+  txids: readonly string[]
+) => Promise<readonly string[] | undefined>;
 
 type RawTransactionFetcher = (txid: string) => Promise<unknown>;
 type FundingProgress = (completed: number, total: number) => void;
@@ -386,7 +391,8 @@ export const resolvePreviousTransactions = async (
   fetchRawTransaction: RawTransactionFetcher,
   maxRawBytes?: number,
   onFundingProgress?: FundingProgress,
-  schedule: FundingReadSchedule = 'interactive'
+  schedule: FundingReadSchedule = 'interactive',
+  fetchPreviousTransactions?: RawTransactionBatchFetcher
 ): Promise<Transaction[]> => {
   const previousTransactions = new Array(psbt.txInputs.length);
   const remoteInputIndexesByTxid = new Map<string, number[]>();
@@ -412,11 +418,7 @@ export const resolvePreviousTransactions = async (
   });
 
   const lookups = Array.from(remoteInputIndexesByTxid.entries());
-  const verifyParent = async ([previousTxid, inputIndexes]: [
-    string,
-    number[]
-  ]) => {
-    const response = await fetchRawTransaction(previousTxid);
+  const verifyBody = (inputIndexes: number[], response: unknown) => {
     const rawTransactionHex = getRawTransactionHex(response);
     if (
       !rawTransactionHex ||
@@ -436,16 +438,33 @@ export const resolvePreviousTransactions = async (
     }
   };
 
-  // Probe first, then finish each pair (including any Retry-After) before
-  // querying more parents. A throttled review thus has at most two retrying GETs.
-  const first = lookups[0];
-  if (first) {
-    onFundingProgress?.(0, lookups.length);
-    await verifyParent(first);
-    onFundingProgress?.(1, lookups.length);
+  const verifyParent = async ([txid, indexes]: [string, number[]]) =>
+    verifyBody(indexes, await fetchRawTransaction(txid));
+  const total = lookups.length;
+  if (total === 0) return previousTransactions;
+  onFundingProgress?.(0, total);
+  let completed = 0;
+  if (total > 1 && fetchPreviousTransactions) {
+    while (completed < total) {
+      const page = lookups.slice(completed, completed + UTXO_RAW_TX_BATCH_SIZE);
+      const bodies = await fetchPreviousTransactions(
+        page.map(([txid]) => txid)
+      );
+      if (bodies === undefined) break;
+      if (bodies.length !== page.length)
+        throw new Error('Incomplete Blockbook parent transaction batch');
+      page.forEach(([, indexes], i) => verifyBody(indexes, bodies[i]));
+      completed += page.length;
+      onFundingProgress?.(completed, total);
+    }
   }
-  if (schedule === 'fixed-deadline' && lookups.length > 1) {
-    let next = 1;
+  if (completed === total) return previousTransactions;
+
+  // On servers without batching, probe one parent before opening more reads.
+  await verifyParent(lookups[completed++]!);
+  onFundingProgress?.(completed, total);
+  if (schedule === 'fixed-deadline' && completed < total) {
+    let next = completed;
     let failed = false;
     const worker = async () => {
       while (!failed && next < lookups.length) {
@@ -460,7 +479,7 @@ export const resolvePreviousTransactions = async (
     await Promise.all(
       Array.from(
         {
-          length: Math.min(lookups.length - 1, FIXED_DEADLINE_PREVOUT_WORKERS),
+          length: Math.min(total - completed, FIXED_DEADLINE_PREVOUT_WORKERS),
         },
         worker
       )
@@ -468,7 +487,7 @@ export const resolvePreviousTransactions = async (
     return previousTransactions;
   }
   for (
-    let start = 1;
+    let start = completed;
     start < lookups.length;
     start += PREVOUT_LOOKUP_BATCH_SIZE
   ) {
@@ -693,7 +712,8 @@ export const getVerifiedSyscoinPsbtValueSummary = async (
   psbt: any,
   fetchRawTransaction: RawTransactionFetcher,
   onFundingProgress?: FundingProgress,
-  schedule: FundingReadSchedule = 'interactive'
+  schedule: FundingReadSchedule = 'interactive',
+  fetchPreviousTransactions?: RawTransactionBatchFetcher
 ): Promise<
   ReturnType<typeof getSyscoinPsbtValueSummary> & {
     inputAssets: ISyscoinPsbtInputAsset[];
@@ -706,7 +726,8 @@ export const getVerifiedSyscoinPsbtValueSummary = async (
     fetchRawTransaction,
     undefined,
     onFundingProgress,
-    schedule
+    schedule,
+    fetchPreviousTransactions
   );
   const summary = getSyscoinPsbtValueSummary(psbt, previousTransactions);
   const transaction = psbt.extractTransaction(true, true);

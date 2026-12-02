@@ -111,6 +111,11 @@ function fixture(partial = false, asset = false) {
     check
   );
   const readFetch = jest.fn(async (url: string) => {
+    if (url === network.url + '/api/v2/') {
+      const reply = Response.json({ blockbook: {} });
+      Object.defineProperty(reply, 'url', { value: url });
+      return reply;
+    }
     if (url !== `${network.url}/api/v2/tx/${previous.getId()}`)
       throw new Error('Unexpected read');
     const reply = Response.json({ hex: previous.toHex() });
@@ -268,7 +273,11 @@ it('cancels a throttled parent pair without querying the remaining inputs or pub
     );
     const rejected = expect(pending).rejects.toThrow();
     await jest.advanceTimersByTimeAsync(0);
-    expect(f.readFetch).toHaveBeenCalledTimes(3);
+    expect(f.readFetch.mock.calls.map(([url]) => url)).toEqual([
+      network.url + '/api/v2/',
+      expect.stringMatching(/\/api\/v2\/tx\//),
+      ...additionalParents.slice(0, 2),
+    ]);
     expect(onProgress.mock.calls).toEqual([
       [0, 4],
       [1, 4],
@@ -276,7 +285,7 @@ it('cancels a throttled parent pair without querying the remaining inputs or pub
     owner.abort();
     await rejected;
     await jest.advanceTimersByTimeAsync(30_000);
-    expect(f.readFetch).toHaveBeenCalledTimes(3);
+    expect(f.readFetch).toHaveBeenCalledTimes(4);
     expect(onProgress.mock.calls).toEqual([
       [0, 4],
       [1, 4],

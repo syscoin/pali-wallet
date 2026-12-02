@@ -10981,8 +10981,12 @@ class MainController {
 
         // The wallet HMAC binds the exact witness data checked against the parents at review.
         // Confirm still reads the selected outpoints immediately before signing.
+        // Ledger still requires full parent bytes. Fill its signing read from
+        // verified pages instead of letting the SDK issue a GET for every input.
         const verifiedWitnessPsbt =
-          review && approvedPsbt.data.inputs.every((input) => input.witnessUtxo)
+          review &&
+          !signing.usesLedger &&
+          approvedPsbt.data.inputs.every((input) => input.witnessUtxo)
             ? {
                 psbt: approvedPsbt,
                 summary: {
@@ -16723,6 +16727,9 @@ class MainController {
     assertCurrent();
     return {
       context,
+      usesLedger:
+        selected.type === KeyringAccountType.Ledger ||
+        account.isLedgerWallet === true,
       assertCurrent,
       walletReviewScope,
       assertWalletReviewCurrent,

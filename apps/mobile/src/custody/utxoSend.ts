@@ -12,6 +12,7 @@ import {
   assertUtxoBuilderFee,
   isPositiveSptAmount,
 } from '../../../../source/utils/syscoinPsbtValues.ts';
+import { verifyPsbtEnvelope } from '../../../../source/wallet/psbtApprovals.ts';
 import { createOwnedUtxoBlockbookRead } from '../../../../source/wallet/utxoBlockbookReads.ts';
 import {
   isPositiveSptGuid,
@@ -197,10 +198,11 @@ export function createNativeUtxoSend(
     readController?.abort();
     const controller = new AbortController();
     readController = controller;
-    await verifyEndpoint(controller.signal, assertCurrent);
+    const rawTxBatch = await verifyEndpoint(controller.signal, assertCurrent);
     const read = createOwnedUtxoBlockbookRead(
       {
         kind: 'wallet',
+        rawTxBatch,
         address: scope.account.address,
         xpub: scope.account.xpub,
         url: scope.network.url,
@@ -441,6 +443,7 @@ export function createNativeUtxoSend(
             {
               assertCurrent: check,
               onFundingProgress,
+              fetchPreviousTransactions: read.fetchPreviousTransactions,
               fetchPreviousTransaction: (txid) =>
                 syscoinUtils.fetchBackendRawTx(scope.network.url, txid, read),
             }
@@ -488,6 +491,8 @@ export function createNativeUtxoSend(
               if (!retained || retained.signedDigest !== predecessor.signedDigest)
                 throw new CustodyRuntimeError('NOT_READY');
             } else {
+              if (scope.account.type === 'Ledger')
+                await verifyPsbtEnvelope(scope.network, selected.binding.psbt, read, check);
               await read.assertReviewedInputsAvailable(
                 selected.binding.review.outpoints
               );
