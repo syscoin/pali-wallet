@@ -64,8 +64,12 @@ export async function qualifyNativeSentryIsolated(
     };
     const funding =
       '010000000101010101010101010101010101010101010101010101010101010101010101010000000000ffffffff01a086010000000000015100000000';
+    const collateral = '0100000001' + '02'.repeat(32) +
+      '0000000000ffffffff0100a0724e18090000225220' +
+      sentryP2MRRoot(chain.genesisHash, 'collateral', 'cd'.repeat(32)) + '00000000';
     const node = {
       proTxHash: 'a1'.repeat(32),
+      collateralOutpoint: { txid: decodeSentryTransaction(collateral).txid, vout: 0 },
       operatorPublicKey: PUBLIC,
       globalKeyVersion: 1,
       service: '127.0.0.1:8369',
@@ -95,6 +99,7 @@ export async function qualifyNativeSentryIsolated(
       node,
       network: SENTRY_NETWORKS.mainnet.encoding,
       previousTransactions: [funding],
+      registeredCollateralTransactionHex: collateral,
       maxFeeSatoshis: '10000',
     };
     const inputs = {

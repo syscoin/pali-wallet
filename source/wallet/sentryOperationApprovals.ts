@@ -6,6 +6,7 @@ import isEqual from 'lodash/isEqual.js';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 
 import { assertSynchronousEvmFeeGuard } from '../shared/evmFeeGuard.ts';
+import { ResponseSizeLimitError } from '../shared/boundedHttp.ts';
 import type { SentryAuthorityKey } from './sentryKeyVault.ts';
 import { SENTRY_NETWORKS } from '../shared/sentryNetworks.ts';
 
@@ -45,7 +46,7 @@ type Pending = {
 const APPROVAL_TTL_MS = 10 * 60 * 1000;
 const loadSdk = () =>
   import(
-    /* webpackChunkName: "sentry-sdk", webpackExports: ["inspectSentryOperation", "inspectSentryManagementOperation", "validateSentryOperationRequest", "validateSentryManagementRequest", "sentryKeyId","isSentryOwnerDraft","validateSentryOwnerDraft","inspectSentryOwnerDraft","bindSentryOwnerDraft"] */
+    /* webpackChunkName: "sentry-sdk", webpackExports: ["inspectSentryOperation", "inspectSentryManagementOperation", "validateSentryOperationRequest", "validateSentryManagementRequest", "sentryKeyId","isSentryOwnerDraft","validateSentryOwnerDraft","inspectSentryOwnerDraft","bindSentryOwnerDraft","stripSentryCollateralWitness"] */
     '@sidhujag/sysweb3-sentry'
   );
 
@@ -99,7 +100,7 @@ export class SharedSentryOperationApprovals {
     scope: SentryRequestScope,
     request: SentryOperationRequest | SentryManagementRequest,
     lifetime: SentryRequestLifetime,
-    reviewedFunding?: readonly string[]
+    reviewed?: SentryManagementContext
   ): Promise<{
     context: SentryManagementContext;
     settings: SentrySettings;
@@ -196,33 +197,75 @@ export class SharedSentryOperationApprovals {
     )
       throw new Error('Sentry collateral cannot fund a service update');
     const ids = inputIds(request);
-    const previousTransactions = reviewedFunding
-      ? Array.from(reviewedFunding)
-      : await Promise.all(
-          ids.map(async (txid) => {
-            const tx = await this.host.readJson(
-              `${scope.network.url.replace(/\/$/, '')}/api/v2/tx/${txid}`,
-              2 * 1024 * 1024,
-              scope,
-              () => this.assertCurrent(scope, lifetime),
-              lifetime.signal
-            );
-            const raw = tx?.hex;
-            if (typeof raw !== 'string' || !/^(?:[0-9a-fA-F]{2})+$/.test(raw))
-              throw new Error(
-                'The selected Blockbook did not provide the raw funding transaction'
-              );
-            if (
-              syscoinUtils.bitcoinjs.Transaction.fromHex(raw).getId() !== txid
+    const registeredTxid =
+      'requiresRegisteredCollateral' in inspection &&
+      inspection.requiresRegisteredCollateral
+        ? observation.node?.collateralOutpoint?.txid
+        : undefined;
+    const rawById = new Map<string, string>();
+    for (const raw of reviewed?.previousTransactions ?? [])
+      rawById.set(syscoinUtils.bitcoinjs.Transaction.fromHex(raw).getId(), raw);
+    if (reviewed?.registeredCollateralTransactionHex) {
+      const raw = reviewed.registeredCollateralTransactionHex;
+      rawById.set(syscoinUtils.bitcoinjs.Transaction.fromHex(raw).getId(), raw);
+    }
+    const txids = new Set(ids);
+    if (registeredTxid) txids.add(registeredTxid);
+    const readTransaction = (url: string) =>
+      this.host.readJson(
+        url,
+        2 * 1024 * 1024,
+        scope,
+        () => this.assertCurrent(scope, lifetime),
+        lifetime.signal
+      );
+    await Promise.all(
+      [...txids].map(async (txid) => {
+        if (rawById.has(txid)) return;
+        let tx;
+        try {
+          tx = await readTransaction(
+            `${scope.network.url.replace(/\/$/, '')}/api/v2/tx/${txid}`
+          );
+        } catch (error) {
+          if (
+            txid !== registeredTxid ||
+            !inspection.proTxHash ||
+            !(error instanceof ResponseSizeLimitError)
+          )
+            throw error;
+          this.assertCurrent(scope, lifetime);
+          const registeredQuery = new URLSearchParams({
+            network: settings.network,
+            proTxHash: inspection.proTxHash,
+          });
+          tx = await readTransaction(
+            `${settings.serviceUrl}/api/sentry/v1/collateral-transaction?${registeredQuery}`
+          );
+        }
+        const raw = tx?.hex;
+        if (typeof raw !== 'string' || !/^(?:[0-9a-fA-F]{2})+$/.test(raw))
+          throw new Error(
+            'The raw Sentry transaction is missing or malformed'
+          );
+        if (txid === registeredTxid) {
+          rawById.set(
+            txid,
+            sdk.stripSentryCollateralWitness(
+              raw,
+              observation.node.collateralOutpoint
             )
-              throw new Error(
-                'The funding transaction does not match a Sentry input'
-              );
-            return raw;
-          })
-        );
-    if (previousTransactions.length !== ids.length)
-      throw new Error('The funding transaction does not match a Sentry input');
+          );
+        } else {
+          if (syscoinUtils.bitcoinjs.Transaction.fromHex(raw).getId() !== txid)
+            throw new Error(
+              'The funding transaction does not match a Sentry input'
+            );
+          rawById.set(txid, raw);
+        }
+      })
+    );
+    const previousTransactions = ids.map((txid) => rawById.get(txid)!);
     this.assertCurrent(scope, lifetime);
     if (candidate) {
       const prev = new Map(
@@ -267,6 +310,10 @@ export class SharedSentryOperationApprovals {
         allowOperatorPreparation: observation.allowOperatorPreparation === true,
         allowOwnerPreparation: observation.allowOwnerPreparation === true,
         ...(candidate && { approvedCollateralScript: candidate.scriptHex }),
+        ...(registeredTxid &&
+          !ids.includes(registeredTxid) && {
+            registeredCollateralTransactionHex: rawById.get(registeredTxid),
+          }),
         registration: funded
           ? {
               collateralVout: funded.outputIndex,
@@ -483,7 +530,7 @@ export class SharedSentryOperationApprovals {
       scope,
       entry.request,
       lifetime,
-      entry.context.previousTransactions
+      entry.context
     );
     if (
       !isEqual(fresh.context, entry.context) ||
@@ -650,7 +697,7 @@ export class SharedSentryOperationApprovals {
           scope,
           publicApproval.request,
           lifetime,
-          pending.context.previousTransactions
+          pending.context
         );
         assertPending();
         if (

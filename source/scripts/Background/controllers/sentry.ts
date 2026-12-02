@@ -120,7 +120,7 @@ const readJson = async (
     return JSON.parse(text);
   } catch (error) {
     if (error instanceof ResponseSizeLimitError)
-      throw new Error('Sentry service response is too large');
+      throw new ResponseSizeLimitError('Sentry service response is too large');
     throw error;
   } finally {
     clearTimeout(timer);

@@ -1,5 +1,10 @@
 import { assertSynchronousEvmFeeGuard } from '../../../../source/shared/evmFeeGuard.ts';
 import { nativeExecutionError } from '../../../../source/scripts/privacyProver/nativeExecutionDiagnostic.ts';
+import {
+  SENTRY_JOB_BYTES,
+  MAX_SENTRY_COLLATERAL_HEX_LENGTH,
+  sentryCollateralJobAllowance,
+} from '../../../../source/wallet/sentryCryptoJobs.ts';
 import type {
   RunSentryCrypto,
   SentryCryptoJob,
@@ -15,7 +20,8 @@ function capture(job: SentryCryptoJob): SentryCryptoJob {
     if (++nodes > 32_000 || depth > 24) throw new Error('INVALID_SENTRY_JOB');
     if (typeof value === 'string') {
       bytes += value.length;
-      if (bytes > 4 * 1024 * 1024) throw new Error('INVALID_SENTRY_JOB');
+      if (bytes > SENTRY_JOB_BYTES + MAX_SENTRY_COLLATERAL_HEX_LENGTH)
+        throw new Error('INVALID_SENTRY_JOB');
       return value;
     }
     if (value === undefined || value === null || typeof value === 'boolean')
@@ -58,7 +64,10 @@ function capture(job: SentryCryptoJob): SentryCryptoJob {
     seen.delete(value);
     return result;
   };
-  return copy(job, 0) as SentryCryptoJob;
+  const captured = copy(job, 0) as SentryCryptoJob;
+  if (bytes > SENTRY_JOB_BYTES + sentryCollateralJobAllowance(captured))
+    throw new Error('INVALID_SENTRY_JOB');
+  return captured;
 }
 
 /**

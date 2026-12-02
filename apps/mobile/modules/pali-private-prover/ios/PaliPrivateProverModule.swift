@@ -315,7 +315,7 @@ final class PaliProofHost: SharedObject {
       guard allowed, !self.isRevoked, UIApplication.shared.applicationState == .active,
             UUID(uuidString: id)?.uuidString.lowercased() == id,
             id.range(of: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", options: .regularExpression) != nil,
-            input.utf8.count <= (sentry ? 4194304 : 8192) else { promise.reject(ProofException()); self.close(); return }
+            input.utf8.count <= (sentry ? 4194304 + 2000000 : 8192) else { promise.reject(ProofException()); self.close(); return }
       if sentry {
         guard let data = input.data(using: .utf8),
               let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

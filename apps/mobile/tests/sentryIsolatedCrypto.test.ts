@@ -160,6 +160,20 @@ test('isolated protocol refuses untagged proof payloads, arbitrary jobs, extra a
     );
 });
 
+test('the worker budgets separate historical collateral only for management review', () => {
+  const context = {
+    chain: { genesisHash: '11'.repeat(32), era: 'pq-v4' },
+    previousTransactions: ['00'.repeat(1_150_000)],
+    registeredCollateralTransactionHex: '00'.repeat(950_000),
+  };
+  const envelope = (operation: string) => JSON.stringify({
+    version: 1, kind: 'sentry', job: { type: 'reviewOperation', context, request: { operation } },
+  });
+  assert(envelope('updateRegistrar').length > NATIVE_SENTRY_MESSAGE_LIMIT);
+  assert.equal(captureNativeSentryInput(envelope('updateRegistrar')).type, 'reviewOperation');
+  assert.throws(() => captureNativeSentryInput(envelope('updateService')), /SENTRY_EXECUTION_FAILED/);
+});
+
 test('worker errors redact an inconsistent complete raw SHAKE key', async () => {
   await assert.rejects(
     execute({

@@ -4,8 +4,8 @@ const CATALOGUE_RESPONSE_BYTES = 8 * 1024 * 1024;
 
 /** A byte budget was exceeded; the response content and outcome remain unknown. */
 export class ResponseSizeLimitError extends Error {
-  constructor() {
-    super('Response exceeded the size limit');
+  constructor(message = 'Response exceeded the size limit') {
+    super(message);
     this.name = 'ResponseSizeLimitError';
   }
 }

@@ -7,12 +7,17 @@ import {
 } from '../../wallet/sentryKeyVault.ts';
 
 import { PRIVATE_PROOF_JOB } from './nativeJobId.ts';
+import {
+  SENTRY_JOB_BYTES,
+  MAX_SENTRY_COLLATERAL_HEX_LENGTH,
+  sentryCollateralJobAllowance,
+} from '../../wallet/sentryCryptoJobs.ts';
 import type {
   SentryCryptoJob,
   SentryCryptoResult,
 } from '../../wallet/sentryCryptoJobs.ts';
 
-export const NATIVE_SENTRY_MESSAGE_LIMIT = 4 * 1024 * 1024;
+export const NATIVE_SENTRY_MESSAGE_LIMIT = SENTRY_JOB_BYTES;
 // Bound the bridge message before accepting a result from the signing worker.
 const PQ_FUNDING_BASE64_LENGTH = 4 * Math.ceil(PQ_FUNDING_VOTE_BYTES / 3);
 const failed = () => new Error('SENTRY_EXECUTION_FAILED');
@@ -35,14 +40,13 @@ const operations = [
   'registerOperator',
   'rotateOperator',
 ];
-function parse(json: string): any {
-  if (typeof json !== 'string' || json.length > NATIVE_SENTRY_MESSAGE_LIMIT)
-    throw failed();
+function parse(json: string, limit = NATIVE_SENTRY_MESSAGE_LIMIT): any {
+  if (typeof json !== 'string' || json.length > limit) throw failed();
   try {
     assertJsonTextBudget(json, {
       depth: 24,
       nodes: 32_000,
-      tokenCharacters: NATIVE_SENTRY_MESSAGE_LIMIT,
+      tokenCharacters: limit,
       whitespace: true,
     });
     return JSON.parse(json);
@@ -53,7 +57,10 @@ function parse(json: string): any {
 
 /** This domain accepts the fixed SDK job union, never code, a URL or a worker name. */
 export function captureNativeSentryInput(json: string): SentryCryptoJob {
-  const envelope = parse(json);
+  const envelope = parse(
+    json,
+    NATIVE_SENTRY_MESSAGE_LIMIT + MAX_SENTRY_COLLATERAL_HEX_LENGTH
+  );
   if (
     !exact(envelope, ['version', 'kind', 'job']) ||
     envelope.version !== 1 ||
@@ -87,6 +94,12 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
   if ('context' in job && (!object(job.context) || !object(job.context.chain)))
     throw failed();
   if ('request' in job && job.type !== 'validateVote' && !object(job.request))
+    throw failed();
+  if (
+    json.length >
+    NATIVE_SENTRY_MESSAGE_LIMIT +
+      sentryCollateralJobAllowance(job as SentryCryptoJob)
+  )
     throw failed();
   if (
     'key' in job &&
