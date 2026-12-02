@@ -198,6 +198,12 @@ const preparedExecution = (
       executionContextId,
       feePayer: gasPayer,
       gasUnits: '3',
+      payerBudget: {
+        gasTank: false,
+        maximumFeeWei: '36',
+        maximumPrefundWei: '0',
+        maximumPrefundFeeWei: '0',
+      },
       maximumFeeWei:
         getSmartAccountUserOpRequiredPrefund(userOperation).toString(),
     },
@@ -209,6 +215,9 @@ const approveInitialFee = async () => {
     name: 'settings.smartAccountFeeReviewTitle',
   });
   expect(within(dialog).getByText('send.smartAccountMaxFee')).toBeTruthy();
+  expect(
+    within(dialog).getByText('transactions.replay.maximumFee')
+  ).toBeTruthy();
   fireEvent.click(
     within(dialog).getByRole('button', { name: 'buttons.confirm' })
   );

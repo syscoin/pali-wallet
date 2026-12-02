@@ -16,6 +16,8 @@ import SmartAccountHub from './Hub';
 const address = (n: number) => `0x${n.toString(16).padStart(40, '0')}`;
 const mockEmitter = jest.fn();
 const mockSubmit = jest.fn();
+const mockPrepareQuote = jest.fn();
+let mockAcceptFee: boolean;
 const mockNavigate = jest.fn();
 const mockAlert = { error: jest.fn(), success: jest.fn() };
 let mockState: any;
@@ -120,12 +122,22 @@ jest.mock('components/index', () => ({
       {children}
     </button>
   ),
-  ConfirmationModal: ({ show, onClick }: any) =>
-    show ? (
+  ConfirmationModal: ({ show, onClick, onClose, title }: any) => {
+    const fee = title === 'settings.smartAccountFeeReviewTitle';
+    React.useEffect(() => {
+      if (fee && show && mockAcceptFee) onClick();
+    }, [fee, show]);
+    return show && fee ? (
+      <div role="dialog">
+        <button onClick={onClick}>Approve fees</button>
+        <button onClick={onClose}>Decline fees</button>
+      </div>
+    ) : show ? (
       <button type="button" onClick={onClick}>
         confirm-uninstall
       </button>
-    ) : null,
+    ) : null;
+  },
   DialogPrimitive: ({ children, show = true }: any) =>
     show ? <div role="dialog">{children}</div> : null,
   Icon: () => null,
@@ -134,7 +146,16 @@ jest.mock('components/index', () => ({
 // Its Save callback remains invocable to test defensive validation as well.
 jest.mock('./CompositeApprovalDialog', () => ({
   __esModule: true,
-  default: ({ candidates, value, saving, onChange, onClose, onSave }: any) => (
+  default: ({
+    candidates,
+    value,
+    saving,
+    unchanged,
+    allowCancelWhileSaving,
+    onChange,
+    onClose,
+    onSave,
+  }: any) => (
     <div role="dialog">
       {candidates.map((candidate: any) => (
         <label key={candidate.address}>
@@ -167,10 +188,14 @@ jest.mock('./CompositeApprovalDialog', () => ({
           }
         />
       </label>
-      <button type="button" disabled={saving} onClick={onClose}>
+      <button
+        type="button"
+        disabled={saving && !allowCancelWhileSaving}
+        onClick={onClose}
+      >
         buttons.cancel
       </button>
-      <button type="button" disabled={saving} onClick={onSave}>
+      <button type="button" disabled={saving || unchanged} onClick={onSave}>
         buttons.save
       </button>
     </div>
@@ -194,6 +219,7 @@ jest.mock('utils/smartAccount', () => {
       ),
     signAndSubmitSmartAccountExecutions: (...args: any[]) =>
       mockSubmit(...args),
+    prepareSmartAccountFeeQuote: (...args: any[]) => mockPrepareQuote(...args),
   };
 });
 
@@ -248,12 +274,29 @@ const open = async () => {
   fireEvent.click(screen.getByRole('button', { name: 'smartAccountHub.edit' }));
   return screen.findByRole('dialog');
 };
-const save = () =>
+const save = (threshold = '1') => {
+  fireEvent.change(screen.getByRole('spinbutton'), {
+    target: { value: threshold },
+  });
   fireEvent.click(screen.getByRole('button', { name: 'buttons.save' }));
+};
 
 beforeEach(() => {
   window.history.replaceState({}, '', '/#/home/smart-account');
   jest.clearAllMocks();
+  mockAcceptFee = true;
+  mockPrepareQuote.mockResolvedValue({
+    executionContextId: 'review-1',
+    gasUnits: '1',
+    maximumFeeWei: '2',
+    feePayer: { id: 0, type: 'HDAccount', address: address(80) },
+    payerBudget: {
+      gasTank: false,
+      maximumFeeWei: '3',
+      maximumPrefundWei: '0',
+      maximumPrefundFeeWei: '0',
+    },
+  });
   mockGeneration = 7;
   mockUnlocked = true;
   mockState = {
@@ -264,6 +307,7 @@ beforeEach(() => {
       activeAccount: { id: 0, type: KeyringAccountType.SmartAccount },
       activeNetwork: {
         chainId: 57057,
+        currency: 'tsys',
         url: 'https://qa.invalid/rpc',
         kind: 'ethereum',
       },
@@ -286,10 +330,72 @@ it('submits a valid two-child policy once and closes after acknowledgement', asy
   await open();
   save();
   await waitFor(() => expect(mockSubmit).toHaveBeenCalledTimes(1));
+  expect(mockSubmit.mock.calls[0][0]).toMatchObject({
+    approvedFeeQuote: {
+      executionContextId: 'review-1',
+      maximumFeeWei: '2',
+      payerBudget: { maximumFeeWei: '3' },
+    },
+    feeConsent: undefined,
+  });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(mockAlert.success).toHaveBeenCalledWith(
     'smartAccountHub.compositeSaved'
   );
+  expect(mockAlert.error).not.toHaveBeenCalled();
+});
+
+it('skips an identical active policy and allows the same installed policy when another validator is active', async () => {
+  const view = render(<SmartAccountHub />);
+  await open();
+  const submit = screen.getByRole('button', {
+    name: 'buttons.save',
+  }) as HTMLButtonElement;
+  expect(submit.disabled).toBe(true);
+  fireEvent.click(submit);
+  expect(mockPrepareQuote).not.toHaveBeenCalled();
+  expect(mockSubmit).not.toHaveBeenCalled();
+  view.unmount();
+  const current =
+    mockState.vault.accounts[KeyringAccountType.SmartAccount][0].smartAccount;
+  current.auth = {
+    module: 'ecdsa',
+    validator: address(1),
+    data: current.installedModules[0].data,
+  };
+  render(<SmartAccountHub />);
+  await open();
+  save('2');
+  await waitFor(() => expect(mockSubmit).toHaveBeenCalledTimes(1));
+});
+
+it('opens one pre-sign fee review for a combined policy and declines without submitting', async () => {
+  mockAcceptFee = false;
+  render(<SmartAccountHub />);
+  await open();
+  save();
+  const decline = await screen.findByRole('button', { name: 'Decline fees' });
+  expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  expect(screen.queryByRole('spinbutton')).toBeNull();
+  expect(mockPrepareQuote).toHaveBeenCalledWith(
+    expect.objectContaining({ includePayerBudget: true })
+  );
+  fireEvent.click(decline);
+  expect(await screen.findByRole('spinbutton')).toBeDefined();
+  expect(mockSubmit).not.toHaveBeenCalled();
+});
+
+it('allows Cancel during fee preparation and drops the completed stale quote', async () => {
+  const pending = deferred<any>();
+  mockPrepareQuote.mockReturnValueOnce(pending.promise);
+  render(<SmartAccountHub />);
+  await open();
+  save();
+  await waitFor(() => expect(mockPrepareQuote).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole('button', { name: 'buttons.cancel' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await act(async () => pending.resolve({}));
+  expect(mockSubmit).not.toHaveBeenCalled();
   expect(mockAlert.error).not.toHaveBeenCalled();
 });
 
@@ -426,10 +532,7 @@ it('ignores an opening generation read that settles after the user switches acco
 it('rejects a fractional threshold with a handled validation error', async () => {
   render(<SmartAccountHub />);
   await open();
-  fireEvent.change(screen.getByRole('spinbutton'), {
-    target: { value: '1.5' },
-  });
-  save();
+  save('1.5');
   await waitFor(() =>
     expect(mockAlert.error).toHaveBeenCalledWith(
       'smartAccountHub.compositeInvalid'
@@ -448,7 +551,7 @@ it('rejects duplicate child addresses rather than counting one signer twice', as
     duplicate;
   render(<SmartAccountHub />);
   await open();
-  save();
+  save('2');
   await waitFor(() => expect(mockAlert.error).toHaveBeenCalled());
   expect(mockSubmit).not.toHaveBeenCalled();
 });

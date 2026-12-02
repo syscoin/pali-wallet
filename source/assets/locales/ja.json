@@ -510,6 +510,8 @@
     "insufficientFunds": "残高不足",
     "maxBalanceReviewRequired": "残高が変更されたか確認できませんでした。送信内容を確認して、もう一度お試しください。",
     "utxoFundingUnavailable": "利用可能な資金を確認できませんでした。もう一度お試しください。",
+    "utxoAlreadyRecorded": "この取引はすでに Pali に記録されています。再試行する前にブロックエクスプローラーで {{txid}} を確認してください。",
+    "utxoActivityUnavailable": "端末に保存された取引記録を確認できませんでした。Pali を閉じてから開き直し、もう一度お試しください。",
     "utxoReviewedInputsChanged": "利用可能な資金が変わりました。金額をもう一度確認してください。",
     "insufficientFundsForGas": "ガス料金を支払うための残高が不足しています",
     "maxUnavailablePendingTx": "保留中のトランザクションがあるためMAXは利用できません。確認されるまでお待ちください。",
@@ -1356,6 +1358,7 @@
       "maximumFee": "最大ネットワーク手数料",
       "hash": "取引ハッシュ",
       "unknown": "送信結果を確認できませんでした。再試行する前にアクティビティを確認してください。",
+      "rateLimited": "Blockbook のリクエスト上限に達しました。再送信する前に、アクティビティかブロックエクスプローラーで取引を確認してください。",
       "tokenRecipient": "トークン受取人",
       "tokenAmount": "トークンの金額"
     },

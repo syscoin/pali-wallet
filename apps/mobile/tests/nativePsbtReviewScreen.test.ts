@@ -130,13 +130,17 @@ test('replacement and unmount make stale screen callbacks inert', async () => {
 });
 
 test('uncertain submission and response delivery remain distinct and cannot expose a retry-sign action', () => {
-  for (const [error, title] of [['SUBMISSION_UNCERTAIN', 'Submission unverified'], ['DELIVERY_UNCERTAIN', 'Result delivery uncertain']] as const) {
+  for (const [error, title] of [['SUBMISSION_UNCERTAIN', 'Submission unverified'], ['SUBMISSION_RATE_LIMITED', 'Submission unverified'], ['DELIVERY_UNCERTAIN', 'Result delivery uncertain']] as const) {
     const f = fixture('sys_signAndSend');
     Object.assign(f.review, { error, attempted: true, txid: 'ef'.repeat(32) });
     try {
       assert(f.button().props.disabled);
       const elements = f.render(); assert(elements.some(element => element.type === 'Notice' && element.props.title === title));
       assert(text(elements).includes('ef'.repeat(32)));
+      if (error === 'SUBMISSION_RATE_LIMITED') {
+        assert(elements.some(element => element.type === 'Notice' && element.props.body.includes('block explorer')));
+        assert.equal(elements.filter(element => element.type === 'Text' && element.props.selectable && element.children.includes(f.review.txid)).length, 1);
+      }
       assert(!elements.some(element => element.type === 'Button' && /retry|resign/i.test(element.props.title)));
     } finally { f.close(); }
   }

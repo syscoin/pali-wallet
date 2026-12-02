@@ -70,9 +70,12 @@ export function NativePsbtReview({ review, controller, ledgerConnection }: { rev
   const action = review.method === 'sys_sign' ? t('mobile.connections.psbt.signTitle') : t('mobile.connections.psbt.sendTitle');
   const errorText = review.error === 'DELIVERY_UNCERTAIN'
     ? { title: t('mobile.connections.psbt.deliveryTitle'), body: t('mobile.connections.psbt.deliveryBody') }
+    : review.error === 'SUBMISSION_RATE_LIMITED'
+    ? { title: t('mobile.connections.psbt.submissionTitle'), body: t('transactions.replay.rateLimited') }
     : review.error === 'SUBMISSION_UNCERTAIN'
     ? { title: t('mobile.connections.psbt.submissionTitle'), body: t('mobile.connections.psbt.submissionBody') }
-    : { title: t('mobile.connections.psbt.unavailableTitle'), body: t('mobile.connections.psbt.unavailableBody') };
+    : { title: t('mobile.connections.psbt.unavailableTitle'), body: review.admissionNotice
+      ? t(review.admissionNotice.key, { txid: review.admissionNotice.txid }) : t('mobile.connections.psbt.unavailableBody') };
   return <SafeAreaView edges={['top', 'bottom']} style={s.root}><Screen footer={<>
     {ledger.showConnect && <Button title={t('mobile.accounts.connectLedger')} variant="secondary" onPress={ledger.connect} />}
     <Button title={review.busy || submitting === identity ? t('send.signing') : action} disabled={blocked} onPress={approve} testID="native-psbt-approve" />
@@ -131,7 +134,7 @@ export function NativePsbtReview({ review, controller, ledgerConnection }: { rev
     {review.error === 'SITE_MISMATCH' && review.verification.validation !== 'INVALID' && <Notice title={t('mobile.connections.mismatch')} body={t('mobile.connections.mismatch')} />}
     {(review.error && review.error !== 'BLOCKED_SITE' && review.error !== 'SITE_MISMATCH' || failed === identity && !review.error) && <Notice
       title={errorText.title} body={errorText.body} />}
-    {review.txid && <Text selectable style={s.value}>{review.txid}</Text>}
+    {review.txid && <><Text style={s.muted}>{t('send.transactionId')}</Text><Text selectable style={s.value}>{review.txid}</Text></>}
   </Screen>{ledger.modal}</SafeAreaView>;
 }
 const s = StyleSheet.create({ root: { flex: 1, backgroundColor: colors.bg }, card: { padding: 20, gap: 10 },

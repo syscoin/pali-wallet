@@ -17,6 +17,7 @@ import {
   isUserCancellationError,
 } from 'utils/errorHandling';
 import { sanitizeErrorMessage } from 'utils/syscoinErrorSanitizer';
+import { utxoRateLimitMessage } from 'utils/utxoRateLimitFeedback';
 
 interface ISign {
   signOnly?: boolean;
@@ -36,7 +37,11 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
   const { alert } = useUtils();
   const [loading, setLoading] = useState(false);
   const [closing, setClosing] = useState(false);
-  const [submissionUnknown, setSubmissionUnknown] = useState(false);
+  const [submissionNotice, setSubmissionNotice] = useState<{
+    rateLimited: boolean;
+    txid?: string;
+  }>();
+  const submissionUnknown = Boolean(submissionNotice);
   const approvalActionRef = React.useRef<
     | 'ready'
     | 'submitting'
@@ -196,7 +201,10 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
       // allows reporting a definite failure.
       if (!signOnly && error?.transactionNotBroadcast !== true) {
         approvalActionRef.current = 'outcome-unknown';
-        setSubmissionUnknown(true);
+        setSubmissionNotice({
+          rateLimited: error?.code === 'UTXO_SUBMISSION_RATE_LIMITED',
+          txid: error?.txid,
+        });
         setErrorMessage('');
         setLoading(false);
         return;
@@ -258,8 +266,8 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
       <ErrorModal
         show={Boolean(errorMessage) && !closing}
         onClose={handleDismiss}
-        title={t('transactions.signatureFailed')}
-        description={t('transactions.sorryWeCould')}
+        title={t(signOnly ? 'transactions.signatureFailed' : 'send.sendError')}
+        description={signOnly ? t('transactions.sorryWeCould') : undefined}
         log={errorMessage || '...'}
         buttonText={t('buttons.ok')}
       />
@@ -311,12 +319,14 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
           {/* Fixed button container at bottom */}
           <PageActionFooter className="bg-bkg-3 border-t border-brand-gray300 px-4 py-3 shadow-lg z-50">
             <DeviceWaitingBanner account={activeAccount} show={loading} />
-            {submissionUnknown && (
+            {submissionNotice && (
               <p
                 role="status"
-                className="mb-3 rounded-lg border border-brand-yellowInfo p-3 text-center text-sm text-white"
+                className="mb-3 whitespace-pre-line select-text rounded-lg border border-brand-yellowInfo p-3 text-center text-sm text-white [overflow-wrap:anywhere]"
               >
-                {t('transactions.replay.unknown')}
+                {submissionNotice.rateLimited
+                  ? utxoRateLimitMessage(t, submissionNotice.txid)
+                  : t('transactions.replay.unknown')}
               </p>
             )}
             <div className="flex gap-3 justify-center">

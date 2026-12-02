@@ -44,3 +44,24 @@ export const getInstalledValidatorModuleByAddress = (
       module.type === 'validator' &&
       module.address.toLowerCase() === address.toLowerCase()
   );
+
+export function getActiveSlhDsaSigner(metadata?: ISmartAccountMetadata | null) {
+  if (!metadata?.auth?.validator) return;
+  const active = getInstalledValidatorModuleByAddress(
+    metadata,
+    metadata.auth.validator
+  );
+  if (active?.id === 'slh-dsa')
+    return { config: active.config, required: true };
+  if (active?.id !== 'composite') return;
+  for (const address of active.config.childValidators) {
+    const child = getInstalledValidatorModuleByAddress(metadata, address);
+    if (child?.id === 'slh-dsa') {
+      return {
+        config: child.config,
+        required:
+          active.config.threshold === active.config.childValidators.length,
+      };
+    }
+  }
+}

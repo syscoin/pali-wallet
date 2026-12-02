@@ -376,6 +376,10 @@ export function NativeSmartAccountOperationContent({
               title={
                 intent.kind === 'deploy'
                   ? t('mobile.recoveryStatusViews.operation.deploySmartAccount')
+                  : payerBudget && modules
+                  ? t('mobile.smartAccountModules.confirm')
+                  : payerBudget && authenticator
+                  ? t(additiveAuthenticator ? 'settings.addToCombinedApprovals' : 'mobile.recoveryStatusViews.operation.changeApprovalMethod')
                   : payerBudget
                   ? t(batch ? 'mobile.recoveryStatusViews.operation.confirmCalls'
                     : transfer?.kind === 'dapp-call' ? 'mobile.recoveryStatusViews.operation.confirmTransaction'

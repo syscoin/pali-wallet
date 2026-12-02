@@ -510,6 +510,8 @@
     "insufficientFunds": "Fonds insuffisants",
     "maxBalanceReviewRequired": "Le solde a changé ou n’a pas pu être vérifié. Vérifiez le transfert et réessayez.",
     "utxoFundingUnavailable": "Impossible de vérifier les fonds disponibles. Réessayez.",
+    "utxoAlreadyRecorded": "Pali a déjà enregistré cette transaction. Vérifiez {{txid}} dans l’explorateur de blocs avant de réessayer.",
+    "utxoActivityUnavailable": "Pali n’a pas pu vérifier ses données de transaction locales. Fermez et rouvrez Pali, puis réessayez.",
     "utxoReviewedInputsChanged": "Les fonds disponibles ont changé. Vérifiez de nouveau le montant.",
     "insufficientFundsForGas": "Fonds insuffisants pour couvrir les frais de gaz",
     "maxUnavailablePendingTx": "MAX n’est pas disponible tant qu’une transaction est en attente. Veuillez attendre sa confirmation.",
@@ -1356,6 +1358,7 @@
       "maximumFee": "Frais réseau maximum",
       "hash": "Hash de transaction",
       "unknown": "L’envoi n’a pas pu être confirmé. Consultez Activité avant de réessayer.",
+      "rateLimited": "Blockbook a atteint sa limite de requêtes. Consultez l’activité ou un explorateur de blocs avant de renvoyer la transaction.",
       "tokenRecipient": "Destinataire du token",
       "tokenAmount": "Montant du token"
     },

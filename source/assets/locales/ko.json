@@ -510,6 +510,8 @@
     "insufficientFunds": "잔액 부족",
     "maxBalanceReviewRequired": "잔액이 변경되었거나 확인할 수 없습니다. 전송 내용을 확인하고 다시 시도하세요.",
     "utxoFundingUnavailable": "사용 가능한 자금을 확인할 수 없습니다. 다시 시도하세요.",
+    "utxoAlreadyRecorded": "Pali에 이미 기록된 거래입니다. 다시 시도하기 전에 블록 탐색기에서 {{txid}}를 확인하세요.",
+    "utxoActivityUnavailable": "Pali가 기기에 저장된 거래 기록을 확인하지 못했습니다. Pali를 닫았다가 다시 열고 시도하세요.",
     "utxoReviewedInputsChanged": "사용 가능한 자금이 변경되었습니다. 금액을 다시 확인하세요.",
     "insufficientFundsForGas": "가스 수수료를 충당할 잔액이 부족합니다",
     "maxUnavailablePendingTx": "대기 중인 거래가 있어 MAX를 사용할 수 없습니다. 확인될 때까지 기다려 주세요.",
@@ -1356,6 +1358,7 @@
       "maximumFee": "최대 네트워크 수수료",
       "hash": "거래 해시",
       "unknown": "제출 결과를 확인하지 못했습니다. 다시 시도하기 전에 활동을 확인하세요.",
+      "rateLimited": "Blockbook 요청 한도에 도달했습니다. 다시 보내기 전에 활동 내역이나 블록 탐색기에서 거래를 확인하세요.",
       "tokenRecipient": "토큰 수신자",
       "tokenAmount": "토큰 금액"
     },

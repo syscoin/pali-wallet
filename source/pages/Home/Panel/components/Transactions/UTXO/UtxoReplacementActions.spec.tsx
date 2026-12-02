@@ -307,9 +307,17 @@ it.each(['leave Activity', 'open Explorer', 'switch account'])(
   }
 );
 
-it.each([true, false])(
+it.each([
+  [
+    true,
+    'UTXO_SUBMISSION_NOT_DISPATCHED',
+    'transactions.utxoReplacement.unavailable',
+  ],
+  [false, 'UTXO_SUBMISSION_UNKNOWN', 'transactions.replay.unknown'],
+  [false, 'UTXO_SUBMISSION_RATE_LIMITED', 'transactions.replay.rateLimited'],
+] as const)(
   'reports a failed row submission by toast and permits retry only when it was not broadcast (%s)',
-  async (transactionNotBroadcast) => {
+  async (transactionNotBroadcast, code, key) => {
     const user = userEvent.setup();
     const alert = { success: jest.fn(), info: jest.fn(), error: jest.fn() };
     mockEmitter
@@ -322,7 +330,11 @@ it.each([true, false])(
         feeSatoshis: '1500',
         outputs: [],
       })
-      .mockRejectedValueOnce({ transactionNotBroadcast, txid: replacement })
+      .mockRejectedValueOnce({
+        transactionNotBroadcast,
+        code,
+        txid: replacement,
+      })
       .mockResolvedValueOnce({ cancel: true, speedUp: false });
     render(
       <UtxoReplacementActions
@@ -351,7 +363,7 @@ it.each([true, false])(
     expect(screen.queryByRole('alert')).toBeNull();
     if (transactionNotBroadcast) {
       expect(alert.error).toHaveBeenCalledWith(
-        'transactions.utxoReplacement.unavailable',
+        key,
         undefined,
         expect.any(Function)
       );
@@ -361,8 +373,12 @@ it.each([true, false])(
       ).toBeVisible();
     } else {
       expect(alert.info).toHaveBeenCalledWith(
-        'transactions.replay.unknown',
-        undefined,
+        code === 'UTXO_SUBMISSION_RATE_LIMITED'
+          ? `${key}\nsend.transactionId: ${replacement}`
+          : key,
+        code === 'UTXO_SUBMISSION_RATE_LIMITED'
+          ? expect.objectContaining({ closeOnClick: false })
+          : undefined,
         expect.any(Function)
       );
       await user.click(pencil);

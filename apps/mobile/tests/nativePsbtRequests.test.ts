@@ -107,13 +107,24 @@ test('lost response ACK and held ACK cannot admit another signature', async () =
   } finally { await f.manager.dispose(); }
 });
 
-test('uncertain submission retains its known txid and blocks a new sign or send', async () => {
-  const f = fixture('sys_signAndSend'); f.failSign(Object.assign(Error('opaque provider failure'), { code: 'UTXO_SUBMISSION_UNKNOWN', txid: 'ef'.repeat(32) }));
+for (const [code, expected] of [['UTXO_SUBMISSION_UNKNOWN', 'SUBMISSION_UNCERTAIN'], ['UTXO_SUBMISSION_RATE_LIMITED', 'SUBMISSION_RATE_LIMITED']]) test(`uncertain submission ${code} retains its txid and blocks a new sign or send`, async () => {
+  const f = fixture('sys_signAndSend'); f.failSign(Object.assign(Error('opaque provider failure'), { code, txid: 'ef'.repeat(32) }));
   f.markDispatched();
   try {
     f.enqueue(); await tick(); await assert.rejects(f.manager.approve(f.review()!.id));
-    assert.equal(f.review()!.error, 'SUBMISSION_UNCERTAIN'); assert.equal(f.review()!.txid, 'ef'.repeat(32));
+    assert.equal(f.review()!.error, expected); assert.equal(f.review()!.txid, 'ef'.repeat(32));
     await assert.rejects(f.manager.approve(f.review()!.id)); assert.equal(f.signatures(), 1); assert.equal(f.responses.length, 0);
+  } finally { await f.manager.dispose(); }
+});
+
+test('a local duplicate identifies the earlier PSBT transaction without reporting a new broadcast', async () => {
+  const f = fixture('sys_signAndSend'), txid = 'ab'.repeat(32);
+  f.failSign(Object.assign(Error('local admission refused'), { code: 'UTXO_SIGNED_RECORD_ALREADY_RETAINED', transactionNotBroadcast: true, txid }));
+  try {
+    f.enqueue(); await tick(); await assert.rejects(f.manager.approve(f.review()!.id));
+    assert.equal(f.review()!.error, 'PSBT_UNAVAILABLE');
+    assert.equal(f.review()!.txid, null);
+    assert.deepEqual(f.review()!.admissionNotice, { key: 'send.utxoAlreadyRecorded', txid });
   } finally { await f.manager.dispose(); }
 });
 

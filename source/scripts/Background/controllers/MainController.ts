@@ -811,6 +811,7 @@ class MainController {
   private smartOwnerInvalidators?: Set<() => void>;
   private utxoWalletReviewKey?: Promise<CryptoKey>;
   private activeUtxoReads?: Set<AbortController>;
+  private activeUtxoSpends?: Set<{ signal?: AbortSignal; url: string }>;
   private activeSelectedBalanceReads?: Set<AbortController>;
   private activeFiatReads?: Set<AbortController>;
   private utxoFeeCache?: { fee: number; observedAt: number; url: string };
@@ -1812,6 +1813,7 @@ class MainController {
     authority.signal.addEventListener('abort', abort, { once: true });
     if (authority.signal.aborted) abort();
     review.started = true;
+    let resumePolling: (() => void) | undefined;
     try {
       const signing = this.captureReplacementSigning({
         assertCurrent() {
@@ -1828,6 +1830,10 @@ class MainController {
       )
         throw new Error('UTXO replacement approval expired');
       assertCurrent();
+      resumePolling = this.yieldUtxoPolling(
+        signing.context.rpcUrl,
+        review.abort.signal
+      );
       if (signing.hardware) {
         clearTimeout(review.timer);
         review.expires =
@@ -1924,7 +1930,7 @@ class MainController {
         // An exact network acknowledgment remains valid if local history lags.
       }
       return result;
-    } catch {
+    } catch (error) {
       const disposition = submission.read();
       throw Object.assign(
         new Error(
@@ -1936,10 +1942,13 @@ class MainController {
         {
           code: disposition.transactionNotBroadcast
             ? 'UTXO_SUBMISSION_NOT_DISPATCHED'
+            : error?.code === 'UTXO_SUBMISSION_RATE_LIMITED'
+            ? 'UTXO_SUBMISSION_RATE_LIMITED'
             : 'UTXO_SUBMISSION_UNKNOWN',
         }
       );
     } finally {
+      resumePolling?.();
       authority.signal.removeEventListener('abort', abort);
       this.discardUtxoReplacement(id);
     }
@@ -4322,6 +4331,7 @@ class MainController {
     this.smartOwnerInvalidators?.forEach((retire) => retire());
     this.postSwitchHistorySave = undefined;
     this.activeUtxoReads?.forEach((operation) => operation.abort());
+    this.activeUtxoSpends?.clear();
     if (store.getState().vaultGlobal?.utxoActivityReplacements)
       store.dispatch(setUtxoActivityReplacements(undefined));
     this.utxoFeeCache = undefined;
@@ -10906,6 +10916,7 @@ class MainController {
     dappAuthority?: UtxoDappSigningAuthority
   ): Promise<any> {
     const submission = createUtxoSubmissionDisposition();
+    let resumePolling: (() => void) | undefined;
     try {
       this.assertWalletReadyForSigning();
       const { isBitcoinBased, activeNetwork } = store.getState().vault;
@@ -10916,6 +10927,10 @@ class MainController {
         const signing = this.captureUtxoSigningContext(
           params.expectedContext,
           dappAuthority
+        );
+        resumePolling = this.yieldUtxoPolling(
+          signing.context.rpcUrl,
+          dappAuthority?.signal
         );
         const ordinary = params.ordinaryWalletSend === true;
         const assertCurrent = ordinary
@@ -11091,6 +11106,8 @@ class MainController {
         error && typeof error === 'object' ? error : {},
         disposition
       );
+    } finally {
+      resumePolling?.();
     }
   }
 
@@ -14672,6 +14689,19 @@ class MainController {
     skipHeavyUpdates = false,
     bypassHistoryCache = false
   ): Promise<boolean> {
+    const {
+      accounts,
+      activeAccount,
+      isBitcoinBased,
+      activeNetwork,
+      accountTransactions,
+    } = store.getState().vault;
+    // Let a foreground spend use Blockbook through its one authorized broadcast.
+    if (isPolling && !forceUpdate && isBitcoinBased && this.activeUtxoSpends) {
+      for (const { signal, url } of this.activeUtxoSpends) {
+        if (!signal?.aborted && url === activeNetwork.url) return false;
+      }
+    }
     const session = this.walletSessionGeneration;
     const networkRequest = this.networkRequestGeneration;
     const update = (this.latestUpdate = {});
@@ -14694,14 +14724,6 @@ class MainController {
         return false;
       }
     }
-
-    const {
-      accounts,
-      activeAccount,
-      isBitcoinBased,
-      activeNetwork,
-      accountTransactions,
-    } = store.getState().vault;
 
     const activeAccountValues =
       accounts[activeAccount.type]?.[activeAccount.id];
@@ -16506,14 +16528,23 @@ class MainController {
           read.assertCurrent();
           return result;
         }),
-      approvalSignal
+      approvalSignal,
+      scope.kind === 'wallet' ? scope.url : undefined
     );
+  }
+
+  private yieldUtxoPolling(url: string, signal?: AbortSignal): () => void {
+    const operation = { url, signal };
+    const spends = (this.activeUtxoSpends ??= new Set());
+    spends.add(operation);
+    return () => spends.delete(operation);
   }
 
   private async withUtxoReadOwner<T>(
     assertCurrent: () => void,
     operation: (signal: AbortSignal) => Promise<T>,
-    approvalSignal?: AbortSignal
+    approvalSignal?: AbortSignal,
+    spendUrl?: string
   ): Promise<T> {
     assertCurrent();
     const controller = new AbortController();
@@ -16521,6 +16552,9 @@ class MainController {
     approvalSignal?.addEventListener('abort', abort, { once: true });
     if (approvalSignal?.aborted) abort();
     (this.activeUtxoReads ??= new Set()).add(controller);
+    const resumePolling = spendUrl
+      ? this.yieldUtxoPolling(spendUrl, controller.signal)
+      : undefined;
     try {
       const result = await operation(controller.signal);
       assertCurrent();
@@ -16529,6 +16563,7 @@ class MainController {
       assertCurrent();
       throw error;
     } finally {
+      resumePolling?.();
       this.activeUtxoReads.delete(controller);
       approvalSignal?.removeEventListener('abort', abort);
       controller.abort();

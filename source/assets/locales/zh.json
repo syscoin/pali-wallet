@@ -510,6 +510,8 @@
     "insufficientFunds": "余额不足",
     "maxBalanceReviewRequired": "余额已变化或无法验证。请核对转账信息后重试。",
     "utxoFundingUnavailable": "无法验证可用资金。请重试。",
+    "utxoAlreadyRecorded": "Pali 已记录这笔交易。请先在区块浏览器中查看 {{txid}}，再决定是否重试。",
+    "utxoActivityUnavailable": "Pali 无法验证本地交易记录。请关闭并重新打开 Pali，然后重试。",
     "utxoReviewedInputsChanged": "可用资金已变化。请重新确认金额。",
     "insufficientFundsForGas": "余额不足以支付燃料费用",
     "maxUnavailablePendingTx": "在有待确认的交易时无法使用MAX。请等待交易确认。",
@@ -1356,6 +1358,7 @@
       "maximumFee": "最高网络费用",
       "hash": "交易哈希",
       "unknown": "无法确认提交结果。重试前请查看活动。",
+      "rateLimited": "已达到 Blockbook 请求上限。再次发送前，请在活动记录或区块浏览器中查看交易。",
       "tokenRecipient": "代币接收方",
       "tokenAmount": "代币金额"
     },

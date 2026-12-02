@@ -270,6 +270,8 @@ describe('transaction approval submission lifetime', () => {
   it.each([
     ['UTXO_SUBMISSION_NOT_DISPATCHED', true],
     ['UTXO_SUBMISSION_UNKNOWN', false],
+    ['UTXO_SUBMISSION_RATE_LIMITED', false],
+    ['UTXO_SIGNED_RECORD_ALREADY_RETAINED', true],
   ] as const)(
     'preserves the SDK %s classification and canonical txid',
     async (code, transactionNotBroadcast) => {

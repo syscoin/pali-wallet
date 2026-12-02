@@ -15,7 +15,10 @@ import {
   isOwnedUtxoQuoteCall,
   UTXO_FUNDING_PROGRESS,
 } from '../../../shared/utxoFundingProgress';
-import { isUtxoFundingError } from '../../../shared/utxoSendErrors';
+import {
+  isUtxoFundingError,
+  utxoAdmissionNotice,
+} from '../../../shared/utxoSendErrors';
 import { walletTokenReviewError } from '../../../shared/walletTokenReview';
 import { createDappApprovalLifetime } from '../../../utils/dappApprovalLifetime';
 import {
@@ -229,10 +232,16 @@ export const controllerErrorResponse = (
     submission.transactionNotBroadcast === true
   )
     submission.code = error.code;
+  const admission = !trustedBatchHash?.hash && utxoAdmissionNotice(error);
+  if (admission) {
+    submission.code = error.code;
+    if (admission.txid) submission.txid = admission.txid;
+  }
   if (
     (error?.code === 'UTXO_SUBMISSION_NOT_DISPATCHED' &&
       error.transactionNotBroadcast === true) ||
-    (error?.code === 'UTXO_SUBMISSION_UNKNOWN' &&
+    ((error?.code === 'UTXO_SUBMISSION_UNKNOWN' ||
+      error?.code === 'UTXO_SUBMISSION_RATE_LIMITED') &&
       error.transactionNotBroadcast === false)
   ) {
     submission.code = error.code;

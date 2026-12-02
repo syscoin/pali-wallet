@@ -519,6 +519,36 @@ it.each([
   }
 );
 
+it.each([
+  [429, false, url, 'UTXO_SUBMISSION_RATE_LIMITED'],
+  [429, true, url, 'UTXO_SUBMISSION_UNKNOWN'],
+  [429, false, endpoint, 'UTXO_SUBMISSION_UNKNOWN'],
+  [503, false, url, 'UTXO_SUBMISSION_UNKNOWN'],
+])(
+  'classifies POST %i (redirected %s, url %s) without sending again',
+  async (status, redirected, responseUrl, code) => {
+    const c = context();
+    const transaction = record();
+    const reply = new Response(null, { status: Number(status) });
+    Object.defineProperties(reply, {
+      redirected: { value: redirected },
+      url: { value: responseUrl },
+    });
+    const fetch = jest.fn(async () => reply);
+    await expect(
+      submitReviewedUtxo({ ...c, record: transaction, fetch })
+    ).rejects.toMatchObject({
+      code,
+      transactionNotBroadcast: false,
+      txid: transaction.txid,
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(
+      await c.records.readExact(c.session, owner, transaction.txid)
+    ).toEqual(unsignedRecord(transaction));
+  }
+);
+
 it('retains a trusted acknowledgment for the same owner after reopening', async () => {
   const c = context();
   const transaction = record();
@@ -622,7 +652,12 @@ it('releases only a fresh reservation when the dispatch closes without POST', as
 
   await expect(
     submitReviewedUtxo({ ...c, record: replacement, fetch })
-  ).rejects.toMatchObject({ code: 'UTXO_SIGNED_RECORD_ALREADY_RETAINED' });
+  ).rejects.toMatchObject({
+    code: 'UTXO_SIGNED_RECORD_ALREADY_RETAINED',
+    transactionNotBroadcast: true,
+    txid: replacement.txid,
+  });
+  expect(fetch).not.toHaveBeenCalled();
   expect(await c.records.readExact(c.session, owner, replacement.txid)).toEqual(
     unsignedRecord(replacement)
   );

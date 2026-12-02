@@ -1,6 +1,6 @@
 import { configureStore } from '@reduxjs/toolkit';
 
-import vaultReducer, { setActiveNetwork } from 'state/vault';
+import vaultReducer, { setActiveNetwork, setIsBitcoinBased } from 'state/vault';
 import vaultGlobalReducer, {
   setIsPollingUpdate,
   startSwitchNetwork,
@@ -11,6 +11,7 @@ import { KeyringAccountType } from 'types/network';
 
 import MainController from './MainController';
 import { CancellablePromises } from './promises/cancellablesPromises';
+import * as walletHttpIdentity from './providers/walletHttpIdentity';
 
 let mockStore: any;
 jest.mock('state/store', () => ({
@@ -161,6 +162,81 @@ afterEach(() => jest.restoreAllMocks());
 const poll = () =>
   controller.getLatestUpdateForCurrentAccount(true, true, false, true);
 const isPolling = () => mockStore.getState().vaultGlobal.isPollingUpdate;
+
+describe('Blockbook polling during a spend', () => {
+  const spendNetwork = { ...firstNetwork, kind: 'syscoin', slip44: 1 };
+  const startRead = (scope: 'wallet' | 'fee', signal?: AbortSignal) => {
+    const result = deferred();
+    const read = controller.withOwnedUtxoRead(
+      { kind: scope, url: spendNetwork.url, address: 'address', xpub: 'xpub' },
+      () => undefined,
+      () => result.promise,
+      signal
+    );
+    return { result, read };
+  };
+
+  beforeEach(() => {
+    jest
+      .spyOn(walletHttpIdentity, 'withWalletBackend')
+      .mockImplementation((_url, operation) => operation());
+    mockStore.dispatch(setIsBitcoinBased(true));
+    mockStore.dispatch(setActiveNetwork(spendNetwork as any));
+    controller.updateUserNativeBalance = jest.fn().mockResolvedValue(undefined);
+    controller.updateAssetsFromCurrentAccount = jest.fn();
+    controller.updateUserTransactionsState = jest
+      .fn()
+      .mockResolvedValue(undefined);
+  });
+
+  it('yields automatic polls for the same endpoint and resumes after all spend reads finish', async () => {
+    const first = startRead('wallet');
+    const second = startRead('wallet');
+    first.result.resolve('ready');
+    await first.read;
+    await controller.getLatestUpdateForCurrentAccount(true);
+    await controller.getLatestUpdateForCurrentAccount(true, false, true);
+    expect(controller.updateUserNativeBalance).not.toHaveBeenCalled();
+    expect(controller.updateAssetsFromCurrentAccount).not.toHaveBeenCalled();
+    expect(controller.updateUserTransactionsState).not.toHaveBeenCalled();
+    expect(isPolling()).toBe(false);
+
+    const failed = expect(second.read).rejects.toThrow('Funding read failed');
+    second.result.reject(new Error('Funding read failed'));
+    await failed;
+    await controller.getLatestUpdateForCurrentAccount(true);
+    expect(controller.updateUserNativeBalance).toHaveBeenCalledTimes(1);
+    expect(controller.updateAssetsFromCurrentAccount).toHaveBeenCalledTimes(1);
+    expect(controller.updateUserTransactionsState).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps manual and other-network refreshes available, and releases immediately on cancel', async () => {
+    const approval = new AbortController();
+    const spend = startRead('wallet', approval.signal);
+    await controller.getLatestUpdateForCurrentAccount(false, true);
+    expect(controller.updateUserNativeBalance).toHaveBeenCalledTimes(1);
+    mockStore.dispatch(
+      setActiveNetwork({ ...spendNetwork, url: nextNetwork.url } as any)
+    );
+    await controller.getLatestUpdateForCurrentAccount(true);
+    expect(controller.updateUserNativeBalance).toHaveBeenCalledTimes(2);
+    mockStore.dispatch(setActiveNetwork(spendNetwork as any));
+    approval.abort();
+    await controller.getLatestUpdateForCurrentAccount(true);
+    expect(controller.updateUserNativeBalance).toHaveBeenCalledTimes(3);
+    const stopped = expect(spend.read).rejects.toThrow();
+    spend.result.resolve('cancelled');
+    await stopped;
+  });
+
+  it('allows automatic polls alongside an ordinary fee read', async () => {
+    const fee = startRead('fee');
+    await controller.getLatestUpdateForCurrentAccount(true);
+    expect(controller.updateUserNativeBalance).toHaveBeenCalledTimes(1);
+    fee.result.resolve('ready');
+    await fee.read;
+  });
+});
 
 it('clears its current early return when no polling owner has been initialized', async () => {
   expect(controller.latestUpdate).toBeUndefined();

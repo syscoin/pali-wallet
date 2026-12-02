@@ -160,8 +160,10 @@ export function useSmartAccountFeeConfirmation(scope: string) {
     );
   };
   const forExecution = (
-    details: FeeReviewDetails
+    details: FeeReviewDetails,
+    includePayerBudget = false
   ): SmartAccountExecutionFeeConsent => ({
+    ...(includePayerBudget && { includePayerBudget: true }),
     confirmEntryPoint: (
       quote: SmartAccountFeeQuote & { executionContextId: string }
     ) => {
@@ -195,7 +197,7 @@ export function useSmartAccountFeeConfirmation(scope: string) {
     confirmFee: (review, signal) =>
       confirmFee(review, { ...details, signal, signedInstruction: true }),
   });
-  const shown = view?.scope === scope ? view : null;
+  const shown = pending.current === view && view?.scope === scope ? view : null;
   const gasSymbol = shown?.symbol.toUpperCase();
   const row = (label: string, value: string) => (
     <div className="min-w-0">

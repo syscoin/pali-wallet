@@ -90,10 +90,15 @@ import {
 import { canPublishAccountAddress } from 'utils/smartAccount/addressIdentity';
 import { buildSmartAccountErc20Transfer } from 'utils/smartAccount/erc20Transfer';
 import { isSmartAccountPayerPendingError } from 'utils/smartAccount/executionSimulationError';
+import { getActiveSlhDsaSigner } from 'utils/smartAccount/modules';
 import { buildSmartAccountNftTransfer } from 'utils/smartAccount/nftTransfer';
 import { smartAccountPendingReviewKey } from 'utils/smartAccountErrors';
 import { sanitizeErrorMessage } from 'utils/syscoinErrorSanitizer';
 import { getTokenTypeBadgeColor } from 'utils/tokens';
+import {
+  utxoRateLimitMessage,
+  utxoTxidToast,
+} from 'utils/utxoRateLimitFeedback';
 
 import { EditPriorityModal } from './EditPriority';
 import { parseWalletErc20SendAmount } from './erc20SendAmount';
@@ -367,6 +372,7 @@ export const SendConfirm = () => {
   >();
   const [smartAccountQuoteError, setSmartAccountQuoteError] = useState<{
     message: string;
+    missingSigner?: boolean;
     pendingReview: boolean;
   }>();
   const [smartAccountQuoteNeedsRefresh, setSmartAccountQuoteNeedsRefresh] =
@@ -631,6 +637,8 @@ export const SendConfirm = () => {
     gasPrice,
     isEIP1559Compatible,
   ]);
+  const slhSigner = getActiveSlhDsaSigner(activeAccount?.smartAccount);
+  const requiredSlhSigner = slhSigner?.required ? slhSigner.config : undefined;
   const smartAccountQuoteKey = isSmartAccountSend
     ? JSON.stringify([
         isSmartAccountSend,
@@ -644,6 +652,7 @@ export const SendConfirm = () => {
         resolvedToAddress,
         customFee,
         smartAccountFeeOverrides,
+        requiredSlhSigner,
       ])
     : '';
   const smartPayerBudget = smartAccountQuote?.payerBudget;
@@ -971,6 +980,7 @@ export const SendConfirm = () => {
           : {}),
         feeOverrides: overrides,
         includePayerBudget: true,
+        requireLocalSlhSigner: true,
         ...(nativeMaximum ? { nativeMaximum: true } : {}),
       });
       if (nativeMaximum) {
@@ -994,13 +1004,17 @@ export const SendConfirm = () => {
     prepare().catch((error) => {
       if (!cancelled && submission.isActive()) {
         const reviewKey = smartAccountPendingReviewKey(error);
+        const missingSigner = error?.code === 'SLH_DSA_LOCAL_SIGNER_MISSING';
         setSmartAccountQuoteError({
           message: t(
-            isSmartAccountPayerPendingError(error)
+            missingSigner
+              ? 'settings.slhDsaLocalSignerMissing'
+              : isSmartAccountPayerPendingError(error)
               ? 'send.smartAccountPayerPending'
               : reviewKey || 'send.unableToCalculateFees'
           ),
           pendingReview: Boolean(reviewKey),
+          missingSigner,
         });
       }
     });
@@ -2296,6 +2310,11 @@ export const SendConfirm = () => {
     }
   }, [confirmed, alert, t, navigateAfterConfirmation, submission.isActive]);
 
+  const rateLimited =
+    submission.unknownMessage === 'transactions.replay.rateLimited';
+  const unknownMessage = rateLimited
+    ? utxoRateLimitMessage(t, submission.unknownTxid)
+    : t(submission.unknownMessage);
   const reportedSubmission = useRef<string>();
   useEffect(() => {
     if (confirmed || !submission.ownsRoute()) return;
@@ -2303,7 +2322,8 @@ export const SendConfirm = () => {
       if (reportedSubmission.current === submission.reviewScope) return;
       reportedSubmission.current = submission.reviewScope;
       navigateAfterConfirmation('/home?tab=activity', { replace: true });
-      alert.error(t('transactions.replay.unknown'));
+      if (rateLimited) alert.error(unknownMessage, utxoTxidToast);
+      else alert.error(unknownMessage);
       return;
     }
     if (!submission.hasUsableEntry) {
@@ -2321,7 +2341,8 @@ export const SendConfirm = () => {
     submission.returnContext,
     submission.reviewScope,
     submission.unknown,
-    t,
+    rateLimited,
+    unknownMessage,
   ]);
 
   const cancelConfirmation = () => {
@@ -2767,19 +2788,29 @@ export const SendConfirm = () => {
                         ? t('send.smartAccountFeeQuoteChanged')
                         : smartAccountQuoteError?.message}
                     </p>
-                    {smartAccountQuoteError?.pendingReview ? (
+                    {smartAccountQuoteError?.pendingReview ||
+                    smartAccountQuoteError?.missingSigner ? (
                       <Button
                         variant="neutral"
                         className="mt-3"
                         disabled={loading || submission.pending}
                         onClick={() => {
                           if (submission.isActive())
-                            navigateAfterConfirmation('/home?tab=activity', {
-                              replace: true,
-                            });
+                            navigateAfterConfirmation(
+                              smartAccountQuoteError.missingSigner
+                                ? '/settings/account/smart-account-policy'
+                                : '/home?tab=activity',
+                              {
+                                replace: true,
+                              }
+                            );
                         }}
                       >
-                        {t('buttons.activity')}
+                        {t(
+                          smartAccountQuoteError.missingSigner
+                            ? 'settings.smartAccountAccountPolicy'
+                            : 'buttons.activity'
+                        )}
                       </Button>
                     ) : (
                       <button
@@ -3138,8 +3169,11 @@ export const SendConfirm = () => {
             </p>
           )}
           {submission.unknown && !submission.canOpenActivity && (
-            <p role="alert" className="text-sm text-warning-info text-center">
-              {t('transactions.replay.unknown')}
+            <p
+              role="alert"
+              className="break-all whitespace-pre-line select-text text-sm text-warning-info text-center"
+            >
+              {unknownMessage}
             </p>
           )}
         </div>
@@ -3148,12 +3182,11 @@ export const SendConfirm = () => {
         submission.interrupted &&
         !(submission.unknown && submission.canOpenActivity) && (
           <div className="text-center">
-            <p role="alert" className="text-sm text-warning-info">
-              {t(
-                submission.unknown
-                  ? 'transactions.replay.unknown'
-                  : 'send.cantCompleteTxs'
-              )}
+            <p
+              role="alert"
+              className="break-all whitespace-pre-line select-text text-sm text-warning-info"
+            >
+              {submission.unknown ? unknownMessage : t('send.cantCompleteTxs')}
             </p>
             <Button
               variant="secondary"

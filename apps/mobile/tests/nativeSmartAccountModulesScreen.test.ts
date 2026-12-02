@@ -6,7 +6,7 @@ import test from 'node:test';
 import { screenElements, screenFixture } from './screenFixture.ts';
 import { nativeTranslationFixture, englishI18n } from './localizationFixture.ts';
 import { listCompositeChildCandidates } from '../../../source/utils/smartAccount/custom.ts';
-import { canRemoveValidatorModule } from '../../../source/utils/smartAccount/moduleCommands.ts';
+import { canRemoveValidatorModule, isActiveCompositePolicy } from '../../../source/utils/smartAccount/moduleCommands.ts';
 import { formatBaseUnits } from '../src/core/amounts.ts';
 import { getNativeNetwork, getNativeSendContext } from '../src/custody/networkContext.ts';
 import type { ISmartAccountMetadata } from '../../../source/types/network.ts';
@@ -49,7 +49,7 @@ function fixture(passkeys = false, observed = metadata()) {
   const screen = screenFixture(new URL('../src/screens/NativeSmartAccountModules.tsx', import.meta.url), 'NativeSmartAccountModulesScreen', {
     'react-native': native, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, '../ui': ui,
     '../../../../source/utils/smartAccount/custom': { listCompositeChildCandidates },
-    '../../../../source/utils/smartAccount/moduleCommands': { canRemoveValidatorModule },
+    '../../../../source/utils/smartAccount/moduleCommands': { canRemoveValidatorModule, isActiveCompositePolicy },
     '../custody/privateAuthentication': privateAuthentication,
     './privateAuthenticationLifecycle': { allowsPrivateAuthenticationInterruption },
     '../platform/localization': nativeTranslationFixture,
@@ -142,6 +142,22 @@ test('composite editor restores installed choices and threshold and admits only 
   } finally { f.close(); }
 });
 
+test('the active combined policy opens review only for a change', async () => {
+  const source = metadata();
+  source.auth = { validator: compositeAddress, module: 'composite', data: '0x' };
+  const f = fixture(false, source); f.render(); await tick();
+  try {
+    f.button(t('settings.compositeAuthenticator')).props.onPress();
+    const button = () => f.button(t('smartAccountHub.compositeSavePolicy'));
+    assert.equal(button().props.disabled, true);
+    button().props.onPress(); await tick(); assert.equal(f.drafts.length, 0);
+    f.edit(t('smartAccountHub.compositeThreshold'), '2');
+    assert.equal(button().props.disabled, false);
+    button().props.onPress(); await tick();
+    assert.deepEqual(JSON.parse(JSON.stringify(f.drafts)), [{ kind: 'composite', children: [ownerAddress, childAddress], threshold: 2 }]);
+  } finally { f.close(); }
+});
+
 for (const close of ['back', 'background', 'blur', 'close'] as const) test(`${close} retires stale module callbacks before opening an operation`, async () => {
   const f = fixture(); f.render(); await tick();
   const stale = f.render().filter(element => element.type === 'Button' && element.props.title === t('smartAccountHub.uninstall'))[1]!.props.onPress;
@@ -184,7 +200,7 @@ test('returning from a module operation disposes its owner and reloads observed 
   } finally { f.close(); }
 });
 
-test('module review displays exact public changes, both authorization stages and confirmed metadata retry', () => {
+test('combined policy review displays the public rule and both fee caps before confirmation and can retry metadata', () => {
   const calls: string[] = [];
   const screen = screenFixture(new URL('../src/screens/NativeSmartAccountOperation.tsx', import.meta.url), 'NativeSmartAccountOperationContent', {
     'react-native': { StyleSheet: { create: (value: unknown) => value }, View: 'View', Switch: 'Switch', AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) }, Platform: { OS: 'android' } },
@@ -196,24 +212,22 @@ test('module review displays exact public changes, both authorization stages and
     '../platform/localization': nativeTranslationFixture, './NativeTransactionReview': { TransactionDetails: 'TransactionDetails' }, './guardianPolicyLabels': { guardianDelayLabel: () => '' },
     './useDappLedgerConnection': { useOwnedLedgerConnection: () => ({}) },
   });
-  const state: NativeSmartAccountOperationSnapshot = { phase: 'authorize', revision: 1, account: ownerAddress, network: getNativeNetwork('ethereum'), maximumPrefundUnits: '1', userOperationHash: null, authorization: null, payerReview: null, transactionHash: null, userOperationSubmissionStarted: false, error: null,
+  const state: NativeSmartAccountOperationSnapshot = { phase: 'authorize', revision: 1, account: ownerAddress, network: getNativeNetwork('ethereum'), maximumPrefundUnits: '1', payerBudget: { address: spareAddress, gasTank: false, maximumFeeWei: '2', maximumPrefundFeeWei: '0', maximumPrefundWei: '0' }, userOperationHash: null, authorization: null, payerReview: null, transactionHash: null, userOperationSubmissionStarted: false, error: null,
     intent: { kind: 'modules', command: { accountAddress: ownerAddress, chainId: 1, targetAddress: compositeAddress, deploymentAdmission: 'deployed-only', removalPolicy: 'all-installed-composites', sourceIsDeployed: true, sourceAuthHash: '0x', sourceAuthModule: 'ecdsa', sourceModuleFingerprint: 'public', executions: [], draft: { kind: 'composite', children: [ownerAddress, childAddress], threshold: 1 } } } };
   const render = (snapshot = state) => screenElements(screen.render({ state: snapshot, onBack() {}, authorize() { calls.push('authorize'); }, confirmPayer(id: number) { calls.push(`payer:${id}`); }, retryMetadata() { calls.push('refresh'); } }));
   try {
     const initial = render(), text = contents(initial);
     assert(text.includes(compositeAddress)); assert(text.includes(childAddress)); assert(text.includes('1 of 2 selected methods must approve.'));
-    initial.find(element => element.type === 'Button' && element.props.title === t('mobile.smartAccountModules.authorize'))!.props.onPress();
-    const fee = render({ ...state, phase: 'review-fee', payerReview: { id: 7, purpose: 'submit-operation', transaction: { from: spareAddress, value: '0' } as any, maximumFeeUnits: '2', maximumTotalUnits: '2', coveredFeeUnits: '0' } });
-    assert(!fee.some(element => element.type === 'Button' && element.props.title === t('mobile.smartAccountModules.authorize')));
-    fee.find(element => element.type === 'Button' && element.props.title === t('mobile.smartAccountModules.confirm'))!.props.onPress();
+    assert(text.includes(t('send.smartAccountMaxFee'))); assert(text.includes(t('transactions.replay.maximumFee'))); assert(text.includes(spareAddress));
+    initial.find(element => element.type === 'Button' && element.props.title === t('mobile.smartAccountModules.confirm'))!.props.onPress();
     const complete = render({ ...state, phase: 'complete', transactionHash: '0xconfirmed', metadataRefresh: 'failed' });
     assert(complete.some(element => element.type === 'Notice' && element.props.title === t('mobile.smartAccountModules.confirmed')));
     assert(complete.some(element => element.type === 'Notice' && element.props.body === t('mobile.smartAccountModules.refreshHint')));
     complete.find(element => element.type === 'Button' && element.props.title === t('mobile.smartAccountModules.refresh'))!.props.onPress();
-    assert.deepEqual(calls, ['authorize', 'payer:7', 'refresh']);
+    assert.deepEqual(calls, ['authorize', 'refresh']);
     for (const kind of ['install-custom', 'uninstall'] as const) {
       const draft = kind === 'install-custom' ? { kind, address: customAddress, name: 'Exact custom name', initData: '0xabcd' as const } : { kind, address: customAddress };
-      const elements = render({ ...state, intent: { kind: 'modules', command: { ...(state.intent.kind === 'modules' ? state.intent.command : {} as never), draft, targetAddress: customAddress } } });
+      const elements = render({ ...state, payerBudget: undefined, intent: { kind: 'modules', command: { ...(state.intent.kind === 'modules' ? state.intent.command : {} as never), draft, targetAddress: customAddress } } });
       assert(contents(elements).includes(customAddress));
       if (kind === 'install-custom') { assert(contents(elements).includes('Exact custom name')); assert(contents(elements).includes('0xabcd')); }
     }

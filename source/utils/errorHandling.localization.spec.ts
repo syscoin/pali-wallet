@@ -40,6 +40,38 @@ describe.each(Object.keys(resources))(
         interpolation: { escapeValue: true },
       })
     );
+    it('distinguishes a previous UTXO submission from a local storage failure', () => {
+      const alert = { error: jest.fn() };
+      const txid = 'ab'.repeat(32);
+      const duplicate = {
+        code: 'UTXO_SIGNED_RECORD_ALREADY_RETAINED',
+        transactionNotBroadcast: true,
+        txid,
+      };
+      expect(handleTransactionError(duplicate, alert, i18n.t)).toBe(true);
+      expect(alert.error).toHaveBeenCalledWith(
+        i18n.t('send.utxoAlreadyRecorded', { txid })
+      );
+      expect(alert.error.mock.calls[0][0]).toContain(txid);
+      const storageErrors = {
+        UTXO_SIGNED_RECORD_CAPACITY: 'send.signedStorageFull',
+        UTXO_SIGNED_RECORD_CORRUPT: 'send.utxoActivityUnavailable',
+        UTXO_SIGNED_RECORD_REOPEN_REQUIRED: 'send.utxoActivityUnavailable',
+        UTXO_SIGNED_RECORD_CONFLICT: 'send.utxoActivityUnavailable',
+      } as const;
+      for (const [code, key] of Object.entries(storageErrors)) {
+        expect(
+          handleTransactionError(
+            { code, transactionNotBroadcast: true },
+            alert,
+            i18n.t
+          )
+        ).toBe(true);
+        expect(alert.error).toHaveBeenLastCalledWith(
+          i18n.t(key as (typeof storageErrors)[keyof typeof storageErrors])
+        );
+      }
+    });
     it('shows localized waiting guidance for an unknown payer predecessor', () => {
       const alert = { error: jest.fn() };
       const error = new SmartAccountPayerPendingError();

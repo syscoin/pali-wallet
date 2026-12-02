@@ -9,6 +9,7 @@ import {
 } from './account.ts';
 import type { SmartAccountAuthenticatorBuildResult } from './authenticators.ts';
 import { listCompositeChildCandidates } from './custom.ts';
+import { getInstalledValidatorModuleByAddress } from './modules.ts';
 import { isPaliSignableValidator } from './validatorSignability.ts';
 import {
   assertSmartAccountValidatorSwitchApplied,
@@ -32,6 +33,26 @@ const execution = (
 export type ValidatorModuleRemovalPolicy =
   | 'all-installed-composites'
   | 'active-composite';
+
+export function isActiveCompositePolicy(
+  metadata: ISmartAccountMetadata | null | undefined,
+  children: readonly string[],
+  threshold: number
+): boolean {
+  if (!metadata?.auth?.validator) return false;
+  const active = getInstalledValidatorModuleByAddress(
+    metadata,
+    metadata.auth.validator
+  );
+  return (
+    active?.id === 'composite' &&
+    active.config.threshold === threshold &&
+    active.config.childValidators.length === children.length &&
+    active.config.childValidators.every(
+      (child, index) => child.toLowerCase() === children[index]?.toLowerCase()
+    )
+  );
+}
 
 /** Preserve the host's existing composite-reference policy; malformed state fails closed. */
 export function canRemoveValidatorModule(

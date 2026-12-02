@@ -1,6 +1,7 @@
 import { createNativePrivateAuthenticationScope, type NativePrivateAuthenticationScope, type NativePrivateAuthentication } from '../custody/privateAuthentication.ts';
 import type { NativeRequestAuthenticationBinder } from './host.ts';
 import { capturePsbtEnvelope, type PsbtEnvelope } from '../../../../source/shared/psbtEnvelope.ts';
+import { utxoAdmissionNotice } from '../../../../source/shared/utxoSendErrors.ts';
 import type { PsbtApprovalMethod, PsbtApprovalReview, PreparedPsbtApproval } from '../../../../source/wallet/psbtApprovals.ts';
 import { assertProviderRequestBudget } from '../../../../source/utils/requestPayloadBudget.ts';
 import { NativeSigningHandoffs, sameSigningResumeOwner, type NativeSigningHandoff, type SigningResumeScope, type SigningHandoffDescriptor } from './signingHandoff.ts';
@@ -17,7 +18,8 @@ export type NativePsbtReview = Readonly<{
   id: string; revision: number; method: PsbtApprovalMethod; appName: string; origin: string; verification: WalletConnectVerification;
   accountLabel: string; address: string; networkLabel: string; chainId: string; symbol: string; decimals: number; expiresAt: number;
   busy: boolean; attempted: boolean; txid: string | null;
-  error: 'BLOCKED_SITE' | 'SITE_MISMATCH' | 'PSBT_UNAVAILABLE' | 'SUBMISSION_UNCERTAIN' | 'DELIVERY_UNCERTAIN' | null;
+  error: 'BLOCKED_SITE' | 'SITE_MISMATCH' | 'PSBT_UNAVAILABLE' | 'SUBMISSION_UNCERTAIN' | 'SUBMISSION_RATE_LIMITED' | 'DELIVERY_UNCERTAIN' | null;
+  admissionNotice?: ReturnType<typeof utxoAdmissionNotice>;
   details: PsbtApprovalReview | null;
 }>;
 type Owner = Readonly<{ order: number; accountLabel: string; address: string; networkLabel: string; chainId: string;
@@ -25,6 +27,7 @@ type Owner = Readonly<{ order: number; accountLabel: string; address: string; ne
 type Pending = { authenticationScope: NativePrivateAuthenticationScope; authentication: NativePrivateAuthentication | null; id: string; wire: WalletConnectRequest; request: NativePsbtRequest; owner: Owner; signal: AbortController;
   expiresAt: number; timer: ReturnType<typeof setTimeout>; busy: boolean; attempted: boolean; handedOff: boolean; resultReady: boolean;
   resumeId: string; handoff?: NativeSigningHandoff;
+  admissionNotice?: NativePsbtReview['admissionNotice'];
   txid: string | null; prepared?: PreparedPsbtApproval; work?: ReturnType<PreparedPsbtApproval['approve']>; error: NativePsbtReview['error'] };
 
 /** Request-owned consent only. Verification, signing and durable submission stay in the common engine. */
@@ -111,7 +114,7 @@ export class NativePsbtRequests {
       origin: entry.request.origin, verification: entry.wire.verification, accountLabel: entry.owner.accountLabel, address: entry.owner.address,
       networkLabel: entry.owner.networkLabel, chainId: entry.owner.chainId, symbol: entry.owner.symbol, decimals: entry.owner.decimals,
       expiresAt: entry.expiresAt, busy: entry.busy, attempted: entry.attempted, txid: entry.txid,
-      error: entry.error, details: entry.prepared?.review ?? null });
+      error: entry.error, admissionNotice: entry.admissionNotice, details: entry.prepared?.review ?? null });
   }
   async prepare() {
     const entry = this.first();
@@ -156,8 +159,14 @@ export class NativePsbtRequests {
         try { this.check(entry); } catch { this.retire(entry, false); throw cause; }
         const disposition = entry.prepared.disposition();
         if (!disposition.transactionNotBroadcast) entry.txid = disposition.txid;
-        entry.error = entry.resultReady || entry.handedOff ? 'DELIVERY_UNCERTAIN' : !disposition.transactionNotBroadcast
-          ? 'SUBMISSION_UNCERTAIN' : cause instanceof Error && cause.message === 'BLOCKED_SITE' ? 'BLOCKED_SITE' : 'PSBT_UNAVAILABLE';
+        if (entry.resultReady || entry.handedOff) entry.error = 'DELIVERY_UNCERTAIN';
+        else if (!disposition.transactionNotBroadcast) {
+          entry.error = cause instanceof Error && 'code' in cause && cause.code === 'UTXO_SUBMISSION_RATE_LIMITED'
+            ? 'SUBMISSION_RATE_LIMITED' : 'SUBMISSION_UNCERTAIN';
+        } else {
+          entry.error = cause instanceof Error && cause.message === 'BLOCKED_SITE' ? 'BLOCKED_SITE' : 'PSBT_UNAVAILABLE';
+          entry.admissionNotice = utxoAdmissionNotice(cause);
+        }
       }
       throw cause;
     } finally { entry.busy = false; finish(); this.options.changed(); }
