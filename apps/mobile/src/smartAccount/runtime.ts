@@ -210,7 +210,9 @@ export function createNativeSmartOperation(
     ? selectedFees.type === 0 ? Object.freeze({ gasPrice: selectedFees.gasPrice })
       : Object.freeze({ maxFeePerGas: selectedFees.maxFeePerGas, maxPriorityFeePerGas: selectedFees.maxPriorityFeePerGas })
     : undefined;
-  const combinedFeeReview = ['deploy', 'native-transfer', 'native-max', 'erc20-transfer', 'nft-transfer', 'dapp-call', 'dapp-batch'].includes(intent.kind);
+  const combinedFeeReview = ['deploy', 'native-transfer', 'native-max', 'erc20-transfer', 'nft-transfer', 'dapp-call', 'dapp-batch'].includes(intent.kind)
+    || (intent.kind === 'modules' && intent.command.draft.kind === 'composite')
+    || (intent.kind === 'authenticator' && (intent.command.purpose === 'add-to-combined' || intent.command.sourceModule === 'composite'));
   let issued: PreparedSmartAccountOperation | undefined;
   let payerBudget: SmartAccountPayerBudget & Readonly<{ address: string }> | undefined;
   let observedAt: SmartAccountAuthorizationBlock | undefined;

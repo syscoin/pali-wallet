@@ -200,7 +200,7 @@ test('returning from a module operation disposes its owner and reloads observed 
   } finally { f.close(); }
 });
 
-test('module review displays exact public changes, both authorization stages and confirmed metadata retry', () => {
+test('combined policy review displays the public rule and both fee caps before confirmation and can retry metadata', () => {
   const calls: string[] = [];
   const screen = screenFixture(new URL('../src/screens/NativeSmartAccountOperation.tsx', import.meta.url), 'NativeSmartAccountOperationContent', {
     'react-native': { StyleSheet: { create: (value: unknown) => value }, View: 'View', Switch: 'Switch', AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) }, Platform: { OS: 'android' } },
@@ -212,24 +212,22 @@ test('module review displays exact public changes, both authorization stages and
     '../platform/localization': nativeTranslationFixture, './NativeTransactionReview': { TransactionDetails: 'TransactionDetails' }, './guardianPolicyLabels': { guardianDelayLabel: () => '' },
     './useDappLedgerConnection': { useOwnedLedgerConnection: () => ({}) },
   });
-  const state: NativeSmartAccountOperationSnapshot = { phase: 'authorize', revision: 1, account: ownerAddress, network: getNativeNetwork('ethereum'), maximumPrefundUnits: '1', userOperationHash: null, authorization: null, payerReview: null, transactionHash: null, userOperationSubmissionStarted: false, error: null,
+  const state: NativeSmartAccountOperationSnapshot = { phase: 'authorize', revision: 1, account: ownerAddress, network: getNativeNetwork('ethereum'), maximumPrefundUnits: '1', payerBudget: { address: spareAddress, gasTank: false, maximumFeeWei: '2', maximumPrefundFeeWei: '0', maximumPrefundWei: '0' }, userOperationHash: null, authorization: null, payerReview: null, transactionHash: null, userOperationSubmissionStarted: false, error: null,
     intent: { kind: 'modules', command: { accountAddress: ownerAddress, chainId: 1, targetAddress: compositeAddress, deploymentAdmission: 'deployed-only', removalPolicy: 'all-installed-composites', sourceIsDeployed: true, sourceAuthHash: '0x', sourceAuthModule: 'ecdsa', sourceModuleFingerprint: 'public', executions: [], draft: { kind: 'composite', children: [ownerAddress, childAddress], threshold: 1 } } } };
   const render = (snapshot = state) => screenElements(screen.render({ state: snapshot, onBack() {}, authorize() { calls.push('authorize'); }, confirmPayer(id: number) { calls.push(`payer:${id}`); }, retryMetadata() { calls.push('refresh'); } }));
   try {
     const initial = render(), text = contents(initial);
     assert(text.includes(compositeAddress)); assert(text.includes(childAddress)); assert(text.includes('1 of 2 selected methods must approve.'));
-    initial.find(element => element.type === 'Button' && element.props.title === t('mobile.smartAccountModules.authorize'))!.props.onPress();
-    const fee = render({ ...state, phase: 'review-fee', payerReview: { id: 7, purpose: 'submit-operation', transaction: { from: spareAddress, value: '0' } as any, maximumFeeUnits: '2', maximumTotalUnits: '2', coveredFeeUnits: '0' } });
-    assert(!fee.some(element => element.type === 'Button' && element.props.title === t('mobile.smartAccountModules.authorize')));
-    fee.find(element => element.type === 'Button' && element.props.title === t('mobile.smartAccountModules.confirm'))!.props.onPress();
+    assert(text.includes(t('send.smartAccountMaxFee'))); assert(text.includes(t('transactions.replay.maximumFee'))); assert(text.includes(spareAddress));
+    initial.find(element => element.type === 'Button' && element.props.title === t('mobile.smartAccountModules.confirm'))!.props.onPress();
     const complete = render({ ...state, phase: 'complete', transactionHash: '0xconfirmed', metadataRefresh: 'failed' });
     assert(complete.some(element => element.type === 'Notice' && element.props.title === t('mobile.smartAccountModules.confirmed')));
     assert(complete.some(element => element.type === 'Notice' && element.props.body === t('mobile.smartAccountModules.refreshHint')));
     complete.find(element => element.type === 'Button' && element.props.title === t('mobile.smartAccountModules.refresh'))!.props.onPress();
-    assert.deepEqual(calls, ['authorize', 'payer:7', 'refresh']);
+    assert.deepEqual(calls, ['authorize', 'refresh']);
     for (const kind of ['install-custom', 'uninstall'] as const) {
       const draft = kind === 'install-custom' ? { kind, address: customAddress, name: 'Exact custom name', initData: '0xabcd' as const } : { kind, address: customAddress };
-      const elements = render({ ...state, intent: { kind: 'modules', command: { ...(state.intent.kind === 'modules' ? state.intent.command : {} as never), draft, targetAddress: customAddress } } });
+      const elements = render({ ...state, payerBudget: undefined, intent: { kind: 'modules', command: { ...(state.intent.kind === 'modules' ? state.intent.command : {} as never), draft, targetAddress: customAddress } } });
       assert(contents(elements).includes(customAddress));
       if (kind === 'install-custom') { assert(contents(elements).includes('Exact custom name')); assert(contents(elements).includes('0xabcd')); }
     }

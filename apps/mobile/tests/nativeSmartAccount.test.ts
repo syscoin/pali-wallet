@@ -3548,6 +3548,12 @@ const removalDraft = { action: 'remove' as const, recoveryLossAcknowledged: true
 async function confirmPolicyOperation(operation: NativeSmartAccountOperation) {
   await operation.prepare();
   assert.equal(operation.getSnapshot().phase, 'authorize', operation.getSnapshot().error ?? '');
+  const intent = operation.getSnapshot().intent;
+  if (intent.kind === 'authenticator' && (intent.command.purpose === 'add-to-combined' || intent.command.sourceModule === 'composite')) {
+    assert(operation.getSnapshot().payerBudget);
+    await operation.authorize(operation.getSnapshot().revision);
+    return;
+  }
   const pending = operation.authorize(operation.getSnapshot().revision);
   for (let i = 0; i < 300 && !operation.getSnapshot().payerReview && operation.getSnapshot().phase !== 'failed'; i++)
     await new Promise(resolve => setTimeout(resolve, 5));
@@ -6150,6 +6156,13 @@ function authorizeReviewedModule(operation: NativeSmartAccountOperation) {
 async function confirmModuleOperation(operation: NativeSmartAccountOperation) {
   await operation.prepare();
   assert.equal(operation.getSnapshot().phase, 'authorize', JSON.stringify(operation.getSnapshot()));
+  const intent = operation.getSnapshot().intent;
+  if (intent.kind === 'modules' && intent.command.draft.kind === 'composite') {
+    assert(operation.getSnapshot().payerBudget);
+    await authorizeReviewedModule(operation);
+    assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
+    return;
+  }
   const authorizing = authorizeReviewedModule(operation);
   for (let i = 0; i < 300 && !operation.getSnapshot().payerReview && operation.getSnapshot().phase !== 'failed'; i++)
     await new Promise(resolve => setTimeout(resolve, 5));
@@ -6294,6 +6307,41 @@ test('module management composite uses shared execution and reconciles its exact
     const observed = await f.runtime.readSmartAccountModules(new AbortController().signal, () => undefined);
     assert.equal(observed.auth?.module, 'composite');
     assert.equal(f.runtime.canSignSmartAccount(), true);
+    await operation.dispose();
+    operation = await f.runtime.openWalletAuthenticator('replace', new AbortController().signal, () => undefined, null);
+    await operation.prepare();
+    const direct = operation.getSnapshot();
+    assert.equal(direct.phase, 'authorize'); assert(direct.payerBudget);
+    assert.equal(direct.intent.kind, 'authenticator');
+    if (direct.intent.kind === 'authenticator') assert.equal(direct.intent.command.sourceModule, 'composite');
+    operation.cancel(); assert.equal(f.submitted.length, 1);
+  } finally { await operation?.dispose(); await f.close(); }
+});
+
+test('combined rule reviews both fees before any proof and rejects an outer fee above that approval', async () => {
+  const f = await fixture({}, true);
+  let operation: NativeSmartAccountOperation | undefined;
+  try {
+    await f.change({ kind: 'create-smart', label: 'Combined fees' });
+    f.guardianStatus('no-policy'); f.fundedSmart();
+    const draft = { kind: 'composite' as const, children: [getConfiguredAuthenticatorAddress(1, 'ecdsa')], threshold: 1 };
+    const open = () => f.runtime.openSmartAccountModuleChange(draft, new AbortController().signal, () => undefined, null);
+    operation = await open();
+    await operation.prepare();
+    const review = operation.getSnapshot();
+    assert.equal(review.phase, 'authorize');
+    assert(BigInt(review.maximumPrefundUnits!) > 0n);
+    assert(BigInt(review.payerBudget!.maximumFeeWei) > 0n);
+    operation.cancel(); await operation.dispose();
+    assert.equal(f.possessionViews.length, 0); assert.equal(f.signatures.length, 0);
+    assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 0);
+    operation = await open(); await operation.prepare();
+    assert.equal(operation.getSnapshot().phase, 'authorize');
+    f.payerGasEstimate(2_000_000n);
+    await authorizeReviewedModule(operation);
+    assert.equal(operation.getSnapshot().error, 'PALI_SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED');
+    assert.equal(f.possessionViews.length, 1); assert.equal(f.signatures.length, 2);
+    assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 0);
   } finally { await operation?.dispose(); await f.close(); }
 });
 
@@ -7614,17 +7662,19 @@ test('combined possession retains the passkey phase and exact challenge across c
     await resumed.prepare(); assert.equal(resumed.getSnapshot().phase, 'authorize'); assert.equal(resumed.getSnapshot().userOperationHash, originalHash);
     const opened = device.urls.length;
     f.onBroadcast(() => { f.observedCompositeChildren([passkey]); f.retainActiveValidator('composite'); });
-    const authorizing = authorizeReviewedModule(resumed);
-    for (let index = 0; index < 1000 && !resumed.getSnapshot().payerReview && resumed.getSnapshot().phase !== 'failed'; index++) await new Promise(resolve => setTimeout(resolve, 5));
-    assert(resumed.getSnapshot().payerReview, JSON.stringify(resumed.getSnapshot()));
+    assert(resumed.getSnapshot().payerBudget);
+    f.onNextPayerEstimate(() => {
+      assert.equal(device.signatures.length, 1);
+      assert.equal(f.submitted.length, 0);
+    });
+    await authorizeReviewedModule(resumed);
     assert.equal(assertions, 1, 'a retained non-Trezor possession phase is not requested again after Suite return');
     assert.equal(device.urls.length, opened); assert.equal(device.signatures.length, 1);
-    assert.equal(f.submitted.length, 0); resumed.confirmPayer(resumed.getSnapshot().payerReview!.id); await authorizing;
     assert.equal(resumed.getSnapshot().phase, 'complete'); assert.equal(f.submitted.length, 1);
   } finally { release.resolve(); auth.retire(); await original?.dispose(); await resumed?.dispose(); await close(); }
 });
 
-test('combined possession connects only the proposed inactive Ledger owner and keeps transaction/payer reviews separate', async () => {
+test('combined possession connects only the proposed inactive Ledger owner after the combined fee review', async () => {
   let assertions = 0, prompt = false;
   const auth = createNativePrivateAuthenticationScope();
   const binding = bindNativePrivateAuthentication(auth, { assertCurrent() {}, isPromptActive: () => prompt });
@@ -7669,15 +7719,18 @@ test('combined possession proves a proposed inactive Trezor validator before the
     operation = await f.runtime.openSmartAccountModuleChange({ kind: 'composite', children: [ecdsa], threshold: 1 }, new AbortController().signal, () => undefined, binding);
     await operation.prepare(); assert.equal(operation.getSnapshot().phase, 'authorize'); assert.equal(device.signatures.length, 0); assert.equal(hashes.length, 0);
     f.onBroadcast(() => { f.observedCompositeChildren([ecdsa]); f.retainActiveValidator('composite'); });
-    const authorizing = authorizeReviewedModule(operation);
-    for (let index = 0; index < 1000 && !operation.getSnapshot().payerReview && operation.getSnapshot().phase !== 'failed'; index++) await new Promise(resolve => setTimeout(resolve, 5));
-    assert(operation.getSnapshot().payerReview, JSON.stringify(operation.getSnapshot()));
+    assert(operation.getSnapshot().payerBudget);
+    f.onNextPayerEstimate(() => {
+      assert.equal(device.signatures.length, 1); assert.equal(hashes.length, 1);
+      assert.equal(f.submitted.length, 0);
+    });
+    await authorizeReviewedModule(operation);
     assert.equal(device.signatures.length, 1); assert.equal(f.possessionViews.length, 1); assert.equal(hashes.length, 1);
     const signed = device.signatures[0]!.data, types = { ...signed.types }; delete types.EIP712Domain;
     const digest = TypedDataEncoder.hash(signed.domain, types, signed.message);
     assert.equal(digest, f.possessionViews[0]!.hash); assert.notEqual(digest, hashes[0]);
-    assert.equal(hashes[0], operation.getSnapshot().userOperationHash); assert.equal(f.submitted.length, 0);
-    operation.confirmPayer(operation.getSnapshot().payerReview!.id); await authorizing; assert.equal(operation.getSnapshot().phase, 'complete'); assert.equal(f.submitted.length, 1);
+    assert.equal(hashes[0], operation.getSnapshot().userOperationHash);
+    assert.equal(operation.getSnapshot().phase, 'complete'); assert.equal(f.submitted.length, 1);
   } finally { auth.retire(); await operation?.dispose(); await close(); }
 });
 
@@ -7712,12 +7765,15 @@ test('combined possession missing SLH alternative permits later passkey transfer
     operation = await f.runtime.openSmartAccountModuleChange({ kind: 'composite', children, threshold: 1 }, new AbortController().signal, () => undefined, binding);
     await operation.prepare(); assert.equal(operation.getSnapshot().phase, 'authorize');
     f.onBroadcast(() => { f.observedCompositeChildren(children); f.retainActiveValidator('composite'); });
-    const authorizing = authorizeReviewedModule(operation);
-    for (let index = 0; index < 1000 && !operation.getSnapshot().payerReview && operation.getSnapshot().phase !== 'failed'; index++) await new Promise(resolve => setTimeout(resolve, 5));
-    assert(operation.getSnapshot().payerReview, JSON.stringify(operation.getSnapshot()));
+    assert(operation.getSnapshot().payerBudget);
+    f.onNextPayerEstimate(() => {
+      assert.equal(assertions, 1); assert.equal(device.signatures.length, 1);
+      assert.equal(f.submitted.length, 0);
+    });
+    await authorizeReviewedModule(operation);
     assert.equal(backend.opened, 0, 'missing encrypted SLH state is rejected before private authentication/crypto');
-    assert.deepEqual(f.slhDerivations, []); assert.equal(assertions, 1); assert.equal(f.possessionViews.length, 1); assert.equal(device.signatures.length, 1); assert.equal(f.submitted.length, 0);
-    operation.confirmPayer(operation.getSnapshot().payerReview!.id); await authorizing; assert.equal(operation.getSnapshot().phase, 'complete'); assert.equal(f.submitted.length, 1);
+    assert.deepEqual(f.slhDerivations, []); assert.equal(assertions, 1); assert.equal(f.possessionViews.length, 1); assert.equal(device.signatures.length, 1);
+    assert.equal(operation.getSnapshot().phase, 'complete'); assert.equal(f.submitted.length, 1);
     await operation.dispose(); operation = undefined;
     operation = await f.runtime.openSmartAccountSend('0x' + '55'.repeat(20), { kind: 'exact', amount: '0.000001' }, () => undefined, binding);
     await operation.prepare();
