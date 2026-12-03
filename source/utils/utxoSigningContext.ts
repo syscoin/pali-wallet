@@ -26,13 +26,13 @@ export type UtxoDappSigningAuthority = Readonly<{
 
 /** Exact fee and unsigned transaction attested by this worker for its current scope. */
 export type UtxoWalletFeeReview = UtxoFeeReview &
-  Readonly<{ approvalTag: string }>;
+  Readonly<{ approvalTag: string; singleInputValue?: string }>;
 
 export const isUtxoWalletFeeReview = (
   value: unknown
 ): value is UtxoWalletFeeReview => {
   if (!value || typeof value !== 'object') return false;
-  const { approvalTag, feeSatoshis, unsignedHash } =
+  const { approvalTag, feeSatoshis, singleInputValue, unsignedHash } =
     value as Partial<UtxoWalletFeeReview>;
   return (
     typeof approvalTag === 'string' &&
@@ -40,6 +40,9 @@ export const isUtxoWalletFeeReview = (
     /^[\da-f]{64}$/.test(approvalTag) &&
     typeof feeSatoshis === 'string' &&
     /^(0|[1-9]\d{0,19})$/.test(feeSatoshis) &&
+    (singleInputValue === undefined ||
+      (typeof singleInputValue === 'string' &&
+        /^(0|[1-9]\d{0,19})$/.test(singleInputValue))) &&
     typeof unsignedHash === 'string' &&
     unsignedHash.length === 64 &&
     /^[\da-f]{64}$/.test(unsignedHash)

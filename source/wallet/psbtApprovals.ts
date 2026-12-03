@@ -25,6 +25,7 @@ import {
   createUtxoFeeReview,
   assertUtxoFeeReview,
   getVerifiedSyscoinPsbtValueSummary,
+  type RawTransactionBatchFetcher,
   type UtxoFeeReview,
 } from '../utils/syscoinPsbtValues.ts';
 
@@ -57,7 +58,9 @@ export type PsbtNetwork = Readonly<{
   slip44: number;
   url: string;
 }>;
-export type PsbtOwnedRead = Parameters<ISyscoinTransactions['signPSBT']>[1];
+export type PsbtOwnedRead = Parameters<ISyscoinTransactions['signPSBT']>[1] & {
+  fetchPreviousTransactions?: RawTransactionBatchFetcher;
+};
 export type PsbtApprovalReview = Readonly<{
   burnDestination?: string;
   complete: boolean;
@@ -228,7 +231,22 @@ export async function verifyPsbtEnvelope(
   onFundingProgress?: (completed: number, total: number) => void
 ) {
   check();
-  const psbt: Psbt = PsbtUtils.fromPali(envelope, network);
+  return verifyParsedPsbt(
+    network,
+    PsbtUtils.fromPali(envelope, network),
+    read,
+    check,
+    onFundingProgress
+  );
+}
+
+export async function verifyParsedPsbt(
+  network: PsbtNetwork,
+  psbt: Psbt,
+  read: PsbtOwnedRead,
+  check: () => void,
+  onFundingProgress?: (completed: number, total: number) => void
+) {
   const summary = await getVerifiedSyscoinPsbtValueSummary(
     psbt,
     (txid) => {
@@ -239,7 +257,8 @@ export async function verifyPsbtEnvelope(
       check();
       onFundingProgress?.(completed, total);
     },
-    onFundingProgress ? 'interactive' : 'fixed-deadline'
+    onFundingProgress ? 'interactive' : 'fixed-deadline',
+    read.fetchPreviousTransactions
   );
   check();
   return { psbt, summary };

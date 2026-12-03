@@ -6,6 +6,8 @@ import {
   checkAborted,
 } from '../shared/boundedHttp.ts';
 
+export const UTXO_RAW_TX_BATCH_SIZE = 25;
+
 class RetryableBlockbookRead extends Error {
   readonly status: 429 | 503;
   constructor(status: 429 | 503) {
@@ -134,7 +136,65 @@ export async function fetchUtxoRead(
     !Number.isFinite(deadline)
   )
     throw new Error('Invalid Blockbook read request');
-  const request = Object.freeze({ ...init, method: 'GET', signal });
+  return retryRead(
+    transport,
+    url,
+    { ...init, method: 'GET', signal },
+    assertCurrent,
+    deadline,
+    retry,
+    retryNetworkFailure,
+    paceFunding
+  );
+}
+
+// A raw-parent lookup is idempotent. Submission POSTs cannot enter this retry policy.
+export function fetchUtxoRawTxPage(
+  transport: (input: string, initOptions: RequestInit) => Promise<Response>,
+  base: string,
+  txids: readonly string[],
+  init: RequestInit & { signal: AbortSignal },
+  assertCurrent: () => void,
+  deadline: number
+) {
+  if (
+    !txids.length ||
+    txids.length > UTXO_RAW_TX_BATCH_SIZE ||
+    new Set(txids).size !== txids.length ||
+    !txids.every(
+      (txid) => typeof txid === 'string' && /^[a-f0-9]{64}$/.test(txid)
+    )
+  )
+    throw new Error('Invalid Blockbook parent transaction batch');
+  return retryRead(
+    transport,
+    base + '/api/v2/rawtxs',
+    {
+      ...init,
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ txids }),
+    },
+    assertCurrent,
+    deadline,
+    true,
+    false,
+    true
+  );
+}
+
+async function retryRead(
+  transport: (input: string, initOptions: RequestInit) => Promise<Response>,
+  url: string,
+  init: RequestInit & { signal: AbortSignal },
+  assertCurrent: () => void,
+  deadline: number,
+  retry: boolean,
+  retryNetworkFailure: boolean,
+  paceFunding: boolean
+): Promise<Response> {
+  const { signal } = init;
+  const request = Object.freeze(init);
   let notBefore = 0;
   let retriedNetworkFailure = false;
   const check = () => {

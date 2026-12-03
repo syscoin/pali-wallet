@@ -726,6 +726,9 @@ describe('PSBT approval context', () => {
     state.vault.activeAccount.type = KeyringAccountType.Ledger;
     state.vault.accounts.Ledger = { 0: { address: 'ledger', xpub: 'ledger' } };
     const quote = await wallet.getEstimateSysTransactionFee({ amount: '1' });
+    wallet.verifySyscoinPsbt.mockClear();
+    const fetch = jest.mocked(globalThis.fetch);
+    fetch.mockClear();
     await expect(
       wallet.signSendAndSaveTransaction({
         psbt: quote.psbt,
@@ -733,6 +736,19 @@ describe('PSBT approval context', () => {
         utxoFeeReview: quote.utxoFeeReview,
       })
     ).resolves.toEqual({ txid: defaultTxid });
+    expect(wallet.verifySyscoinPsbt).toHaveBeenCalledTimes(1);
+    const fundingRead = fetch.mock.calls.findIndex(
+      ([input, init]) =>
+        init?.method === 'GET' && String(input).endsWith('/api/v2/utxo/ledger')
+    );
+    expect(fundingRead).toBeGreaterThanOrEqual(0);
+    const fundingOrder = fetch.mock.invocationCallOrder[fundingRead]!;
+    expect(wallet.verifySyscoinPsbt.mock.invocationCallOrder[0]).toBeLessThan(
+      fundingOrder
+    );
+    expect(fundingOrder).toBeLessThan(
+      keyring.syscoinTransaction.signPSBT.mock.invocationCallOrder[0]
+    );
     expect(keyring.syscoinTransaction.signPSBT).toHaveBeenCalledTimes(1);
     expect(keyring.syscoinTransaction.sendTransaction).toHaveBeenCalledTimes(1);
     expect(wallet.sendAndSaveTransaction).toHaveBeenCalledWith(
@@ -1997,6 +2013,114 @@ describe('PSBT approval context', () => {
       expect(keyring.syscoinTransaction.sendTransaction).toHaveBeenCalledTimes(
         1
       );
+    }
+  );
+
+  const prepareNativeWitnessQuote = async (
+    fundingValue: string | number | undefined,
+    params = { amount: '0.09999', token: null }
+  ) => {
+    const txid = '01'.repeat(32);
+    const url = 'https://rpc-a.invalid/api/v2/utxo/xpub-0';
+    const fetch = jest.mocked(globalThis.fetch);
+    fetch.mockImplementationOnce(async (input) => {
+      expect(input).toBe(url);
+      return jsonFrom(input, [{ txid, vout: 0, value: fundingValue }]);
+    });
+    keyring.syscoinTransaction.getEstimateSysTransactionFee.mockImplementationOnce(
+      async (
+        _params: unknown,
+        read: { fetch: typeof fetch; signal: AbortSignal }
+      ) => {
+        await read.fetch(url, { method: 'GET', signal: read.signal });
+        return { fee: 0.00001, psbt: quoteEnvelope() };
+      }
+    );
+    jest
+      .mocked(PsbtUtils.fromPali)
+      .mockImplementation(({ psbt }) =>
+        syscoinUtils.bitcoinjs.Psbt.fromBase64(psbt)
+      );
+    return wallet.getEstimateSysTransactionFee(params, authorize);
+  };
+
+  it.each([
+    [0, 'btc'],
+    [2, 'ltc'],
+  ] as const)(
+    'reviews and sends a single native %s input from the account funding read',
+    async (chainId, currency) => {
+      selectUtxoNetwork(chainId, chainId, currency);
+      const quote = await prepareNativeWitnessQuote('10000000');
+      expect(quote.utxoFeeReview).toMatchObject({
+        feeSatoshis: '1000',
+        singleInputValue: '10000000',
+      });
+      expect(wallet.verifySyscoinPsbt).not.toHaveBeenCalled();
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      jest.mocked(globalThis.fetch).mockImplementationOnce(async (url) => {
+        expect(String(url)).toBe('https://rpc-a.invalid/api/v2/utxo/xpub-0');
+        return jsonFrom(url, [
+          { txid: '01'.repeat(32), vout: 0, value: '10000000' },
+        ]);
+      });
+      await expect(
+        wallet.signSendAndSaveTransaction({
+          psbt: quote.psbt,
+          ordinaryWalletSend: true,
+          utxoFeeReview: quote.utxoFeeReview,
+        })
+      ).resolves.toEqual({ txid: defaultTxid });
+      expect(wallet.verifySyscoinPsbt).not.toHaveBeenCalled();
+      expect(keyring.syscoinTransaction.signPSBT).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each(['changed', 'omitted', 'stripped from quote'])(
+    'rejects a single BTC input amount %s at Confirm before signing',
+    async (change) => {
+      selectUtxoNetwork(0, 0, 'btc');
+      const quote = await prepareNativeWitnessQuote('10000000');
+      const review = { ...quote.utxoFeeReview };
+      if (change === 'stripped from quote') delete review.singleInputValue;
+      else
+        jest.mocked(globalThis.fetch).mockImplementationOnce(async (url) =>
+          jsonFrom(url, [
+            {
+              txid: '01'.repeat(32),
+              vout: 0,
+              ...(change === 'changed' && { value: '9999999' }),
+            },
+          ])
+        );
+      await expect(
+        wallet.signSendAndSaveTransaction({
+          psbt: quote.psbt,
+          ordinaryWalletSend: true,
+          utxoFeeReview: review,
+        })
+      ).rejects.toMatchObject({
+        code:
+          change === 'stripped from quote'
+            ? UTXO_SIGNING_CONTEXT_CHANGED
+            : 'UTXO_REVIEW_FUNDING_CHANGED',
+      });
+      expect(keyring.syscoinTransaction.signPSBT).not.toHaveBeenCalled();
+      expect(keyring.syscoinTransaction.sendTransaction).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['older funding format', 'hardware route', 'Syscoin'])(
+    'retains parent verification for an ordinary quote with %s',
+    async (scenario) => {
+      if (scenario !== 'Syscoin') selectUtxoNetwork(0, 0, 'btc');
+      if (scenario === 'hardware route')
+        state.vault.accounts.HDAccount[0].isTrezorWallet = true;
+      const quote = await prepareNativeWitnessQuote(
+        scenario === 'older funding format' ? 10000000 : '10000000'
+      );
+      expect(wallet.verifySyscoinPsbt).toHaveBeenCalledTimes(1);
+      expect(quote.utxoFeeReview.singleInputValue).toBeUndefined();
     }
   );
 
