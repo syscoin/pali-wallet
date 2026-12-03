@@ -4,6 +4,7 @@ type ControllerStatus = {
   connectionUnavailable: boolean;
   isLoading: boolean;
   isUnlocked: boolean;
+  resumeCheck?: Promise<boolean>;
 };
 
 let snapshot: ControllerStatus = {
@@ -21,10 +22,10 @@ let lastRouteActivityTime = 0;
 let statusPort: chrome.runtime.Port | undefined;
 let statusPortDisconnect: (() => void) | undefined;
 let lastResumeCheckAt: number | undefined;
-let resumeCheck: Promise<boolean> | undefined;
 
 const publish = (next: ControllerStatus) => {
   if (
+    snapshot.resumeCheck === next.resumeCheck &&
     snapshot.connectionUnavailable === next.connectionUnavailable &&
     snapshot.isLoading === next.isLoading &&
     snapshot.isUnlocked === next.isUnlocked
@@ -46,11 +47,10 @@ const schedulePoll = () => {
   }
 };
 
-const invalidateConnection = () => {
+const invalidatePendingCheck = () => {
   generation += 1;
   pendingCheck = undefined;
   clearTimeout(pollTimer);
-  publish({ ...snapshot, connectionUnavailable: true, isLoading: false });
 };
 
 const closeStatusPort = () => {
@@ -78,7 +78,13 @@ const monitorConnection = () => {
     if (statusPort !== port) return;
     closeStatusPort();
     lastResumeCheckAt = undefined;
-    invalidateConnection();
+    invalidatePendingCheck();
+    publish({
+      ...snapshot,
+      resumeCheck: undefined,
+      connectionUnavailable: true,
+      isLoading: false,
+    });
     schedulePoll();
   };
   port.onDisconnect.addListener(onDisconnect);
@@ -88,17 +94,18 @@ const monitorConnection = () => {
 
 const handleResume = () => {
   if (document.visibilityState === 'hidden') return;
-  if (pendingCheck && pendingCheck === resumeCheck) return;
+  if (pendingCheck && pendingCheck === snapshot.resumeCheck) return;
   const now = Date.now();
   // Visibility and focus commonly describe the same activation. One fresh
   // read serves both without repeated protected-content or loading flashes.
   if (lastResumeCheckAt !== undefined && now - lastResumeCheckAt < 100) return;
   lastResumeCheckAt = now;
-  invalidateConnection();
-  const check = checkControllerStatus();
-  resumeCheck = check;
-  void check.finally(() => {
-    if (resumeCheck === check) resumeCheck = undefined;
+  invalidatePendingCheck();
+  publish({
+    ...snapshot,
+    connectionUnavailable: true,
+    isLoading: false,
+    resumeCheck: checkControllerStatus(),
   });
 };
 
@@ -136,7 +143,12 @@ export const checkControllerStatus = (): Promise<boolean> => {
       // Keep known lock state during service-worker restarts; initial callers
       // still leave the loading screen and can display the normal locked UI.
       if (requestGeneration === generation) {
-        publish({ ...snapshot, connectionUnavailable: true, isLoading: false });
+        publish({
+          ...snapshot,
+          resumeCheck: undefined,
+          connectionUnavailable: true,
+          isLoading: false,
+        });
       }
       return snapshot.isUnlocked;
     })
@@ -152,11 +164,9 @@ export const checkControllerStatus = (): Promise<boolean> => {
 // an authoritative new result before entering protected routes or completing an
 // external authentication request; a cached unlocked value is not confirmation.
 export const refreshControllerStatus = async (): Promise<boolean> => {
-  generation += 1;
+  invalidatePendingCheck();
   const refreshGeneration = generation;
-  pendingCheck = undefined;
-  clearTimeout(pollTimer);
-  publish({ ...snapshot, isLoading: true });
+  publish({ ...snapshot, resumeCheck: undefined, isLoading: true });
   const unlocked = await checkControllerStatus();
   return (
     refreshGeneration === generation &&
@@ -185,7 +195,7 @@ export const subscribeControllerStatus = (listener: () => void) => {
   if (listeners.size === 1) {
     generation += 1;
     pendingCheck = undefined;
-    publish({ ...snapshot, isLoading: true });
+    publish({ ...snapshot, resumeCheck: undefined, isLoading: true });
     chrome.runtime.onMessage.addListener(handleMessage);
     if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       window.addEventListener('focus', handleResume);
@@ -203,7 +213,7 @@ export const subscribeControllerStatus = (listener: () => void) => {
       chrome.runtime.onMessage.removeListener(handleMessage);
       closeStatusPort();
       lastResumeCheckAt = undefined;
-      resumeCheck = undefined;
+      snapshot = { ...snapshot, resumeCheck: undefined };
       if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         window.removeEventListener('focus', handleResume);
         window.removeEventListener('blur', handlePause);

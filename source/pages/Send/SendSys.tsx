@@ -13,6 +13,7 @@ import { TransactionType } from '../../types/transactions';
 import { PaliWhiteSmallIconSvg, ArrowDownSvg } from 'components/Icon/Icon';
 import { Button, Fee, Icon, Tooltip } from 'components/index';
 import { PageActionFooter } from 'components/PageActionFooter';
+import { getControllerStatus } from 'hooks/controllerStatus';
 import { useUtils } from 'hooks/index';
 import { useController } from 'hooks/useController';
 import { useRequestScope } from 'hooks/useRequestScope';
@@ -72,6 +73,7 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
     isUnlocked,
     isLoading: controllerLoading,
     connectionUnavailable,
+    resumeCheck,
   } = useController();
   const { t } = useTranslation();
   const preparationErrorMessage = (error: unknown) => {
@@ -145,12 +147,18 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
     setIsLoading(false);
   }, []);
   useEffect(() => {
-    if (!isUnlocked || controllerLoading || connectionUnavailable)
+    // Refocusing a live document checks its lock state while the unsigned quote runs.
+    if (
+      !isUnlocked ||
+      controllerLoading ||
+      (connectionUnavailable && !resumeCheck)
+    )
       cancelFundingQuote();
   }, [
     isUnlocked,
     controllerLoading,
     connectionUnavailable,
+    resumeCheck,
     cancelFundingQuote,
   ]);
   const [isMaxSend, setIsMaxSend] = useState<boolean>(initialIsMaxSend);
@@ -607,6 +615,9 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
 
     activeFundingQuote.current?.abort();
     activeFundingQuote.current = quoteController;
+    // A quote that finishes while focus is being checked must wait for the current
+    // lock state before the form can present the result. This reuses the active read.
+    const waitForResumeCheck = () => getControllerStatus().resumeCheck;
     const quoteOptions = {
       signal: quoteController.signal,
       onFundingProgress: (progress: UtxoFundingProgress) => {
@@ -666,7 +677,7 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
             SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
             false,
             quoteOptions
-          )) as {
+          ).finally(waitForResumeCheck)) as {
             fee: number;
             grossAmount?: string;
             psbt: any;
@@ -838,7 +849,11 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
             SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
             false,
             quoteOptions
-          )) as { fee: number; psbt: any; utxoFeeReview: UtxoWalletFeeReview };
+          ).finally(waitForResumeCheck)) as {
+            fee: number;
+            psbt: any;
+            utxoFeeReview: UtxoWalletFeeReview;
+          };
           if (!isCurrentPreparation()) return;
 
           tokenFeeEstimate = estimatedFee;
