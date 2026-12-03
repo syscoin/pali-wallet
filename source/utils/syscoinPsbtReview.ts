@@ -1,10 +1,16 @@
-import { Buffer } from 'buffer';
-import { utils as syscoinUtils } from 'syscoinjs-lib';
+import { bech32m } from 'bech32';
 
+import { p2mrPaymentNetwork } from '../shared/p2mrPaymentAddress.ts';
 import { normalizeSyscoinTransactionType } from '../shared/utxoNativeAmounts.ts';
 
 import { formatSyscoinValue } from './formatSyscoinValue.ts';
+import { hexToBytes } from './passkey/base64url.ts';
 import type { SentryFeeReview } from '../wallet/sentryFeeAuthorizations.ts';
+
+export {
+  p2mrPaymentNetwork,
+  usesP2MRPaymentSigner,
+} from '../shared/p2mrPaymentAddress.ts';
 
 export interface IAssetMetadata {
   assetGuid?: string;
@@ -72,44 +78,6 @@ export const bindVerifiedSyscoinBurn = (
   return Object.freeze({ ethaddress: burnDestination });
 };
 
-export const p2mrPaymentNetwork = (network?: {
-  chainId: number;
-  slip44: number;
-}) =>
-  network?.chainId === 57 && network.slip44 === 57
-    ? 'mainnet'
-    : network?.chainId === 5700 && network.slip44 === 1
-    ? 'testnet'
-    : undefined;
-
-export function usesP2MRPaymentSigner(
-  type: string,
-  account: { address: string; xpub?: string } | undefined,
-  network: { chainId: number; kind?: string; slip44: number }
-): boolean {
-  const chain = p2mrPaymentNetwork(network);
-  if (
-    network.kind !== 'syscoin' ||
-    !chain ||
-    type !== 'Imported' ||
-    !account?.address ||
-    account.xpub !== account.address
-  )
-    return false;
-  try {
-    const { prefix, version, data } = syscoinUtils.bitcoinjs.address.fromBech32(
-      account.address
-    );
-    return (
-      prefix === (chain === 'mainnet' ? 'sys' : 'tsys') &&
-      version === 2 &&
-      data.length === 32
-    );
-  } catch {
-    return false;
-  }
-}
-
 export const getCanonicalOutputRecipient = (
   output: NonNullable<IDecodedReviewTransaction['vout']>[number] | undefined,
   network?: { chainId: number; slip44: number }
@@ -119,11 +87,10 @@ export const getCanonicalOutputRecipient = (
   if (script && /^5220[0-9a-f]{64}$/i.test(script)) {
     const selected = p2mrPaymentNetwork(network);
     if (!selected) return undefined;
-    const expected = syscoinUtils.bitcoinjs.address.toBech32(
-      Buffer.from(script.slice(4), 'hex'),
+    const expected = bech32m.encode(selected === 'mainnet' ? 'sys' : 'tsys', [
       2,
-      selected === 'mainnet' ? 'sys' : 'tsys'
-    );
+      ...bech32m.toWords(hexToBytes(script.slice(4))),
+    ]);
     return address === expected ? expected : undefined;
   }
   return [

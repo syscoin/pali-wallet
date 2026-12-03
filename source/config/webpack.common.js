@@ -21,6 +21,18 @@ const passkeyGuardianShortRecoveryDelaySeconds = Number(
   process.env.PASSKEY_GUARDIAN_SHORT_RECOVERY_DELAY_SECONDS || 0
 );
 
+function isLazyUiChunk(chunk) {
+  const runtimes =
+    typeof chunk.runtime === 'string'
+      ? [chunk.runtime]
+      : [...(chunk.runtime || [])];
+  return (
+    !chunk.canBeInitial() &&
+    runtimes.length > 0 &&
+    runtimes.every((runtime) => runtime === 'app' || runtime === 'external')
+  );
+}
+
 module.exports = {
   entry: {
     background: {
@@ -82,6 +94,12 @@ module.exports = {
   },
   module: {
     rules: [
+      {
+        // Payment key generation and backup import run in the installed MV3
+        // worker, where Chrome seals importScripts after initial evaluation.
+        test: /[\\/]@sidhujag[\\/]sysweb3-sentry[\\/]dist[\\/]p2mr\.js$/,
+        parser: { dynamicImportMode: 'eager' },
+      },
       {
         test: /\.json$/,
         include: join(sourcePath, 'assets/locales'),
@@ -389,6 +407,15 @@ module.exports = {
   optimization: {
     splitChunks: {
       cacheGroups: {
+        // Share modules that are already needed by multiple lazy approval or
+        // settings pages. Webpack groups them by their actual consuming routes.
+        lazyUiShared: {
+          chunks: isLazyUiChunk,
+          minChunks: 2,
+          minSize: 8000,
+          priority: -5,
+          reuseExistingChunk: true,
+        },
         // These exact modules are duplicated in both initial UI bundles.
         // Share that group between the pages; the worker keeps its static copy.
         uiSharedVendors: {
@@ -458,19 +485,7 @@ module.exports = {
               )
             );
           },
-          chunks(chunk) {
-            const runtimes =
-              typeof chunk.runtime === 'string'
-                ? [chunk.runtime]
-                : [...(chunk.runtime || [])];
-            return (
-              !chunk.canBeInitial() &&
-              runtimes.length > 0 &&
-              runtimes.every(
-                (runtime) => runtime === 'app' || runtime === 'external'
-              )
-            );
-          },
+          chunks: isLazyUiChunk,
           name: 'smart-account-execution-shared',
           // Different approval routes use different exports of the same graph.
           usedExports: false,
@@ -481,19 +496,7 @@ module.exports = {
         // helpers. Keep one UI copy without moving the worker's initial graph.
         smartAccountModuleCommands: {
           test: /[\\/]source[\\/]utils[\\/]smartAccount[\\/]moduleCommands\.ts$/,
-          chunks(chunk) {
-            const runtimes =
-              typeof chunk.runtime === 'string'
-                ? [chunk.runtime]
-                : [...(chunk.runtime || [])];
-            return (
-              !chunk.canBeInitial() &&
-              runtimes.length > 0 &&
-              runtimes.every(
-                (runtime) => runtime === 'app' || runtime === 'external'
-              )
-            );
-          },
+          chunks: isLazyUiChunk,
           name: 'smart-account-module-commands',
           usedExports: false,
           minChunks: 2,
@@ -568,7 +571,15 @@ module.exports = {
         sentryCryptoShared: {
           test: /[\\/]node_modules[\\/]@sidhujag[\\/]sysweb3-sentry[\\/]node_modules[\\/]@noble[\\/]/,
           chunks: 'async',
-          name: 'sentry-crypto-shared',
+          // The background review preloads hashes. Keep the lazy signing
+          // workers' curves and SLH implementation out of that warm chunk.
+          name(module) {
+            if (/[\\/]@noble[\\/]curves[\\/]/.test(module.resource))
+              return 'sentry-curves';
+            if (/[\\/]@noble[\\/]post-quantum[\\/]/.test(module.resource))
+              return 'sentry-slh';
+            return 'sentry-crypto-shared';
+          },
           minChunks: 2,
           enforce: true,
         },

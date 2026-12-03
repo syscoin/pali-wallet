@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 
-import { usesP2MRPaymentSigner } from '../../utils/syscoinPsbtReview';
+import { usesP2MRPaymentSigner } from '../../shared/p2mrPaymentAddress';
 import { Button, DeviceWaitingBanner, ErrorModal } from 'components/index';
 import { LoadingComponent, PqSigningOverlay } from 'components/Loading';
 import { PageActionFooter } from 'components/PageActionFooter';

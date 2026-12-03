@@ -4,8 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 import { useNavigate, useLocation } from 'react-router-dom';
 
+import { p2mrPaymentNetwork } from '../../shared/p2mrPaymentAddress';
 import { usePaymentAccountType } from '../../shared/usePaymentAccountType';
-import { p2mrPaymentNetwork } from '../../utils/syscoinPsbtReview';
 import { Button, Icon, PageActionFooter } from 'components/index';
 import { CreatedAccountSuccessfully } from 'components/Modal/WarningBaseModal';
 import { useController } from 'hooks/useController';

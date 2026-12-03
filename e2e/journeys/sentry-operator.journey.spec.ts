@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import path from 'path';
 
+import { SENTRY_NETWORKS } from '../../source/shared/sentryNetworks';
 import { E2E_CONFIG } from '../harness/config';
 import { PaliWallet } from '../harness/pali';
 import {
@@ -103,6 +104,32 @@ test('Sentry operator custody stays local, survives locking, and fits short wind
         await expect(
           page.getByText('No Sentry keys imported on this network.')
         ).toBeVisible();
+      }
+    );
+    await wallet.step(
+      'preview a payment backup after Chrome activates the wallet worker',
+      async () => {
+        const sdk = await import('@sidhujag/sysweb3-sentry/p2mr');
+        const key = await sdk.p2mrPaymentBackupFromSeed(
+          new Uint8Array(48).fill(1)
+        );
+        const network = SENTRY_NETWORKS.testnet;
+        const address = sdk.sentryP2MRAddress(
+          sdk.paymentP2MRRoot(network.genesisHash, key.publicKey),
+          network.encoding.bech32Hrp
+        );
+        const result = await page.evaluate(
+          (backup) =>
+            chrome.runtime.sendMessage({
+              type: 'CONTROLLER_ACTION',
+              data: {
+                methods: ['wallet', 'previewP2MRPaymentBackup'],
+                params: [backup],
+              },
+            }),
+          key.backup
+        );
+        expect(result).toEqual({ address });
       }
     );
     await wallet.step(

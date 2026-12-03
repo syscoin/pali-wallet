@@ -21,6 +21,7 @@ import {
   refineNativeEvmMaximum,
 } from '../../shared/evmNativeMaximum';
 import { getEvmTransferCost } from '../../shared/evmTransferCost';
+import { usesP2MRPaymentSigner } from '../../shared/p2mrPaymentAddress';
 import { SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED } from '../../shared/smartAccountFeeQuote';
 import {
   isUtxoFundingError,
@@ -32,7 +33,6 @@ import {
   ITxState,
   TransactionType,
 } from '../../types/transactions';
-import { usesP2MRPaymentSigner } from '../../utils/syscoinPsbtReview';
 import {
   Button,
   Icon,
