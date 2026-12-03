@@ -153,6 +153,7 @@ test('BLS management links the node and preserves operator authorization through
           collateralHash: fixture.parentTxs[1].getId(),
           collateralIndex: 0,
           state: {
+            registeredHeight: 80,
             pubKeyOperator: operator.publicKey,
             ownerAddress: addressFor(owner),
             votingAddress: fixture.userAddress,
