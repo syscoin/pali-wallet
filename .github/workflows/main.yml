@@ -279,7 +279,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: syscoin/sysnode-backend
-          ref: b2620086d2cd01abdaad2ac6bc16b0d2a6798d9b
+          ref: 309d3f4d1a6ed4f64c250c4541f6dd6f780aeaad
           path: .sentry-backend-fixture
           persist-credentials: false
       - name: Verify the reviewed Sentry package for the backend fixture

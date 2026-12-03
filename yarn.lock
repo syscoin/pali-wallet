@@ -2710,8 +2710,8 @@
 
 "@sidhujag/sysweb3-keyring@2.1.25":
   version "2.1.25"
-  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-keyring/-/sysweb3-keyring-2.1.25.tgz#a918224e5731ccfa46e50878f371d67bf731b7ac"
-  integrity sha512-OuCl4LfwSvKK5qaSZKN76VgDFZhbZNCn2mtPiEMt3bk/RFpcAD73I69rQBSKH2ZfxRGcD0RSqkccdqYXcGde7A==
+  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-keyring/-/sysweb3-keyring-2.1.25.tgz#2a967623d2b9585c98366fc2d23ba8a96ff467d3"
+  integrity sha512-Pmcyel06PwVX/eweHYmUEkwRKvmDbTPTAPvidlWOf6nTeam6SFK8RxldGY4wmNqbkIpTw5FV1QYnFNs3FBi4fg==
   dependencies:
     "@bitcoinerlab/secp256k1" "^1.2.0"
     "@ledgerhq/context-module" "2.8.0"
@@ -2755,8 +2755,8 @@
 
 "@sidhujag/sysweb3-utils@1.1.284":
   version "1.1.284"
-  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-utils/-/sysweb3-utils-1.1.284.tgz#a8914351074e2c63a2c5e82332655cbafc1c3be6"
-  integrity sha512-RkCh4bXlfSQKjXNo2ggIf5Vsd9BjO/pVzIEmBxiYRgtmo+TK5lBeAgvenXdQ9wN4ghu1VBwbjYGcyyHrmnXSFQ==
+  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-utils/-/sysweb3-utils-1.1.284.tgz#0f82274b908de00cc940de36b71e69ee1d799040"
+  integrity sha512-ylXqiyo2w4Q0IGzoiXfVe7odaRWbyUnT33A6/01fc0dan/5yz8cOvkoDEEbjIWFSUNVQmkWjd6dHgUJoLDdU/w==
   dependencies:
     "@sidhujag/sysweb3-network" "2.0.1"
     bech32 "^2.0.0"
@@ -10866,9 +10866,9 @@ symbol-tree@^3.2.4:
   resolved "https://registry.yarnpkg.com/symbol-tree/-/symbol-tree-3.2.4.tgz#430637d248ba77e078883951fb9aa0eed7c63fa2"
   integrity sha512-9QNk5KwDF+Bvz+PyObkmSYjI5ksVUYtjW7AU22r2NKcfLJcXp96hkDWU3+XndOsUb+AQ9QhfzfCT2O+CNWT5Tw==
 
-"syscoinjs-lib@git+https://github.com/syscoin/syscoinjs-lib.git#ca3ff40fe4d273ced008302b13f9d29ac3337b26":
+"syscoinjs-lib@git+https://github.com/syscoin/syscoinjs-lib.git#fd0e623b887f1788058259f9faad6f1ba0f79b4d":
   version "2.0.0"
-  resolved "git+https://github.com/syscoin/syscoinjs-lib.git#ca3ff40fe4d273ced008302b13f9d29ac3337b26"
+  resolved "git+https://github.com/syscoin/syscoinjs-lib.git#fd0e623b887f1788058259f9faad6f1ba0f79b4d"
   dependencies:
     "@bitcoinerlab/secp256k1" "^1.2.0"
     axios "^1.18.1"
