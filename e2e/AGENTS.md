@@ -172,7 +172,7 @@ acknowledgement, atomic multi-key import, encrypted persistence, and recovery
 from a rejected batch using only synthetic keys in the fenced wallet.
 `sentry-management-fees.journey.spec.ts` is a required PR conformance case.
 It uses the pinned Sysnode backend adapter at
-`4312e660cfa9a06a03a398cecf40a87c904bb095` (set `SENTRY_BACKEND_ROOT` to its
+`b3af65a791f14217368fa83862bef9212fba0e72` (set `SENTRY_BACKEND_ROOT` to its
 absolute checkout path for a local run), real BLS operation signatures from
 Pali, and real Pali fee-input signatures. It verifies those signatures and
 the final serialized transaction through the backend for NEVM add/update/remove.

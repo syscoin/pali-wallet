@@ -403,7 +403,15 @@ export function fixtureRead(
   if (url.pathname === '/api/v2' || url.pathname === '/api/v2/')
     return {
       blockbook: { coin: 'Syscoin Testnet', inSync: true, bestHeight: 1 },
-      backend: { chain: 'test', blocks: 1 },
+      backend: {
+        chain: 'test',
+        blocks: 1,
+        p2mr: {
+          genesisHash: genesis,
+          nextBlockHeight: 2,
+          preparationActive: false,
+        },
+      },
     };
   if (url.pathname === '/api/v2/block-index/0') return { blockHash: genesis };
   const assetGuid = url.pathname.match(/^\/api\/v2\/asset\/(\d+)$/)?.[1];
