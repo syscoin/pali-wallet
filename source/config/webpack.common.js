@@ -416,6 +416,18 @@ module.exports = {
           priority: -5,
           reuseExistingChunk: true,
         },
+        // The wallet pages and the Ledger host already load these same modules.
+        // Share their packaged bytes while each page keeps its own runtime.
+        walletPageVendors: {
+          test: /[\\/]node_modules[\\/](?:i18next[\\/]dist[\\/]esm[\\/]i18next\.js|ethers[\\/]lib\.esm[\\/]abi[\\/](?:fragments|interface)\.js)$/,
+          chunks: (chunk) =>
+            ['app', 'external', 'ledgerHost'].includes(chunk.name),
+          name: 'wallet-page-vendors',
+          priority: 20,
+          usedExports: false,
+          minChunks: 2,
+          enforce: true,
+        },
         // These exact modules are duplicated in both initial UI bundles.
         // Share that group between the pages; the worker keeps its static copy.
         uiSharedVendors: {

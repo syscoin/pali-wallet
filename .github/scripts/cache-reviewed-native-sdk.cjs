@@ -31,5 +31,47 @@ for (const name of ['sysweb3-sentry', 'sysweb3-utils', 'sysweb3-keyring']) {
   }
 }
 
-if (manager === 'yarn')
-  appendFileSync(resolve('.yarnrc'), '\nyarn-offline-mirror ' + JSON.stringify(artifactDir) + '\n');
+if (manager === 'yarn') {
+  // Yarn v1 can read a partially written mirror tarball when an npm alias and
+  // its regular package fetch the same file concurrently. Seed aliases first.
+  for (const stanza of yarnStanzas) {
+    const alias = stanza.split('\n', 1)[0].match(/@npm:((?:@[^/]+\/)?[^@]+)@/);
+    if (!alias) continue;
+    const version = stanza.match(/^  version "([^"]+)"$/m)?.[1];
+    const url = stanza.match(
+      /^  resolved "(https:\/\/[^"#]+)#[0-9a-f]{40}"$/m
+    )?.[1];
+    const integrity = stanza.match(/^  integrity (sha512-\S+)$/m)?.[1];
+    if (!version || !url || !integrity)
+      throw new Error('Incomplete Yarn alias lock for ' + alias[1]);
+    const archive = execFileSync(
+      'npm',
+      [
+        'pack',
+        '--ignore-scripts',
+        '--silent',
+        '--pack-destination',
+        artifactDir,
+        url,
+      ],
+      { encoding: 'utf8' }
+    ).trim();
+    const file = resolve(artifactDir, archive);
+    const actual =
+      'sha512-' +
+      createHash('sha512').update(readFileSync(file)).digest('base64');
+    if (actual !== integrity)
+      throw new Error(
+        'Alias tarball differs from the extension lock for ' + alias[1]
+      );
+    const mirrorFile = resolve(
+      artifactDir,
+      alias[1].replace('/', '-') + '-' + version + '.tgz'
+    );
+    if (file !== mirrorFile) copyFileSync(file, mirrorFile);
+  }
+  appendFileSync(
+    resolve('.yarnrc'),
+    '\nyarn-offline-mirror ' + JSON.stringify(artifactDir) + '\n'
+  );
+}
