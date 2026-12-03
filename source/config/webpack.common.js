@@ -581,7 +581,21 @@ module.exports = {
         // The same installed Sentry curve/hash modules serve several lazy
         // paths. Share identical modules without aliasing dependency versions.
         sentryCryptoShared: {
-          test: /[\\/]node_modules[\\/]@sidhujag[\\/]sysweb3-sentry[\\/]node_modules[\\/]@noble[\\/]/,
+          test(module, { chunkGraph }) {
+            if (
+              !/[\\/]node_modules[\\/]@sidhujag[\\/]sysweb3-sentry[\\/]node_modules[\\/]@noble[\\/]/.test(
+                module.resource
+              )
+            )
+              return false;
+            // The initial worker already provides these hash modules when loading
+            // Sentry. Forcing them into an async shared chunk duplicates their bytes.
+            if (/[\\/]@noble[\\/]hashes[\\/]/.test(module.resource))
+              return ![...chunkGraph.getModuleChunksIterable(module)].some(
+                (chunk) => chunk.name === 'background'
+              );
+            return true;
+          },
           chunks: 'async',
           // The background review preloads hashes. Keep the lazy signing
           // workers' curves and SLH implementation out of that warm chunk.
