@@ -29,7 +29,12 @@ type Role = SentryAuthorityKey['role'];
 type PublicKey = Readonly<SentryKeySummary>;
 type Secret = Uint8Array<ArrayBuffer>;
 type KeyDetails = Readonly<Omit<SentryAuthorityKey, 'secretKey'>>;
-type PreparedKey = Readonly<{ key: KeyDetails; label: string; secret: Secret }>;
+type PreparedKey = Readonly<{
+  key: KeyDetails;
+  label: string;
+  secret: Secret;
+  initialOwnerOpened?: true;
+}>;
 export type SentryKeyImportReview = Readonly<{
   expiresAt: number;
   network: SentryNetwork;
@@ -342,6 +347,7 @@ export function createNativeSentryKeyManagement(ports: Ports) {
           for (const { label, line, secret, portable } of entries) {
             check(approval);
             let publicKey: unknown;
+            let initialOwnerOpened: SentryAuthorityKey['initialOwnerOpened'];
             try {
               if (ownerMaster) {
                 const key = await ports.runCrypto!<SentryAuthorityKey>({
@@ -350,6 +356,7 @@ export function createNativeSentryKeyManagement(ports: Ports) {
                   genesisHash: SENTRY_NETWORKS[network].genesisHash,
                 }, () => check(approval));
                 publicKey = key.publicKey;
+                initialOwnerOpened = key.initialOwnerOpened;
                 key.secretKey = '';
               } else {
                 publicKey = await derive(role, scheme, secret, approval);
@@ -370,7 +377,7 @@ export function createNativeSentryKeyManagement(ports: Ports) {
             // The worker authenticated the complete Core record. Store only its canonical master.
             const master = portable
               ? secret.subarray(CORE_OWNER_MASTER_OFFSET, CORE_OWNER_MASTER_END) : secret;
-            keys.push({ key, label, secret: master });
+            keys.push({ key, label, secret: master, initialOwnerOpened });
           }
           const review: SentryKeyImportReview = Object.freeze({
             expiresAt: approval.deadline,
@@ -395,10 +402,11 @@ export function createNativeSentryKeyManagement(ports: Ports) {
         try {
           const seed = await authenticating(owned.approval.controller.signal, () => ports.readSeed(assertCurrent, owned.approval.controller.signal));
           assertCurrent();
-          const entries = owned.keys.map(({ key, label, secret }) => ({
+          const entries = owned.keys.map(({ key, label, secret, initialOwnerOpened }) => ({
             label,
             key: {
               ...key,
+              ...(initialOwnerOpened && { initialOwnerOpened }),
               secretKey: toSecretHex(secret),
             },
           }));

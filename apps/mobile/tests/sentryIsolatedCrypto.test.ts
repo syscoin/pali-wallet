@@ -2,7 +2,8 @@ import { execute } from './fixtures/sentryWorker.ts';
 import assert from 'node:assert/strict';
 import { createHash, webcrypto } from 'node:crypto';
 import { createNativeSentryKeyManagement } from '../src/custody/sentryKeyManagement.ts';
-import { createSentryKeyVault, type ISentryKeyVaultHost, type ISentryKeyStore } from '../../../source/wallet/sentryKeyVault.ts';
+import { readSentrySlot } from '../src/storage/sentryKeyDomain.ts';
+import { createSentryKeyVault, type ISentryKeyVaultHost } from '../../../source/wallet/sentryKeyVault.ts';
 import { INITIAL_OWNER_RECORD, DERIVED_OWNER_RECORD } from '../../../tests/integration/sentry/coreOwnerBackup.ts';
 import { SENTRY_NETWORKS } from '../../../source/shared/sentryNetworks.ts';
 import { on, once } from 'node:events';
@@ -263,16 +264,17 @@ test('isolated owner master is network-bound and derives a separate successor', 
   assert.equal(next.ownerMaster, undefined);
 });
 
+function withChecksum(hex: string) {
+  const hash = (data: Uint8Array) => createHash('sha256').update(data).digest();
+  return 'syspqkey1:' + hex + hash(hash(Buffer.from(hex, 'hex'))).subarray(0, 4).toString('hex');
+}
+
 test('isolated Sentry authenticates portable Core owner exports including retired addresses', async () => {
   const genesisHash = SENTRY_NETWORKS.testnet.genesisHash;
   const master = Array.from({ length: 32 }, (_, i) => i.toString(16).padStart(2, '0')).join('') +
     Buffer.from(genesisHash, 'hex').reverse().toString('hex');
   const base = INITIAL_OWNER_RECORD.slice(10, -8);
   const derived = DERIVED_OWNER_RECORD.slice(10, -8);
-  const withChecksum = (hex: string) => {
-    const hash = (data: Uint8Array) => createHash('sha256').update(data).digest();
-    return 'syspqkey1:' + hex + hash(hash(Buffer.from(hex, 'hex'))).subarray(0, 4).toString('hex');
-  };
   const load = (secretKey: string, network: string = genesisHash) =>
     execute<import('../../../source/wallet/sentryKeyVault.ts').SentryAuthorityKey>(
       { type: 'importOwnerMaster', secretKey, genesisHash: network });
@@ -293,36 +295,72 @@ test('isolated Sentry authenticates portable Core owner exports including retire
   }
 });
 
-test('native import stores the canonical owner master from a Core record after approval', async () => {
+test('native Core owner import preserves bootstrap eligibility after approval and reopen', async (t) => {
   const seed = 'synthetic Pali encryption passphrase';
   const vaultId = 'ab'.repeat(32);
-  let stored: ISentryKeyStore | undefined;
-  const host: ISentryKeyVaultHost = {
-    crypto: () => webcrypto as unknown as Crypto,
-    read: async () => stored,
-    write: async (_key, expected, value, check) => {
-      check();
-      assert.equal(stored, expected);
-      stored = value;
-    },
-  };
-  const manager = createNativeSentryKeyManagement({
-    assertCurrent() {}, async authenticate() {}, derivePublicKey: async () => assert.fail('wrong signer'),
-    lifetime: new AbortController().signal, network: 'testnet', readSeed: async () => seed,
-    run: async operation => operation(), runCrypto: async (job, check) => { check(); return execute(job); },
-    vaultHost: host, vaultId, readSettings: async () => undefined, writeSettings: async () => {},
-  });
-  try {
-    const preview = await manager.prepareImport('Delegated node | ' + DERIVED_OWNER_RECORD, 'owner', 'slh-dsa-shake-128s', true);
-    assert.equal(preview.keys[0]?.ownerMaster, true);
-    assert.equal(stored, undefined);
-    const [added] = await manager.confirmImport(preview);
-    const key = await createSentryKeyVault(host).loadSentryKey({
-      id: added!.id, vaultId, network: 'testnet', seed, assertCurrent() {},
+  const network = 'testnet';
+  const request = { intent: '52'.repeat(32), nonce: '54'.repeat(32) };
+  const assertCurrent = () => {};
+  const initialPayload = INITIAL_OWNER_RECORD.slice('syspqkey1:'.length, -8);
+  const pathWithoutMarker = DERIVED_OWNER_RECORD.slice('syspqkey1:'.length, -10);
+  const cases = [
+    { name: 'opened initial owner', record: withChecksum(initialPayload + '01'), disclosed: true },
+    { name: 'derived owner without an opened marker', record: withChecksum(pathWithoutMarker), disclosed: true },
+    { name: 'derived owner with an opened marker', record: DERIVED_OWNER_RECORD, disclosed: true },
+    { name: 'unopened initial owner', record: INITIAL_OWNER_RECORD, disclosed: false },
+  ];
+
+  for (const { name, record, disclosed } of cases) {
+    await t.test(name, async () => {
+      let slot: string | undefined;
+      const read = () => slot === undefined ? undefined : readSentrySlot(slot, network, vaultId);
+      const host: ISentryKeyVaultHost = {
+        crypto: () => webcrypto as unknown as Crypto,
+        read: async () => read(),
+        write: async (_key, expected, value, check) => {
+          check();
+          assert.deepEqual(read(), expected);
+          slot = JSON.stringify(value);
+        },
+      };
+      const openManager = () => createNativeSentryKeyManagement({
+        assertCurrent, async authenticate() {}, derivePublicKey: async () => assert.fail('wrong signer'),
+        lifetime: new AbortController().signal, network, readSeed: async () => seed,
+        run: async operation => operation(), runCrypto: async (job, check) => { check(); return execute(job); },
+        vaultHost: host, vaultId, readSettings: async () => undefined, writeSettings: async () => {},
+      });
+
+      const manager = openManager();
+      try {
+        const preview = await manager.prepareImport('Delegated node | ' + record, 'owner', 'slh-dsa-shake-128s', true);
+        assert.equal(preview.keys[0]?.ownerMaster, true);
+        assert.equal(Object.hasOwn(preview.keys[0]!, 'initialOwnerOpened'), false);
+        assert.equal(slot, undefined);
+        await manager.confirmImport(preview);
+      } finally {
+        manager.dispose();
+      }
+
+      const reopened = openManager();
+      try {
+        const keys = await reopened.list();
+        assert.equal(keys.length, 1);
+        const vault = createSentryKeyVault(host);
+        const key = await vault.loadSentryKey({ id: keys[0]!.id, vaultId, network, seed, assertCurrent });
+        assert.equal(key.secretKey, initialPayload.slice(78, 206));
+        assert.equal(key.publicKey, initialPayload.slice(14, 78));
+        const claim = () => vault.ownerDisclosure(vaultId, network, key.publicKey, request, true, assertCurrent);
+        if (disclosed) {
+          const before = slot;
+          await assert.rejects(claim(), /disclosed its live key/);
+          assert.equal(slot, before);
+        } else {
+          assert.equal(await claim(), request.nonce);
+          assert.deepEqual(read()?.ownerDisclosures?.[key.publicKey], request);
+        }
+      } finally {
+        reopened.dispose();
+      }
     });
-    assert.equal(key.secretKey, INITIAL_OWNER_RECORD.slice(10 + 78, 10 + 206));
-    assert.equal(key.publicKey, INITIAL_OWNER_RECORD.slice(10 + 14, 10 + 78));
-  } finally {
-    manager.dispose();
   }
 });
