@@ -85,7 +85,11 @@ jest.mock('components/index', () => ({
     return <button onClick={onClose}>Dismiss error: {log}</button>;
   },
 }));
-jest.mock('components/Loading', () => ({ LoadingComponent: () => null }));
+jest.mock('components/Loading', () => ({
+  LoadingComponent: () => null,
+  PqSigningOverlay: ({ show }: { show: boolean }) =>
+    show ? <div role="status">P2MR signing</div> : null,
+}));
 jest.mock('components/TransactionDetails', () => ({
   SyscoinTransactionDetailsFromPSBT: ({ onReviewStateChange, psbt }: any) => {
     mockPsbtProps.push(psbt);
@@ -544,3 +548,44 @@ it('unmount invalidates a scheduled successful Sign completion', async () => {
   expect(mockClose).not.toHaveBeenCalled();
   expect(dispatchBackgroundEvent).not.toHaveBeenCalled();
 });
+
+it.each([true, false])(
+  'shows P2MR consent and progress only for an explicitly approved dapp PSBT (signOnly=%s)',
+  async (signOnly) => {
+    const { sentryP2MRAddress } = jest.requireActual(
+      '@sidhujag/sysweb3-sentry/p2mr'
+    );
+    const address = sentryP2MRAddress('ab'.repeat(32), 'tsys');
+    mockState.vault.activeNetwork = {
+      kind: 'syscoin',
+      chainId: 5700,
+      slip44: 1,
+    };
+    mockState.vault.activeAccount = { type: 'Imported', id: 0 };
+    mockState.vault.accounts.Imported = {
+      0: { id: 0, address, xpub: address },
+    };
+    let finish!: (value: string) => void;
+    mockEmitter.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const view = await prepareSign(signOnly);
+    expect(view.getByText('settings.p2mrSigningConsent')).toBeDefined();
+    expect(view.queryByText('P2MR signing')).toBeNull();
+    let signing!: Promise<unknown>;
+    await act(async () => {
+      signing =
+        mockButtonHandlers[signOnly ? 'send.sign' : 'buttons.confirm']();
+    });
+    expect(mockEmitter.mock.calls.at(-1)?.[2]).toBe(300_000);
+    expect(view.getByText('P2MR signing')).toBeDefined();
+    await act(async () => {
+      finish('signed-result');
+      await signing;
+    });
+    expect(view.queryByText('P2MR signing')).toBeNull();
+  }
+);

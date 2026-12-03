@@ -38,6 +38,7 @@ test('browser Back and Forward restore account-list and editor scroll in a short
     for (let id = 0; id < 5; id++) {
       await wallet.gotoRoute('#/settings/account/new');
       await page.locator('#account-name-input').fill(`Round Trip ${id}`);
+      await page.getByRole('radio', { name: 'ECDSA', exact: true }).check();
       await page.locator('#create-btn').click();
       await page.getByRole('button', { name: 'Ok', exact: true }).click();
       await wallet.ensureOnHome();

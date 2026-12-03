@@ -14,6 +14,7 @@ import { KeyringAccountType } from 'types/network';
 import {
   APPROVAL_CLIENT_READY,
   APPROVAL_REGISTER,
+  EVM_APPROVAL_DECLINED,
   UTXO_APPROVAL_FAILED,
 } from 'utils/approvalClient';
 import type { IEvmTransactionContext } from 'utils/evmTransactionContext';
@@ -941,6 +942,45 @@ describe('approval popup boundary', () => {
       expect.any(Function)
     );
   });
+
+  it.each([
+    undefined,
+    'sendAndSaveEthTransaction',
+    'submitSmartAccountExecution',
+  ])(
+    'checks the worker submission state before acknowledging an explicit decline (%s)',
+    async (method) => {
+      const { pending } = await begin(
+        undefined,
+        undefined,
+        true,
+        MethodRoute.SendEthTx
+      );
+      if (method) startSubmission({}, ['wallet', method]);
+      const ack = { postMessage: jest.fn(), close: jest.fn() };
+      const response = {
+        eventName: `${POPUP_EVENT}.https://site.test`,
+        detail: JSON.stringify({ type: EVM_APPROVAL_DECLINED }),
+      };
+      messageListener({
+        source: source('external.html', 'other-client'),
+        data: response,
+        ports: [ack],
+      });
+      expect(ack.postMessage).not.toHaveBeenCalled();
+      messageListener({ source: source(), data: response, ports: [ack] });
+      await expect(pending).rejects.toMatchObject(
+        method
+          ? {
+              code: -32603,
+              message: expect.stringContaining('outcome is unknown'),
+            }
+          : { code: 4001, message: 'User rejected the request.' }
+      );
+      expect(ack.postMessage).toHaveBeenCalledWith(EVM_APPROVAL_DECLINED);
+      expect(ack.close).toHaveBeenCalled();
+    }
+  );
 
   it('rejects a user close before any authenticated response starts', async () => {
     const { pending } = await begin();

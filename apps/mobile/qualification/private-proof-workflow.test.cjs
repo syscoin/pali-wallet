@@ -53,8 +53,9 @@ test('private proof workflow remains opt-in, exclusive and within existing owned
   assert.equal(workflow.on.workflow_dispatch.inputs.private_proof.default, false);
   assert.equal(workflow.env.PALI_NATIVE_PRIVATE_PROOF_QUALIFICATION, "${{ inputs.private_proof && '1' || '0' }}");
   assert.match(workflow.env.PALI_NATIVE_HTTP_QUALIFICATION, /inputs\.public_pool \|\| inputs\.private_proof/);
-  assert.deepEqual(Object.keys(workflow.jobs), ['ios', 'android']);
-  for (const job of Object.values(workflow.jobs)) {
+  assert.deepEqual(Object.keys(workflow.jobs), ['reviewed-sdk', 'ios', 'android']);
+  assert.equal(workflow.jobs['reviewed-sdk'].uses, './.github/workflows/reviewed-sdk.yml');
+  for (const job of [workflow.jobs.ios, workflow.jobs.android]) {
     assert.equal(job['timeout-minutes'], 90);
     assert.equal(job.defaults.run['working-directory'], 'apps/mobile');
     const steps = job.steps;

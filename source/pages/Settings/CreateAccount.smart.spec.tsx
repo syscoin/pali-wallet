@@ -277,3 +277,95 @@ describe('smart-account creation from the hub', () => {
     expect(screen.getByRole('dialog')).toBeDefined();
   });
 });
+
+describe('Syscoin payment account selection', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockChanging = false;
+    mockLocation = { state: {} };
+    mockState = {
+      vault: {
+        activeNetwork: {
+          kind: INetworkType.Syscoin,
+          chainId: 57,
+          slip44: 57,
+          url: 'https://one.example',
+        },
+      },
+    };
+  });
+
+  it.each([
+    [true, false, 'createP2MRPaymentAccount'],
+    [true, true, 'createAccount'],
+    [false, false, 'createAccount'],
+  ] as const)(
+    'uses the standard Create button with activation=%s, manual ECDSA=%s',
+    async (active, pickEcdsa, method) => {
+      mockEmitter.mockImplementation(async ([, action]) =>
+        action === 'getP2MRPaymentActive' ? active : { address: newAddress }
+      );
+      render(<CreateAccount />);
+      const pq = screen.getByRole('radio', {
+        name: 'settings.p2mrRecommended',
+      }) as HTMLInputElement;
+      const classic = screen.getByRole('radio', {
+        name: 'ECDSA',
+      }) as HTMLInputElement;
+      await waitFor(() => expect((active ? pq : classic).checked).toBe(true));
+      expect(pq.disabled).toBe(!active);
+      expect(
+        screen.queryByRole('button', {
+          name: 'settings.createP2MRPaymentAccount',
+        })
+      ).toBeNull();
+      if (pickEcdsa) fireEvent.click(classic);
+      submit();
+      await waitFor(() =>
+        expect(mockEmitter).toHaveBeenCalledWith(
+          ['wallet', method],
+          [undefined]
+        )
+      );
+    }
+  );
+
+  it('requires an explicit ECDSA selection when a replaced endpoint cannot verify activation', async () => {
+    let first!: (value: boolean) => void;
+    mockEmitter
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            first = resolve;
+          })
+      )
+      .mockRejectedValueOnce(new Error('Blockbook unavailable'))
+      .mockResolvedValue({ address: newAddress });
+    const view = render(<CreateAccount />);
+    submit();
+    expect(mockEmitter).toHaveBeenCalledTimes(1);
+    mockState.vault.activeNetwork.url = 'https://two.example';
+    view.rerender(<CreateAccount />);
+    await act(async () => {
+      first(true);
+    });
+    expect(screen.getByRole('status').textContent).toBe(
+      'settings.p2mrAvailabilityUnknown'
+    );
+    expect(
+      (
+        screen.getByRole('button', {
+          name: 'buttons.create',
+        }) as HTMLButtonElement
+      ).disabled
+    ).toBe(true);
+    fireEvent.click(screen.getByRole('radio', { name: 'ECDSA' }));
+    submit();
+    await waitFor(() =>
+      expect(mockEmitter).toHaveBeenCalledWith(
+        ['wallet', 'createAccount'],
+        [undefined]
+      )
+    );
+  });
+});

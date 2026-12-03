@@ -160,7 +160,12 @@ const SentryVote = () => {
               <div>
                 <dt className="text-brand-gray200">{t('sentry.network')}</dt>
                 <dd>
-                  {approval.network} · {t('sentry.legacy')}
+                  {approval.network} ·{' '}
+                  {t(
+                    approval.request.chain.era === 'pq-v4'
+                      ? 'sentry.sLHDSASHAKE128s'
+                      : 'sentry.legacy'
+                  )}
                 </dd>
               </div>
               <div>

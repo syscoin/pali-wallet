@@ -21,6 +21,7 @@ import { formatSyscoinValue } from 'utils/formatSyscoinValue';
 import type { SentryFeeReview } from 'utils/sentry/feeAuthorization';
 import {
   getAssetReviewRows,
+  getCanonicalOutputRecipient,
   getSyscoinPsbtReviewError,
 } from 'utils/syscoinPsbtReview';
 import { getSyscoinTransactionTypeLabel } from 'utils/syscoinTransactionUtils';
@@ -363,9 +364,13 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
     }
   };
 
-  const reviewError = getSyscoinPsbtReviewError(decodedTx, assetInfoMap);
+  const reviewError = getSyscoinPsbtReviewError(
+    decodedTx,
+    assetInfoMap,
+    activeNetwork
+  );
   const assetReviewRows = decodedTx
-    ? getAssetReviewRows(decodedTx, assetInfoMap)
+    ? getAssetReviewRows(decodedTx, assetInfoMap, activeNetwork)
     : [];
 
   useEffect(() => {
@@ -667,16 +672,10 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
           </Typography.Text>
           {decodedTx.vout.map((output) => {
             const outputType = output.scriptPubKey?.type;
-            const isCanonicalAddressOutput = [
-              'pubkeyhash',
-              'scripthash',
-              'witness_v0_keyhash',
-              'witness_v0_scripthash',
-              'witness_v1_taproot',
-            ].includes(outputType);
-            const recipient = isCanonicalAddressOutput
-              ? output.scriptPubKey?.addresses?.[0]
-              : undefined;
+            const recipient = getCanonicalOutputRecipient(
+              output,
+              activeNetwork
+            );
             const rawValue = output.valueSatoshis;
 
             return (
@@ -933,6 +932,11 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
           >
             <div className="space-y-2">
               {decodedTx.vout.map((output: any, index: number) => {
+                const address = /^5220[0-9a-f]{64}$/i.test(
+                  output.scriptPubKey?.hex || ''
+                )
+                  ? getCanonicalOutputRecipient(output, activeNetwork)
+                  : output.scriptPubKey?.addresses?.[0];
                 // Check if this output contains any asset allocations
                 let assetInfo = null;
                 let assetAmount = null;
@@ -1006,26 +1010,20 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
                       </div>
 
                       {/* Address section */}
-                      {output.scriptPubKey?.addresses?.[0] ? (
+                      {address ? (
                         <div className="flex items-center justify-between bg-brand-blue900 p-2 rounded gap-2">
                           <Typography.Text className="text-brand-gray200 text-xs sm:text-sm flex-shrink-0">
                             {t('send.address')}
                           </Typography.Text>
                           <div className="flex items-center gap-1">
-                            <Tooltip content={output.scriptPubKey.addresses[0]}>
+                            <Tooltip content={address}>
                               <Typography.Text className="text-white text-xs sm:text-sm font-mono">
-                                {ellipsis(
-                                  output.scriptPubKey.addresses[0],
-                                  10,
-                                  10
-                                )}
+                                {ellipsis(address, 10, 10)}
                               </Typography.Text>
                             </Tooltip>
                             <IconButton
                               aria-label={t('buttons.copy')}
-                              onClick={() =>
-                                copyAddress(output.scriptPubKey.addresses[0])
-                              }
+                              onClick={() => copyAddress(address)}
                               className="flex-shrink-0"
                             >
                               <Icon

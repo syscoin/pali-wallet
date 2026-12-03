@@ -684,6 +684,14 @@
     "balanceUnavailable": "残高を取得できません"
   },
   "settings": {
+    "paymentAccountType": "アカウントの種類",
+    "p2mrRecommended": "P2MR（推奨）",
+    "p2mrInactive": "このネットワークではまだ P2MR 決済が有効になっていません。",
+    "p2mrAvailabilityUnknown": "Pali は P2MR の有効化を確認できませんでした。従来型のアカウントを作成するには ECDSA を選択してください。",
+    "p2mrSigningConsent": "この取引を承認すると、Pali は P2MR 決済鍵（SLH-DSA）を使って端末内で署名します。",
+    "createP2MRPaymentAccount": "P2MR 支払いアカウントを作成",
+    "createP2MRPaymentAccountDescription": "復元時は同じネットワークで同じ順序で支払いアカウントを追加してください。ランダムに生成したフレーズの量子探索には、12語で約2^64回、24語で約2^128回の試行が必要です。",
+    "p2mrPaymentPreview": "{{network}} の P2MR 支払いアドレス：{{address}}",
     "clearUtxoActivity": "アクティビティを消去",
     "clearUtxoActivityWarning": "{{network}} 上の {{account}} の保存済みアクティビティを消去し、入力のローカル予約を解除しますか？ アクティビティは Blockbook から再取得されます。保留中のトランザクションは引き続き承認される可能性があります。",
     "clearUtxoActivitySuccess": "保存済みアクティビティを消去しました。",
@@ -1613,6 +1621,10 @@
     "feeHelp": "この操作のネットワーク手数料に使う入力を承認します。署名済みトランザクションはサイトが送信します。",
     "feeChanges": "承認された変更",
     "managementFields": {
+      "ownerAddress": "所有者アドレス",
+      "votingAddress": "投票アドレス",
+      "collateralAddress": "担保アドレス",
+      "ownerSuccessorMode": "所有者キーのローテーション",
       "action": "操作",
       "childKeyCommitment": "子鍵コミットメント",
       "collateralSatoshis": "担保（サトシ）",
@@ -1645,6 +1657,7 @@
     "importSentryKey": "Sentryキーをインポート",
     "trustedDataService": "信頼するデータサービス",
     "noSentryKeysImportedOnThisNetwork": "このネットワークにはSentryキーがインポートされていません。",
+    "ownerMaster": "Core 所有者マスターキー (dumppqkey / hex)",
     "copyPublicKey": "公開キーをコピー",
     "removeLocalKey": "ローカルキーを削除",
     "protectedCollateral": "保護された担保",

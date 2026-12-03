@@ -1,4 +1,11 @@
 import {
+  CORE_OWNER_BACKUP_MAX,
+  CORE_OWNER_PREFIX,
+  CORE_OWNER_MASTER_OFFSET,
+  CORE_OWNER_MASTER_END,
+  isCoreOwnerBackup,
+} from '../../shared/sentryOwnerBackup.ts';
+import {
   sentryPrivateLabelParts,
   sentryShakePrivateLabelParts,
 } from '../../shared/sentryKeyLabel.ts';
@@ -20,11 +27,15 @@ export interface SentryImportIssue {
 export const containsSentryPrivateKey = (label: string) =>
   /[0-9a-fA-F]{64}|[5KL9c][1-9A-HJ-NP-Za-km-z]{50,51}/.test(label);
 
+export const sentryImportTextLimit = (ownerMaster: boolean) =>
+  ownerMaster ? 20 * (CORE_OWNER_BACKUP_MAX + 80 + 5) : 6000;
+
 /** The hosts supply only their registered network's WIF decoder. */
 export function normalizeSentryKeyImportEntries(
   entries: readonly Pick<SentryImportLine, 'label' | 'secretKey'>[],
   scheme: SentryAuthorityScheme,
-  decodeWif: (value: string) => string
+  decodeWif: (value: string) => string,
+  ownerMaster = false
 ): Pick<SentryImportLine, 'label' | 'secretKey'>[] {
   if (!Array.isArray(entries) || !entries.length || entries.length > 20)
     throw new Error('Import between 1 and 20 Sentry keys at a time');
@@ -71,6 +82,12 @@ export function normalizeSentryKeyImportEntries(
         );
       }
     }
+    if (
+      ownerMaster &&
+      scheme === 'slh-dsa-shake-128s' &&
+      isCoreOwnerBackup(secretKey)
+    )
+      return { label: entry.label.trim(), secretKey };
     if (typeof secretKey !== 'string' || !hex.test(secretKey))
       throw new Error(
         `Key ${
@@ -88,12 +105,13 @@ export function normalizeSentryKeyImportEntries(
 export const parseSentryKeyBatch = (
   text: string,
   scheme: SentryAuthorityScheme,
-  defaultLabel = 'Sentry key'
+  defaultLabel = 'Sentry key',
+  ownerMaster = false
 ): { entries: SentryImportLine[]; issues: SentryImportIssue[] } => {
   const entries: SentryImportLine[] = [];
   const issues: SentryImportIssue[] = [];
   const seen = new Set<string>();
-  if (text.length > 6000)
+  if (text.length > sentryImportTextLimit(ownerMaster))
     return { entries, issues: [{ line: 0, reason: 'limit' }] };
   const rows = text.split(/\r?\n/);
   // The extension can preview valid rows even when other rows fail.
@@ -137,11 +155,22 @@ export const parseSentryKeyBatch = (
     const isHex = new RegExp(`^(?:0x)?[0-9a-fA-F]{${digits}}$`).test(secretKey);
     const isWif =
       scheme === 'secp256k1' && /^[1-9A-HJ-NP-Za-km-z]{50,53}$/.test(secretKey);
-    if (!isHex && !isWif) {
+    const isBackup =
+      ownerMaster &&
+      scheme === 'slh-dsa-shake-128s' &&
+      isCoreOwnerBackup(secretKey);
+    if (!isHex && !isWif && !isBackup) {
       issues.push({ line, reason: 'key' });
       continue;
     }
-    const identity = isHex
+    const identity = isBackup
+      ? secretKey
+          .slice(
+            CORE_OWNER_PREFIX.length + 2 * CORE_OWNER_MASTER_OFFSET,
+            CORE_OWNER_PREFIX.length + 2 * CORE_OWNER_MASTER_END
+          )
+          .toLowerCase()
+      : isHex
       ? secretKey.replace(/^0x/, '').toLowerCase()
       : secretKey;
     if (seen.has(identity)) {

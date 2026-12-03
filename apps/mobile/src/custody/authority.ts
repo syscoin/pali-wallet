@@ -1,5 +1,5 @@
 import { idleMinutes, weakensIdlePolicy } from '../../../../source/shared/idleLockPolicy.ts';
-import { isGeneratedPhraseWordCount, type GeneratedPhraseWordCount } from '../../../../source/shared/recoveryPhrase.ts';
+import { DEFAULT_GENERATED_PHRASE_WORD_COUNT, isGeneratedPhraseWordCount, type GeneratedPhraseWordCount } from '../../../../source/shared/recoveryPhrase.ts';
 import { assertSynchronousEvmFeeGuard } from '../../../../source/shared/evmFeeGuard.ts';
 import type { SecurityPreferences, SecurityPreferenceSnapshot } from '../core/securityPreferences.ts';
 import type { PublicViewLock } from '../core/publicViewLock.ts';
@@ -549,7 +549,7 @@ export class NativeCustodyAuthority {
     this.revoking = false;
   }
 
-  create(wordCount: GeneratedPhraseWordCount = 12): Promise<void> {
+  create(wordCount: GeneratedPhraseWordCount = DEFAULT_GENERATED_PHRASE_WORD_COUNT): Promise<void> {
     if (!isGeneratedPhraseWordCount(wordCount)) return Promise.reject(new CustodyOperationError('INVALID_INPUT'));
     return this.authenticate({ kind: 'create', wordCount });
   }

@@ -5,7 +5,7 @@ import type { NativePrivateAuthenticationScope } from '../custody/privateAuthent
 import { allowsPrivateAuthenticationInterruption } from './privateAuthenticationLifecycle';
 import { NativeInfrastructure as NativeInfrastructureScreen } from './NativeInfrastructure';
 import { PALI_RECOVERY_ALERTS_URL } from '../../../../source/shared/smartAccountLinks.ts';
-import { GENERATED_PHRASE_WORD_COUNTS, type GeneratedPhraseWordCount } from '../../../../source/shared/recoveryPhrase';
+import { DEFAULT_GENERATED_PHRASE_WORD_COUNT, GENERATED_PHRASE_WORD_COUNTS, type GeneratedPhraseWordCount } from '../../../../source/shared/recoveryPhrase';
 import { getNativeGuardianRecoveryChoices } from '../smartAccount/guardianRecovery';
 import { NativeNoteMaintenance } from './NativeNoteMaintenance';
 import { NativePrivacyControls } from './NativePrivacyControls';
@@ -21,7 +21,8 @@ import { NativeSmartTransactionReviewScreen } from './NativeSmartTransactionRevi
 import { NativeSmartAccountOperationRoute } from './NativeSmartAccountOperation';
 import { NativeSmartAccountAuthenticator } from './NativeSmartAccountAuthenticator';
 import { findUtxoNetwork, supportsUtxoSoftwareCustody } from '../core/utxoNetworks';
-import { findWifAddressType, UTXO_IMPORT_LABELS, UTXO_IMPORT_TYPES, type UtxoImportAddressType } from '../core/utxoAddresses';
+import { p2mrPaymentNetwork } from '../../../../source/utils/syscoinPsbtReview';
+import { isP2MRPaymentAddress, findWifAddressType, UTXO_IMPORT_LABELS, UTXO_IMPORT_TYPES, type UtxoImportAddressType } from '../core/utxoAddresses';
 import { walletFetch } from '../platform/http';
 import { custodyIdle, publicViewLock, securityPreferences } from '../platform/security';
 import { authorizePublicView, isNativeCredentialPromptActive } from '../platform/credential';
@@ -336,7 +337,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   const closePrivateLeaf = useCallback(() => setStage('private-notes'), []);
   const [authenticationStatus, setAuthenticationStatus] = useState<'ready' | 'missing' | 'unsupported' | null>(null);
   const [credentialPresent, setCredentialPresent] = useState<boolean | null>(null);
-  const [creationWordCount, setCreationWordCount] = useState<GeneratedPhraseWordCount>(12);
+  const [creationWordCount, setCreationWordCount] = useState<GeneratedPhraseWordCount>(DEFAULT_GENERATED_PHRASE_WORD_COUNT);
   const [phrase, setPhrase] = useState('');
   const [presentation, setPresentation] = useState<SeedBackupPresentation | null>(null);
   const backupCopyOwner = useRef<{ local: Controllers; epoch: number; presentation: SeedBackupPresentation } | null>(null);
@@ -1786,7 +1787,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       <Header title={t("mobile.walletViews.setUpYourWallet")} onBack={exit} />
       <Text style={styles.muted}>{t("mobile.walletViews.createAWalletOrBringOneYouAlreadyUse")}</Text>
       <Card>
-        <Row title={t("mobile.walletViews.createAWallet")} subtitle={t("mobile.walletViews.startWithANewRecoveryPhrase")} icon="plus" onPress={() => { setCreationWordCount(12); setStage('create'); }} />
+        <Row title={t("mobile.walletViews.createAWallet")} subtitle={t("mobile.walletViews.startWithANewRecoveryPhrase")} icon="plus" onPress={() => { setCreationWordCount(DEFAULT_GENERATED_PHRASE_WORD_COUNT); setStage('create'); }} />
         <Row title={t("mobile.walletViews.importExistingWallet")} subtitle={t("mobile.walletViews.useYourRecoveryPhrase")} icon="key" onPress={() => setStage('import')} last={!accounts} />
         {accounts && <Row title={t("mobile.welcome.watch")} subtitle={t("mobile.walletViews.followAnAddressWithoutItsPrivateKeys")} icon="eye" onPress={() => setStage('accounts')} last />}
       </Card>
@@ -1885,7 +1886,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   if ((stage === 'choose' || stage === 'connections') && snapshot.phase === 'ready' && connectionSnapshot?.preparationReview && connectionView)
     return <NativeSmartPreparationReview key={connectionSnapshot.preparationReview.id} review={connectionSnapshot.preparationReview} controller={connectionView} />;
   if ((stage === 'choose' || stage === 'connections') && snapshot.phase === 'ready' && connectionSnapshot?.psbtReview && connectionView)
-    return <NativePsbtReview key={connectionSnapshot.psbtReview.id} review={connectionSnapshot.psbtReview} controller={connectionView} ledgerConnection={selectedAccountType === 'Ledger' ? ledgerConnection ?? undefined : undefined} />;
+    return <NativePsbtReview key={connectionSnapshot.psbtReview.id} review={connectionSnapshot.psbtReview} p2mrAccount={selectedAccountType === 'Imported' && !!utxo && isP2MRPaymentAddress(connectionSnapshot.psbtReview.address, utxo)} controller={connectionView} ledgerConnection={selectedAccountType === 'Ledger' ? ledgerConnection ?? undefined : undefined} />;
   if ((stage === 'choose' || stage === 'connections') && snapshot.phase === 'ready' && connectionSnapshot?.sentryReview && connectionView)
     return <NativeSentryReview key={connectionSnapshot.sentryReview.id} review={connectionSnapshot.sentryReview} controller={connectionView} />;
   if ((stage === 'choose' || stage === 'connections') && snapshot.phase === 'ready' && connectionSnapshot?.controlReview && connectionView) {
@@ -1911,7 +1912,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   if ((stage === 'choose' || stage === 'connections') && snapshot.phase === 'ready' && connectionView && connectionSnapshot?.callsStatus)
     return <NativeCallsStatus key={connectionSnapshot.callsStatus.id} view={connectionSnapshot.callsStatus} controller={connectionView} />;
   if (stage === 'connections' && snapshot.phase === 'ready' && connectionView)
-    return <NativeConnections controller={connectionView} incomingPairing={incomingPairing} onPairingHandled={onPairingHandled}
+    return <NativeConnections controller={connectionView} getP2MRPaymentActive={accountView?.getP2MRPaymentActive} incomingPairing={incomingPairing} onPairingHandled={onPairingHandled}
       initialScan={scanIntentExpiresAt !== null} onScanStarted={scanStarted} onScanFinished={scanFinished} onBack={() => {
       scanFinished();
       if (incomingPairing) onPairingHandled?.(incomingPairing.id);
@@ -1925,7 +1926,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       setStage(removalScope.local.authority.getSnapshot().phase === 'ready' ? 'security' : 'choose');
     }} onContinue={(outcome) => finishRemoval(removalScope, outcome)} />;
   if (stage === 'accounts' && accounts && snapshot.phase !== 'authenticating')
-    return <WalletAccounts {...accounts} catalogue={catalogue} active={catalogue ? nativeAccountSelection(catalogue.active.accountId) : null}
+    return <WalletAccounts {...accounts} getP2MRPaymentActive={accountView?.getP2MRPaymentActive} catalogue={catalogue} active={catalogue ? nativeAccountSelection(catalogue.active.accountId) : null}
       onBack={() => { onExplicitNavigation?.(); closeStage(); }} onSelect={async (selection) => {
         if (selection.kind === 'watch') { selectWatch(selection); return; }
         const origin = rootOrigin.current, local = controllersRef.current, captured = epoch.current;
@@ -1994,11 +1995,11 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       rootOrigin.current = null; setStage('choose');
     }} />;
   if (stage === 'manage-hd' && accountView && ['ready', 'authenticating'].includes(snapshot.phase))
-    return <NativeAccounts controller={accountView} networkLabel={utxo?.name} onTrezor={trezorView ? () => { trezorVisit.current = {}; setStage('trezor'); } : undefined} onLedger={ledgerView ? () => setStage('ledger') : undefined} onImport={canSign || canSendUtxo ? openImport : undefined} onBack={() => setStage(accounts ? 'accounts' : 'choose')} />;
+    return <NativeAccounts controller={accountView} p2mrAvailable={!!utxo && !!p2mrPaymentNetwork(utxo)} networkLabel={utxo?.name} onTrezor={trezorView ? () => { trezorVisit.current = {}; setStage('trezor'); } : undefined} onLedger={ledgerView ? () => setStage('ledger') : undefined} onImport={canSign || canSendUtxo ? openImport : undefined} onBack={() => setStage(accounts ? 'accounts' : 'choose')} />;
   if (stage === 'import-key' && importScope && ['ready', 'authenticating'].includes(snapshot.phase) &&
       (snapshot.revision === importScope.contextRevision || importActiveToken === importScope.token && snapshot.revision === importScope.contextRevision + 1))
     return <NativeImport key={`${importScope.token}:${importScope.contextRevision}:${importScope.catalogueRevision}`} imports={importScope.imports} contextRevision={importScope.contextRevision} catalogueRevision={importScope.catalogueRevision}
-      networkLabel={importScope.networkLabel} utxo={importScope.utxo} utxoAddressTypes={importScope.utxoAddressTypes}
+      networkLabel={importScope.networkLabel} utxo={importScope.utxo} p2mrAvailable={!!utxo && !!p2mrPaymentNetwork(utxo)} utxoAddressTypes={importScope.utxoAddressTypes}
       onSubmitStart={() => { if (mounted.current && importRequest.current.token === importScope.token) { importRequest.current.active = true; setImportActiveToken(importScope.token); } }}
       onSubmitEnd={() => {
         if (importRequest.current.token !== importScope.token) return;
@@ -2115,6 +2116,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     const script = utxo && !extended ? findWifAddressType(selected.address, utxo) : undefined;
     const keyFormat = selected.type === 'Ledger' || selected.type === 'Trezor' ? null : canSign ? 'evm' : utxo && extended
       ? { kind: 'extended' as const, networkLabel: utxo.name, addressType: UTXO_IMPORT_LABELS.p2wpkh }
+      : utxo && isP2MRPaymentAddress(selected.address, utxo) ? { kind: 'p2mr' as const, networkLabel: utxo.name, addressType: 'P2MR' }
       : utxo && script ? { kind: 'wif' as const, networkLabel: utxo.name, addressType: UTXO_IMPORT_LABELS[script] } : null;
     return <NativeSecurity key={`${snapshot.revision}:${catalogue.active.accountId}:${snapshot.account.network}`}
       keyExport={keyExportView} keyFormat={keyFormat} accountId={selected.id} accountType={selected.type} accountLabel={accountLabel} address={snapshot.account.address} backupConfirmed={snapshot.backup === 'confirmed'}
@@ -2224,7 +2226,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   else if (snapshot.phase === 'ready' && publicSource) {
     const onAccounts = () => openStage(accounts ? 'accounts' : 'manage-hd');
     let content: React.ReactNode;
-    if (shell.tab === 'wallet') content = <NativePortfolioRoute onReceiveWarningChange={onReceiveWarningChange} onSourceNavigationChange={onSourceNavigationChange} overview={utxo ? null : accountPortfolio} selectNetwork={selectPortfolioNetwork} sendFrom={sendFromPortfolio} detail={visiblePortfolioDetail} closeDetail={() => setPortfolioDetail(null)} navigateDetail={openPortfolioDetail} navigateActivity={openPortfolioActivity} cancelSelection={() => { if (accountNavigation.current) revoke(); else controllersRef.current?.authority.cancelAccountOperation(); }}
+    if (shell.tab === 'wallet') content = <NativePortfolioRoute getP2MRPaymentActive={accountView?.getP2MRPaymentActive} onReceiveWarningChange={onReceiveWarningChange} onSourceNavigationChange={onSourceNavigationChange} overview={utxo ? null : accountPortfolio} selectNetwork={selectPortfolioNetwork} sendFrom={sendFromPortfolio} detail={visiblePortfolioDetail} closeDetail={() => setPortfolioDetail(null)} navigateDetail={openPortfolioDetail} navigateActivity={openPortfolioActivity} cancelSelection={() => { if (accountNavigation.current) revoke(); else controllersRef.current?.authority.cancelAccountOperation(); }}
     hardwareRequest={trezorView ? <NativeTrezorResumeNotice controller={trezorView} onResume={() => openStage('trezor')} /> : undefined}
     smartAccount={selectedCatalogueAccount?.smartAccount}
     onRefreshSmartAccount={selectedCatalogueAccount?.smartAccount ? refreshVisibleSmartAccount : undefined}

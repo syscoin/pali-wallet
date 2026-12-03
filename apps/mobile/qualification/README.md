@@ -179,9 +179,9 @@ wallet-bound backup receipt, tests lock/wrong-password/correct-password, then
 leaves the database open. The runner terminates that OS process and relaunches
 the same installed app/data. A changed native session ID, matching public address
 and matching encrypted-vault fingerprint establish the tested cold restart.
-Android repeats generation and cold restart with 24 words in a fresh installation.
-The default 12-word run writes `android-generate-{create,restart}.json`, and the
-24-word run writes `android-generate-24-{create,restart}.json`.
+Android runs generation and cold restart in a fresh installation for each word count.
+The explicit 12-word run writes `android-generate-{create,restart}.json`, and the
+default 24-word run writes `android-generate-24-{create,restart}.json`.
 
 After the first account's offline signature, full qualification creates HD index
 1 through the real SDK, verifies active/first-account removal refusal, selects

@@ -20,6 +20,7 @@ import { KeyringAccountType } from 'types/network';
 import {
   APPROVAL_CLIENT_READY,
   APPROVAL_REGISTER,
+  EVM_APPROVAL_DECLINED,
   UTXO_APPROVAL_FAILED,
 } from 'utils/approvalClient';
 import cleanErrorStack from 'utils/cleanErrorStack';
@@ -615,6 +616,20 @@ const openApprovalPopup = async (
             message?: unknown;
             type?: unknown;
           } | null;
+          if (
+            route === MethodRoute.SendEthTx &&
+            failure?.type === EVM_APPROVAL_DECLINED
+          ) {
+            settle(
+              undefined,
+              submissionStarted
+                ? cancellationError()
+                : cleanErrorStack(ethErrors.provider.userRejectedRequest())
+            );
+            swEvent.ports?.[0]?.postMessage(EVM_APPROVAL_DECLINED);
+            swEvent.ports?.[0]?.close();
+            return;
+          }
           if (
             (route === MethodRoute.SignTx || route === MethodRoute.SignPsbt) &&
             failure?.type === UTXO_APPROVAL_FAILED

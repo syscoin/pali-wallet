@@ -387,6 +387,21 @@ function verifyCompletedWitnesses(
   return tx.getId();
 }
 
+export function utxoFixtureStatus() {
+  return {
+    blockbook: { coin: 'Syscoin Testnet', inSync: true, bestHeight: 1 },
+    backend: {
+      chain: 'test',
+      blocks: 1,
+      p2mr: {
+        genesisHash: genesis,
+        nextBlockHeight: 2,
+        preparationActive: false,
+      },
+    },
+  };
+}
+
 export function fixtureRead(
   fixture: UtxoFixture,
   requestUrl: string,
@@ -401,10 +416,7 @@ export function fixtureRead(
     return value === fixture.userXpub || value === fixture.userAddress;
   };
   if (url.pathname === '/api/v2' || url.pathname === '/api/v2/')
-    return {
-      blockbook: { coin: 'Syscoin Testnet', inSync: true, bestHeight: 1 },
-      backend: { chain: 'test', blocks: 1 },
-    };
+    return utxoFixtureStatus();
   if (url.pathname === '/api/v2/block-index/0') return { blockHash: genesis };
   const assetGuid = url.pathname.match(/^\/api\/v2\/asset\/(\d+)$/)?.[1];
   if (assetGuid && state.assets?.[assetGuid])

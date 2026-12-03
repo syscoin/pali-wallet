@@ -2,8 +2,9 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 
+import { usesP2MRPaymentSigner } from '../../shared/p2mrPaymentAddress';
 import { Button, DeviceWaitingBanner, ErrorModal } from 'components/index';
-import { LoadingComponent } from 'components/Loading';
+import { LoadingComponent, PqSigningOverlay } from 'components/Loading';
 import { PageActionFooter } from 'components/PageActionFooter';
 import { SyscoinTransactionDetailsFromPSBT } from 'components/TransactionDetails';
 import { useQueryData, useUtils } from 'hooks/index';
@@ -104,6 +105,19 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
     (prev, next) => prev?.chainId === next?.chainId && prev?.url === next?.url
   );
 
+  const isPaymentSigner = usesP2MRPaymentSigner(
+    activeAccountData.type,
+    activeAccount,
+    activeNetwork
+  );
+
+  const signingTimeout =
+    activeAccount.isTrezorWallet ||
+    activeAccount.isLedgerWallet ||
+    isPaymentSigner
+      ? 300_000
+      : SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS;
+
   // Handle initial data loading
   useEffect(() => {
     const processInitialData = async () => {
@@ -151,9 +165,7 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
               isLedger: activeAccount.isLedgerWallet,
             },
           ],
-          activeAccount.isTrezorWallet || activeAccount.isLedgerWallet
-            ? 300000 // 5 minutes timeout for hardware wallet operations
-            : SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
+          signingTimeout,
           false
         );
       } else {
@@ -168,9 +180,7 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
               isLedger: activeAccount.isLedgerWallet,
             },
           ],
-          activeAccount.isTrezorWallet || activeAccount.isLedgerWallet
-            ? 300000 // 5 minutes timeout for hardware wallet operations
-            : SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS,
+          signingTimeout,
           false
         );
       }
@@ -319,6 +329,18 @@ const Sign: React.FC<ISign> = ({ signOnly = false }) => {
           {/* Fixed button container at bottom */}
           <PageActionFooter className="bg-bkg-3 border-t border-brand-gray300 px-4 py-3 shadow-lg z-50">
             <DeviceWaitingBanner account={activeAccount} show={loading} />
+            {isPaymentSigner && (
+              <>
+                <p className="mb-2 text-center text-sm text-content-secondary">
+                  {t('settings.p2mrSigningConsent')}
+                </p>
+                <PqSigningOverlay
+                  show={loading}
+                  title={t('settings.slhDsaSigningInProgress')}
+                  subtitle={t('settings.slhDsaSigningOverlayDescription')}
+                />
+              </>
+            )}
             {submissionNotice && (
               <p
                 role="status"

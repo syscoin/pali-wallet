@@ -676,6 +676,20 @@ it.each(['retired', 'disposed'] as const)(
   }
 );
 
+it('rejects a Sentry fee submission before querying funding parents', async () => {
+  const f = fixture();
+  f.psbt.setVersion(82);
+  await expect(
+    preparePsbtApproval(f.host, {
+      method: 'sys_signAndSend',
+      origin: 'https://dapp.invalid',
+      psbt: PsbtUtils.toPali(f.psbt),
+      feeAuthorization: null,
+    })
+  ).rejects.toThrow('Sentry operations require sys_sign for fee inputs');
+  expect(f.readFetch).not.toHaveBeenCalled();
+  expect(f.host.fee.verify).not.toHaveBeenCalled();
+});
 it('refuses a fee-tagged request when the required host adapter cannot authorize it', async () => {
   const f = fixture();
   await expect(

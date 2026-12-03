@@ -181,7 +181,7 @@ class PaliProofHost internal constructor(private val context: ReactContext) : Sh
     main.post {
       if (!allowed || revoked.get() || context.lifecycleState != LifecycleState.RESUMED ||
           !job.matches(Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")) ||
-          json.toByteArray().size > (if (sentry) 4194304 else 8192) || (sentry && !validSentryInput(json))) {
+          json.toByteArray().size > (if (sentry) 4194304 + 2000000 else 8192) || (sentry && !validSentryInput(json))) {
         promise.reject(ProofException()); close(); return@post
       }
       id = job; origin = "https://$id.pali-private-prover.invalid"; input = json; this.sentry = sentry; pending = promise

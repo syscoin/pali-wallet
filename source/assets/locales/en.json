@@ -684,6 +684,14 @@
     "balanceUnavailable": "Balance unavailable"
   },
   "settings": {
+    "paymentAccountType": "Account type",
+    "p2mrRecommended": "P2MR (recommended)",
+    "p2mrInactive": "P2MR payments are not active on this network yet.",
+    "p2mrAvailabilityUnknown": "Pali could not verify P2MR activation. Select ECDSA to create a conventional account.",
+    "p2mrSigningConsent": "Approving this transaction authorizes Pali to sign locally with your P2MR payment key (SLH-DSA).",
+    "createP2MRPaymentAccount": "Create P2MR payment account",
+    "createP2MRPaymentAccountDescription": "Restore this payment account by adding it again on the same network in the same order. For randomly generated phrases, quantum search takes roughly 2^64 guesses with 12 words or 2^128 with 24.",
+    "p2mrPaymentPreview": "P2MR payment address on {{network}}: {{address}}",
     "clearUtxoActivity": "Clear activity",
     "clearUtxoActivityWarning": "Clear saved activity and release local input reservations for {{account}} on {{network}}? Activity will reload from Blockbook. Pending transactions can still confirm.",
     "clearUtxoActivitySuccess": "Saved activity cleared.",
@@ -1613,6 +1621,10 @@
     "feeHelp": "Authorizes the network-fee inputs for this operation. The site submits the signed transaction.",
     "feeChanges": "Authorized changes",
     "managementFields": {
+      "ownerAddress": "Owner address",
+      "votingAddress": "Voting address",
+      "collateralAddress": "Collateral address",
+      "ownerSuccessorMode": "Owner key rotation",
       "action": "Action",
       "childKeyCommitment": "Child key commitment",
       "collateralSatoshis": "Collateral (satoshis)",
@@ -1645,6 +1657,7 @@
     "importSentryKey": "Import Sentry key",
     "trustedDataService": "Trusted data service",
     "noSentryKeysImportedOnThisNetwork": "No Sentry keys imported on this network.",
+    "ownerMaster": "Core owner master (dumppqkey / hex)",
     "copyPublicKey": "Copy public key",
     "removeLocalKey": "Remove local key",
     "protectedCollateral": "Protected collateral",

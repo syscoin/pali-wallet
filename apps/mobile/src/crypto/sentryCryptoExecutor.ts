@@ -1,5 +1,10 @@
 import { assertSynchronousEvmFeeGuard } from '../../../../source/shared/evmFeeGuard.ts';
 import { nativeExecutionError } from '../../../../source/scripts/privacyProver/nativeExecutionDiagnostic.ts';
+import {
+  SENTRY_JOB_BYTES,
+  MAX_SENTRY_COLLATERAL_HEX_LENGTH,
+  sentryCollateralJobAllowance,
+} from '../../../../source/wallet/sentryCryptoJobs.ts';
 import type {
   RunSentryCrypto,
   SentryCryptoJob,
@@ -15,7 +20,8 @@ function capture(job: SentryCryptoJob): SentryCryptoJob {
     if (++nodes > 32_000 || depth > 24) throw new Error('INVALID_SENTRY_JOB');
     if (typeof value === 'string') {
       bytes += value.length;
-      if (bytes > 4 * 1024 * 1024) throw new Error('INVALID_SENTRY_JOB');
+      if (bytes > SENTRY_JOB_BYTES + MAX_SENTRY_COLLATERAL_HEX_LENGTH)
+        throw new Error('INVALID_SENTRY_JOB');
       return value;
     }
     if (value === undefined || value === null || typeof value === 'boolean')
@@ -58,7 +64,10 @@ function capture(job: SentryCryptoJob): SentryCryptoJob {
     seen.delete(value);
     return result;
   };
-  return copy(job, 0) as SentryCryptoJob;
+  const captured = copy(job, 0) as SentryCryptoJob;
+  if (bytes > SENTRY_JOB_BYTES + sentryCollateralJobAllowance(captured))
+    throw new Error('INVALID_SENTRY_JOB');
+  return captured;
 }
 
 /**
@@ -85,6 +94,7 @@ export function createSentryCryptoExecutor(
     try {
       job = capture(input);
       const needsIsolation =
+        job.type === 'signPayment' || job.type === 'deriveOwner' || job.type === 'importOwnerMaster' ||
         (job.type === 'import' && job.scheme === 'slh-dsa-shake-128s') ||
         ('key' in job && job.key.scheme === 'slh-dsa-shake-128s') ||
         ('context' in job && job.context.chain.era === 'pq-v4');
@@ -139,7 +149,7 @@ export function createSentryCryptoExecutor(
       throw nativeExecutionError('SENTRY_EXECUTION_FAILED', error);
     } finally {
       if (job && 'key' in job) job.key.secretKey = '';
-      if (job?.type === 'import') job.secretKey = '';
+      if (job && 'secretKey' in job) job.secretKey = '';
     }
   };
 }

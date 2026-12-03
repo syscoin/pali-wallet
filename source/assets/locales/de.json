@@ -684,6 +684,14 @@
     "balanceUnavailable": "Kontostand nicht verfügbar"
   },
   "settings": {
+    "paymentAccountType": "Kontotyp",
+    "p2mrRecommended": "P2MR (empfohlen)",
+    "p2mrInactive": "P2MR-Zahlungen sind in diesem Netzwerk noch nicht aktiv.",
+    "p2mrAvailabilityUnknown": "Pali konnte die P2MR-Aktivierung nicht bestätigen. Wähle ECDSA, um ein herkömmliches Konto zu erstellen.",
+    "p2mrSigningConsent": "Mit der Freigabe dieser Transaktion erlaubst du Pali, lokal mit deinem P2MR-Zahlungsschlüssel (SLH-DSA) zu signieren.",
+    "createP2MRPaymentAccount": "P2MR-Zahlungskonto erstellen",
+    "createP2MRPaymentAccountDescription": "Nach der Wiederherstellung füge dieses Zahlungskonto im selben Netzwerk in derselben Reihenfolge hinzu. Bei zufällig erzeugten Phrasen benötigt eine Quantensuche etwa 2^64 Versuche für 12 Wörter oder 2^128 für 24.",
+    "p2mrPaymentPreview": "P2MR-Zahlungsadresse auf {{network}}: {{address}}",
     "clearUtxoActivity": "Aktivität löschen",
     "clearUtxoActivityWarning": "Gespeicherte Aktivitäten löschen und lokale Eingabereservierungen für {{account}} auf {{network}} aufheben? Die Aktivitäten werden erneut aus Blockbook geladen. Ausstehende Transaktionen können weiterhin bestätigt werden.",
     "clearUtxoActivitySuccess": "Gespeicherte Aktivitäten gelöscht.",
@@ -1613,6 +1621,10 @@
     "feeHelp": "Autorisiert die Eingänge für die Netzwerkgebühr dieses Vorgangs. Die Website übermittelt die signierte Transaktion.",
     "feeChanges": "Autorisierte Änderungen",
     "managementFields": {
+      "ownerAddress": "Eigentümeradresse",
+      "votingAddress": "Abstimmungsadresse",
+      "collateralAddress": "Sicherheitenadresse",
+      "ownerSuccessorMode": "Rotation des Eigentümerschlüssels",
       "action": "Aktion",
       "childKeyCommitment": "Commitment des untergeordneten Schlüssels",
       "collateralSatoshis": "Sicherheit (Satoshis)",
@@ -1645,6 +1657,7 @@
     "importSentryKey": "Sentry-Schlüssel importieren",
     "trustedDataService": "Vertrauenswürdiger Datendienst",
     "noSentryKeysImportedOnThisNetwork": "Auf diesem Netzwerk wurden keine Sentry-Schlüssel importiert.",
+    "ownerMaster": "Core-Owner-Masterschlüssel (dumppqkey / hex)",
     "copyPublicKey": "Öffentlichen Schlüssel kopieren",
     "removeLocalKey": "Lokalen Schlüssel entfernen",
     "protectedCollateral": "Geschützte Sicherheit",

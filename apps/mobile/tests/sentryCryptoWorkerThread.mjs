@@ -1,5 +1,8 @@
 import { parentPort, workerData } from 'node:worker_threads';
 
+// Native signing workers expose Web APIs, without Node's global Buffer.
+delete globalThis.Buffer;
+
 // Fixed test transport around the exact production Worker entry; no crypto mock.
 globalThis.self = {
   postMessage: (value) => {

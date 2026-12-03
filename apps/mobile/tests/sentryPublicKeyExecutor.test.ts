@@ -122,7 +122,7 @@ test('invalid roles, schemes and key buffers cannot load an executor', async () 
   const owner = new AbortController();
   const cases = [
     ['owner', 'bls-basic', new Uint8Array(32)],
-    ['collateral', 'slh-dsa-shake-128s', new Uint8Array(64)],
+    ['collateral', 'bls-basic', new Uint8Array(32)],
     ['operator', 'SLH-DSA-SHA2-128-24', new Uint8Array(64)],
     ['operator', 'bls-basic', new Uint8Array(31)],
     ['operator', 'slh-dsa-shake-128s', new Uint8Array(65).subarray(1)],

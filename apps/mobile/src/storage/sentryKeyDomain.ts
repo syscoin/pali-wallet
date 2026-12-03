@@ -11,8 +11,8 @@ export const SENTRY_SLOT_KEYS = {
   mainnet: 'sentry-authority-mainnet',
   testnet: 'sentry-authority-testnet',
 } as const;
-// A complete bucket with 100 longest encrypted keys and fully escaped labels is 131,919 bytes.
-export const SENTRY_SLOT_LIMITS = { ...STORAGE_LIMITS, valueBytes: 132 * 1024 };
+// Includes 100 encrypted owner masters, their public metadata and fully escaped labels.
+export const SENTRY_SLOT_LIMITS = { ...STORAGE_LIMITS, valueBytes: 136 * 1024 };
 export const sentrySlotNetwork = (key: string): SentryNetwork | undefined =>
   key === SENTRY_SLOT_KEYS.mainnet
     ? 'mainnet'
@@ -42,7 +42,13 @@ export function readSentrySlot(
     throw failure();
   }
   if (
-    !exact(bucket, ['keys', 'network', 'vaultId', 'version']) ||
+    !exact(bucket, [
+      'keys',
+      'network',
+      'vaultId',
+      'version',
+      ...(bucket.ownerDisclosures ? ['ownerDisclosures'] : []),
+    ]) ||
     new Set(bucket.keys.map(({ summary }) => summary.id)).size !==
       bucket.keys.length ||
     bucket.keys.some(
@@ -55,14 +61,15 @@ export function readSentrySlot(
           'publicKey',
           'role',
           'scheme',
+          ...(entry.summary.ownerMaster === true ? ['ownerMaster'] : []),
         ]) ||
         !isAllowedSentryKeyRoleScheme(
           entry.summary.role,
           entry.summary.scheme
         ) ||
         !/^[a-f0-9]{24}$/.test(entry.iv) ||
-        // The longest plaintext is the 271-byte SHAKE operator key. AES-GCM adds 16 bytes.
-        !/^(?:[a-f0-9]{2}){16,287}$/.test(entry.ciphertext)
+        // The longest plaintext is the 287-byte owner master record. AES-GCM adds 16 bytes.
+        !/^(?:[a-f0-9]{2}){16,303}$/.test(entry.ciphertext)
     )
   )
     throw failure();

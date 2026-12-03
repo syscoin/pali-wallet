@@ -27,6 +27,9 @@ on:
       - 'apps/mobile/tests/crypto-vectors.json'
       - 'apps/mobile/index.ts'
       - 'apps/mobile/package*.json'
+      - '.github/scripts/cache-reviewed-native-sdk.cjs'
+      - '.github/actions/install-reviewed-sdk/action.yml'
+      - '.github/workflows/reviewed-sdk.yml'
       - 'apps/mobile/app.json'
       - 'apps/mobile/app.config.cjs'
       - 'apps/mobile/babel.config.cjs'
@@ -120,7 +123,15 @@ env:
   PALI_NATIVE_FULL_SLH_QUALIFICATION: ${{ inputs.full_slh && '1' || '0' }}
 
 jobs:
+  reviewed-sdk:
+    if: github.event_name == 'pull_request' && github.head_ref == 'codex/p2mr-sentry-wallet'
+    uses: ./.github/workflows/reviewed-sdk.yml
+    permissions:
+      contents: read
+
   ios:
+    needs: reviewed-sdk
+    if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
     name: ${{ inputs.full_slh && 'iOS full SLH fixture protected-storage refusal (no durability claim)' || inputs.private_proof && 'iOS Simulator limited private proof Release scenario' || inputs.public_pool && 'iOS Simulator offline public pool Release fixture' || 'iOS Simulator HTTP, crypto and protected-storage refusal' }}
     runs-on: macos-26
     timeout-minutes: 90
@@ -141,6 +152,8 @@ jobs:
           node-version-file: '.nvmrc'
           cache: npm
           cache-dependency-path: apps/mobile/package-lock.json
+      - uses: ./.github/actions/install-reviewed-sdk
+        if: needs.reviewed-sdk.result == 'success'
       - run: npm ci --ignore-scripts
       - run: npm run postinstall
       - run: node scripts/qualification-sdk.cjs
@@ -226,6 +239,8 @@ jobs:
           retention-days: 14
 
   android:
+    needs: reviewed-sdk
+    if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
     name: ${{ inputs.full_slh && 'Android full native SLH execution and cold restart' || inputs.private_proof && 'Android emulator limited private proof Release scenario' || inputs.public_pool && 'Android emulator offline public pool Release fixture' || 'Android native custody and cold restart' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -266,6 +281,8 @@ jobs:
           echo "$PALI_SDK_ROOT/cmdline-tools/pali-15859902/bin" >> "$GITHUB_PATH"
           echo "$PALI_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           echo "$PALI_SDK_ROOT/emulator" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/install-reviewed-sdk
+        if: needs.reviewed-sdk.result == 'success'
       - run: npm ci --ignore-scripts
       - run: npm run postinstall
       - run: node scripts/qualification-sdk.cjs
