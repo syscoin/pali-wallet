@@ -4,9 +4,41 @@ export const TRANSACTION_APPROVAL_EXPIRED = 'TRANSACTION_APPROVAL_EXPIRED';
 export const TRANSACTION_APPROVAL_LOADING = 'TRANSACTION_APPROVAL_LOADING';
 
 export const APPROVAL_REGISTER = 'PALI_APPROVAL_REGISTER';
+export const EVM_APPROVAL_DECLINED = 'evm-approval-declined';
 export const UTXO_APPROVAL_FAILED = 'utxo-approval-failed';
 export const APPROVAL_CLIENT_READY = 'pali-approval-client-ready';
 export const APPROVAL_HANDSHAKE_TIMEOUT_MS = 1800;
+
+/** Wait for the bound worker before closing the popup so window removal cannot race the decline. */
+export async function declineEvmApproval(eventName: string): Promise<void> {
+  const worker = navigator.serviceWorker?.controller;
+  if (!worker) return;
+  const channel = new MessageChannel();
+  try {
+    await new Promise<void>((resolve) => {
+      const deadline = setTimeout(resolve, APPROVAL_HANDSHAKE_TIMEOUT_MS);
+      channel.port1.onmessage = () => {
+        clearTimeout(deadline);
+        resolve();
+      };
+      try {
+        worker.postMessage(
+          {
+            eventName,
+            detail: JSON.stringify({ type: EVM_APPROVAL_DECLINED }),
+          },
+          [channel.port2]
+        );
+      } catch {
+        clearTimeout(deadline);
+        resolve();
+      }
+    });
+  } finally {
+    channel.port1.close();
+    channel.port2.close();
+  }
+}
 
 const approvalGuidance: Record<string, string> = {
   'This approval has expired. Close this window and request it again.':
