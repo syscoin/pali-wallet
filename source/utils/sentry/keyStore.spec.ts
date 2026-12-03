@@ -575,10 +575,16 @@ it('refuses a falsy replacement while admitting a new bucket', async () => {
 it('persists an enrollment nonce across retries and refuses reuse after disclosure or a marked Core import', async () => {
   const { ownerDisclosure } = await import('./keyStore');
   const vaultId = await getSentryVaultId('bootstrap-scope');
-  await expect(saveSentryKey({
-    vaultId, network:'testnet', label:'Wrong role', seed, assertCurrent,
-    key:{...key,initialOwnerOpened:true},
-  })).rejects.toThrow(/invalid key metadata/);
+  await expect(
+    saveSentryKey({
+      vaultId,
+      network: 'testnet',
+      label: 'Wrong role',
+      seed,
+      assertCurrent,
+      key: { ...key, initialOwnerOpened: true },
+    })
+  ).rejects.toThrow(/invalid key metadata/);
   const pub = '51'.repeat(32);
   const request = { intent: '52'.repeat(32), nonce: '54'.repeat(32) };
   expect(

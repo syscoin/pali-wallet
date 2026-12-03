@@ -441,10 +441,18 @@ export function createSentryKeyVault(host: ISentryKeyVaultHost) {
     const next = { ...store, keys: [...store.keys, ...encrypted] };
     for (const { key } of entries) {
       if (key.initialOwnerOpened)
-        next.ownerDisclosures = { ...next.ownerDisclosures, [key.publicKey]: true };
+        next.ownerDisclosures = {
+          ...next.ownerDisclosures,
+          [key.publicKey]: true,
+        };
     }
     assertSentryKeyStore(next, vaultId, network);
-    await host.write(sentryKeyVaultStorageKey(vaultId, network), expected, next, assertCurrent);
+    await host.write(
+      sentryKeyVaultStorageKey(vaultId, network),
+      expected,
+      next,
+      assertCurrent
+    );
     assertCurrent();
     return encrypted.map(({ summary }) => ({ ...summary }));
   };

@@ -172,13 +172,27 @@ export class SharedSentryOperationApprovals {
       throw new Error(
         'The Sentry data service returned a different network genesis'
       );
-    if ('bootstrapOwnerRoot' in request && request.bootstrapOwnerRoot && observation.boundCollateralRegistration !== true)
+    if (
+      'bootstrapOwnerRoot' in request &&
+      request.bootstrapOwnerRoot &&
+      observation.boundCollateralRegistration !== true
+    )
       throw new Error('Bound collateral registration is not active');
-    if ('fundingOutpoint' in request && request.fundingOutpoint && observation.selectedFundingRegistration !== true)
+    if (
+      'fundingOutpoint' in request &&
+      request.fundingOutpoint &&
+      observation.selectedFundingRegistration !== true
+    )
       throw new Error('Selected P2MR funding is not active');
-    if ('bootstrapOwnerRoot' in request && request.bootstrapOwnerRoot &&
-        observation.registration?.requiredCollateralSatoshis !== SENTRY_NETWORKS[settings.network].collateralSatoshis)
-      throw new Error('The registration collateral amount differs from the selected network');
+    if (
+      'bootstrapOwnerRoot' in request &&
+      request.bootstrapOwnerRoot &&
+      observation.registration?.requiredCollateralSatoshis !==
+        SENTRY_NETWORKS[settings.network].collateralSatoshis
+    )
+      throw new Error(
+        'The registration collateral amount differs from the selected network'
+      );
     const collateral =
       observation.node?.collateralOutpoint ||
       ('collateral' in inspection ? inspection.collateral : undefined);
