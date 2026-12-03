@@ -1,3 +1,4 @@
+import { usesP2MRPaymentSigner } from '../../../shared/p2mrPaymentAddress';
 import { p2mrAddressChain } from '../../../shared/p2mrPublication';
 import { runSentryCrypto } from 'utils/sentry/workerClient';
 import { bindP2MRPaymentSigner } from '../../../wallet/p2mrPaymentSigner';
@@ -3938,7 +3939,16 @@ class MainController {
     const rootPublicIdentity = vault.accounts.HDAccount?.[0]?.xpub;
     if (!rootPublicIdentity)
       throw new Error('Unlock a seeded wallet to manage Sentry keys');
+    const account =
+      vault.accounts[vault.activeAccount.type]?.[vault.activeAccount.id];
     return {
+      ...(usesP2MRPaymentSigner(
+        vault.activeAccount.type,
+        account,
+        vault.activeNetwork
+      ) && {
+        selectedPaymentAddress: account.address,
+      }),
       rootPublicIdentity,
       network: vault.activeNetwork,
       identity: JSON.stringify({

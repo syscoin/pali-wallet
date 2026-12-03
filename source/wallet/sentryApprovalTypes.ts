@@ -60,6 +60,7 @@ export type SentryVoteApproval = {
 };
 
 export type SentryApprovalScope = Readonly<{
+  selectedPaymentAddress?: string;
   identity: string;
   network: { chainId: number; kind?: string; url: string };
   rootPublicIdentity: string;

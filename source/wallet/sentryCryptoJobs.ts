@@ -90,12 +90,15 @@ export function sentryCollateralJobAllowance(job: SentryCryptoJob): number {
     return 0;
   const operation = job.request?.operation;
   if (
+    operation !== 'register' &&
     operation !== 'updateRegistrar' &&
     operation !== 'registerOperator' &&
     operation !== 'rotateOperator'
   )
     return 0;
-  const raw = job.context?.registeredCollateralTransactionHex;
+  const raw = operation === 'register'
+    ? job.context?.registration?.collateralTransactionHex
+    : job.context?.registeredCollateralTransactionHex;
   return typeof raw === 'string' &&
     raw.length <= MAX_SENTRY_COLLATERAL_HEX_LENGTH
     ? raw.length

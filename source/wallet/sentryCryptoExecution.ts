@@ -63,6 +63,7 @@ async function importOwnerMaster(encoded: string, genesisHash: string) {
     reverseHex(master.slice(64).toLowerCase()) !== genesisHash
   )
     throw new Error('Invalid owner master network');
+  let initialOwnerOpened = false;
   if (backup) {
     // SPQK, format 1, SHAKE-128s, owner role 2.
     const payload = backup.slice(0, -8);
@@ -70,6 +71,9 @@ async function importOwnerMaster(encoded: string, genesisHash: string) {
       payload.length === 2 * (CORE_OWNER_MASTER_END + 1) ||
       payload.length ===
         2 * (CORE_OWNER_MASTER_END + CORE_OWNER_PATH_BYTES + 1);
+    initialOwnerOpened =
+      opened ||
+      payload.length >= 2 * (CORE_OWNER_MASTER_END + CORE_OWNER_PATH_BYTES);
     if (
       !payload.startsWith('5350514b010102') ||
       ownerBackupChecksum(payload) !== backup.slice(-8) ||
@@ -96,7 +100,7 @@ async function importOwnerMaster(encoded: string, genesisHash: string) {
       16
     );
     const nonce = reverseHex(backup.slice(start + 136, start + 200))!;
-    if (/^0+$/.test(proTxHash) || /^0+$/.test(nonce) || keyVersion < 2)
+    if (/^0+$/.test(proTxHash) || /^0+$/.test(nonce) || keyVersion < 1)
       throw new Error('Invalid owner backup path');
     const child = await deriveSentryOwnerKey(master, {
       proTxHash,
@@ -107,7 +111,12 @@ async function importOwnerMaster(encoded: string, genesisHash: string) {
     if (sentryP2MRRoot(genesisHash, 'owner', child.publicKey) !== root)
       throw new Error('Invalid owner backup derivation');
   }
-  return { ...signer, secretKey: master, ownerMaster: true as const };
+  return {
+    ...signer,
+    secretKey: master,
+    ownerMaster: true as const,
+    ...(initialOwnerOpened && { initialOwnerOpened: true as const }),
+  };
 }
 
 /** The existing SDK dispatcher; hosts own execution lifetime and private-key storage. */

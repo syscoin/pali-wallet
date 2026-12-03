@@ -273,6 +273,20 @@ export function createNativeSentryApprovals(ports: Ports) {
       assertScope(captured);
       return ports.network;
     },
+    async ownerDisclosure(captured, key, claim, commit, guard) {
+      assertScope(captured);
+      return vault.ownerDisclosure(
+        ports.vaultId,
+        ports.network,
+        key,
+        claim,
+        commit,
+        () => {
+          guard();
+          assertScope(captured);
+        }
+      );
+    },
     async captureCollateralAdmission(captured) {
       assertScope(captured);
       const admission =

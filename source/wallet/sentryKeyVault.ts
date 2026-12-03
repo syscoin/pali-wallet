@@ -8,6 +8,8 @@ const schemes = ['bls-basic', 'slh-dsa-shake-128s', 'secp256k1'] as const;
 /** The stored key representation produced by the Sentry SDK. */
 export type SentryAuthorityKey = {
   ownerMaster?: true;
+  /** Import-only metadata from a checked Core owner backup. */
+  initialOwnerOpened?: true;
   publicKey: string;
   role: (typeof roles)[number];
   scheme: (typeof schemes)[number];
@@ -100,11 +102,35 @@ interface ISentryKeyEnvelope {
   iv: string;
   summary: SentryKeySummary;
 }
+export type SentryBootstrapClaim = { intent: string; nonce: string };
+type OwnerDisclosure = SentryBootstrapClaim | true;
 export interface ISentryKeyStore {
+  ownerDisclosures?: Record<string, OwnerDisclosure>;
   keys: ISentryKeyEnvelope[];
   network: SentryNetwork;
   vaultId: string;
   version: 1;
+}
+
+function validOwnerDisclosures(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  const hash = (v: unknown) =>
+    typeof v === 'string' && /^[a-f0-9]{64}$/.test(v) && !/^0+$/.test(v);
+  return (
+    entries.length <= 1000 &&
+    entries.every(
+      ([id, row]) =>
+        hash(id) &&
+        (row === true ||
+          (row &&
+            typeof row === 'object' &&
+            Object.keys(row).length === 2 &&
+            hash(row.intent) &&
+            hash(row.nonce)))
+    )
+  );
 }
 
 const hasSentryStoreHeader = (
@@ -127,7 +153,10 @@ export function isEmptySentryKeyStore(
   const store = value as ISentryKeyStore;
   return (
     hasSentryStoreHeader(store, vaultId, network) &&
-    Object.keys(store).sort().join(',') === 'keys,network,vaultId,version' &&
+    Object.keys(store).every((k) =>
+      ['keys', 'network', 'vaultId', 'version', 'ownerDisclosures'].includes(k)
+    ) &&
+    validOwnerDisclosures(store.ownerDisclosures) &&
     store.keys.length === 0 &&
     Object.keys(store.keys).length === 0
   );
@@ -207,6 +236,7 @@ export function assertSentryKeyStore(
     !value ||
     typeof value !== 'object' ||
     !hasSentryStoreHeader(store, vaultId, network) ||
+    !validOwnerDisclosures(store.ownerDisclosures) ||
     store.keys.length > 100 ||
     store.keys.some(
       (entry: ISentryKeyEnvelope) =>
@@ -258,6 +288,42 @@ export function createSentryKeyVault(host: ISentryKeyVaultHost) {
     }
     assertSentryKeyStore(expected, vaultId, network);
     return { expected, store: expected };
+  };
+
+  const ownerDisclosure = async (
+    vaultId: string,
+    network: SentryNetwork,
+    publicKey: string,
+    request: SentryBootstrapClaim | true,
+    commit: boolean,
+    assertCurrent: () => void
+  ): Promise<string | undefined> => {
+    const { expected, store } = await getStore(vaultId, network);
+    assertCurrent();
+    const prior = store.ownerDisclosures?.[publicKey];
+    if (request !== true && prior) {
+      if (prior === true || prior.intent !== request.intent)
+        throw new Error(
+          'This bootstrap owner has already authorized a different enrollment or disclosed its live key'
+        );
+      return prior.nonce;
+    }
+    if (commit && prior !== true) {
+      const ownerDisclosures = {
+        ...store.ownerDisclosures,
+        [publicKey]: request,
+      };
+      if (!validOwnerDisclosures(ownerDisclosures))
+        throw new Error('Invalid Sentry owner disclosure record');
+      await host.write(
+        sentryKeyVaultStorageKey(vaultId, network),
+        expected,
+        { ...store, ownerDisclosures },
+        assertCurrent
+      );
+      assertCurrent();
+    }
+    return request === true ? undefined : request.nonce;
   };
 
   const listSentryKeys = async (vaultId: string, network: SentryNetwork) =>
@@ -375,6 +441,16 @@ export function createSentryKeyVault(host: ISentryKeyVaultHost) {
       expected,
       {
         ...store,
+        ...(entries.some(({ key }) => key.initialOwnerOpened) && {
+          ownerDisclosures: {
+            ...store.ownerDisclosures,
+            ...Object.fromEntries(
+              entries
+                .filter(({ key }) => key.initialOwnerOpened)
+                .map(({ key }) => [key.publicKey, true as const])
+            ),
+          },
+        }),
         keys: [...store.keys, ...encrypted],
       },
       assertCurrent
@@ -451,6 +527,7 @@ export function createSentryKeyVault(host: ISentryKeyVaultHost) {
   };
 
   return {
+    ownerDisclosure,
     getSentryVaultId,
     listSentryKeys,
     loadSentryKey,

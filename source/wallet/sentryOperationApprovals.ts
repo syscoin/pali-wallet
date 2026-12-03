@@ -1,4 +1,6 @@
 import {
+  sentryBootstrapOwnerAnchor,
+  sentryP2MRRootFromAddress,
   sentryP2MRAddress,
   sentryP2MRRoot,
 } from '@sidhujag/sysweb3-sentry/p2mr';
@@ -157,7 +159,7 @@ export class SharedSentryOperationApprovals {
     }
     const observation = await this.host.readJson(
       `${settings.serviceUrl}/api/sentry/v1/context?${query}`,
-      65536,
+      'collateral' in inspection && inspection.collateral ? 2_001_024 : 65536,
       scope,
       () => this.assertCurrent(scope, lifetime),
       lifetime.signal
@@ -170,6 +172,13 @@ export class SharedSentryOperationApprovals {
       throw new Error(
         'The Sentry data service returned a different network genesis'
       );
+    if ('bootstrapOwnerRoot' in request && request.bootstrapOwnerRoot && observation.boundCollateralRegistration !== true)
+      throw new Error('Bound collateral registration is not active');
+    if ('fundingOutpoint' in request && request.fundingOutpoint && observation.selectedFundingRegistration !== true)
+      throw new Error('Selected P2MR funding is not active');
+    if ('bootstrapOwnerRoot' in request && request.bootstrapOwnerRoot &&
+        observation.registration?.requiredCollateralSatoshis !== SENTRY_NETWORKS[settings.network].collateralSatoshis)
+      throw new Error('The registration collateral amount differs from the selected network');
     const collateral =
       observation.node?.collateralOutpoint ||
       ('collateral' in inspection ? inspection.collateral : undefined);
@@ -272,6 +281,34 @@ export class SharedSentryOperationApprovals {
           return [tx.getId(), tx] as const;
         })
       );
+      const selected =
+        'fundingOutpoint' in request ? request.fundingOutpoint : undefined;
+      if (selected) {
+        if (!scope.selectedPaymentAddress)
+          throw new Error(
+            'Select the P2MR payment account that owns the funding output'
+          );
+        const selectedScript = Buffer.from(
+          '5220' +
+            sentryP2MRRootFromAddress(
+              scope.selectedPaymentAddress,
+              SENTRY_NETWORKS[settings.network].encoding.bech32Hrp
+            ),
+          'hex'
+        );
+        for (const input of transaction.ins) {
+          const previous = prev.get(
+            Buffer.from(input.hash).reverse().toString('hex')
+          )?.outs[input.index];
+          if (
+            !previous ||
+            !Buffer.from(previous.script).equals(Buffer.from(selectedScript))
+          )
+            throw new Error(
+              'The selected P2MR account must own every registration funding input'
+            );
+        }
+      }
       if (rollover && collateral) {
         const registered = prev.get(collateral.txid)?.outs[collateral.vout];
         if (
@@ -580,6 +617,7 @@ export class SharedSentryOperationApprovals {
     request: SentryManagementRequest,
     review: SentryManagementReview,
     context: SentryManagementContext,
+    scope: SentryRequestScope,
     assertCurrent: () => void
   ) {
     const sdk = await loadSdk();
@@ -587,29 +625,57 @@ export class SharedSentryOperationApprovals {
     const node = context.node;
     const record = node?.pqOwnerRecord;
     const draft = sdk.isSentryOwnerDraft(request);
+    const bootstrap =
+      request.operation === 'register' && !!review.fields.bootstrapOwnerRoot;
+    if (bootstrap && !draft)
+      throw new Error(
+        'Start bound registration with an unopened bootstrap owner draft'
+      );
+    const bootstrapPoint = bootstrap
+      ? sdk.inspectSentryOwnerDraft(request).collateral
+      : undefined;
     const automatic = draft && review.fields.ownerSuccessorMode === 'automatic';
-    const nonce = automatic
+    let nonce = automatic
       ? Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex')
       : draft
       ? '0'.repeat(64)
       : review.fields.pqOwnerDerivationNonce ?? '';
     if (
-      !node ||
-      !record ||
+      (bootstrap ? !bootstrapPoint || !key.ownerMaster : !node || !record) ||
       !/^[a-f0-9]{64}$/.test(nonce) ||
       (automatic && /^0+$/.test(nonce))
     )
       throw new Error('Missing Sentry owner rotation information');
 
+    const intent = review.fields.bootstrapEnrollmentIntent;
+    if (bootstrap && !intent)
+      throw new Error('Missing reviewed bootstrap enrollment');
+    const claim = bootstrap && intent ? { intent, nonce } : undefined;
+    if (claim) {
+      if (!this.host.ownerDisclosure)
+        throw new Error('Owner disclosure storage is unavailable');
+      nonce = (await this.host.ownerDisclosure(
+        scope,
+        key.publicKey,
+        claim,
+        false,
+        assertCurrent
+      ))!;
+      claim.nonce = nonce;
+      assertCurrent();
+    }
     let signer: SentryAuthorityKey | undefined;
     try {
       if (key.ownerMaster) {
-        const parent = record.derivationNonce;
+        const parent = bootstrap ? undefined : record!.derivationNonce;
         const path =
           parent && !/^0+$/.test(parent)
             ? {
-                proTxHash: node.proTxHash,
-                keyVersion: record.keyVersion,
+                proTxHash:
+                  record!.keyVersion === 1
+                    ? sentryBootstrapOwnerAnchor(node!.collateralOutpoint!)
+                    : node!.proTxHash,
+                keyVersion: record!.keyVersion,
                 nonce: parent,
               }
             : undefined;
@@ -625,7 +691,8 @@ export class SharedSentryOperationApprovals {
         signer.publicKey
       );
       if (
-        root !== record.commitment ||
+        root !==
+          (bootstrap ? review.fields.bootstrapOwnerRoot : record!.commitment) ||
         (!draft &&
           signer.publicKey !==
             review.authorizations.find((auth) => auth.role === 'owner')
@@ -643,8 +710,10 @@ export class SharedSentryOperationApprovals {
             type: 'deriveOwner',
             secretKey: key.secretKey,
             path: {
-              proTxHash: node.proTxHash,
-              keyVersion: record.keyVersion + 1,
+              proTxHash: bootstrap
+                ? sentryBootstrapOwnerAnchor(bootstrapPoint!)
+                : node!.proTxHash,
+              keyVersion: bootstrap ? 1 : record!.keyVersion + 1,
               nonce,
             },
           },
@@ -673,6 +742,31 @@ export class SharedSentryOperationApprovals {
             pqOwnerDerivationNonce: nonce,
           })
         : request;
+      if (claim) {
+        if (
+          (await this.host.ownerDisclosure!(
+            scope,
+            key.publicKey,
+            claim,
+            true,
+            assertCurrent
+          )) !== nonce
+        )
+          throw new Error(
+            'The approved bootstrap enrollment changed before signing'
+          );
+      } else if (key.ownerMaster && record!.keyVersion === 1) {
+        if (!this.host.ownerDisclosure)
+          throw new Error('Owner disclosure storage is unavailable');
+        await this.host.ownerDisclosure(
+          scope,
+          key.publicKey,
+          true,
+          true,
+          assertCurrent
+        );
+      }
+      assertCurrent();
       return { key: signer, request: bound };
     } catch (error) {
       if (signer) signer.secretKey = '';
@@ -835,6 +929,7 @@ export class SharedSentryOperationApprovals {
                     signingRequest,
                     publicApproval.review as SentryManagementReview,
                     pending.context,
+                    scope,
                     assertPending
                   );
                   key = bound.key;
@@ -843,9 +938,10 @@ export class SharedSentryOperationApprovals {
                 }
                 if (publicApproval.request.operation === 'register') {
                   const sdk = await loadSdk();
-                  const registration = sdk.inspectSentryManagementOperation(
-                    publicApproval.request
-                  ).collateral;
+                  const registration =
+                    sdk.inspectSentryManagementOperation(
+                      signingRequest
+                    ).collateral;
                   if (!registration)
                     throw new Error('Missing verified registration collateral');
                   await this.host.reserveCollateral(

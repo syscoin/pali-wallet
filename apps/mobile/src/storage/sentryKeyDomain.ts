@@ -42,7 +42,13 @@ export function readSentrySlot(
     throw failure();
   }
   if (
-    !exact(bucket, ['keys', 'network', 'vaultId', 'version']) ||
+    !exact(bucket, [
+      'keys',
+      'network',
+      'vaultId',
+      'version',
+      ...(bucket.ownerDisclosures ? ['ownerDisclosures'] : []),
+    ]) ||
     new Set(bucket.keys.map(({ summary }) => summary.id)).size !==
       bucket.keys.length ||
     bucket.keys.some(

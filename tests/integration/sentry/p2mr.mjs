@@ -7,6 +7,11 @@ import { assertUtxoSoftwareSpend } from '../../../source/shared/utxoSoftwareCust
 import {
   buildSentryRegistration,
   buildSentryRegistrarUpdate,
+  boundCollateralP2MRRoot,
+  sentryColdKeyCommitment,
+  sentryBootstrapOwnerAnchor,
+  reviewSentryManagementOperation,
+  deriveSentryOwnerKey,
   sentryCollateralRootFromCommitment,
   sentryP2MRRoot,
   sentryP2MRAddress,
@@ -77,6 +82,13 @@ const nodeId = '43'.repeat(32),
   metadata = {};
 const host = {
   captureScope: () => scope,
+  async ownerDisclosure(_scope,key,claim,commit) {
+    metadata.openings ??= new Map();
+    const prior=metadata.openings.get(key);
+    if (claim!==true && prior && (prior===true || prior.intent!==claim.intent)) throw new Error('Used bootstrap owner');
+    if (commit) metadata.openings.set(key,claim===true?true:prior??{...claim});
+    return claim===true?undefined:(prior?.nonce??claim.nonce);
+  },
   assertCurrent() {},
   getSettings: async () => ({
     network: 'testnet',
@@ -95,7 +107,7 @@ const host = {
       assert.ok(hex, `Missing fixture transaction ${txid}`);
       return { hex };
     }
-    return { chain, node: metadata.node, allowOwnerPreparation: true };
+    return { chain, node: metadata.node, boundCollateralRegistration: true, selectedFundingRegistration: true, ...(metadata.registration && { registration: metadata.registration }), allowOwnerPreparation: true };
   },
   runExclusive: async (work) => work(),
   withSigningMaterial: async (info, work) => {
@@ -254,10 +266,14 @@ await signFunding(result, fid, [tx], undefined);
 const master =
   Array.from({ length: 32 }, (_, i) => i.toString(16).padStart(2, '0')).join('') +
   Buffer.from(chain.genesisHash, 'hex').reverse().toString('hex');
+const restoredMaster=await executeSentryCryptoJob(
+  {type:'importOwnerMaster',secretKey:DERIVED_OWNER_RECORD,genesisHash:chain.genesisHash},()=>{}
+);
+assert.equal(restoredMaster.initialOwnerOpened,true);
 metadata.key = await executeSentryCryptoJob(
   {
     type: 'importOwnerMaster',
-    secretKey: DERIVED_OWNER_RECORD,
+    secretKey: master,
     genesisHash: chain.genesisHash,
   },
   () => {}
@@ -271,6 +287,67 @@ const summary = {
 metadata.keys = [
   { ...summary, id: 'master', network: 'testnet', label: 'My owner' },
 ];
+
+// A remote operator sends only the public collateral descriptor in its draft.
+const bootstrapRoot = sentryP2MRRoot(chain.genesisHash, 'owner', metadata.key.publicKey);
+const coldKeyCommitment = sentryColdKeyCommitment(chain.genesisHash, '75'.repeat(32));
+const external = prior.clone();
+external.outs[0].script = Buffer.from('5220' + boundCollateralP2MRRoot(chain.genesisHash, coldKeyCommitment, bootstrapRoot), 'hex');
+const externalOut = {txid: external.getId(), vout: 0};
+transactionsById.set(externalOut.txid, external.toHex());
+metadata.registration = {collateralTransactionHex:external.toHex(),collateralVout:0,requiredCollateralSatoshis:network.collateralSatoshis};
+const externalRequest = buildSentryRegistration({
+  chain, inputs, outputs:[{valueSatoshis:network.collateralSatoshis, scriptHex:payout}],
+  collateralOutpoint:externalOut, boundCollateral:{coldKeyCommitment,bootstrapOwnerRoot:bootstrapRoot},
+  service:'127.0.0.1:8369',pqVotingCommitment:'67'.repeat(32),operatorRewardBasisPoints:0,payoutScript:payout
+});
+const externalId = await wallet.prepare(externalRequest, origin, scope, lifetime);
+assert.equal(wallet.getApproval(externalId).keys[0].id, 'master');
+assert.equal(wallet.getApproval(externalId).review.fields.bootstrapOwnerRoot, bootstrapRoot);
+assert.equal(externalRequest.transactionHex.includes(metadata.key.publicKey),false);
+const externalResponse = await wallet.sign({id:externalId,password:'fixture',keyId:'master',authorizationId:'owner'});
+assert.equal(externalResponse.complete,true);
+const externalSigned={...externalRequest,transactionHex:externalResponse.transactionHex};
+assert.ok(matchesSentryManagementIntent(externalRequest,externalSigned));
+const externalCtx={chain,network:network.encoding,registration:metadata.registration, previousTransactions:[prev],allowOwnerPreparation:true,maxFeeSatoshis:'2000'};
+assert.ok(await verifySentryManagementOperation(externalSigned,externalCtx));
+const externalReview=reviewSentryManagementOperation(externalSigned,externalCtx);
+const nonce=externalReview.fields.pqOwnerDerivationNonce;
+const liveOwner=await deriveSentryOwnerKey(master,{proTxHash:sentryBootstrapOwnerAnchor(externalOut),keyVersion:1,nonce});
+const liveRoot=sentryP2MRRoot(chain.genesisHash,'owner',liveOwner.publicKey);
+assert.equal(externalReview.fields.pqOwnerCommitment,liveRoot);
+assert.notEqual(liveRoot,bootstrapRoot);
+wallet.publishFeeAuthorization(externalId);
+const externalFee=wallet.prepareFeePsbt(externalResponse.transactionHex,origin);
+assert.equal((await wallet.reviewFeePsbt(externalFee,externalResponse.transactionHex,lifetime)).fields.pqOwnerCommitment,liveRoot);
+const feeRetry = decodeSentryTransaction(externalRequest.transactionHex);
+const domain = {chain,inputs,collateralOutpoint:externalOut,boundCollateral:{coldKeyCommitment,bootstrapOwnerRoot:bootstrapRoot},service:'127.0.0.1:8369',
+  pqVotingCommitment:'67'.repeat(32),operatorRewardBasisPoints:0,payoutScript:payout};
+const feeChanged=buildSentryRegistration({...domain,outputs:[{valueSatoshis:(BigInt(network.collateralSatoshis)-1n).toString(),scriptHex:payout}]});
+const feeRetryId=await wallet.prepare(feeChanged,origin,scope,lifetime);
+const retry=await wallet.sign({id:feeRetryId,password:'fixture',keyId:'master',authorizationId:'owner'});
+assert.equal(reviewSentryManagementOperation({...feeChanged,transactionHex:retry.transactionHex},externalCtx).fields.pqOwnerCommitment,liveRoot);
+const switched=buildSentryRegistration({...domain,outputs:feeRetry.outputs.filter(o=>!o.scriptHex.startsWith('6a')),operatorRewardBasisPoints:10});
+const switchId=await wallet.prepare(switched,origin,scope,lifetime);
+await assert.rejects(wallet.sign({id:switchId,password:'fixture',keyId:'master',authorizationId:'owner'}),/Used bootstrap owner/);
+delete metadata.registration;
+
+// The active account must own a specifically selected PAYMENT coin before approval.
+const paymentRoot = sentryP2MRRoot(chain.genesisHash,'payment','67'.repeat(32));
+const selectedParent=tx.clone();selectedParent.outs[0].script=Buffer.from('5220'+paymentRoot,'hex');
+const selectedInput={txid:selectedParent.getId(),vout:0};transactionsById.set(selectedInput.txid,selectedParent.toHex());
+const fundedSelected=buildSentryRegistration({
+  chain,inputs:[selectedInput],outputs:[{valueSatoshis:network.collateralSatoshis,scriptHex:cold}],
+  fundingOutpoint:selectedInput,fundingCollateralKeyCommitment:sentryColdKeyCommitment(chain.genesisHash,'45'.repeat(32)),
+  collateralOutpoint:{txid:'00'.repeat(32),vout:0}, service:'127.0.0.1:8369',pqOwnerCommitment:'50'.repeat(32),
+  pqVotingCommitment:'51'.repeat(32), operatorRewardBasisPoints:0,payoutScript:payout
+});
+await assert.rejects(wallet.prepare(fundedSelected,origin,scope,lifetime),/Select the P2MR payment account/);
+scope.selectedPaymentAddress=sentryP2MRAddress(paymentRoot,'tsys');
+const selectedId=await wallet.prepare(fundedSelected,origin,scope,lifetime);
+assert.equal(wallet.getApproval(selectedId).review.fields.selectedFundingOutpoint,selectedInput.txid+':0');
+assert.equal((await wallet.sign({id:selectedId,password:'fixture',keyId:''})).complete,true);
+delete scope.selectedPaymentAddress;
 metadata.node = {
   proTxHash: nodeId,
   service: '127.0.0.1:8369',
@@ -291,6 +368,22 @@ metadata.node = {
     activatedHeight: 102,
   },
 };
+
+// A restored master reconstructs the first live owner from collateral and the confirmed nonce.
+const previouslyRegistered=metadata.node;
+metadata.node={...previouslyRegistered,collateralOutpoint:externalOut,boundCollateral:{coldKeyCommitment,bootstrapOwnerRoot:bootstrapRoot},
+  pqOwnerRecord:{commitment:liveRoot,keyVersion:1,activatedHeight:102,derivationNonce:nonce}};
+const firstUpdate=buildSentryRegistrarUpdate({chain,node:metadata.node,inputs,outputs:[{valueSatoshis:network.collateralSatoshis,scriptHex:payout}]});
+const firstUpdateId=await wallet.prepare(firstUpdate,origin,scope,lifetime);
+const firstSigned=await wallet.sign({id:firstUpdateId,password:'fixture',keyId:'master',authorizationId:'owner'});
+assert.equal(firstSigned.complete,true);
+assert.equal(matchesSentryManagementIntent(firstUpdate,{...firstUpdate,transactionHex:firstSigned.transactionHex}),true);
+delete metadata.node;
+metadata.registration=externalCtx.registration;
+const retiredId=await wallet.prepare(feeChanged,origin,scope,lifetime);
+await assert.rejects(wallet.sign({id:retiredId,password:'fixture',keyId:'master',authorizationId:'owner'}),/Used bootstrap owner/);
+delete metadata.registration;
+metadata.node=previouslyRegistered;
 const boundContext = {
   chain,
   network: network.encoding,
@@ -462,3 +555,5 @@ assert.equal(
 console.log(
   'Pali funded governance vote matched the registered delegate and the explicit P2MR leaf version'
 );
+voteNode.boundCollateral = {coldKeyCommitment:sentryColdKeyCommitment(chain.genesisHash,voter.publicKey),bootstrapOwnerRoot:bootstrapRoot};
+await assert.rejects(votes.prepare(voteRequest,origin,scope,lifetime), /bound cold collateral key/);

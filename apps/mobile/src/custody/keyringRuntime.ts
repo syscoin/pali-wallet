@@ -2342,6 +2342,8 @@ export function createKeyringRuntimeFactory(
               network: bound.scope.network, nodeStorage: bound.storage, vaultHost: {...owned, crypto: () => crypto},
               vaultId: bound.scope.vaultId, readJson, walletAuthority, runCrypto,
               scope: {identity: crypto.randomUUID(), rootPublicIdentity: bound.rootPublicIdentity,
+                ...(selected.type === 'Imported' && account.xpub === account.address && isP2MRPaymentAddress(account.address, network) &&
+                  {selectedPaymentAddress: account.address}),
                 network: {chainId: network.chainId, kind: sdkNetwork.kind, url: network.endpoint}},
               async readSettings() {check(); const value = await storage.keyringStorage.get(settingsKey); check(); return value;},
               isAuthenticating: () => {

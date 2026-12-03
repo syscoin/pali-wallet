@@ -134,7 +134,7 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
         !hex(job.path.proTxHash, 32) ||
         !hex(job.path.nonce, 32) ||
         !Number.isSafeInteger(job.path.keyVersion) ||
-        job.path.keyVersion < 2 ||
+        job.path.keyVersion < 1 ||
         job.path.keyVersion > 0xffffffff)
     )
       throw failed();
@@ -186,6 +186,9 @@ function assertResult(
         'publicKey',
         'secretKey',
         ...(master ? ['ownerMaster'] : []),
+        ...(master && object(result) && result.initialOwnerOpened === true
+          ? ['initialOwnerOpened']
+          : []),
       ]) ||
       !isSentryAuthorityKey(result) ||
       result.role !== 'owner' ||

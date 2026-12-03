@@ -163,6 +163,13 @@ export type SentryApprovalHost = Readonly<{
 
 export type SentryOperationHost = SentryApprovalHost &
   Readonly<{
+    ownerDisclosure?(
+      scope: SentryApprovalScope,
+      publicKey: string,
+      request: { intent: string; nonce: string } | true,
+      commit: boolean,
+      assertCurrent: () => void
+    ): Promise<string | undefined>;
     captureCollateralAdmission(
       scope: SentryApprovalScope
     ): Promise<SentryCollateralAdmission>;

@@ -11,6 +11,8 @@ export const sentryDappCapabilities = () => ({
   ],
   linkNode: true,
   fundedRegistration: true,
+  boundCollateralRegistration: true,
+  selectedFundingRegistration: true,
   collateralRollover: true,
   rolloverCollateralInputScripts: ['p2wpkh'],
   governanceVote: {

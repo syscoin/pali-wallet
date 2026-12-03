@@ -571,3 +571,75 @@ it('refuses a falsy replacement while admitting a new bucket', async () => {
   expect(records.get(name)).toBe(false);
   expect(chromeStorage.setItem).not.toHaveBeenCalled();
 });
+
+it('persists an enrollment nonce across retries and refuses reuse after disclosure or a marked Core import', async () => {
+  const { ownerDisclosure } = await import('./keyStore');
+  const vaultId = await getSentryVaultId('bootstrap-scope');
+  const pub = '51'.repeat(32);
+  const request = { intent: '52'.repeat(32), nonce: '54'.repeat(32) };
+  expect(
+    await ownerDisclosure(
+      vaultId,
+      'testnet',
+      pub,
+      request,
+      false,
+      assertCurrent
+    )
+  ).toBe(request.nonce);
+  expect(records.size).toBe(0);
+  expect(
+    await ownerDisclosure(vaultId, 'testnet', pub, request, true, assertCurrent)
+  ).toBe(request.nonce);
+  expect(
+    await ownerDisclosure(
+      vaultId,
+      'testnet',
+      pub,
+      { ...request, nonce: '66'.repeat(32) },
+      true,
+      assertCurrent
+    )
+  ).toBe(request.nonce);
+  await expect(
+    ownerDisclosure(
+      vaultId,
+      'testnet',
+      pub,
+      { ...request, intent: '33'.repeat(32) },
+      true,
+      assertCurrent
+    )
+  ).rejects.toThrow(/different enrollment/);
+  await ownerDisclosure(vaultId, 'testnet', pub, true, true, assertCurrent);
+  await expect(
+    ownerDisclosure(vaultId, 'testnet', pub, request, false, assertCurrent)
+  ).rejects.toThrow(/disclosed/);
+  const imported = {
+    role: 'owner' as const,
+    scheme: 'slh-dsa-shake-128s' as const,
+    publicKey: '75'.repeat(32),
+    secretKey: '12'.repeat(64),
+    ownerMaster: true as const,
+    initialOwnerOpened: true as const,
+  };
+  const row = await saveSentryKey({
+    vaultId,
+    network: 'testnet',
+    label: 'Imported',
+    key: imported,
+    seed,
+    assertCurrent,
+  });
+  await removeSentryKey(vaultId, 'testnet', row.id, assertCurrent);
+  await expect(
+    ownerDisclosure(
+      vaultId,
+      'testnet',
+      imported.publicKey,
+      request,
+      false,
+      assertCurrent
+    )
+  ).rejects.toThrow(/disclosed/);
+});

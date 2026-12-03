@@ -29,6 +29,7 @@ import {
   loadSentryKey,
   removeSentryKey,
   saveSentryKeys,
+  ownerDisclosure,
 } from 'utils/sentry/keyStore';
 import { getSentryNetwork, SENTRY_NETWORKS } from 'utils/sentry/network';
 import { withSentryPersistence } from 'utils/sentry/persistence';
@@ -186,6 +187,18 @@ export class SentryController {
         return loadSentryKey({ vaultId, network, id, seed, assertCurrent });
       },
       network: (scope) => getSentryNetwork(scope.network),
+      ownerDisclosure: async (scope, key, claim, commit, check) => {
+        const id = await getSentryVaultId(scope.rootPublicIdentity);
+        check();
+        return ownerDisclosure(
+          id,
+          getSentryNetwork(scope.network),
+          key,
+          claim,
+          commit,
+          check
+        );
+      },
       captureCollateralAdmission: (scope) =>
         captureSentryCollateralAdmission({
           walletIdentity: scope.rootPublicIdentity,

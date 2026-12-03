@@ -1,4 +1,7 @@
-import { sentryP2MRRoot } from '@sidhujag/sysweb3-sentry/p2mr';
+import {
+  sentryColdKeyCommitment,
+  sentryP2MRRoot,
+} from '@sidhujag/sysweb3-sentry/p2mr';
 import isEqual from 'lodash/isEqual.js';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 
@@ -197,6 +200,16 @@ export class SharedSentryVoteApprovals {
       )
         throw new Error(
           'The selected voting key exposes the current Sentry owner key'
+        );
+      if (
+        pq &&
+        key &&
+        node.boundCollateral &&
+        sentryColdKeyCommitment(request.chain.genesisHash, key.publicKey) ===
+          node.boundCollateral.coldKeyCommitment
+      )
+        throw new Error(
+          'The selected voting key exposes the bound cold collateral key'
         );
       const address =
         key || pq
