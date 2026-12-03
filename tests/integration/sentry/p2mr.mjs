@@ -51,6 +51,7 @@ const request = buildSentryRegistration({
   chain,
   inputs,
   outputs: [{ valueSatoshis: network.collateralSatoshis, scriptHex: cold }],
+  fundingCollateralKeyCommitment: sentryColdKeyCommitment(chain.genesisHash, '45'.repeat(32)),
   collateralOutpoint: { txid: '00'.repeat(32), vout: 0 },
   service: '127.0.0.1:8369',
   pqOwnerCommitment: '50'.repeat(32),
@@ -107,7 +108,15 @@ const host = {
       assert.ok(hex, `Missing fixture transaction ${txid}`);
       return { hex };
     }
-    return { chain, node: metadata.node, boundCollateralRegistration: true, selectedFundingRegistration: true, ...(metadata.registration && { registration: metadata.registration }), allowOwnerPreparation: true };
+    return {
+      chain,
+      node: metadata.node,
+      boundCollateralRegistration: true,
+      fundedRegistration: true,
+      selectedFundingRegistration: true,
+      ...(metadata.registration && { registration: metadata.registration }),
+      allowOwnerPreparation: true,
+    };
   },
   runExclusive: async (work) => work(),
   withSigningMaterial: async (info, work) => {
@@ -336,9 +345,10 @@ delete metadata.registration;
 const paymentRoot = sentryP2MRRoot(chain.genesisHash,'payment','67'.repeat(32));
 const selectedParent=tx.clone();selectedParent.outs[0].script=Buffer.from('5220'+paymentRoot,'hex');
 const selectedInput={txid:selectedParent.getId(),vout:0};transactionsById.set(selectedInput.txid,selectedParent.toHex());
+const selectedColdKey = '69'.repeat(32);
 const fundedSelected=buildSentryRegistration({
-  chain,inputs:[selectedInput],outputs:[{valueSatoshis:network.collateralSatoshis,scriptHex:cold}],
-  fundingOutpoint:selectedInput,fundingCollateralKeyCommitment:sentryColdKeyCommitment(chain.genesisHash,'45'.repeat(32)),
+  chain,inputs:[selectedInput],outputs:[{valueSatoshis:network.collateralSatoshis,scriptHex:'5220'+sentryP2MRRoot(chain.genesisHash,'collateral',selectedColdKey)}],
+  fundingOutpoint:selectedInput,fundingCollateralKeyCommitment:sentryColdKeyCommitment(chain.genesisHash,selectedColdKey),
   collateralOutpoint:{txid:'00'.repeat(32),vout:0}, service:'127.0.0.1:8369',pqOwnerCommitment:'50'.repeat(32),
   pqVotingCommitment:'51'.repeat(32), operatorRewardBasisPoints:0,payoutScript:payout
 });
