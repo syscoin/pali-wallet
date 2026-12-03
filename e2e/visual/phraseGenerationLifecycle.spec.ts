@@ -183,7 +183,7 @@ test.use({ trace: 'off' });
                 exact: true,
               })
               .click();
-            await expect(words).toHaveCount(12);
+            await expect(words).toHaveCount(24);
             await expect(page.getByRole('combobox')).toHaveAccessibleName(
               'Words'
             );
@@ -203,11 +203,11 @@ test.use({ trace: 'off' });
             if (mode !== 'healthy') {
               await page.evaluate(
                 (count) => (window as any).__phraseGeneration.arm(count),
-                mode === 'pending' ? 24 : 12
+                mode === 'pending' ? 12 : 24
               );
               if (mode === 'older') await generate.click();
             }
-            await page.getByRole('combobox').selectOption('24');
+            await page.getByRole('combobox').selectOption('12');
             await expect(page.getByRole('combobox')).toHaveAccessibleName(
               'Words'
             );
@@ -220,7 +220,7 @@ test.use({ trace: 'off' });
                 )
                 .toMatchObject({
                   held: true,
-                  heldResponseCount: mode === 'pending' ? 24 : 12,
+                  heldResponseCount: mode === 'pending' ? 12 : 24,
                   transportError: false,
                   controllerError: false,
                 });
@@ -243,7 +243,7 @@ test.use({ trace: 'off' });
                 exact: true,
               })
               .click();
-            await expect(words).toHaveCount(24);
+            await expect(words).toHaveCount(12);
             if (mode === 'older') {
               await page.evaluate(() =>
                 (window as any).__phraseGeneration.release()
@@ -252,7 +252,7 @@ test.use({ trace: 'off' });
               // Immediate count snapshot cannot poll through a transient stale
               // render or wait for unrelated work to heal the wrong response.
               observations.countAfterOlderReply = await words.count();
-              expect(observations.countAfterOlderReply).toBe(24);
+              expect(observations.countAfterOlderReply).toBe(12);
             }
             await expect(checkbox).not.toBeChecked();
             await expect(next).toBeDisabled();
