@@ -216,6 +216,27 @@ describe('controller status connection lifecycle', () => {
     expect(chrome.runtime.connect).toHaveBeenCalledTimes(1);
   });
 
+  it('retires a focus check immediately when its worker disconnects', async () => {
+    jest.mocked(controllerEmitter).mockResolvedValueOnce(true);
+    const listener = jest.fn();
+    disposers.push(subscribeControllerStatus(listener));
+    await flush();
+    const resumed = deferred<boolean>();
+    jest.mocked(controllerEmitter).mockReturnValueOnce(resumed.promise);
+    hidden();
+    visible();
+    const check = getControllerStatus().resumeCheck;
+    expect(check).toBeDefined();
+    listener.mockClear();
+    ports[0].terminate();
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(getControllerStatus().resumeCheck).toBeUndefined();
+    resumed.resolve(true);
+    await check;
+    expect(getControllerStatus().connectionUnavailable).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
   it('checks each focus return even without a visibility change and removes activation listeners on disposal', async () => {
     jest.mocked(controllerEmitter).mockResolvedValue(true);
     const dispose = subscribe();
