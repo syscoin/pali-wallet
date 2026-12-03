@@ -4,6 +4,7 @@ import Constants from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
 import React, { useEffect, useState } from 'react';
 import { AppState, Linking, Platform, Text, View } from 'react-native';
+import { DEFAULT_GENERATED_PHRASE_WORD_COUNT } from '../../../source/shared/recoveryPhrase.ts';
 import { assertQualificationBuild, parseQualificationLaunch } from './launch-parameters.ts';
 import {
   physicalBuild,
@@ -170,7 +171,9 @@ function QualificationApp() {
       try {
         parameters = await launchParameters();
         const requestedWordCount = 'wordCount' in parameters ? parameters.wordCount : undefined;
-        const expectedWordCount = requestedWordCount ?? 12;
+        const expectedWordCount = parameters.scenario === 'generate'
+          ? requestedWordCount ?? DEFAULT_GENERATED_PHRASE_WORD_COUNT
+          : PUBLIC_PHRASE.split(' ').length;
         if ((parameters.physical?.scenario === 'full_slh') !== (parameters.physical !== undefined && fullSlhConfiguration !== undefined) ||
           fullSlhConfiguration !== undefined && ((parameters.physical ? parameters.scenario !== 'full_slh' : parameters.scenario !== 'import' || parameters.http || parameters.publicPool || parameters.privateProof) ||
           Constants.expoConfig?.extra?.paliPrivateProofQualification !== undefined || publicPoolConfiguration !== undefined || Constants.expoConfig?.extra?.paliHttpQualification !== undefined))
