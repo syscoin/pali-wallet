@@ -55,6 +55,8 @@ export function isSentryAuthorityKey(
   const key = value as SentryAuthorityKey | null;
   return (
     !!key &&
+    (key.initialOwnerOpened === undefined ||
+      (key.initialOwnerOpened === true && key.ownerMaster === true)) &&
     (key.ownerMaster === undefined ||
       (key.ownerMaster === true &&
         key.role === 'owner' &&
@@ -436,25 +438,13 @@ export function createSentryKeyVault(host: ISentryKeyVaultHost) {
       }
     }
     assertCurrent();
-    await host.write(
-      sentryKeyVaultStorageKey(vaultId, network),
-      expected,
-      {
-        ...store,
-        ...(entries.some(({ key }) => key.initialOwnerOpened) && {
-          ownerDisclosures: {
-            ...store.ownerDisclosures,
-            ...Object.fromEntries(
-              entries
-                .filter(({ key }) => key.initialOwnerOpened)
-                .map(({ key }) => [key.publicKey, true as const])
-            ),
-          },
-        }),
-        keys: [...store.keys, ...encrypted],
-      },
-      assertCurrent
-    );
+    const next = { ...store, keys: [...store.keys, ...encrypted] };
+    for (const { key } of entries) {
+      if (key.initialOwnerOpened)
+        next.ownerDisclosures = { ...next.ownerDisclosures, [key.publicKey]: true };
+    }
+    assertSentryKeyStore(next, vaultId, network);
+    await host.write(sentryKeyVaultStorageKey(vaultId, network), expected, next, assertCurrent);
     assertCurrent();
     return encrypted.map(({ summary }) => ({ ...summary }));
   };
