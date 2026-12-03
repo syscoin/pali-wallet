@@ -93,7 +93,15 @@ jest.mock(
     validateSentryOperationRequest: (value: unknown) => structuredClone(value),
     validateSentryManagementRequest: (value: unknown) => structuredClone(value),
     inspectSentryOperation: () => ({ proTxHash: 'ab'.repeat(32) }),
-    inspectSentryManagementOperation: () => ({ proTxHash: 'ab'.repeat(32) }),
+    inspectSentryManagementOperation: (request: { operation: string }) =>
+      request.operation === 'register'
+        ? {
+            fundedCollateral: {
+              outputIndex: 0,
+              scriptHex: '5220' + '12'.repeat(32),
+            },
+          }
+        : { proTxHash: 'ab'.repeat(32) },
     sentryKeyId: () => '11'.repeat(20),
   }),
   { virtual: true }
@@ -713,3 +721,28 @@ it('matches the PQ delegate to the voting root and signs against the reviewed bl
     f.votes.sign({ id: second, password: 'password' })
   ).rejects.toThrow('reviewed funding vote block');
 });
+
+it.each([undefined, false])(
+  'requires the trusted service to advertise committed funded registrations (%s)',
+  async (active) => {
+    const f = fixture();
+    jest.spyOn(f.host, 'readJson').mockResolvedValue({
+      chain,
+      fundedRegistration: active,
+      selectedFundingRegistration: true,
+    });
+    const request = {
+      ...operationRequest,
+      operation: 'register',
+      chain: { ...chain, era: 'pq-v4' },
+      fundedRegistration: true,
+    };
+    await expect(
+      f.operations.prepare(request, 'https://dapp.example', f.scope(), {
+        assertCurrent() {},
+        signal: new AbortController().signal,
+      })
+    ).rejects.toThrow('Funded cold collateral registration is not active');
+    expect(f.runCrypto).not.toHaveBeenCalled();
+  }
+);

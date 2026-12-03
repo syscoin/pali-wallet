@@ -178,6 +178,8 @@ export class SharedSentryOperationApprovals {
       observation.boundCollateralRegistration !== true
     )
       throw new Error('Bound collateral registration is not active');
+    if (funded && observation.fundedRegistration !== true)
+      throw new Error('Funded cold collateral registration is not active');
     if (
       'fundingOutpoint' in request &&
       request.fundingOutpoint &&
