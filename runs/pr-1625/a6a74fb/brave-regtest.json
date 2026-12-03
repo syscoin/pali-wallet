@@ -1,0 +1,670 @@
+{
+  "browser": "Brave 1.100.62 (Chromium 158.0.8127.108)",
+  "fixture": "65 independent inputs on private Syscoin Core regtest with a Blockbook-format adapter, delayed parent reads, and one HTTP 429.",
+  "released_package": "https://github.com/syscoin/pali-wallet/actions/runs/46801832094/artifacts/15566676772",
+  "worker_sha256": {
+    "eaa82d03f5511822c2678f79cd66e66a0bda6ec7": "19470945d2876d3661ed7491fb4f3332be891cae9c5c8cc06a7c4875796e31ba",
+    "a6a74fb2a7926e8f7876e1c5591dbe55772fe3a8": "3cd63354033f07926e78cf17fed27a4be2fcf44a33bee4b6741ed461622d6514"
+  },
+  "app_sha256": {
+    "eaa82d03f5511822c2678f79cd66e66a0bda6ec7": "90b0f3bb5ae0918b9bd00962c3185fe0bf8ccbd58490df0fab3f856c17aa2ca5",
+    "a6a74fb2a7926e8f7876e1c5591dbe55772fe3a8": "241da7e5a2e0a256ede851cde00104bd1157451c136a353d42426461fa76ac5e"
+  },
+  "runs": [
+    {
+      "case": "Switch to a blank tab and return to Send",
+      "source": "eaa82d03f5511822c2678f79cd66e66a0bda6ec7",
+      "run_passed": true,
+      "quote_requests": 1,
+      "background_errors_before_confirmation": [
+        "Error executing method: Error: This transaction approval is no longer current."
+      ],
+      "broadcasts": 0,
+      "confirmed_txid": null,
+      "wallet_shows_confirmed": false,
+      "parent_read_429s": 1,
+      "quote_events": [
+        {
+          "ms": 0,
+          "event": "open",
+          "method": "getEstimateSysTransactionFee"
+        },
+        {
+          "ms": 124,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 0,
+          "total_inputs": 65
+        },
+        {
+          "ms": 2664,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 1,
+          "total_inputs": 65
+        },
+        {
+          "ms": 4665,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 3,
+          "total_inputs": 65
+        },
+        {
+          "ms": 5001,
+          "event": "blur"
+        },
+        {
+          "ms": 6673,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 5,
+          "total_inputs": 65
+        },
+        {
+          "ms": 6789,
+          "event": "local-disconnect",
+          "method": "getEstimateSysTransactionFee"
+        },
+        {
+          "ms": 6790,
+          "event": "focus"
+        }
+      ]
+    },
+    {
+      "case": "Switch to a blank tab and return to Send, then Confirm",
+      "source": "a6a74fb2a7926e8f7876e1c5591dbe55772fe3a8",
+      "run_passed": true,
+      "quote_requests": 1,
+      "background_errors_before_confirmation": [],
+      "broadcasts": 1,
+      "confirmed_txid": "e9e9d04bdaa93fe944c6f47c2b0ca4bff84ebfb3078a377fd709d34b78eb6249",
+      "wallet_shows_confirmed": true,
+      "parent_read_429s": 1,
+      "quote_events": [
+        {
+          "ms": 0,
+          "event": "open",
+          "method": "getEstimateSysTransactionFee"
+        },
+        {
+          "ms": 124,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 0,
+          "total_inputs": 65
+        },
+        {
+          "ms": 2657,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 1,
+          "total_inputs": 65
+        },
+        {
+          "ms": 4667,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 3,
+          "total_inputs": 65
+        },
+        {
+          "ms": 4933,
+          "event": "blur"
+        },
+        {
+          "ms": 6684,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 5,
+          "total_inputs": 65
+        },
+        {
+          "ms": 6729,
+          "event": "focus"
+        },
+        {
+          "ms": 8686,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 7,
+          "total_inputs": 65
+        },
+        {
+          "ms": 10690,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 9,
+          "total_inputs": 65
+        },
+        {
+          "ms": 12698,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 11,
+          "total_inputs": 65
+        },
+        {
+          "ms": 14719,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 13,
+          "total_inputs": 65
+        },
+        {
+          "ms": 16723,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 15,
+          "total_inputs": 65
+        },
+        {
+          "ms": 18727,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 17,
+          "total_inputs": 65
+        },
+        {
+          "ms": 20741,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 19,
+          "total_inputs": 65
+        },
+        {
+          "ms": 22751,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 21,
+          "total_inputs": 65
+        },
+        {
+          "ms": 24748,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 23,
+          "total_inputs": 65
+        },
+        {
+          "ms": 26764,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 25,
+          "total_inputs": 65
+        },
+        {
+          "ms": 28772,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 27,
+          "total_inputs": 65
+        },
+        {
+          "ms": 30786,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 29,
+          "total_inputs": 65
+        },
+        {
+          "ms": 32796,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 31,
+          "total_inputs": 65
+        },
+        {
+          "ms": 34802,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 33,
+          "total_inputs": 65
+        },
+        {
+          "ms": 36805,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 35,
+          "total_inputs": 65
+        },
+        {
+          "ms": 38819,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 37,
+          "total_inputs": 65
+        },
+        {
+          "ms": 40830,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 39,
+          "total_inputs": 65
+        },
+        {
+          "ms": 42837,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 41,
+          "total_inputs": 65
+        },
+        {
+          "ms": 44842,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 43,
+          "total_inputs": 65
+        },
+        {
+          "ms": 46850,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 45,
+          "total_inputs": 65
+        },
+        {
+          "ms": 48860,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 47,
+          "total_inputs": 65
+        },
+        {
+          "ms": 50859,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 49,
+          "total_inputs": 65
+        },
+        {
+          "ms": 52867,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 51,
+          "total_inputs": 65
+        },
+        {
+          "ms": 54871,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 53,
+          "total_inputs": 65
+        },
+        {
+          "ms": 56883,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 55,
+          "total_inputs": 65
+        },
+        {
+          "ms": 58891,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 57,
+          "total_inputs": 65
+        },
+        {
+          "ms": 60892,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 59,
+          "total_inputs": 65
+        },
+        {
+          "ms": 62910,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 61,
+          "total_inputs": 65
+        },
+        {
+          "ms": 64912,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 63,
+          "total_inputs": 65
+        },
+        {
+          "ms": 66927,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 65,
+          "total_inputs": 65
+        },
+        {
+          "ms": 66932,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee"
+        },
+        {
+          "ms": 66932,
+          "event": "local-disconnect",
+          "method": "getEstimateSysTransactionFee"
+        },
+        {
+          "ms": 74153,
+          "event": "blur"
+        },
+        {
+          "ms": 77249,
+          "event": "focus"
+        }
+      ]
+    },
+    {
+      "case": "Back out of Send while input verification is in progress",
+      "source": "a6a74fb2a7926e8f7876e1c5591dbe55772fe3a8",
+      "run_passed": true,
+      "quote_requests": 1,
+      "background_errors_before_confirmation": [],
+      "broadcasts": 0,
+      "confirmed_txid": null,
+      "wallet_shows_confirmed": false,
+      "parent_read_429s": 1,
+      "quote_events": [
+        {
+          "ms": 0,
+          "event": "open",
+          "method": "getEstimateSysTransactionFee"
+        },
+        {
+          "ms": 120,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 0,
+          "total_inputs": 65
+        },
+        {
+          "ms": 2651,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 1,
+          "total_inputs": 65
+        },
+        {
+          "ms": 4669,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 3,
+          "total_inputs": 65
+        },
+        {
+          "ms": 4946,
+          "event": "local-disconnect",
+          "method": "getEstimateSysTransactionFee"
+        }
+      ]
+    },
+    {
+      "case": "Keep Send focused, then Confirm",
+      "source": "eaa82d03f5511822c2678f79cd66e66a0bda6ec7",
+      "run_passed": true,
+      "quote_requests": 1,
+      "background_errors_before_confirmation": [
+        "[MainController] Error fetching UTXO price from http://127.0.0.1:48392: Error: Market unavailable"
+      ],
+      "broadcasts": 1,
+      "confirmed_txid": "61309bd6b8b3544bf41224306637abedd36b7cef0c0680df74d727fc4210f0d3",
+      "wallet_shows_confirmed": true,
+      "parent_read_429s": 1,
+      "quote_events": [
+        {
+          "ms": 0,
+          "event": "open",
+          "method": "getEstimateSysTransactionFee"
+        },
+        {
+          "ms": 122,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 0,
+          "total_inputs": 65
+        },
+        {
+          "ms": 2655,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 1,
+          "total_inputs": 65
+        },
+        {
+          "ms": 4663,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 3,
+          "total_inputs": 65
+        },
+        {
+          "ms": 6669,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 5,
+          "total_inputs": 65
+        },
+        {
+          "ms": 8678,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 7,
+          "total_inputs": 65
+        },
+        {
+          "ms": 10682,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 9,
+          "total_inputs": 65
+        },
+        {
+          "ms": 12687,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 11,
+          "total_inputs": 65
+        },
+        {
+          "ms": 14699,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 13,
+          "total_inputs": 65
+        },
+        {
+          "ms": 16712,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 15,
+          "total_inputs": 65
+        },
+        {
+          "ms": 18724,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 17,
+          "total_inputs": 65
+        },
+        {
+          "ms": 20729,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 19,
+          "total_inputs": 65
+        },
+        {
+          "ms": 22735,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 21,
+          "total_inputs": 65
+        },
+        {
+          "ms": 24744,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 23,
+          "total_inputs": 65
+        },
+        {
+          "ms": 26754,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 25,
+          "total_inputs": 65
+        },
+        {
+          "ms": 28758,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 27,
+          "total_inputs": 65
+        },
+        {
+          "ms": 30776,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 29,
+          "total_inputs": 65
+        },
+        {
+          "ms": 32788,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 31,
+          "total_inputs": 65
+        },
+        {
+          "ms": 34795,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 33,
+          "total_inputs": 65
+        },
+        {
+          "ms": 36802,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 35,
+          "total_inputs": 65
+        },
+        {
+          "ms": 38807,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 37,
+          "total_inputs": 65
+        },
+        {
+          "ms": 40810,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 39,
+          "total_inputs": 65
+        },
+        {
+          "ms": 42817,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 41,
+          "total_inputs": 65
+        },
+        {
+          "ms": 44823,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 43,
+          "total_inputs": 65
+        },
+        {
+          "ms": 46828,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 45,
+          "total_inputs": 65
+        },
+        {
+          "ms": 48833,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 47,
+          "total_inputs": 65
+        },
+        {
+          "ms": 50842,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 49,
+          "total_inputs": 65
+        },
+        {
+          "ms": 52858,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 51,
+          "total_inputs": 65
+        },
+        {
+          "ms": 54866,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 53,
+          "total_inputs": 65
+        },
+        {
+          "ms": 56871,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 55,
+          "total_inputs": 65
+        },
+        {
+          "ms": 58879,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 57,
+          "total_inputs": 65
+        },
+        {
+          "ms": 60884,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 59,
+          "total_inputs": 65
+        },
+        {
+          "ms": 62892,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 61,
+          "total_inputs": 65
+        },
+        {
+          "ms": 64898,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 63,
+          "total_inputs": 65
+        },
+        {
+          "ms": 66915,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee",
+          "inputs_verified": 65,
+          "total_inputs": 65
+        },
+        {
+          "ms": 66919,
+          "event": "message",
+          "method": "getEstimateSysTransactionFee"
+        },
+        {
+          "ms": 66920,
+          "event": "local-disconnect",
+          "method": "getEstimateSysTransactionFee"
+        }
+      ]
+    }
+  ]
+}
