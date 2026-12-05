@@ -546,6 +546,14 @@ it.each([
     expect(
       await c.records.readExact(c.session, owner, transaction.txid)
     ).toEqual(unsignedRecord(transaction));
+    const reopened = new UtxoSignedRecords(c.storage, c.storage);
+    expect(
+      (await reopened.fundingExclusions(c.session, owner)).pending
+    ).toEqual([{ txid: transaction.txid, outpoints: transaction.outpoints }]);
+    const otherAccount = { ...owner, account: { ...owner.account, id: 1 } };
+    expect(
+      (await reopened.fundingExclusions(c.session, otherAccount)).pending
+    ).toEqual([]);
   }
 );
 
@@ -567,6 +575,7 @@ it('retains a trusted acknowledgment for the same owner after reopening', async 
   const outpoints = [{ txid: transaction.outpoints[0].slice(0, 64), vout: 0 }];
   expect(await reopened.fundingExclusions(c.session, owner)).toEqual({
     outpoints,
+    pending: [],
     submitted: new Set(transaction.outpoints),
   });
   expect(
@@ -574,7 +583,7 @@ it('retains a trusted acknowledgment for the same owner after reopening', async 
       ...owner,
       account: { ...owner.account, id: owner.account.id + 1 },
     })
-  ).toEqual({ outpoints, submitted: new Set() });
+  ).toEqual({ outpoints, pending: [], submitted: new Set() });
 });
 
 it('never POSTs when authority is revoked before the durable commit', async () => {
@@ -760,6 +769,7 @@ it('retains unknown transaction metadata, fences ordinary overlap and permits se
   );
   expect(await reopened.fundingExclusions(c.session, owner)).toEqual({
     outpoints: [{ txid: transaction.outpoints[0].slice(0, 64), vout: 0 }],
+    pending: [{ txid: transaction.txid, outpoints: transaction.outpoints }],
     submitted: new Set(),
   });
   await expect(reopened.persist(c.session, replacement)).rejects.toThrow(
@@ -1172,7 +1182,7 @@ it('reads a saved transfer only from its authenticated original route and never 
   ]);
   expect(
     await c.records.fundingExclusions(c.session, c.transaction.owner)
-  ).toEqual({ outpoints: [], submitted: new Set() });
+  ).toEqual({ outpoints: [], pending: [], submitted: new Set() });
 });
 
 it('projects only the canonical exact-byte winner onto its authenticated replacement ancestors', async () => {

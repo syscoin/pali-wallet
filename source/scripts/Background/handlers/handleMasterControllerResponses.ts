@@ -17,6 +17,7 @@ import {
 } from '../../../shared/utxoFundingProgress';
 import {
   isUtxoFundingError,
+  UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED,
   utxoAdmissionNotice,
 } from '../../../shared/utxoSendErrors';
 import { walletTokenReviewError } from '../../../shared/walletTokenReview';
@@ -238,7 +239,8 @@ export const controllerErrorResponse = (
     if (admission.txid) submission.txid = admission.txid;
   }
   if (
-    (error?.code === 'UTXO_SUBMISSION_NOT_DISPATCHED' &&
+    ((error?.code === 'UTXO_SUBMISSION_NOT_DISPATCHED' ||
+      error?.code === UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED) &&
       error.transactionNotBroadcast === true) ||
     ((error?.code === 'UTXO_SUBMISSION_UNKNOWN' ||
       error?.code === 'UTXO_SUBMISSION_RATE_LIMITED') &&

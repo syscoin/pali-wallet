@@ -770,6 +770,20 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       assert.deepEqual(calls.slice(beforeCheck), ['GET /api/v2/', 'GET /api/v2/block-index/0', `GET /api/v2/tx/${txid}`]);
       assert.equal(posted.length, 1);
       assert.equal(state.activeNetwork.url, replacement.endpoint);
+      state.activeNetwork = getUtxoSdkNetwork(network);
+      await t.test('MAX identifies the earlier transfer after a lost acknowledgement', async () => {
+        identityFunding = true;
+        failAck = true;
+        const draft = { amount: '', recipient, max: true };
+        const reviewed = await send.prepare(draft);
+        await assert.rejects(send.confirm(reviewed, { method: 'device' }), { code: 'UTXO_SUBMISSION_UNKNOWN' });
+        const earlierTxid = bitcoin.Transaction.fromHex(posted.at(-1)!).getId();
+        const submissions = posted.length;
+        await assert.rejects(send.prepare(draft), {
+          code: 'UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED', txid: earlierTxid, transactionNotBroadcast: true,
+        });
+        assert.equal(posted.length, submissions);
+      });
     }
     const persisted = (await storage.recovery!.readSnapshot()).records.find(
       (entry) => entry.key === UTXO_SIGNED_RECORD_KEY

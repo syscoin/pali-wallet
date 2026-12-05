@@ -1166,15 +1166,17 @@ export class UtxoSignedRecords {
     const { entries } = await this.load(session);
     const points = new Set<string>();
     const submitted = new Set<string>();
+    const pending: { outpoints: readonly string[]; txid: string }[] = [];
     for (const entry of unresolvedEntries(entries)) {
       if (entry.chain !== chain) continue;
       // An exact POST acknowledgment or raw network observation can set
       // submitted. Locally signed bytes alone only protect the outpoint.
-      const acknowledged =
-        entry.owner === identity && entry.phase === 'submitted';
+      const owned = entry.owner === identity;
+      if (owned && entry.phase === 'pending')
+        pending.push({ txid: entry.txid, outpoints: entry.outpoints });
       for (const point of entry.outpoints) {
         points.add(point);
-        if (acknowledged) submitted.add(point);
+        if (owned && entry.phase === 'submitted') submitted.add(point);
       }
     }
     return {
@@ -1182,6 +1184,7 @@ export class UtxoSignedRecords {
         txid: point.slice(0, 64),
         vout: Number(point.slice(65)),
       })),
+      pending,
       submitted,
     };
   }

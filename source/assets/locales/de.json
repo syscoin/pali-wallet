@@ -510,6 +510,7 @@
     "insufficientFunds": "Unzureichende Mittel",
     "maxBalanceReviewRequired": "Der Kontostand hat sich geändert oder konnte nicht geprüft werden. Prüfe den Transfer und versuche es erneut.",
     "utxoFundingUnavailable": "Die verfügbaren Mittel konnten nicht geprüft werden. Versuche es erneut.",
+    "utxoPreviousSubmissionUnconfirmed": "Eine frühere Transaktion kann diese Mittel noch ausgeben. Prüfe die Aktivitäten oder deinen Blockexplorer.",
     "utxoAlreadyRecorded": "Pali hat diese Transaktion bereits erfasst. Prüfe {{txid}} im Blockexplorer, bevor du es erneut versuchst.",
     "utxoActivityUnavailable": "Pali konnte die lokalen Transaktionsdaten nicht überprüfen. Schließe Pali, öffne es erneut und versuche es noch einmal.",
     "utxoReviewedInputsChanged": "Die verfügbaren Mittel haben sich geändert. Prüfe den Betrag erneut.",
