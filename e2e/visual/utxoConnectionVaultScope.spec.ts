@@ -6,6 +6,7 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import { getBitcoinMainnetNetwork } from '../../source/utils/defaultNetworks';
 import { ellipsis } from '../../source/utils/format';
 import { E2E_CONFIG } from '../harness/config';
 import {
@@ -27,7 +28,7 @@ import {
 
 const SYS_LABEL = 'Syscoin public watch account';
 const BTC_LABEL = 'Bitcoin public watch account';
-const BTC_ORIGIN = 'https://btc1.trezor.io';
+const BTC_ORIGIN = new URL(getBitcoinMainnetNetwork().url).origin;
 
 // Only public identity and permission metadata leave the extension here.
 // Each account is imported through the real UI; no vault/grant is substituted.

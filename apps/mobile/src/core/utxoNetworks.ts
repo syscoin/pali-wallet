@@ -77,13 +77,15 @@ export function projectUtxoRegistration(input: unknown): UtxoNetwork {
       typeof endpoint !== 'string' || canonicalUtxoEndpoint(endpoint) !== endpoint ||
       !isNonBlankNetworkText(name) || !name.isWellFormed() || name.length > 128 || typeof explorer !== 'string')
     return invalid();
-  canonicalUtxoEndpoint(explorer);
+  const explorerUrl = canonicalUtxoEndpoint(explorer);
   // Shipped IDs retain their trusted chain and display identity. Only their
   // verified endpoint may be overridden by the normal network editor.
   if (!isCustomUtxoNetworkId(id)) {
     const original = sdkDefaults[chainId]!;
+    // Saved Bitcoin endpoint overrides contain the formerly shipped explorer.
+    const previousBitcoinExplorer = id === 'bitcoin' && explorerUrl === 'https://btc1.trezor.io';
     if (slip44 !== original.slip44 || backendChain !== original.utxoBackendChain ||
-        name !== original.label || canonicalUtxoEndpoint(explorer) !== canonicalUtxoEndpoint(original.explorer))
+        name !== original.label || (!previousBitcoinExplorer && explorerUrl !== canonicalUtxoEndpoint(original.explorer)))
       return invalid();
   }
   const coin = findUtxoCoinByRegistration(registration);

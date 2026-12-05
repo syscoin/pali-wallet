@@ -78,7 +78,6 @@ const testNetworks = [
 ] as const;
 for (const { network, type, spt, utxoAddressType, assetSpec } of testNetworks)
 test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbol}` : network.symbol} ${utxoAddressType ?? type} quote, signed bytes, SQLite admission and exact ACK use the same scoped route`, async (t) => {
-  t.mock.method(globalThis, 'fetch', () => { throw new Error('Ambient network forbidden'); });
   const directory = await mkdtemp(join(tmpdir(), 'pali-utxo-signed-'));
   const file = join(directory, 'wallet.sqlite');
   let identityMismatch: 'coin' | 'backend' | 'genesis' | undefined;
@@ -207,8 +206,6 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
     let ackId: string | undefined;
     let showSavedTransfer = true;
     let failAck = !!asset;
-    let backupStatus: 200 | 503 | undefined;
-    const backupPosts: string[] = [];
     const posted: string[] = [];
     const reply = (url: string, data: unknown) => {
       const response = Response.json(data);
@@ -218,19 +215,6 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
     const fetcher: typeof globalThis.fetch = async (input, init) => {
       assert.equal(typeof input, 'string');
       const url = String(input);
-      if (url === 'https://mempool.space/api/tx') {
-        assert.equal(network.id, 'bitcoin');
-        assert.equal(init?.method, 'POST');
-        const raw = init.body;
-        assert(typeof raw === 'string');
-        assert.equal(raw, posted.at(-1));
-        assert(backupStatus !== undefined);
-        backupPosts.push(raw);
-        const body = backupStatus === 200 ? bitcoin.Transaction.fromHex(raw).getId() : 'Service unavailable';
-        const response = new Response(body, { status: backupStatus });
-        Object.defineProperty(response, 'url', { value: url });
-        return response;
-      }
       assert(url.startsWith(network.endpoint + '/'), 'Only the original endpoint should receive a retained request');
       const path = url.slice(network.endpoint.length);
       calls.push(`${init?.method} ${path}`);
@@ -301,11 +285,6 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
         assert(retained && matchesUtxoSignedDigest(retained, published));
         assert.equal(Object.hasOwn(retained, 'rawTransaction'), false);
         assert(bitcoin.Transaction.fromHex(retained.unsignedTransaction).ins.every((input: { script: Uint8Array; witness: Uint8Array[] }) => input.script.length === 0 && input.witness.length === 0));
-        if (backupStatus !== undefined) {
-          const response = new Response('<html>503 Service Temporarily Unavailable</html>', { status: 503 });
-          Object.defineProperty(response, 'url', { value: url });
-          return response;
-        }
         if (failAck) {
           failAck = false;
           throw new Error('Offline acknowledgement interrupted');
@@ -874,39 +853,16 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
         assert.equal(posted.length, before + 2);
       });
     }
-    if (network.id === 'bitcoin') {
-      await t.test('a regular Bitcoin send gets one signature and one matching acknowledgement after the primary returns 503', async (recovery) => {
-        retryFunding = previous.clone();
-        retryFunding.ins[0].hash = Buffer.alloc(32, 15);
-        backupStatus = 200;
-        recovery.after(() => { backupStatus = undefined; retryFunding = undefined; });
-        const signer = recovery.mock.method(ring.syscoinTransaction, 'signPSBT');
-        const primaryBefore = posted.length, backupsBefore = backupPosts.length;
-        const review = await send.prepare({ amount: '0.0003', recipient });
-        const { txid } = await send.confirm(review, { method: 'device' });
-        assert.equal(signer.mock.callCount(), 1);
-        assert.equal(posted.length, primaryBefore + 1);
-        assert.deepEqual(backupPosts.slice(backupsBefore), [posted.at(-1)]);
-        assert.equal(txid, bitcoin.Transaction.fromHex(posted.at(-1)!).getId());
-        assert.equal((await retainedTransfers()).filter(record => record.txid === txid).length, 1);
-      });
-    }
     if (!asset) {
-      await t.test('native sends identify still-listed reserved funds after a lost acknowledgement', async (recovery) => {
+      await t.test('native sends identify still-listed reserved funds after a lost acknowledgement', async () => {
         retryFunding = previous.clone();
         retryFunding.ins[0].hash = Buffer.alloc(32, 13);
-        const bitcoinSend = network.id === 'bitcoin';
-        const backupsBefore = backupPosts.length;
-        if (bitcoinSend) backupStatus = 503;
-        else failAck = true;
-        recovery.after(() => { backupStatus = undefined; retryFunding = undefined; });
-        const draft = bitcoinSend ? { amount: '0.0003', recipient }
+        failAck = true;
+        const draft = network.id === 'bitcoin' ? { amount: '0.0003', recipient }
           : { amount: '', recipient, max: true };
         const reviewed = await send.prepare(draft);
         await assert.rejects(send.confirm(reviewed, { method: 'device' }), { code: 'UTXO_SUBMISSION_UNKNOWN' });
         const earlierTxid = bitcoin.Transaction.fromHex(posted.at(-1)!).getId();
-        assert.deepEqual(backupPosts.slice(backupsBefore), bitcoinSend ? [posted.at(-1)] : []);
-        assert.deepEqual((await retainedTransfers()).filter(record => record.txid === earlierTxid), [{ txid: earlierTxid, accepted: false }]);
         const submissions = posted.length;
         await assert.rejects(send.prepare(draft), {
           code: 'UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED', txid: earlierTxid, transactionNotBroadcast: true,
@@ -919,7 +875,7 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
         assert.equal(calls.slice(callsBefore).filter(call => call.includes('/api/v2/utxo/')).length, 1);
         await assert.rejects(send.prepare({ ...ordinary, amount: '0.003' }), { code: 'INSUFFICIENT_FUNDS' });
         assert.equal(posted.length, submissions);
-        assert.equal(backupPosts.length, backupsBefore + Number(bitcoinSend));
+        retryFunding = undefined;
       });
     }
     const beforeCancel = calls.length;

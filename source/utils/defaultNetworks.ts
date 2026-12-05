@@ -1,7 +1,5 @@
 // Default network configurations for frontend use
 // Matches the structure from sysweb3-keyring but avoids importing it in frontend
-import { BITCOIN_MAINNET_BLOCKBOOK_URL } from '../shared/utxoBroadcastRoutes.ts';
-
 import type { INetwork, INetworkType } from '../types/network.ts';
 
 const utxoKind = 'syscoin' as INetworkType.Syscoin;
@@ -36,6 +34,8 @@ export const getSyscoinUTXOTestnetNetwork = (): DefaultUtxoNetwork => ({
   kind: utxoKind,
 });
 
+const bitcoinBlockbook = 'https://blockbook.btc.zelcore.io/';
+
 export const getBitcoinMainnetNetwork = (): DefaultUtxoNetwork => ({
   utxoBackendChain: 'main',
   chainId: 0,
@@ -43,8 +43,8 @@ export const getBitcoinMainnetNetwork = (): DefaultUtxoNetwork => ({
   label: 'Bitcoin',
   coingeckoId: 'bitcoin',
   currency: 'btc',
-  url: BITCOIN_MAINNET_BLOCKBOOK_URL,
-  explorer: BITCOIN_MAINNET_BLOCKBOOK_URL,
+  url: bitcoinBlockbook,
+  explorer: bitcoinBlockbook,
   default: false,
   kind: utxoKind,
 });

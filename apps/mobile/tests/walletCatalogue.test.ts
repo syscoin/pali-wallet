@@ -62,6 +62,30 @@ async function signedStore(f: Awaited<ReturnType<typeof fixture>>) {
     createNativeSignedRecordView(records, session, f.identity.walletFingerprint, { index, type: 'HDAccount', address }, network) };
 }
 
+test('reopens and updates a private catalogue with a Bitcoin endpoint override saved with the previous explorer', async () => {
+  const f = await fixture();
+  try {
+    const bitcoin = getUtxoNetwork('bitcoin');
+    const endpoint = 'https://bitcoin-custom.invalid';
+    const raw = f.sdk.record(f.identity.walletFingerprint);
+    const saved = { ...raw, networks: [...raw.networks, {
+      kind: 'utxo' as const, ...utxoRegistrationData(bitcoin), endpoint, explorer: 'https://btc1.trezor.io/',
+    }] };
+    await f.storage.keyringStorage.set(WALLET_CATALOGUE_KEY, saved);
+    const stored = await f.storage.keyringStorage.get(WALLET_CATALOGUE_KEY);
+    const catalogue = new NativeWalletCatalogue(f.storage.keyringStorage);
+    const before = await catalogue.reconcile(f.identity, current);
+    const network = getUtxoNetwork('bitcoin', before.utxoNetworks);
+    assert.equal(network.endpoint, endpoint);
+    assert.equal(network.explorer, bitcoin.explorer);
+    assert.deepEqual(await f.storage.keyringStorage.get(WALLET_CATALOGUE_KEY), stored);
+    const after = await catalogue.mutate(before.revision, { kind: 'rename', id: 'hd:60:0', label: 'Primary' }, current);
+    const reopened = await new NativeWalletCatalogue(f.storage.keyringStorage).reconcile(f.identity, current);
+    assert.deepEqual(reopened, after);
+    assert.equal(getUtxoNetwork('bitcoin', reopened.utxoNetworks).endpoint, endpoint);
+  } finally { await f.cleanup(); }
+});
+
 test('new wallet catalogue creation is durable, idempotent and exposes no key or fingerprint', async () => {
   const f = await fixture();
   try {

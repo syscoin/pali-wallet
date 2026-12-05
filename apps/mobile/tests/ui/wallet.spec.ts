@@ -1,3 +1,4 @@
+import { getBitcoinMainnetNetwork } from '../../../../source/utils/defaultNetworks';
 import { test, expect } from '@playwright/test';
 
 const watchFixtures = [
@@ -8,7 +9,7 @@ const watchFixtures = [
   },
   {
     id: 'bitcoin', name: 'Bitcoin', coin: 'Bitcoin', symbol: 'BTC', chain: 'main',
-    endpoint: 'https://btc1.trezor.io', address: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4',
+    endpoint: new URL(getBitcoinMainnetNetwork().url).origin, address: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4',
     genesisHash: '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f',
   },
   {

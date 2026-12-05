@@ -24,8 +24,6 @@ Blockchain activity is public. Your address, transaction history, token approval
 
 Selected RPC and Blockbook providers receive the account addresses and transaction queries or broadcasts needed for your actions. UTXO account queries may include an extended public key (xpub). Token discovery, explorers, pricing, network discovery and hardware-support services receive requests depending on the operation. These endpoints can also see your IP address and request timing. Connected dapps receive the public accounts you approve and any signatures you authorize.
 
-With the default Bitcoin mainnet network, a 503 from Blockbook during broadcast sends the same signed transaction to mempool.space for a second attempt. The backup receives the signed transaction only. A custom Bitcoin Blockbook handles its own broadcasts.
-
 ## Private notes
 
 This feature uses four fixed Tornado Classic ETH pools (0.1, 1, 10 and 100 ETH) on Ethereum mainnet; it does not make ordinary wallet activity private. Deposit and direct withdrawal require a signing-capable software HD or imported account. An imported watch-only account can provide context for a relayed withdrawal; hardware and smart accounts are not supported for these operations. Direct withdrawal links the gas payer and recipient publicly. A relayer has its own fees and trust risks. No anonymity or post-quantum privacy is guaranteed.

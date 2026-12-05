@@ -16,7 +16,10 @@ export function projectUtxoChainCatalogue(
   return table.flatMap((coin) => {
     const urls = coin.blockchainLink?.url;
     if (!urls?.length) return [];
-    const rpcUrls = Array.isArray(urls) ? urls : [urls];
+    // Suite's hosted nodes can serve reads while refusing third-party broadcasts.
+    const rpcUrls = (Array.isArray(urls) ? urls : [urls]).filter(
+      (url) => !new URL(url).hostname.endsWith('.trezor.io')
+    );
     const chainId = coin.chainId ?? coin.slip44;
     const name = coin.name || coin.coinLabel;
     const icon =
