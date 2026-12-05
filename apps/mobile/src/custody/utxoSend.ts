@@ -13,6 +13,7 @@ import {
   assertUtxoBuilderFee,
   isPositiveSptAmount,
 } from '../../../../source/utils/syscoinPsbtValues.ts';
+import { verifyPsbtEnvelope } from '../../../../source/wallet/psbtApprovals.ts';
 import { createOwnedUtxoBlockbookRead } from '../../../../source/wallet/utxoBlockbookReads.ts';
 import {
   isPositiveSptGuid,
@@ -122,6 +123,7 @@ export function createNativeUtxoSend(
     view: NativeUtxoReview;
     expires: number;
     binding: Pick<Prepared, 'psbt' | 'review'> & {
+      singleInputValue?: string;
       bindSigned(signed: Parameters<Prepared['bindSigned']>[0]): Pick<ReturnType<Prepared['bindSigned']>, 'record'>;
     };
     predecessor?: UtxoRetainedSubmission;
@@ -198,10 +200,11 @@ export function createNativeUtxoSend(
     readController?.abort();
     const controller = new AbortController();
     readController = controller;
-    await verifyEndpoint(controller.signal, assertCurrent);
+    const rawTxBatch = await verifyEndpoint(controller.signal, assertCurrent);
     const read = createOwnedUtxoBlockbookRead(
       {
         kind: 'wallet',
+        rawTxBatch,
         address: scope.account.address,
         xpub: scope.account.xpub,
         url: scope.network.url,
@@ -443,6 +446,8 @@ export function createNativeUtxoSend(
             {
               assertCurrent: check,
               onFundingProgress,
+              getFundingValue: read.getFundingValue,
+              fetchPreviousTransactions: read.fetchPreviousTransactions,
               fetchPreviousTransaction: (txid) =>
                 syscoinUtils.fetchBackendRawTx(scope.network.url, txid, read),
             }
@@ -490,8 +495,10 @@ export function createNativeUtxoSend(
               if (!retained || retained.signedDigest !== predecessor.signedDigest)
                 throw new CustodyRuntimeError('NOT_READY');
             } else {
+              if (scope.account.type === 'Ledger')
+                await verifyPsbtEnvelope(scope.network, selected.binding.psbt, read, check);
               await read.assertReviewedInputsAvailable(
-                selected.binding.review.outpoints
+                selected.binding.review.outpoints, selected.binding.singleInputValue
               );
             }
             const signed = await authorization.sign(receipt,

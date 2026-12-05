@@ -202,7 +202,7 @@ import {
 import { createPrivateVaultSession } from '../../../wallet/privateVaultInspection';
 import {
   signVerifiedPsbt,
-  verifyPsbtEnvelope,
+  verifyParsedPsbt,
   type PsbtSigningPorts,
   type VerifiedSigningPsbt,
 } from '../../../wallet/psbtApprovals';
@@ -235,6 +235,7 @@ import {
 import {
   createUtxoTransactionBinding,
   extractUtxoSignedTransaction,
+  getSingleInputWalletFeeSummary,
   utxoSubmissionUrl,
   type UtxoSignedScope,
 } from '../../../wallet/utxoSignedBinding';
@@ -3654,7 +3655,7 @@ class MainController {
 
   private utxoWalletReviewMessage(
     scope: string,
-    review: UtxoFeeReview,
+    review: Omit<UtxoWalletFeeReview, 'approvalTag'>,
     envelope: PsbtEnvelope
   ) {
     return new TextEncoder().encode(
@@ -3664,13 +3665,14 @@ class MainController {
         review.unsignedHash,
         envelope.psbt,
         envelope.assets,
+        review.singleInputValue,
       ])
     );
   }
 
   private async attestUtxoWalletReview(
     scope: string,
-    review: UtxoFeeReview,
+    review: Omit<UtxoWalletFeeReview, 'approvalTag'>,
     envelope: PsbtEnvelope
   ): Promise<UtxoWalletFeeReview> {
     this.utxoWalletReviewKey ??= crypto.subtle.generateKey(
@@ -3747,26 +3749,50 @@ class MainController {
       read.assertCurrent();
       if (!result?.psbt) return result;
       const envelope = capturePsbtEnvelope(result.psbt);
-      const { psbt, summary } = await this.verifySyscoinPsbt(
+      // The wallet builds this quote from its own funding read. External PSBTs
+      // use their dedicated approval path and always verify the parents.
+      const walletPsbt = PsbtUtils.fromPali(
         envelope,
-        read,
-        onFundingProgress
+        store.getState().vault.activeNetwork
       );
+      const singleInput =
+        (params.token === null || params.token === undefined) &&
+        !('psbt' in params)
+          ? getSingleInputWalletFeeSummary(
+              walletPsbt,
+              owner,
+              signing.signerType,
+              read.getFundingValue
+            )
+          : undefined;
+      const { psbt, summary } = singleInput
+        ? { psbt: walletPsbt, summary: singleInput }
+        : await this.verifySyscoinPsbt(
+            envelope,
+            read,
+            onFundingProgress,
+            walletPsbt
+          );
       read.assertCurrent();
       signing.assertSoftwareSpend(summary.inputScripts, psbt.txOutputs);
       await this.assertNoSentryCollateralInputs(psbt);
       read.assertCurrent();
       this.assertOrdinaryUtxoInputsCurrent(psbt, signing.context);
-      // The builder reports a numeric fee derived from the funding snapshot.
-      // Never display or authorize it if authenticated prevouts disagree.
+      // The builder fee must match the amount committed by the input or
+      // independently verified from its parent transaction.
       assertUtxoBuilderFee(result.fee, summary.feeSatoshis);
       const utxoFeeReview = await this.attestUtxoWalletReview(
         signing.walletReviewScope,
-        createUtxoTransactionBinding(
-          psbt,
-          summary.feeSatoshis,
-          read.assertCurrent
-        ).review,
+        {
+          ...createUtxoTransactionBinding(
+            psbt,
+            summary.feeSatoshis,
+            read.assertCurrent
+          ).review,
+          ...(singleInput && {
+            singleInputValue: singleInput.inputValuesSatoshis[0],
+          }),
+        },
         envelope
       );
       signing.assertWalletReviewCurrent();
@@ -10930,6 +10956,7 @@ class MainController {
                 feeSatoshis: params.utxoFeeReview.feeSatoshis,
                 unsignedHash: params.utxoFeeReview.unsignedHash,
                 approvalTag: params.utxoFeeReview.approvalTag,
+                singleInputValue: params.utxoFeeReview.singleInputValue,
               })
             : undefined;
         const envelope = ordinary
@@ -10967,10 +10994,14 @@ class MainController {
           this.assertOrdinaryUtxoInputsCurrent(approvedPsbt, signing.context);
         }
 
-        // The wallet HMAC binds the exact witness data checked against the parents at review.
-        // Confirm still reads the selected outpoints immediately before signing.
+        // The wallet HMAC binds the reviewed witness data and any amount
+        // taken from the funding snapshot. Confirm checks it again before signing.
+        // Ledger still requires full parent bytes. Fill its signing read from
+        // verified pages instead of letting the SDK issue a GET for every input.
         const verifiedWitnessPsbt =
-          review && approvedPsbt.data.inputs.every((input) => input.witnessUtxo)
+          review &&
+          signing.signerType !== KeyringAccountType.Ledger &&
+          approvedPsbt.data.inputs.every((input) => input.witnessUtxo)
             ? {
                 psbt: approvedPsbt,
                 summary: {
@@ -10988,6 +11019,7 @@ class MainController {
             isLedger: params.isLedger,
             ...(review && { utxoFeeReview: review }),
             verifyAvailableInputs: ordinary,
+            singleInputValue: review?.singleInputValue,
           },
           signing,
           undefined,
@@ -16201,13 +16233,14 @@ class MainController {
   private verifySyscoinPsbt = async (
     psbtData: any,
     read: ReturnType<typeof createOwnedUtxoBlockbookRead>,
-    onFundingProgress?: (completed: number, total: number) => void
+    onFundingProgress?: (completed: number, total: number) => void,
+    parsedPsbt?: VerifiedSigningPsbt['psbt']
   ) => {
     read.assertCurrent();
     const activeNetwork = store.getState().vault.activeNetwork;
-    return verifyPsbtEnvelope(
+    return verifyParsedPsbt(
       activeNetwork,
-      psbtData,
+      parsedPsbt ?? PsbtUtils.fromPali(psbtData, activeNetwork),
       read,
       read.assertCurrent,
       onFundingProgress
@@ -16631,6 +16664,20 @@ class MainController {
       value.slip44 === context.slip44;
     if (expected && !matches(expected))
       throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
+    const resolveSignerType = (value: typeof account | undefined) => {
+      if (
+        selected.type === KeyringAccountType.Ledger ||
+        value?.isLedgerWallet === true
+      )
+        return KeyringAccountType.Ledger;
+      if (
+        selected.type === KeyringAccountType.Trezor ||
+        value?.isTrezorWallet === true
+      )
+        return KeyringAccountType.Trezor;
+      return selected.type;
+    };
+    const signerType = resolveSignerType(account);
     const { assertCurrent: authorize, signal: approvalSignal } =
       authority ?? {};
     if (
@@ -16663,6 +16710,7 @@ class MainController {
         current.vault.activeAccount.type !== selected.type ||
         currentAccount?.address !== context.account.address ||
         currentAccount?.xpub !== context.account.xpub ||
+        resolveSignerType(currentAccount) !== signerType ||
         current.vault.activeNetwork.chainId !== context.chainId ||
         current.vault.activeNetwork.kind !== context.kind ||
         current.vault.activeNetwork.url !== context.rpcUrl ||
@@ -16681,6 +16729,7 @@ class MainController {
       pin,
       currency,
       context,
+      signerType,
     ]);
     const assertWalletReviewCurrent = () => {
       assertCurrent();
@@ -16695,13 +16744,10 @@ class MainController {
       const current = store.getState().vault;
       if (current.activeNetwork.slip44 !== context.slip44)
         throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
-      const selectedAccount = current.accounts[selected.type]?.[selected.id];
       // Match the SDK's actual device route, never the submitted device flags.
       if (
-        selected.type !== KeyringAccountType.Ledger &&
-        selected.type !== KeyringAccountType.Trezor &&
-        selectedAccount?.isLedgerWallet !== true &&
-        selectedAccount?.isTrezorWallet !== true
+        signerType !== KeyringAccountType.Ledger &&
+        signerType !== KeyringAccountType.Trezor
       )
         assertUtxoSoftwareSpend(context, [
           ...inputScripts,
@@ -16711,6 +16757,7 @@ class MainController {
     assertCurrent();
     return {
       context,
+      signerType,
       assertCurrent,
       walletReviewScope,
       assertWalletReviewCurrent,
@@ -16782,7 +16829,7 @@ class MainController {
     params: Omit<
       Parameters<MainController['signSyscoinPsbt']>[0],
       'expectedContext'
-    > & { verifyAvailableInputs?: boolean },
+    > & { singleInputValue?: string; verifyAvailableInputs?: boolean },
     signing: ReturnType<MainController['captureUtxoSigningContext']>,
     sdk: PsbtSigningPorts['sdk'] = signing.transactions,
     verifiedWitnessPsbt?: VerifiedSigningPsbt
@@ -16847,7 +16894,8 @@ class MainController {
             sdk: {
               async signPSBT(input, signingRead) {
                 await read.assertReviewedInputsAvailable(
-                  utxoInputOutpoints(verified.psbt.txInputs)
+                  utxoInputOutpoints(verified.psbt.txInputs),
+                  params.singleInputValue
                 );
                 return sdk.signPSBT(input, signingRead);
               },

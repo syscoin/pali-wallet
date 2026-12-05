@@ -87,8 +87,8 @@ export async function prepareNativeDappPsbt(request: NativePsbtRequest, lifetime
       lifetime.addEventListener('abort', abort, { once: true });
       const owned = () => { check(); current(); if (signal.aborted || controller.signal.aborted) throw new Error('CONTEXT_CHANGED'); };
       try {
-        owned(); await verifyEndpoint(controller.signal, owned);
-        const read = createOwnedUtxoBlockbookRead({ kind: 'wallet', url: scope.network.url, xpub: scope.account.xpub, address: scope.account.address }, controller.signal, owned, ports.fetch);
+        owned(); const rawTxBatch = await verifyEndpoint(controller.signal, owned);
+        const read = createOwnedUtxoBlockbookRead({ kind: 'wallet', rawTxBatch, url: scope.network.url, xpub: scope.account.xpub, address: scope.account.address }, controller.signal, owned, ports.fetch);
         const result = await operation(read); owned(); return result;
       } finally { signal.removeEventListener('abort', abort); lifetime.removeEventListener('abort', abort); controller.abort(); }
     },

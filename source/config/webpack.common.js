@@ -599,7 +599,7 @@ module.exports = {
         },
         // Share labels and exact amount formatting across Activity, Details and fee reviews.
         transactionDisplay: {
-          test: /[\\/]source[\\/]utils[\\/](?:transactionDisplay|formatSyscoinValue|bigNumberString|syscoinAssetAmount)\.ts$/,
+          test: /[\\/]source[\\/]utils[\\/](?:transactionDisplay|formatSyscoinValue|bigNumberString|syscoinAssetAmount|syscoinPsbtReview)\.ts$/,
           chunks: 'async',
           name: 'transaction-display',
           minChunks: 2,

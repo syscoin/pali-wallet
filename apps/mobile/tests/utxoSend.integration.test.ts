@@ -185,12 +185,13 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       return transaction;
     }) : [];
     let fragmented = false;
+    let omitAssetInfo = false;
     let useCollateral: false | 'asset' | 'fee' = false;
     let quoteFreeFunding = false;
     let identityFunding = false;
     let quoteReplacementFunding = false;
     let feeEstimate = '0.00001024';
-    let fundingSpentElsewhere = false;
+    let fundingChange: 'spent' | 'value' | undefined;
     let reportedConfirmations = 1;
     let reportBlockHash = true;
     const recipient = bitcoin.payments.p2wpkh({
@@ -227,7 +228,15 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
         const status = metadata(network);
         if (identityMismatch === 'coin') status.blockbook.coin = 'Wrong coin';
         if (identityMismatch === 'backend') status.backend.chain = network.backendChain === 'main' ? 'test' : 'main';
-        return reply(url, status);
+        return reply(url, { ...status, blockbook: { ...status.blockbook, ...(fragmented ? { rawTxBatch: true } : {}) } });
+      }
+      if (path === '/api/v2/rawtxs') {
+        assert(fragmented);
+        assert.equal(init?.method, 'POST');
+        const { txids } = JSON.parse(String(init.body));
+        assert.deepEqual([...txids].sort(), fragments.map(tx => tx.getId()).sort());
+        const byId = new Map(fragments.map(tx => [tx.getId(), tx.toHex()]));
+        return reply(url, { transactions: txids.map((txid: string) => ({ txid, hex: byId.get(txid) })) });
       }
       if (path === '/api/v2/block-index/0') return reply(url, { blockHash: identityMismatch === 'genesis' ? 'c'.repeat(64) : network.genesisHash });
       if (path === '/api/v2/estimatefee/1')
@@ -235,18 +244,18 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       if (path === `/api/v2/xpub/${account.xpub}?tokens=used&details=tokens`)
         return reply(url, { tokens: [] });
       if (path === `/api/v2/utxo/${account.xpub}`) {
-        if (fundingSpentElsewhere) return reply(url, []);
+        if (fundingChange === 'spent') return reply(url, []);
         const funding = quoteReplacementFunding ? [replacementFunding] : identityFunding ? [freeFunding] : fragmented ? fragments : quoteFreeFunding ? [previous, freeFunding]
           : useCollateral === 'fee' ? [assetCarrier, feeCollateral]
           : [useCollateral === 'asset' ? collateral : previous];
         return reply(url, funding.map((transaction) => ({
           txid: transaction.getId(),
           vout: 0,
-          value: transaction.outs[0].value.toString(),
+          value: (transaction.outs[0].value + (fundingChange === 'value' ? 1n : 0n)).toString(),
           address: account.address,
           confirmations: 10,
           ...(type === 'HDAccount' ? { path: `m/84'/${network.slip44}'/0'/0/0` } : {}),
-          ...(asset && transaction !== feeCollateral ? { assetInfo: { assetGuid: originalAsset!.assetGuid, value: fragmented ? '10000000' : '200000000' } } : {}),
+          ...(asset && !omitAssetInfo && transaction !== feeCollateral ? { assetInfo: { assetGuid: originalAsset!.assetGuid, value: fragmented ? '10000000' : '200000000' } } : {}),
         })));
       }
       if (path === `/api/v2/tx/${previousId}`)
@@ -403,6 +412,43 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       assert.equal(posted.length, 0);
     }
     identityMismatch = undefined; calls.length = 0;
+    if (network.id === 'bitcoin' || network === litecoinRegistration) {
+      await t.test('a single-input quote must match the funding value returned for the account', async check => {
+        const estimate = ring.syscoinTransaction.getEstimateSysTransactionFee.bind(ring.syscoinTransaction);
+        check.mock.method(ring.syscoinTransaction, 'getEstimateSysTransactionFee', async (...args: Parameters<typeof estimate>) => {
+          const quote = await estimate(...args);
+          const psbt = PsbtUtils.fromPali(quote.psbt, sdkNetwork);
+          const input = psbt.data.inputs[0]!;
+          assert(input.witnessUtxo);
+          input.sighashType = bitcoin.Transaction.SIGHASH_ALL;
+          input.witnessUtxo.value += 1n;
+          return { ...quote, psbt: PsbtUtils.toPali(psbt) };
+        });
+        const signer = check.mock.method(ring.syscoinTransaction, 'signPSBT');
+        await assert.rejects(send.prepare({ amount: '0.0004', recipient }), {
+          code: 'UTXO_REVIEW_FUNDING_CHANGED', transactionNotBroadcast: true,
+        });
+        assert.equal(signer.mock.callCount(), 0);
+        assert.deepEqual(posted, []);
+      });
+      await t.test('MAX verifies both parents individually on an older Blockbook', async () => {
+        quoteFreeFunding = true;
+        const before = calls.length;
+        try {
+          const review = await send.prepare({ amount: '', recipient, max: true });
+          assert(BigInt(review.outputs[0]!.amountSatoshis) > 100000n);
+          const traffic = calls.slice(before);
+          assert.deepEqual(traffic.filter(call => call.startsWith('GET /api/v2/tx/')).sort(),
+            [previousId, freeFundingId].map(txid => 'GET /api/v2/tx/' + txid).sort());
+          assert(!traffic.some(call => call.endsWith('/api/v2/rawtxs')));
+        } finally {
+          send.cancel();
+          quoteFreeFunding = false;
+          calls.length = 0;
+        }
+      });
+    }
+
     if (network.id === 'bitcoin') {
       const core = ring.syscoinTransaction as unknown as { createUnsignedPSBT(input: { feeRateBN: { toString(): string } }): Promise<unknown> };
       const builder = t.mock.method(core, 'createUnsignedPSBT');
@@ -467,6 +513,17 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
         assert(calls.includes(`GET /api/v2/tx/${feeCollateralId}`));
       }
       useCollateral = false;
+      if (network.id === 'syscoin' && type === 'HDAccount') {
+        const start = calls.length;
+        omitAssetInfo = true;
+        try {
+          await assert.rejects(send.prepare({ amount: '0.0004', recipient }), /Asset-bearing PSBT input/);
+          assert(calls.slice(start).includes(`GET /api/v2/tx/${previousId}`));
+          assert.equal(sign.mock.callCount(), 0);
+        } finally {
+          omitAssetInfo = false;
+        }
+      }
       const defaultOptions = await send.prepare({ ...draft, rbf: undefined });
       assert.deepEqual(defaultOptions.transactionOptions, { rbf: true, zdag: false });
       const zdag = await send.prepare(draft);
@@ -482,9 +539,13 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       assert.equal(maximum.outputs.slice(1).some((output) => output.asset), false);
       maxQuote.mock.restore();
       fragmented = true;
+      const fragmentStart = calls.length;
       const large = await send.prepare({ ...draft, amount: assetMaximum, max: true });
       assert.deepEqual(large.transactionOptions, { rbf: true, zdag: false, zdagUnavailable: true });
       assert.equal(large.outputs[0]?.asset?.rawAmount, '200000000');
+      const fragmentReads = calls.slice(fragmentStart);
+      assert.equal(fragmentReads.filter(call => call === 'POST /api/v2/rawtxs').length, 1);
+      assert.equal(fragmentReads.filter(call => call.startsWith('GET /api/v2/tx/')).length, 0);
       fragmented = false;
       assert.equal(sign.mock.callCount(), 0);
       assert.deepEqual(await retainedTransfers(), []);
@@ -692,13 +753,14 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
         send.cancel();
       }
     }
-    if (network.id === 'bitcoin' && type === 'HDAccount') {
-      await t.test('an input spent after review retires the quote before signing', async () => {
+    for (const change of ['spent', 'value'] as const) {
+      const label = change === 'spent' ? 'is spent' : 'has a different value';
+      await t.test(`an input that ${label} after review retires the quote before signing`, async () => {
         const reviewed = await send.prepare({ amount: '0.0004', recipient });
         const sign = t.mock.method(ring.syscoinTransaction, 'signPSBT');
         const priorRecords = await retainedTransfers();
         const callStart = calls.length;
-        fundingSpentElsewhere = true;
+        fundingChange = change;
         try {
           await assert.rejects(send.confirm(reviewed, { method: 'device' }), {
             code: 'UTXO_REVIEW_FUNDING_CHANGED',
@@ -710,7 +772,7 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
           assert.equal(calls.slice(callStart).some(call => call.startsWith('POST')), false);
           assert.deepEqual(await retainedTransfers(), priorRecords);
         } finally {
-          fundingSpentElsewhere = false;
+          fundingChange = undefined;
           sign.mock.restore();
         }
       });
@@ -746,10 +808,33 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       quote({ ...options, txOptions: { rbf: true } }, read));
     await assert.rejects(send.prepare({ amount: '0.0004', recipient, rbf: false }), /UTXO_OPTIONS_CHANGED/);
     wrongOptions.mock.restore();
+    const beforePayment = calls.length;
     review = await send.prepare({ amount: '0.0004', recipient, rbf: false });
     assert.deepEqual(review.transactionOptions, { rbf: false });
+    const beforeSign = calls.length;
     const { txid } = await send.confirm(review, { method: 'device' });
-    assert(bitcoin.Transaction.fromHex(published!).ins.every(({ sequence }: { sequence: number }) => sequence >= 0xfffffffe));
+    const signed = bitcoin.Transaction.fromHex(published!);
+    assert.equal(signed.getId(), txid);
+    assert.equal(signed.ins.length, 1);
+    const input = signed.ins[0];
+    assert(input.sequence >= 0xfffffffe);
+    assert.equal(input.index, 0);
+    assert.equal(Buffer.from(input.hash).reverse().toString('hex'), previousId);
+    const [encodedSignature, publicKey] = input.witness;
+    const hash = bitcoin.crypto.hash160(publicKey);
+    assert.deepEqual(Buffer.from(previous.outs[0].script), Buffer.from(bitcoin.payments.p2wpkh({ hash }).output));
+    const { signature, hashType } = bitcoin.script.signature.decode(encodedSignature);
+    assert.equal(hashType, bitcoin.Transaction.SIGHASH_ALL);
+    const signatureHash = signed.hashForWitnessV0(0, bitcoin.payments.p2pkh({ hash }).output, previous.outs[0].value, hashType);
+    assert(bitcoin.ECPair.fromPublicKey(publicKey).verify(signatureHash, signature));
+    const outputTotal = signed.outs.reduce((sum: bigint, output: { value: bigint }) => sum + output.value, 0n);
+    assert.equal(previous.outs[0].value - outputTotal, BigInt(review.feeSatoshis));
+    const paymentReads = calls.slice(beforePayment);
+    assert(!paymentReads.some(call => call.startsWith('GET /api/v2/tx/') || call.endsWith('/api/v2/rawtxs')));
+    // Each status read belongs to a chain identity check, including the one immediately before dispatch.
+    assert.equal(paymentReads.filter(call => call === 'GET /api/v2/').length,
+      paymentReads.filter(call => call === 'GET /api/v2/block-index/0').length);
+    assert.equal(calls.slice(beforeSign).filter(call => call === `GET /api/v2/utxo/${account.xpub}`).length, 1);
     assert.equal(txid, ackId);
     assert.equal(calls.filter((entry) => entry.startsWith('POST')).length, 1);
     assert.equal(await observeTransfer(txid), 'confirmed');
@@ -823,7 +908,9 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
         replacementTest.after(() => { feeEstimate = '0.00001024'; });
         for (const mode of ['speed-up', 'cancel'] as const)
           await cancelThrottledReview(1, progress => send.prepareReplacement({ txid: originalId, mode }, fee, progress));
+        const beforeReplacement = calls.length;
         const initialReview = await send.prepareReplacement(speedUp, fee);
+        assert(calls.slice(beforeReplacement).includes(`GET /api/v2/tx/${replacementFundingId}`));
         assert.deepEqual(initialReview.outputs[0], original.outputs[0]);
         assert(BigInt(initialReview.feeSatoshis) > BigInt(original.feeSatoshis));
         assert.equal(initialReview.replacement?.previousFeeSatoshis, original.feeSatoshis);

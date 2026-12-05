@@ -46,10 +46,13 @@ for (const custody of ['HDAccount', 'Ledger'] as const) test(`${custody} native 
           authority.assertCurrent(); deviceCalls++;
           const candidate = bitcoin.Psbt.fromBase64(request.psbtBase64);
           const hd = new syscoinUtils.HDSigner(phrase, '', false);
-          candidate.signInput(0, hd.deriveKeypair("m/84'/0'/0'/0/0"));
-          const partial = candidate.data.inputs[0]!.partialSig![0]!;
-          return { fingerprint: Buffer.from(hd.getMasterFingerprint()).toString('hex'), signatures: [{ inputIndex: 0,
-            pubkeyHex: Buffer.from(partial.pubkey).toString('hex'), signatureHex: Buffer.from(partial.signature).toString('hex') }] };
+          candidate.signAllInputs(hd.deriveKeypair("m/84'/0'/0'/0/0"));
+          const signatures = [];
+          for (const [inputIndex, input] of candidate.data.inputs.entries()) {
+            const partial = input.partialSig![0]!;
+            signatures.push({ inputIndex, pubkeyHex: Buffer.from(partial.pubkey).toString('hex'), signatureHex: Buffer.from(partial.signature).toString('hex') });
+          }
+          return { fingerprint: Buffer.from(hd.getMasterFingerprint()).toString('hex'), signatures };
         } },
     } as NativeLedgerTransport['host'], observeDevices: unavailable, dispose: async () => undefined,
   };
@@ -80,17 +83,29 @@ for (const custody of ['HDAccount', 'Ledger'] as const) test(`${custody} native 
     const records = new UtxoSignedRecords(storage.utxoSignedRecords!, storage.utxoSignedRecords!);
     const previous = new bitcoin.Transaction(); previous.addInput(Buffer.alloc(32, 7), 0);
     previous.addOutput(bitcoin.address.toOutputScript(account.address, network.addressNetwork), BigInt(100000));
+    const second = previous.clone(); second.ins[0].hash = Buffer.alloc(32, 9);
+    const parents = custody === 'Ledger' ? [previous, second] : [previous];
     const recipient = bitcoin.payments.p2wpkh({ hash: Buffer.alloc(20, 8), network: network.addressNetwork }).address;
     const reply = (url: string, value: unknown) => { const result = Response.json(value); Object.defineProperty(result, 'url', { value: url }); return result; };
     const fetcher: typeof globalThis.fetch = async (input, init) => {
       const url = String(input); assert(url.startsWith(network.endpoint + '/'));
       const path = url.slice(network.endpoint.length); reads.push(`${init?.method} ${path}`);
-      if (path === '/api/v2/') return reply(url, metadata(network));
+      if (path === '/api/v2/') {
+        const info = metadata(network);
+        return reply(url, { ...info, blockbook: { ...info.blockbook, rawTxBatch: custody === 'Ledger' } });
+      }
       if (path === '/api/v2/block-index/0') return reply(url, { blockHash: wrongGenesis ? 'ab'.repeat(32) : network.genesisHash });
       if (path === '/api/v2/estimatefee/1') return reply(url, { result: '0.00001024' });
       if (path === `/api/v2/xpub/${account.xpub}?tokens=used&details=tokens`) return reply(url, { tokens: [] });
-      if (path === `/api/v2/utxo/${account.xpub}`) return reply(url, [{ txid: previous.getId(), vout: 0,
-        value: '100000', address: account.address, confirmations: 10, path: "m/84'/0'/0'/0/0" }]);
+      if (path === `/api/v2/utxo/${account.xpub}`) return reply(url, parents.map(tx => ({ txid: tx.getId(), vout: 0,
+        value: '100000', address: account.address, confirmations: 10, path: "m/84'/0'/0'/0/0" })));
+      if (path === '/api/v2/rawtxs') {
+        assert.equal(init?.method, 'POST');
+        const { txids } = JSON.parse(String(init.body));
+        assert.deepEqual([...txids].sort(), parents.map(tx => tx.getId()).sort());
+        const raw = new Map(parents.map(tx => [tx.getId(), tx.toHex()]));
+        return reply(url, { transactions: txids.map((txid: string) => ({ txid, hex: raw.get(txid) })) });
+      }
       if (path === `/api/v2/tx/${previous.getId()}`) return reply(url, { hex: previous.toHex() });
       if (path === '/api/v2/sendtx/' && init?.method === 'POST') {
         postCount++; const raw = init.body as string, txid = bitcoin.Transaction.fromHex(raw).getId();
@@ -106,7 +121,7 @@ for (const custody of ['HDAccount', 'Ledger'] as const) test(`${custody} native 
       throw Error(`Unexpected owned route: ${path}`);
     };
     const read = createOwnedUtxoBlockbookRead({ kind: 'wallet', xpub: account.xpub, address: account.address, url: network.endpoint }, lifetime.signal, guard, fetcher);
-    const quote = await ring.syscoinTransaction.getEstimateSysTransactionFee({ amount: '0.0005', receivingAddress: recipient, txOptions: { rbf: true } }, read);
+    const quote = await ring.syscoinTransaction.getEstimateSysTransactionFee({ amount: custody === 'Ledger' ? '0.0015' : '0.0005', receivingAddress: recipient, txOptions: { rbf: true } }, read);
     const candidate = PsbtUtils.fromPali(quote.psbt, sdkNetwork);
     const memo = bitcoin.payments.embed({ data: [Buffer.from('synthetic memo')] }).output!;
     const otherScript = Buffer.from([bitcoin.opcodes.OP_TRUE]);
@@ -134,6 +149,7 @@ for (const custody of ['HDAccount', 'Ledger'] as const) test(`${custody} native 
       await assert.rejects(prepareNativeDappPsbt({ method: 'sys_sign', origin, psbt: quote.psbt }, lifetime.signal, wrongScope), /PSBT_CUSTODY_UNAVAILABLE/);
       assert.equal(reads.length, start + 2);
     }
+    const reviewStart = reads.length;
     const signing = await prepareNativeDappPsbt({ method: 'sys_sign', origin, psbt: quote.psbt }, lifetime.signal, ports);
     assert.equal(sign.mock.callCount(), 0); assert.equal(postCount, 0);
     assert.equal(signing.review.origin, origin); assert(signing.review.outputs.some(output => output.address === recipient));
@@ -141,6 +157,10 @@ for (const custody of ['HDAccount', 'Ledger'] as const) test(`${custody} native 
     assert.deepEqual(Object.keys(signed).sort(), ['assets', 'psbt']);
     assert(PsbtUtils.fromPali(signed, sdkNetwork).extractTransaction().getId());
     assert.equal(sign.mock.callCount(), 1); assert.equal(postCount, 0);
+    if (custody === 'Ledger') {
+      const parentReads = reads.slice(reviewStart).filter(path => path.endsWith('/api/v2/rawtxs') || path.startsWith('GET /api/v2/tx/'));
+      assert.deepEqual(parentReads, ['POST /api/v2/rawtxs', 'POST /api/v2/rawtxs']);
+    }
     assert.deepEqual(signing.disposition(), { transactionNotBroadcast: true }); signing.dispose();
     if (custody === 'HDAccount') {
       const refusal = candidate.clone().setLocktime(1);
