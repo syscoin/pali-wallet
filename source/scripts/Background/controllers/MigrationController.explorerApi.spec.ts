@@ -175,7 +175,10 @@ describe('built-in explorer API upgrade', () => {
       persisted.set('4.0.72', 'migrated');
       persisted.delete('5.0.0');
       const previous = previousBitcoin();
-      const registered = { ...previous, [field]: 'https://private.example/' };
+      const registered = {
+        ...previous,
+        [field]: 'https://blockbook.btc.zelcore.io/',
+      };
       const state = {
         vaultGlobal: { networks: { syscoin: { 0: registered } } },
       };

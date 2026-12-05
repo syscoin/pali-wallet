@@ -66,7 +66,7 @@ test('reopens and updates a private catalogue with a Bitcoin endpoint override s
   const f = await fixture();
   try {
     const bitcoin = getUtxoNetwork('bitcoin');
-    const endpoint = 'https://bitcoin-custom.invalid';
+    const endpoint = 'https://blockbook.btc.zelcore.io';
     const raw = f.sdk.record(f.identity.walletFingerprint);
     const saved = { ...raw, networks: [...raw.networks, {
       kind: 'utxo' as const, ...utxoRegistrationData(bitcoin), endpoint, explorer: 'https://btc1.trezor.io/',

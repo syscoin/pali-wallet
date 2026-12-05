@@ -34,7 +34,7 @@ export const getSyscoinUTXOTestnetNetwork = (): DefaultUtxoNetwork => ({
   kind: utxoKind,
 });
 
-const bitcoinBlockbook = 'https://blockbook.btc.zelcore.io/';
+const bitcoinBlockbook = 'https://btc-wusa1.edge.app/';
 
 export const getBitcoinMainnetNetwork = (): DefaultUtxoNetwork => ({
   utxoBackendChain: 'main',

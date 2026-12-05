@@ -1,3 +1,5 @@
+import { getBitcoinMainnetNetwork } from '../utils/defaultNetworks.ts';
+
 import type { ChainInfo } from './chainCatalogue';
 import type { INetworkType } from '../types/network';
 import type { coins } from '@sidhujag/sysweb3-network';
@@ -14,13 +16,16 @@ export function projectUtxoChainCatalogue(
   table: readonly (typeof coins)[number][]
 ): ChainInfo[] {
   return table.flatMap((coin) => {
-    const urls = coin.blockchainLink?.url;
+    const chainId = coin.chainId ?? coin.slip44;
+    const urls =
+      chainId === 0 && coin.slip44 === 0
+        ? [getBitcoinMainnetNetwork().url]
+        : coin.blockchainLink?.url;
     if (!urls?.length) return [];
     // Suite's hosted nodes can serve reads while refusing third-party broadcasts.
     const rpcUrls = (Array.isArray(urls) ? urls : [urls]).filter(
       (url) => !new URL(url).hostname.endsWith('.trezor.io')
     );
-    const chainId = coin.chainId ?? coin.slip44;
     const name = coin.name || coin.coinLabel;
     const icon =
       coin.coinName?.toLowerCase().replace(/\s+/g, '') ||

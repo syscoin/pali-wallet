@@ -27,11 +27,13 @@ it('keeps the verified testnet name distinct from the ordinary coin name', () =>
   );
 });
 
-it('offers Zelcore for Bitcoin and leaves Namecoin available for a manual URL', () => {
+it('offers only Edge for Bitcoin and leaves Namecoin available for a manual URL', () => {
   const networks = projectUtxoChainCatalogue(coins);
   const bitcoin = networks.find((chain) => chain.coinShortcut === 'BTC')!;
   const namecoin = networks.find((chain) => chain.coinShortcut === 'NMC')!;
-  expect(bitcoin.rpc[0].url).toBe('https://blockbook.btc.zelcore.io');
+  const bitcoinUrl = 'https://btc-wusa1.edge.app/';
+  expect(bitcoin.rpc.map(({ url }) => url)).toEqual([bitcoinUrl]);
+  expect(bitcoin.explorers?.map(({ url }) => url)).toEqual([bitcoinUrl]);
   for (const chain of networks) {
     for (const endpoint of [...chain.rpc, ...(chain.explorers ?? [])]) {
       expect(new URL(endpoint.url).hostname.endsWith('.trezor.io')).toBe(false);
