@@ -1,5 +1,7 @@
 // Default network configurations for frontend use
 // Matches the structure from sysweb3-keyring but avoids importing it in frontend
+import { BITCOIN_MAINNET_BLOCKBOOK_URL } from '../shared/utxoBroadcastRoutes.ts';
+
 import type { INetwork, INetworkType } from '../types/network.ts';
 
 const utxoKind = 'syscoin' as INetworkType.Syscoin;
@@ -41,8 +43,8 @@ export const getBitcoinMainnetNetwork = (): DefaultUtxoNetwork => ({
   label: 'Bitcoin',
   coingeckoId: 'bitcoin',
   currency: 'btc',
-  url: 'https://btc1.trezor.io/',
-  explorer: 'https://btc1.trezor.io/',
+  url: BITCOIN_MAINNET_BLOCKBOOK_URL,
+  explorer: BITCOIN_MAINNET_BLOCKBOOK_URL,
   default: false,
   kind: utxoKind,
 });

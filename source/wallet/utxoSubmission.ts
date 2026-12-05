@@ -6,6 +6,7 @@ import {
   cancelResponseBody,
   checkAborted,
 } from '../shared/boundedHttp.ts';
+import { getUtxoBroadcastBackup } from '../shared/utxoBroadcastRoutes.ts';
 
 import { fetchUtxoRead, waitForUtxoRequestSlot } from './utxoReadRetry.ts';
 import { HASH, RAW_BYTES } from './utxoSignedBundle.ts';
@@ -53,17 +54,26 @@ export function createUtxoSubmissionDisposition() {
       candidate: UtxoDurableSubmission,
       transport: typeof globalThis.fetch
     ): typeof globalThis.fetch {
-      const { url, rawTransaction, txid } = snapshotUtxoSubmission(candidate);
+      const record = snapshotUtxoSubmission(candidate);
+      const { url, rawTransaction, txid } = record;
+      let nextUrl: string | undefined = url;
       return (input, init) => {
         if (
-          !disposition.transactionNotBroadcast ||
-          input !== url ||
+          !nextUrl ||
+          input !== nextUrl ||
+          (input === url && !disposition.transactionNotBroadcast) ||
           init?.method !== 'POST' ||
           init.body !== rawTransaction
         )
           throw new Error('Invalid owned UTXO POST');
+        nextUrl = undefined;
+        if (input !== url) return transport(input, init);
         disposition = Object.freeze({ transactionNotBroadcast: false, txid });
-        return transport(input, init);
+        return transport(input, init).then((response) => {
+          if (response.status === 503 && exactRoute(response, url))
+            nextUrl = getUtxoBroadcastBackup(record)?.url;
+          return response;
+        });
       };
     },
   });
@@ -82,13 +92,17 @@ function submissionError(
   });
 }
 
-/** The SDK owns exact ACK interpretation. This port only bounds the HTTP exchange. */
+function exactRoute(response: Response, url: string): boolean {
+  return response.redirected === false && response.url === url;
+}
+
+/** Bound the HTTP exchange before interpreting a broadcaster's acknowledgment. */
 async function post(
   transport: typeof globalThis.fetch,
   url: string,
   raw: string,
   signal: AbortSignal,
-  onRateLimited: () => void
+  onErrorStatus: (status: number) => void
 ): Promise<Response> {
   const pending = transport(url, {
     method: 'POST',
@@ -103,14 +117,10 @@ async function post(
     return response;
   });
   const response = await abortable(pending, signal);
-  if (!response.ok || response.redirected !== false || response.url !== url) {
+  if (!response.ok || !exactRoute(response, url)) {
     cancelResponseBody(response);
-    if (
-      response.status === 429 &&
-      response.redirected === false &&
-      response.url === url
-    )
-      onRateLimited();
+    if (!response.ok && exactRoute(response, url))
+      onErrorStatus(response.status);
     throw new Error('Blockbook submission response is unavailable');
   }
   const text = await boundedResponseText(response, signal, ACK_BYTES);
@@ -353,7 +363,10 @@ export async function submitReviewedUtxo({
   let admitted = false;
   let preparing = false;
   let attempted = false;
-  let rateLimited = false;
+  let errorStatus: number | undefined;
+  const rememberStatus = (status: number) => {
+    errorStatus = status;
+  };
   let dispatchClosed = false;
   let admissionFailure: unknown;
   try {
@@ -414,14 +427,38 @@ export async function submitReviewedUtxo({
                 url,
                 rawTransaction,
                 controller.signal,
-                () => {
-                  rateLimited = true;
-                }
+                rememberStatus
               );
               release();
               return pending;
             },
           });
+        } catch (error) {
+          const backup = errorStatus === 503 && getUtxoBroadcastBackup(record);
+          if (!backup || !attempted) throw error;
+          // Starting another POST requires the original wallet and review to
+          // still be active. Both attempts share the original dispatch deadline.
+          if (signal) checkAborted(signal);
+          assertCurrent();
+          const response = await post(
+            fetch,
+            backup.url,
+            rawTransaction,
+            controller.signal,
+            rememberStatus
+          );
+          let matches: boolean;
+          if (backup.kind === 'esplora') {
+            matches = (await response.text()).trim() === txid;
+          } else {
+            const result = await response.json();
+            matches =
+              result?.result === txid && !Object.hasOwn(result, 'error');
+          }
+          checkAborted(controller.signal);
+          if (!matches)
+            throw new Error('Invalid backup transaction acknowledgment');
+          return { txid };
         } finally {
           dispatchClosed = true;
         }
@@ -450,10 +487,10 @@ export async function submitReviewedUtxo({
   } catch {
     if (attempted)
       throw submissionError(
-        rateLimited
+        errorStatus === 429
           ? 'UTXO_SUBMISSION_RATE_LIMITED'
           : 'UTXO_SUBMISSION_UNKNOWN',
-        rateLimited
+        errorStatus === 429
           ? 'Blockbook rate limited the submission.'
           : 'Transaction submission could not be verified.',
         false,
