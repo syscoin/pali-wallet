@@ -14,13 +14,17 @@ export const UTXO_FUNDING_UNAVAILABLE = 'UTXO_FUNDING_UNAVAILABLE';
 export const UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED =
   'UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED';
 
-// The SDK reports the native outputs it actually discarded from this sweep.
-// Other local reservations and protected collateral do not explain an empty wallet.
-export function classifyUtxoSweepFundingError(
+// Consult only the inputs observed in this account's current funding snapshot.
+export function classifyUtxoQuoteFundingError(
   error: unknown,
   journal: {
     pending: readonly { outpoints: readonly string[]; txid: string }[];
     submitted: ReadonlySet<string>;
+  },
+  fixed?: {
+    amount: number | string;
+    collateral: readonly { txid: string; vout: number }[];
+    quotedNativeValue: (point: string) => bigint;
   }
 ) {
   if (
@@ -29,14 +33,51 @@ export function classifyUtxoSweepFundingError(
     !('error' in error) ||
     error.error !== true ||
     !('code' in error) ||
-    error.code !== 'INSUFFICIENT_FUNDS' ||
-    !('excludedNativeOutpoints' in error) ||
-    !Array.isArray(error.excludedNativeOutpoints)
+    error.code !== 'INSUFFICIENT_FUNDS'
   )
     return error;
 
-  const excluded = new Set(error.excludedNativeOutpoints);
-  const catchingUp = error.excludedNativeOutpoints.some((point) =>
+  let excluded: Set<string>;
+  if (fixed) {
+    // The SDK reports shortfalls in whole-coin units. Some empty selections
+    // omit the shortfall; then require the full requested value in reservations.
+    const missing = 'shortfall' in error ? error.shortfall : undefined;
+    const shortfall =
+      typeof missing === 'number' && missing > 0
+        ? missing
+        : Number(fixed.amount);
+    const sats = Math.round(shortfall * 1e8);
+    if (!Number.isSafeInteger(sats) || sats <= 0) return error;
+    const protectedPoints = new Set(
+      fixed.collateral.map(({ txid, vout }) => `${txid.toLowerCase()}:${vout}`)
+    );
+    excluded = new Set();
+    let reserved = BigInt(0);
+    for (const record of journal.pending) {
+      for (const point of record.outpoints) {
+        if (
+          excluded.has(point) ||
+          protectedPoints.has(point) ||
+          journal.submitted.has(point)
+        )
+          continue;
+        const value = fixed.quotedNativeValue(point);
+        if (value > BigInt(0)) {
+          excluded.add(point);
+          reserved += value;
+        }
+      }
+    }
+    if (reserved < BigInt(sats)) return error;
+  } else {
+    if (
+      !('excludedNativeOutpoints' in error) ||
+      !Array.isArray(error.excludedNativeOutpoints)
+    )
+      return error;
+    excluded = new Set(error.excludedNativeOutpoints);
+  }
+  const catchingUp = [...excluded].some((point) =>
     journal.submitted.has(point)
   );
   const pending = journal.pending.filter((record) =>

@@ -25,6 +25,7 @@ import { buildExplorerUrl, selectExplorerUrl } from 'utils/strings';
 
 import { EvmTransactionsList } from './components/Transactions/EVM/EvmList';
 import { useEvmActivityHistory } from './components/Transactions/EVM/useEvmActivityHistory';
+import { useUnconfirmedUtxoActivity } from './components/Transactions/UTXO/useUnconfirmedUtxoActivity';
 import { UtxoTransactionsList } from './components/Transactions/UTXO/UtxoList';
 
 export const TransactionsPanel = () => {
@@ -46,6 +47,11 @@ export const TransactionsPanel = () => {
     (state: RootState) => state.vaultGlobal.transactionHistoryStatus
   );
   const scope = useSelector(getWalletNavigationScope);
+  const unconfirmedUtxo = useUnconfirmedUtxoActivity(
+    isBitcoinBased && Boolean(activeAccount?.xpub) && !isSwitchingAccount,
+    scope,
+    accountTransactions.utxoActivityReset?.[activeNetwork.chainId]?.revision
+  );
   const currentHistory =
     historyStatus?.scope.account === scope.account &&
     historyStatus?.scope.network === scope.network
@@ -220,6 +226,7 @@ export const TransactionsPanel = () => {
     : activity.transactions;
   const hasTransactions =
     transactions.length > 0 ||
+    unconfirmedUtxo.length > 0 ||
     (!isBitcoinBased && activity.signedOperations.length > 0);
 
   // ✅ MEMOIZED: Component definitions to prevent recreation
@@ -474,6 +481,7 @@ export const TransactionsPanel = () => {
               {isBitcoinBased ? (
                 <UtxoTransactionsList
                   userTransactions={utxoTransactions}
+                  unconfirmed={unconfirmedUtxo}
                   firstPageHasMore={currentHistory?.explorerHasMore}
                 />
               ) : (

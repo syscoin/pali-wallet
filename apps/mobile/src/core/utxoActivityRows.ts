@@ -18,7 +18,7 @@ export type WithUtxoActivityRead = <T>(
   signal: AbortSignal,
   assertCurrent: () => void,
   read: (source: UtxoActivitySource, owned: AbortSignal, check: () => void) => Promise<T>,
-  refresh?: 'page',
+  refresh?: 'page' | 'local',
 ) => Promise<T>;
 
 function createWindow() {

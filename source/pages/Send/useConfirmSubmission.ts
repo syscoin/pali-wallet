@@ -209,9 +209,11 @@ export const useConfirmSubmission = ({
       attemptRef.current.definitelyNotBroadcast = true;
     } else if (
       attemptRef.current &&
-      error?.code === 'UTXO_SUBMISSION_RATE_LIMITED'
+      (error?.code === 'UTXO_SUBMISSION_UNKNOWN' ||
+        error?.code === 'UTXO_SUBMISSION_RATE_LIMITED')
     ) {
-      attemptRef.current.rateLimited = true;
+      attemptRef.current.rateLimited =
+        error.code === 'UTXO_SUBMISSION_RATE_LIMITED';
       attemptRef.current.utxoTxid = error.txid;
     }
   };

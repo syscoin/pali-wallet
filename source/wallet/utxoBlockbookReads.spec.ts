@@ -1,3 +1,8 @@
+import {
+  classifyUtxoQuoteFundingError,
+  UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED,
+} from '../shared/utxoSendErrors';
+
 import { createOwnedUtxoBlockbookRead } from './utxoBlockbookReads';
 
 const url = 'https://blockbook.invalid';
@@ -349,4 +354,72 @@ it('preserves the Syscoin asset funding envelope and checks its outpoints', asyn
   ).rejects.toMatchObject({
     code: 'UTXO_REVIEW_FUNDING_CHANGED',
   });
+});
+
+it('attributes an ordinary native shortfall only to qualifying reservations in the current quote', async () => {
+  const { signal } = new AbortController();
+  const txid = '42'.repeat(32);
+  const rows = [
+    { txid, vout: 0, value: '600' },
+    { txid, vout: 1, value: 400 },
+    { txid, vout: 2, value: '20000', assetInfo: { assetGuid: '123' } },
+    { txid, vout: 3, value: '20000' },
+    { txid, vout: 3, value: '20000' },
+    { txid, vout: 4, value: '20000' }, // collateral
+    { txid, vout: 5, value: '18446744073709551616' },
+    { txid, vout: 6, value: '20000' }, // an acknowledged competing spend
+    { txid, vout: 7, value: '20000' }, // no matching local reservation
+  ];
+  const transport = jest.fn(async (source: string) =>
+    reply(source, JSON.stringify(rows))
+  );
+  const read = createOwnedUtxoBlockbookRead(
+    scope,
+    signal,
+    () => undefined,
+    transport
+  );
+  const point = (index: number) => `${txid}:${index}`;
+  const earlier = {
+    txid: '71'.repeat(32),
+    outpoints: Array.from({ length: 7 }, (_, index) => point(index)),
+  };
+  const journal = { pending: [earlier], submitted: new Set([point(6)]) };
+  const fixed = {
+    amount: '0.001',
+    quotedNativeValue: read.quotedNativeValue,
+    collateral: [{ txid, vout: 4 }],
+  };
+  const shortfall = {
+    error: true,
+    code: 'INSUFFICIENT_FUNDS',
+    shortfall: 0.00001,
+  };
+  expect(classifyUtxoQuoteFundingError(shortfall, journal, fixed)).toBe(
+    shortfall
+  );
+  await read.fetch(funding, { method: 'GET', signal });
+  expect(
+    classifyUtxoQuoteFundingError(shortfall, journal, fixed)
+  ).toMatchObject({
+    code: UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED,
+    txid: earlier.txid,
+  });
+  const tooMuch = { ...shortfall, shortfall: 0.00001001 };
+  expect(classifyUtxoQuoteFundingError(tooMuch, journal, fixed)).toBe(tooMuch);
+  const outage = { ...shortfall, code: 'UTXO_FUNDING_UNAVAILABLE' };
+  expect(classifyUtxoQuoteFundingError(outage, journal, fixed)).toBe(outage);
+  // Competing pending spends of the same outpoint must not double its value.
+  const overlap = {
+    ...journal,
+    pending: [
+      ...journal.pending,
+      { txid: '72'.repeat(32), outpoints: [point(0)] },
+    ],
+  };
+  expect(classifyUtxoQuoteFundingError(tooMuch, overlap, fixed)).toBe(tooMuch);
+  expect(
+    classifyUtxoQuoteFundingError(shortfall, overlap, fixed)
+  ).not.toHaveProperty('txid');
+  expect(transport).toHaveBeenCalledTimes(1);
 });

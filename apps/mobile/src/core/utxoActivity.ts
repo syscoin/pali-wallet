@@ -5,6 +5,7 @@ import { bindUtxoDetailObservation } from '../../../../source/shared/utxoDetailF
 import { createBlockbookAccountHistory, readHistoryCount } from '../../../../source/shared/blockbookAccountHistory.ts';
 import { mergeFreshBlockbookHistory } from '../../../../source/shared/blockbookHistoryMerge.ts';
 import { selectEvmHistoryRepresentatives } from '../../../../source/shared/evmHistory.ts';
+import type { UnconfirmedUtxoActivity } from '../../../../source/shared/utxoSubmissionActivity.ts';
 import { isPendingZdagActivity } from '../../../../source/shared/utxoActivityStatus.ts';
 import { supportsSptUtxoChain } from '../../../../source/shared/sptInventory.ts';
 import { getTransactionBlockInfo } from '../../../../source/shared/transactionBlockStatus.ts';
@@ -39,7 +40,7 @@ export type UtxoActivityPage = Readonly<{
   context: UtxoActivityContext; page: number; rows: readonly UtxoActivityRow[]; hasMore: boolean; emptyAccount: boolean;
 }>;
 /** Only the authority passes this private canonical source to its trusted reader. */
-export type UtxoActivitySource = Readonly<{ context: UtxoActivityContext; identifier: string; isAccount: boolean; registration?: UtxoNetwork; assertCurrent?: () => void; readSentry?: true; readReplacementKinds?: (txids: readonly string[]) => Promise<ReadonlyMap<string, UtxoReplacementKind>> }>;
+export type UtxoActivitySource = Readonly<{ context: UtxoActivityContext; identifier: string; isAccount: boolean; registration?: UtxoNetwork; assertCurrent?: () => void; readSentry?: true; readUnconfirmedActivity?: () => Promise<readonly UnconfirmedUtxoActivity[]>; readReplacementKinds?: (txids: readonly string[]) => Promise<ReadonlyMap<string, UtxoReplacementKind>> }>;
 export type UtxoActivityDetail = Readonly<{
   txid: string; row: UtxoActivityRow; from: readonly string[]; to: readonly string[];
   readSentryNode?: (signal: AbortSignal, assertCurrent: () => void) => Promise<SentryNodeObservation>;
@@ -309,6 +310,7 @@ export type UtxoActivityOwner = {
   getUtxoActivityContext(): UtxoActivityContext | null;
   getUtxoExplorer(id: UtxoNetworkId): string;
   subscribe(listener: () => void): () => void;
+  readUnconfirmedUtxoActivity?(signal: AbortSignal): Promise<readonly UnconfirmedUtxoActivity[]>;
   readUtxoActivityPage(request: Readonly<{ page: number }>, signal: AbortSignal): Promise<UtxoActivityPage>;
   readUtxoActivityDetail(request: Readonly<{ txid: string }>, signal: AbortSignal): Promise<UtxoActivityDetail>;
   retainUtxoActivityRows(rows: readonly UtxoActivityRow[]): void; releaseUtxoActivity(): void };
@@ -335,6 +337,12 @@ export class UtxoActivity {
   private focused = true;
   /** Retained display pages are not fresh offset coverage after a new prefix. */
   private olderContinuation: number | null = null;
+  private localRows: readonly UtxoActivityRow[] = [];
+  private withLocalRows(indexed: readonly UtxoActivityRow[], local: readonly UtxoActivityRow[]): readonly UtxoActivityRow[] {
+    if (!local.length) return indexed;
+    const seen = new Set(indexed.map(row => row.txid));
+    return Object.freeze([...local.filter(row => !seen.has(row.txid)), ...indexed].slice(0, UTXO_ACTIVITY_LIMITS.displayRows));
+  }
   private pages = new Map<number, { rows: readonly UtxoActivityRow[]; hasMore: boolean; freshPending?: WeakSet<UtxoActivityRow>; refreshed: boolean }>();
   private readonly authority: UtxoActivityOwner;
   private readonly foreground: () => boolean;
@@ -354,7 +362,7 @@ export class UtxoActivity {
     this.detailRequest?.abort(); this.detailRequest = null;
     this.authority.releaseUtxoActivity();
     this.epoch++; this.pending?.request.abort(); this.pending = null;
-    this.olderContinuation = null; this.pages.clear(); this.publish(this.empty());
+    this.localRows = []; this.olderContinuation = null; this.pages.clear(); this.publish(this.empty());
   }
   dispose(): void { this.active = false; this.stop?.(); this.stop = null; this.revoke(); }
   setFocused(value: boolean): void { this.focused = value; if (!value) this.revoke(); else void this.load(); }
@@ -372,6 +380,10 @@ export class UtxoActivity {
     const current = () => this.detailRequest === request && !request.signal.aborted && this.isCurrent(owner) && this.state.detail?.txid === txid;
     this.publish({ ...this.state, detail: Object.freeze({ txid, status: 'loading', row, from: Object.freeze([]), to: Object.freeze([]) }) });
     try {
+      if (this.localRows.includes(row)) {
+        if (current()) this.publish({ ...this.state, detail: Object.freeze({ txid, row, status: 'ready', from: Object.freeze([]), to: Object.freeze([]) }) });
+        return;
+      }
       const result = await this.authority.readUtxoActivityDetail({ txid }, request.signal);
       if (!current()) return;
       this.publish({ ...this.state, detail: Object.freeze({ ...result, status: 'ready' }) });
@@ -388,7 +400,7 @@ export class UtxoActivity {
     clearTimeout(this.pendingRefresh);
     const first = this.pages.get(1);
     if (this.state.status !== 'ready' || this.state.firstPage !== 1 || !this.isCurrent() ||
-        !first?.rows.some(row => first.freshPending?.has(row))) return;
+        !(first?.rows.some(row => first.freshPending?.has(row)) || this.state.rows.some(row => this.localRows.includes(row)))) return;
     this.pendingRefresh = setTimeout(() => {
       if (this.state.detail) this.schedulePendingRefresh();
       else void this.run('poll');
@@ -399,7 +411,7 @@ export class UtxoActivity {
     if (!this.isCurrent() || this.pending && (polling || !this.pending.polling)) return;
     this.pending?.request.abort();
     clearTimeout(this.pendingRefresh);
-    let before = this.state;
+    let before = this.state, localRows = this.localRows;
     const owner = before.context!, epoch = ++this.epoch, pending = new AbortController();
     let page = mode === 'older' ? this.olderContinuation ?? before.page + 1 : mode === 'newer' ? before.firstPage - 1 : 1;
     this.pending = { request: pending, polling };
@@ -413,6 +425,19 @@ export class UtxoActivity {
         this.clearDetail();
         if (!current()) return;
         this.publish({ ...this.state, status: 'loading' });
+      }
+      if (refresh && this.authority.readUnconfirmedUtxoActivity) {
+        const oldLocal = new Set(this.localRows);
+        let records: readonly UnconfirmedUtxoActivity[] = [];
+        try { records = await this.authority.readUnconfirmedUtxoActivity(pending.signal); }
+        catch { /* Public history remains available when local records cannot be read. */ }
+        if (!current()) return;
+        localRows = records.slice(0, UTXO_ACTIVITY_LIMITS.displayRows).map(record => Object.freeze({
+          txid: record.txid, block: null, observedConfirmations: 0, receivedUnits: null, spentUnits: null,
+          netUnits: null, transactionFeeUnits: record.feeSatoshis, hasAssetData: false, zdag: false, assetAmount: null,
+          nativeTransfer: null, ...(record.replacement ? { replacementKind: record.replacement.kind } : {}),
+        }));
+        before = { ...before, rows: this.withLocalRows(before.rows.filter(row => !oldLocal.has(row)), localRows) };
       }
       // Repair revisited offsets within one owner, signal and total deadline.
       for (let read = 0; read < (fillOlder ? UTXO_ACTIVITY_LIMITS.windowPages : 1); read++) {
@@ -461,7 +486,9 @@ export class UtxoActivity {
         for (const [number, saved] of this.pages) this.pages.set(number, { ...saved, rows: saved.rows.filter((row) => retainedRows.has(row)) });
         this.authority.retainUtxoActivityRows(rows);
         if (!current()) return;
-        const next: UtxoActivityState = { status: 'ready', context: owner, rows, detail: null, firstPage, page: lastPage,
+        this.localRows = localRows;
+        const next: UtxoActivityState = { status: 'ready', context: owner,
+          rows: firstPage === 1 ? this.withLocalRows(rows, localRows) : rows, detail: null, firstPage, page: lastPage,
           hasMore: mode === 'older' && !value.hasMore ? false : this.olderContinuation !== null || this.pages.get(lastPage)!.hasMore, hasNewer: firstPage > 1,
           windowed: firstPage > 1 || flattened.length > UTXO_ACTIVITY_LIMITS.displayRows };
         const continueOlder = fillOlder && read + 1 < UTXO_ACTIVITY_LIMITS.windowPages && next.hasMore && !rows.some(row => !seen.has(row.txid));
@@ -480,7 +507,10 @@ export class UtxoActivity {
         return;
       }
     } catch {
-      if (!polling && owned()) this.publish({ ...before, detail: null, status: before.rows.length ? 'stale' : 'unavailable', hasMore: false });
+      if (!polling && owned()) {
+        this.localRows = localRows;
+        this.publish({ ...before, detail: null, status: before.rows.length ? 'stale' : 'unavailable', hasMore: false });
+      }
     } finally {
       clearTimeout(timer); pending.abort();
       if (this.pending?.request === pending) {

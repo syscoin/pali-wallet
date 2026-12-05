@@ -142,8 +142,9 @@ import {
 import { utxoRegistrationDisplayName } from '../../../shared/utxoChainCatalogue';
 import { unionUtxoExclusions } from '../../../shared/utxoExclusions';
 import { createUtxoRegistrationPin } from '../../../shared/utxoRegistration';
-import { classifyUtxoSweepFundingError } from '../../../shared/utxoSendErrors';
+import { classifyUtxoQuoteFundingError } from '../../../shared/utxoSendErrors';
 import { assertUtxoSoftwareSpend } from '../../../shared/utxoSoftwareCustody';
+import { pendingUtxoActivityRow } from '../../../shared/utxoSubmissionActivity';
 import {
   walletTokenReviewError,
   type WalletTokenReviewPayload,
@@ -1531,6 +1532,22 @@ class MainController {
       if (txid) await observeRetainedUtxo({ ...request, txid });
       else await reconcileRetainedUtxo(request);
     });
+  }
+
+  public async getUnconfirmedUtxoActivity(scope: IWalletNavigationScope) {
+    this.assertWalletReadyForSigning();
+    this.assertAssetMutationContext(scope);
+    const signing = this.captureUtxoSigningContext();
+    const { context, keyring, assertWalletReviewCurrent } = signing;
+    const rows = await this.getRetainedUtxoRecords().unconfirmedActivity(
+      { keyring, assertCurrent: assertWalletReviewCurrent },
+      this.utxoRecordOwner(
+        store.getState().vault.activeNetwork,
+        context.account
+      )
+    );
+    this.assertAssetMutationContext(scope);
+    return rows;
   }
 
   public checkRetainedUtxoTransfer(txid: string) {
@@ -3740,9 +3757,18 @@ class MainController {
         .getEstimateSysTransactionFee({ ...params, excludedOutpoints }, read)
         .catch((error) => {
           read.assertCurrent();
-          if (params.nativeSweep === true)
-            throw classifyUtxoSweepFundingError(error, journal);
-          throw error;
+          if (params.token) throw error;
+          throw classifyUtxoQuoteFundingError(
+            error,
+            journal,
+            params.nativeSweep
+              ? undefined
+              : {
+                  amount: params.amount,
+                  collateral,
+                  quotedNativeValue: read.quotedNativeValue,
+                }
+          );
         });
       read.assertCurrent();
       if (!result?.psbt) return result;
@@ -10684,20 +10710,11 @@ class MainController {
     // Handle ITxid type for UTXO transactions (returned by sendTransaction)
     if ('txid' in tx && Object.keys(tx).length === 1) {
       // This is an ITxid, create a minimal transaction object
-      const minimalTx: Partial<ISysTransaction> = {
-        txid: tx.txid,
-        blockTime: Math.floor(Date.now() / 1000),
-        confirmations: 0,
-        blockHash: '',
-        blockHeight: 0,
-        fees: '0',
-        hex: '',
-        value: '0',
-        valueIn: '0',
-        version: 0,
-        vin: [],
-        vout: [] as any,
-      };
+      const minimalTx = pendingUtxoActivityRow(
+        tx.txid,
+        Math.floor(Date.now() / 1000),
+        '0'
+      );
 
       store.dispatch(
         setSingleTransactionToState({

@@ -402,7 +402,7 @@ export interface KeyringRuntime extends CustodyRuntime {
     assertOwner: () => void,
     assertView: () => void,
     read: (source: UtxoActivitySource & { readonly readSentry?: never }, signal: AbortSignal, check: () => void) => Promise<T>,
-    refresh?: 'page',
+    refresh?: 'page' | 'local',
   ): Promise<T>;
   /** Selected software key only, consumed by the context-bound secret presentation flow. */
   readonly keyExport?: NativeHdKeyExportRuntime<NativePrivateAuthentication>;
@@ -7567,6 +7567,7 @@ export function createKeyringRuntimeFactory(
             check();
             const owner = { chainId: network.chainId, slip44: network.slip44, genesisHash: network.genesisHash,
               account: { id: selected.index, type: selected.type, xpub: identifier } };
+            const localRecords = refresh === 'local' ? utxoRecords : undefined;
             const records = refresh === 'page' ? utxoRecords : undefined;
             const readReplacementKinds = records && (async (txids: readonly string[]) => {
               check();
@@ -7580,6 +7581,9 @@ export function createKeyringRuntimeFactory(
             const result = await read(Object.freeze({ context: expected, identifier: parsed.identifier,
               isAccount: parsed.kind === 'account', registration: network, assertCurrent: assertScope,
               ...(readReplacementKinds ? { readReplacementKinds } : {}),
+              ...(localRecords ? { readUnconfirmedActivity: () => localRecords.unconfirmedActivity(
+                { keyring: transactionRecordKeyring(ring, check), assertCurrent: check }, owner,
+              ) } : {}),
             }), signal, check);
             await dataBinding(captured, check);
             if (refresh === 'page') reconcilePublicUtxo(network, { id: selected.index, type: selected.type, xpub: identifier }, assertScope);

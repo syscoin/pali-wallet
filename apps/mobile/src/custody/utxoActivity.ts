@@ -1,5 +1,5 @@
 import type { UtxoActivityContext, UtxoActivityOwner, UtxoActivityReader } from '../core/utxoActivity.ts';
-import { UtxoActivityRows } from '../core/utxoActivityRows.ts';
+import { UtxoActivityRows, type WithUtxoActivityRead } from '../core/utxoActivityRows.ts';
 import { findUtxoNetwork } from '../core/utxoNetworks.ts';
 import { CustodyOperationError, type NativeCustodyAuthority } from './authority.ts';
 import type { KeyringRuntime } from './keyringRuntime.ts';
@@ -27,7 +27,7 @@ export function createNativeUtxoActivity(
     return { context, catalogue, network, selected };
   };
   const getUtxoActivityContext = () => capture()?.context ?? null;
-  const rows = new UtxoActivityRows(reader, getUtxoActivityContext, (signal, assertView, read, refresh) => {
+  const withRead: WithUtxoActivityRead = (signal, assertView, read, refresh) => {
     const owner = capture();
     if (!owner) return Promise.reject(new CustodyOperationError('NOT_READY'));
     const assertOwner = () => {
@@ -37,7 +37,8 @@ export function createNativeUtxoActivity(
           live.account.address !== address) throw new CustodyOperationError('CANCELLED');
     };
     return owner.selected.withUtxoActivityRead(owner.context, signal, assertOwner, assertView, read, refresh);
-  });
+  };
+  const rows = new UtxoActivityRows(reader, getUtxoActivityContext, withRead);
   return Object.freeze<NativeUtxoActivity>({
     getUtxoActivityContext,
     getUtxoExplorer(id) {
@@ -56,6 +57,13 @@ export function createNativeUtxoActivity(
         assertCurrent();
       } finally { request.abort(); }
     },
+    readUnconfirmedUtxoActivity: (signal) => withRead(signal, () => {
+      if (signal.aborted) throw new CustodyOperationError('CANCELLED');
+    }, async (source, _owned, check) => {
+      const records = await source.readUnconfirmedActivity?.() ?? [];
+      check();
+      return records;
+    }, 'local'),
     readUtxoActivityPage: rows.readUtxoActivityPage,
     readUtxoActivityDetail: rows.readUtxoActivityDetail,
     retainUtxoActivityRows: rows.retainUtxoActivityRows,

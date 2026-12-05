@@ -554,6 +554,23 @@ it.each([
     expect(
       (await reopened.fundingExclusions(c.session, otherAccount)).pending
     ).toEqual([]);
+    expect(await reopened.unconfirmedActivity(c.session, owner)).toEqual([
+      { txid: transaction.txid, feeSatoshis: transaction.feeSatoshis },
+    ]);
+    expect(await reopened.unconfirmedActivity(c.session, otherAccount)).toEqual(
+      []
+    );
+    expect(
+      await reopened.unconfirmedActivity(c.session, {
+        ...owner,
+        genesisHash: 'f'.repeat(64),
+      })
+    ).toEqual([]);
+    await reopened.clearScope(c.session, owner);
+    expect(await reopened.unconfirmedActivity(c.session, owner)).toEqual([]);
+    expect(
+      (await reopened.fundingExclusions(c.session, owner)).outpoints
+    ).toEqual([]);
   }
 );
 
@@ -654,6 +671,7 @@ it('releases only a fresh reservation when the dispatch closes without POST', as
   expect(
     (await c.records.fundingExclusions(c.session, owner)).outpoints
   ).toEqual([]);
+  expect(await c.records.unconfirmedActivity(c.session, owner)).toEqual([]);
   const replacement = record(0xfffffffc);
   await expect(
     c.records.persist(c.session, replacement)

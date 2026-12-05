@@ -38,6 +38,7 @@ import {
   type Entry,
   type Summary,
 } from './utxoSignedBundle.ts';
+import type { UnconfirmedUtxoActivity } from '../shared/utxoSubmissionActivity.ts';
 import type { IEncryptedPrivateRecord } from '@sidhujag/sysweb3-keyring';
 import type { Transaction } from 'bitcoinjs-lib';
 
@@ -1187,6 +1188,38 @@ export class UtxoSignedRecords {
       pending,
       submitted,
     };
+  }
+
+  /** Match funding exclusions even after the account switches Blockbook endpoints. */
+  async unconfirmedActivity(
+    session: UtxoRecordSession,
+    owner: UtxoRecordOwner
+  ): Promise<UnconfirmedUtxoActivity[]> {
+    const identity = ownerId(owner);
+    // Admission removes ordinary transfers which failed before dispatch.
+    const { entries, version } = await this.exclusive(() =>
+      this.readBundle(session)
+    );
+    if (version !== 2) return [];
+    const rows: UnconfirmedUtxoActivity[] = [];
+    for (const entry of unresolvedEntries(entries)) {
+      if (entry.owner !== identity) continue;
+      const record = await this.readEntry(session, entry);
+      if (record.operation !== 'wallet') continue;
+      rows.push({
+        txid: entry.txid,
+        feeSatoshis: record.feeSatoshis,
+        ...(record.replacementKind &&
+          record.replacementOf && {
+            replacement: {
+              kind: record.replacementKind,
+              originalTxid: record.replacementOf,
+            },
+          }),
+      });
+    }
+    guard(session);
+    return rows.reverse();
   }
 
   async list(

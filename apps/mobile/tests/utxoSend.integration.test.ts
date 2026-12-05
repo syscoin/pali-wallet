@@ -188,6 +188,7 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
     let useCollateral: false | 'asset' | 'fee' = false;
     let quoteFreeFunding = false;
     let identityFunding = false;
+    let retryFunding: InstanceType<typeof bitcoin.Transaction> | undefined;
     let quoteReplacementFunding = false;
     let feeEstimate = '0.00001024';
     let fundingSpentElsewhere = false;
@@ -236,7 +237,7 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
         return reply(url, { tokens: [] });
       if (path === `/api/v2/utxo/${account.xpub}`) {
         if (fundingSpentElsewhere) return reply(url, []);
-        const funding = quoteReplacementFunding ? [replacementFunding] : identityFunding ? [freeFunding] : fragmented ? fragments : quoteFreeFunding ? [previous, freeFunding]
+        const funding = retryFunding ? [retryFunding] : quoteReplacementFunding ? [replacementFunding] : identityFunding ? [freeFunding] : fragmented ? fragments : quoteFreeFunding ? [previous, freeFunding]
           : useCollateral === 'fee' ? [assetCarrier, feeCollateral]
           : [useCollateral === 'asset' ? collateral : previous];
         return reply(url, funding.map((transaction) => ({
@@ -249,6 +250,8 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
           ...(asset && transaction !== feeCollateral ? { assetInfo: { assetGuid: originalAsset!.assetGuid, value: fragmented ? '10000000' : '200000000' } } : {}),
         })));
       }
+      if (retryFunding && path === `/api/v2/tx/${retryFunding.getId()}`)
+        return reply(url, { hex: retryFunding.toHex() });
       if (path === `/api/v2/tx/${previousId}`)
         return reply(url, { hex: previous.toHex() });
       if (path === `/api/v2/tx/${freeFundingId}`)
@@ -771,19 +774,6 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       assert.equal(posted.length, 1);
       assert.equal(state.activeNetwork.url, replacement.endpoint);
       state.activeNetwork = getUtxoSdkNetwork(network);
-      await t.test('MAX identifies the earlier transfer after a lost acknowledgement', async () => {
-        identityFunding = true;
-        failAck = true;
-        const draft = { amount: '', recipient, max: true };
-        const reviewed = await send.prepare(draft);
-        await assert.rejects(send.confirm(reviewed, { method: 'device' }), { code: 'UTXO_SUBMISSION_UNKNOWN' });
-        const earlierTxid = bitcoin.Transaction.fromHex(posted.at(-1)!).getId();
-        const submissions = posted.length;
-        await assert.rejects(send.prepare(draft), {
-          code: 'UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED', txid: earlierTxid, transactionNotBroadcast: true,
-        });
-        assert.equal(posted.length, submissions);
-      });
     }
     const persisted = (await storage.recovery!.readSnapshot()).records.find(
       (entry) => entry.key === UTXO_SIGNED_RECORD_KEY
@@ -861,6 +851,31 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
           ...recordOwner, account: { ...recordOwner.account, id: recordOwner.account.id + 1 },
         }, submissionUrl, labelled), new Map());
         assert.equal(posted.length, before + 2);
+      });
+    }
+    if (!asset) {
+      await t.test('native sends identify still-listed reserved funds after a lost acknowledgement', async () => {
+        retryFunding = previous.clone();
+        retryFunding.ins[0].hash = Buffer.alloc(32, 13);
+        failAck = true;
+        const draft = network.id === 'bitcoin' ? { amount: '0.0003', recipient }
+          : { amount: '', recipient, max: true };
+        const reviewed = await send.prepare(draft);
+        await assert.rejects(send.confirm(reviewed, { method: 'device' }), { code: 'UTXO_SUBMISSION_UNKNOWN' });
+        const earlierTxid = bitcoin.Transaction.fromHex(posted.at(-1)!).getId();
+        const submissions = posted.length;
+        await assert.rejects(send.prepare(draft), {
+          code: 'UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED', txid: earlierTxid, transactionNotBroadcast: true,
+        });
+        const callsBefore = calls.length;
+        const ordinary = { amount: '0.0004', recipient: account.address };
+        await assert.rejects(send.prepare(ordinary), {
+          code: 'UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED', txid: earlierTxid, transactionNotBroadcast: true,
+        });
+        assert.equal(calls.slice(callsBefore).filter(call => call.includes('/api/v2/utxo/')).length, 1);
+        await assert.rejects(send.prepare({ ...ordinary, amount: '0.003' }), { code: 'INSUFFICIENT_FUNDS' });
+        assert.equal(posted.length, submissions);
+        retryFunding = undefined;
       });
     }
     const beforeCancel = calls.length;
