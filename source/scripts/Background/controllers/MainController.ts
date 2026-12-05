@@ -142,6 +142,7 @@ import {
 import { utxoRegistrationDisplayName } from '../../../shared/utxoChainCatalogue';
 import { unionUtxoExclusions } from '../../../shared/utxoExclusions';
 import { createUtxoRegistrationPin } from '../../../shared/utxoRegistration';
+import { classifyUtxoSweepFundingError } from '../../../shared/utxoSendErrors';
 import { assertUtxoSoftwareSpend } from '../../../shared/utxoSoftwareCustody';
 import {
   walletTokenReviewError,
@@ -479,7 +480,6 @@ import {
 import {
   assertNoRecentAcknowledgedInputOverlap,
   createUtxoAcknowledgedInputs,
-  utxoNetworkCatchingUpError,
   utxoInputOutpoints,
   type UtxoAcknowledgedInputs,
 } from 'utils/utxoAcknowledgedInputs';
@@ -3740,20 +3740,8 @@ class MainController {
         .getEstimateSysTransactionFee({ ...params, excludedOutpoints }, read)
         .catch((error) => {
           read.assertCurrent();
-          if (
-            params.nativeSweep === true &&
-            journal.submitted.size > 0 &&
-            error?.error === true &&
-            error.code === 'INSUFFICIENT_FUNDS' &&
-            Array.isArray(error.excludedNativeOutpoints)
-          ) {
-            if (
-              error.excludedNativeOutpoints.some((point: string) =>
-                journal.submitted.has(point)
-              )
-            )
-              throw utxoNetworkCatchingUpError();
-          }
+          if (params.nativeSweep === true)
+            throw classifyUtxoSweepFundingError(error, journal);
           throw error;
         });
       read.assertCurrent();

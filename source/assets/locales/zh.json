@@ -510,6 +510,7 @@
     "insufficientFunds": "余额不足",
     "maxBalanceReviewRequired": "余额已变化或无法验证。请核对转账信息后重试。",
     "utxoFundingUnavailable": "无法验证可用资金。请重试。",
+    "utxoPreviousSubmissionUnconfirmed": "之前的交易仍可能花费这些资金。请查看活动记录或区块浏览器。",
     "utxoAlreadyRecorded": "Pali 已记录这笔交易。请先在区块浏览器中查看 {{txid}}，再决定是否重试。",
     "utxoActivityUnavailable": "Pali 无法验证本地交易记录。请关闭并重新打开 Pali，然后重试。",
     "utxoReviewedInputsChanged": "可用资金已变化。请重新确认金额。",

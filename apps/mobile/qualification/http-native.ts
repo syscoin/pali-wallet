@@ -224,8 +224,9 @@ export async function qualifyNativeHttp(options: Readonly<{
     assert(await read({ kind: 'utxo', endpoint }, 'usd', owner) === null);
     // A fast transport failure also aborts in cleanup, but proves no deadline.
     assert(quoteSignal?.aborted && !owner.aborted && performance.now() - started >= 7_500);
-    await query(`${STALLED_QUOTE_ROUTE}-closed`);
   }, 11_000);
+  // The quote owns its deadline. Verify the socket close in a separately bounded request.
+  await query(`${STALLED_QUOTE_ROUTE}-closed`);
   currentCase = 'public-snapshot-bridge';
   await qualifyNativeSnapshot(options.snapshotTransport, `http://127.0.0.1:${launch.port}`,
     detail => { snapshotObservation.current = detail; });

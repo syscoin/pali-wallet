@@ -248,6 +248,30 @@ it('preserves the typed exponent draft when returning and normalizes the next qu
   expect(confirmations()[0][1].state.tx.amount).toBe('0.0001');
 });
 
+it('opens Activity with the previous transaction ID when an attempted send holds the MAX inputs', async () => {
+  render(<SendSys />);
+  await fillAmount('1');
+  fireEvent.click(screen.getByRole('button', { name: 'send.max' }));
+  const txid = 'ab'.repeat(32);
+  mockEmitter.mockRejectedValueOnce({
+    code: 'UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED',
+    transactionNotBroadcast: true,
+    txid,
+  });
+  await act(async () => mockForm.submit());
+  await waitFor(() =>
+    expect(mockNavigate).toHaveBeenCalledWith('/home?tab=activity', {
+      replace: true,
+    })
+  );
+  expect(mockAlert.error).toHaveBeenCalledWith(
+    `send.utxoPreviousSubmissionUnconfirmed\nsend.transactionId: ${txid}`,
+    expect.anything()
+  );
+  expect(estimateCalls()[0][1][0].nativeSweep).toBe(true);
+  expect(confirmations()).toHaveLength(0);
+});
+
 it('keeps typed full-balance exponent as bounded subtract-fee, not live sweep', async () => {
   mockState.vault.accounts.HDAccount[0].balances.syscoin = '1';
   render(<SendSys />);

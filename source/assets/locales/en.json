@@ -510,6 +510,7 @@
     "insufficientFunds": "Insufficient funds",
     "maxBalanceReviewRequired": "Balance changed or could not be verified. Review the transfer and try again.",
     "utxoFundingUnavailable": "Couldn’t verify available funds. Try again.",
+    "utxoPreviousSubmissionUnconfirmed": "A previous transaction may still spend these funds. Check Activity or your block explorer.",
     "utxoAlreadyRecorded": "Pali already recorded this transaction. Check {{txid}} in the block explorer before trying again.",
     "utxoActivityUnavailable": "Pali couldn’t verify its local transaction records. Close and reopen Pali, then try again.",
     "utxoReviewedInputsChanged": "Available funds changed. Review the amount again.",

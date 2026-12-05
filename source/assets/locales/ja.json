@@ -510,6 +510,7 @@
     "insufficientFunds": "残高不足",
     "maxBalanceReviewRequired": "残高が変更されたか確認できませんでした。送信内容を確認して、もう一度お試しください。",
     "utxoFundingUnavailable": "利用可能な資金を確認できませんでした。もう一度お試しください。",
+    "utxoPreviousSubmissionUnconfirmed": "以前の取引でこの資金が使用される可能性があります。アクティビティまたはブロックエクスプローラーで確認してください。",
     "utxoAlreadyRecorded": "この取引はすでに Pali に記録されています。再試行する前にブロックエクスプローラーで {{txid}} を確認してください。",
     "utxoActivityUnavailable": "端末に保存された取引記録を確認できませんでした。Pali を閉じてから開き直し、もう一度お試しください。",
     "utxoReviewedInputsChanged": "利用可能な資金が変わりました。金額をもう一度確認してください。",
