@@ -9,6 +9,7 @@ import { useLocation } from 'react-router-dom';
 
 //todo: update with the new function
 
+import { UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED } from '../../shared/utxoSendErrors';
 import { TransactionType } from '../../types/transactions';
 import { PaliWhiteSmallIconSvg, ArrowDownSvg } from 'components/Icon/Icon';
 import { Button, Fee, Icon, Tooltip } from 'components/index';
@@ -45,6 +46,10 @@ import {
 } from 'utils/syscoinAssetAmount';
 import { getRefreshedSyscoinAssetSelection } from 'utils/syscoinAssetSelection';
 import { sanitizeErrorMessage } from 'utils/syscoinErrorSanitizer';
+import {
+  utxoMessageWithTxid,
+  utxoTxidToast,
+} from 'utils/utxoRateLimitFeedback';
 import { isValidSYSAddress } from 'utils/validations';
 
 import {
@@ -724,6 +729,19 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
         } catch (error: any) {
           if (!isCurrentPreparation()) return;
           setIsLoading(false);
+
+          if (error?.code === UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED) {
+            navigate('/home?tab=activity', { replace: true });
+            alert.error(
+              utxoMessageWithTxid(
+                t,
+                t('send.utxoPreviousSubmissionUnconfirmed'),
+                error.txid
+              ),
+              utxoTxidToast
+            );
+            return;
+          }
 
           // Create transaction values object for centralized error handling
           const basicTxValues = {

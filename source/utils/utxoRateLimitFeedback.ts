@@ -2,7 +2,14 @@ import type { TFunction } from 'i18next';
 import type { ToastOptions } from 'react-toastify';
 
 export function utxoRateLimitMessage(t: TFunction, txid?: string) {
-  const message = t('transactions.replay.rateLimited');
+  return utxoMessageWithTxid(t, t('transactions.replay.rateLimited'), txid);
+}
+
+export function utxoMessageWithTxid(
+  t: TFunction,
+  message: string,
+  txid?: string
+) {
   return typeof txid === 'string' && /^[a-f0-9]{64}$/.test(txid)
     ? `${message}\n${t('send.transactionId')}: ${txid}`
     : message;

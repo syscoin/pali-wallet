@@ -1,6 +1,9 @@
+import { utxoNetworkCatchingUpError } from '../shared/utxoSendErrors.ts';
+
+export { UTXO_NETWORK_CATCHING_UP } from '../shared/utxoSendErrors.ts';
+
 /** A short UI catch-up fence, not an assertion about consensus spendability. */
 export const UTXO_ACKNOWLEDGED_INPUTS_WINDOW_MS = 2 * 60 * 1000;
-export const UTXO_NETWORK_CATCHING_UP = 'UTXO_NETWORK_CATCHING_UP';
 
 export type UtxoAcknowledgedReplacement = Readonly<{
   kind: 'speed-up' | 'cancel';
@@ -110,14 +113,6 @@ export const getRecentAcknowledgedInputOutpoints = (
   }
   return outpoints;
 };
-
-export const utxoNetworkCatchingUpError = () =>
-  Object.assign(
-    new Error(
-      'The network is still updating your previous transaction. Please try again shortly.'
-    ),
-    { code: UTXO_NETWORK_CATCHING_UP, transactionNotBroadcast: true }
-  );
 
 /** Ordinary Send only. Explicit external PSBT/RBF approval remains unchanged. */
 export const assertNoRecentAcknowledgedInputOverlap = (

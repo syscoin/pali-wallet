@@ -235,11 +235,16 @@ function cookieControl() {
     return result;
   };
 }
-test('actual loopback fixture exercises all helper cases and independent server evidence (Node control)', async () => {
+test('a delayed close acknowledgment still proves every HTTP case and the stalled quote deadline', async () => {
   const fixture = await createHttpFixture(); fixture.begin(expected.token);
   try {
     const value = await qualifyNativeHttp({ snapshotTransport: snapshotFixtureControl, launch: { port: fixture.port, token: expected.token }, build,
-      walletFetch: (url, init) => fetch(url, { ...init, headers: paliHttpHeaders(init.headers), credentials: 'omit', redirect: 'error' }), cookieFetch: cookieControl(),
+      walletFetch: async (url, init) => {
+        const response = await fetch(url, { ...init, headers: paliHttpHeaders(init.headers), credentials: 'omit', redirect: 'error' });
+        // iOS may deliver the independent close response after the quote's own deadline has passed.
+        if (url.includes('/quote-stalled-closed?')) await new Promise(resolve => setTimeout(resolve, 4000));
+        return response;
+      }, cookieFetch: cookieControl(),
       phase: 'create', scenario: 'import', platform: 'ios', sessionId: report().sessionId, networkCalls: () => 0 });
     assertHttpReport(value, expected);
     assertAudit(fixture.snapshot(expected.token), expected.token, fixture.port);

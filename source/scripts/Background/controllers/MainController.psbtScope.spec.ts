@@ -49,6 +49,7 @@ import {
 import { webcrypto } from 'crypto';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 
+import { UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED } from '../../../shared/utxoSendErrors';
 import * as utxoReplacement from '../../../wallet/utxoReplacement';
 import {
   UtxoSignedRecords,
@@ -59,6 +60,7 @@ import {
   captureDappUtxoSubmission,
   watchApprovalSubmission,
 } from '../handlers/approvalSubmission';
+import { controllerErrorResponse } from '../handlers/handleMasterControllerResponses';
 import store from 'state/store';
 import { INetworkType, KeyringAccountType } from 'types/network';
 import { clearTransactionNavigationState } from 'utils/navigationState';
@@ -332,6 +334,7 @@ describe('PSBT approval context', () => {
     wallet.getRetainedUtxoRecords = jest.fn(() => ({
       fundingExclusions: jest.fn(async () => ({
         outpoints: [],
+        pending: [],
         submitted: new Set(),
       })),
       admit: async (
@@ -1301,6 +1304,7 @@ describe('PSBT approval context', () => {
       wallet.getRetainedUtxoRecords.mockReturnValue({
         fundingExclusions: jest.fn(async () => ({
           outpoints: journal,
+          pending: [],
           submitted: new Set(),
         })),
       });
@@ -1337,24 +1341,49 @@ describe('PSBT approval context', () => {
   );
 
   it.each([
-    ['journal match', true, '01'.repeat(32) + ':0', true],
-    ['signed or unknown', true, '01'.repeat(32) + ':0', false],
-    ['protected collateral', true, '02'.repeat(32) + ':0', false],
-    ['other outpoint', true, '01'.repeat(32) + ':1', false],
-    ['ordinary send', false, '01'.repeat(32) + ':0', false],
-    ['empty wallet', true, undefined, false],
+    ['acknowledged', true, '01'.repeat(32) + ':0', UTXO_NETWORK_CATCHING_UP],
+    [
+      'uncertain',
+      true,
+      '01'.repeat(32) + ':0',
+      UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED,
+    ],
+    [
+      'overlapping uncertain replacements',
+      true,
+      '01'.repeat(32) + ':0',
+      UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED,
+    ],
+    [
+      'acknowledged competing transaction',
+      true,
+      '01'.repeat(32) + ':0',
+      UTXO_NETWORK_CATCHING_UP,
+    ],
+    ['another account', true, '01'.repeat(32) + ':0', undefined],
+    ['protected collateral', true, '02'.repeat(32) + ':0', undefined],
+    ['other outpoint', true, '01'.repeat(32) + ':1', undefined],
+    ['ordinary send', false, '01'.repeat(32) + ':0', undefined],
+    ['empty wallet', true, undefined, undefined],
   ] as const)(
-    'classifies an empty native quote using only observed journal exclusions (%s)',
-    async (scenario, nativeSweep, observed, catchingUp) => {
-      const pending = { txid: '01'.repeat(32), vout: 0 };
+    'classifies an empty native quote using only matching account exclusions (%s)',
+    async (scenario, nativeSweep, observed, expectedCode) => {
+      const input = { txid: '01'.repeat(32), vout: 0 };
       const collateral = { txid: '02'.repeat(32), vout: 0 };
+      const point = input.txid + ':0';
+      const prior = { txid: '03'.repeat(32), outpoints: [point] };
+      const pending = scenario === 'another account' ? [] : [prior];
+      if (scenario === 'overlapping uncertain replacements')
+        pending.push({ ...prior, txid: '04'.repeat(32) });
+      const acknowledged =
+        scenario === 'acknowledged' ||
+        scenario === 'acknowledged competing transaction';
+
       wallet.getRetainedUtxoRecords.mockReturnValue({
         fundingExclusions: jest.fn(async () => ({
-          outpoints: [pending],
-          submitted:
-            scenario === 'signed or unknown'
-              ? new Set()
-              : new Set([`${pending.txid}:${pending.vout}`]),
+          outpoints: [input],
+          pending: scenario === 'acknowledged' ? [] : pending,
+          submitted: acknowledged ? new Set([point]) : new Set(),
         })),
       });
       wallet.getProtectedSentryOutpoints.mockResolvedValue([collateral]);
@@ -1362,6 +1391,7 @@ describe('PSBT approval context', () => {
         error: true,
         code: 'INSUFFICIENT_FUNDS',
         message: 'No native UTXOs are available to sweep.',
+        txid: 'ff'.repeat(32),
         ...(observed && { excludedNativeOutpoints: [observed] }),
       };
       keyring.syscoinTransaction.getEstimateSysTransactionFee.mockRejectedValueOnce(
@@ -1371,16 +1401,28 @@ describe('PSBT approval context', () => {
         amount: '1',
         nativeSweep,
       });
-      if (catchingUp)
+      if (expectedCode) {
         await expect(result).rejects.toMatchObject({
-          code: UTXO_NETWORK_CATCHING_UP,
+          code: expectedCode,
           transactionNotBroadcast: true,
         });
-      else await expect(result).rejects.toBe(insufficient);
+        if (expectedCode === UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED) {
+          const response = await result.catch((error: unknown) =>
+            controllerErrorResponse(error)
+          );
+          expect(response.error).toEqual({
+            code: expectedCode,
+            message: expect.any(String),
+            transactionNotBroadcast: true,
+            ...(scenario === 'uncertain' && { txid: prior.txid }),
+          });
+        }
+      } else await expect(result).rejects.toBe(insufficient);
       expect(
         keyring.syscoinTransaction.getEstimateSysTransactionFee
       ).toHaveBeenCalledTimes(1);
       expect(keyring.syscoinTransaction.signPSBT).not.toHaveBeenCalled();
+      expect(keyring.syscoinTransaction.sendTransaction).not.toHaveBeenCalled();
     }
   );
 
@@ -1389,6 +1431,7 @@ describe('PSBT approval context', () => {
     wallet.getRetainedUtxoRecords.mockReturnValue({
       fundingExclusions: jest.fn(async () => ({
         outpoints: [pending],
+        pending: [],
         submitted: new Set([`${pending.txid}:${pending.vout}`]),
       })),
     });

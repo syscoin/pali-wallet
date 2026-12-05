@@ -1,6 +1,7 @@
 import { readPublicSyscoinFee } from '@sidhujag/sysweb3-keyring/cjs/transactions/syscoin-core.js';
 import { AUTOMATIC_FEE, chooseUtxoFeeRate, snapshotUtxoFeeChoice, utxoFeeRateUnits, type UtxoFeeChoice } from '../../../../source/shared/transactionFeeChoice.ts';
 import { SENTRY_NETWORKS } from '../../../../source/shared/sentryNetworks.ts';
+import { classifyUtxoSweepFundingError } from '../../../../source/shared/utxoSendErrors.ts';
 import { unionUtxoExclusions } from '../../../../source/shared/utxoExclusions.ts';
 import { reviewUtxoTransactionOptions, snapshotUtxoRbf, type UtxoTransactionOptions } from '../../../../source/shared/utxoTransactionOptions.ts';
 import type { createNativeSentryCollateral } from './sentryNodeManagement.ts';
@@ -377,13 +378,12 @@ export function createNativeUtxoSend(
         }
         try {
           const read = await ownedRead(check, amount.kind === 'spt');
-          const { outpoints: retainedOutpoints } =
-            await records.fundingExclusions(
-              { ...session, assertCurrent: check },
-              owner
-            );
+          const journal = await records.fundingExclusions(
+            { ...session, assertCurrent: check }, owner
+          );
+          const nativeSweep = max && amount.kind === 'native';
           const excludedOutpoints = unionUtxoExclusions(
-            retainedOutpoints,
+            journal.outpoints,
             await protectedPoints(check)
           );
           check();
@@ -405,10 +405,12 @@ export function createNativeUtxoSend(
                     },
                   }
                 : {}),
-              ...(max && amount.kind === 'native' ? { nativeSweep: true, isMax: true } : {}),
+              ...(nativeSweep ? { nativeSweep: true, isMax: true } : {}),
             },
             read
-          );
+          ).catch(error => {
+            throw nativeSweep ? classifyUtxoSweepFundingError(error, journal) : error;
+          });
           check();
           const payment: UtxoWalletPayment =
             amount.kind === 'spt'
