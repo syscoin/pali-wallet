@@ -1,4 +1,12 @@
-import { utxoNetworkCatchingUpError } from '../utils/utxoAcknowledgedInputs.ts';
+export const UTXO_NETWORK_CATCHING_UP = 'UTXO_NETWORK_CATCHING_UP';
+
+export const utxoNetworkCatchingUpError = () =>
+  Object.assign(
+    new Error(
+      'The network is still updating your previous transaction. Please try again shortly.'
+    ),
+    { code: UTXO_NETWORK_CATCHING_UP, transactionNotBroadcast: true }
+  );
 
 export const UTXO_REVIEW_FUNDING_CHANGED = 'UTXO_REVIEW_FUNDING_CHANGED';
 export const UTXO_FUNDING_UNAVAILABLE = 'UTXO_FUNDING_UNAVAILABLE';
