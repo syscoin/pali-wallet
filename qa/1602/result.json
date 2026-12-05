@@ -1,0 +1,29 @@
+{
+  "inputCount": 60,
+  "httpStatus": 429,
+  "broadcastPosts": 1,
+  "witnessSignaturesVerified": 60,
+  "signingDispatchesBeforeRetry": 1,
+  "signingDispatchesAfterRetry": 1,
+  "additionalPostsOnRetry": 0,
+  "submittedTxid": "4ab20e98f6896c429134ae835c11c498d7b55bec0683bfb2b98a593e52e920ef",
+  "retryAlert": "A previous transaction may still spend these funds. Check Activity or your block explorer. Transaction ID: 4ab20e98f6896c429134ae835c11c498d7b55bec0683bfb2b98a593e52e920ef",
+  "quotes": [
+    {
+      "nativeSweep": true,
+      "hasPsbt": true
+    },
+    {
+      "nativeSweep": true,
+      "hasPsbt": false,
+      "errorCode": "UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED"
+    }
+  ],
+  "activityRoute": "#/home?tab=activity",
+  "originalTxLookupsWithNotFound": 0,
+  "screenshots": [
+    "01-submission-429.png",
+    "02-max-retry-activity.png"
+  ],
+  "parentLookups": 60
+}
