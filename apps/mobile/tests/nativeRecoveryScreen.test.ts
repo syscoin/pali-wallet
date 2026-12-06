@@ -289,7 +289,7 @@ for (const order of ['parent-first', 'child-first'] as const) test(`actual Nativ
     async openSmartAccountModules() { throw Error('Modules are outside this fixture'); },
     async openSlhDsaManagement() { throw Error('SLH is outside this fixture'); },
     canUseWalletAuthenticator: () => false,
-    guardianRecovery: { supportsPasskeys: () => false, hasIntent: () => false, async open() { throw Error('Unavailable in this fixture'); } },
+    guardianRecovery: { hasIntent: () => false, async open() { throw Error('Unavailable in this fixture'); } },
     authority: { getSnapshot: () => state, getCatalogue: () => null, supportsAccountManagement: () => false,
       async getAuthenticationStatus() { return { deviceAuth: 'ready', credentialPresent: true };  },
       async initialize() {}, subscribe: () => () => {}, lock() {}, async dispose() { state = { ...state, phase: 'disposed' }; } },
@@ -425,7 +425,7 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
     async openSlhDsaManagement() { throw Error('SLH is outside this fixture'); },
     canUseWalletAuthenticator: () => false,
     ...(guardianActivity ? { async readGuardianRecovery() { throw Error('Recovery data is outside this fixture'); } } : {}),
-    guardianRecovery: { supportsPasskeys: () => false, hasIntent: () => false, async open() { throw Error('Unavailable in this fixture'); } },
+    guardianRecovery: { hasIntent: () => false, async open() { throw Error('Unavailable in this fixture'); } },
     ...(deviceUnlock ? { authentication } : {}),
     async configureDeviceUnlock(enabled: boolean, signal: AbortSignal, authentication: NativePrivateAuthenticationScope, check: () => void) {
       check(); configurations.push({ enabled, signal, authentication });

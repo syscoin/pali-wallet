@@ -130,7 +130,7 @@ async function fixture(withSlhCache = false) {
   const underlyingStorage = await openWalletStorage(ports);
   const storage = underlyingStorage;
   const factory = createKeyringRuntimeFactory({ isAuthenticationActive: owner => prompt?.signal === owner && !owner.aborted, credentialPort: credentials,
-    privacyServiceSettings: null, passkeys: null, slhExecution: withSlhCache ? {
+    privacyServiceSettings: null, slhExecution: withSlhCache ? {
     open() { throw Error('No signing context belongs to this removal fixture'); },
     async purgePublicCache(namespace, guard) {
       guard(); assert.equal(owner.getSnapshot().phase, 'disposed'); assert.equal(rings.some(ring => ring.isUnlocked()), false);
@@ -190,7 +190,7 @@ async function fixture(withSlhCache = false) {
     failCredentialRemoval(value: 'before' | 'after' | undefined) { credentialFailure = value; },
     async reopenRuntime() {
       return await createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort: credentials,
-        privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null,
+        privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null,
         ensureCryptoReady: async () => undefined, loadSdk: async () => sdk,
         openStorage: () => openWalletStorage(ports),
       }).open() as KeyringRuntime;
@@ -484,7 +484,7 @@ for (const interruption of ['cancel', 'cancel-during-retirement', 'lock', 'expir
         assert.equal(created, 2);
         const authority = new NativeCustodyAuthority({ async open() {
           nextStorage = await openWalletStorage(f.ports);
-          nextRuntime = await createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null,
+          nextRuntime = await createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null,
             ensureCryptoReady: async () => undefined, openStorage: async () => nextStorage!,
           }).open() as KeyringRuntime;
           return nextRuntime;

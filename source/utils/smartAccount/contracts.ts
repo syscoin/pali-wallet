@@ -36,7 +36,6 @@ export type PaliAuthenticatorModuleId =
   | 'composite'
   | 'ecdsa'
   | 'guardian-recovery'
-  | 'p256-webauthn'
   | 'slh-dsa';
 
 export type PaliSmartAccountAuthenticatorId = Exclude<
@@ -46,7 +45,6 @@ export type PaliSmartAccountAuthenticatorId = Exclude<
 
 export type PaliModuleRegistryEntry = {
   addresses: Partial<Record<number, string>>;
-  capability?: 'p256-precompile';
   displayName: string;
   id: PaliAuthenticatorModuleId;
   kind: 'builtin';
@@ -77,10 +75,6 @@ export const PALI_ERC7579_FACTORY_ADDRESSES: Partial<Record<number, string>> =
 export const PALI_ECDSA_VALIDATOR_ADDRESSES: Partial<Record<number, string>> =
   {};
 
-export const PALI_P256_WEBAUTHN_VALIDATOR_ADDRESSES: Partial<
-  Record<number, string>
-> = {};
-
 export const PALI_COMPOSITE_VALIDATOR_ADDRESSES: Partial<
   Record<number, string>
 > = {};
@@ -93,14 +87,6 @@ export const PALI_GUARDIAN_RECOVERY_MODULE_ADDRESSES: Partial<
 > = {};
 
 export const PALI_MODULE_REGISTRY: PaliModuleRegistryEntry[] = [
-  {
-    addresses: PALI_P256_WEBAUTHN_VALIDATOR_ADDRESSES,
-    capability: 'p256-precompile',
-    displayName: 'Passkey',
-    id: 'p256-webauthn',
-    kind: 'builtin',
-    moduleType: ERC7579_MODULE_TYPE_VALIDATOR,
-  },
   {
     addresses: PALI_ECDSA_VALIDATOR_ADDRESSES,
     displayName: 'ECDSA',
@@ -185,17 +171,6 @@ export const PALI_ECDSA_VALIDATOR_ABI = [
   VALIDATOR_VALIDATE_USER_OP_WITH_SENDER_ABI,
 ] as const;
 
-export const PALI_P256_WEBAUTHN_VALIDATOR_ABI = [
-  VALIDATOR_IS_INITIALIZED_ABI,
-  VALIDATOR_IS_MODULE_TYPE_ABI,
-  VALIDATOR_IS_VALID_SIGNATURE_WITH_SENDER_ABI,
-  'function onInstall(bytes data)',
-  'function onUninstall(bytes data)',
-  'function authData(address account) view returns ((bytes32 publicKeyX,bytes32 publicKeyY,bytes32 rpIdHash,bytes32 originHash,uint256 originLength))',
-  VALIDATOR_VALIDATE_USER_OP_ABI,
-  VALIDATOR_VALIDATE_USER_OP_WITH_SENDER_ABI,
-] as const;
-
 export const PALI_COMPOSITE_VALIDATOR_ABI = [
   'function childValidators(address account) view returns (address[])',
   VALIDATOR_IS_INITIALIZED_ABI,
@@ -266,9 +241,6 @@ export const getPaliSmartAccountFactoryAddress = (chainId: number): string =>
   PALI_ERC7579_FACTORY_ADDRESSES[chainId] ||
   getPaliCanonicalFactoryAddress(chainId);
 
-export const getPaliP256WebAuthnValidatorAddress = (chainId: number): string =>
-  getPaliModuleAddress(chainId, 'p256-webauthn');
-
 export const getPaliSmartAccountFactory = (
   chainId: number,
   provider: Provider
@@ -289,9 +261,6 @@ export const paliGuardianRecoveryModuleInterface = new Interface(
 );
 export const paliEcdsaValidatorInterface = new Interface(
   PALI_ECDSA_VALIDATOR_ABI
-);
-export const paliP256WebAuthnValidatorInterface = new Interface(
-  PALI_P256_WEBAUTHN_VALIDATOR_ABI
 );
 export const paliCompositeValidatorInterface = new Interface(
   PALI_COMPOSITE_VALIDATOR_ABI

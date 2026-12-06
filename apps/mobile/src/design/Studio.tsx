@@ -750,7 +750,7 @@ function AuthContent({ kind }: { kind: AccountKind }) {
                 { title: 'Account', detail: 'Smart account · sample' },
                 {
                   title: 'Signing policy',
-                  detail: 'Configured owner / passkey / module',
+                  detail: 'Configured owner / module',
                 },
               ]
         }

@@ -1449,7 +1449,7 @@ export const SendConfirm = () => {
         }
       };
 
-      const assertPasskeyTokenRecipientAllowed = async () => {
+      const assertSmartAccountTokenRecipientAllowed = async () => {
         const blacklistResult = (await submitEmitter(
           ['wallet', 'checkAddressBlacklist'],
           [destinationTo]
@@ -1740,7 +1740,7 @@ export const SendConfirm = () => {
         case TransactionType.ERC1155:
           if (activeAccount.isSmartAccount && activeAccount.smartAccount) {
             try {
-              await assertPasskeyTokenRecipientAllowed();
+              await assertSmartAccountTokenRecipientAllowed();
               const data = smartAccountQuote.executions[0].data;
               await submitSmartAccountExecution(
                 basicTxValues.token.contractAddress,
@@ -1762,7 +1762,11 @@ export const SendConfirm = () => {
               );
 
               if (!wasHandledSpecifically) {
-                logError('error send passkey token', 'Transaction', error);
+                logError(
+                  'error sending smart account token',
+                  'Transaction',
+                  error
+                );
                 alert.error(t('send.cantCompleteTxs'));
               }
 
@@ -3121,11 +3125,7 @@ export const SendConfirm = () => {
               </button>
             </div>
           )}
-          <DeviceWaitingBanner
-            account={activeAccount}
-            show={loading}
-            waitingForPasskey={signingAuthenticator === 'p256-webauthn'}
-          />
+          <DeviceWaitingBanner account={activeAccount} show={loading} />
           <PqSigningOverlay
             expectedSeconds={90}
             show={signingAuthenticator === 'slh-dsa'}

@@ -4,7 +4,6 @@ import {
   type SmartAccountFeeOverrides,
   type SmartAccountFeeQuote,
 } from '../../shared/smartAccountFeeQuote';
-import { signP256WebAuthnActionHash } from '../passkey/authenticator';
 import type {
   ISmartAccountMetadata,
   KeyringAccountType,
@@ -368,10 +367,6 @@ type EcdsaAuthenticatorRuntimeContext = {
   signActionHash?: SmartAccountLocalEcdsaSigner;
 };
 
-type P256WebAuthnAuthenticatorRuntimeContext = {
-  onBackupStatus?: (backupStatus: unknown) => Promise<void> | void;
-};
-
 type SLHDSAAuthenticatorRuntimeContext = {
   availableKeyIds?: readonly string[];
   signActionHash?: SmartAccountSLHDSASigner;
@@ -461,9 +456,6 @@ function extensionAuthenticatorPorts(
   contexts?: SmartAccountAuthenticatorRuntimeContexts
 ): SmartAccountAuthenticatorPorts {
   const ecdsa = contexts?.ecdsa as EcdsaAuthenticatorRuntimeContext | undefined;
-  const passkey = contexts?.['p256-webauthn'] as
-    | P256WebAuthnAuthenticatorRuntimeContext
-    | undefined;
   const slh = contexts?.['slh-dsa'] as
     | SLHDSAAuthenticatorRuntimeContext
     | undefined;
@@ -474,14 +466,6 @@ function extensionAuthenticatorPorts(
           signActionHash: ecdsa.signActionHash,
         }
       : null,
-    p256WebAuthn: {
-      async signActionHash(request) {
-        const result = await signP256WebAuthnActionHash(request);
-        if (result.backupStatus)
-          await passkey?.onBackupStatus?.(result.backupStatus);
-        return { proof: result.proof, signature: result.signature };
-      },
-    },
     slhDsa: slh
       ? {
           ...(slh.availableKeyIds !== undefined && {

@@ -17,7 +17,6 @@ import { CustodyOperationError } from '../src/custody/authority.ts';
 import * as privateAuthentication from '../src/custody/privateAuthentication.ts';
 import * as credentialPlatform from '../src/platform/credentialPort.ts';
 import { createTestCredentialPort } from './fixtures/credential.ts';
-import * as unavailableNativePasskeys from '../src/platform/nativePasskeys.ts';
 import { EvmTransferReadRpc } from '../src/custody/evmTransferReadRpc.ts';
 import { getNativeNetwork } from '../src/custody/networkContext.ts';
 import { isCustomUtxoNetworkId } from '../src/core/utxoNetworks.ts';
@@ -97,7 +96,6 @@ async function fixture(smart = true) {
   security.custodyIdle.begin({}, () => undefined);
   const unexpectedFeature = () => assert.fail('unexpected feature operation in native factory fixture');
   const dependencies: Record<string, unknown> = {
-    './nativePasskeys': unavailableNativePasskeys,
     '../notifications/service': { nativeActivityNotifications: { replaceAccountTypes: unexpectedFeature, disableOwner: unexpectedFeature } },
     '../notifications/choices': { nativeNotificationChoices: unexpectedFeature },
     '../custody/accountIdentity': { parseNativeAccountId: unexpectedFeature },

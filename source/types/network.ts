@@ -43,19 +43,13 @@ export enum KeyringAccountType {
 export interface ISmartAccountMetadata {
   auth?: {
     data: string;
-    module?: 'composite' | 'custom' | 'ecdsa' | 'p256-webauthn' | 'slh-dsa';
-    scheme?: 'composite' | 'custom' | 'ecdsa' | 'p256-webauthn' | 'slh-dsa';
+    module?: 'composite' | 'custom' | 'ecdsa' | 'slh-dsa';
+    scheme?: 'composite' | 'custom' | 'ecdsa' | 'slh-dsa';
     validator: string;
   };
   availableModules?: Array<{
     displayName: string;
-    id:
-      | 'composite'
-      | 'custom'
-      | 'ecdsa'
-      | 'guardian-recovery'
-      | 'p256-webauthn'
-      | 'slh-dsa';
+    id: 'composite' | 'custom' | 'ecdsa' | 'guardian-recovery' | 'slh-dsa';
     installed?: boolean;
     kind?: 'builtin' | 'custom';
     supported?: boolean;
@@ -95,13 +89,6 @@ export type SmartAccountInstalledModule =
 export type SmartAccountValidatorModule =
   | {
       address: string;
-      config: SmartAccountP256WebAuthnConfig;
-      data?: string;
-      id: 'p256-webauthn';
-      type: 'validator';
-    }
-  | {
-      address: string;
       config: SmartAccountEcdsaConfig;
       data?: string;
       id: 'ecdsa';
@@ -138,20 +125,6 @@ export type SmartAccountExecutorModule = {
   data?: string;
   id: 'guardian-recovery';
   type: 'executor';
-};
-
-export type SmartAccountP256WebAuthnConfig = {
-  backupStatus?: PasskeyBackupStatus;
-  credentialId?: string;
-  credentialIdHash?: string;
-  passkeyName?: string;
-  publicKey: {
-    originHash: string;
-    originLength: number;
-    rpIdHash: string;
-    x: string;
-    y: string;
-  };
 };
 
 export type SmartAccountEcdsaConfig = {
@@ -204,7 +177,13 @@ export interface IPasskeyCredentialProfile {
   credentialId: string;
   credentialIdHash: string;
   passkeyName: string;
-  publicKey: SmartAccountP256WebAuthnConfig['publicKey'];
+  publicKey: {
+    originHash: string;
+    originLength: number;
+    rpIdHash: string;
+    x: string;
+    y: string;
+  };
   // WebAuthn user handle (base64url) the credential was registered with;
   // required for Signal API cleanup of stale credential-manager entries.
   userHandle?: string;

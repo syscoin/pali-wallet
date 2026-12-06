@@ -355,7 +355,7 @@ export function NativeSmartAccountOperationContent({
     state.intent.kind === 'authenticator' ? state.intent.command : null;
   const modules = state.intent.kind === 'modules' ? state.intent.command : null;
   const additiveAuthenticator = authenticator?.purpose === 'add-to-combined';
-  const methodName = (id: string) => id === 'ecdsa' ? t('mobile.recoveryStatusViews.operation.walletOwners') : id === 'p256-webauthn' ? t('settings.passkeyAuthenticator') : id === 'slh-dsa' ? t('mobile.recoveryStatusViews.operation.postquantumKey') : id === 'composite' ? t('mobile.recoveryStatusViews.operation.combinedApprovalMethods') : t('mobile.recoveryStatusViews.operation.customApprovalMethod');
+  const methodName = (id: string) => id === 'ecdsa' ? t('mobile.recoveryStatusViews.operation.walletOwners') : id === 'slh-dsa' ? t('mobile.recoveryStatusViews.operation.postquantumKey') : id === 'composite' ? t('mobile.recoveryStatusViews.operation.combinedApprovalMethods') : t('mobile.recoveryStatusViews.operation.customApprovalMethod');
   const transfer =
     state.intent.kind !== 'deploy' &&
     state.intent.kind !== 'cancel-operation' &&
@@ -524,7 +524,6 @@ export function NativeSmartAccountOperationContent({
               </View>)}
             </>}
             {authenticator.targetModule.id === 'composite' && <Text>{t('mobile.recoveryStatusViews.operation.methodsThreshold', { threshold: authenticator.targetModule.config.threshold, count: authenticator.targetModule.config.childValidators.length })}</Text>}
-            {authenticator.targetModule.id === 'p256-webauthn' && <Text>{authenticator.targetModule.config.passkeyName || t('mobile.recoveryStatusViews.operation.useTheConfiguredPasskeyToApprove')}</Text>}
             {authenticator.targetModule.id === 'slh-dsa' && <Text>{t('mobile.recoveryStatusViews.operation.useTheConfiguredPostquantumKeyToApprove')}</Text>}
           </Card>
           <Button title={authorityDetails ? t('mobile.recoveryStatusViews.operation.hideApprovalDetails') : t('mobile.recoveryStatusViews.operation.viewApprovalDetails')} variant="quiet" size="compact" expanded={authorityDetails} onPress={() => setAuthorityDetails(!authorityDetails)} />

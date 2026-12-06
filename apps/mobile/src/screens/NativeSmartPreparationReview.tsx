@@ -65,7 +65,7 @@ export function NativeSmartPreparationReview({ review, controller }: { review: R
     confirmPayer={payerId => { if (isCurrent()) void controller.confirmSmartPreparationPayer(review.id, review.revision, payerId).catch(() => undefined); }}
     retryMetadata={() => { if (isCurrent() && !blocked) void controller.retrySmartPreparationMetadata(review.id, review.revision).catch(() => undefined); }}
     before={<>{site}{error}{retry}</>} />;
-  const authenticator = t(review.requestedAuthenticatorId === 'ecdsa' ? 'settings.ecdsaAuthenticator' : review.requestedAuthenticatorId === 'p256-webauthn' ? 'settings.passkeyAuthenticator' : review.requestedAuthenticatorId === 'slh-dsa' ? 'settings.slhDsaAuthenticator' : 'settings.unavailable');
+  const authenticator = t(review.requestedAuthenticatorId === 'ecdsa' ? 'settings.ecdsaAuthenticator' : review.requestedAuthenticatorId === 'slh-dsa' ? 'settings.slhDsaAuthenticator' : 'settings.unavailable');
   return <SafeAreaView style={s.safe} edges={['top', 'bottom']}><Screen key={review.id} footer={<>
     <Button title={t(review.canRetry ? 'settings.smartAccountMetadataRetry' : 'buttons.confirm')} disabled={blocked || !!review.error && !review.canRetry || !!review.externalOwners.length && !assent} onPress={approve} />
     <Button title={t(review.error === 'DELIVERY_UNCERTAIN' ? 'buttons.close' : 'buttons.reject')} variant="secondary" onPress={reject} />

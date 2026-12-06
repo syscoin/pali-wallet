@@ -96,7 +96,7 @@ for (const hardware of [false, true]) test(`actual native runtime binds encrypte
   };
   let signatures = 0,
     posts = 0;
-  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, privacyServiceSettings: null, passkeys: null, slhExecution: null,
+  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, privacyServiceSettings: null, slhExecution: null,
     ...(hardware ? { async createLedgerTransport(scope) {
       let connected = false;
       const unused = async () => { throw Error('Imported Sentry keys must never request a hardware signature'); };
@@ -269,7 +269,7 @@ test('actual runtime carries a disclosed Sentry operation into one child fee PSB
   let funding: InstanceType<typeof bitcoin.Transaction>, address = '', xpub = '', posts = 0, roleSignatures = 0, fundingReads = 0, contextReads = 0;
   let held: { entered: ReturnType<typeof Promise.withResolvers<void>>; release: ReturnType<typeof Promise.withResolvers<void>>; signal?: AbortSignal } | undefined;
   t.mock.method(globalThis, 'fetch', () => { throw new Error('Ambient transport forbidden'); });
-  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null, ensureCryptoReady: async () => undefined,
+  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null, ensureCryptoReady: async () => undefined,
     openStorage: () => SqliteWalletStorage.open(connection, digest, INSTALLATION, true),
     deriveSentryPublicKey: createSentryClassicalExecutor(deriveSentryClassicalPublicKey),
     runSentryCrypto: createSentryCryptoExecutor(async () => async (job, check) => {

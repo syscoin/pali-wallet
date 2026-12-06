@@ -2,9 +2,7 @@
 title: Cuentas inteligentes y validadores
 ---
 
-Las cuentas inteligentes de Pali son cuentas de contrato EVM que pueden estar controladas por módulos. Una passkey es una de las formas admitidas de controlar una cuenta inteligente. En lugar de firmar cada acción con la clave privada de una EOA normal, el usuario puede aprobar acciones mediante la interfaz de passkeys del navegador o del sistema operativo.
-
-Las passkeys WebAuthn usan firmas P-256 internamente. El validador de passkeys de Pali está diseñado para que la cuenta inteligente pueda verificar esas pruebas P-256. Por eso una aprobación biométrica o mediante una passkey de plataforma puede autorizar una acción on-chain sin exponer la clave privada de la passkey a Pali ni a la dapp.
+Las cuentas inteligentes usan ECDSA, SLH-DSA o una combinación de validadores instalados con un umbral de aprobación.
 
 ## ¿Por qué usar una cuenta inteligente?
 
@@ -15,7 +13,7 @@ Las passkeys WebAuthn usan firmas P-256 internamente. El validador de passkeys d
 - Recuperación mediante guardianes tras un bloqueo temporal.
 - Creación determinista que permite a Pali reconstruir los registros de las cuentas.
 
-## Passkeys, ECDSA y cuentas de gestión compartida
+## Métodos de aprobación
 
 <figure>
   <a className="pali-media-link" href="/img/screens/settings-smart-account-create.png" target="_blank" rel="noreferrer">
@@ -26,10 +24,9 @@ Las passkeys WebAuthn usan firmas P-256 internamente. El validador de passkeys d
 
 Pali admite estos estilos de validadores:
 
-- **Passkey:** el navegador o el sistema operativo solicita una aprobación WebAuthn.
 - **ECDSA:** las direcciones EVM de propietarios configuradas aprueban las acciones de la cuenta.
 - **SLH-DSA:** el firmante poscuántico local de Pali aprueba las acciones mediante su estado de firma cifrado. Consulta [Firmante poscuántico](./post-quantum-signer) para conocer las limitaciones de las copias de seguridad y del contador de firmas.
-- **Compuesto:** se combinan validadores secundarios bajo un umbral, por ejemplo, passkey o ECDSA.
+- **Compuesto:** El umbral determina cuántos validadores instalados deben aprobar.
 
 Piensa en los validadores como la respuesta a «¿quién puede aprobar acciones de esta cuenta?». Lo útil es que la respuesta puede cambiar sin cambiar tu cuenta:
 
@@ -37,27 +34,25 @@ Piensa en los validadores como la respuesta a «¿quién puede aprobar acciones 
 - **Un umbral de aprobaciones** (t-of-N): debe aprobar al menos el número configurado de validadores secundarios.
 - **Todas las aprobaciones** (N-of-N): deben aprobar todos los validadores secundarios configurados.
 
-Pali recopila las aprobaciones de los validadores secundarios integrados disponibles localmente, en el orden configurado en la política, hasta alcanzar el umbral. Rechazar una aprobación detiene la solicitud; Pali no cambia silenciosamente a otro firmante tras un rechazo. La política debe conservar suficientes validadores secundarios integrados que puedan firmar localmente para alcanzar su umbral. Los validadores personalizados compatibles pueden ser secundarios opcionales, pero Pali no recopila para ellos firmas externas o personalizadas ni aprobaciones entre dispositivos. Esta versión no admite políticas compuestas anidadas.
+Cuando ambos métodos están disponibles, Pali utiliza ECDSA primero y solo solicita SLH-DSA si la política exige otra aprobación. Rechazar una aprobación detiene la solicitud; Pali no cambia silenciosamente a otro firmante tras un rechazo. La política debe conservar suficientes validadores secundarios integrados que puedan firmar localmente para alcanzar su umbral. Los validadores personalizados compatibles pueden ser secundarios opcionales, pero Pali no recopila para ellos firmas externas o personalizadas ni aprobaciones entre dispositivos. Esta versión no admite políticas compuestas anidadas.
 
 El constructor de políticas compuestas requiere al menos dos validadores instalados. El flujo guiado para cambiar el método de aprobación sustituye al validador anterior. El flujo avanzado actual **Validador personalizado** permite conservar validadores compatibles adicionales, pero requiere los datos de inicialización correctos del módulo; no es una configuración sencilla de aprobaciones entre dispositivos.
 
-Cambiar el validador no cambia la dirección, los saldos ni el historial de la cuenta inteligente. El acceso a un firmante local sigue dependiendo de que su clave o passkey esté disponible; cambiar la política no restaura el estado de firma perdido ni coordina el uso de SLH-DSA entre dispositivos restaurados.
+Cambiar el validador no cambia la dirección, los saldos ni el historial de la cuenta inteligente. El acceso a un firmante local sigue dependiendo de que su clave esté disponible; cambiar la política no restaura el estado de firma perdido ni coordina el uso de SLH-DSA entre dispositivos restaurados.
 
 Los guardianes son una autoridad separada y diferida, no el método de aprobación cotidiano. Un número suficiente de aprobaciones de guardianes puede cambiar el control de la cuenta. Elige y protege a los guardianes en consecuencia: el tiempo de espera no convierte en seguro a un guardián no confiable.
-
-Pali puede usar un perfil de passkey compartido de la billetera o crear una credencial de passkey independiente para una cuenta. Las passkeys compartidas son prácticas para quienes quieren una sola passkey controlada por la billetera. Las passkeys independientes pueden ayudar a aislar las credenciales por servicio o política.
 
 ## Despliegue
 
 Una cuenta inteligente puede existir como dirección contrafactual mientras Pali prepara su creación. Pali deriva la dirección a partir de entradas deterministas de la fábrica, despliega mediante la fábrica de Pali y guarda localmente metadatos duraderos de la cuenta.
 
-La cuenta comienza con un validador inicial controlado por la billetera para realizar un despliegue determinista. Si el usuario o la dapp seleccionó una passkey u otro validador, Pali instala ese validador y elimina el inicial mediante una ejecución de la cuenta inteligente.
+Pali despliega la cuenta con una clave ECDSA de la billetera y después cambia al validador seleccionado si es necesario.
 
 ## Redes compatibles
 
 Las cuentas inteligentes requieren que la fábrica de Pali y los contratos de módulos existan en las direcciones que Pali usa para la cadena activa. En esta versión de Pali, la red de pruebas `zkTanenbaum` está configurada para crear cuentas inteligentes, y el soporte de producción de zkSYS usa el mismo modelo una vez configuradas las direcciones de la fábrica y los módulos de producción.
 
-Otras cadenas EVM compatibles pueden usar los mismos contratos. Cuando la red activa dispone de soporte canónico de CREATE2, Pali puede desplegar la infraestructura que falta para las cuentas inteligentes desde la propia billetera: abre Ajustes, ve a Avanzado y usa el botón de despliegue de **Configuración de cuenta inteligente**. Los validadores de passkeys necesitan soporte para verificar P-256 WebAuthn, que muchos entornos EVM modernos ofrecen mediante un precompilado de P-256/passkey.
+Otras cadenas EVM compatibles pueden usar los mismos contratos. Cuando la red activa dispone de soporte canónico de CREATE2, Pali puede desplegar la infraestructura que falta para las cuentas inteligentes desde la propia billetera: abre Ajustes, ve a Avanzado y usa el botón de despliegue de **Configuración de cuenta inteligente**.
 
 ### Configuración pendiente
 
@@ -72,9 +67,7 @@ Una configuración lenta muestra la acción **Consultar estado**. Salir de la p�
   <figcaption>Los ajustes de la cuenta inteligente comienzan con el registro si aún no está desplegada. Tras registrarla, aquí se gestionan la aprobación y la recuperación.</figcaption>
 </figure>
 
-Si se eliminan los datos locales de la billetera o se instala Pali en un dispositivo nuevo, las cuentas inteligentes deterministas de Pali se pueden reconstruir a partir de los metadatos de la billetera y la configuración de la cadena. Las cuentas con validadores de passkey siguen necesitando acceso a la credencial de passkey correspondiente para aprobar acciones.
-
-Una credencial de passkey puede controlar varias cuentas inteligentes. Pali separa el perfil de la credencial de passkey de los metadatos de cada cuenta inteligente desplegada.
+Si se eliminan los datos locales de la billetera o se instala Pali en un dispositivo nuevo, las cuentas inteligentes deterministas de Pali se pueden reconstruir a partir de los metadatos de la billetera y la configuración de la cadena.
 
 ## Recuperación mediante guardianes
 
@@ -96,10 +89,7 @@ Las dapps pueden solicitar una cuenta inteligente con `wallet_prepareSmartAccoun
 
 ```
 {
-  "label": "Trading desk",
-  "authenticator": {
-    "id": "p256-webauthn"
-  }
+  "label": "Trading desk"
 }
 ```
 
@@ -127,7 +117,6 @@ Las cuentas inteligentes de Pali se basan en estándares públicos de cuentas in
 - [Abstracción de cuentas ERC-4337](https://eips.ethereum.org/EIPS/eip-4337) para la ejecución de cuentas mediante UserOperation.
 - [Cuentas inteligentes modulares ERC-7579](https://eips.ethereum.org/EIPS/eip-7579) para módulos de validación y ejecución.
 - [Validación de firmas de contrato ERC-1271](https://eips.ethereum.org/EIPS/eip-1271) para firmas de cuentas de contrato.
-- [WebAuthn Nivel 3](https://www.w3.org/TR/webauthn-3/) para aprobaciones con passkeys.
 
 ## Recuperación con guardianes paso a paso {#guardian-recovery-guide}
 
@@ -137,7 +126,7 @@ Restaurar los registros locales de la wallet no es lo mismo que cambiar el contr
 2. **Iniciar:** Si pierdes acceso, elige un método de aprobación nuevo cuyo control puedas demostrar. El guardián configurado firma la intención exacta de recuperación. Enviarla requiere gas; todavía no cambia el control.
 3. **Esperar y finalizar:** El método anterior sigue activo hasta que la recuperación finalice correctamente. Vuelve a la misma cuenta y red tras la espera. Tras la espera, cualquiera puede enviar la finalización de la recuperación exacta ya aprobada por los guardianes, antes de que venza. Después, el método nuevo controla la misma cuenta; dirección, fondos e historial se conservan.
 
-Tras finalizar, el método activo reemplazado ya no autoriza esa cuenta. No borres claves ni passkeys anteriores hasta comprobar que otras cuentas o redes no las necesitan. Si la solicitud vence antes de finalizar, necesitas un nuevo intento.
+Tras finalizar, el método activo reemplazado ya no autoriza esa cuenta. No borres claves anteriores hasta comprobar que otras cuentas o redes no las necesitan. Si la solicitud vence antes de finalizar, necesitas un nuevo intento.
 
 Las políticas nuevas de Pali ofrecen **3 o 7 días** de espera. **10 minutos** solo está disponible en testnets conocidas. Son opciones de configuración de Pali, no un mínimo impuesto a todo el contrato. La configuración on-chain existente sigue siendo la autoridad. La espera no es lo mismo que el plazo posterior para finalizar.
 

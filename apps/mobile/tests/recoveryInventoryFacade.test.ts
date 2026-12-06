@@ -6,7 +6,6 @@ import * as sptInventory from '../../../source/shared/sptInventory.ts';
 import { assertSynchronousEvmFeeGuard } from '../../../source/shared/evmFeeGuard.ts';
 import * as privateAuthentication from '../src/custody/privateAuthentication.ts';
 import * as credentialPlatform from '../src/platform/credentialPort.ts';
-import * as unavailableNativePasskeys from '../src/platform/nativePasskeys.ts';
 import { createTestCredentialPort } from './fixtures/credential.ts';
 import { createNativePrivacyServiceSettings } from '../src/platform/privacyServiceSettings.native.ts';
 import assert from 'node:assert/strict';
@@ -93,7 +92,6 @@ async function fixture(existing = true, noteInventory?: NativeNoteInventory) {
   const unexpectedFeature = () => assert.fail('unexpected feature operation in native factory fixture');
   const credentialPort = createTestCredentialPort();
   const dependencies: Record<string, unknown> = {
-    './nativePasskeys': unavailableNativePasskeys,
     '../notifications/service': { nativeActivityNotifications: { replaceAccountTypes: unexpectedFeature, disableOwner: unexpectedFeature } },
     '../custody/accountIdentity': { parseNativeAccountId: unexpectedFeature },
     '../notifications/choices': { nativeNotificationChoices: unexpectedFeature },

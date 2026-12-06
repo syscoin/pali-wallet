@@ -60,4 +60,4 @@ A Pali valida a estrutura dos dados tipados antes de mostrar o popup de assinatu
 
 ## Smart accounts e assinatura
 
-As smart accounts da Pali aprovam transações e fluxos de assinatura por meio do módulo validador ativo. O usuário ainda aprova na Pali. Se o validador for baseado em passkey, o navegador ou sistema operacional também mostra um prompt WebAuthn.
+As smart accounts da Pali aprovam transações e fluxos de assinatura por meio do módulo validador ativo. O usuário ainda aprova na Pali.

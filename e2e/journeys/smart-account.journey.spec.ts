@@ -159,9 +159,9 @@ test('smart account: infra deploy, account creation, policy, activity', async ()
       if (deployed) {
         // Hydration resolves the active validator label (Pali for the
         // default ECDSA anchor).
-        await expect(
-          wallet.page.getByText(/^pali$|passkey/i).first()
-        ).toBeVisible({ timeout: 60_000 });
+        await expect(wallet.page.getByText(/^pali$/i).first()).toBeVisible({
+          timeout: 60_000,
+        });
       }
     });
 

@@ -461,12 +461,8 @@ test('smart-account dialogs, policy and long dapp approvals fit narrow and short
           '[data-navigation-scroll="smart-account-policy-recovery"]'
         );
         await expect(recovery).toBeVisible();
-        const ecdsa = recovery
-          .getByRole('button')
-          .filter({ hasText: copy.settings.ecdsaAuthenticator });
-        await ecdsa.click();
         await recovery
-          .locator('input')
+          .getByPlaceholder(copy.settings.recoveryAuthenticatorEcdsaOwner)
           .fill('synthetic-invalid-' + 'x'.repeat(160));
         await expect(
           recovery.getByText(copy.settings.invalidAddress, { exact: true })
@@ -663,7 +659,6 @@ test('busy signing, device prompts and long diagnostic overlays fit small window
         {mode==='pq' && <PqSigningOverlay show expectedSeconds={90} title={copy.settings.slhDsaSigningInProgress} subtitle={copy.settings.slhDsaSigningOverlayDescription} />}
         {mode==='setup' && <PqOperationStatus show expectedSeconds={180} startedAt={Date.now()-400000} title={copy.settings.slhDsaSetupInProgress} progressLabel="XMSS level 21/22." progressPercent={95} />}
         {mode==='device' && <DeviceWaitingBanner show account={{isLedgerWallet:true}} />}
-        {mode==='passkey' && <DeviceWaitingBanner show waitingForPasskey account={{isSmartAccount:true}} />}
         {mode==='loading' && <PageLoadingOverlay isLoading nonBlocking message={copy.settings.slhDsaSigningOverlayDescription} />}
         {mode==='error' && <ErrorModal show title={copy.transactions.signatureFailed} description={copy.transactions.sorryWeCould} log={'Synthetic_Long_Diagnostic_'.repeat(60)} onClose={()=>{}} />}
         {mode==='long-title' && <ErrorModal show title={copy.transactions.signatureFailed + ' — ' + 'Synthetic regional development network '.repeat(12)} description={copy.transactions.sorryWeCould} log="Synthetic fixture only" onClose={()=>{}} />}
@@ -785,7 +780,6 @@ test('busy signing, device prompts and long diagnostic overlays fit small window
           'pq',
           'setup',
           'device',
-          'passkey',
           'loading',
           'error',
           'long-title',
@@ -799,7 +793,7 @@ test('busy signing, device prompts and long diagnostic overlays fit small window
             mode === 'long-title' ||
             mode === 'composite'
               ? page.getByRole('dialog')
-              : mode === 'device' || mode === 'passkey'
+              : mode === 'device'
               ? page.getByTestId('device-waiting-banner')
               : mode === 'loading'
               ? page.getByRole('status')

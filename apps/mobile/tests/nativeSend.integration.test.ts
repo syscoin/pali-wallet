@@ -81,7 +81,7 @@ test('shared SDK and SQLite admit a different pending nonce and retain both sign
       enableLegacyReplaySdk(this.ethereumTransaction);
     }
   }
-  const factory = createKeyringRuntimeFactory({ credentialPort, isAuthenticationActive: () => false, privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null,
+  const factory = createKeyringRuntimeFactory({ credentialPort, isAuthenticationActive: () => false, privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null,
     loadSdk: async () => ({ ...sdk, HostKeyring: LegacyReplayKeyring }),
     async ensureCryptoReady() {
       assert.ok(globalThis.crypto.subtle);
@@ -295,7 +295,7 @@ async function cancellationFixture(type: 0 | 2 = 2, backupConfirmed = true, star
       if (authenticationStorageFailure) throw Error('Synthetic authentication storage failure');
       return credentialPort.authorize(reference, owner);
     },
-  }, isAuthenticationActive: () => false, privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null,
+  }, isAuthenticationActive: () => false, privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null,
     async observeActivity(_network, expected, signal, guard) {
       guard();
       const result = await rpc.observation(

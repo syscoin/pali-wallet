@@ -4,12 +4,11 @@
 // into docs/portal/static.
 //
 // Run with: yarn docs:media:compose
+import { chromium } from '@playwright/test';
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-
-import { chromium } from '@playwright/test';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../..');
@@ -153,7 +152,7 @@ const CARDS = [
     chip: 'WebAuthn',
     title: 'Passkey\nAssertion',
     subtitle: 'Browser WebAuthn prompt',
-    caption: 'Touch ID confirms the prepared wallet action.',
+    caption: 'Use your device passkey to unlock Pali.',
   },
   {
     out: 'smart-account-create-disabled.png',
@@ -168,7 +167,7 @@ const CARDS = [
     out: 'smart-account-create-required.png',
     raw: 'smart-account-prepare-details.png',
     kind: 'phone',
-    chip: 'Passkeys',
+    chip: 'ERC-7579',
     title: 'Request\nDetails',
     subtitle: 'Full disclosure',
     caption: 'Validator modules and policy stay visible before approval.',
@@ -177,10 +176,10 @@ const CARDS = [
     out: 'smart-account-dapp-onboarding-video.png',
     raw: 'smart-account-prepare-popup.png',
     kind: 'poster',
-    chip: 'Passkeys',
+    chip: 'ERC-7579',
     title: 'Smart Account\nOnboarding',
     subtitle: 'Video preview',
-    caption: 'Dapp request to passkey validator, end to end.',
+    caption: 'A dapp requests an account and the user reviews it in Pali.',
   },
   {
     out: 'smart-account-batch-sendcalls-video.png',
@@ -209,14 +208,18 @@ const cardHtml = ({ caption, chip, imageData, kind, subtitle, title }) => {
         <img class="browser-shot" src="${imageData}" alt="" />
       </div>`
     : isSheet
-      ? `
+    ? `
       <div class="sheet">
         <img class="sheet-shot" src="${imageData}" alt="" />
       </div>`
-      : `
+    : `
       <div class="device">
         <img class="device-shot" src="${imageData}" alt="" />
-        ${isPoster ? '<div class="play-overlay"><div class="play"><div class="play-tri"></div></div></div>' : ''}
+        ${
+          isPoster
+            ? '<div class="play-overlay"><div class="play"><div class="play-tri"></div></div></div>'
+            : ''
+        }
       </div>`;
 
   return `<!DOCTYPE html>
@@ -577,10 +580,7 @@ const main = async () => {
     ]);
 
     const listFile = path.join(tmp, 'list.txt');
-    fs.writeFileSync(
-      listFile,
-      segments.map((p) => `file '${p}'`).join('\n')
-    );
+    fs.writeFileSync(listFile, segments.map((p) => `file '${p}'`).join('\n'));
     execFileSync(ffmpeg, [
       '-loglevel',
       'error',

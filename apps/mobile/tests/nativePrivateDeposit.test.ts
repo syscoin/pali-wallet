@@ -134,7 +134,7 @@ async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}) {
     async withSecret(reference, owner, consume) { credentialRequests.push(owner.purpose); await beforeCredential(); if (credentialFault && owner.purpose === 'transaction') throw Error('Synthetic protected read failure'); return credentialPort.withSecret(reference, owner, consume); },
     async authorize(reference, owner) { credentialRequests.push(owner.purpose); await beforeCredential(); return credentialPort.authorize(reference, owner); },
   };
-  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort: credentials, privacyServiceSettings: null, passkeys: null, slhExecution: null,
+  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort: credentials, privacyServiceSettings: null, slhExecution: null,
     readEvmRetirement: null,
     ensureCryptoReady: async () => undefined,
     loadSdk: async () => ({ ...sdk, HostKeyring: ObservedKeyring }),

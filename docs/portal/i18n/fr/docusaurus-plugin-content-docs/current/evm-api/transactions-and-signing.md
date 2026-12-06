@@ -60,4 +60,4 @@ Pali valide la structure des données typées avant d'afficher la popup de signa
 
 ## Comptes intelligents et signature
 
-Les comptes intelligents Pali approuvent les transactions et les flux de signature via le module validateur actif. L'utilisateur approuve toujours dans Pali. Si le validateur repose sur une passkey, le navigateur ou le système d'exploitation affiche aussi une invite WebAuthn.
+Les comptes intelligents Pali approuvent les transactions et les flux de signature via le module validateur actif. L'utilisateur approuve toujours dans Pali.

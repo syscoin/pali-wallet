@@ -6,11 +6,11 @@ Las cuentas inteligentes de Pali deben tratarse como infraestructura de cuenta. 
 
 ## Dependencias
 
-La chain debe tener la factory y módulos de Pali en las direcciones que usa Pali. En redes EVM compatibles con el deployer CREATE2 canónico, Pali puede desplegar esa configuración desde la wallet: Settings, Advanced, **Smart account setup**, Deploy. Los validadores passkey también requieren verificación P-256 WebAuthn.
+La chain debe tener la factory y módulos de Pali en las direcciones que usa Pali. En redes EVM compatibles con el deployer CREATE2 canónico, Pali puede desplegar esa configuración desde la wallet: Settings, Advanced, **Smart account setup**, Deploy.
 
 ## Checklist operativo
 
-- Decide qué validador controla la cuenta: passkey, ECDSA, composite o recovery.
+- Las cuentas inteligentes usan ECDSA, SLH-DSA o una combinación de validadores instalados con un umbral de aprobación.
 - Trata owners ECDSA externos como riesgo alto.
 - Define guardianes, threshold y delay de recuperación.
 - Mantén financiada la cuenta que paga gas.

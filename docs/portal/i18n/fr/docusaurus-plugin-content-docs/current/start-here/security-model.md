@@ -10,16 +10,16 @@ Pali est un portefeuille non dépositaire. Il n'expose pas les clés privées au
 - **Un compte actif par dapp :** un site connecté a un seul compte actif à la fois, même si de nombreux sites peuvent être connectés.
 - **Validations sérialisées :** les requêtes bloquantes qui ouvrent des popups sont coordonnées afin que les utilisateurs ne soient pas submergés par des validations concurrentes.
 - **Vérifications de famille de réseau :** les méthodes EVM et les méthodes UTXO sont séparées. Les appels vers la mauvaise famille doivent être traités comme des erreurs de dapp récupérables.
-- **Signature explicite :** les transactions, PSBTs, données typées, signatures de messages, créations de passkey, exécutions passkey, demandes de suivi d'actifs et changements de chaîne nécessitent le bon état du portefeuille et l'approbation de l'utilisateur.
+- **Signature explicite :** les transactions, PSBTs, données typées, signatures de messages, demandes de suivi d'actifs et changements de chaîne nécessitent le bon état du portefeuille et l'approbation de l'utilisateur.
 - **Isolation du provider :** Pali injecte les providers dans la page de premier niveau. Il ne les injecte pas dans les iframes.
 
 ## Ce que les dapps reçoivent
 
 Les dapps reçoivent des identifiants de compte publics, l'état du provider, des signatures, des hachages de transaction et des résultats RPC explicites. Elles ne reçoivent jamais de phrases de récupération, de clés privées, de matériel privé passkey ni de secrets d'authenticator.
 
-## Sécurité des passkeys
+## Déverrouillage local par clé d’accès
 
-Les comptes intelligents passkey utilisent des identifiants WebAuthn. Pali stocke des métadonnées publiques et des identifiants de credential ; le matériel de clé privée reste dans l'authenticator. Pali rejette les assertions WebAuthn inter-origines et vérifie que les hachages d'action passkey correspondent à l'ensemble de transactions préparé.
+Une fois le mot de passe défini, une clé d’accès permet de déverrouiller cette installation de l’extension Pali. Pour restaurer le portefeuille sur un autre appareil, conservez la phrase de récupération et des sauvegardes distinctes des clés importées et des notes privées.
 
 ## Sécurité de la politique de sponsor
 

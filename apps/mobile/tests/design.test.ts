@@ -16,7 +16,7 @@ test('every source parity group has an explicitly mapped design surface', () => 
     'utf8'
   );
   const ids = [...matrix.matchAll(/^\| ([A-Z]\d{2}) \|/gm)].map((m) => m[1]!);
-  assert.equal(ids.length, 46);
+  assert.equal(ids.length, 45);
   assert.deepEqual(Object.keys(featureCoverage).sort(), ids.sort());
   for (const [id, targets] of Object.entries(featureCoverage)) {
     assert.ok(targets.length > 0, `${id} has no design surface`);

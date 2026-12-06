@@ -230,7 +230,7 @@ test('the native storage coordinator exposes note backup to the real keyring acr
   const note = { note: `tornado-eth-1-1-0x${'01'.repeat(62)}`, createdAt: 10 };
   const current = () => undefined;
   const codec = createNoteBackupCodec({ crypto: globalThis.crypto, assertCurrent: current });
-  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null,
+  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null,
     ensureCryptoReady: async () => undefined,
     openStorage: () => openWalletStorage(f.ports),
   });
@@ -280,7 +280,7 @@ test('the native storage coordinator exposes Sentry on Syscoin and retires its s
   let secretReads = 0;
   const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false,
     credentialPort: { ...credential, withSecret: (...args) => { secretReads++; return credential.withSecret(...args); } },
-    privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null,
+    privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null,
     ensureCryptoReady: async () => undefined,
     openStorage: () => openWalletStorage(f.ports),
     deriveSentryPublicKey: async () => { throw Error('Public Sentry reads must not derive a private key'); },
@@ -814,7 +814,7 @@ for (const interruption of ['before native stage', 'after native stage'] as cons
       async remove() { throw Error('Synthetic process cannot finish cleanup'); },
     };
     const factory = (port: typeof credential) => createKeyringRuntimeFactory({ credentialPort: port, isAuthenticationActive: () => false,
-      privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null,
+      privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null,
       ensureCryptoReady: async () => undefined,
       async openStorage() { return storage = await openWalletStorage(f.ports); },
     });

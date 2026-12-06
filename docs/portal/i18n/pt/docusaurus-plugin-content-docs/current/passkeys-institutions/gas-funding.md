@@ -2,7 +2,7 @@
 title: Gas e financiamento
 ---
 
-A autorização de uma smart account e o pagamento de gas são separados. Um passkey ou validador autoriza a ação; uma conta financiada paga a taxa de rede.
+O validador autoriza a ação e a conta pagadora cobre a taxa de rede.
 
 ## Modelo atual
 

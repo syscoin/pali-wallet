@@ -152,9 +152,6 @@ describe('getSmartAccountVerificationGasLimit', () => {
       getSmartAccountVerificationGasLimit({ validatorKind: 'ecdsa' })
     ).toBe(SMART_ACCOUNT_VERIFICATION_GAS_LIMITS.ecdsa);
     expect(
-      getSmartAccountVerificationGasLimit({ validatorKind: 'p256-webauthn' })
-    ).toBe(SMART_ACCOUNT_VERIFICATION_GAS_LIMITS['p256-webauthn']);
-    expect(
       getSmartAccountVerificationGasLimit({ validatorKind: 'slh-dsa' })
     ).toBe(SMART_ACCOUNT_VERIFICATION_GAS_LIMITS['slh-dsa']);
   });

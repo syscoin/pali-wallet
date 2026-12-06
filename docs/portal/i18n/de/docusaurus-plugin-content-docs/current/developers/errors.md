@@ -2,7 +2,7 @@
 title: Fehler
 ---
 
-Umschließen Sie Provider-Anfragen immer mit `try` / `catch`. Pali verwendet nach Möglichkeit standardmäßige Fehler im JSON-RPC- und EIP-1193-Stil sowie Wallet-spezifische Fehler für nicht unterstützte Netzwerke, Hardware-Wallet-Einschränkungen und Passkey-Zustände.
+Umschließen Sie Provider-Anfragen immer mit `try` / `catch`. Pali verwendet nach Möglichkeit standardmäßige Fehler im JSON-RPC- und EIP-1193-Stil sowie Wallet-spezifische Fehler für nicht unterstützte Netzwerke, Hardware-Wallet-Einschränkungen und Smart-Account-Fehler.
 
 ```js
 try {

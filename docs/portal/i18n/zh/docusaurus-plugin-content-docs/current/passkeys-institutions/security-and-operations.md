@@ -6,7 +6,7 @@ Pali 智能账户应被视为账户基础设施。合约持有资产，已安装
 
 ## 检查清单
 
-- 确认哪个验证器控制账户：passkey、ECDSA、composite 或 recovery。
+- 智能账户使用 ECDSA、SLH-DSA 或由多个已安装验证器组成的门限策略批准操作。
 - 将外部 ECDSA owners 视为高风险。
 - 定义 guardians、threshold 和恢复延迟。
 - 确保 gas payer 有足够余额。

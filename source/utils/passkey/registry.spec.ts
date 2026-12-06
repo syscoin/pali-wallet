@@ -1,4 +1,4 @@
-import { PasskeyBackupStatus } from 'types/network';
+import { PasskeyBackupStatus } from '../../types/passkey';
 
 import {
   clearPasskeyAccountRecords,

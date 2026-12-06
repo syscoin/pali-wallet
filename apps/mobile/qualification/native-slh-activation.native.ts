@@ -47,7 +47,7 @@ export async function createNativeSlhActivationProbe(owner: NativeCredentialOwne
   } });
   const factory = createKeyringRuntimeFactory({
     assertActive: owner.assertCurrent, credentialPort, isAuthenticationActive: isNativeCredentialPromptActive,
-    privacyServiceSettings: null, passkeys: null, slhExecution, readEvmRetirement: null,
+    privacyServiceSettings: null, slhExecution, readEvmRetirement: null,
     ensureCryptoReady: async () => { await ensureNativeCryptoReady(); owner.assertCurrent(); },
     openStorage: () => openNativeWalletStorage({
       randomBytes: length => crypto.getRandomValues(new Uint8Array(length)),

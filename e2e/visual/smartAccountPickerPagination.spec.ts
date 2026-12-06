@@ -224,21 +224,15 @@ test('fifty-one ordinary smart accounts retain the picker pagination and selecte
     'function childValidators(address account) view returns (address[])',
     'function threshold(address account) view returns (uint64)',
   ]);
-  const p256Abi = new Interface([
-    'function authData(address account) view returns ((bytes32,bytes32,bytes32,bytes32,uint256))',
-  ]);
   const slhAbi = new Interface([
     'function authData(address account) view returns ((bytes32,bytes32))',
   ]);
   const exactModules = new Map(
     fixtures[0].infrastructure
       .filter((c) =>
-        [
-          'ecdsaValidator',
-          'p256WebAuthnValidator',
-          'slhDsaValidator',
-          'compositeValidator',
-        ].includes(c.id)
+        ['ecdsaValidator', 'slhDsaValidator', 'compositeValidator'].includes(
+          c.id
+        )
       )
       .map((c) => [c.address.toLowerCase(), c.id])
   );
@@ -254,7 +248,7 @@ test('fifty-one ordinary smart accounts retain the picker pagination and selecte
     const tx = call.params[0],
       id = exactModules.get(String(tx?.to).toLowerCase());
     if (!id || typeof tx.data !== 'string') return undefined;
-    for (const abi of [initialized, ownerAbi, p256Abi, slhAbi]) {
+    for (const abi of [initialized, ownerAbi, slhAbi]) {
       let parsed;
       try {
         parsed = abi.parseTransaction({ data: tx.data });
@@ -277,12 +271,6 @@ test('fifty-one ordinary smart accounts retain the picker pagination and selecte
         ['ecdsaValidator', 'compositeValidator'].includes(id)
       )
         value = [0];
-      else if (
-        parsed.name === 'authData' &&
-        id === 'p256WebAuthnValidator' &&
-        abi === p256Abi
-      )
-        value = [[zero32, zero32, zero32, zero32, 0]];
       else if (
         parsed.name === 'authData' &&
         id === 'slhDsaValidator' &&

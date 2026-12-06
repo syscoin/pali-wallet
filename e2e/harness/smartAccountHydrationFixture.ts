@@ -2,7 +2,6 @@ import {
   paliCompositeValidatorInterface,
   paliEcdsaValidatorInterface,
   paliGuardianRecoveryModuleInterface,
-  paliP256WebAuthnValidatorInterface,
   paliSlhDsaValidatorInterface,
   paliSmartAccountInterface,
 } from '../../source/utils/smartAccount/contracts';
@@ -41,10 +40,6 @@ export function createSmartAccountHydrationFixture() {
   const interfaces = new Map([
     [lower(base.smartAccountAddress), paliSmartAccountInterface],
     [lower(ecdsaAddress), paliEcdsaValidatorInterface],
-    [
-      lower(addressFor('p256WebAuthnValidator')),
-      paliP256WebAuthnValidatorInterface,
-    ],
     [lower(addressFor('compositeValidator')), paliCompositeValidatorInterface],
     [lower(addressFor('slhDsaValidator')), paliSlhDsaValidatorInterface],
     [lower(guardianAddress), paliGuardianRecoveryModuleInterface],
@@ -98,11 +93,6 @@ export function createSmartAccountHydrationFixture() {
           result = [[600, 1200, 1, state.guardianInstalled]];
         if (parsed.signature === 'guardians(address)')
           result = [[base.address]];
-      } else if (
-        lower(to) === lower(addressFor('p256WebAuthnValidator')) &&
-        parsed.signature === 'authData(address)'
-      ) {
-        result = [[zero32, zero32, zero32, zero32, 0]];
       } else if (
         lower(to) === lower(addressFor('slhDsaValidator')) &&
         parsed.signature === 'authData(address)'

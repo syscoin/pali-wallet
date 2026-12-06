@@ -15,7 +15,6 @@ import {
 import type {
   ISmartAccountMetadata,
   KeyringAccountType,
-  SmartAccountP256WebAuthnConfig,
   SmartAccountSLHDSAConfig,
   SmartAccountValidatorModule,
 } from '../../types/network.ts';
@@ -57,14 +56,6 @@ export type SmartAccountAuthConfig = {
   validator: string;
 };
 
-export type SmartAccountP256WebAuthnAuthenticatorConfig = {
-  backupStatus?: SmartAccountP256WebAuthnConfig['backupStatus'];
-  credentialId: string;
-  credentialIdHash: string;
-  passkeyName: string;
-  publicKey: SmartAccountP256WebAuthnConfig['publicKey'];
-};
-
 export type SmartAccountEcdsaAuthenticatorConfig = {
   owners: string[];
   threshold?: number;
@@ -78,10 +69,6 @@ export type SmartAccountCompositeAuthenticatorConfig = {
 export type SmartAccountSLHDSAAuthenticatorConfig = SmartAccountSLHDSAConfig;
 
 export type SmartAccountAuthenticatorSetup =
-  | {
-      config: SmartAccountP256WebAuthnAuthenticatorConfig;
-      id: 'p256-webauthn';
-    }
   | {
       config: SmartAccountEcdsaAuthenticatorConfig;
       id: 'ecdsa';

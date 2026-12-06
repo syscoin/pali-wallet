@@ -16,7 +16,7 @@ A self-custody wallet for Bitcoin, Syscoin and supported EVM and UTXO networks. 
 - **Assets and activity:** native coins, ERC-20 tokens, ERC-721/ERC-1155 collectibles and Syscoin assets, with network-aware balances, transaction details and explorer links. The EVM portfolio can span the selected account’s added networks.
 - **Transfers and recovery:** exact amounts, fee review, advanced nonce selection, eligible Speed Up/Cancel actions and retained signed transactions for reviewed retry after an interrupted submission.
 - **Connected apps:** the extension’s injected provider and mobile WalletConnect, with origin/account/network permissions and explicit transaction and signature reviews.
-- **Hardware and smart accounts:** Ledger and Trezor integrations, supported validator combinations, passkeys and guardian recovery. Availability depends on the device, transport, account policy and network.
+- **Hardware and smart accounts:** Ledger and Trezor integrations, supported validator combinations, and guardian recovery. Availability depends on the device, transport, account policy and network.
 - **Private notes and Sentry:** note backup/restore and supported privacy-pool operations, plus Sentry keys and linked-node controls on configured networks.
 
 Both apps reuse shared account, amount, transaction, recovery and network-validation logic. Platform adapters handle browser permissions, native storage, device authentication and hardware transport.

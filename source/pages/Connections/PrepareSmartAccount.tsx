@@ -30,21 +30,8 @@ import {
   KeyringAccountType,
   SmartAccountValidatorModule,
 } from 'types/network';
-import type { IPasskeyCredentialProfile } from 'types/network';
 import { dispatchBackgroundEvent } from 'utils/browser';
 import { getAddress } from 'utils/ethersV6Compat';
-import {
-  bytesToHex,
-  clearPendingCreationPasskey,
-  createPasskeyCredential,
-  getPendingCreationPasskey,
-  passkeyRegistrationToProfile,
-  setActivePasskeyRecord,
-  setPendingCreationPasskey,
-  setPendingPasskeyRecord,
-  signP256WebAuthnActionHash,
-} from 'utils/passkey';
-import { encodeP256WebAuthnAuthData } from 'utils/passkey/account';
 import { SLH_DSA_SIGNATURE_LIMIT } from 'utils/slhDsa';
 import {
   encodeEcdsaValidatorInitData,
@@ -65,9 +52,6 @@ type PreparedAuthenticator = {
     validator: string;
   };
   module: SmartAccountValidatorModule;
-  // Set when a wallet-managed passkey backs the authenticator; used to promote
-  // the pending credential record once the account is fully set up.
-  passkeyProfile?: IPasskeyCredentialProfile;
 };
 
 type PreparationProgress = {
@@ -86,8 +70,6 @@ const displayNameForAuthenticator = (
   t: (key: string) => string
 ) => {
   switch (id) {
-    case 'p256-webauthn':
-      return t('settings.passkeyAuthenticator');
     case 'ecdsa':
       return t('settings.ecdsaAuthenticator');
     case 'slh-dsa':
@@ -95,7 +77,7 @@ const displayNameForAuthenticator = (
     case 'composite':
       return t('settings.compositeAuthenticator');
     default:
-      return id || t('settings.passkeyAuthenticator');
+      return id || t('settings.unavailable');
   }
 };
 
@@ -106,11 +88,6 @@ const getRequestedAuthenticator = (
     config?: any;
     id: string;
   };
-
-const hasP256Config = (config: any) =>
-  Boolean(
-    config?.credentialIdHash && config?.publicKey?.x && config?.publicKey?.y
-  );
 
 const sameAddress = (left?: string, right?: string) => {
   try {
@@ -191,89 +168,6 @@ const localAccountCandidates = (
       type,
     }))
   );
-
-// Resolves the wallet-managed passkey for a new smart account. A credential
-// minted by a previous interrupted attempt is recorded in the pending-creation
-// slot; it is reused (after proving the user still holds it) instead of
-// minting a duplicate passkey on every retry.
-const resolveWalletCreationPasskey = async (
-  label: string,
-  persistenceError: string
-): Promise<IPasskeyCredentialProfile> => {
-  const pending = getPendingCreationPasskey();
-  if (pending?.profile?.credentialId && pending.profile.passkeyName === label) {
-    try {
-      const possession = await signP256WebAuthnActionHash({
-        actionHash: bytesToHex(crypto.getRandomValues(new Uint8Array(32))),
-        credentialId: pending.profile.credentialId,
-        expectedCredentialIdHash: pending.profile.credentialIdHash,
-        expectedPublicKey: pending.profile.publicKey,
-      });
-      return {
-        ...pending.profile,
-        ...(possession.backupStatus
-          ? { backupStatus: possession.backupStatus }
-          : {}),
-      };
-    } catch {
-      // A cancelled assertion does not prove the credential is unused. Keep
-      // it in the credential manager even if a fresh credential is created.
-    }
-  }
-
-  const credential = await createPasskeyCredential({
-    accountName: label,
-    challengeHex: bytesToHex(crypto.getRandomValues(new Uint8Array(32))),
-    userDisplayName: label,
-  });
-  const profile = passkeyRegistrationToProfile(credential, label);
-  // Persist before any on-chain step so a failed flow retries with the same
-  // credential instead of orphaning it and minting another.
-  if (!setPendingCreationPasskey(profile)) {
-    throw new Error(persistenceError);
-  }
-  return profile;
-};
-
-const normalizeP256Authenticator = async ({
-  chainId,
-  label,
-  persistenceError,
-}: {
-  chainId: number;
-  label: string;
-  persistenceError: string;
-}): Promise<PreparedAuthenticator> => {
-  const passkeyProfile = await resolveWalletCreationPasskey(
-    label,
-    persistenceError
-  );
-  const resolvedConfig = {
-    backupStatus: passkeyProfile?.backupStatus,
-    credentialId: passkeyProfile?.credentialId,
-    credentialIdHash: passkeyProfile?.credentialIdHash,
-    passkeyName: label,
-    publicKey: passkeyProfile?.publicKey,
-  };
-  const validator = getPaliModuleAddress(chainId, 'p256-webauthn');
-  const data = encodeP256WebAuthnAuthData(resolvedConfig.publicKey);
-
-  return {
-    auth: {
-      data,
-      module: 'p256-webauthn',
-      validator,
-    },
-    module: {
-      address: getAddress(validator),
-      config: resolvedConfig,
-      data,
-      id: 'p256-webauthn',
-      type: 'validator',
-    },
-    passkeyProfile,
-  };
-};
 
 const normalizeEcdsaAuthenticator = ({
   chainId,
@@ -407,13 +301,6 @@ export const PrepareSmartAccount = () => {
     t
   );
   const isRequestedSLHDSA = requestedAuthenticator.id === 'slh-dsa';
-  const hasExternalPasskey =
-    requestedAuthenticator.id === 'p256-webauthn' &&
-    requestedAuthenticator.config !== undefined &&
-    requestedAuthenticator.config !== null;
-  const createsWalletPasskey =
-    requestedAuthenticator.id === 'p256-webauthn' &&
-    !hasP256Config(requestedAuthenticator.config);
   const externalEcdsaOwners = useMemo(() => {
     if (requestedAuthenticator.id !== 'ecdsa') {
       return [];
@@ -587,15 +474,7 @@ export const PrepareSmartAccount = () => {
       // move the user's retry (or newly supplied gas) to another address.
       if (!account) {
         requested =
-          target.id === 'p256-webauthn'
-            ? await normalizeP256Authenticator({
-                chainId: activeNetwork.chainId,
-                label,
-                persistenceError: t(
-                  'connections.smartAccountPasskeySaveFailed'
-                ),
-              })
-            : target.id === 'ecdsa'
+          target.id === 'ecdsa'
             ? normalizeEcdsaAuthenticator({
                 chainId: activeNetwork.chainId,
                 config: target.config,
@@ -622,16 +501,6 @@ export const PrepareSmartAccount = () => {
       const bootstrapMetadata = account.smartAccount;
       if (!bootstrapMetadata) {
         throw new Error(t('connections.smartAccountPrepareFailed'));
-      }
-
-      // Save the public credential under its account before any installation.
-      // An ambiguous submission or failed hydration must remain recoverable.
-      if (
-        !progress.outerConfirmed &&
-        requested?.passkeyProfile &&
-        !setPendingPasskeyRecord(account.address, requested.passkeyProfile)
-      ) {
-        throw new Error(t('connections.smartAccountPasskeySaveFailed'));
       }
 
       await controllerEmitter(
@@ -797,15 +666,6 @@ export const PrepareSmartAccount = () => {
         )
       )
         throw new Error(t('connections.smartAccountPrepareFailed'));
-      if (requested.passkeyProfile) {
-        // Fresh chain metadata proves adoption before the credential is active.
-        if (
-          !setActivePasskeyRecord(account.address, requested.passkeyProfile)
-        ) {
-          throw new Error(t('connections.smartAccountPasskeySaveFailed'));
-        }
-        clearPendingCreationPasskey(requested.passkeyProfile.credentialId);
-      }
       await controllerEmitter(
         ['dapp', 'connect'],
         [
@@ -855,8 +715,6 @@ export const PrepareSmartAccount = () => {
             ? t(
                 err.code === 'COMPOSITE_UNSUPPORTED'
                   ? 'connections.smartAccountCompositeUnsupported'
-                  : err.code === 'EXTERNAL_PASSKEY_UNSUPPORTED'
-                  ? 'connections.smartAccountExternalPasskeyUnsupported'
                   : 'connections.smartAccountPrepareFailed'
               )
             : err?.message || t('connections.smartAccountPrepareFailed')
@@ -876,7 +734,6 @@ export const PrepareSmartAccount = () => {
     externalEcdsaAcknowledged,
     handleWalletLockedError,
     hasExternalEcdsaOwners,
-    hasExternalPasskey,
     host,
     label,
     replaceRequestedValidator,
@@ -920,7 +777,7 @@ export const PrepareSmartAccount = () => {
             </p>
           </div>
 
-          {(requestedAuthenticator.id !== 'ecdsa' || createsWalletPasskey) && (
+          {requestedAuthenticator.id !== 'ecdsa' && (
             <div className="flex items-start gap-3 rounded-lg bg-alpha-whiteAlpha100 p-4 text-left">
               <Icon
                 name="Info"
@@ -928,14 +785,9 @@ export const PrepareSmartAccount = () => {
                 className="mt-0.5 flex-shrink-0"
                 size={16}
               />
-              <div className="space-y-1.5 text-xs text-brand-graylight">
-                {requestedAuthenticator.id !== 'ecdsa' && (
-                  <p>{t('connections.prepareSmartAccountInstallHint')}</p>
-                )}
-                {createsWalletPasskey && (
-                  <p>{t('connections.prepareSmartAccountPasskeyHint')}</p>
-                )}
-              </div>
+              <p className="text-xs text-brand-graylight">
+                {t('connections.prepareSmartAccountInstallHint')}
+              </p>
             </div>
           )}
 
@@ -987,16 +839,12 @@ export const PrepareSmartAccount = () => {
           {showDetails && (
             <div className="space-y-2 rounded-md border border-alpha-whiteAlpha300 bg-bkg-2 p-3 text-xs text-brand-graylight">
               <p>{t('connections.prepareSmartAccountDetailsKnownSigner')}</p>
-              <p>{t('connections.prepareSmartAccountDetailsPasskey')}</p>
             </div>
           )}
 
-          {(error || hasExternalPasskey) && (
+          {error && (
             <Card type="error">
-              <p className="text-left text-sm font-normal">
-                {error ||
-                  t('connections.smartAccountExternalPasskeyUnsupported')}
-              </p>
+              <p className="text-left text-sm font-normal">{error}</p>
             </Card>
           )}
         </div>
@@ -1042,7 +890,6 @@ export const PrepareSmartAccount = () => {
               loading ||
               progressRef.current?.completed ||
               progressRef.current?.submitting ||
-              hasExternalPasskey ||
               (hasExternalEcdsaOwners && !externalEcdsaAcknowledged)
             }
             loading={loading}

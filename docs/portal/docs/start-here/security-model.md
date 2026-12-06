@@ -17,9 +17,9 @@ Pali is a non-custodial wallet. It does not expose private keys to dapps. Dapps 
 
 Dapps receive public account identifiers, provider state, signatures, transaction hashes, and explicit RPC results. They never receive seed phrases, private keys, passkey private material, or authenticator secrets.
 
-## Smart-account and passkey safety
+## Smart Account approvals
 
-Pali smart accounts use installed modules as the authorization boundary. Passkey validators use WebAuthn credentials; Pali stores public metadata and credential identifiers, while private key material remains inside the authenticator. ECDSA validators use configured owner addresses. External owner addresses are shown to the user because they can approve future account actions.
+Pali smart accounts use installed modules as the authorization boundary. ECDSA validators use configured owner addresses. External owner addresses are shown to the user because they can approve future account actions.
 
 ## Module safety
 

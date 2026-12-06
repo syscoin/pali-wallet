@@ -7,7 +7,7 @@ Pali ist eine Browser-Erweiterungs-Wallet für Menschen und Anwendungen, die sow
 
 Für EVM-dapps stellt Pali einen MetaMask-kompatiblen `window.ethereum`-Provider mit EIP-1193-Requests, EIP-6963-Discovery, Account-Berechtigungen, Chain-Wechsel, Signaturen, Transaktionen und Batch-Aufrufen bereit. Für Syscoin UTXO und Bitcoin-artige Anwendungen stellt Pali `window.pali` mit Account-, xpub-, Wechselgeldadress-, PSBT-Signatur-, Transaktions- und Asset-Methoden bereit.
 
-Pali unterstützt außerdem Passkey Smart Accounts für Institutionen und fortgeschrittene dapps. Eine dapp kann Pali auffordern, einen durch WebAuthn gestützten Smart Account zu erstellen oder wiederherzustellen, eine Sponsor-Policy anzuhängen und später atomare Batches über `wallet_sendCalls` auszuführen.
+Mit `wallet_prepareSmartAccount` können Dapps die Erstellung eines Smart Accounts anfragen.
 
 Was Pali anders macht, ist die Kombination: eine Erweiterung für EVM- und Syscoin-UTXO-Flows, schnelle Lesewege mit Multicall3- und RPC-Batch-Fallbacks, normale Konten und modulare Smart Accounts, MetaMask-kompatible Standards für dapps und ein selbstverwahrtes Sicherheitsmodell, bei dem Signatur, Wiederherstellung und Account-Policy durch Benutzerfreigaben und On-Chain-Module statt durch einen Pali-Server erzwungen werden. Siehe [Was ist Pali?](./start-here/what-is-pali.md) für das Gesamtbild.
 
@@ -16,7 +16,7 @@ Was Pali anders macht, ist die Kombination: eine Erweiterung für EVM- und Sysco
 - **Benutzer** sollten mit [Erste Schritte](./users/getting-started.md) beginnen.
 - **EVM-Entwickler** sollten mit [Provider-Discovery](./developers/provider-discovery.md) und [EVM API Überblick](./evm-api/overview.md) beginnen.
 - **UTXO- und Syscoin-Entwickler** sollten mit [UTXO und Syscoin API Überblick](./utxo-syscoin-api/overview.md) beginnen.
-- **Institutionen, die Passkeys verwenden** sollten mit [Passkeys und Institutionen](./passkeys-institutions/overview.md) beginnen.
+- [Smart Accounts](./passkeys-institutions/overview.md)
 
 ## Provider-Oberflächen
 

@@ -28,7 +28,7 @@ async function fixture(trezorSessions?: KeyringRuntimeDependencies['trezorSessio
   class ObservedKeyring extends sdk.HostKeyring { constructor(...args: ConstructorParameters<typeof sdk.HostKeyring>) { super(...args); rings.push(this); } }
   const factory = createKeyringRuntimeFactory({
     credentialPort: { ...credentials, withSecret(reference, owner, consume) { readOwners.push(owner.signal); return prompt.run(owner.signal, () => credentials.withSecret(reference, owner, consume)); } },
-    isAuthenticationActive: owner => prompt.isActive(owner), privacyServiceSettings: null, passkeys: null, slhExecution: null,
+    isAuthenticationActive: owner => prompt.isActive(owner), privacyServiceSettings: null, slhExecution: null,
     readEvmRetirement: null, ensureCryptoReady: async () => {}, loadSdk: async () => ({ ...sdk, HostKeyring: ObservedKeyring }), trezorSessions,
     async openStorage() { store = await SqliteWalletStorage.open(nodeConnection(file).connection, digest, INSTALLATION, !initialized); initialized = true; return store; },
   });

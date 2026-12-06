@@ -19,13 +19,10 @@ export type SmartAccountPreparationTarget =
       config: SmartAccountPreparationEcdsaConfig | undefined;
       id: 'ecdsa';
     }>
-  | Readonly<{ id: 'p256-webauthn' | 'slh-dsa' }>;
+  | Readonly<{ id: 'slh-dsa' }>;
 
 export class SmartAccountPreparationError extends Error {
-  readonly code:
-    | 'PREPARE_FAILED'
-    | 'COMPOSITE_UNSUPPORTED'
-    | 'EXTERNAL_PASSKEY_UNSUPPORTED';
+  readonly code: 'PREPARE_FAILED' | 'COMPOSITE_UNSUPPORTED';
 
   constructor(code: SmartAccountPreparationError['code']) {
     super(code);
@@ -34,15 +31,69 @@ export class SmartAccountPreparationError extends Error {
   }
 }
 
-/** Select for presentation without moving the extension's approval-time validation earlier. */
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+
+function requestedAliases(input: Record<string, unknown>): unknown[] {
+  const aliases: unknown[] = [];
+  if ('authenticator' in input) aliases.push(input.authenticator);
+  if ('initialAuthenticator' in input) aliases.push(input.initialAuthenticator);
+  if ('policy' in input) {
+    if (!isRecord(input.policy))
+      throw new SmartAccountPreparationError('PREPARE_FAILED');
+    if ('authenticator' in input.policy)
+      aliases.push(input.policy.authenticator);
+  }
+  return aliases;
+}
+
+function canonicalAuthenticator(
+  aliases: unknown[]
+): SmartAccountPreparationTarget | undefined {
+  let selected: SmartAccountPreparationTarget | undefined;
+  for (const alias of aliases) {
+    if (!isRecord(alias))
+      throw new SmartAccountPreparationError('PREPARE_FAILED');
+    const target = resolveSmartAccountPreparationTarget(alias, {
+      slhDsaSupported: true,
+    });
+    // The resolver returns a closed DTO with checksummed owners in signing order.
+    if (selected && JSON.stringify(selected) !== JSON.stringify(target))
+      throw new SmartAccountPreparationError('PREPARE_FAILED');
+    selected = target;
+  }
+  return selected;
+}
+
+/** Admit a single canonical policy before either host can create an approval. */
+export function validateSmartAccountPreparationRequest(
+  input: unknown
+): SmartAccountPreparationRequest {
+  if (!isRecord(input))
+    throw new SmartAccountPreparationError('PREPARE_FAILED');
+  const { label } = input;
+  if ('label' in input && typeof label !== 'string')
+    throw new SmartAccountPreparationError('PREPARE_FAILED');
+  const authenticator = canonicalAuthenticator(requestedAliases(input));
+  return {
+    ...(typeof label === 'string' ? { label } : {}),
+    ...(authenticator ? { authenticator } : {}),
+  };
+}
+
+/** Normal admission has already resolved aliases. An invalid UI request stays unsigned. */
 export function getRequestedSmartAccountAuthenticator(
   request: SmartAccountPreparationRequest
 ): SmartAccountPreparationAuthenticator {
-  return (
-    request.authenticator ||
-    request.initialAuthenticator ||
-    request.policy?.authenticator || { id: 'p256-webauthn' }
-  );
+  try {
+    const aliases = requestedAliases(request);
+    if (!aliases.length) return { id: 'ecdsa' };
+    if (aliases.length === 1) return isRecord(aliases[0]) ? aliases[0] : {};
+    return canonicalAuthenticator(aliases) ?? {};
+  } catch {
+    // A malformed popup route can still render the invalid-request state.
+    return {};
+  }
 }
 
 /** Public target policy only. Credential acquisition and external-owner consent remain in the host. */
@@ -52,13 +103,8 @@ export function resolveSmartAccountPreparationTarget(
 ): SmartAccountPreparationTarget {
   if (selected?.id === 'composite')
     throw new SmartAccountPreparationError('COMPOSITE_UNSUPPORTED');
-  if (selected?.id === 'p256-webauthn') {
-    if (selected.config !== undefined && selected.config !== null)
-      throw new SmartAccountPreparationError('EXTERNAL_PASSKEY_UNSUPPORTED');
-    return Object.freeze({ id: 'p256-webauthn' });
-  }
   if (selected?.id === 'slh-dsa') {
-    if (selected.config || !slhDsaSupported)
+    if (selected.config !== undefined || !slhDsaSupported)
       throw new SmartAccountPreparationError('PREPARE_FAILED');
     return Object.freeze({ id: 'slh-dsa' });
   }

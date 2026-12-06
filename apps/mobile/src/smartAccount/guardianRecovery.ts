@@ -14,7 +14,7 @@ export type NativeGuardianRecoveryDraft = Readonly<
   | {
       kind: 'start';
       guardianId: string;
-      replacement: Readonly<{ kind: 'software'; accountId: string }> | Readonly<{ kind: 'passkey'; recreate: boolean }>;
+      replacement: Readonly<{ kind: 'software'; accountId: string }>;
       payerId: string;
     }
   | { kind: 'resume' }
@@ -25,7 +25,6 @@ export type NativeGuardianRecoveryChoice = Readonly<{
   label: string;
 }>;
 export type NativeGuardianRecoveryChoices = Readonly<{
-  passkeysAvailable: boolean;
   guardians: readonly NativeGuardianRecoveryChoice[];
   replacements: readonly NativeGuardianRecoveryChoice[];
   payers: readonly NativeGuardianRecoveryChoice[];
@@ -35,7 +34,6 @@ export type NativeGuardianRecoveryChoices = Readonly<{
 export function getNativeGuardianRecoveryChoices(
   accounts: readonly NativeCatalogueAccount[],
   chainId: number,
-  passkeysAvailable: boolean
 ): NativeGuardianRecoveryChoices {
   const software: NativeGuardianRecoveryChoice[] = [],
     guardians: NativeGuardianRecoveryChoice[] = [];
@@ -60,7 +58,6 @@ export function getNativeGuardianRecoveryChoices(
     if (isSoftware) software.push(choice);
   }
   return Object.freeze({
-    passkeysAvailable,
     guardians: Object.freeze(guardians),
     replacements: Object.freeze(software),
     payers: Object.freeze([...software]),

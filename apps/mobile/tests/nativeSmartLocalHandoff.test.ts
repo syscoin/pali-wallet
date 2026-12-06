@@ -242,8 +242,8 @@ for (const kind of ['erc20-transfer', 'nft-transfer'] as const) test(`Smart ${ki
 });
 
 
-for (const kind of ['wallet-authenticator', 'passkey-authenticator', 'slh-installation'] as const) test(`${kind} retains explicit additive purpose and rejects missing or unknown purpose`, () => {
-  const action = {kind, purpose:'add-to-combined' as const, ...(kind === 'passkey-authenticator' ? {credentialIdHash:'0x'+'ab'.repeat(32)} : kind === 'slh-installation' ? {keyId:'saved-key'} : {})} as NativeSmartLocalAction;
+for (const kind of ['wallet-authenticator', 'slh-installation'] as const) test(`${kind} retains explicit additive purpose and rejects missing or unknown purpose`, () => {
+  const action = {kind, purpose:'add-to-combined' as const, ...(kind === 'slh-installation' ? {keyId:'saved-key'} : {})} as NativeSmartLocalAction;
   assert.deepEqual(snapshotNativeSmartLocalAction(action), action);
   const {purpose: _purpose, ...missing} = action as any;
   assert.throws(() => snapshotNativeSmartLocalAction(missing), /Invalid public/);

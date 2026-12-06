@@ -2,7 +2,7 @@
 title: Erros
 ---
 
-Sempre envolva solicitações de provider em `try` / `catch`. A Pali usa erros no estilo JSON-RPC e EIP-1193 padrão quando possível, além de erros específicos da carteira para redes sem suporte, restrições de hardware wallet e estados de passkey.
+Sempre envolva solicitações de provider em `try` / `catch`. A Pali usa erros no estilo JSON-RPC e EIP-1193 padrão quando possível, além de erros específicos da carteira para redes sem suporte, restrições de hardware wallet e estados de contas inteligentes.
 
 ```js
 try {

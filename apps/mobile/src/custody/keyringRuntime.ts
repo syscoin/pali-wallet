@@ -7,13 +7,8 @@ import { buildSmartAccountBuiltinInstall, assertSmartAccountBuiltinInstallApplie
 import { isAccountCompatibleWithNetwork } from '../../../../source/utils/accountCompatibility.ts';
 import type { PaliRecoveryTarget } from '../../../../source/utils/smartAccount/account.ts';
 import { AUTOMATIC_FEE, chooseEvmFees, snapshotEvmFeeChoice, snapshotUtxoFeeChoice } from '../../../../source/shared/transactionFeeChoice.ts';
-import { toP256WebAuthnRecoveryTarget } from '../../../../source/utils/passkey/identity.ts';
-import { captureGuardianRecoveryClaim, type GuardianRecoveryReplacement } from '../../../../source/utils/smartAccount/guardianRecoveryClaim.ts';
-import { createNativePasskeyRegistry } from '../smartAccount/passkeyRegistry.ts';
-import { passkeyRegistrationToProfile } from '../../../../source/utils/passkey/registry.ts';
 import { bytesToHex } from '../../../../source/utils/passkey/base64url.ts';
-import type { IPasskeyCredentialProfile , ISmartAccountMetadata, SmartAccountValidatorModule, SmartAccountCustomModuleRecord } from '../../../../source/types/network.ts';
-import type { NativePasskeyCapability } from '../smartAccount/passkeys.ts';
+import type { ISmartAccountMetadata, SmartAccountValidatorModule, SmartAccountCustomModuleRecord } from '../../../../source/types/network.ts';
 import { assertNativePrivateAuthentication, bindNativePrivateAuthenticationChild, nativePrivateAuthenticationScope, withNativePrivateAuthentication, type NativePrivateAuthentication, type NativePrivateAuthenticationScope } from './privateAuthentication.ts';
 import { createNativeInfrastructure, getNativeInfrastructureContinuation, type NativeInfrastructureHandoffCapture } from './nativeInfrastructure.ts';
 import { isOperationAuthenticationCancellation } from '../core/operationAuthentication.ts';
@@ -45,7 +40,7 @@ import { captureCompositePolicyChange, compositeSourceConfiguration, createCompo
 import { supportsDappEncryptionAccount } from '../../../../source/shared/dappEncryptionRequest.ts';
 import { bindEoaCallsSignedLifecycle, captureEoaCallsSignedMetadata, readRetainedEoaCall, recoverRetainedEoaCallsAttempt, settleEoaCallsSignedSubmission } from '../../../../source/wallet/dappCallsBundles.ts';
 import { sentrySettingsStorageKey } from '../../../../source/shared/sentrySettings.ts';
-import { buildECDSAAuthenticator, buildP256WebAuthnAuthenticator, buildSLHDSAAuthenticator, type SmartAccountAuthenticatorBuildResult } from '../../../../source/utils/smartAccount/authenticators.ts';
+import { buildECDSAAuthenticator, buildSLHDSAAuthenticator, type SmartAccountAuthenticatorBuildResult } from '../../../../source/utils/smartAccount/authenticators.ts';
 import { getSLHDSAStateStorageKey } from '../../../../source/utils/slhDsa/constants.ts';
 import { parseSLHDSAStateStorageKey } from '../../../../source/wallet/slhDsaState.ts';
 import { assertSmartAccountValidatorSwitchApplied, buildSmartAccountValidatorSwitch } from '../../../../source/utils/smartAccount/validatorSwitch.ts';
@@ -280,7 +275,6 @@ class TrezorReviewChangedError extends Error {
 export type KeyringRuntimeDependencies = Readonly<{
   ensureCryptoReady(): Promise<void>;
   slhExecution: NativeSlhExecutionCapability | null;
-  passkeys: NativePasskeyCapability | null;
   privacyServiceSettings: NativePrivacyServiceSettingsPort | null;
   checkSmartAccountAddress?: (address: string) => Promise<IBlacklistCheckResult>;
   connectionFetch?: typeof walletFetch;
@@ -379,8 +373,6 @@ export interface KeyringRuntime extends CustodyRuntime {
   listSmartAccountAuthorizations(options: Readonly<{beforeHash?:string;maximum:number}>,signal:AbortSignal,assertCurrent:()=>void):Promise<Readonly<{entries:readonly SmartAccountAuthorizationSummary[];nextCursor:string|null}>>;
   readSmartAccountAuthorizationStatus(operationHash:string,signal:AbortSignal,assertCurrent:()=>void):Promise<SmartAccountAuthorizationObservation>;
   openWalletAuthenticator(purpose: SmartAccountAuthenticatorPurpose, signal: AbortSignal, assertCurrent: () => void, authentication: NativePrivateAuthentication | null): Promise<NativeSmartAccountOperation>;
-  canUsePasskeys(): boolean;
-  openPasskeyAuthenticator(recreate: boolean, purpose: SmartAccountAuthenticatorPurpose, signal: AbortSignal, assertCurrent: () => void, authentication: NativePrivateAuthentication | null): Promise<NativeSmartAccountOperation>;
   canUseWalletAuthenticator(): boolean;
   readSmartAccountModules(signal: AbortSignal, assertCurrent: () => void): Promise<ISmartAccountMetadata>;
   preflightSmartAccountModule(address: string, signal: AbortSignal, assertCurrent: () => void): Promise<CustomValidatorPreflightResult>;
@@ -469,10 +461,6 @@ function checkGuard(assertCurrent: () => void): void {
 export function createKeyringRuntimeFactory(
   dependencies: KeyringRuntimeDependencies
 ): CustodyRuntimeFactory {
-  if (!Object.hasOwn(dependencies, 'passkeys') || (dependencies.passkeys !== null &&
-    (typeof dependencies.passkeys?.create !== 'function' || typeof dependencies.passkeys?.recover !== 'function' || typeof dependencies.passkeys?.sign !== 'function')))
-    throw new TypeError('Explicit native passkey capability is required');
-  const passkeys = dependencies.passkeys;
   if (dependencies.slhExecution !== null && (typeof dependencies.slhExecution !== 'object' ||
       typeof dependencies.slhExecution.open !== 'function' || typeof dependencies.slhExecution.purgePublicCache !== 'function'))
     throw new Error('An explicit native SLH execution capability is required');
@@ -705,26 +693,6 @@ export function createKeyringRuntimeFactory(
         };
         const catalogue = new NativeWalletCatalogue(checkpointStorage);
         const infrastructure = createNativeInfrastructure();
-        const passkeyRegistry = createNativePasskeyRegistry(storage.keyringStorage);
-        const passkeyCeremony = <T>(authentication: NativePrivateAuthentication | null, signal: AbortSignal, guard: () => void, work: (signal: AbortSignal) => Promise<T>): Promise<T> => {
-          clearCredentialMaterial();
-          if (!passkeys || !authentication) throw new KeyringRuntimeError('NOT_READY');
-          checkGuard(guard);
-          const captured = generation, ring = keyring, snapshot = catalogueSnapshot, account = selectedAccount();
-          // The prompt marker is queried by the view's inactive-state guard.
-          // Its own guard must check ownership without calling that view again.
-          const promptOwner = () => {
-            if (closed || signal.aborted || generation !== captured || keyring !== ring || !ring.hasPublicSession() ||
-                !snapshot || catalogueSnapshot !== snapshot || selectedAccount() !== account)
-              throw new KeyringRuntimeError('CANCELLED');
-          };
-          return withNativePrivateAuthentication(authentication, signal, promptOwner, async owner => {
-            checkGuard(guard);
-            const result = await work(owner);
-            checkGuard(guard);
-            return result;
-          });
-        };
         const tokens = new NativeTokenRegistry(storage.keyringStorage);
         const activityHistory = new NativeActivityHistory(storage.keyringStorage);
         const signedRecords = new EvmSignedRecords(storage.signedRecords, Date.now, () => { void lock().catch(() => undefined); });
@@ -779,7 +747,7 @@ export function createKeyringRuntimeFactory(
           (metadata.installedModules ?? []).flatMap(module => module.type === 'validator' && module.id === 'slh-dsa' && slhPublicStates.has(module.config.keyId)
             ? [module.config.keyId] : [])
         )]);
-        const nativeSigningAvailability = (metadata: ISmartAccountMetadata) => ({ p256WebAuthn: passkeys !== null,
+        const nativeSigningAvailability = (metadata: ISmartAccountMetadata) => ({
           slhDsa: slhCapability !== null, slhDsaKeyIds: availableSlhKeyIds(metadata) });
         let slhRetirement: Promise<void> = Promise.resolve();
         const retireSlhDsa = () => {
@@ -3386,7 +3354,7 @@ export function createKeyringRuntimeFactory(
             }
         };
         const smartCreationAllocations = new WeakMap<NativeSmartCreationAllocation, Readonly<{
-          signal: AbortSignal; target: NativeSmartCreationAllocation['target']; passkey?: IPasskeyCredentialProfile; ring: IndexedKeyring; generation: number; bootstrapAuthHash: string;
+          signal: AbortSignal; target: NativeSmartCreationAllocation['target']; ring: IndexedKeyring; generation: number; bootstrapAuthHash: string;
           slh?: { prepared?: Readonly<{ keyId: string; target: SmartAccountAuthenticatorBuildResult }> };
         }>>();
         const reserveContext = (input:
@@ -4350,11 +4318,10 @@ export function createKeyringRuntimeFactory(
           let deferred = false;
           type Intent = Parameters<typeof signSmartAccountOwnerIntent>[0]['intent'];
           type Inventory = ReturnType<typeof captureSmartSigningOwners>;
-          type PasskeyRequest = Parameters<NonNullable<SmartAccountAuthenticatorPorts['p256WebAuthn']>['signActionHash']>[0];
           const createPhase = (expiresAt: number) => {
             const receipts = new NativeOwnerProofReceipts({ now: Date.now });
             let captured: ReturnType<NativeOwnerProofReceipts['capture']> | undefined, retired = false;
-            return { receipts, expiresAt, ordinal:0, passkeyOrdinal:0, slhOrdinal:0,
+            return { receipts, expiresAt, ordinal:0, slhOrdinal:0,
               get captured() {if(retired)throw new KeyringRuntimeError('CANCELLED');return captured;},
               capture(input:Parameters<NativeOwnerProofReceipts['capture']>[0],guard:()=>void) {
                 if(retired||captured)throw new KeyringRuntimeError('CANCELLED');captured=receipts.capture(input,guard);return captured;
@@ -4419,12 +4386,12 @@ export function createKeyringRuntimeFactory(
                 network: getNativeNetwork(snapshot.active.networkId, snapshot.networks), metadata, plan,
                 owners: [...identities.values()].map(owner => ({ ...owner, publicKey: inventory.ownerRecords.get(`${owner.type}:${owner.id}`)!.xpub })) });
               const continuation = owner.phase(JSON.stringify([intent,binding]),deferred);
-              if(!enteredPhases.has(continuation)) {continuation.ordinal=0;continuation.passkeyOrdinal=0;continuation.slhOrdinal=0;enteredPhases.add(continuation);}
+              if(!enteredPhases.has(continuation)) {continuation.ordinal=0;continuation.slhOrdinal=0;enteredPhases.add(continuation);}
               const captured = continuation.captured ?? continuation.capture({ binding, intent, plan, owners: [...identities.values()], expiresAt: continuation.expiresAt }, check);
               return { continuation, captured, binding, ownedHandoff };
             } catch (error) { retireNativeSigningHandoff(ownedHandoff); throw error; }
           };
-          const isFinal = (phase:ReturnType<typeof createPhase>,captured: ReturnType<NativeOwnerProofReceipts['capture']>) => !deferred && phase.ordinal + phase.passkeyOrdinal + phase.slhOrdinal === captured.steps.length + captured.passkeys.length + captured.slh.length;
+          const isFinal = (phase:ReturnType<typeof createPhase>,captured: ReturnType<NativeOwnerProofReceipts['capture']>) => !deferred && phase.ordinal + phase.slhOrdinal === captured.steps.length + captured.slh.length;
           return {
           captureCompositePossession(proposal:CompositePolicyChange,preparedActionHash:string,executionContextId:string,expiresAt:number) {
             const binding=JSON.stringify({source:proposal.sourceConfiguration,children:proposal.validator.config.childValidators,threshold:proposal.threshold,executions:proposal.executions,preparedActionHash,executionContextId});
@@ -4468,25 +4435,6 @@ export function createKeyringRuntimeFactory(
                   throw new KeyringRuntimeError('CANCELLED');
               } else { continuation.receipts.record(captured.handle, request, signature, check); if (isFinal(continuation,captured)) completeNativeSigningOwnerStep(ownedHandoff, true); }
               check(); return signature;
-            } catch (error) { retireNativeSigningHandoff(ownedHandoff); throw error; }
-          },
-          async passkey(metadata: ISmartAccountMetadata, intent: Intent, inventory: Inventory, request: PasskeyRequest,
-            check: () => void, sign: () => ReturnType<NonNullable<SmartAccountAuthenticatorPorts['p256WebAuthn']>['signActionHash']>) {
-            const ctx = context(metadata, intent, inventory, check);
-            if (!ctx) return sign();
-            const { continuation, captured, binding, ownedHandoff } = ctx;
-            try {
-              const step = captured.passkeys[continuation.passkeyOrdinal++];
-              if (!step || request.actionHash !== intent.actionHash ||
-                  JSON.stringify(request.expectedPublicKey) !== JSON.stringify(step.config.publicKey) ||
-                  request.credentialId !== (step.config.credentialId || undefined) || request.expectedCredentialIdHash !== step.config.credentialIdHash)
-                throw new KeyringRuntimeError('CANCELLED');
-              const receipt = { binding, intent, step }, previous = continuation.receipts.readPasskey(captured.handle, receipt, check);
-              if (previous !== null) { check(); if (isFinal(continuation,captured)) completeNativeSigningOwnerStep(ownedHandoff, true); return { signature: previous }; }
-              const signed = await sign(); check();
-              continuation.receipts.recordPasskey(captured.handle, receipt, signed.signature, check);
-              if (isFinal(continuation,captured)) completeNativeSigningOwnerStep(ownedHandoff, true);
-              check(); return { signature: signed.signature };
             } catch (error) { retireNativeSigningHandoff(ownedHandoff); throw error; }
           },
           slh(metadata: ISmartAccountMetadata, intent: Intent, inventory: Inventory,
@@ -4616,11 +4564,6 @@ export function createKeyringRuntimeFactory(
                 ];
               }
               await dataBinding(captured, check); check();
-              const observedPasskey = await passkeyRegistry.activateObserved(account.address, metadata, check); check();
-              if (observedPasskey) metadata.installedModules = metadata.installedModules?.map(module =>
-                module.type === 'validator' && module.id === 'p256-webauthn'
-                  ? { ...module, config: { ...module.config, credentialId: observedPasskey.credentialId, credentialIdHash: observedPasskey.credentialIdHash,
-                    passkeyName: observedPasskey.passkeyName, ...(observedPasskey.backupStatus ? { backupStatus: observedPasskey.backupStatus } : {}) } } : module);
               check();
               const observed = { auth: metadata.auth, availableModules: metadata.availableModules,
                 isDeployed: metadata.isDeployed === true, installedModules: metadata.installedModules };
@@ -4699,7 +4642,7 @@ export function createKeyringRuntimeFactory(
         };
         const canManageGuardianPolicy = () => {
           // Policy changes use openSmartAccountOperation's current-validator
-          // signer and separate payer consent, including P256 and composites.
+          // signer and separate payer consent, including combined policies.
           return canSignSmartAccount();
         };
         const getGuardianRecoveryIntent = () => {
@@ -5049,10 +4992,6 @@ export function createKeyringRuntimeFactory(
               const replacement = readOwnData(input.replacement, ['kind', 'accountId']);
               if (typeof replacement.accountId !== 'string') throw new KeyringRuntimeError('INVALID_INPUT');
               replacementRequest = Object.freeze({ kind: 'software', accountId: replacement.accountId });
-            } else if (replacementKind === 'passkey') {
-              const replacement = readOwnData(input.replacement, ['kind', 'recreate']);
-              if (typeof replacement.recreate !== 'boolean' || !passkeys || !authentication) throw new KeyringRuntimeError('INVALID_INPUT');
-              replacementRequest = Object.freeze({ kind: 'passkey', recreate: replacement.recreate });
             } else throw new KeyringRuntimeError('INVALID_INPUT');
           }
           const request = Object.freeze({
@@ -5212,7 +5151,7 @@ export function createKeyringRuntimeFactory(
               check(); guardian.assertCurrent();
               const inventory = captureSmartSigningOwners();
               const localOwners = inventory.localOwners.filter(owner => owner.type === 'HDAccount' || owner.type === 'Imported');
-              const plan = getNativeSmartAccountSigningPlan(metadata, localOwners, { p256WebAuthn: passkeys !== null, slhDsa: false });
+              const plan = getNativeSmartAccountSigningPlan(metadata, localOwners, { slhDsa: false });
               if (!metadata.isDeployed || !plan) throw new Error('This Smart guardian requires an unavailable authenticator');
               const owners = plan.authenticators.flatMap(entry => entry.owners).map(owner => {
                 const type = owner.type;
@@ -5236,7 +5175,7 @@ export function createKeyringRuntimeFactory(
               if (intent)
                 throw new Error('Resume or clear the existing recovery first');
               const guardian = reference(request.guardianId, 'guardian'),
-                replacement = request.replacement!.kind === 'software' ? reference(request.replacement!.accountId, 'software') : null,
+                replacement = reference(request.replacement!.accountId, 'software'),
                 payer = reference(request.payerId, 'software');
               const status = await readPolicy();
               if (
@@ -5250,34 +5189,10 @@ export function createKeyringRuntimeFactory(
               )
                 throw new Error('The selected guardian cannot start this recovery');
               await readGuardianSigningState(guardian);
-              let replacementCredential: GuardianRecoveryReplacement | undefined;
-              let target: PaliRecoveryTarget;
-              if (replacement) {
-                target = { auth: { module: 'ecdsa', validator: getConfiguredAuthenticatorAddress(Number(network.chainId), 'ecdsa'),
-                  data: encodeEcdsaValidatorInitData([replacement.ref.address], 1) } };
-              } else {
-                if (!passkeys || !authentication || request.replacement?.kind !== 'passkey') throw new KeyringRuntimeError('NOT_READY');
-                const saved = await passkeyRegistry.read(account.address, check); check();
-                let profile = request.replacement.recreate ? undefined : saved.pending?.profile;
-                if (profile) {
-                  try {
-                    await passkeyCeremony(authentication, signal, check, owner => passkeys.sign({
-                      actionHash: bytesToHex(crypto.getRandomValues(new Uint8Array(32))), credentialId: profile!.credentialId,
-                      expectedCredentialIdHash: profile!.credentialIdHash, expectedPublicKey: profile!.publicKey,
-                      signal: owner, assertCurrent: check,
-                    }));
-                  } catch (error) { check(); throw Object.assign(new Error('Passkey could not be verified'), { code: 'PASSKEY_POSSESSION_FAILED', cause: error }); }
-                } else {
-                  const name = `Pali recovery ${account.label || account.address}`.slice(0, 80);
-                  profile = passkeyRegistrationToProfile(await passkeyCeremony(authentication, signal, check,
-                    owner => passkeys.create({ accountName: name, signal: owner, assertCurrent: check })), name);
-                }
-                check(); await passkeyRegistry.savePending(account.address, profile, check); check();
-                replacementCredential = { kind: 'p256-webauthn', authenticator: { id: 'p256-webauthn', config: profile },
-                  credentialId: profile.credentialId, credentialIdHash: profile.credentialIdHash,
-                  ...(profile.backupStatus ? { backupStatus: profile.backupStatus } : {}), ...(profile.userHandle ? {userHandle:profile.userHandle} : {}) };
-                target = toP256WebAuthnRecoveryTarget({ validator: getConfiguredAuthenticatorAddress(Number(network.chainId), 'p256-webauthn'), ...profile.publicKey });
-              }
+              const target: PaliRecoveryTarget = {
+                auth: { module: 'ecdsa', validator: getConfiguredAuthenticatorAddress(Number(network.chainId), 'ecdsa'),
+                  data: encodeEcdsaValidatorInitData([replacement.ref.address], 1) },
+              };
               const operation = await buildGuardianRecoveryStart(
                 {
                   account: account.address,
@@ -5295,14 +5210,13 @@ export function createKeyringRuntimeFactory(
                 }
               );
               check();
-              guardian.assertCurrent(); replacement?.assertCurrent(); payer.assertCurrent();
+              guardian.assertCurrent(); replacement.assertCurrent(); payer.assertCurrent();
               const canonical = captureGuardianRecoveryIntent({ operation, target });
               intent = Object.freeze({
                 accountId: selected.id,
                 ...canonical,
                 guardian: guardian.ref,
-                replacement: replacement ? { kind: 'software' as const, account: replacement.ref } : { kind: 'passkey' as const,
-                  credential: captureGuardianRecoveryClaim({ intent: canonical, readyAt: 0, guardian: { kind: guardian.saved.type === 'SmartAccount' ? 'contract' : 'ecdsa', guardian: guardian.ref.address }, replacement: replacementCredential! }).replacement },
+                replacement: { kind: 'software' as const, account: replacement.ref },
                 payer: payer.ref,
               });
               await commit({
@@ -5314,14 +5228,14 @@ export function createKeyringRuntimeFactory(
             } else if (!intent) throw new Error('No saved recovery is available');
             const savedIntent = intent!;
             const operationId = getGuardianRecoveryOperationId(savedIntent.operation);
-            let guardian: ReturnType<typeof reference>, replacement: ReturnType<typeof reference> | null, payer: ReturnType<typeof reference>;
+            let guardian: ReturnType<typeof reference>, replacement: ReturnType<typeof reference>, payer: ReturnType<typeof reference>;
             rebindRoles = () => {
               guardian = reference(savedIntent.guardian.id, 'guardian');
-              replacement = savedIntent.replacement.kind === 'software' ? reference(savedIntent.replacement.account.id, 'software') : null;
+              replacement = reference(savedIntent.replacement.account.id, 'software');
               payer = reference(savedIntent.payer.id, 'software');
-              for (const [actual, saved] of [[guardian.ref, savedIntent.guardian], ...(replacement && savedIntent.replacement.kind === 'software' ? [[replacement.ref, savedIntent.replacement.account] as const] : []), [payer.ref, savedIntent.payer]] as const)
+              for (const [actual, saved] of [[guardian.ref, savedIntent.guardian], [replacement.ref, savedIntent.replacement.account], [payer.ref, savedIntent.payer]] as const)
                 if (actual.address !== saved.address || actual.xpub !== saved.xpub) throw new KeyringRuntimeError('INVALID_INPUT');
-              roleChecks = [guardian.assertCurrent, ...(replacement ? [replacement.assertCurrent] : []), payer.assertCurrent];
+              roleChecks = [guardian.assertCurrent, replacement.assertCurrent, payer.assertCurrent];
             };
             rebindRoles();
             const validate = async () => {
@@ -5496,24 +5410,13 @@ export function createKeyringRuntimeFactory(
                   };
                   let transaction;
                   if (action === 'schedule') {
-                    if (replacement) await sign(replacement, savedIntent.operation.hash, validateAuthority);
-                    else {
-                      if (savedIntent.replacement.kind !== 'passkey' || !passkeys || !authentication) throw new KeyringRuntimeError('NOT_READY');
-                      const credential = savedIntent.replacement.credential;
-                      if (credential.authenticator.id !== 'p256-webauthn') throw new KeyringRuntimeError('INVALID_INPUT');
-                      const publicKey = credential.authenticator.config.publicKey;
-                      await validateAuthority();
-                      await passkeyCeremony(authentication, signal, check, owner => passkeys.sign({ actionHash: savedIntent.operation.hash,
-                        credentialId: credential.credentialId, expectedCredentialIdHash: credential.credentialIdHash,
-                        expectedPublicKey: publicKey, signal: owner, assertCurrent: check }));
-                      await validateAuthority();
-                    }
+                    await sign(replacement, savedIntent.operation.hash, validateAuthority);
                     let signature: string;
                     if (smartGuardian) {
                       const actionHash = getPaliErc7739PersonalSignHash({ accountAddress: guardian.ref.address, chainId: Number(network.chainId), hash: savedIntent.operation.hash });
                       const approval = await run(() => signNativeSmartAccountActionHash({
                         metadata: smartGuardian.metadata, actionHash, localOwners: smartGuardian.localOwners,
-                        accountId: guardian.saved.index, p256WebAuthn: passkeys === null ? null : { signActionHash: request => passkeyCeremony(authentication, signal, check, owner => passkeys.sign({ ...request, assertCurrent: check, signal: owner })) }, slhDsa: null, allowReservedSLHDSASignature: false, assertCurrent: check,
+                        accountId: guardian.saved.index, slhDsa: null, allowReservedSLHDSASignature: false, assertCurrent: check,
                         assertOwnerCurrent(owner) {
                           const capturedOwner = smartGuardian.owners.find(candidate => candidate.owner.type === owner.type && candidate.owner.id === owner.id && candidate.owner.address === owner.address);
                           if (!capturedOwner) throw new KeyringRuntimeError('CANCELLED');
@@ -5601,15 +5504,6 @@ export function createKeyringRuntimeFactory(
                       ...(metadata.installedModules ?? []),
                       projectGuardianPolicyModule(policy),
                     ];
-                  if (savedIntent.replacement.kind === 'passkey') {
-                    const credential = savedIntent.replacement.credential;
-                    if (credential.authenticator.id !== 'p256-webauthn' || !credential.credentialId || !credential.credentialIdHash) throw new KeyringRuntimeError('INVALID_INPUT');
-                    const profile: IPasskeyCredentialProfile = { ...credential.authenticator.config, credentialId: credential.credentialId,
-                      credentialIdHash: credential.credentialIdHash, passkeyName: credential.authenticator.config.passkeyName || 'Pali recovery',
-                      ...(credential.userHandle ? {userHandle:credential.userHandle} : {}) };
-                    await passkeyRegistry.savePending(account.address, profile, check); check();
-                    await passkeyRegistry.activateObserved(account.address, metadata, check); check();
-                  }
                   await commit({
                     kind: 'complete-guardian-recovery',
                     id: selected.id,
@@ -5752,13 +5646,6 @@ export function createKeyringRuntimeFactory(
               captureCompositePossession(proposal,preparedActionHash) {
                 check();return signOwnerProof.captureCompositePossession(proposal,preparedActionHash,id,deadline);
               },
-              p256WebAuthn: passkeys === null ? null : (metadata, intent, assertCurrent, signal) => ({
-                signActionHash: request => {
-                  const guard = () => { check(); checkGuard(assertCurrent); };
-                  return signOwnerProof.passkey(metadata, intent, ownerInventory, request, guard,
-                    () => passkeyCeremony(authentication, signal, guard, owner => passkeys.sign({ ...request, signal: owner, assertCurrent: guard })));
-                },
-              }),
               slhDsa: slhCapability === null ? null : (metadata, intent, assertCurrent, signal) => {
                 const guard = () => { check(); checkGuard(assertCurrent); };
                 return signOwnerProof.slh(metadata, intent, ownerInventory,
@@ -6033,51 +5920,6 @@ export function createKeyringRuntimeFactory(
               chainId: account.smartAccount.chainId, metadata: account.smartAccount, target });
             return openSmartAccountOperation({ kind: 'authenticator', command }, check, origin, authentication);
         };
-        const openPasskeyAuthenticator = async (recreate: boolean, purpose: SmartAccountAuthenticatorPurpose, expectedCredentialHash: string | null, signal: AbortSignal, assertOwner: () => void, origin: SmartOperationOrigin | null, authentication: NativePrivateAuthentication | null): Promise<NativeSmartAccountOperation> => {
-            if (purpose !== 'replace' && purpose !== 'add-to-combined') throw new KeyringRuntimeError('INVALID_INPUT');
-            if (!passkeys || !authentication || typeof recreate !== 'boolean' || !catalogueSnapshot || !canSignSmartAccount()) throw new KeyringRuntimeError('NOT_READY');
-            const captured = generation, before = catalogueSnapshot, address = selectedAccount().address;
-            const check = () => {
-              current(captured); checkGuard(assertOwner);
-              if (signal.aborted || catalogueSnapshot?.active.accountId !== before.active.accountId ||
-                  catalogueSnapshot.active.networkId !== before.active.networkId || selectedAccount().address !== address) throw new KeyringRuntimeError('CANCELLED');
-            };
-            await refreshSmartAccountMetadata(signal, check); check();
-            const selected = selectedAccount(), account = state.accounts.SmartAccount[selected.index];
-            if (!account?.smartAccount || !canSignSmartAccount()) throw new KeyringRuntimeError('NOT_READY');
-            if (purpose === 'add-to-combined' && (!account.smartAccount.isDeployed || account.smartAccount.installedModules?.some((module: SmartAccountValidatorModule) => module.id === 'p256-webauthn')))
-              throw new KeyringRuntimeError('NOT_READY');
-            const records = await passkeyRegistry.read(address, check); check();
-            const candidates = [records.pending?.profile, records.active].filter((value): value is IPasskeyCredentialProfile => !!value);
-            let profile = expectedCredentialHash ? candidates.find(value => value.credentialIdHash.toLowerCase() === expectedCredentialHash.toLowerCase())
-              : !recreate ? candidates[0] : undefined;
-            if (expectedCredentialHash && !profile) throw new KeyringRuntimeError('CANCELLED');
-            const name = `Pali ${account.label || 'Smart account'}`.slice(0, 80);
-            if (profile) {
-              try {
-                await passkeyCeremony(authentication, signal, check, owner => passkeys.sign({ actionHash: bytesToHex(crypto.getRandomValues(new Uint8Array(32))),
-                  credentialId: profile!.credentialId, expectedCredentialIdHash: profile!.credentialIdHash, expectedPublicKey: profile!.publicKey,
-                  signal: owner, assertCurrent: check }));
-              } catch (error) { check(); throw Object.assign(new Error('Passkey could not be verified'), { code: 'PASSKEY_POSSESSION_FAILED', cause: error }); }
-            } else {
-              const installed = !recreate && account.smartAccount.installedModules?.find((module: SmartAccountValidatorModule): module is Extract<SmartAccountValidatorModule, {id:'p256-webauthn'}> => module.id === 'p256-webauthn');
-              if (installed) {
-                try {
-                  const restored = await passkeyCeremony(authentication, signal, check, owner => passkeys.recover({ expectedCredentialIdHash: installed.config.credentialIdHash,
-                    expectedPublicKey: installed.config.publicKey, signal: owner, assertCurrent: check }));
-                  profile = { ...restored, passkeyName: installed.config.passkeyName || name };
-                } catch (error) { check(); throw Object.assign(new Error('Passkey could not be verified'), { code: 'PASSKEY_POSSESSION_FAILED', cause: error }); }
-              } else {
-                profile = passkeyRegistrationToProfile(await passkeyCeremony(authentication, signal, check,
-                  owner => passkeys.create({ accountName: name, signal: owner, assertCurrent: check })), name);
-              }
-            }
-            if (!profile) throw new KeyringRuntimeError('NOT_READY');
-            check(); await passkeyRegistry.savePending(address, profile, check); check();
-            const target = buildP256WebAuthnAuthenticator({ chainId: account.smartAccount.chainId, config: profile });
-            const ownedOrigin: SmartOperationOrigin = origin ?? { kind: 'local-new', action: {kind:'passkey-authenticator',purpose,credentialIdHash:profile.credentialIdHash} };
-            return openSmartAccountAuthenticator(target, purpose, signal, check, ownedOrigin, authentication);
-        };
         const openWalletAuthenticator = async (purpose: SmartAccountAuthenticatorPurpose, signal: AbortSignal, assertOwner: () => void, origin: SmartOperationOrigin, authentication: NativePrivateAuthentication | null): Promise<NativeSmartAccountOperation> => {
             if (purpose !== 'replace' && purpose !== 'add-to-combined') throw new KeyringRuntimeError('INVALID_INPUT');
             if (!catalogueSnapshot || !canSignSmartAccount()) throw new KeyringRuntimeError('NOT_READY');
@@ -6148,7 +5990,7 @@ export function createKeyringRuntimeFactory(
             if (!account?.smartAccount || !canSignSmartAccount()) throw new KeyringRuntimeError('NOT_READY');
             const command = buildNativeSmartModuleCommand({ accountAddress: account.address, metadata: account.smartAccount, draft,
               deploymentAdmission, removalPolicy: origin.kind === 'dapp' ? 'active-composite' : 'all-installed-composites',
-              isAlgorithmAvailable: module => module.id === 'ecdsa' || (module.id === 'p256-webauthn' && passkeys !== null) || (module.id === 'slh-dsa' && slhCapability !== null) });
+              isAlgorithmAvailable: module => module.id === 'ecdsa' || (module.id === 'slh-dsa' && slhCapability !== null) });
             if (draft.kind === 'composite') {
               const installed = account.smartAccount.installedModules?.filter((module: NonNullable<ISmartAccountMetadata['installedModules']>[number]) => module.id !== 'composite') ?? [];
               const data = encodeCompositeValidatorInitData([...draft.children], draft.threshold);
@@ -6253,7 +6095,6 @@ export function createKeyringRuntimeFactory(
               if(!sameSigningResumeOwner(descriptor.scope,scope)||scope.unlockGeneration<=descriptor.scope.unlockGeneration)throw new KeyringRuntimeError('CANCELLED');
               const origin:SmartOperationOrigin={kind:'local-resume',descriptor},action=descriptor.action;
               if(action.kind==='guardian-policy')return await openGuardianPolicy(action.draft,signal,assertOwner,origin,authentication);
-              if(action.kind==='passkey-authenticator')return await openPasskeyAuthenticator(false,action.purpose,action.credentialIdHash,signal,assertOwner,origin,authentication);
               if(action.kind==='wallet-authenticator')return await openWalletAuthenticator(action.purpose,signal,assertOwner,origin,authentication);
               if(action.kind==='modules')return await openSmartAccountModuleChange(action.draft,signal,assertOwner,origin,authentication);
               if(action.kind==='slh-installation')return await openSlhDsaInstallation(action.keyId,action.purpose,signal,assertOwner,origin,authentication);
@@ -6270,8 +6111,6 @@ export function createKeyringRuntimeFactory(
           refreshSmartAccountMetadata,
           openGuardianPolicy: (draft, signal, assertOwner, authentication) => openGuardianPolicy(draft, signal, assertOwner, {kind:'local-new',action:{kind:'guardian-policy',draft}}, authentication),
           openSlhDsaAccount, canSignSmartAccount, canManageSlhDsa,
-          canUsePasskeys: () => passkeys !== null,
-          openPasskeyAuthenticator: (recreate, purpose, signal, assertOwner, authentication) => openPasskeyAuthenticator(recreate, purpose, null, signal, assertOwner, null, authentication),
           readSmartAccountModules, preflightSmartAccountModule: (address, signal, assertOwner) => preflightModuleInstall(address, signal, assertOwner, 'deployed-only'),
           openSmartAccountModuleChange: (draft, signal, assertOwner, authentication) => openSmartAccountModuleChange(draft, signal, assertOwner, { kind: 'local-new', action: { kind: 'modules', draft } }, authentication),
           openSmartAccountDeployment: (assertOwner, authentication) => openSmartAccountOperation({ kind: 'deploy' }, assertOwner, {kind:'local-new',action:{kind:'operation',intent:{kind:'deploy'}}}, authentication),
@@ -6565,7 +6404,7 @@ export function createKeyringRuntimeFactory(
                 const config = targetFields.config?.value;
                 const target = resolveSmartAccountPreparationTarget({ id: targetFields.id.value,
                   config: config === undefined ? undefined : decodeStorageValue(encodeStorageValue(config)) }, { slhDsaSupported: slhCapability !== null });
-                if (target.id !== 'ecdsa' && (!authentication || (target.id === 'p256-webauthn' ? !passkeys : target.id !== 'slh-dsa' || !slhCapability)))
+                if (target.id !== 'ecdsa' && (!authentication || (target.id !== 'slh-dsa' || !slhCapability)))
                   throw new KeyringRuntimeError('NOT_READY');
                 const before = catalogueSnapshot, ring = keyring, captured = generation;
                 if (!before || !ring.hasPublicSession() || before.active.networkId !== request.networkId ||
@@ -6586,23 +6425,6 @@ export function createKeyringRuntimeFactory(
                   if (signal.aborted || keyring !== ring || !ring.hasPublicSession() || catalogueSnapshot !== before || selectedAccount() !== selected)
                     throw new KeyringRuntimeError('CANCELLED');
                 };
-                let passkey: IPasskeyCredentialProfile | undefined;
-                if (target.id === 'p256-webauthn') {
-                  const previous = await passkeyRegistry.creation(check); check();
-                  if (previous?.profile.passkeyName === request.label) {
-                    await passkeyCeremony(authentication, signal, check, owner => passkeys!.sign({
-                      actionHash: bytesToHex(crypto.getRandomValues(new Uint8Array(32))), credentialId: previous.profile.credentialId,
-                      expectedCredentialIdHash: previous.profile.credentialIdHash, expectedPublicKey: previous.profile.publicKey,
-                      signal: owner, assertCurrent: check,
-                    }));
-                    passkey = previous.profile;
-                  } else {
-                    passkey = passkeyRegistrationToProfile(await passkeyCeremony(authentication, signal, check,
-                      owner => passkeys!.create({ accountName: request.label, signal: owner, assertCurrent: check })), request.label);
-                    if (!passkey) throw new KeyringRuntimeError('NOT_READY');
-                    check(); await passkeyRegistry.saveCreation(passkey, check); check();
-                  }
-                }
                 const slh: { prepared?: Readonly<{ keyId: string; target: SmartAccountAuthenticatorBuildResult }> } | undefined = target.id === 'slh-dsa' ? {} : undefined;
                 let allocation: NativeSmartCreationAllocation | undefined, publishing = true;
                 await run(async () => {
@@ -6615,11 +6437,10 @@ export function createKeyringRuntimeFactory(
                       deploymentSalt: metadata.deploymentSalt, factoryAddress: metadata.factoryAddress,
                     });
                     const expectedIdentity = identity(created.smartAccount);
-                    const passkeyAuth = passkey ? Object.freeze(buildP256WebAuthnAuthenticator({ chainId: Number(network.chainId), config: passkey }).auth) : undefined;
                     const receipt: NativeSmartCreationAllocation = Object.freeze({
                       account: Object.freeze({ id: saved.id, index: saved.index, type: 'SmartAccount', address: saved.address, xpub: created.xpub, label: saved.label }),
                       networkId: request.networkId, chainId: Number(network.chainId), target,
-                      get targetAuth() { return passkeyAuth ?? slh?.prepared?.target.auth; },
+                      get targetAuth() { return slh?.prepared?.target.auth; },
                       assertCurrent() {
                         assertOwner(); current(captured); checkGuard(assertRequestCurrent);
                         const snapshot = catalogueSnapshot, provisional = publishing && snapshot === before;
@@ -6633,7 +6454,7 @@ export function createKeyringRuntimeFactory(
                         requireSmartAccountAddressIdentity(record, Number(network.chainId));
                       },
                     });
-                    smartCreationAllocations.set(receipt, Object.freeze({ signal, target, passkey, slh, ring, generation: captured,
+                    smartCreationAllocations.set(receipt, Object.freeze({ signal, target, slh, ring, generation: captured,
                       bootstrapAuthHash: getSmartAccountAuthHash(created.smartAccount.auth) }));
                     allocation = receipt;
                     checkGuard(() => onCommitted(receipt));
@@ -6642,13 +6463,12 @@ export function createKeyringRuntimeFactory(
                 });
                 if (!allocation) throw new KeyringRuntimeError('OPERATION_FAILED');
                 allocation.assertCurrent();
-                if (passkey) await passkeyRegistry.transferCreation(allocation.account.address, passkey, allocation.assertCurrent);
                 allocation.assertCurrent(); return allocation;
               },
               async prepareSmartAccountCreationOperation(allocation, handoff, assertRequestCurrent, authentication) {
                 if (authentication !== null) assertNativePrivateAuthentication(authentication);
                 const owned = smartCreationAllocations.get(allocation);
-                if (!owned || (owned.target.id === 'ecdsa' ? !owned.target.config : owned.target.id === 'p256-webauthn' ? !owned.passkey : owned.target.id !== 'slh-dsa' || !owned.slh || !authentication))
+                if (!owned || (owned.target.id === 'ecdsa' ? !owned.target.config : owned.target.id !== 'slh-dsa' || !owned.slh || !authentication))
                   throw new KeyringRuntimeError('INVALID_INPUT');
                 requireNativeSigningHandoff(handoff);
                 const check = () => {
@@ -6669,9 +6489,7 @@ export function createKeyringRuntimeFactory(
                   if (concurrent && concurrent.keyId !== prepared.keyId) throw new KeyringRuntimeError('CANCELLED');
                   owned.slh.prepared = prepared;
                 }
-                const target = owned.target.id === 'p256-webauthn'
-                  ? buildP256WebAuthnAuthenticator({ chainId: allocation.chainId, config: owned.passkey! })
-                  : owned.target.id === 'ecdsa' && owned.target.config
+                const target = owned.target.id === 'ecdsa' && owned.target.config
                     ? buildECDSAAuthenticator({ chainId: allocation.chainId, config: { owners: [...owned.target.config.owners], threshold: owned.target.config.threshold } })
                     : owned.slh?.prepared?.target ?? (() => { throw new KeyringRuntimeError('INVALID_INPUT'); })();
                 const assertSource = () => {
@@ -7097,7 +6915,6 @@ export function createKeyringRuntimeFactory(
                     const signature = await signNativeSmartAccountActionHash({
                       metadata, actionHash: prepared.actionHash, localOwners, assertCurrent: guard,
                       accountId: account.id, allowReservedSLHDSASignature: false,
-                      p256WebAuthn: passkeys === null ? null : { signActionHash: request => signOwnerProof.passkey(metadata, prepared.ownerSigningIntent, inventory, request, guard, () => passkeyCeremony(authentication, approval.signal, guard, owner => passkeys.sign({ ...request, assertCurrent: guard, signal: owner }))) },
                       slhDsa: slhCapability === null ? null : signOwnerProof.slh(metadata, prepared.ownerSigningIntent, inventory,
                         slhDsaSigningPort(captured, metadata, account.id, prepared.actionHash, guard, { assertCurrent: guard, async checkDocument() { guard(); } }, approval.signal, authentication), guard),
                       assertOwnerCurrent(owner) {

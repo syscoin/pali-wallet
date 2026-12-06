@@ -132,7 +132,7 @@ const src = {
   connections:
     'source/routers/index.tsx (external routes); source/pages/Connections; source/pages/Transactions/SignEth.tsx; source/scripts/Background/controllers/message-handler',
   smart:
-    'source/pages/SmartAccount/Hub.tsx; source/pages/Settings/SmartAccountPolicy.tsx; source/utils/passkey; source/utils/slhDsa',
+    'source/pages/SmartAccount/Hub.tsx; source/pages/Settings/SmartAccountPolicy.tsx; source/utils/slhDsa',
   privacy:
     'source/pages/Privacy; source/scripts/Background/controllers/privateVault.ts; privacyWithdrawals.ts',
   sentry:
@@ -1223,12 +1223,6 @@ const baseScreens: ScreenSpec[] = [
         'wallet'
       ),
       row(
-        'Passkeys',
-        'Manage registered credentials',
-        'smart.passkeys',
-        'lock'
-      ),
-      row(
         'Recovery guardians',
         'Review recovery policy',
         'smart.guardians',
@@ -1277,19 +1271,13 @@ const baseScreens: ScreenSpec[] = [
   }),
   make('smart', 'smart.owners', 'Owners & signers', 'list', {
     purpose:
-      'Expose EOA, hardware, passkey, composite and supported SLH-DSA configurations without conflating security properties.',
+      'Expose EOA, hardware, composite and supported SLH-DSA configurations without conflating security properties.',
     rows: [
       row(
         'Primary owner',
         'Personal wallet · EOA',
         'accounts.details',
         'wallet'
-      ),
-      row(
-        'Passkey signer',
-        'Review credential binding',
-        'smart.passkeys',
-        'lock'
       ),
       row(
         'Advanced signers',
@@ -1320,37 +1308,6 @@ const baseScreens: ScreenSpec[] = [
       body: 'Signer support, recovery and transaction coverage depend on the selected network and account.',
     },
     primary: { label: 'Review module installation', to: 'smart.modules' },
-    accountContext: true,
-  }),
-  make('smart', 'smart.passkeys', 'Passkeys', 'list', {
-    purpose:
-      'Credentials must remain bound to the accepted RP/origin and on-chain validator semantics; native association is a release gate.',
-    rows: [
-      row(
-        'This device',
-        'Sample credential · active',
-        'smart.passkey-detail',
-        'lock'
-      ),
-      row(
-        'Add a passkey',
-        'Use a supported authenticator',
-        'smart.passkey-detail',
-        'plus'
-      ),
-    ],
-    accountContext: true,
-  }),
-  make('smart', 'smart.passkey-detail', 'Passkey details', 'review', {
-    purpose:
-      'Make credential removal and replacement distinct from device biometrics, and preserve another authorized recovery route.',
-    rows: [
-      row('Credential', 'This device · sample identifier'),
-      row('Scope', 'Selected smart account'),
-      row('Connected account', 'Selected smart account and network'),
-      row('Recovery coverage', 'Configured guardians'),
-    ],
-    primary: { label: 'Review credential change', to: 'smart.setup-review' },
     accountContext: true,
   }),
   make('smart', 'smart.guardians', 'Recovery guardian', 'hub', {
@@ -2043,7 +2000,7 @@ const baseScreens: ScreenSpec[] = [
       ),
       row(
         'Smart account recovery',
-        'Guardians and passkey recovery policy',
+        'Guardian recovery policy',
         'smart.guardians',
         'shield'
       ),
@@ -2396,7 +2353,7 @@ const baseScreens: ScreenSpec[] = [
     fields: [
       { label: 'Approval threshold', value: '2 of 3 methods' },
       { label: 'Method 1', value: 'ECDSA owner' },
-      { label: 'Method 2', value: 'Passkey credential' },
+      { label: 'Method 2', value: 'Post-quantum key' },
       { label: 'Method 3', value: 'Supported SLH-DSA authenticator' },
     ],
     notice: {
@@ -3027,7 +2984,7 @@ const baseScreens: ScreenSpec[] = [
       ...sampleNoteBackupInventory(),
       row('Included', 'Every retained note in this wallet at this snapshot'),
       row('Note state', 'Retained regardless of available, pending, uncertain or completed status'),
-      row('Not included', 'Wallet seed, imported account keys or passkeys'),
+      row('Not included', 'Wallet seed, imported account keys'),
     ],
     notice: {
       title: 'Keep the file and password',
@@ -3701,7 +3658,6 @@ export const featureCoverage: Readonly<Record<string, readonly string[]>> = {
   D09: ['connections.session', 'connections.raw-data'],
   S01: ['smart.create', 'smart.setup-review', 'smart.infrastructure'],
   S02: ['smart.hub', 'smart.owners', 'smart.signers'],
-  S03: ['smart.passkeys', 'smart.passkey-detail'],
   S04: ['smart.signers'],
   S05: [
     'smart.modules',

@@ -109,7 +109,8 @@ export class NativeCustodyAuthority {
     if (!signal || signal.aborted || typeof onCommitted !== 'function' || typeof assertRequestCurrent !== 'function')
       return Promise.reject(new CustodyOperationError('CANCELLED'));
     const request = Object.freeze({ networkId: input.networkId, label: input.label, externalOwnersAcknowledged: input.externalOwnersAcknowledged,
-      target: resolveSmartAccountPreparationTarget(input.target, { slhDsaSupported: false }) });
+      // The keyring checks the active device capability before allocating the account.
+      target: resolveSmartAccountPreparationTarget(input.target, { slhDsaSupported: true }) });
     const openHost = runtime.openConnectionHost as () => Promise<NativeConnectionSigningHost>;
     let revision = this.revision, committed: NativeSmartCreationAllocation | undefined;
     const current = () => {

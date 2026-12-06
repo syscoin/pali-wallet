@@ -14,7 +14,7 @@ const saved = `0x${'33'.repeat(20)}`;
 const initialReview = Object.freeze<NativeSmartPreparationReview>({
   id: 'public-smart-preparation', revision: 7, appName: 'Example account app', origin: 'https://app.example.test',
   verification: { validation: 'UNKNOWN', isScam: false }, label: 'App smart account',
-  requestedAuthenticatorId: mode === 'unavailable' ? 'p256-webauthn' : 'ecdsa',
+  requestedAuthenticatorId: mode === 'unavailable' ? 'slh-dsa' : 'ecdsa',
   networkLabel: 'Ethereum', chainId: '1', expiresAt: Date.now() + 600_000,
   busy: false, error: mode === 'unavailable' || mode === 'saved-failure' ? 'PREPARATION_UNAVAILABLE' : null,
   externalOwners: mode === 'configured' ? Object.freeze([owner, secondOwner]) : Object.freeze([]),

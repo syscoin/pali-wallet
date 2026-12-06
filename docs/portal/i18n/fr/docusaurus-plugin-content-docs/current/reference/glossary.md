@@ -14,9 +14,9 @@ L'interface standard de provider JavaScript utilisée par les portefeuilles Ethe
 
 Un standard de découverte multi-portefeuille qui permet aux dapps de découvrir des providers sans dépendre uniquement de `window.ethereum`.
 
-## Compte intelligent passkey
+## Comptes intelligents
 
-Un compte intelligent EVM contrôlé par un credential WebAuthn au lieu d'une clé privée EOA normale.
+Les comptes intelligents utilisent ECDSA, SLH-DSA ou une combinaison de validateurs installés avec un seuil d’approbation.
 
 ## PSBT
 
@@ -24,7 +24,7 @@ Partially Signed Bitcoin Transaction. Un format courant pour coordonner la signa
 
 ## Service de sponsor
 
-Un service opéré par une institution qui peut fournir un sponsoring du gaz, une prise en charge de relais ou une coautorisation requise pour l'exécution d'un compte intelligent passkey.
+Un service opéré par une institution qui peut fournir un sponsoring du gaz, une prise en charge de relais ou une coautorisation requise pour l'exécution d'un compte intelligent.
 
 ## SPT
 
@@ -40,4 +40,4 @@ Le standard de navigateur derrière les passkeys. Il permet aux utilisateurs d'a
 
 ## SLH-DSA
 
-Le signataire local utilise **SLH-DSA-SHA2-128-24**, un profil expérimental à nombre limité de signatures proposé dans le projet initial [NIST SP 800-230](https://csrc.nist.gov/pubs/sp/800/230/ipd). Il ne s’agit pas d’un jeu de paramètres à usage général approuvé par FIPS 205. Sur les réseaux configurés, Pali prend en charge ECDSA, les passkeys P-256 WebAuthn, SLH-DSA et les validateurs composites ; les modules compatibles doivent être déployés et les clés ou identifiants locaux nécessaires disponibles.
+Le signataire local utilise **SLH-DSA-SHA2-128-24**, un profil expérimental à nombre limité de signatures proposé dans le projet initial [NIST SP 800-230](https://csrc.nist.gov/pubs/sp/800/230/ipd). Il ne s’agit pas d’un jeu de paramètres à usage général approuvé par FIPS 205.

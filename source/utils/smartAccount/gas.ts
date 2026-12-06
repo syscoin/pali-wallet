@@ -58,15 +58,13 @@ export const SMART_ACCOUNT_DEFAULT_CALL_GAS_LIMIT = 250_000;
 /**
  * Per-validator verificationGasLimit upper bounds (deployed accounts).
  * ECDSA: module lookup + ecrecover + account dispatch.
- * P256/WebAuthn: clientData/authenticatorData parsing + P256 precompile.
  * Composite: per-child validation on top of a dispatch base (see below).
  */
 export const SMART_ACCOUNT_VERIFICATION_GAS_LIMITS: Record<
-  'ecdsa' | 'p256-webauthn' | 'slh-dsa',
+  'ecdsa' | 'slh-dsa',
   number
 > = {
   ecdsa: 200_000,
-  'p256-webauthn': 350_000,
   'slh-dsa': 700_000,
 };
 
@@ -83,11 +81,7 @@ export const SMART_ACCOUNT_VERIFICATION_GAS_FALLBACK = 600_000;
  */
 export const SMART_ACCOUNT_DEPLOYMENT_VERIFICATION_GAS = 900_000;
 
-export type SmartAccountValidatorKind =
-  | 'composite'
-  | 'ecdsa'
-  | 'p256-webauthn'
-  | 'slh-dsa';
+export type SmartAccountValidatorKind = 'composite' | 'ecdsa' | 'slh-dsa';
 
 export type SmartAccountUserOpGasEstimate = {
   callGasLimit: number;
@@ -117,7 +111,6 @@ export const getSmartAccountVerificationGasLimit = ({
   let verification: number;
   switch (validatorKind) {
     case 'ecdsa':
-    case 'p256-webauthn':
     case 'slh-dsa':
       verification = SMART_ACCOUNT_VERIFICATION_GAS_LIMITS[validatorKind];
       break;

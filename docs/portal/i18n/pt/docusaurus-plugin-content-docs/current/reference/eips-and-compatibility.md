@@ -2,7 +2,7 @@
 title: EIPs e compatibilidade
 ---
 
-A Pali busca oferecer suporte aos padrões de carteira que dapps reais usam, adicionando capacidades UTXO e passkey.
+A Pali busca oferecer suporte aos padrões de carteira que dapps reais usam, adicionando recursos para UTXO e contas inteligentes.
 
 ## Padrões de carteira EVM
 

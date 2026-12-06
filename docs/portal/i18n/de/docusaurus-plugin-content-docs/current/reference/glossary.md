@@ -14,9 +14,9 @@ Die standardmäßige JavaScript-Provider-Schnittstelle, die von Ethereum-Wallets
 
 Ein Multi-Wallet-Discovery-Standard, der dapps ermöglicht, Provider zu entdecken, ohne sich nur auf `window.ethereum` zu verlassen.
 
-## Passkey Smart Account
+## Smart Accounts
 
-Ein EVM Smart Account, der durch ein WebAuthn-Credential statt durch einen normalen privaten EOA-Schlüssel kontrolliert wird.
+Smart Accounts verwenden ECDSA, SLH-DSA oder eine Kombination installierter Validatoren mit einer festgelegten Freigabeschwelle.
 
 ## PSBT
 
@@ -24,7 +24,7 @@ Partially Signed Bitcoin Transaction. Ein gängiges Format zur Koordination der 
 
 ## Sponsor-Service
 
-Ein von einer Institution betriebener Service, der Gas-Sponsoring, Relay-Unterstützung oder erforderliche Co-Autorisierung für Passkey-Smart-Account-Ausführung bereitstellen kann.
+Ein von einer Institution betriebener Service, der Gas-Sponsoring, Relay-Unterstützung oder erforderliche Co-Autorisierung für Smart-Account-Ausführung bereitstellen kann.
 
 ## SPT
 
@@ -40,4 +40,4 @@ Der Browserstandard hinter Passkeys. Er ermöglicht Benutzern, kryptografische A
 
 ## SLH-DSA
 
-Der lokale Signierer verwendet **SLH-DSA-SHA2-128-24**, ein experimentelles Profil mit begrenzter Signaturzahl aus dem ersten Entwurf von [NIST SP 800-230](https://csrc.nist.gov/pubs/sp/800/230/ipd). Es ist kein in FIPS 205 für allgemeine Verwendung zugelassener Parametersatz. In konfigurierten Netzwerken unterstützt Pali ECDSA, P-256-WebAuthn-Passkeys, SLH-DSA und Composite-Validatoren; kompatible Module müssen bereitgestellt und die benötigten lokalen Schlüssel oder Zugangsdaten verfügbar sein.
+Der lokale Signierer verwendet **SLH-DSA-SHA2-128-24**, ein experimentelles Profil mit begrenzter Signaturzahl aus dem ersten Entwurf von [NIST SP 800-230](https://csrc.nist.gov/pubs/sp/800/230/ipd). Es ist kein in FIPS 205 für allgemeine Verwendung zugelassener Parametersatz.

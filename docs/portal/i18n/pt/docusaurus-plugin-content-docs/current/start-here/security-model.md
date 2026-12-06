@@ -10,16 +10,16 @@ A Pali é uma carteira não custodial. Ela não expõe chaves privadas a dapps. 
 - **Uma conta ativa por dapp:** um site conectado tem uma conta ativa por vez, embora muitos sites possam estar conectados.
 - **Aprovações serializadas:** solicitações bloqueantes que abrem popups são coordenadas para que os usuários não fiquem soterrados por aprovações concorrentes.
 - **Verificações de família de rede:** métodos EVM e métodos UTXO são separados. Chamadas da família errada devem ser tratadas como erros recuperáveis da dapp.
-- **Assinatura explícita:** transações, PSBTs, dados tipados, assinatura de mensagens, criação de passkey, execuções de passkey, solicitações de observação de ativos e mudanças de chain exigem o estado correto da carteira e aprovação do usuário.
+- **Assinatura explícita:** transações, PSBTs, dados tipados, assinatura de mensagens, solicitações de observação de ativos e mudanças de chain exigem o estado correto da carteira e aprovação do usuário.
 - **Isolamento de provider:** a Pali injeta providers na página de nível superior. Ela não injeta em iframes.
 
 ## O que dapps recebem
 
 Dapps recebem identificadores públicos de conta, estado do provider, assinaturas, hashes de transação e resultados RPC explícitos. Elas nunca recebem seed phrases, chaves privadas, material privado de passkey ou segredos do authenticator.
 
-## Segurança de passkey
+## Desbloqueio local com chave de acesso
 
-Smart accounts com passkey usam credenciais WebAuthn. A Pali armazena metadados públicos e identificadores de credenciais; o material de chave privada permanece dentro do authenticator. A Pali rejeita asserções WebAuthn entre origens e verifica se os hashes de ação de passkey correspondem ao conjunto de transações preparado.
+Depois de definir uma senha, você pode usar uma chave de acesso para desbloquear esta instalação da extensão Pali. Para restaurar a carteira em outro dispositivo, guarde a frase de recuperação e cópias separadas das chaves importadas e notas privadas.
 
 ## Segurança da política de módulos
 

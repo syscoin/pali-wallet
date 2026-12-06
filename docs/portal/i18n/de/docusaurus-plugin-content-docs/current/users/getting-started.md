@@ -49,4 +49,4 @@ Verwenden Sie UTXO-Konten für Syscoin UTXO und Bitcoin-artige Transaktionsablä
 
 ## Smart Accounts
 
-Smart Accounts sind Vertragskonten, die von Modulen kontrolliert werden. Pali kann Konten erstellen, die von einem Passkey-Validator, einem von der Wallet kontrollierten ECDSA-Validator oder einer gemeinsam verwalteten Richtlinie kontrolliert werden. Sie eignen sich für Dapp-Onboarding, gebündelte Aktionen und Guardian-Recovery. Einige Smart Accounts sind bis zu ihrer ersten Deployment-Transaktion kontrafaktisch.
+Smart Accounts sind Vertragskonten, die von Modulen kontrolliert werden. Pali kann Konten erstellen, die von einem von der Wallet kontrollierten ECDSA-Validator oder einer gemeinsam verwalteten Richtlinie kontrolliert werden. Sie eignen sich für Dapp-Onboarding, gebündelte Aktionen und Guardian-Recovery. Einige Smart Accounts sind bis zu ihrer ersten Deployment-Transaktion kontrafaktisch.

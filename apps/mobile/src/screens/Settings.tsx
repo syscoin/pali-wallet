@@ -251,7 +251,7 @@ export function InformationScreen({
           <GuideStep
             number="3"
             title="Know what it restores"
-            body="A seed restores its derived accounts. Imported keys, passkeys and private notes may require separate backups."
+            body="A seed restores its derived accounts. Imported keys and private notes may require separate backups."
           />
           <Notice
             title="No recovery phrase needed here"

@@ -259,15 +259,8 @@ it.each([
         : original(...args)
     );
     mount();
-    await waitFor(() =>
-      expect(
-        screen
-          .getByRole('button', { name: /settings.ecdsaAuthenticator/ })
-          .hasAttribute('disabled')
-      ).toBe(false)
-    );
-    fireEvent.click(
-      screen.getByRole('button', { name: /settings.ecdsaAuthenticator/ })
+    await screen.findByPlaceholderText(
+      'settings.recoveryAuthenticatorEcdsaOwner'
     );
     fireEvent.change(
       screen.getByPlaceholderText('settings.recoveryAuthenticatorEcdsaOwner'),
@@ -412,11 +405,8 @@ it('syncs authoritative recovered owner after the fresh same-route entry read wi
       METADATA.installedModules[1],
       {
         address: '0x5555555555555555555555555555555555555555',
-        config: {
-          credentialIdHash: `0x${'77'.repeat(32)}`,
-          publicKey: { x: `0x${'11'.repeat(32)}`, y: `0x${'22'.repeat(32)}` },
-        },
-        id: 'p256-webauthn',
+        config: { publicKeyRoot: `0x${'11'.repeat(32)}` },
+        id: 'slh-dsa',
         type: 'validator',
       },
     ],
@@ -475,10 +465,10 @@ it('syncs authoritative recovered owner after the fresh same-route entry read wi
   });
   await waitFor(() => expect(screen.getByTitle(recoveredOwner)).toBeTruthy());
   expect(screen.queryByTitle(OWNER)).toBeNull();
-  const passkeyCard = screen
-    .getByText('settings.passkeyAuthenticator')
+  const slhCard = screen
+    .getByText('settings.slhDsaAuthenticator')
     .closest('[class*="rounded-2xl"]') as HTMLElement;
-  expect(within(passkeyCard).getByText('settings.installed')).toBeTruthy();
+  expect(within(slhCard).getByText('settings.installed')).toBeTruthy();
   expect(
     screen
       .getByRole('button', {

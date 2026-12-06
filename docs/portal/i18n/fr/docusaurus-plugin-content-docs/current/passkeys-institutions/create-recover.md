@@ -4,7 +4,7 @@ title: Créer et récupérer des comptes intelligents
 
 `wallet_prepareSmartAccount` crée un compte intelligent Pali pour l’intégration des utilisateurs par une dapp. Pali dérive le compte, le déploie via la factory configurée, installe le validateur demandé si nécessaire, connecte le compte à la dapp demandeuse et enregistre des métadonnées durables du compte dans l’état local du portefeuille.
 
-L’état local du portefeuille représente les comptes intelligents que Pali peut utiliser. Un compte peut utiliser un validateur ECDSA, passkey, SLH-DSA ou composite. Un exécuteur de récupération par gardiens installé séparément peut remplacer un validateur après le délai configuré.
+L’état local du portefeuille représente les comptes intelligents que Pali peut utiliser. Un exécuteur de récupération par gardiens installé séparément peut remplacer un validateur après le délai configuré. Les comptes intelligents utilisent ECDSA, SLH-DSA ou une combinaison de validateurs installés avec un seuil d’approbation.
 
 ## Structure du compte intelligent et de la factory
 
@@ -12,7 +12,7 @@ Le système de comptes intelligents comporte les éléments suivants :
 
 - **Factory :** calcule des adresses déterministes et déploie des comptes avec les données initiales des modules.
 - **Compte intelligent :** exécute des appels, suit les modules installés et demande aux validateurs d’approuver les signatures.
-- **Validateurs :** Sur les réseaux configurés, Pali prend en charge ECDSA, les passkeys P-256 WebAuthn, SLH-DSA et les validateurs composites ; les modules compatibles doivent être déployés et les clés ou identifiants locaux nécessaires disponibles.
+- Les comptes intelligents utilisent ECDSA, SLH-DSA ou une combinaison de validateurs installés avec un seuil d’approbation.
 - **Exécuteurs :** ajoutent des fonctionnalités au compte. Pali utilise la récupération par gardiens comme module exécuteur.
 
 Les paramètres de compte de la factory comprennent :
@@ -20,26 +20,25 @@ Les paramètres de compte de la factory comprennent :
 | Paramètre | Signification |
 | --- | --- |
 | `salt` | Sel de déploiement déterministe dérivé par Pali à partir de l’ancre du portefeuille, de l’index du compte, de la chaîne et de la version du compte. |
-| `initialValidator` | Choisissez l’un des modules ECDSA, P-256 WebAuthn ou SLH-DSA configurés dans la fabrique. Si vous fournissez une liste de validateurs initiaux, tout ordre est admis et le dernier devient actif. Avec `wallet_prepareSmartAccount`, Pali commence par un validateur ECDSA contrôlé par le portefeuille. |
+| `initialValidator` | La factory accepte ECDSA et SLH-DSA comme validateurs initiaux. Le dernier installé devient actif. Pali déploie le compte avec une clé ECDSA du portefeuille, puis passe au validateur choisi si nécessaire. |
 | `initData` | Données encodées d’initialisation du validateur. |
 
-Après le déploiement, Pali peut installer le validateur demandé et retirer le validateur initial dans un seul lot d’actions du compte intelligent. Une dapp peut ainsi demander un compte contrôlé par passkey tandis que Pali conserve un premier parcours de déploiement déterministe.
+Après le déploiement, Pali peut installer le validateur demandé et retirer le validateur initial dans un seul lot d’actions du compte intelligent.
 
-## Créer un compte contrôlé par passkey
+## Créer un compte intelligent
 
 ```js
 const smartAccount = await window.ethereum.request({
   method: 'wallet_prepareSmartAccount',
   params: [
     {
-      label: 'Pali Passkey',
-      authenticator: { id: 'p256-webauthn' },
+      label: 'Pali',
     },
   ],
 });
 ```
 
-Si la dapp omet `authenticator`, Pali utilise par défaut le parcours de passkey. Utilisez une demande contenant uniquement l’identifiant, par exemple `{ id: 'p256-webauthn' }`, et laissez Pali sélectionner ou créer l’information d’identification contrôlée par le portefeuille. Les propriétaires ECDSA externes utilisent toujours le parcours de confirmation explicite décrit ci-dessous.
+Si `authenticator` est omis, Pali utilise une clé ECDSA du portefeuille. Les propriétaires ECDSA externes utilisent toujours le parcours de confirmation explicite décrit ci-dessous.
 
 ## Créer un compte intelligent ECDSA
 
@@ -93,18 +92,6 @@ L’adresse du compte intelligent est dérivée de la factory, de l’implément
 Si le profil du navigateur, le stockage de l’extension ou les métadonnées locales du compte intelligent sont perdus, la récupération dépend des modules actuels du compte :
 
 - Les comptes déterministes créés par Pali peuvent être reconstruits à partir de l’ancre du portefeuille, de la chaîne, de l’index du compte et de la configuration de la factory.
-- Les validateurs de passkey nécessitent toujours l’information d’identification WebAuthn correspondante pour autoriser de futures actions.
 - La récupération par gardiens peut remplacer le validateur actif après le délai configuré si la méthode d’approbation d’origine est indisponible.
 
 La récupération Pali fonctionne en auto-garde. Ce n’est pas une porte dérobée du serveur et elle ne peut pas contourner les modules installés du compte.
-
-## RP ID et nom de l’information d’identification
-
-<figure>
-  <a className="pali-media-link" href="/img/screens/browser-passkey-assert.png" target="_blank" rel="noreferrer">
-  <img src="/img/screens/browser-passkey-assert.png" alt="Demande d’assertion de passkey du navigateur ou du système d’exploitation" />
-</a>
-  <figcaption>La récupération et l’exécution nécessitent une assertion WebAuthn de l’information d’identification passkey correspondante.</figcaption>
-</figure>
-
-Le navigateur contrôle le RP ID effectif de WebAuthn pour l’origine de l’extension, sauf si le parcours du portefeuille fournit un RP ID. Pali utilise le libellé de compte demandé comme nom et nom affiché de l’identifiant WebAuthn.

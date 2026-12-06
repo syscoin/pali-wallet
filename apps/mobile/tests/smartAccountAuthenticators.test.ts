@@ -12,7 +12,6 @@ import {
   getConfiguredAuthenticatorAddress,
 } from '../../../source/utils/smartAccount/account.ts';
 import {
-  buildHydratedP256WebAuthnAuthenticator,
   buildHydratedSLHDSAAuthenticator,
 } from '../../../source/utils/smartAccount/authenticators.ts';
 import { SmartAccountExternalSignatureRequired } from '../../../source/utils/smartAccount/authenticatorDispatch.ts';
@@ -32,7 +31,7 @@ const CHAIN = 57057;
 const HASH = `0x${'12'.repeat(32)}`;
 const coder = AbiCoder.defaultAbiCoder();
 const moduleAddress = (
-  kind: 'ecdsa' | 'composite' | 'p256-webauthn' | 'slh-dsa'
+  kind: 'ecdsa' | 'composite' | 'slh-dsa'
 ) => getAddress(getConfiguredAuthenticatorAddress(CHAIN, kind));
 
 function fixture() {
@@ -122,7 +121,7 @@ function fixture() {
     null
   );
   const ports = {
-    p256WebAuthn: null, slhDsa: null, allowReservedSLHDSASignature: false, accountId: 0,
+    slhDsa: null, allowReservedSLHDSASignature: false, accountId: 0,
     localOwners,
     assertCurrent: check,
     assertOwnerCurrent(owner: NativeSmartAccountSigningOwner) {
@@ -187,31 +186,21 @@ function fixture() {
     ownerThreshold = 1
   ): ISmartAccountMetadata => {
     const metadata = ecdsa(ownerThreshold);
-    const passkey = buildHydratedP256WebAuthnAuthenticator({
-      chainId: CHAIN,
-      publicKey: {
-        x: `0x${'01'.repeat(32)}`,
-        y: `0x${'02'.repeat(32)}`,
-        rpIdHash: `0x${'03'.repeat(32)}`,
-        originHash: `0x${'04'.repeat(32)}`,
-        originLength: 32,
-      },
-    }).metadata.installedModules![0] as SmartAccountValidatorModule;
     const slh = buildHydratedSLHDSAAuthenticator({
       chainId: CHAIN,
       pkRoot: `0x${'05'.repeat(16)}${'00'.repeat(16)}`,
       pkSeed: `0x${'06'.repeat(16)}${'00'.repeat(16)}`,
     }).metadata.installedModules![0] as SmartAccountValidatorModule;
     const childValidators = ecdsaFirst
-      ? [moduleAddress('ecdsa'), passkey.address, slh.address]
-      : [passkey.address, moduleAddress('ecdsa'), slh.address];
+      ? [moduleAddress('ecdsa'), slh.address]
+      : [slh.address, moduleAddress('ecdsa')];
     const data = encodeCompositeValidatorInitData(childValidators, threshold);
     metadata.auth = {
       module: 'composite',
       validator: moduleAddress('composite'),
       data,
     };
-    metadata.installedModules!.push(passkey, slh, {
+    metadata.installedModules!.push(slh, {
       id: 'composite',
       type: 'validator',
       address: moduleAddress('composite'),
@@ -280,30 +269,6 @@ test('ordinary ECDSA and threshold signatures use the actual owner-bound SDK dig
   }
 });
 
-test('native P256 uses the same selected-validator dispatcher and never opens an ECDSA owner', async () => {
-  const f = fixture(), metadata = f.composite();
-  const module = metadata.installedModules!.find(module => module.id === 'p256-webauthn')!;
-  assert(module.id === 'p256-webauthn');
-  metadata.auth = { module: module.id, validator: module.address, data: module.data! };
-  const calls: unknown[] = [];
-  assert(canSignNativeSmartAccountActionHash(metadata, f.localOwners, { p256WebAuthn: true, slhDsa: false }));
-  const result = await signNativeSmartAccountActionHash({ ...f.ports, metadata, actionHash: HASH,
-    p256WebAuthn: { async signActionHash(request) { calls.push(request); return { signature: '0xab' }; } },
-  });
-  assert.deepEqual(calls, [{ actionHash: HASH, credentialId: undefined, expectedCredentialIdHash: undefined, expectedPublicKey: module.config.publicKey }]);
-  assert.equal(result.validator, module.address); assert.equal(result.signature, '0xab'); assert.equal(f.calls.length, 0);
-});
-
-test('native P256 discards a signature when the request is retired while the OS prompt waits', async () => {
-  const f = fixture(), metadata = f.composite();
-  const module = metadata.installedModules!.find(module => module.id === 'p256-webauthn')!;
-  metadata.auth = { module: 'p256-webauthn', validator: module.address, data: module.data! };
-  await assert.rejects(signNativeSmartAccountActionHash({ ...f.ports, metadata, actionHash: HASH,
-    p256WebAuthn: { async signActionHash() { await Promise.resolve(); f.retire(); return { signature: '0xab' }; } },
-  }), /CANCELLED/);
-  assert.equal(f.calls.length, 0);
-});
-
 test('the shared collector keeps contract child slots and ECDSA owner thresholds with unavailable siblings', async () => {
   for (const first of [false, true]) {
     const f = fixture();
@@ -321,7 +286,7 @@ test('the shared collector keeps contract child slots and ECDSA owner thresholds
       result.signature,
       coder.encode(
         ['bytes[]'],
-        [first ? [inner, '0x', '0x'] : ['0x', inner, '0x']]
+        [first ? [inner, '0x'] : ['0x', inner]]
       )
     );
   }
@@ -398,9 +363,9 @@ test('installed validator addresses remain shared metadata rather than a native 
 
 test('plain platform authenticators and unknown/custom/mismatched modules never enter the SDK signer', async () => {
   for (const kind of [
-    'p256-webauthn',
     'slh-dsa',
     'custom',
+    'p256-webauthn',
     'unknown',
     'wrong-address',
     'wrong-module',
@@ -408,7 +373,7 @@ test('plain platform authenticators and unknown/custom/mismatched modules never 
   ] as const) {
     const f = fixture();
     const metadata = f.composite();
-    if (kind === 'p256-webauthn' || kind === 'slh-dsa') {
+    if (kind === 'slh-dsa') {
       const module = metadata.installedModules!.find(
         (module) => module.id === kind
       )!;
@@ -539,7 +504,7 @@ test('validator order, thresholds and signing callbacks are captured before asyn
   );
   assert.equal(
     result.signature,
-    coder.encode(['bytes[]'], [['0x', inner, '0x']])
+    coder.encode(['bytes[]'], [['0x', inner]])
   );
 });
 
@@ -605,7 +570,7 @@ test('configured and unrelated address aliases preserve the original first-owner
   );
   assert.equal(
     result.signature,
-    coder.encode(['bytes[]'], [['0x', inner, '0x']])
+    coder.encode(['bytes[]'], [['0x', inner]])
   );
 });
 
@@ -655,11 +620,11 @@ test('aliases cannot satisfy a missing owner threshold or replace a rejected own
 
 test('native capability uses the shared available-port threshold and never advertises absent platform signers or duplicate owners', () => {
   const f = fixture();
-  assert(canSignNativeSmartAccountActionHash(f.ecdsa(2), f.localOwners, { p256WebAuthn: false, slhDsa: false }));
-  assert(canSignNativeSmartAccountActionHash(f.composite(1, false, 2), f.localOwners, { p256WebAuthn: false, slhDsa: false }));
-  assert.equal(canSignNativeSmartAccountActionHash(f.composite(2), f.localOwners, { p256WebAuthn: false, slhDsa: false }), false);
-  assert.equal(canSignNativeSmartAccountActionHash(f.composite(1, false, 2), [f.localOwners[0]!, { ...f.localOwners[0]!, id: 17, type: 'Imported' }], { p256WebAuthn: false, slhDsa: false }), false);
-  assert.equal(canSignNativeSmartAccountActionHash(f.ecdsa(2), f.localOwners.slice(0, 1), { p256WebAuthn: false, slhDsa: false }), false);
+  assert(canSignNativeSmartAccountActionHash(f.ecdsa(2), f.localOwners, { slhDsa: false }));
+  assert(canSignNativeSmartAccountActionHash(f.composite(1, false, 2), f.localOwners, { slhDsa: false }));
+  assert.equal(canSignNativeSmartAccountActionHash(f.composite(2), f.localOwners, { slhDsa: false }), false);
+  assert.equal(canSignNativeSmartAccountActionHash(f.composite(1, false, 2), [f.localOwners[0]!, { ...f.localOwners[0]!, id: 17, type: 'Imported' }], { slhDsa: false }), false);
+  assert.equal(canSignNativeSmartAccountActionHash(f.ecdsa(2), f.localOwners.slice(0, 1), { slhDsa: false }), false);
   assert.equal(f.calls.length, 0);
 });
 
@@ -696,7 +661,7 @@ test('injected SLH uses the same composite collector, configured action and rese
   const signature = `0x${'09'.repeat(3856)}`;
   const result = await signNativeSmartAccountActionHash({ ...f.ports, metadata, actionHash: HASH,
     slhDsa: { signMessageActionHash: null, async signActionHash(request) {
-      assert.deepEqual(f.calls.map(call => call.owner.id), [0]);
+      assert.equal(f.calls.length, 0, 'the SLH child occupies the first contract slot');
       seen.push(request); return signature;
     } },
   });
@@ -706,8 +671,8 @@ test('injected SLH uses the same composite collector, configured action and rese
   if (module.id !== 'slh-dsa') assert.fail();
   assert.deepEqual(seen[0], { accountId: 0, actionHash: HASH, allowReservedSignature: false,
     keyId: module.config.keyId, parameterSet: module.config.parameterSet, pkRoot: module.config.pkRoot, pkSeed: module.config.pkSeed });
-  assert.equal(result.signature, coder.encode(['bytes[]'], [['0x', f.calls[0]!.signature, signature]]));
-  assert(canSignNativeSmartAccountActionHash(metadata, f.localOwners, { p256WebAuthn: false, slhDsa: true }));
+  assert.equal(result.signature, coder.encode(['bytes[]'], [[signature, f.calls[0]!.signature]]));
+  assert(canSignNativeSmartAccountActionHash(metadata, f.localOwners, { slhDsa: true }));
 });
 
 test('an ECDSA-satisfied composite does not touch an unused injected SLH key', async () => {
@@ -716,20 +681,19 @@ test('an ECDSA-satisfied composite does not touch an unused injected SLH key', a
     slhDsa: { signMessageActionHash: null, async signActionHash() { calls++; throw Error('Missing unused key'); } },
   });
   assert.equal(calls, 0); assert.equal(f.calls.length, 1);
-  assert.equal(result.signature, coder.encode(['bytes[]'], [['0x', f.calls[0]!.signature, '0x']]));
+  assert.equal(result.signature, coder.encode(['bytes[]'], [['0x', f.calls[0]!.signature]]));
 });
 
 
-test('native ordered plan permits shared ECDSA, P256 and SLH Trezor combinations',()=>{
+test('native ordered plan permits shared ECDSA and SLH Trezor combinations',()=>{
   const f=fixture(), one=f.localOwners.map((owner,index)=>index===0?{...owner,type:'Trezor' as const}:owner);
-  assert(canSignNativeSmartAccountActionHash(f.ecdsa(1),one,{p256WebAuthn:false,slhDsa:false}));
-  assert(canSignNativeSmartAccountActionHash(f.ecdsa(2),one,{p256WebAuthn:false,slhDsa:false}));
+  assert(canSignNativeSmartAccountActionHash(f.ecdsa(1),one,{slhDsa:false}));
+  assert(canSignNativeSmartAccountActionHash(f.ecdsa(2),one,{slhDsa:false}));
   const two=one.map((owner,index)=>index===1?{...owner,type:'Trezor' as const}:owner);
-  assert(canSignNativeSmartAccountActionHash(f.ecdsa(2),two,{p256WebAuthn:false,slhDsa:false}));
-  const plan=getNativeSmartAccountSigningPlan(f.ecdsa(2),one,{p256WebAuthn:false,slhDsa:false});assert(plan);
+  assert(canSignNativeSmartAccountActionHash(f.ecdsa(2),two,{slhDsa:false}));
+  const plan=getNativeSmartAccountSigningPlan(f.ecdsa(2),one,{slhDsa:false});assert(plan);
   assert.deepEqual(plan.authenticators[0]!.owners.map(owner=>owner.type),['Trezor','HDAccount']);
-  for (const ecdsaFirst of [false, true]) assert(canSignNativeSmartAccountActionHash(f.composite(2,ecdsaFirst,2),two,{p256WebAuthn:true,slhDsa:false}), 'P256 and Trezor share the same selected plan');
-  assert(canSignNativeSmartAccountActionHash(f.composite(1,false,2),two,{p256WebAuthn:false,slhDsa:true}),'an unused SLH child does not restrict the selected ECDSA plan');
-  assert(canSignNativeSmartAccountActionHash(f.composite(2,false,2),two,{p256WebAuthn:false,slhDsa:true}), 'selected SLH and Trezor share the common ordered plan');
-  assert(canSignNativeSmartAccountActionHash(f.composite(2,false,2),f.localOwners,{p256WebAuthn:false,slhDsa:true}),'software-only composite signing retains the existing path');
+  assert(canSignNativeSmartAccountActionHash(f.composite(1,false,2),two,{slhDsa:true}),'an unused SLH child does not restrict the selected ECDSA plan');
+  assert(canSignNativeSmartAccountActionHash(f.composite(2,false,2),two,{slhDsa:true}), 'selected SLH and Trezor share the common ordered plan');
+  assert(canSignNativeSmartAccountActionHash(f.composite(2,false,2),f.localOwners,{slhDsa:true}),'software-only composite signing retains the existing path');
 });

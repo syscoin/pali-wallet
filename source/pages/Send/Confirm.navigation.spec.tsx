@@ -1572,53 +1572,46 @@ it.each(['network', 'fee'])(
   }
 );
 
-it.each(['ecdsa', 'p256-webauthn'])(
-  'shows only the signer currently requested for an SLH-DSA + %s send',
-  async (secondSigner) => {
-    prepareSmartAccountConfirmation();
-    mockState.vault.accounts.HDAccount[0].smartAccount.auth = {
-      module: 'composite',
-    };
-    let finish!: () => void;
-    const submit = signAndSubmitSmartAccountExecutions as jest.Mock;
-    submit.mockImplementation(async () => {
-      await new Promise<void>((resolve) => {
-        finish = resolve;
-      });
-      return { hash: 'synthetic-sa-hash' };
+it('shows SLH progress only while an SLH-DSA + ECDSA send requests that signer', async () => {
+  prepareSmartAccountConfirmation();
+  mockState.vault.accounts.HDAccount[0].smartAccount.auth = {
+    module: 'composite',
+  };
+  let finish!: () => void;
+  const submit = signAndSubmitSmartAccountExecutions as jest.Mock;
+  submit.mockImplementation(async () => {
+    await new Promise<void>((resolve) => {
+      finish = resolve;
     });
-    render(<SendConfirm />);
-    const confirm = screen.getByRole('button', { name: 'buttons.confirm' });
-    await waitFor(() => expect(confirm).toBeEnabled());
-    fireEvent.click(confirm);
-    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
-    const {
-      onAuthenticatorSigningStarted: start,
-      onAuthenticatorSigningResolved: end,
-    } = submit.mock.calls[0][0];
-    const passkey = 'transactions.useYourPasskey';
-    const slh = 'settings.slhDsaSigningInProgress';
+    return { hash: 'synthetic-sa-hash' };
+  });
+  render(<SendConfirm />);
+  const confirm = screen.getByRole('button', { name: 'buttons.confirm' });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+  const {
+    onAuthenticatorSigningStarted: start,
+    onAuthenticatorSigningResolved: end,
+  } = submit.mock.calls[0][0];
+  const passkey = 'transactions.useYourPasskey';
+  const slh = 'settings.slhDsaSigningInProgress';
 
-    act(() => start('composite'));
-    expect(screen.queryByText(passkey)).toBeNull();
-    act(() => start('slh-dsa'));
-    expect(screen.getByText(slh)).toBeInTheDocument();
-    expect(screen.queryByText(passkey)).toBeNull();
-    act(() => end('slh-dsa'));
-    act(() => start(secondSigner));
-    expect(screen.queryByText(slh)).toBeNull();
-    if (secondSigner === 'p256-webauthn') {
-      expect(screen.getByText(passkey)).toBeInTheDocument();
-    } else {
-      expect(screen.queryByText(passkey)).toBeNull();
-    }
-    act(() => end(secondSigner));
-    expect(screen.queryByText(passkey)).toBeNull();
-    await act(async () => {
-      finish();
-    });
-  }
-);
+  act(() => start('composite'));
+  expect(screen.queryByText(passkey)).toBeNull();
+  act(() => start('slh-dsa'));
+  expect(screen.getByText(slh)).toBeInTheDocument();
+  expect(screen.queryByText(passkey)).toBeNull();
+  act(() => end('slh-dsa'));
+  act(() => start('ecdsa'));
+  expect(screen.queryByText(slh)).toBeNull();
+  expect(screen.queryByText(passkey)).toBeNull();
+  act(() => end('ecdsa'));
+  expect(screen.queryByText(passkey)).toBeNull();
+  await act(async () => {
+    finish();
+  });
+});
 
 it('rechecks the approved native-SA fee selection immediately before publication after authenticator preparation', async () => {
   prepareSmartAccountConfirmation();

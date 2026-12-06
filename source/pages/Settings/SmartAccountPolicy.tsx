@@ -20,31 +20,16 @@ import { getControllerStatus } from 'hooks/controllerStatus';
 import { useController } from 'hooks/useController';
 import { useUtils } from 'hooks/useUtils';
 import { RootState } from 'state/store';
-import {
-  IPasskeyCredentialProfile,
-  ISmartAccountMetadata,
-  KeyringAccountType,
-} from 'types/network';
+import { ISmartAccountMetadata, KeyringAccountType } from 'types/network';
 import { getAddress } from 'utils/ethersV6Compat';
 import { IEvmTransactionContext } from 'utils/evmTransactionContext';
 import {
   captureNavigationScroll,
   getWalletNavigationScope,
 } from 'utils/navigationState';
-import {
-  bytesToHex,
-  createPasskeyCredential,
-  getPasskeyAccountRecords,
-  passkeyRegistrationToProfile,
-  setActivePasskeyRecord,
-  setPendingPasskeyRecord,
-  signP256WebAuthnActionHash,
-  toP256WebAuthnRecoveryTarget,
-} from 'utils/passkey';
 import { getSLHDSAKeyId, normalizeSLHDSAPublicKeyField } from 'utils/slhDsa';
 import {
   buildECDSAAuthenticator,
-  buildP256WebAuthnAuthenticator,
   buildSLHDSAAuthenticator,
   clearStaleGuardianRecoveryOperation,
   encodeEcdsaValidatorInitData,
@@ -119,8 +104,6 @@ const shortAddress = (address: string) =>
 
 const moduleDisplayKey = (id: string) => {
   switch (id) {
-    case 'p256-webauthn':
-      return 'settings.passkeyAuthenticator';
     case 'ecdsa':
       return 'settings.ecdsaAuthenticator';
     case 'slh-dsa':
@@ -134,10 +117,7 @@ const moduleDisplayKey = (id: string) => {
   }
 };
 
-const moduleHintKey = (id: string, capability?: string) => {
-  if (capability === 'p256-precompile') {
-    return 'settings.p256ModuleHint';
-  }
+const moduleHintKey = (id: string) => {
   if (id === 'guardian-recovery') {
     return 'settings.smartAccountGuardianRecoveryDescription';
   }
@@ -147,19 +127,15 @@ const moduleHintKey = (id: string, capability?: string) => {
   return 'settings.genericModuleHint';
 };
 
-type RecoveryAuthenticatorId = 'ecdsa' | 'p256-webauthn';
 type GuardianRecoveryStatus =
   | (GuardianRecoveryObservation & { recoveryTransactionHash?: string | null })
   | null;
 
 type GuardianReplacementCredential = {
   authenticator: PaliSmartAccountAuthenticatorSetup;
-  backupStatus?: string;
-  credentialId?: string;
-  credentialIdHash?: string;
   guardian?: string;
   guardianApproval?: 'ecdsa' | 'contract';
-  kind: RecoveryAuthenticatorId;
+  kind: 'ecdsa';
   recoveryOperation?: SmartAccountGuardianRecoveryDigestContext & {
     account: string;
     chainId: number;
@@ -171,7 +147,6 @@ type GuardianReplacementCredential = {
     salt: string;
   };
   recoveryTarget?: PaliRecoveryTarget;
-  userHandle?: string;
 };
 
 type SLHDSASetupStatus = {
@@ -505,8 +480,6 @@ const SmartAccountPolicy = () => {
     guardianReplacementStorageVersion,
     setGuardianReplacementStorageVersion,
   ] = useState(0);
-  const [replacementAuthenticator, setReplacementAuthenticator] =
-    useState<RecoveryAuthenticatorId>('p256-webauthn');
   const [replacementEcdsaOwner, setReplacementEcdsaOwner] = useState('');
   const [guardianAddress, setGuardianAddress] = useState('');
   const [guardianDelaySeconds, setGuardianDelaySeconds] = useState(
@@ -583,12 +556,6 @@ const SmartAccountPolicy = () => {
   const guardianDisablePendingRef = useRef(guardianDisablePending);
   guardianDisablePendingRef.current = guardianDisablePending;
   const guardianDisableInFlight = useRef(false);
-  const [isPasskeyRecreateConfirmOpen, setIsPasskeyRecreateConfirmOpen] =
-    useState(false);
-  const [passkeyRecreateIntent, setPasskeyRecreateIntent] = useState<{
-    entry: string;
-    purpose: SmartAccountAuthenticatorPurpose;
-  } | null>(null);
   const [isSLHDSASetupConfirmOpen, setIsSLHDSASetupConfirmOpen] =
     useState(false);
   const [slhDsaSetupStatus, setSlhDsaSetupStatus] =
@@ -637,7 +604,6 @@ const SmartAccountPolicy = () => {
     guardianDisablePendingRef.current = pendingRemoval;
     setGuardianDisablePending(pendingRemoval);
     setGuardianDisableRetryReady(false);
-    setIsPasskeyRecreateConfirmOpen(false);
     setIsSLHDSASetupConfirmOpen(false);
     setReplacementEcdsaOwner('');
     slhDsaFinalizeRef.current = false;
@@ -786,15 +752,6 @@ const SmartAccountPolicy = () => {
                 ),
               },
             }
-          : storedGuardianReplacement.kind === 'p256-webauthn' &&
-            authenticator.id === 'p256-webauthn'
-          ? toP256WebAuthnRecoveryTarget({
-              validator: getConfiguredAuthenticatorAddress(
-                activeNetwork.chainId,
-                'p256-webauthn'
-              ),
-              ...authenticator.config.publicKey,
-            })
           : null;
       if (!target) return undefined;
       return captureGuardianRecoveryIntent({
@@ -913,9 +870,6 @@ const SmartAccountPolicy = () => {
   const externalRecoveryPending = Boolean(
     onChainPending && !localRecoveryMatches
   );
-  const pendingReplacementKind = activeGuardianReplacement?.recoveryOperation
-    ? activeGuardianReplacement.kind
-    : null;
   const pendingPaliWalletRecoveryAddress =
     activeGuardianReplacement?.recoveryOperation &&
     activeGuardianReplacement.authenticator.id === 'ecdsa'
@@ -932,16 +886,6 @@ const SmartAccountPolicy = () => {
     );
   const guardianRecoveryReady =
     localRecoveryMatches && onChainPending?.status === 'ready';
-  const replacementAuthenticatorLabel = (kind?: RecoveryAuthenticatorId) => {
-    switch (kind) {
-      case 'ecdsa':
-        return t('settings.ecdsaAuthenticator');
-      case 'p256-webauthn':
-        return t('settings.recoveryAuthenticatorP256WebAuthn');
-      default:
-        return '';
-    }
-  };
   const normalizedReplacementEcdsaOwner = (() => {
     try {
       return replacementEcdsaOwner.trim()
@@ -952,17 +896,14 @@ const SmartAccountPolicy = () => {
     }
   })();
   const replacementEcdsaOwnerError =
-    replacementAuthenticator === 'ecdsa' &&
-    replacementEcdsaOwner.trim() &&
-    !normalizedReplacementEcdsaOwner
+    replacementEcdsaOwner.trim() && !normalizedReplacementEcdsaOwner
       ? t('settings.invalidAddress')
       : '';
-  const replacementEcdsaOwnerValidateStatus =
-    replacementAuthenticator === 'ecdsa' && replacementEcdsaOwner.trim()
-      ? replacementEcdsaOwnerError
-        ? 'error'
-        : 'success'
-      : undefined;
+  const replacementEcdsaOwnerValidateStatus = replacementEcdsaOwner.trim()
+    ? replacementEcdsaOwnerError
+      ? 'error'
+      : 'success'
+    : undefined;
   const normalizedGuardianAddress = (() => {
     try {
       return guardianAddress.trim() ? getAddress(guardianAddress.trim()) : '';
@@ -987,9 +928,9 @@ const SmartAccountPolicy = () => {
       configuredGuardianDelaySeconds !== guardianDelaySeconds);
   const isActiveSLHDSAApproval = Boolean(getActiveSlhDsaSigner(metadata));
   const guardianActionLoading = loading || guardianLoading;
-  const isReplacementAuthenticatorReady =
-    replacementAuthenticator === 'p256-webauthn' ||
-    Boolean(normalizedReplacementEcdsaOwner);
+  const isReplacementAuthenticatorReady = Boolean(
+    normalizedReplacementEcdsaOwner
+  );
   const isStartGuardianRecoveryDisabled =
     guardianActionLoading ||
     guardianStatusLoading ||
@@ -1120,11 +1061,7 @@ const SmartAccountPolicy = () => {
         ),
         JSON.stringify({
           authenticator: credential.authenticator,
-          backupStatus: credential.backupStatus,
-          credentialId: credential.credentialId,
-          credentialIdHash: credential.credentialIdHash,
           kind: credential.kind,
-          userHandle: credential.userHandle,
         })
       );
     }
@@ -1398,18 +1335,9 @@ const SmartAccountPolicy = () => {
   ]);
 
   useEffect(() => {
-    if (!activeGuardianReplacement?.recoveryOperation) {
-      return;
-    }
-    setReplacementAuthenticator(activeGuardianReplacement.kind);
-    if (pendingPaliWalletRecoveryAddress) {
+    if (pendingPaliWalletRecoveryAddress)
       setReplacementEcdsaOwner(getAddress(pendingPaliWalletRecoveryAddress));
-    }
-  }, [
-    activeGuardianReplacement?.recoveryOperation,
-    activeGuardianReplacement?.kind,
-    pendingPaliWalletRecoveryAddress,
-  ]);
+  }, [pendingPaliWalletRecoveryAddress]);
 
   const getLocalOwnerContexts = () =>
     getSmartAccountLocalOwnerContexts({
@@ -1716,194 +1644,6 @@ const SmartAccountPolicy = () => {
       }
     } finally {
       if (isCurrentUi(false)) setLoading(false);
-    }
-  };
-
-  // Resolves a previously linked passkey for this account, preferring the
-  // local registry (pending first: an interrupted attempt may already have
-  // installed it on-chain) and falling back to the hydrated
-  // on-chain module config (covers wallet reinstall while the p256 module is
-  // still installed).
-  const resolveExistingPasskeyProfile =
-    (): IPasskeyCredentialProfile | null => {
-      if (!account?.address) {
-        return null;
-      }
-      const records = getPasskeyAccountRecords(account.address);
-      const stored = records.pending?.profile || records.active;
-      if (stored?.credentialIdHash && stored?.publicKey?.x) {
-        return stored;
-      }
-      const installedPasskeyModule = metadata?.installedModules?.find(
-        (module) => module.type === 'validator' && module.id === 'p256-webauthn'
-      );
-      if (
-        installedPasskeyModule?.type === 'validator' &&
-        installedPasskeyModule.id === 'p256-webauthn' &&
-        installedPasskeyModule.config?.credentialIdHash &&
-        installedPasskeyModule.config?.publicKey?.x
-      ) {
-        const config = installedPasskeyModule.config;
-        return {
-          backupStatus: config.backupStatus,
-          credentialId: config.credentialId || '',
-          credentialIdHash: config.credentialIdHash,
-          passkeyName: config.passkeyName || '',
-          publicKey: config.publicKey,
-        };
-      }
-      return null;
-    };
-
-  const buildPasskeyAuthenticator = (
-    profile: IPasskeyCredentialProfile,
-    passkeyName: string
-  ) =>
-    buildP256WebAuthnAuthenticator({
-      chainId: activeNetwork.chainId,
-      config: {
-        backupStatus: profile.backupStatus,
-        credentialId: profile.credentialId || undefined,
-        credentialIdHash: profile.credentialIdHash,
-        passkeyName: profile.passkeyName || passkeyName,
-        publicKey: profile.publicKey,
-      },
-    });
-
-  const setupPasskeyAuthenticator = async (options: {
-    forceCreateNew?: boolean;
-    purpose: SmartAccountAuthenticatorPurpose;
-  }) => {
-    if (!account?.isSmartAccount || !metadata || !createUiGuard()()) {
-      return;
-    }
-    const isCurrentUi = createUiGuard();
-    setLoading(true);
-    setModuleActionKey(
-      `p256-webauthn:${options.purpose === 'replace' ? 'use' : 'add'}`
-    );
-    try {
-      const approval = await capturePolicyApproval();
-      await assertSmartAccountHasAuthenticatorGas();
-      await assertApprovalSession(approval);
-      const passkeyName = t('settings.paliWalletPasskeyForAccount', {
-        address: shortAddress(account.address),
-        index: metadata.descriptor?.accountIndex ?? account.id,
-      });
-      const existingProfile = options.forceCreateNew
-        ? null
-        : resolveExistingPasskeyProfile();
-
-      if (existingProfile) {
-        // Reuse-first: prove the user still holds the previously linked
-        // passkey, then rotate to it without creating a duplicate credential.
-        let possession: Awaited<
-          ReturnType<typeof signP256WebAuthnActionHash>
-        > | null = null;
-        try {
-          possession = await signP256WebAuthnActionHash({
-            actionHash: bytesToHex(crypto.getRandomValues(new Uint8Array(32))),
-            credentialId: existingProfile.credentialId || undefined,
-            expectedCredentialIdHash: existingProfile.credentialIdHash,
-            expectedPublicKey: existingProfile.publicKey,
-          });
-        } catch {
-          // Verification failed or was cancelled: ask before minting a new
-          // passkey so a cancelled prompt never silently creates duplicates.
-          if (isCurrentUi()) {
-            setPasskeyRecreateIntent({
-              entry: metadataEntryKey,
-              purpose: options.purpose,
-            });
-            setIsPasskeyRecreateConfirmOpen(true);
-          }
-          return;
-        }
-        const reusedProfile: IPasskeyCredentialProfile = {
-          ...existingProfile,
-          // The assertion returns the full credential id (and user handle)
-          // even when only the hash was known, e.g. when the profile was
-          // hydrated from chain after a wallet reinstall.
-          credentialId: possession.credentialId,
-          ...(possession.backupStatus
-            ? { backupStatus: possession.backupStatus }
-            : {}),
-          ...(possession.userHandle && !existingProfile.userHandle
-            ? { userHandle: possession.userHandle }
-            : {}),
-          passkeyName: existingProfile.passkeyName || passkeyName,
-        };
-        await assertApprovalSession(approval);
-        if (!setPendingPasskeyRecord(account.address, reusedProfile)) {
-          throw new Error(t('connections.smartAccountPasskeySaveFailed'));
-        }
-        await configureValidator(
-          buildPasskeyAuthenticator(reusedProfile, passkeyName),
-          approval,
-          options.purpose
-        );
-        if (!setActivePasskeyRecord(account.address, reusedProfile)) {
-          throw new Error(t('connections.smartAccountPasskeySaveFailed'));
-        }
-        if (isCurrentUi()) {
-          alert.success(
-            t(
-              options.purpose === 'add-to-combined'
-                ? 'settings.addedToCombinedApprovals'
-                : 'settings.smartAccountAuthenticatorConfigured'
-            )
-          );
-        }
-        return;
-      }
-
-      const challenge = crypto.getRandomValues(new Uint8Array(32));
-      // A composite validator or another chain may still require the old key.
-      // A fresh random user handle preserves it even if this rotation fails.
-      const credential = await createPasskeyCredential({
-        accountName: passkeyName,
-        challengeHex: bytesToHex(challenge),
-        userDisplayName: passkeyName,
-      });
-      const profile = passkeyRegistrationToProfile(credential, passkeyName);
-      await assertApprovalSession(approval);
-      // Persist before the on-chain step: if the rotation fails, the retry
-      // reuses this credential instead of creating yet another passkey.
-      if (!setPendingPasskeyRecord(account.address, profile)) {
-        throw new Error(t('connections.smartAccountPasskeySaveFailed'));
-      }
-      await configureValidator(
-        buildPasskeyAuthenticator(profile, passkeyName),
-        approval,
-        options.purpose
-      );
-      if (!setActivePasskeyRecord(account.address, profile)) {
-        throw new Error(t('connections.smartAccountPasskeySaveFailed'));
-      }
-      if (isCurrentUi()) {
-        alert.success(
-          t(
-            options.purpose === 'add-to-combined'
-              ? 'settings.addedToCombinedApprovals'
-              : 'settings.smartAccountAuthenticatorConfigured'
-          )
-        );
-      }
-    } catch (error: any) {
-      if (!isCurrentUi()) return;
-      const wasHandled = handleWalletLockedError(error);
-      if (!wasHandled) {
-        const message =
-          isSmartAccountPrefundError(error) || isNativeGasError(error)
-            ? t('settings.smartAccountNeedsGasForAuthenticatorUpdate')
-            : getSmartAccountActionErrorMessage(error, t);
-        alert.error(message);
-      }
-    } finally {
-      if (isCurrentUi(false)) {
-        setModuleActionKey('');
-        setLoading(false);
-      }
     }
   };
 
@@ -2853,129 +2593,6 @@ const SmartAccountPolicy = () => {
           throw new Error(t('settings.smartAccountGuardianStatusUnavailable'));
         target = resumedIntent.target;
         replacementCredential = activeGuardianReplacement;
-        if (replacementCredential.authenticator.id === 'p256-webauthn') {
-          const config = replacementCredential.authenticator.config;
-          await assertApprovalSession(policyApproval);
-          await signP256WebAuthnActionHash({
-            actionHash: resumedIntent.operation.hash,
-            credentialId: config.credentialId || undefined,
-            expectedCredentialIdHash: config.credentialIdHash,
-            expectedPublicKey: config.publicKey,
-          });
-          await assertApprovalSession(policyApproval);
-        }
-      } else if (replacementAuthenticator === 'p256-webauthn') {
-        const replacementAuthenticatorName = t(
-          'settings.smartAccountRecoveryReplacementName',
-          { account: shortAddress(smartAccountAddress) }
-        );
-        const validator = getConfiguredAuthenticatorAddress(
-          activeNetwork.chainId,
-          'p256-webauthn'
-        );
-        if (!validator) {
-          throw new Error('P-256/WebAuthn validator is not configured');
-        }
-        // Idempotent retry: a previous attempt may have minted a replacement
-        // passkey and then failed before the recovery was submitted on-chain.
-        // Reuse that credential instead of creating another one.
-        const storedReplacement =
-          activeGuardianReplacement &&
-          !activeGuardianReplacement.recoveryOperation &&
-          activeGuardianReplacement.kind === 'p256-webauthn' &&
-          activeGuardianReplacement.authenticator.id === 'p256-webauthn' &&
-          activeGuardianReplacement.authenticator.config?.credentialIdHash &&
-          activeGuardianReplacement.authenticator.config?.publicKey?.x
-            ? activeGuardianReplacement
-            : null;
-
-        // The recovery rotates the account to this key, so prove the user can
-        // still sign with the stored replacement before reusing it. If the
-        // passkey was deleted in the meantime, discard the record and mint a
-        // fresh credential instead of recovering to an unusable key.
-        let verifiedReplacement: GuardianReplacementCredential | null = null;
-        if (storedReplacement) {
-          const storedConfig = storedReplacement.authenticator
-            .config as Extract<
-            PaliSmartAccountAuthenticatorSetup,
-            { id: 'p256-webauthn' }
-          >['config'];
-          try {
-            await signP256WebAuthnActionHash({
-              actionHash: bytesToHex(
-                crypto.getRandomValues(new Uint8Array(32))
-              ),
-              credentialId: storedConfig.credentialId || undefined,
-              expectedCredentialIdHash: storedConfig.credentialIdHash,
-              expectedPublicKey: storedConfig.publicKey,
-            });
-            verifiedReplacement = storedReplacement;
-          } catch {
-            // Failed possession is not proof that a previous attempt never
-            // installed this credential. Never delete it from the authenticator.
-            await assertApprovalSession(policyApproval);
-            clearGuardianReplacementCredential();
-          }
-        }
-
-        if (verifiedReplacement) {
-          const verifiedConfig = verifiedReplacement.authenticator
-            .config as Extract<
-            PaliSmartAccountAuthenticatorSetup,
-            { id: 'p256-webauthn' }
-          >['config'];
-          target = toP256WebAuthnRecoveryTarget({
-            validator,
-            ...verifiedConfig.publicKey,
-          });
-          replacementCredential = verifiedReplacement;
-        } else {
-          await assertApprovalSession(policyApproval);
-          const challenge = crypto.getRandomValues(new Uint8Array(32));
-          // Intentionally a fresh random user handle: a deterministic handle
-          // would overwrite the account's previous passkey in the credential
-          // manager before the recovery is finalized, which would lock the
-          // user out if the recovery is abandoned and the old passkey was
-          // still usable.
-          const newCredential = await createPasskeyCredential({
-            accountName: replacementAuthenticatorName,
-            challengeHex: bytesToHex(challenge),
-            userDisplayName: replacementAuthenticatorName,
-          });
-          await assertApprovalSession(policyApproval);
-          const publicKey = {
-            originHash: newCredential.originHash,
-            originLength: newCredential.originLength,
-            rpIdHash: newCredential.rpIdHash,
-            x: newCredential.x,
-            y: newCredential.y,
-          };
-          const authenticator: PaliSmartAccountAuthenticatorSetup = {
-            id: 'p256-webauthn',
-            config: {
-              backupStatus: newCredential.backupStatus,
-              credentialId: newCredential.credentialId,
-              credentialIdHash: newCredential.credentialIdHash,
-              passkeyName: replacementAuthenticatorName,
-              publicKey,
-            },
-          };
-          target = toP256WebAuthnRecoveryTarget({
-            validator,
-            ...publicKey,
-          });
-          replacementCredential = {
-            authenticator,
-            backupStatus: newCredential.backupStatus,
-            credentialId: newCredential.credentialId,
-            credentialIdHash: newCredential.credentialIdHash,
-            kind: replacementAuthenticator,
-            userHandle: newCredential.userHandle,
-          };
-          // Persist before any on-chain step so a failure below cannot orphan
-          // the freshly created passkey.
-          storeGuardianReplacementCredential(replacementCredential);
-        }
       } else {
         const owner = getAddress(normalizedReplacementEcdsaOwner);
         const threshold = 1;
@@ -2991,15 +2608,13 @@ const SmartAccountPolicy = () => {
         target = { auth: { data, module: 'ecdsa', validator } };
         replacementCredential = {
           authenticator,
-          kind: replacementAuthenticator,
+          kind: 'ecdsa',
         };
       }
 
       if (isCurrentUi()) {
         setGuardianStep(
-          replacementAuthenticator === 'ecdsa'
-            ? t('settings.smartAccountGuardianRecoveryStepAuthenticatorProof')
-            : t('settings.smartAccountGuardianRecoveryStepSubmit')
+          t('settings.smartAccountGuardianRecoveryStepAuthenticatorProof')
         );
       }
       await assertApprovalSession(policyApproval);
@@ -3017,11 +2632,7 @@ const SmartAccountPolicy = () => {
               Math.floor(Date.now() / 1000) + delaySeconds,
             replacement: {
               authenticator: replacementCredential.authenticator,
-              backupStatus: replacementCredential.backupStatus,
-              credentialId: replacementCredential.credentialId,
-              credentialIdHash: replacementCredential.credentialIdHash,
               kind: replacementCredential.kind,
-              userHandle: replacementCredential.userHandle,
             },
             target,
             expectedContext: policyApproval.expectedContext,
@@ -3144,8 +2755,6 @@ const SmartAccountPolicy = () => {
         const errorMessage =
           error?.message === 'Local smart-account guardian was not found'
             ? t('settings.localSmartAccountGuardianMissing')
-            : error?.message === 'P-256/WebAuthn validator is not configured'
-            ? t('settings.recoveryValidatorNotConfigured')
             : isGuardianRecoveryAlreadyScheduledError(error)
             ? t('settings.smartAccountGuardianRecoveryAlreadyStarted')
             : getSmartAccountActionErrorMessage(
@@ -3330,29 +2939,6 @@ const SmartAccountPolicy = () => {
           );
         }
       }
-      // Preserve previous credentials: other chains or composite policies can
-      // still reference them even after this account's recovery is finalized.
-      if (
-        activeGuardianReplacement.kind === 'p256-webauthn' &&
-        activeGuardianReplacement.authenticator.id === 'p256-webauthn' &&
-        activeGuardianReplacement.credentialId &&
-        activeGuardianReplacement.credentialIdHash
-      ) {
-        const saved = setActivePasskeyRecord(smartAccountAddress, {
-          backupStatus: activeGuardianReplacement.backupStatus as
-            | IPasskeyCredentialProfile['backupStatus']
-            | undefined,
-          credentialId: activeGuardianReplacement.credentialId,
-          credentialIdHash: activeGuardianReplacement.credentialIdHash,
-          passkeyName:
-            activeGuardianReplacement.authenticator.config.passkeyName || '',
-          publicKey: activeGuardianReplacement.authenticator.config.publicKey,
-          userHandle: activeGuardianReplacement.userHandle,
-        });
-        if (!saved) {
-          throw new Error(t('connections.smartAccountPasskeySaveFailed'));
-        }
-      }
       await controllerEmitter(
         ['wallet', 'retireSmartAccountGuardianRecovery'],
         [
@@ -3400,10 +2986,7 @@ const SmartAccountPolicy = () => {
           return;
         }
         if (isGuardianRecoveryExpiredError(error)) {
-          // The scheduled operation expired on-chain and can never be
-          // executed. Drop it from local state (keeping the replacement
-          // credential so a retry reuses the already-created passkey) so
-          // the user can start a fresh recovery.
+          // Clear the expired operation before starting a fresh recovery.
           storeGuardianReplacementCredential({
             ...activeGuardianReplacement,
             recoveryOperation: undefined,
@@ -3668,9 +3251,7 @@ const SmartAccountPolicy = () => {
                 <div className="mt-3 space-y-1 text-brand-yellowInfo">
                   <p>
                     {t('settings.smartAccountGuardianRecoveryPendingTarget', {
-                      authenticator: replacementAuthenticatorLabel(
-                        activeGuardianReplacement.kind
-                      ),
+                      authenticator: t('settings.ecdsaAuthenticator'),
                     })}
                   </p>
                 </div>
@@ -3678,63 +3259,25 @@ const SmartAccountPolicy = () => {
           </div>
 
           <div className="space-y-2">
-            <button
-              type="button"
-              className={`w-full rounded-2xl border p-4 text-left ${
-                (pendingReplacementKind || replacementAuthenticator) ===
-                'p256-webauthn'
-                  ? 'border-brand-royalblue bg-brand-blue500 bg-opacity-20'
-                  : 'border-alpha-whiteAlpha300 bg-alpha-whiteAlpha100'
-              }`}
-              disabled={guardianActionLoading || hasPendingGuardianRecovery}
-              onClick={() => setReplacementAuthenticator('p256-webauthn')}
+            <Form.Item
+              className="mb-0"
+              hasFeedback
+              help={replacementEcdsaOwnerError}
+              validateStatus={replacementEcdsaOwnerValidateStatus}
             >
-              <span className="block font-medium text-white">
-                {t('settings.recoveryAuthenticatorP256WebAuthn')}
-              </span>
-              <span className="mt-1 block text-xs leading-5 text-brand-graylight">
-                {t('settings.recoveryAuthenticatorP256WebAuthnDescription')}
-              </span>
-            </button>
-            <button
-              type="button"
-              className={`w-full rounded-2xl border p-4 text-left ${
-                (pendingReplacementKind || replacementAuthenticator) === 'ecdsa'
-                  ? 'border-brand-royalblue bg-brand-blue500 bg-opacity-20'
-                  : 'border-alpha-whiteAlpha300 bg-alpha-whiteAlpha100'
-              }`}
-              disabled={guardianActionLoading || hasPendingGuardianRecovery}
-              onClick={() => setReplacementAuthenticator('ecdsa')}
-            >
-              <span className="block font-medium text-white">
-                {t('settings.ecdsaAuthenticator')}
-              </span>
-              <span className="mt-1 block text-xs leading-5 text-brand-graylight">
-                {t('settings.recoveryAuthenticatorEcdsaDescription')}
-              </span>
-            </button>
-            {(pendingReplacementKind || replacementAuthenticator) ===
-              'ecdsa' && (
-              <Form.Item
-                className="mb-0"
-                hasFeedback
-                help={replacementEcdsaOwnerError}
-                validateStatus={replacementEcdsaOwnerValidateStatus}
-              >
-                <Input
-                  type="text"
-                  className="custom-input-normal smartAccount-input relative w-full min-w-0 overflow-hidden text-ellipsis"
-                  disabled={guardianActionLoading || hasPendingGuardianRecovery}
-                  placeholder={t('settings.recoveryAuthenticatorEcdsaOwner')}
-                  value={
-                    pendingPaliWalletRecoveryAddress || replacementEcdsaOwner
-                  }
-                  onChange={(event) =>
-                    setReplacementEcdsaOwner(event.target.value)
-                  }
-                />
-              </Form.Item>
-            )}
+              <Input
+                type="text"
+                className="custom-input-normal smartAccount-input relative w-full min-w-0 overflow-hidden text-ellipsis"
+                disabled={guardianActionLoading || hasPendingGuardianRecovery}
+                placeholder={t('settings.recoveryAuthenticatorEcdsaOwner')}
+                value={
+                  pendingPaliWalletRecoveryAddress || replacementEcdsaOwner
+                }
+                onChange={(event) =>
+                  setReplacementEcdsaOwner(event.target.value)
+                }
+              />
+            </Form.Item>
           </div>
 
           {guardianStep && (
@@ -3959,10 +3502,6 @@ const SmartAccountPolicy = () => {
                   installedModule?.type === 'validator' &&
                   metadata?.auth?.validator?.toLowerCase() ===
                     installedModule.address.toLowerCase();
-                const canInstallPasskey =
-                  module.id === 'p256-webauthn' &&
-                  module.supported &&
-                  !isActiveValidator;
                 const canInstallPaliWallet =
                   module.id === 'ecdsa' &&
                   module.supported &&
@@ -3989,7 +3528,6 @@ const SmartAccountPolicy = () => {
                     : '';
                 const hasAction =
                   canInstallPaliWallet ||
-                  canInstallPasskey ||
                   canInstallSLHDSA ||
                   canManageGuardianRecovery;
                 if (
@@ -4028,7 +3566,7 @@ const SmartAccountPolicy = () => {
                             </button>
                           )}
                           <p className="mt-1 text-xs leading-5 text-brand-graylight">
-                            {t(moduleHintKey(module.id, module.capability))}
+                            {t(moduleHintKey(module.id))}
                           </p>
                         </div>
                         <span className="shrink-0 rounded-full bg-alpha-whiteAlpha100 px-2 py-1 text-[10px] font-semibold text-brand-graylight">
@@ -4041,14 +3579,6 @@ const SmartAccountPolicy = () => {
                             : t('settings.unavailable')}
                         </span>
                       </div>
-                      {canInstallPasskey &&
-                        renderModuleAction(
-                          () =>
-                            setupPasskeyAuthenticator({ purpose: 'replace' }),
-                          loading,
-                          moduleActionKey === `${module.id}:use`,
-                          t('settings.useSmartAccountValidator')
-                        )}
                       {canInstallPaliWallet && (
                         <>
                           <p className="break-all text-xs font-mono">
@@ -4110,19 +3640,13 @@ const SmartAccountPolicy = () => {
                         </div>
                       )}
                       {!installed &&
-                        (canInstallPasskey ||
-                          canInstallPaliWallet ||
-                          canInstallSLHDSA) && (
+                        (canInstallPaliWallet || canInstallSLHDSA) && (
                           <div className="space-y-2">
                             <p className="text-xs leading-5 text-brand-graylight">
                               {t('settings.existingApprovalUnchanged')}
                             </p>
                             {renderModuleAction(
                               () => {
-                                if (module.id === 'p256-webauthn')
-                                  return setupPasskeyAuthenticator({
-                                    purpose: 'add-to-combined',
-                                  });
                                 if (module.id === 'ecdsa')
                                   return setupPaliWalletAuthenticator(
                                     'add-to-combined'
@@ -4295,35 +3819,6 @@ const SmartAccountPolicy = () => {
         onClose={() => setIsGuardianPolicyUpdateConfirmOpen(false)}
       />
       {guardianDisableDialog}
-      <ConfirmationModal
-        show={
-          isPasskeyRecreateConfirmOpen &&
-          passkeyRecreateIntent?.entry === metadataEntryKey
-        }
-        title={t('settings.smartAccountPasskeyRecreateConfirmTitle')}
-        description={`${t(
-          'settings.smartAccountPasskeyRecreateConfirmDescription'
-        )}${
-          passkeyRecreateIntent?.purpose === 'add-to-combined'
-            ? ` ${t('settings.existingApprovalUnchanged')}`
-            : ''
-        }`}
-        buttonText={t('settings.smartAccountPasskeyRecreateConfirmButton')}
-        isButtonLoading={loading}
-        onClick={() => {
-          if (
-            passkeyRecreateIntent?.entry !== metadataEntryKey ||
-            !createUiGuard()()
-          )
-            return;
-          setIsPasskeyRecreateConfirmOpen(false);
-          setupPasskeyAuthenticator({
-            forceCreateNew: true,
-            purpose: passkeyRecreateIntent.purpose,
-          });
-        }}
-        onClose={() => setIsPasskeyRecreateConfirmOpen(false)}
-      />
       <ConfirmationModal
         show={isSLHDSASetupConfirmOpen}
         title={t('settings.slhDsaAuthenticator')}

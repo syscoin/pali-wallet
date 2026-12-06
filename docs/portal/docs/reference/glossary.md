@@ -22,9 +22,9 @@ A delayed smart-account recovery module. Guardians sign a recovery intent, the m
 
 An EVM contract account created by Pali. It uses modules to decide who can authorize actions and which recovery features are available.
 
-## Passkey validator
+## Passkey unlock
 
-A smart-account validator module that verifies WebAuthn/P-256 proofs so a passkey approval can authorize account actions.
+Optional local unlock of an enrolled Pali extension installation using a supported authenticator.
 
 ## PSBT
 
@@ -32,7 +32,7 @@ Partially Signed Bitcoin Transaction. A common format for coordinating UTXO tran
 
 ## Smart-account validator
 
-A module that decides whether a smart-account action is authorized. On configured networks, Pali supports ECDSA, P-256 WebAuthn, SLH-DSA and composite validators when the required modules and local keys or credentials are available.
+A module that decides whether a smart-account action is authorized. On configured networks, Pali supports ECDSA, SLH-DSA and composite validators when the required modules and local keys or credentials are available.
 
 ## SPT
 

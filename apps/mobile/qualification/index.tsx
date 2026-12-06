@@ -518,7 +518,7 @@ function QualificationApp() {
         const SecureStore = await import('expo-secure-store');
         const options = { keychainService: 'org.pali.qualification.fixture-only.v1', keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY, requireAuthentication: false };
         const qualificationCredentials = createQualificationCredentialPort({ get: name => SecureStore.getItemAsync(name, options), set: (name, value) => SecureStore.setItemAsync(name, value, options), remove: name => SecureStore.deleteItemAsync(name, options) }, Constants.expoConfig?.ios?.bundleIdentifier, Constants.expoConfig?.android?.package);
-        const factory = createKeyringRuntimeFactory({ credentialPort: qualificationCredentials, isAuthenticationActive: () => false, privacyServiceSettings: null, passkeys: null, slhExecution: qualificationSlhExecution, readEvmRetirement: null,
+        const factory = createKeyringRuntimeFactory({ credentialPort: qualificationCredentials, isAuthenticationActive: () => false, privacyServiceSettings: null, slhExecution: qualificationSlhExecution, readEvmRetirement: null,
           ensureCryptoReady: async () => {
             await ensureNativeCryptoReady();
           },
