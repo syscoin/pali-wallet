@@ -269,6 +269,20 @@ async function ios() {
           return null;
         }
       };
+      // A fresh hosted Simulator can spend several minutes indexing after bootstatus.
+      // All signing and storage checks still run once, even if the host stays busy.
+      if (simulatorContract && scenario === 'import' && process.env.GITHUB_ACTIONS === 'true') {
+        const os = require('node:os');
+        const threshold = 2 * os.availableParallelism();
+        const warmupStarted = performance.now();
+        const deadline = warmupStarted + 8 * 60 * 1000;
+        while (os.loadavg()[0] > threshold && performance.now() < deadline) {
+          await sleep(Math.min(10000, Math.max(0, deadline - performance.now())));
+        }
+        console.log('iOS Simulator startup load', {
+          elapsedMs: Math.round(performance.now() - warmupStarted), load: os.loadavg()[0], threshold,
+        });
+      }
       await stage('readiness-create', () => prepareIosSimulator(run, device, runtime.identifier,
         (evidence) => fs.writeFileSync(path.join(output, `ios-${scenario}-create-readiness.json`), `${JSON.stringify(evidence, null, 2)}\n`)));
       const httpCreate = httpCompanion ? await httpCompanion.begin('create', scenario) : '';
