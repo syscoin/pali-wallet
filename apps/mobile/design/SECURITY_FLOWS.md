@@ -104,7 +104,7 @@ Sensitive reveal or supported export authorization is purpose-bound, short-lived
 
 **Target path:** Account/wallet settings -> choose exact scope -> show consequences and backup inventory -> fresh authorization -> final destructive confirmation -> committed deletion -> Welcome or remaining account.
 
-Removing one watch-only entry, removing one imported account and forgetting the entire wallet are different actions. The final sheet names the affected profile and lists recoverability consequences. For the full wallet, include all associated SLIP-44 vaults, imported keys, local passkey records and pending operation records in the deletion inventory. State external effects that removal cannot perform: it cannot reverse a transfer, revoke on-chain permissions, delete an external passkey, or erase copies the user has made outside the app.
+Removing one watch-only entry, removing one imported account and forgetting the entire wallet are different actions. The final sheet names the affected profile and lists recoverability consequences. For the full wallet, include all associated SLIP-44 vaults, imported keys, local unlock credentials and pending operation records in the deletion inventory. State external effects that removal cannot perform: it cannot reverse a transfer, revoke on-chain permissions, delete an external passkey, or erase copies the user has made outside the app.
 
 A zero or unavailable balance is not evidence that removal is safe. Present incomplete backup and unresolved-operation warnings without inventing a “no funds remain” guarantee. Keep authentication separate from the final “Remove wallet from this phone” action. After confirmation, invalidate sessions before deleting; complete/reconcile the durable deletion before showing a clean installation. A failed delete says “Removal could not be completed” and preserves a retry path instead of leaving mixed records that appear empty.
 
@@ -190,13 +190,13 @@ Pali receives only the required public account data. Recovery words and device P
 
 **Source anchor:** [hardware account import](../../../source/pages/Settings/ConnectHardwareWallet.tsx).
 
-### Passkeys
+### Local passkey unlock
 
-Passkey setup, smart-account creation and biometric unlock are different concepts. Present the selected credential provider, user verification, device-bound/synced/unknown backup status, and recovery consequences truthfully. Never say that an app's recovery phrase restores a passkey, or that an OS passkey is guaranteed available on another phone.
+The extension can enroll a passkey to unlock that installation. Its password and recovery phrase remain available. A provider may sync the passkey. The encrypted unlock data stays in the installation. Mobile uses its PIN and optional native biometrics.
 
-Native assertions must preserve the existing challenge, credential, public key, RP-ID hash and origin binding. Associated-domain and native-origin semantics require an explicit compatible validator design; removing browser checks is not a port. A credential prompt that returns after lock/profile/network change is discarded. Enrollment is not complete until the intended on-chain validator/account and durable local reference are confirmed. Cancellation leaves the previous signer intact.
+The browser requires user verification. Pali checks the challenge, credential, public key, RP ID and origin before using the response. Enrollment commits only after the local wallet authorizes it. A cancelled or stale ceremony cannot enable unlock.
 
-**Source anchors:** [WebAuthn client-data validation](../../../source/utils/passkey/validation.ts), [credential/public-key/RP binding](../../../source/utils/passkey/authenticator.ts), [browser authenticator implementation](../../../source/utils/passkey/webauthn.ts).
+See the [browser unlock ceremony](../../../source/utils/passkey/localUnlockCeremony.ts) and [local enrollment controller](../../../source/wallet/localPasskeyController.ts).
 
 ### Smart accounts, governance and advanced signers
 
@@ -237,7 +237,7 @@ Required evidence before enabling each custody capability:
 4. **Recovery:** correct/wrong phrase against an existing vault, imported-key distinction, backup verification, secret-view cancellation, supported recovery and private-key formats, passkey recovery and complete removal inventory.
 5. **Transfers:** native/token/NFT, EVM and UTXO independently; all review fields, exact precision, changed fees/nonce/UTXO, insufficient/unknown balance, rejected device, rejected signature, known-not-broadcast and unknown broadcast with restart reconciliation. No automatic duplicate send.
 6. **External requests:** transport identity spoofing, malicious metadata, payload limits, replay/duplicate IDs, queue expiry, disconnected peers, changing grants, unsupported methods, and stale results. Approval applies to exactly the reviewed request.
-7. **Hardware/passkeys:** real supported devices on each OS/transport and current firmware; receive address verification, transaction confirmation, rejected/mismatched device, pairing/attestation failures, credential deletion/sync/invalidation, RP/origin mismatch and native associated-domain behavior.
+7. **Hardware/passkeys:** real supported devices on each OS/transport and current firmware; receive address verification, transaction confirmation, rejected/mismatched device, pairing/attestation failures, extension passkey deletion, sync, invalidation and RP/origin mismatch, and native biometric invalidation.
 8. **Accessibility and privacy:** VoiceOver/TalkBack, large text, keyboard overlap, landscape/tablet, touch targets, modal focus, screen-capture/task-switcher behavior and intentional secret reading on real devices. The interface must not claim guarantees unsupported by that platform.
 9. **Performance and network:** lowest supported hardware, cold unlock/KDF latency, storage size, long lists, actual HTTP/RPC operation counts, offline/slow endpoints and battery impact. Device measurements, not desktop timings, set budgets.
 
