@@ -69,17 +69,16 @@ export const DetailsView = () => {
     transactions.some(
       (transaction) => transaction.txid?.toLowerCase() === tabTxid
     );
-  const lookupKey =
-    tabTxid && !cachedTabTarget
-      ? JSON.stringify([
-          location.key,
-          tabTxid,
-          walletScope.account,
-          walletScope.network,
-          accountTransactions.utxoActivityReset?.[activeNetwork.chainId]
-            ?.revision,
-        ])
-      : undefined;
+  const lookupKey = tabTxid
+    ? JSON.stringify([
+        location.key,
+        tabTxid,
+        walletScope.account,
+        walletScope.network,
+        accountTransactions.utxoActivityReset?.[activeNetwork.chainId]
+          ?.revision,
+      ])
+    : undefined;
   const [tabLookup, setTabLookup] = useState<{
     eligible: boolean;
     key: string;

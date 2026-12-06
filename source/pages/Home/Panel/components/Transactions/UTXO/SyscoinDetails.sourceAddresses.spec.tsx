@@ -279,9 +279,13 @@ const copyFrom = () => {
   return mockCopy.mock.calls.at(-1)?.[0];
 };
 
-it.each([0, 1])(
-  'shows replacement controls for an owned tab target only while pending (%s confirmations)',
-  async (confirmations) => {
+it.each([
+  { handoff: undefined, confirmations: 0, controls: 0 },
+  { handoff: true as const, confirmations: 0, controls: 1 },
+  { handoff: true as const, confirmations: 1, controls: 0 },
+])(
+  'shows replacement controls for a pending hardware handoff only (%j)',
+  async ({ handoff, confirmations, controls }) => {
     mockEmitter.mockResolvedValue({
       txid: mockHash,
       transaction: {
@@ -298,11 +302,17 @@ it.each([0, 1])(
       },
     });
     render(
-      <SyscoinTransactionDetails hash={mockHash} ownedReplacementTarget />
+      <SyscoinTransactionDetails
+        hash={mockHash}
+        tx={
+          handoff ? undefined : ({ txid: mockHash, direction: 'sent' } as any)
+        }
+        ownedReplacementTarget={handoff}
+      />
     );
     await screen.findByText('Fees');
     expect(screen.queryAllByTestId(`replacement-${mockHash}`)).toHaveLength(
-      confirmations ? 0 : 1
+      controls
     );
   }
 );

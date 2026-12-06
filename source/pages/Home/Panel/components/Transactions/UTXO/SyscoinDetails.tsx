@@ -590,13 +590,11 @@ export const SyscoinTransactionDetails = ({
         </div>
       )}
 
-      {!isConfirmed &&
+      {ownedReplacementTarget &&
+        !isConfirmed &&
         !isReplaced &&
         !isTxCanceled &&
-        !hasTokenInfo &&
-        (ownedReplacementTarget ||
-          isTxSent ||
-          nativeAccountChange?.startsWith('-')) && (
+        !hasTokenInfo && (
           <UtxoReplacementActions
             key={scope}
             currency={currency ?? ''}
