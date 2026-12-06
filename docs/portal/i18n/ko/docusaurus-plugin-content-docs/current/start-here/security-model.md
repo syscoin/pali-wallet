@@ -19,7 +19,7 @@ dapp은 public account identifier, provider state, signature, transaction hash, 
 
 ## 패스키로 로컬 잠금 해제
 
-비밀번호를 설정하면 이 기기의 Pali 확장 프로그램을 패스키로 잠금 해제할 수 있습니다. 다른 기기에서 복구하려면 복구 문구를 보관하고 가져온 키와 비공개 노트를 별도로 백업하세요.
+비밀번호를 설정하면 이 기기의 Pali 확장 프로그램을 패스키로 잠금 해제할 수 있습니다. 다른 기기에서 복구하려면 복구 문구를 보관하고 가져온 키를 별도로 백업하세요.
 
 ## Smart-account module policy 안전성
 

@@ -731,8 +731,6 @@ describe('dapp automatic nonce recommendation', () => {
       HDAccount: { 0: { ethereum: { 123: [] } } },
     };
     const assertCurrent = jest.fn(() => undefined);
-    const session = { keyring, assertCurrent };
-    wallet.capturePrivateVaultSession = jest.fn(() => session);
     wallet.assertWalletReadyForSigning = jest.fn();
     const hash = entry.hash;
     const rpc = provider as any;

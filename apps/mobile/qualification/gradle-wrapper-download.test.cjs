@@ -93,8 +93,7 @@ test('every Android qualification mode configures the wrapper before JVM checks 
   const gradleSteps = steps.map((step, index) => ({ step, index })).filter(({ step }) => step.run?.includes('./gradlew'));
   assert(gradleSteps.length >= 2);
   assert(gradleSteps.every(({ index }) => index > configure.index));
-  assert.equal(steps.find(step => step.name === 'Run Android JVM public snapshot and SLH ownership checks').if,
-    "env.PALI_NATIVE_PUBLIC_POOL_QUALIFICATION != '1' && env.PALI_NATIVE_PRIVATE_PROOF_QUALIFICATION != '1'");
+  assert(steps.some(step => step.name === 'Run Android JVM SLH and WebSocket ownership checks' && step.if === undefined));
   assert.equal(workflow.jobs.android['timeout-minutes'], 90);
   assert.equal(workflow.jobs.android.defaults.run['working-directory'], 'apps/mobile');
   for (const [file, dependency] of [['mobile.yml', 'apps/mobile/**'], ['mobile-native-qualification.yml', 'apps/mobile/qualification/**']]) {

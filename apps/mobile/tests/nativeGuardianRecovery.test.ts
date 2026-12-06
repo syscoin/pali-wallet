@@ -5,7 +5,6 @@ import * as erc20 from '../../../source/shared/erc20.ts';
 import * as sptInventory from '../../../source/shared/sptInventory.ts';
 import { freshSmartOperationDeadline } from './nonSuiteSigningHandoff.ts';
 import { assertSynchronousEvmFeeGuard } from '../../../source/shared/evmFeeGuard.ts';
-import { createNativePrivacyServiceSettings } from '../src/platform/privacyServiceSettings.native.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { URL as NodeURL } from 'node:url';
@@ -101,7 +100,6 @@ async function fixture(smart = true) {
     '../custody/accountIdentity': { parseNativeAccountId: unexpectedFeature },
     '../custody/privateAuthentication.ts': privateAuthentication,
     '../portfolio/scopedPortfolioAssets.ts': { createScopedPortfolioAssetReader: unexpectedFeature },
-    './privacyServiceSettings.native': { createNativePrivacyServiceSettings },
     '../../../../source/shared/evmFeeGuard': { assertSynchronousEvmFeeGuard },
     'react-native': { AppState: { currentState: 'active' }, Linking: { openURL: unexpectedFeature } },
     '../crypto/sentryCrypto.native': {

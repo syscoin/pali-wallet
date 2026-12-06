@@ -33,17 +33,12 @@ const simulatorContract = mode === 'ios-simulator-contract';
 let simulatorVersion;
 const httpEnabled = process.env.PALI_NATIVE_HTTP_QUALIFICATION === '1';
 const fullSlhEnabled = process.env.PALI_NATIVE_FULL_SLH_QUALIFICATION === '1';
-const poolCi = process.env.PALI_NATIVE_PUBLIC_POOL_QUALIFICATION === '1' ? require('./public-pool-ci.cjs') : null;
-const proofCi = process.env.PALI_NATIVE_PRIVATE_PROOF_QUALIFICATION === '1' ? require('./private-proof-ci.cjs') : null;
-if (fullSlhEnabled && (httpEnabled || poolCi || proofCi || process.env.PALI_PHYSICAL_QUALIFICATION !== undefined))
+if (fullSlhEnabled && (httpEnabled || process.env.PALI_PHYSICAL_QUALIFICATION !== undefined))
   throw Error('Full SLH qualification requires a dedicated isolated build');
 const fullSlhConfiguration = fullSlhEnabled ? fullSlhBuild(JSON.parse(fs.readFileSync(path.join(__dirname, '../.native-qualification.json'), 'utf8')).fullSlh) : null;
 if (fullSlhConfiguration && (fullSlhConfiguration.sourceRevision !== process.env.GITHUB_SHA ||
     fullSlhConfiguration.lockfileSha256 !== crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, '../package-lock.json'))).digest('hex')))
   throw Error('Full SLH qualification build identity mismatch');
-if (poolCi && platform === 'ios' && !simulatorContract) throw Error('Public pool qualification requires an owned simulator');
-if (proofCi && platform === 'ios' && !simulatorContract) throw Error('Private proof qualification requires an owned simulator');
-const publicPoolBuild = poolCi?.readPublicPoolCiBuild(process.env, path.join(__dirname, '../.native-qualification.json'));
 if (httpEnabled && !/^[0-9a-f]{40}$/.test(process.env.GITHUB_SHA || ''))
   throw Error('Native HTTP qualification requires an immutable source revision');
 let httpCompanion;
@@ -70,28 +65,6 @@ const redact = (value) =>
     .split(PUBLIC_PASSWORD)
     .join('[public password redacted]');
 const run = createCommandRunner(spawnSync, redact);
-const privateProofBuild = proofCi?.readPrivateProofCiBuild(process.env, path.join(__dirname, '..'), run);
-const proofFailureName = (phase) => {
-  if (!['create', 'startup'].includes(phase)) throw Error('PRIVATE_PROOF_FAILURE_PHASE_INVALID');
-  return `pali-native-qualification-${phase}.json`;
-};
-const readIosProofFailure = (documents, phase) => {
-  const name = proofFailureName(phase);
-  let descriptor;
-  try {
-    descriptor = fs.openSync(path.join(documents, name), fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW);
-    const stat = fs.fstatSync(descriptor);
-    if (!stat.isFile() || stat.size < 1 || stat.size > 100000) throw Error('PRIVATE_PROOF_FAILURE_INVALID');
-    const bytes = Buffer.alloc(100001); let length = 0;
-    while (length < bytes.length) {
-      const count = fs.readSync(descriptor, bytes, length, bytes.length - length, null);
-      if (!count) break;
-      length += count;
-    }
-    if (length > 100000) throw Error('PRIVATE_PROOF_FAILURE_INVALID');
-    return bytes.subarray(0, length).toString('utf8');
-  } finally { if (descriptor !== undefined) fs.closeSync(descriptor); }
-};
 const androidProcessRunning = () =>
   Boolean(
     run('adb', [
@@ -273,8 +246,6 @@ async function ios() {
         false,
         COLD_BOOT_TIMEOUT_MS
       ));
-      if (publicPoolBuild) await stage('public-pool-trust', () => run(
-        'xcrun', ['simctl', 'keychain', device, 'add-root-cert', publicPoolBuild.ca]));
       await stage('install', () => run('xcrun', ['simctl', 'install', device, artifact]));
       container = await stage('container', () => run('xcrun', [
         'simctl',
@@ -300,35 +271,6 @@ async function ios() {
       };
       await stage('readiness-create', () => prepareIosSimulator(run, device, runtime.identifier,
         (evidence) => fs.writeFileSync(path.join(output, `ios-${scenario}-create-readiness.json`), `${JSON.stringify(evidence, null, 2)}\n`)));
-      if (privateProofBuild) {
-        const documents = path.join(container, 'Documents');
-        const privateProof = await stage('report-create', () => proofCi.runPrivateProofQualification({
-          platform, config: privateProofBuild, output,
-          launch: (uri) => launchIos(run, device, uri, (evidence) => fs.writeFileSync(
-            path.join(output, 'ios-private-proof-launch.json'), `${JSON.stringify(evidence, null, 2)}\n`)),
-          list: () => fs.existsSync(documents) ? fs.readdirSync(documents) : [],
-          read: (name) => readHttpSidecar(documents, name),
-          readFailure: (phase) => readIosProofFailure(documents, phase),
-        }));
-        return { platform, runtime: runtime.identifier, privateProof,
-          appExecutableSha256: hash(fs.readFileSync(path.join(artifact, executable))) };
-      }
-      if (publicPoolBuild) {
-        const publicPool = await stage('report-create', () => poolCi.runHostedPublicPool({
-          platform, config: publicPoolBuild, output,
-          execute: async ({ uri, report, captureFailure }) => {
-            launchIos(run, device, uri, (evidence) => fs.writeFileSync(path.join(output, 'ios-public-pool-launch.json'),
-              `${JSON.stringify(evidence, null, 2)}\n`));
-            const documents = path.join(container, 'Documents');
-            const readPoolFile = (name) => fs.existsSync(path.join(documents, name)) ? readHttpSidecar(documents, name) : undefined;
-            return poolCi.waitPublicPoolReport(
-              () => readPoolFile(report),
-              () => captureFailure(readPoolFile) || ['create', 'startup'].some((phase) => fs.existsSync(path.join(documents, `pali-native-qualification-${phase}.json`))));
-          },
-        }));
-        return { platform, runtime: runtime.identifier, publicPool,
-          appExecutableSha256: hash(fs.readFileSync(path.join(artifact, executable))) };
-      }
       const httpCreate = httpCompanion ? await httpCompanion.begin('create', scenario) : '';
       await stage('launch-create', () => {
         try {
@@ -528,62 +470,8 @@ async function android() {
         throw Error('Required JNI library missing from qualification APK');
     }
   }
-  const publicPoolSerial = publicPoolBuild || privateProofBuild
-    ? (poolCi || require('./public-pool-ci.cjs')).androidPublicPoolSerial(run) : undefined;
-  const deviceRun = publicPoolSerial
-    ? (command, args, ...options) => run(command, ['-s', publicPoolSerial, ...args], ...options)
-    : run;
-  prepareAndroidRoot(deviceRun, (evidence) => fs.writeFileSync(
-    path.join(output, 'android-root-readiness.json'), `${JSON.stringify(evidence, null, 2)}\n`), publicPoolSerial);
-  if (privateProofBuild) {
-    deviceRun('adb', ['uninstall', PACKAGE], true);
-    try {
-      deviceRun('adb', ['install', artifact]);
-      const privateProof = await proofCi.runPrivateProofQualification({
-        platform, config: privateProofBuild, output,
-        launch: (uri) => deviceRun('adb', ['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', `'${uri}'`,
-          '-n', `${PACKAGE}/.MainActivity`]),
-        list: () => deviceRun('adb', ['shell',
-          `if [ ! -e '/data/user/0/${PACKAGE}/files' ]; then exit 0; fi; [ -d '/data/user/0/${PACKAGE}/files' ] && [ ! -L '/data/user/0/${PACKAGE}/files' ] && ls -1 '/data/user/0/${PACKAGE}/files'`,
-        ]).split(/\r?\n/).filter(Boolean),
-        read: (name) => readAndroidHttpSidecar(deviceRun, name),
-        readFailure: (phase) => {
-          const file = `/data/user/0/${PACKAGE}/files/${proofFailureName(phase)}`;
-          const command = `[ -f '${file}' ] && [ ! -L '${file}' ] && [ "$(stat -c %s '${file}')" -le 100000 ] && head -c 100001 '${file}'`;
-          const text = deviceRun('adb', ['shell', command], false, 5000);
-          if (typeof text !== 'string' || Buffer.byteLength(text) > 100000) throw Error('PRIVATE_PROOF_FAILURE_INVALID');
-          return text;
-        },
-      });
-      return { platform, apkSha256: hash(fs.readFileSync(artifact)), nativeLibraries, privateProof,
-        osVersion: deviceRun('adb', ['shell', 'getprop', 'ro.build.version.release']) };
-    } finally {
-      deviceRun('adb', ['shell', 'am', 'force-stop', PACKAGE], true);
-      deviceRun('adb', ['uninstall', PACKAGE], true);
-    }
-  }
-  if (publicPoolSerial) {
-    const exists = (name) => deviceRun('adb', ['shell', 'test', '-f', `/data/user/0/${PACKAGE}/files/${name}`], true, 5000) !== null;
-    deviceRun('adb', ['uninstall', PACKAGE], true);
-    try {
-      deviceRun('adb', ['install', artifact]);
-      const publicPool = await poolCi.runHostedPublicPool({
-        platform, config: publicPoolBuild, output,
-        execute: ({ uri, report, ports, captureFailure }) => poolCi.withPublicPoolAndroidRoutes(run, publicPoolSerial, ports, async () => {
-          deviceRun('adb', ['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', `'${uri}'`,
-            '-n', `${PACKAGE}/.MainActivity`]);
-          const readPoolFile = (name) => exists(name) ? readAndroidHttpSidecar(deviceRun, name) : undefined;
-          return poolCi.waitPublicPoolReport(() => readPoolFile(report),
-            () => captureFailure(readPoolFile) || ['create', 'startup'].some((phase) => exists(`pali-native-qualification-${phase}.json`)));
-        }),
-      });
-      return { platform, apkSha256: hash(fs.readFileSync(artifact)), nativeLibraries, publicPool,
-        osVersion: deviceRun('adb', ['shell', 'getprop', 'ro.build.version.release']) };
-    } finally {
-      deviceRun('adb', ['shell', 'am', 'force-stop', PACKAGE], true);
-      deviceRun('adb', ['uninstall', PACKAGE], true);
-    }
-  }
+  prepareAndroidRoot(run, (evidence) => fs.writeFileSync(
+    path.join(output, 'android-root-readiness.json'), `${JSON.stringify(evidence, null, 2)}\n`));
   if (httpEnabled) {
     const { startHttpCompanion } = require('./http-companion.cjs');
     httpCompanion = await startHttpCompanion({ walletConnectIdentity: require('../scripts/qualification-sdk.cjs').readWalletConnectSdkIdentity(path.join(__dirname, '..')), platform, sourceRevision: process.env.GITHUB_SHA, run });
@@ -915,22 +803,6 @@ async function android() {
       await httpCompanion?.close().catch(() => undefined);
     }
     else await httpCompanion?.close();
-  }
-  if (privateProofBuild) {
-    fs.writeFileSync(path.join(output, `${platform}-private-proof.json`), `${JSON.stringify({
-      version: 1, status: 'passed', mode: 'private-proof', qualification: 'limited', custodyQualified: false,
-      sourceRevision: process.env.GITHUB_SHA, runnerImage: process.env.ImageVersion || null, ...report,
-    }, null, 2)}\n`, { flag: 'wx' });
-    console.log(`${platform}: Native fixed-vector proof and cancellation scenario passed`);
-    return;
-  }
-  if (publicPoolBuild) {
-    fs.writeFileSync(path.join(output, `${platform}-public-pool.json`), `${JSON.stringify({
-      version: 1, status: 'passed', sourceRevision: process.env.GITHUB_SHA,
-      runnerImage: process.env.ImageVersion || null, ...report,
-    }, null, 2)}\n`, { flag: 'wx' });
-    console.log(`${platform}: Offline public pool verification passed`);
-    return;
   }
   fs.writeFileSync(
     path.join(output, simulatorContract ? 'ios-simulator-limited.json' : `${platform}-qualification.json`),

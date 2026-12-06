@@ -1034,7 +1034,7 @@ test('native custody combines shared-default WIF and BIP84 accounts with verifie
   const sdk = await loadNativeKeyringSdk();
   let interceptExport: ((key: string) => Promise<string>) | undefined;
   let exports = 0;
-  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null,
+  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, slhExecution: null, readEvmRetirement: null,
     ensureCryptoReady: async () => undefined,
     openStorage,
     loadSdk: async () => ({ ...sdk, HostKeyring: class extends sdk.HostKeyring {
@@ -1691,7 +1691,7 @@ test('verified Bitcoin testnet conflict passes the existing Syscoin testnet name
   let owner: NativeCustodyAuthority | undefined;
   try {
     const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort,
-      privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null,
+      slhExecution: null, readEvmRetirement: null,
       ensureCryptoReady: async () => undefined, openStorage: async () => storage,
       loadSdk: loadNativeKeyringSdk,
       readUtxoAccount: async () => { throw Error('Registration cannot read accounts'); },

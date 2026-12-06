@@ -333,25 +333,14 @@ it('does not count thrown operational errors even when their text says Invalid p
   expect(f.records[RATE_KEY]).toBeUndefined();
 });
 
-it('normal public login and note reauthentication each count an explicit false only once', async () => {
+it('normal public login counts an explicit false only once', async () => {
   const f = await fixture();
   await expect(f.wallet.unlockFromController('wrong password')).rejects.toThrow(
     'Invalid password'
   );
   expect(f.failed).toHaveBeenCalledTimes(1);
-  await f.keyring.unlock(PASSWORD);
-  const reveal = jest.fn(async () => 'not returned');
-  await expect(
-    f.wallet.authenticatePrivateVault(
-      'wrong password',
-      f.wallet.capturePrivateVaultSession(),
-      reveal
-    )
-  ).rejects.toThrow('Invalid password');
-  expect(f.failed).toHaveBeenCalledTimes(2);
-  expect(reveal).not.toHaveBeenCalled();
   expect(f.records[RATE_KEY]).toEqual({
-    failedAttempts: 2,
+    failedAttempts: 1,
     lastFailedTime: NOW,
   });
 });

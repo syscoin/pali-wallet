@@ -189,7 +189,7 @@ export function NativeSentrySettings({
           />
           <Text style={styles.muted}>
             {t("mobile.sentryViews.chooseTheSentryDataServiceAndMaximumTransactionFeeForThisNetwork")}</Text>
-          <Text>{t("privacy.serviceOrigin")}</Text>
+          <Text>{t("mobile.sentryViews.serviceOrigin")}</Text>
           <IdleTextInput
             accessibilityLabel={t("mobile.sentryViews.sentryServiceOrigin")}
             value={serviceUrl}

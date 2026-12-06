@@ -154,7 +154,7 @@ test('shared prompt Cancel returns to the unchanged removal intro and permits on
     assert.equal(first.signal.aborted, true); assert.equal(first.authentication.isAuthenticating(), false);
     assert.equal(f.counts().backs, 0); assert.equal(f.counts().tickets, 0);
     assert.equal(screenElements(intro).some(node => node.props.accessibilityRole === 'alert'), false);
-    assert(hasText(intro, 'Removing this wallet deletes its accounts, Sentry keys, private notes, and saved transaction records from this device.'));
+    assert(hasText(intro, 'Removing this wallet deletes its accounts, Sentry keys, and saved transaction records from this device.'));
     assert.equal(f.counts().authorizations, 1);
     await authorize(f);
     assert.equal(f.counts().authorizations, 2); assert.notEqual(f.requests[1]!.authentication, first.authentication);

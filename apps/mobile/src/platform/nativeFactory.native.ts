@@ -1,11 +1,8 @@
 import { nativeActivityNotifications } from '../notifications/service';
 import { parseNativeAccountId } from '../custody/accountIdentity';
 import { nativeNotificationChoices } from '../notifications/choices';
-import { bindNativePrivateAuthentication, bindNativePrivateAuthenticationChild, createNativePrivateAuthenticationScope, type NativePrivateAuthenticationScope } from '../custody/privateAuthentication.ts';
+import { bindNativePrivateAuthentication, createNativePrivateAuthenticationScope, type NativePrivateAuthenticationScope } from '../custody/privateAuthentication.ts';
 import type { NativeSmartModuleManagement } from '../smartAccount/moduleManagement.ts';
-import { createNativePrivacyServiceSettings } from './privacyServiceSettings.native';
-import type { NativePrivacyControls } from '../privacy/privacyControls';
-import type { NativeNoteMaintenanceRuntime , NativeNoteBackupRuntime, NativeNoteCapacityRuntime, NativeNoteInventory, NativeNoteArchiveInventory, NativeNoteArchiveMutation } from '../custody/noteBackupRuntime';
 import type { NativeSlhDsaManagement } from '../smartAccount/slhDsaManagement';
 import { assertSynchronousEvmFeeGuard } from '../../../../source/shared/evmFeeGuard';
 import { NativeLedgerAccounts } from '../custody/ledgerAccounts.ts';
@@ -67,7 +64,6 @@ import { NativeRecoveryCoordinator } from '../custody/recovery.ts';
 import { NativeWalletRemoval } from '../custody/walletRemoval.ts';
 import { readRecoveryInventory as readStoredRecoveryInventory, type RecoveryInventory } from '../custody/recoveryInventory.ts';
 import type { OpenWalletStorage } from '../storage/types.ts';
-import type { NativeNoteImportRuntime } from '../custody/noteImport.ts';
 import type { NativeUtxoSend } from '../custody/utxoSend.ts';
 import type { NativeSentryKeyManagement } from '../custody/sentryKeyManagement.ts';
 import type { NativeSentryNodeManagement } from '../custody/sentryNodeManagement.ts';
@@ -88,19 +84,10 @@ function custodyGuard() {
 }
 function factory(onStorageOpened?: (storage: OpenWalletStorage) => void, assertActive = custodyGuard(), credentialPort = createNativeCredentialPort(), trezorSessions?: NativeTrezorSessions) {
   let crypto: Crypto | undefined;
-  let privacySettings: ReturnType<typeof createNativePrivacyServiceSettings> | undefined;
-  const getPrivacySettings = () => {
-    if (!privacySettings) throw new CustodyOperationError('CANCELLED');
-    return privacySettings;
-  };
   const scopedUtxoReader = (network: UtxoNetwork) => createUtxoBalanceReader({
     fetch: hasUtxoEndpointOverride(network) ? exactUtxoResponseFetch(walletFetch) : walletFetch,
   });
   return createKeyringRuntimeFactory({
-    privacyServiceSettings: {
-      getOrigin: () => getPrivacySettings().getOrigin(),
-      changeOrigin: (value, invalidate, expected, guard) => getPrivacySettings().changeOrigin(value, invalidate, expected, guard),
-    },
     slhExecution: createNativeSlhCapability(bytes => {
       if (!crypto) throw new CustodyOperationError('NOT_READY');
       crypto.getRandomValues(bytes);
@@ -115,53 +102,6 @@ function factory(onStorageOpened?: (storage: OpenWalletStorage) => void, assertA
       const { createNativeLedgerTransport } = await import('../hardware/ledgerTransport.native');
       owner.assertCurrent();
       return createNativeLedgerTransport(owner, {});
-    },
-    async openPrivacyPool(network, poolId, lifetime, assertCurrent) {
-      const [{ createNativePrivacyPoolSync }, { createNativePublicSnapshotTransport },
-        { createNativePublicMerkleExecutor }] = await Promise.all([
-        import('../privacy/nativePrivacyPoolSync.ts'), import('../privacy/publicSnapshotNative.native.ts'),
-        import('../crypto/native'),
-      ]);
-      assertCurrent();
-      const settings = getPrivacySettings();
-      const service = await settings.capture();
-      assertCurrent();
-      return createNativePrivacyPoolSync({ network, poolId, lifetime,
-        service: { origin: service.origin, assertCurrent() { service.assertCurrent(); assertCurrent(); } },
-        transport: createNativePublicSnapshotTransport(), executeMerkleBatch: createNativePublicMerkleExecutor() });
-    },
-    async openPrivacyWithdrawal(signal, assertCurrent) {
-      const [{ provePrivacyWithdrawal }, { runNativePrivacyProof }, { createPrivacyRelayerClient }] = await Promise.all([
-        import('../../../../source/utils/privacy/withdrawal.ts'),
-        import('../../modules/pali-private-prover'),
-        import('../../../../source/utils/privacy/relayers.ts'),
-      ]);
-      assertCurrent();
-      if (signal.aborted) throw new CustodyOperationError('CANCELLED');
-      const settings = getPrivacySettings();
-      const service = await settings.capture();
-      const check = () => {
-        assertCurrent();
-        service.assertCurrent();
-        if (signal.aborted) throw new CustodyOperationError('CANCELLED');
-      };
-      check();
-      return {
-        fetcher: walletFetch as typeof fetch,
-        prove: (request, options) => provePrivacyWithdrawal(request, {
-          ...options,
-          runProof: runNativePrivacyProof,
-        }),
-        relayers: createPrivacyRelayerClient({
-          fetcher: walletFetch as typeof fetch,
-          getDirectoryUrl: async () => { check(); return `${service.origin}/api/privacy/v1/relayers`; },
-          getServiceRevision: settings.getRevision,
-          assertServiceCurrent: (revision) => {
-            settings.assertStable(revision);
-            check();
-          },
-        }),
-      };
     },
     prepareSmartAccount(network, accountIndex, managementAddress, signal, guard) {
       return new EvmTransferReadRpc(network, { fetch: walletFetch }).prepareSmartAccount(accountIndex, managementAddress, signal, guard);
@@ -185,7 +125,6 @@ function factory(onStorageOpened?: (storage: OpenWalletStorage) => void, assertA
     ensureCryptoReady: async () => { crypto = await ensureNativeCryptoReady(); },
     openStorage: async () => {
       const storage = await openStorage();
-      privacySettings = createNativePrivacyServiceSettings(storage.keyringStorage);
       onStorageOpened?.(storage);
       return storage;
     },
@@ -524,7 +463,7 @@ export function createNativeWalletControllers() {
     assertCurrent();
     return inventory;
   };
-  const noteRoute = (assertOwner: () => void) => {
+  const custodyRoute = (assertOwner: () => void) => {
     const selected = runtime;
     const initial = authority.getSnapshot();
     if (initial.phase !== 'ready' || !selected)
@@ -553,7 +492,7 @@ export function createNativeWalletControllers() {
     available: () => authority.getSnapshot().phase === 'ready' && !!runtime?.getSentryKeyNetwork?.(),
     signingAvailable: () => authority.getSnapshot().phase === 'ready' && !!runtime?.getSentryKeyNetwork?.() && !!runtime.openSentryApprovals,
     async openApprovals(lifetime: AbortSignal, assertOwner: () => void, authentication: NativePrivateAuthenticationScope): Promise<NativeSentryApprovals> {
-      const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
+      const { selected, assertCurrent, assertBindingCurrent, observeFailure } = custodyRoute(assertOwner);
       const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
       const open = selected.openSentryApprovals;
       if (!open) throw new CustodyOperationError('NOT_READY');
@@ -566,7 +505,7 @@ export function createNativeWalletControllers() {
       });
     },
     async openKeys(lifetime: AbortSignal, assertOwner: () => void): Promise<NativeSentryKeyManagement> {
-      const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
+      const { selected, assertCurrent, assertBindingCurrent, observeFailure } = custodyRoute(assertOwner);
       const open = selected.openSentryKeyManagement;
       if (!open) throw new CustodyOperationError('NOT_READY');
       const authentication = createNativePrivateAuthenticationScope();
@@ -587,7 +526,7 @@ export function createNativeWalletControllers() {
       });
     },
     async openNodes(lifetime: AbortSignal, assertOwner: () => void, authentication: NativePrivateAuthenticationScope): Promise<NativeSentryNodeManagement> {
-      const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
+      const { selected, assertCurrent, assertBindingCurrent, observeFailure } = custodyRoute(assertOwner);
       const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
       const open = selected.openSentryNodeManagement;
       if (!open) throw new CustodyOperationError('NOT_READY');
@@ -602,7 +541,7 @@ export function createNativeWalletControllers() {
     },
   });
   const readGuardianRecovery = async (signal: AbortSignal, assertOwner: () => void) => {
-    const { assertCurrent, observeFailure } = noteRoute(assertOwner);
+    const { assertCurrent, observeFailure } = custodyRoute(assertOwner);
     const snapshot = authority.getSnapshot();
     const catalogue = authority.getCatalogue();
     const account = catalogue?.accounts.find(entry => entry.id === catalogue.active.accountId);
@@ -639,7 +578,7 @@ export function createNativeWalletControllers() {
     }
   };
   const resetActivity = async (assertOwner: () => void): Promise<void> => {
-    const { selected, assertCurrent, observeFailure } = noteRoute(assertOwner);
+    const { selected, assertCurrent, observeFailure } = custodyRoute(assertOwner);
     if (utxoActivity.getUtxoActivityContext()) {
       await observeFailure(() => selected.resetActivity(assertCurrent, utxoActivity.releaseUtxoActivity));
       assertCurrent();
@@ -656,27 +595,14 @@ export function createNativeWalletControllers() {
     await activity.refresh();
     assertCurrent();
   };
-  const openNoteBackup = async (assertOwner: () => void, authentication: NativePrivateAuthenticationScope): Promise<NativeNoteBackupRuntime> => {
-    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
-    const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
-    const open = selected.openNoteBackup;
-    if (!open) throw new CustodyOperationError('NOT_READY');
-    const notes = await observeFailure(() => open(assertCurrent, binding));
-    return Object.freeze<NativeNoteBackupRuntime>({
-      ...notes,
-      prepareImport: (...args) => observeFailure(() => notes.prepareImport(...args)),
-      exportEncrypted: (...args) => observeFailure(() => notes.exportEncrypted(...args)),
-      verifyExport: (...args) => observeFailure(() => notes.verifyExport(...args)),
-    });
-  };
   const openSmartAccountDeployment = async (assertOwner: () => void, signal: AbortSignal, authentication: NativePrivateAuthenticationScope) => {
-    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
+    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = custodyRoute(assertOwner);
     const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
     const check = () => { assertSynchronousEvmFeeGuard(assertCurrent); if (signal.aborted) throw Error('CANCELLED'); };
     return observeFailure(() => selected.openSmartAccountDeployment(check, binding));
   };
   const openResumedSmartAccountOperation = async (id: string, signal: AbortSignal, assertOwner: () => void, authentication: NativePrivateAuthenticationScope) => {
-    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
+    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = custodyRoute(assertOwner);
     const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
     const check = () => { assertSynchronousEvmFeeGuard(assertCurrent); if (signal.aborted) throw Error('CANCELLED'); };
     check();
@@ -684,7 +610,7 @@ export function createNativeWalletControllers() {
     try { check(); return operation; } catch (error) { await operation.dispose(); throw error; }
   };
   const openSmartInfrastructure = async (signal: AbortSignal, assertOwner: () => void, authentication: NativePrivateAuthenticationScope) => {
-    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
+    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = custodyRoute(assertOwner);
     const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
     const check = () => { assertSynchronousEvmFeeGuard(assertCurrent); if (signal.aborted) throw Error('CANCELLED'); };
     check();
@@ -692,7 +618,7 @@ export function createNativeWalletControllers() {
     try { check(); return value; } catch (error) { value.dispose(); throw error; }
   };
   const openResumedSmartInfrastructure = async (id: string, signal: AbortSignal, assertOwner: () => void, authentication: NativePrivateAuthenticationScope) => {
-    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
+    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = custodyRoute(assertOwner);
     const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
     const check = () => { assertSynchronousEvmFeeGuard(assertCurrent); if (signal.aborted) throw Error('CANCELLED'); };
     check();
@@ -700,7 +626,7 @@ export function createNativeWalletControllers() {
     try { check(); return value; } catch (error) { value.dispose(); throw error; }
   };
   const openSmartAccountModules = async (signal: AbortSignal, assertOwner: () => void, authentication: NativePrivateAuthenticationScope): Promise<NativeSmartModuleManagement> => {
-    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
+    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = custodyRoute(assertOwner);
     const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
     const check = () => { assertSynchronousEvmFeeGuard(assertCurrent); if (signal.aborted) throw Error('CANCELLED'); };
     check();
@@ -727,7 +653,7 @@ export function createNativeWalletControllers() {
     });
   };
   const openSlhDsaManagement = async (signal: AbortSignal, assertOwner: () => void, authentication: NativePrivateAuthenticationScope): Promise<NativeSlhDsaManagement> => {
-    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
+    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = custodyRoute(assertOwner);
     const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
     const check = () => { assertSynchronousEvmFeeGuard(assertCurrent); if (signal.aborted) throw Error('CANCELLED'); };
     check();
@@ -754,33 +680,33 @@ export function createNativeWalletControllers() {
     });
   };
   const openWalletAuthenticator = async (signal: AbortSignal, assertOwner: () => void, authentication: NativePrivateAuthenticationScope) => {
-    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
+    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = custodyRoute(assertOwner);
     const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
     return observeFailure(() => selected.openWalletAuthenticator('replace', signal, assertCurrent, binding));
   };
   const openSmartAccountCancellation = async (reference: Parameters<KeyringRuntime['openSmartAccountCancellation']>[0], assertOwner: () => void, signal: AbortSignal, authentication: NativePrivateAuthenticationScope) => {
-    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
+    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = custodyRoute(assertOwner);
     const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
     const check = () => { assertSynchronousEvmFeeGuard(assertCurrent); if (signal.aborted) throw Error('CANCELLED'); };
     check(); return observeFailure(() => selected.openSmartAccountCancellation(reference, check, binding));
   };
   const listSmartAccountAuthorizations = async (options: Parameters<KeyringRuntime['listSmartAccountAuthorizations']>[0], signal: AbortSignal, assertOwner: () => void) => {
-    const { selected, assertCurrent, observeFailure } = noteRoute(assertOwner);
+    const { selected, assertCurrent, observeFailure } = custodyRoute(assertOwner);
     const check = () => { assertSynchronousEvmFeeGuard(assertCurrent); if (signal.aborted) throw Error('CANCELLED'); };
     check(); return observeFailure(() => selected.listSmartAccountAuthorizations(options, signal, check));
   };
   const readSmartAccountAuthorizationStatus = async (operationHash: string, signal: AbortSignal, assertOwner: () => void) => {
-    const { selected, assertCurrent, observeFailure } = noteRoute(assertOwner);
+    const { selected, assertCurrent, observeFailure } = custodyRoute(assertOwner);
     const check = () => { assertSynchronousEvmFeeGuard(assertCurrent); if (signal.aborted) throw Error('CANCELLED'); };
     check(); return observeFailure(() => selected.readSmartAccountAuthorizationStatus(operationHash, signal, check));
   };
   const openSmartAccountSend = async (recipient: string, amount: Parameters<KeyringRuntime['openSmartAccountSend']>[1], assertOwner: () => void, authentication: NativePrivateAuthenticationScope) => {
-    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
+    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = custodyRoute(assertOwner);
     const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
     return observeFailure(() => selected.openSmartAccountSend(recipient, amount, assertCurrent, binding));
   };
   const refreshSmartAccountMetadata = async (signal: AbortSignal, assertOwner: () => void, onPublished: () => void): Promise<void> => {
-    const { selected, assertCurrent, observeFailure } = noteRoute(assertOwner);
+    const { selected, assertCurrent, observeFailure } = custodyRoute(assertOwner);
     const check = () => { assertCurrent(); if (signal.aborted) throw new CustodyOperationError('CANCELLED'); };
     check();
     await observeFailure(() => selected.refreshSmartAccountMetadata(signal, check, onPublished));
@@ -790,138 +716,26 @@ export function createNativeWalletControllers() {
   const guardianRecovery = Object.freeze({
     hasIntent: () => authority.getSnapshot().phase === 'ready' && !!runtime?.getGuardianRecoveryIntent(),
     async open(draft: Parameters<KeyringRuntime['openGuardianRecovery']>[0], signal: AbortSignal, assertOwner: () => void, authentication: NativePrivateAuthenticationScope) {
-      const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
+      const { selected, assertCurrent, assertBindingCurrent, observeFailure } = custodyRoute(assertOwner);
       const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
       return observeFailure(() => selected.openGuardianRecovery(draft, signal, assertCurrent, binding));
     },
   });
   const openGuardianPolicy = async (draft: Parameters<KeyringRuntime['openGuardianPolicy']>[0], signal: AbortSignal, assertOwner: () => void, authentication: NativePrivateAuthenticationScope) => {
-    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
+    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = custodyRoute(assertOwner);
     const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
     return observeFailure(() => selected.openGuardianPolicy(draft, signal, assertCurrent, binding));
   };
   const inspectGuardianRemoval = async (signal: AbortSignal, assertOwner: () => void) => {
-    const { selected, assertCurrent, observeFailure } = noteRoute(assertOwner);
+    const { selected, assertCurrent, observeFailure } = custodyRoute(assertOwner);
     return observeFailure(() => selected.inspectGuardianRemoval(signal, assertCurrent));
   };
   const openUtxoSend = async (assertOwner: () => void): Promise<NativeUtxoSend> => {
-    const { selected, assertCurrent, observeFailure } = noteRoute(assertOwner);
+    const { selected, assertCurrent, observeFailure } = custodyRoute(assertOwner);
     const open = selected.openUtxoSend;
     if (!open) throw new CustodyOperationError('NOT_READY');
     const send = await observeFailure(() => open(assertCurrent));
     return Object.freeze<NativeUtxoSend>({ ...send, confirm: (view, credential) => observeFailure(() => send.confirm(view, credential)) });
-  };
-  const openNoteMaintenance = async (signal: AbortSignal, assertOwner: () => void, authentication: NativePrivateAuthenticationScope): Promise<NativeNoteMaintenanceRuntime> => {
-    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
-    const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
-    if (!selected.openNoteMaintenance) throw new CustodyOperationError('NOT_READY');
-    const value = await observeFailure(() => selected.openNoteMaintenance!(signal, assertCurrent, binding));
-    return Object.freeze({
-      dispose: value.dispose,
-      getNotes: guard => observeFailure(() => value.getNotes(guard)),
-      clearCompletedNotes: (ids, guard, progress, reload, selection) => observeFailure(() => value.clearCompletedNotes(ids, guard, progress, reload, selection)),
-    });
-  };
-  const openPrivacyControls = async (signal: AbortSignal, assertOwner: () => void): Promise<NativePrivacyControls> => {
-    const { selected, assertCurrent, observeFailure } = noteRoute(assertOwner);
-    if (!selected.openPrivacyControls) throw new CustodyOperationError('NOT_READY');
-    return observeFailure(() => selected.openPrivacyControls!(signal, assertCurrent));
-  };
-  const openNoteCapacity = async (assertOwner: () => void, authentication: NativePrivateAuthenticationScope): Promise<NativeNoteCapacityRuntime> => {
-    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
-    const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
-    const open = selected.openNoteCapacity;
-    if (!open) throw new CustodyOperationError('NOT_READY');
-    const capacity = await observeFailure(() => open(assertCurrent, binding));
-    return Object.freeze<NativeNoteCapacityRuntime>({
-      getCapacity: () => observeFailure(capacity.getCapacity),
-      setCapacity: (limit) => observeFailure(() => capacity.setCapacity(limit)),
-    });
-  };
-  const readNoteInventory = async (assertOwner: () => void, authentication: NativePrivateAuthenticationScope): Promise<NativeNoteInventory> => {
-    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
-    const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
-    const read = selected.readNoteInventory;
-    if (!read) throw new CustodyOperationError('NOT_READY');
-    const wrapMutation = (result: NativeNoteArchiveMutation): NativeNoteArchiveMutation => Object.freeze({
-      inventory: wrapInventory(result.inventory), archive: wrapArchive(result.archive),
-    });
-    const wrapArchive = (archive: NativeNoteArchiveInventory): NativeNoteArchiveInventory => Object.freeze<NativeNoteArchiveInventory>({
-      ...archive,
-      revealNote: (...args) => observeFailure(() => archive.revealNote(...args)),
-      async restoreNote(...args) {
-        const result = await observeFailure(() => archive.restoreNote(...args));
-        assertCurrent(); return wrapMutation(result);
-      },
-      async clearArchive(...args) {
-        const result = await observeFailure(() => archive.clearArchive(...args));
-        assertCurrent(); return Object.freeze({ ...wrapMutation(result), removed: result.removed });
-      },
-    });
-    const wrapInventory = (inventory: NativeNoteInventory): NativeNoteInventory => Object.freeze<NativeNoteInventory>({
-      ...(inventory.archiveSummary ? { archiveSummary: inventory.archiveSummary } : {}),
-      ...(inventory.archive ? { archive: Object.freeze({ async open(...args: Parameters<NonNullable<NativeNoteInventory['archive']>['open']>) {
-        const archive = await observeFailure(() => inventory.archive!.open(...args));
-        assertCurrent(); return wrapArchive(archive);
-      } }) } : {}),
-      notes: inventory.notes,
-      ...(inventory.checkNote ? { checkNote: (...args: Parameters<NonNullable<NativeNoteInventory['checkNote']>>) => observeFailure(() => inventory.checkNote!(...args)) } : {}),
-      ...(inventory.openWithdrawal ? {
-        async openWithdrawal(...[note, signal, assertViewCurrent, scope]: Parameters<NonNullable<NativeNoteInventory['openWithdrawal']>>) {
-          bindNativePrivateAuthenticationChild(binding, scope);
-          const check = () => { assertCurrent(); return assertViewCurrent(); };
-          check();
-          const view = await observeFailure(() => inventory.openWithdrawal!(note, signal, check, scope));
-          try { check(); return view; }
-          catch (error) { await view.dispose(); throw error; }
-        },
-      } : {}),
-      async revealNote(...args) {
-        assertCurrent();
-        const secret = await observeFailure(() => inventory.revealNote(...args));
-        assertCurrent();
-        return secret;
-      },
-    });
-    const inventory = await observeFailure(() => read(assertCurrent, binding));
-    assertCurrent(); return wrapInventory(inventory);
-  };
-  const openPrivateDeposit = async (signal: AbortSignal, assertOwner: () => void, authentication: NativePrivateAuthenticationScope) => {
-    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
-    const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
-    if (!selected.openPrivateDeposit) throw new CustodyOperationError('NOT_READY');
-    return observeFailure(() => selected.openPrivateDeposit!(signal, assertCurrent, binding));
-  };
-  const openNoteImport = async (assertOwner: () => void, authentication: NativePrivateAuthenticationScope): Promise<NativeNoteImportRuntime> => {
-    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = noteRoute(assertOwner);
-    const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent, isPromptActive: owner => isNativeCredentialPromptActive(owner) });
-    if (!selected.openNoteImport) throw new CustodyOperationError('NOT_READY');
-    const importer = await observeFailure(() => selected.openNoteImport!(assertCurrent, binding));
-    return Object.freeze({
-      importNote: (note) => observeFailure(() => importer.importNote(note)),
-      dispose: importer.dispose,
-    });
-  };
-  // Bound to the exact durable vault without handing its fingerprint to a view.
-  const captureNoteFileOwner = async (assertOwner: () => void) => {
-    const storage = ownedStorage;
-    const selected = runtime;
-    const readPair = async () => {
-      const before = authority.getSnapshot();
-      if (!storage || selected !== runtime || storage !== ownedStorage ||
-          before.phase !== 'ready' || !selected?.openNoteBackup)
-        throw new CustodyOperationError('NOT_READY');
-      assertOwner();
-      const pair = await storage.getWalletFingerprint();
-      assertOwner();
-      if (before !== authority.getSnapshot() || selected !== runtime || storage !== ownedStorage)
-        throw new CustodyOperationError('CANCELLED');
-      return pair;
-    };
-    const expected = await readPair();
-    return async () => {
-      if (await readPair() !== expected) throw new CustodyOperationError('CANCELLED');
-    };
   };
   const getNotificationChoices = () => {
     const snapshot = authority.getSnapshot(), catalogue = authority.getCatalogue();
@@ -976,6 +790,6 @@ export function createNativeWalletControllers() {
       networkId: scope.network.id, registrationHash: 'registrationHash' in scope.network ? scope.network.registrationHash : '' }, check);
   };
   const activityReaders = Object.freeze({ explorer: new ActivityExplorerReader(walletFetch), receipts: new ActivityReceiptReader({ fetch: walletFetch }) });
-  return { getNotificationChoices, readPortfolioAssets, getScopedActivityRuntime, activityReaders, authority, saveIdlePreference, sentry, recipientResolver, openSmartInfrastructure, openResumedSmartInfrastructure, openSmartAccountModules, canManageSmartAccountModules: () => runtime?.canUseWalletAuthenticator() === true, openSlhDsaManagement, canManageSlhDsa: () => runtime?.canManageSlhDsa() === true, canSignSmartAccount: () => runtime?.canSignSmartAccount() === true, guardianRecovery, authentication: { isActive: (owner: AbortSignal) => isNativeCredentialPromptActive(owner), isAnyPromptActive: () => isNativeCredentialPromptActive(), cancel: () => nativeCredentialAuthentication.cancel(), run: nativeCredentialAuthentication.run }, ledger, ledgerConnection, trezor, connections: connections.view, disposeConnections, backup, keyExport, imports, accounts, activity, utxoActivity, balanceReader, readGuardianRecovery, openGuardianPolicy, inspectGuardianRemoval, canManageGuardianPolicy: () => runtime?.canManageGuardianPolicy() === true, canUseWalletAuthenticator: () => runtime?.canUseWalletAuthenticator() === true, openWalletAuthenticator, refreshSmartAccountMetadata, resetActivity, readRecoveryInventory, openSmartAccountDeployment, openResumedSmartAccountOperation, openSmartAccountSend, openSmartAccountCancellation, listSmartAccountAuthorizations, readSmartAccountAuthorizationStatus, openUtxoSend, openNoteBackup, openNoteCapacity, openNoteMaintenance, openPrivacyControls, readNoteInventory, openNoteImport, openPrivateDeposit, captureNoteFileOwner, removal, transfers: transfers.view, tokens: tokens.view,
+  return { getNotificationChoices, readPortfolioAssets, getScopedActivityRuntime, activityReaders, authority, saveIdlePreference, sentry, recipientResolver, openSmartInfrastructure, openResumedSmartInfrastructure, openSmartAccountModules, canManageSmartAccountModules: () => runtime?.canUseWalletAuthenticator() === true, openSlhDsaManagement, canManageSlhDsa: () => runtime?.canManageSlhDsa() === true, canSignSmartAccount: () => runtime?.canSignSmartAccount() === true, guardianRecovery, authentication: { isActive: (owner: AbortSignal) => isNativeCredentialPromptActive(owner), isAnyPromptActive: () => isNativeCredentialPromptActive(), cancel: () => nativeCredentialAuthentication.cancel(), run: nativeCredentialAuthentication.run }, ledger, ledgerConnection, trezor, connections: connections.view, disposeConnections, backup, keyExport, imports, accounts, activity, utxoActivity, balanceReader, readGuardianRecovery, openGuardianPolicy, inspectGuardianRemoval, canManageGuardianPolicy: () => runtime?.canManageGuardianPolicy() === true, canUseWalletAuthenticator: () => runtime?.canUseWalletAuthenticator() === true, openWalletAuthenticator, refreshSmartAccountMetadata, resetActivity, readRecoveryInventory, openSmartAccountDeployment, openResumedSmartAccountOperation, openSmartAccountSend, openSmartAccountCancellation, listSmartAccountAuthorizations, readSmartAccountAuthorizationStatus, openUtxoSend, removal, transfers: transfers.view, tokens: tokens.view,
     disposeTokens: () => { stopTokenObservation(); tokens.dispose(); }, disposeTransfers: () => transfers.dispose() };
 }

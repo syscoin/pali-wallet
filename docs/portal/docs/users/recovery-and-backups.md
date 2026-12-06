@@ -16,27 +16,19 @@ Update the existing extension in the same browser profile. The v4 → v5 upgrade
 
 The optional **Suggest a memorable password** action creates an unlock password, not your Secret Recovery Phrase. Save it in your password manager.
 
-## Private note backups
-
-Separately back up every private note before forgetting, erasing or replacing a wallet. In Privacy, choose **Reveal for backup** for each saved note while the wallet is unlocked and keep the backup secret: anyone who has it can withdraw. Matching-phrase password recovery on the same device keeps supported saved private notes. The phrase alone cannot recreate missing notes or restore them on a new device. If you forget the password, keep the existing wallet data while recovering access.
-
-Select an active note, choose **Archive note**, and confirm. Pali checks the recorded withdrawal and moves the note into an encrypted archive once it verifies a matching finalized withdrawal. Archived notes retain their secrets and can be restored, revealed for backup or included in an encrypted backup. They do not use the active-note allowance. The archive has its own limit of 512 notes and 4 MiB; the wallet's existing total storage limit still applies. Nothing is automatically erased to make space.
-
-**Clear archive** permanently deletes only archived notes after authorization and a separate confirmation. Confirm that the notes are spent or keep a usable backup first. Your seed phrase cannot recreate deleted note secrets.
-
 ## If you forget the password
 
 On the extension's locked screen, select **Forgot password? Recover with seed**, enter this wallet's Secret Recovery Phrase, and choose a new password. The old password is not required. A different phrase is refused before any wallet data is changed.
 
-With the saved wallet data intact, this flow preserves supported saved accounts, their derivation indexes, settings, private notes and signing records. Imported accounts are retained when their saved encrypted recovery copies are available. If required recovery data is missing or unsupported, recovery stops and preserves the existing wallet. Recovery does not move your funds.
+With the saved wallet data intact, this flow preserves supported saved accounts, their derivation indexes, settings and signing records. Imported accounts are retained when their saved encrypted recovery copies are available. If required recovery data is missing or unsupported, recovery stops and preserves the existing wallet. Recovery does not move your funds.
 
-A clean installation or lost browser profile needs separate backups for imported private keys and private notes. The seed phrase alone restores seed-derived accounts; add them in their original derivation order. Hardware wallets may need to reconnect. Keep the relevant smart-account records backed up for recovery on another device.
+A clean installation or lost browser profile needs separate backups for imported private keys. The seed phrase alone restores seed-derived accounts; add them in their original derivation order. Hardware wallets may need to reconnect. Keep the relevant smart-account records backed up for recovery on another device.
 
 If recovery fails, check your phrase and retry. If it keeps failing, restart your browser. Never clear wallet storage to work around an operational error.
 
 ## Local passkey unlock
 
-After setting a password, you can enable passkey unlock for this extension installation. A synced passkey alone cannot restore the wallet on another device. Keep your recovery phrase and separate backups for imported keys and private notes.
+After setting a password, you can enable passkey unlock for this extension installation. A synced passkey alone cannot restore the wallet on another device. Keep your recovery phrase and separate backups for imported keys.
 
 ## Recovering smart accounts
 

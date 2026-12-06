@@ -13,7 +13,7 @@ import { loadQuickCrypto } from '../src/crypto/quickCryptoLoad.ts';
 
 test('crypto diagnostics accept only public operation labels and no error payload', () => {
   assert(isCryptoDiagnostic({ bootstrap: 'provider-info' }));
-  assert(isCryptoDiagnostic({ bootstrap: 'ready', fullCase: 'backup-eight-mib-boundary' }));
+  assert(isCryptoDiagnostic({ bootstrap: 'ready', fullCase: 'random-view-boundaries' }));
   for (const value of [null, {}, [], { bootstrap: 'raw native error' }, { bootstrap: 'ready', error: 'secret' }, { bootstrap: 'ready', fullCase: 'input-dependent label' }])
     assert.equal(isCryptoDiagnostic(value), false);
 });

@@ -185,34 +185,6 @@
       "reason": "Exact Syscoin Z-DAG protocol name in the protocol-status title."
     },
     {
-      "file": "source/pages/Privacy/Privacy.tsx",
-      "kind": "jsx-text",
-      "text": "ETH",
-      "count": 2,
-      "reason": "Canonical asset ticker in the Ethereum mainnet pool selector and selected-pool status; the symbol is not translated user guidance."
-    },
-    {
-      "file": "source/pages/Privacy/PrivateDeposit.tsx",
-      "kind": "jsx-text",
-      "text": "ETH",
-      "count": 4,
-      "reason": "Canonical Ethereum ticker in fixed ETH pool amounts and fees; protocol symbol is unchanged across locales."
-    },
-    {
-      "file": "source/pages/Privacy/PrivateNotes.tsx",
-      "kind": "jsx-text",
-      "text": "ETH",
-      "count": 1,
-      "reason": "Canonical asset ticker beside the imported Ethereum mainnet note denomination; the surrounding note status and actions are translated."
-    },
-    {
-      "file": "source/pages/Privacy/PrivateWithdrawal.tsx",
-      "kind": "jsx-text",
-      "text": "ETH",
-      "count": 6,
-      "reason": "Canonical Ethereum ticker in fixed ETH pool amounts and fees; protocol symbol is unchanged across locales."
-    },
-    {
       "file": "source/pages/Send/EditPriority.tsx",
       "kind": "jsx-text",
       "text": "(GWEI)",

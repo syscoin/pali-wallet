@@ -7,10 +7,6 @@
     "types": ["node"],
     "target": "ES2022",
     "paths": {
-      "@noble/curves/bn254": ["./node_modules/@noble/curves/bn254"],
-      "@noble/curves/abstract/edwards": [
-        "./node_modules/@noble/curves/abstract/edwards.d.ts"
-      ],
       "@sidhujag/sysweb3-keyring": [
         "./node_modules/@sidhujag/sysweb3-keyring/types/index.d.ts"
       ],

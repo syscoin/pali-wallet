@@ -17,24 +17,24 @@ export type BackupIntroductionProps = {
 export function BackupIntroduction({ onBack, onStart, onLater, disabled = false, error }: BackupIntroductionProps) {
   const { t } = useNativeTranslation();
 const steps = [
-  { title: t('mobile.noteFlows.backupIntroduction.writeItDown'), body: t('mobile.noteFlows.backupIntroduction.usePenAndPaper') },
-  { title: t('mobile.noteFlows.backupIntroduction.keepItOffline'), body: t('mobile.noteFlows.backupIntroduction.dontScreenshotOrSaveItDigitally') },
-  { title: t('mobile.noteFlows.backupIntroduction.keepItPrivate'), body: t('mobile.noteFlows.backupIntroduction.anyoneWithItCanControlYourWallet') },
+  { title: t('mobile.backupIntroduction.writeItDown'), body: t('mobile.backupIntroduction.usePenAndPaper') },
+  { title: t('mobile.backupIntroduction.keepItOffline'), body: t('mobile.backupIntroduction.dontScreenshotOrSaveItDigitally') },
+  { title: t('mobile.backupIntroduction.keepItPrivate'), body: t('mobile.backupIntroduction.anyoneWithItCanControlYourWallet') },
 ] as const;
   const compact = useWindowDimensions().height < 700;
   return <SafeAreaView edges={['top', 'bottom']} style={s.safeArea}>
     <Screen gap={16} footer={<>
-      <Button title={t('mobile.noteFlows.backupIntroduction.backUpNow')} disabled={disabled} onPress={onStart} />
-      <Button title={t('mobile.noteFlows.backupIntroduction.doItLater')} variant="secondary" disabled={disabled} onPress={onLater} style={s.later} />
+      <Button title={t('mobile.backupIntroduction.backUpNow')} disabled={disabled} onPress={onStart} />
+      <Button title={t('mobile.backupIntroduction.doItLater')} variant="secondary" disabled={disabled} onPress={onLater} style={s.later} />
     </>}>
-      <Header title={t('mobile.noteFlows.backupIntroduction.walletBackup')} onBack={onBack} />
+      <Header title={t('mobile.backupIntroduction.walletBackup')} onBack={onBack} />
       <View style={[s.content, compact && s.compactContent]}>
         <View style={s.hero}>
           <View style={[s.heroIcon, compact && s.compactIcon]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
             <Icon name="shield" size={36} color={colors.blue} />
           </View>
           <Text accessibilityRole="header" style={s.title}>{t('mobile.portfolioCopy.backupTitle')}</Text>
-          <Text style={s.body}>{t('mobile.noteFlows.backupIntroduction.yourRecoveryPhraseRestoresAccountsDerivedFromThis')}</Text>
+          <Text style={s.body}>{t('mobile.backupIntroduction.yourRecoveryPhraseRestoresAccountsDerivedFromThis')}</Text>
         </View>
         <Card style={s.steps}>
           {steps.map((step, index) => <View key={step.title} style={[s.step, index < steps.length - 1 && s.divider]}>
@@ -48,7 +48,7 @@ const steps = [
           </View>)}
         </Card>
       </View>
-      {error && <Notice title={t('mobile.noteFlows.backupIntroduction.backupWasNotOpened')} body={error} tone="amber" />}
+      {error && <Notice title={t('mobile.backupIntroduction.backupWasNotOpened')} body={error} tone="amber" />}
     </Screen>
   </SafeAreaView>;
 }

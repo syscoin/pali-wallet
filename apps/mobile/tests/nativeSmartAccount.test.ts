@@ -483,7 +483,7 @@ async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}, record
       return credentialPort.authorize(reference, owner);
     },
   };
-  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort: protectedCredentials, privacyServiceSettings: null, slhExecution: slhFactory, ...(trezorSessions ? {trezorSessions} : {}), ...(ledgerFactory ? {createLedgerTransport: ledgerFactory} : {}),
+  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort: protectedCredentials, slhExecution: slhFactory, ...(trezorSessions ? {trezorSessions} : {}), ...(ledgerFactory ? {createLedgerTransport: ledgerFactory} : {}),
     ...(recordSignatures || slhFactory !== null ? { loadSdk: async () => {
       const sdk = await loadNativeKeyringSdk();
       const Base = sdk.HostKeyring;

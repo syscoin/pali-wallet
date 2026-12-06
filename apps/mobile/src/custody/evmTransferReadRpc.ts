@@ -7,7 +7,6 @@ import { AUTOMATIC_FEE, chooseEvmFees, snapshotEvmFeeChoice, type EvmFeeChoice, 
 import { classifyDappRpcMethod, DAPP_PUBLIC_RPC_METHODS, normalizeDappRpcRequest, type DappPublicRpcMethod, type DappPublicRpcRequest } from '../../../../source/shared/dappRpcReads.ts';
 import { EthereumRpcErrorHandler, serializePublicRpcError } from '../../../../source/helpers/errors/errorClassesHandlers.ts';
 import { assertPublicResponseBudget, DAPP_REQUEST_LIMITS } from '../../../../source/utils/requestPayloadBudget.ts';
-import { privacyWithdrawalFees } from '../../../../source/utils/privacy/withdrawalFees.ts';
 import { captureEvmGasPolicy, prepareEvmDappQuote, EvmDappReviewRequiredError, type EvmDappPreparedQuote, type EvmDappQuote, type EvmDappTransactionRequest, type EvmGasPolicy } from '../../../../source/shared/evmDappPreparation.ts';
 import { getAddress } from 'ethers/address';
 import { getEvmFeeData, assertEvmGasLimit, planEvmCancellationFees, planEvmSpeedUpFees } from '@sidhujag/sysweb3-keyring/cjs/evm-fees.js';
@@ -399,18 +398,6 @@ export class EvmTransferReadRpc {
       await this.checkChain(read);
       return result;
     }, 'endpoint');
-  }
-  /** The shared finalized-note verifier owns the surrounding chain and anchor checks. */
-  noteMaintenanceRead(method: string, params: readonly unknown[], signal: AbortSignal, guard: () => void): Promise<unknown> {
-    if (method === 'eth_chainId') {
-      if (!Array.isArray(params) || params.length !== 0)
-        return Promise.reject(new EvmTransferReadError('INVALID_INPUT'));
-      return this.operation(signal, guard, read => read('eth_chainId', []), 'endpoint');
-    }
-    if (!['eth_getBlockByNumber', 'eth_getTransactionReceipt', 'eth_getTransactionByHash'].includes(method))
-      return Promise.reject(new EvmTransferReadError('INVALID_INPUT'));
-    const normalized = normalizeDappRpcRequest(method, params);
-    return this.operation(signal, guard, read => read(normalized.method, normalized.params), 'endpoint');
   }
   verifyNetwork(signal: AbortSignal, guard: () => void): Promise<void> {
     return this.operation(signal, guard, async (read) => { await this.checkChain(read); }, 'endpoint');
@@ -1136,33 +1123,6 @@ export class EvmTransferReadRpc {
       }
     }
     return Object.freeze({ transaction: tx, balanceUnits: balance.toString(), maximumFeeUnits: cost.maximumFee.toString(), totalUnits: cost.total.toString() });
-  }
-  /** Public fee observations only; no note or proof is passed to this reader. */
-  withdrawalGasPrice(signal: AbortSignal, guard: () => void): Promise<string> {
-    return this.readPhaseOperation(signal, guard, async (read) => {
-      await this.checkChain(read);
-      const sampled = block(await read('eth_getBlockByNumber', ['latest', false]));
-      const fees = await this.feeData(read, sampled, signal);
-      const price = fees.maxFeePerGas ?? fees.gasPrice;
-      if (!price || price <= BigInt(0)) return rejectRead('INVALID_RESPONSE');
-      await this.canonical(read, sampled);
-      return price.toString();
-    }, 'endpoint');
-  }
-
-  /** The shared fixed-gas formatter uses the ordinary nonce and spend-budget policy. */
-  withdrawalFees(from: string, planner: NativeAutomaticNoncePlanner, signal: AbortSignal, guard: () => void) {
-    return this.readPhaseOperation(signal, guard, async (read) => {
-      await this.checkChain(read);
-      const sampled = block(await read('eth_getBlockByNumber', ['latest', false]));
-      const nonce = this.sampleSendNonce(read, from, sampled, undefined, planner);
-      const [plan, balance, fees] = await Promise.all([
-        nonce, this.readSendBalance(read, from, sampled, nonce), this.feeData(read, sampled, signal),
-      ]);
-      await this.canonical(read, sampled);
-      read.assertCurrent();
-      return privacyWithdrawalFees(fees, plan.nonce, balance);
-    }, 'endpoint');
   }
 
   /** Generic dapp envelope through the same owned reads, nonce planner and fee policy. */

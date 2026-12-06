@@ -16,8 +16,8 @@ Pod::Spec.new do |s|
   s.dependency 'ExpoModulesCore'
   s.dependency 'QuickCrypto', '1.1.10'
   s.frameworks = 'CryptoKit', 'Security'
-  s.source_files = 'ios/*.{swift,h,m}', 'shared/mimc_batch.{h,c}', 'shared/slh/*.{h,c}'
-  s.public_header_files = 'shared/mimc_batch.h', 'shared/slh/pali_slh_native.h'
+  s.source_files = 'ios/*.{swift,h,m}', 'shared/slh/*.{h,c}'
+  s.public_header_files = 'shared/slh/pali_slh_native.h'
   s.preserve_paths = 'shared/*.inc', 'shared/FIAT-*', 'shared/PROVENANCE.md',
     'shared/slh/*.json', 'shared/slh/*.patch', 'shared/slh/LICENSE.upstream', 'shared/slh/licenses/*'
   # QuickCrypto's pinned pod materializes and links this exact public OpenSSL

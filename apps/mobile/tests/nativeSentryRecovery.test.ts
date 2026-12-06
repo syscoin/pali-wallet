@@ -48,7 +48,7 @@ async function fixture() {
   };
   const factory = createKeyringRuntimeFactory({
     isAuthenticationActive: () => false, credentialPort,
-    privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null,
+    slhExecution: null, readEvmRetirement: null,
     ensureCryptoReady: async () => undefined, openStorage, loadSdk: async () => sdk,
     deriveSentryPublicKey: createSentryClassicalExecutor(deriveSentryClassicalPublicKey),
     utxoFetch: async (input, init) => {

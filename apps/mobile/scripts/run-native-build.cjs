@@ -73,8 +73,8 @@ async function runNativeBuild(argv, ports = {}) {
     const env = { ...process.env, EXPO_NO_TELEMETRY: '1', PALI_MOBILE_BUILD_NUMBER: String(receipt.buildNumber) };
     const child = (script, args) => runOwnedBuildChild(process.execPath, [script, ...args], { cwd: root, env, signal: cancellation.signal });
     const prepareAssets = ports.prepareAssets ?? (async () => {
-      const result = await child(path.resolve(root, '../../scripts/prepare-native-private-prover.cjs'), ['--app']);
-      if (result.code !== 0) throw Error('Native proof-asset preparation failed.');
+      const result = await child(path.resolve(root, '../../scripts/build-native-sentry-crypto.cjs'), []);
+      if (result.code !== 0) throw Error('Native Sentry asset preparation failed.');
     });
     const execute = ports.execute ?? (async args => {
       const cli = path.join(path.dirname(require.resolve('expo/package.json')), 'bin', 'cli');

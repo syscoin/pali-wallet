@@ -23,7 +23,7 @@ These are actual React Native browser renders from candidate `9b00da7cf` with pu
 Latest quality pass: [12 November portfolio, Receive, chart and settings captures](quality-pass/2026-11-12/README.md). Earlier review: [mobile error states and extension hardware dialogs](quality-pass/README.md).
 
 
-Latest flow updates: [selected account, Send, Activity and alerts](#selected-account-send-activity-and-alert-updates) · [recovery, shared authentication and decoded asset reviews](#current-flow-updates) · [contact sheet](flow-updates/contact-sheet.png) · [per-frame provenance](flow-updates/manifest.json).
+Latest flow updates: [selected account, Send, Activity and alerts](#selected-account-send-activity-and-alert-updates) · [recovery, shared authentication and decoded asset reviews](#current-flow-updates) · [historical contact sheet](flow-updates/contact-sheet.png) · [per-frame provenance](flow-updates/manifest.json).
 
 The 32 reference screens below compare the supplied PDF with **actual implemented React Native components**. Home, Send, Receive and Activity also include video stills. Each screen includes a narrow 320px capture.
 
@@ -168,7 +168,7 @@ Component: `NativeWalletScreen`
 
 Updated source: `ca14d91409defadcd45f0cd044cf3eccae02cada`.
 
-Phrase verification, wallet confirmation and new PIN setup. Retained independent keys/notes still depend on their recovery material; a seed does not derive unrelated keys.
+Phrase verification, wallet confirmation and new PIN setup. Retained independent keys still depend on their recovery material; a seed does not derive unrelated keys.
 
 ![Recover access: reference and implementation](08-recover-access.png)
 
@@ -749,60 +749,10 @@ Component: `NativeTransactionReview`
 
 </details>
 
-<details>
-<summary>24-private-deposit: Private deposit form</summary>
 
-Component: `NativePrivateDeposit`
 
-![Private deposit form at 390px](extras/24-private-deposit-390.png)
 
-![Private deposit form at 320px](extras/24-private-deposit-320.png)
 
-</details>
-
-<details>
-<summary>25-private-deposit-review: Private deposit review</summary>
-
-Component: `NativePrivateDeposit`
-
-![Private deposit review at 390px](extras/25-private-deposit-review-390.png)
-
-![Private deposit review at 320px](extras/25-private-deposit-review-320.png)
-
-</details>
-
-<details>
-<summary>26-private-notes: Private note inventory</summary>
-
-Component: `NativeNoteInventory`
-
-![Private note inventory at 390px](extras/26-private-notes-390.png)
-
-![Private note inventory at 320px](extras/26-private-notes-320.png)
-
-</details>
-
-<details>
-<summary>27-private-withdrawal: Private withdrawal form</summary>
-
-Component: `NativePrivateWithdrawal`
-
-![Private withdrawal form at 390px](extras/27-private-withdrawal-390.png)
-
-![Private withdrawal form at 320px](extras/27-private-withdrawal-320.png)
-
-</details>
-
-<details>
-<summary>28-import-note: Import private note</summary>
-
-Component: `NativeNoteImport`
-
-![Import private note at 390px](extras/28-import-note-390.png)
-
-![Import private note at 320px](extras/28-import-note-320.png)
-
-</details>
 
 <details>
 <summary>29-sentry-keys: Sentry key management</summary>
@@ -1254,13 +1204,13 @@ Component: `WatchSession / AutoLockSettings`
 
 ## Current flow updates
 
-These are actual implemented React Native Web screens. Existing Recover access, transaction-request, private-key and Sentry review images above are updated in place. The additional states below show the next steps and newly decoded asset reviews. Each image records its exact source commit and loaded-asset hashes in the [manifest](flow-updates/manifest.json); unchanged earlier frames retain their original provenance. Synthetic public adapters demonstrate presentation and navigation; they do not qualify OS prompts, protected storage, real notes, files or transactions.
+These are actual implemented React Native Web screens. Existing Recover access, transaction-request, private-key and Sentry review images above are updated in place. The additional states below show the next steps and newly decoded asset reviews. Each image records its exact source commit and loaded-asset hashes in the [manifest](flow-updates/manifest.json); unchanged earlier frames retain their original provenance. Synthetic public adapters demonstrate presentation and navigation; they do not qualify OS prompts, protected storage, real files or transactions.
 
 [Validation details](flow-updates/validation.json) record the full watch baseline and each focused retry separately; the unchanged preview suite passed 302 cases.
 
-Recovery verifies the existing wallet before new PIN setup. Sensitive leaves use the shared authentication screen, and portable-file passwords remain separate. Authentication Back was checked in the DOM and by cancellation without entering a PIN.
+Recovery verifies the existing wallet before new PIN setup. Sensitive leaves use the shared authentication screen. Authentication Back was checked in the DOM and by cancellation without entering a PIN.
 
-[Earlier flow contact sheet](flow-updates/contact-sheet.png). Current transfer/Sentry captures are refreshed below and in the final review section.
+[Historical flow contact sheet](flow-updates/contact-sheet.png). Current transfer/Sentry captures are refreshed below and in the final review section.
 
 <details>
 <summary>Shared authorization for key reveal</summary>
@@ -1307,95 +1257,11 @@ Source: `ab9c46267ab1cb8124d8a17f7d5ba2b6cb95a065` · 320px.
 
 </details>
 
-<details>
-<summary>export note review</summary>
 
-Component: `NativeNoteExport`.
 
-Source: `a7c370a22656574043007ccc8d15fe2af342351a` · 390px.
 
-![export note review at 390px](flow-updates/note-export-review-390.png)
 
-Source: `a7c370a22656574043007ccc8d15fe2af342351a` · 320px.
 
-![export note review at 320px](flow-updates/note-export-review-320.png)
-
-</details>
-
-<details>
-<summary>export note shared authorization</summary>
-
-Component: `NativeOperationAuthentication`.
-
-Source: `a7c370a22656574043007ccc8d15fe2af342351a` · 390px.
-
-![export note shared authorization at 390px](flow-updates/note-export-auth-390.png)
-
-Source: `a7c370a22656574043007ccc8d15fe2af342351a` · 320px.
-
-![export note shared authorization at 320px](flow-updates/note-export-auth-320.png)
-
-</details>
-
-<details>
-<summary>restore note review</summary>
-
-Component: `NativeNoteRestore`.
-
-Source: `a7c370a22656574043007ccc8d15fe2af342351a` · 390px.
-
-![restore note review at 390px](flow-updates/note-restore-review-390.png)
-
-Source: `a7c370a22656574043007ccc8d15fe2af342351a` · 320px.
-
-![restore note review at 320px](flow-updates/note-restore-review-320.png)
-
-</details>
-
-<details>
-<summary>restore note shared authorization</summary>
-
-Component: `NativeOperationAuthentication`.
-
-Source: `a7c370a22656574043007ccc8d15fe2af342351a` · 390px.
-
-![restore note shared authorization at 390px](flow-updates/note-restore-auth-390.png)
-
-Source: `a7c370a22656574043007ccc8d15fe2af342351a` · 320px.
-
-![restore note shared authorization at 320px](flow-updates/note-restore-auth-320.png)
-
-</details>
-
-<details>
-<summary>maintenance note review</summary>
-
-Component: `NativeNoteMaintenance`.
-
-Source: `a7c370a22656574043007ccc8d15fe2af342351a` · 390px.
-
-![maintenance note review at 390px](flow-updates/note-maintenance-review-390.png)
-
-Source: `a7c370a22656574043007ccc8d15fe2af342351a` · 320px.
-
-![maintenance note review at 320px](flow-updates/note-maintenance-review-320.png)
-
-</details>
-
-<details>
-<summary>maintenance note shared authorization</summary>
-
-Component: `NativeOperationAuthentication`.
-
-Source: `a7c370a22656574043007ccc8d15fe2af342351a` · 390px.
-
-![maintenance note shared authorization at 390px](flow-updates/note-maintenance-auth-390.png)
-
-Source: `a7c370a22656574043007ccc8d15fe2af342351a` · 320px.
-
-![maintenance note shared authorization at 320px](flow-updates/note-maintenance-auth-320.png)
-
-</details>
 
 <details>
 <summary>Sentry shared authorization</summary>
@@ -1442,35 +1308,7 @@ Source: `a7c370a22656574043007ccc8d15fe2af342351a` · 320px.
 
 </details>
 
-<details>
-<summary>Restored note prerequisite review</summary>
 
-Component: `NativePrivateWithdrawal`.
-
-Source: `a7c370a22656574043007ccc8d15fe2af342351a` · 390px.
-
-![Restored note prerequisite review at 390px](flow-updates/restored-note-review-390.png)
-
-Source: `a7c370a22656574043007ccc8d15fe2af342351a` · 320px.
-
-![Restored note prerequisite review at 320px](flow-updates/restored-note-review-320.png)
-
-</details>
-
-<details>
-<summary>Restored note shared authorization</summary>
-
-Component: `NativeOperationAuthentication`.
-
-Source: `a7c370a22656574043007ccc8d15fe2af342351a` · 390px.
-
-![Restored note shared authorization at 390px](flow-updates/restored-note-auth-390.png)
-
-Source: `a7c370a22656574043007ccc8d15fe2af342351a` · 320px.
-
-![Restored note shared authorization at 320px](flow-updates/restored-note-auth-320.png)
-
-</details>
 
 <details>
 <summary>Dapp erc20 primary transfer review</summary>
@@ -1517,35 +1355,7 @@ Source: `a7c370a22656574043007ccc8d15fe2af342351a` · 320px.
 
 </details>
 
-<details>
-<summary>Private note before shared authorization</summary>
 
-Component: `NativeNoteReveal`.
-
-Source: `ab9c46267ab1cb8124d8a17f7d5ba2b6cb95a065` · 390px.
-
-![Private note before shared authorization at 390px](flow-updates/note-reveal-review-390.png)
-
-Source: `ab9c46267ab1cb8124d8a17f7d5ba2b6cb95a065` · 320px.
-
-![Private note before shared authorization at 320px](flow-updates/note-reveal-review-320.png)
-
-</details>
-
-<details>
-<summary>Shared authorization for note reveal</summary>
-
-Component: `NativeOperationAuthentication`.
-
-Source: `ab9c46267ab1cb8124d8a17f7d5ba2b6cb95a065` · 390px.
-
-![Shared authorization for note reveal at 390px](flow-updates/note-reveal-auth-390.png)
-
-Source: `ab9c46267ab1cb8124d8a17f7d5ba2b6cb95a065` · 320px.
-
-![Shared authorization for note reveal at 320px](flow-updates/note-reveal-auth-320.png)
-
-</details>
 
 <details>
 <summary>Dapp erc20 recipient and fee review</summary>

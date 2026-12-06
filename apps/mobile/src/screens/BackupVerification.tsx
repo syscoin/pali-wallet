@@ -35,16 +35,16 @@ export function BackupVerification({ presentation, onBack, onConfirm, busy, erro
   };
   const answer = selected.map(id => presentation.words[id]!);
   return <SafeAreaView style={s.root} edges={['top', 'bottom']}>
-    <Screen footer={<Button title={t('mobile.noteFlows.backupVerification.confirmBackup')} disabled={busy || selected.length !== choices.length} onPress={() => {
+    <Screen footer={<Button title={t('mobile.backupVerification.confirmBackup')} disabled={busy || selected.length !== choices.length} onPress={() => {
       if (owner.current !== scope || busy || submitted.current || selected.length !== choices.length) return;
       submitted.current = true; onConfirm(answer);
     }} />}>
-      <Header title={t('mobile.noteFlows.export.verifyBackup')} onBack={onBack} right={<Text style={s.step}>{t('privacy.progress', { completed: 2, total: 2 })}</Text>} />
-      <Text accessibilityRole="header" style={s.title}>{t('mobile.noteFlows.backupVerification.selectYourWordsInOrder')}</Text>
-      <Text style={s.description}>{t('mobile.noteFlows.backupVerification.thisConfirmsThatYourWrittenCopyIsComplete')}</Text>
+      <Header title={t('mobile.backupVerification.verifyBackup')} onBack={onBack} right={<Text style={s.step}>{t('mobile.common.progress', { completed: 2, total: 2 })}</Text>} />
+      <Text accessibilityRole="header" style={s.title}>{t('mobile.backupVerification.selectYourWordsInOrder')}</Text>
+      <Text style={s.description}>{t('mobile.backupVerification.thisConfirmsThatYourWrittenCopyIsComplete')}</Text>
       <Card style={s.slots}>{presentation.words.map((_, index) => <IdlePressable key={index} accessibilityRole="button"
-        accessibilityLabel={answer[index] ? t('mobile.noteFlows.backupVerification.selectedWord', { number: index + 1, word: answer[index] }) : t('mobile.noteFlows.backupVerification.emptyWord', { number: index + 1 })}
-        accessibilityHint={answer[index] ? t('mobile.noteFlows.backupVerification.removeThisAndLaterWords') : undefined}
+        accessibilityLabel={answer[index] ? t('mobile.backupVerification.selectedWord', { number: index + 1, word: answer[index] }) : t('mobile.backupVerification.emptyWord', { number: index + 1 })}
+        accessibilityHint={answer[index] ? t('mobile.backupVerification.removeThisAndLaterWords') : undefined}
         disabled={busy || index >= selected.length} onPress={() => select(values => values.slice(0, index))} style={s.slot}>
         <Text style={s.number}>{index + 1}</Text><Text style={s.word}>{answer[index] ?? '—'}</Text>
       </IdlePressable>)}</Card>

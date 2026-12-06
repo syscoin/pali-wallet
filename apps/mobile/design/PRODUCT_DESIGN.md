@@ -14,13 +14,13 @@ Use the deck's general hierarchy and its separate send/review/authorization stag
 
 ## Navigation
 
-Recommend four stable top-level destinations: **Wallet, Activity, Tools, Settings**. The full extension has enough operational functionality to justify Tools; burying privacy, smart accounts and Sentry under a long settings list makes them unnecessarily difficult to find. Tabs are destinations, never Send/Scan actions. Each tab retains its own navigation stack, search, filter and scroll position for the current account/network scope.
+Recommend four stable top-level destinations: **Wallet, Activity, Tools, Settings**. The full extension has enough operational functionality to justify Tools; burying smart accounts and Sentry under a long settings list makes them unnecessarily difficult to find. Tabs are destinations, never Send/Scan actions. Each tab retains its own navigation stack, search, filter and scroll position for the current account/network scope.
 
 | Destination | Primary content                                                             | Secondary destinations                                                                    |
 | ----------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Wallet      | Account identity, network scope, balance, Send/Receive, Assets/Collectibles | Asset/NFT detail, asset import, account/network sheets, smart-account summary             |
-| Activity    | Transaction history, pending work, filters and status                       | Transaction detail, batch detail, replacement status, applicable privacy operation status |
-| Tools       | Privacy, Smart account, Sentry, Connected apps                              | Each feature's operational hub and its contextual setup/review screens                    |
+| Activity    | Transaction history, pending work, filters and status                       | Transaction detail, batch detail, replacement status |
+| Tools       | Smart account, Sentry, Connected apps                              | Each feature's operational hub and its contextual setup/review screens                    |
 | Settings    | Accounts, networks, security/backups, preferences, app information          | Account management, network management, advanced settings, recovery and removal           |
 
 For larger screens, the same destinations can become a sidebar with list/detail layouts. A tablet is not a centered phone stretched into unused space. On phones, avoid a fifth “More” tab and never dynamically remove top-level tabs when changing network or account type. A tool with unmet requirements opens a useful explanation and a relevant next step.
@@ -33,7 +33,7 @@ Transaction alerts are a separate, opt-in capability, not a consequence of displ
 
 An optional “All networks” portfolio is a read-only lens. A send, receive, connection request or settings mutation resolves to one concrete account/network context before continuing. Aggregation never adds unlike asset units together. Fiat totals disclose unavailable prices or incomplete networks instead of silently presenting an incomplete total as complete.
 
-Full-screen operational flows temporarily cover the tab bar: send/review, approvals, recovery, secret export, private-note backup, hardware confirmation and destructive actions. Ordinary asset/detail navigation keeps a predictable route back. Returning to a tab restores its context; it does not discard a draft owned by another flow.
+Full-screen operational flows temporarily cover the tab bar: send/review, approvals, recovery, secret export, hardware confirmation and destructive actions. Ordinary asset/detail navigation keeps a predictable route back. Returning to a tab restores its context; it does not discard a draft owned by another flow.
 
 ## Source-to-mobile coverage
 
@@ -49,7 +49,6 @@ The extension route index is `source/routers/index.tsx`; its route families and 
 | `activity`, `transaction`, `batch-status`                                                               | Paginated history, filters, receipt details and progress. Preserve pending/replaced/reverted/unknown distinctions and provenance of observations.                                                                                        | `pages/Home/Panel/ActivityPanel`, `Transactions`; `pages/Send/CallsStatus`                                                                                 |
 | `accounts`, `account`, `account-add`, `hardware`                                                        | Switch, rename, create/import, inspect supported identifiers, remove account, connect a physical signer. Hardware setup is an explicit native transport journey.                                                                         | `pages/Settings/ManageAccounts`, `EditAccount`, `CreateAccount`, `ImportAccount`, `ConnectHardwareWallet`                                                  |
 | `networks`, `network`                                                                                   | Network list/detail, add/edit RPC, chain identity verification and connection recovery. Show family and chain ID, not just a friendly name.                                                                                              | `pages/Settings/ManageNetwork`, `CustomRPC`; `pages/SwitchNetwork`; `pages/Chain`                                                                          |
-| `privacy`, `private-notes`, `private-note`, `private-deposit`, `private-withdrawal`, `privacy-settings` | Privacy hub with pool data and note vault; deposit, withdraw, note import/backup, service settings, capacity and eligible cleanup.                                                                                                       | `pages/Privacy/*`; `/privacy`                                                                                                                              |
 | `smart-account`, `smart-policy`, `smart-recovery`, `smart-module`                                       | Smart-account identity/deployment, sign-in methods, installed modules, composite policy, guardian recovery, custom module and infrastructure journeys.                                                                                   | `pages/SmartAccount/*`; `pages/Settings/SmartAccountPolicy`, `SmartAccountInfrastructure`; `/home/smart-account`, `/settings/account/smart-account-policy` |
 | `sentry`, `sentry-import`, `sentry-review`                                                              | Authority keys, role/type import, trusted service, protected collateral; contextual operation/link/vote requests.                                                                                                                        | `pages/Settings/SentryKeys`; `pages/Transactions/SentryOperation`, `SentryLink`, `SentryVote`; `/settings/sentry`, `/external/sentry-*`                    |
 | `connections`, `connection`, `connection-request`                                                       | Connected-app/session inventory and per-account grants, separate trusted-origin search, disconnect, connect/change account/network requests.                                                                                             | `pages/Settings/ConnectedSites`, `TrustedSites`; `pages/Connections/*`; external connect/change routes                                                     |
@@ -63,7 +62,7 @@ Browser-specific parity means equivalent user control, not identical DOM termino
 
 Full parity preserves source behavior; it does not turn plausible wallet features into claims about the extension. In this baseline, recovery-phrase import has no optional BIP39-passphrase field, and ordinary settings have no standalone password-change flow. Matched existing-wallet recovery can establish a new password through its own guarded path. Keep these distinctions in the design.
 
-Encrypted multi-note file export, configurable multi-guardian thresholds, arbitrary executor/hook installation, editable bundler/paymaster services, and additional native hardware transports are separate proposals until implemented and qualified. They must not replace or obscure the actual baseline journeys. Hardware choices remain model/OS/firmware-specific; a generic “Bluetooth supported” label is not evidence.
+Configurable multi-guardian thresholds, arbitrary executor/hook installation, editable bundler/paymaster services, and additional native hardware transports are separate proposals until implemented and qualified. They must not replace or obscure the actual baseline journeys. Hardware choices remain model/OS/firmware-specific; a generic “Bluetooth supported” label is not evidence.
 
 ## Principal journeys
 
@@ -103,16 +102,6 @@ Trusted-site search reports whether an origin matches the configured list; it do
 
 While locked, retain only enough request metadata for safe resumption. Unlocking does not approve the request. Revalidate expiry, origin and context before showing an actionable review. Switching to another request cannot combine the first request's payload with the second request's identity. Request cancellation retires only the owned request.
 
-### Privacy
-
-Keep Privacy in Tools and allow a contextual entry from Wallet. The hub has two clear sections: **Private notes** and **Pool data**. The current source scope is the pinned Ethereum Mainnet Tornado Classic pool registry; mobile must not imply that this is a generic privacy capability on Syscoin or every EVM chain.
-
-The primary note summary distinguishes verified balance from pending/unverified notes. Note rows show denomination and deposit/status evidence without exposing the bearer secret. Detail offers status, withdrawal and password-confirmed backup. The extension supports password-confirmed individual note import/reveal and an encrypted backup of the notes in the current wallet profile. Mobile uses the same encrypted file format and restore service. File selection happens before note authorization; the saved state follows readback of the written encrypted bytes, and verification requires reopening those bytes with the backup password. Internal encrypted-vault limits are separate from the portable file limit. Explain that the recovery phrase does not restore private notes.
-
-Deposit review includes pool/network, source, denomination, maximum fee, total and a note-backup obligation. Withdrawal separates direct and relayed operation: gas payer, relayer identity, relayer fee, amount received and relevant privacy tradeoffs. Local proof preparation has honest progress/cancellation/interruption states. “Relayer accepted” is separate from mined/verified completion.
-
-Pool-data preparation shows downloading, verifying, paused, ready and unavailable states. Public cache controls are separate from secret-note removal. Service settings identify the endpoint and consequences of changing it. Capacity changes show current count, limit, storage/version implications and do not silently truncate notes. Completed-note cleanup explains any RPC-visible linkage and reports unresolved records kept in place.
-
 ### Smart accounts
 
 The Smart account hub begins with its account address, chain and deployment state. Follow with the active sign-in method, installed modules and recovery status. Preserve the difference between ECDSA, SLH-DSA, composite and custom validators. A post-quantum module does not justify a global “quantum-safe wallet” claim.
@@ -135,7 +124,7 @@ Account management preserves seed-derived/imported/watch-only/hardware/smart dis
 
 Mobile access uses a six-digit PIN with optional native biometrics, offered during setup and in Security. The PIN authorizes access; it is not the encryption password. High-entropy key material remains in device-protected storage. Offer the PIN whenever biometrics are unavailable, canceled or no longer enrolled. Sensitive operations acquire and clear the shared SDK secret lease; public account and history views remain available until app lock. The extension retains its existing password/session model. Optional passkey-based local vault unlock remains in scope for the extension; mobile uses native PIN and biometric access; on-chain smart-account passkeys are a separate capability. Native biometric prompting, credential invalidation and key lifetime require device qualification before release.
 
-Security presents auto-lock, supported native privacy behavior and unlock methods. Preferences include language/currency and balance visibility. Advanced settings hold infrastructure/provider/diagnostic controls without becoming the only route to ordinary backups. The Recovery center inventories seed, imported keys, private notes and authenticator dependencies independently; one checkmark does not imply that everything is backed up.
+Security presents auto-lock, supported native privacy behavior and unlock methods. Preferences include language/currency and balance visibility. Advanced settings hold infrastructure/provider/diagnostic controls without becoming the only route to ordinary backups. The Recovery center inventories seed, imported keys and authenticator dependencies independently; one checkmark does not imply that everything is backed up.
 
 ## Visual system
 
@@ -193,7 +182,7 @@ The [Apple accessibility guidance](https://developer.apple.com/design/human-inte
 | Wrong account/network                | Explain the required context and offer a deliberate switch; invalidate the old review                          |
 | Unsupported hardware/capability      | Show the reason and safe alternative; preserve all existing records                                            |
 | Validation error                     | Field-associated readable message; retain non-secret draft input, focus the field appropriately                |
-| Preparing proof/hardware/native auth | Show current operation and available cancel semantics; distinguish waiting on device from network wait         |
+| Preparing hardware/native auth | Show current operation and available cancel semantics; distinguish waiting on device from network wait         |
 | Submitted/unknown                    | Retain operation identity; surface evidence and status checking, avoid automatic resubmission                  |
 | Confirmed/reverted/replaced          | Explicit outcome and receipt/related-operation navigation; only confirmed success gets final-success treatment |
 | Secret surface interrupted           | Remove revealed content, retire its authorization, return to a safe state                                      |
@@ -213,7 +202,6 @@ A mobile release claiming extension equivalence must satisfy the following cover
 | Assets/history           | Native tokens, applicable SPTs/NFTs, import/removal, exact units, pagination, empty/error/stale states and transaction detail remain available                                   |
 | Transactions             | Native/token/NFT/UTXO sends, fees, PSBT reviews, messages, typed data, relevant encryption and batch semantics match supported extension operations                              |
 | Connections              | Account/network grants, connect/change/disconnect, trusted sites and request correlation remain scoped and enforceable through the chosen native transport                       |
-| Privacy                  | Note import/deposit/withdraw/backup, public pool sync, capacity, cleanup and all interruption/unknown-submission states work without secret loss or misleading status            |
 | Smart accounts           | Deployment, authenticators, modules/composite policies, recovery and infrastructure preserve chain identity and lockout protections on qualified native paths                    |
 | Sentry                   | Role-separated keys, batch import, collateral protection, trusted service and operation/link/vote authorization remain available on the applicable Syscoin networks              |
 | Settings/security        | Localization, currency, auto-lock, disclosure/export, backup scope, hardware setup and equivalent provider controls preserve their consequences                                  |
@@ -224,7 +212,7 @@ Do not check a parity item merely because a wrapper screen or fixture exists. Th
 ## Design acceptance criteria
 
 1. The explorer covers every source family above and lets a reviewer inspect the key normal, empty, error, unsupported and pending states without entering secrets or using live funds.
-2. The primary user journeys can be completed coherently in the design: create/import, portfolio/send/receive, account/network change, backup/recovery, app approval, privacy, smart-account management and Sentry. Native authorization handoffs are visibly identified rather than simulated as real approval.
+2. The primary user journeys can be completed coherently in the design: create/import, portfolio/send/receive, account/network change, backup/recovery, app approval, smart-account management and Sentry. Native authorization handoffs are visibly identified rather than simulated as real approval.
 3. Every privileged review shows the correct account/network/origin and complete material effects. No screen suggests connection equals permission to spend, seed equals every backup, submitted equals confirmed, or a known token symbol equals verified identity.
 4. All phone sizes and text scaling targets remain legible and reachable. A reviewer can identify primary action, cancellation, loading and failure without relying on color or animation.
 5. Sample data is persistently labeled, separated from operational state and unable to produce payment QRs, secrets or network mutations. “Preview” buttons do not claim an actual transaction or backup succeeded.

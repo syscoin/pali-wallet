@@ -25,7 +25,7 @@ async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}) {
     loadSdk: async () => ({ ...sdk, HostKeyring: class extends sdk.HostKeyring {
       constructor(...args: ConstructorParameters<typeof sdk.HostKeyring>) { super(...args); ring = this; }
     } }), credentialPort: createTestCredentialPort(),
-    readEvmRetirement: null, privacyServiceSettings: null, slhExecution: null,
+    readEvmRetirement: null, slhExecution: null,
   }).open() as KeyringRuntime;
   await runtime.session.importWallet('abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about');
   const identity = (await storage.recovery.readIdentity())!;

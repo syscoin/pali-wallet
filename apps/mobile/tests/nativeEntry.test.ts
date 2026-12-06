@@ -104,7 +104,6 @@ const installed = { getRandomValues(value) { calls++; value.fill(0x42); return v
 const mode = process.env.PALI_ORDER_PROBE;
 const eager = mode !== 'gated';
 // The qualification Merkle entry loads this exact ESM graph before BIP39.
-if (mode === 'eager-merkle') await import('ethers/crypto');
 let bip39 = mode === 'eager' ? require('bip39') : undefined;
 await loadAfterNativeCrypto(async () => {
   await Promise.resolve();
@@ -121,7 +120,7 @@ if (eager) {
 }
 process.stdout.write(JSON.stringify({ mode, passed: true }));
 `;
-for (const mode of ['eager', 'eager-merkle', 'gated']) {
+for (const mode of ['eager', 'gated']) {
   test(`real BIP39/noble browser branch demonstrates ${mode} module capture`, () => {
     const child = spawnSync(
       process.execPath,
@@ -138,12 +137,6 @@ for (const mode of ['eager', 'eager-merkle', 'gated']) {
   });
 }
 
-test('qualification observes entropy before the public Merkle dependency graph loads', () => {
-  const source = readFileSync(new NodeURL('../qualification/index.tsx', import.meta.url), 'utf8');
-  const observer = source.indexOf('value: observedCrypto');
-  const merkle = source.indexOf("import('../src/crypto/qualificationPublicMerkle.ts')");
-  assert(observer >= 0 && merkle > observer);
-});
 
 test('production and qualification entries cannot eagerly import the wallet graph', () => {
   const entry = readFileSync(

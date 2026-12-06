@@ -2,7 +2,7 @@ import { paliSmartAccountInterface, getPaliModuleAddress, paliEntryPointInterfac
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import test from 'node:test';
-import { getAddress, Interface, parseEther, Transaction, Wallet } from 'ethers';
+import { getAddress, Transaction, Wallet } from 'ethers';
 import {
   captureEvmSubmission,
   evmSubmissionFailure,
@@ -16,7 +16,6 @@ import {
   type EvmSignedRecordStorage,
 } from '../../../source/wallet/evmSignedRecords.ts';
 import { ERC7579_MODE_SINGLE_DEFAULT, encodeERC7579Executions } from '../../../source/utils/smartAccount/account.ts';
-import { getPrivacyPool } from '../../../source/utils/privacy/registry.ts';
 import { signedRecordTestSession } from './signedRecordTestSession.ts';
 
 Object.defineProperty(globalThis, 'crypto', {
@@ -389,6 +388,15 @@ test('existing authenticated manifests remain readable and invalid floors fail c
   const f = fixture();
   await f.records.append(f.session(), await signed(0));
   const payload = await rootPayload(f);
+  // Ethereum Clear Activity used to include this authenticated, optional
+  // table even when the wallet had only ordinary transfers.
+  payload.privateNonceResets = [[signer.address.toLowerCase(), 1]];
+  payload.resetGeneration = 1;
+  await replaceRoot(f, payload);
+  const retained = f.value();
+  assert.equal(await f.records.validate(f.session()), 1);
+  assert.equal(f.value(), retained);
+  delete payload.privateNonceResets;
   delete payload.nonceFloors;
   delete payload.resetGeneration;
   await replaceRoot(f, payload);
@@ -464,18 +472,12 @@ test('capacity refuses before POST and preserves bytes without RPC-driven deleti
 
 test('automatic cleanup requires a terminal group and exact finalized inclusion, without installing a floor', async () => {
   const f = fixture();
+  const completed = await signed(2), next = await signed(3);
+  await f.records.append(f.session(), completed);
+  await f.records.updatePhase(f.session(), chainId, signer.address, completed.hash, 'confirmed');
+  // Two large pending records fill the byte budget. Only the completed
+  // payment may release its space for a new send.
   await fillToCapacity(f);
-  const first = await signed(0),
-    second = await signed(1),
-    next = await signed(2);
-  for (const entry of [first, second])
-    await f.records.updatePhase(
-      f.session(),
-      chainId,
-      signer.address,
-      entry.hash,
-      'confirmed'
-    );
   const blockHash = '0x' + 'ab'.repeat(32),
     finalHash = '0x' + 'cd'.repeat(32);
   let reads = 0,
@@ -495,14 +497,14 @@ test('automatic cleanup requires a terminal group and exact finalized inclusion,
         status: '0x1',
         blockNumber: '0x10',
         blockHash,
-        transactionIndex: params[0] === first.hash ? '0x0' : '0x1',
+        transactionIndex: '0x0',
       };
     if (params[0] === '0x10')
       return {
         number: '0x10',
         hash: blockHash,
         gasLimit: '0x1c9c380',
-        transactions: [first.hash, second.hash],
+        transactions: [completed.hash],
       };
     return {
       number: '0x20',
@@ -530,7 +532,8 @@ test('automatic cleanup requires a terminal group and exact finalized inclusion,
   );
   assert.equal(posts, 1);
   assert(reads > 0);
-  assert.equal(await f.records.validate(f.session()), 1);
+  assert.equal(await f.records.validate(f.session()), 3);
+  assert.equal(await f.records.readExact(f.session(), chainId, signer.address, completed.hash), null);
   assert.deepEqual((await rootPayload(f)).nonceFloors, []);
   assert.equal(
     (await f.records.readExact(f.session(), chainId, signer.address, next.hash))
@@ -776,125 +779,24 @@ for (const phase of ['read', 'commit'] as const) {
   });
 }
 
-test('automatic terminal cleanup leaves marked and unmarked privacy transactions untouched', async () => {
-  const f = fixture();
-  const session = f.session();
-  const mainnet = '1';
-  const payerScope = { chainId: mainnet, from: signer.address };
-  const pool = getPrivacyPool('eth-0.1');
-  const abi = new Interface([
-    'function deposit(bytes32 commitment) payable',
-    'function withdraw(bytes proof,bytes32 root,bytes32 nullifierHash,address recipient,address relayer,uint256 fee,uint256 refund) payable',
-  ]);
-  const digest = '0x' + 'ab'.repeat(32);
-  const markedDeposit = await signed(0, signer, mainnet);
-  const markedWithdrawal = await signed(1, signer, mainnet);
-  const unmarkedDeposit = await signed(2, signer, mainnet, {
-    to: pool.address,
-    data: abi.encodeFunctionData('deposit', [digest]),
-    value: parseEther(pool.amount),
-  });
-  const unmarkedWithdrawal = await signed(3, signer, mainnet, {
-    to: pool.address,
-    data: abi.encodeFunctionData('withdraw', [
-      '0x' + '12'.repeat(256),
-      digest,
-      digest,
-      signer.address,
-      otherSigner.address,
-      0,
-      0,
-    ]),
-    value: 0n,
-  });
-  const ordinary = await signed(4, signer, mainnet);
-  const privateRecords = [
-    markedDeposit,
-    markedWithdrawal,
-    unmarkedDeposit,
-    unmarkedWithdrawal,
-  ];
-  await f.records.append(session, markedDeposit, { privateDeposit: true });
-  await f.records.append(session, markedWithdrawal, { privateWithdrawal: true });
-  for (const entry of [unmarkedDeposit, unmarkedWithdrawal, ordinary])
-    await f.records.append(session, entry);
-  const binding = await f.records.captureVerifiedReplacement(session, {
-    ...payerScope,
-    nonce: unmarkedDeposit.nonce,
-    operation: 'cancel',
-    originalHash: unmarkedDeposit.hash,
-  });
-  const cancelRaw = await signer.signTransaction({
-    type: 2,
-    chainId: mainnet,
-    nonce: unmarkedDeposit.nonce,
-    to: signer.address,
-    value: 0,
-    gasLimit: Transaction.from(unmarkedDeposit.rawTransaction).gasLimit,
-    maxFeePerGas: 4,
-    maxPriorityFeePerGas: 2,
-  });
-  const cancellation = {
-    ...unmarkedDeposit,
-    rawTransaction: cancelRaw,
-    hash: Transaction.from(cancelRaw).hash!,
-    context: {
-      ...unmarkedDeposit.context,
-      operation: 'cancel' as const,
-      originalHash: unmarkedDeposit.hash,
-    },
-  };
-  await f.records.append(session, cancellation, undefined, binding);
-  const protectedRecords = [...privateRecords, cancellation];
-  const expectedPhase = (hash: string) =>
-    hash === unmarkedDeposit.hash ? 'nonce-consumed' : 'confirmed';
-  for (const entry of [...protectedRecords, ordinary])
-    await f.records.updatePhase(
-      session,
-      mainnet,
-      signer.address,
-      entry.hash,
-      expectedPhase(entry.hash)
-    );
 
-  const read = finalizedRead([ordinary], mainnet);
-  const calls: { method: string; params: readonly unknown[] }[] = [];
-  const removed = await f.records.retireAvailableFinalized(
-    session,
-    payerScope,
-    (network) => {
-      assert.equal(network, mainnet);
-      return async (method, params) => {
-        calls.push({ method, params });
-        return read(method, params);
-      };
-    }
-  );
-
+test('automatic retirement requests hashes only for understood transaction metadata', async () => {
+  const f = fixture(), session = f.session();
+  const opaque = await signed(0), ordinary = await signed(1);
+  await f.records.append(session, opaque, { retiredOperation: true });
+  await f.records.append(session, ordinary, { balanceRefreshNativeAddresses: [signer.address] });
+  for (const entry of [opaque, ordinary])
+    await f.records.updatePhase(session, chainId, signer.address, entry.hash, 'confirmed');
+  const hashes: unknown[] = [];
+  const read = finalizedRead([ordinary]);
+  const removed = await f.records.retireAvailableFinalized(session, scope, () =>
+    async (method, params) => {
+      if (method === 'eth_getTransactionReceipt') hashes.push(params[0]);
+      return read(method, params);
+    });
   assert.equal(removed, 1);
-  assert.deepEqual(
-    new Set(
-      calls
-        .filter(({ method }) => method === 'eth_getTransactionReceipt')
-        .map(({ params }) => params[0])
-    ),
-    new Set([ordinary.hash])
-  );
-  for (const entry of protectedRecords) {
-    assert(!JSON.stringify(calls).includes(entry.hash));
-    const retained = await f.records.readExact(
-      session,
-      mainnet,
-      signer.address,
-      entry.hash
-    );
-    assert.equal(retained?.phase, expectedPhase(entry.hash));
-    assert.equal(retained.rawTransaction, entry.rawTransaction);
-  }
-  assert.equal(
-    await f.records.readExact(session, mainnet, signer.address, ordinary.hash),
-    null
-  );
+  assert.deepEqual([...new Set(hashes)], [ordinary.hash]);
+  assert.equal((await f.records.readExact(session, chainId, signer.address, opaque.hash))?.hash, opaque.hash);
 });
 
 test('automatic terminal cleanup shares a 64-read budget across groups', async () => {
@@ -1542,113 +1444,4 @@ test('admission Smart projection includes other payers from the authenticated fu
   });
   f.revoke();
   await assert.rejects(async () => initial.readSmartAccountOperations!('1', smart), /revoked/);
-});
-
-test('terminal cleanup skips private Smart Account operations and their nonce siblings', async () => {
-  const f = fixture();
-  const session = f.session();
-  const mainnet = '1';
-  const payerScope = { chainId: mainnet, from: signer.address };
-  const entryPoint = getPaliEntryPointAddress(1);
-  const smart = '0x1111111111111111111111111111111111111111';
-  const pool = getPrivacyPool('eth-0.1');
-  const poolAbi = new Interface(['function deposit(bytes32 commitment) payable']);
-  const deposit = {
-    target: pool.address,
-    data: poolAbi.encodeFunctionData('deposit', ['0x' + 'ab'.repeat(32)]),
-    value: parseEther(pool.amount).toString(),
-  };
-  const transfer = { target: otherSigner.address, data: '0x', value: '1' };
-  const wrap = (nonce: number, groups: (typeof transfer)[][]) => {
-    const operations = groups.map((calls, index) => {
-      const execution = encodeERC7579Executions([...calls]);
-      return {
-        sender: smart,
-        nonce: index,
-        initCode: '0x',
-        callData: paliSmartAccountInterface.encodeFunctionData('execute', [
-          execution.mode,
-          execution.executionCalldata,
-        ]),
-        accountGasLimits: '0x' + '00'.repeat(15) + '01' + '00'.repeat(15) + '01',
-        preVerificationGas: 1,
-        gasFees: '0x' + '00'.repeat(15) + '01' + '00'.repeat(15) + '03',
-        paymasterAndData: '0x',
-        signature: '0x1234',
-      };
-    });
-    return signed(nonce, signer, mainnet, {
-      to: entryPoint,
-      data: paliEntryPointInterface.encodeFunctionData('handleOps', [
-        operations,
-        signer.address,
-      ]),
-      value: 0n,
-    });
-  };
-  const single = await wrap(0, [[deposit]]);
-  const batch = await wrap(1, [[transfer], [transfer, deposit]]);
-  const ordinary = await wrap(2, [[transfer]]);
-  for (const entry of [single, batch, ordinary])
-    await f.records.append(session, entry);
-
-  const binding = await f.records.captureVerifiedReplacement(session, {
-    ...payerScope,
-    nonce: batch.nonce,
-    operation: 'cancel',
-    originalHash: batch.hash,
-  });
-  const rawTransaction = await signer.signTransaction({
-    type: 2,
-    chainId: mainnet,
-    nonce: batch.nonce,
-    to: signer.address,
-    value: 0,
-    gasLimit: Transaction.from(batch.rawTransaction).gasLimit,
-    maxFeePerGas: 4,
-    maxPriorityFeePerGas: 2,
-  });
-  const cancellation = {
-    ...batch,
-    rawTransaction,
-    hash: Transaction.from(rawTransaction).hash!,
-    context: {
-      ...batch.context,
-      operation: 'cancel' as const,
-      originalHash: batch.hash,
-    },
-  };
-  await f.records.append(session, cancellation, undefined, binding);
-  for (const entry of [single, batch, ordinary, cancellation])
-    await f.records.updatePhase(
-      session,
-      mainnet,
-      signer.address,
-      entry.hash,
-      entry === batch ? 'nonce-consumed' : 'confirmed'
-    );
-
-  const read = finalizedRead([ordinary], mainnet);
-  const calls: { method: string; params: readonly unknown[] }[] = [];
-  const removed = await f.records.retireAvailableFinalized(
-    session,
-    payerScope,
-    () => async (method, params) => {
-      calls.push({ method, params });
-      if (method === 'eth_getTransactionReceipt')
-        return { ...((await read(method, params)) as object), to: entryPoint };
-      return read(method, params);
-    }
-  );
-  assert.equal(removed, 1);
-  assert.deepEqual(
-    new Set(calls.filter(({ method }) => method === 'eth_getTransactionReceipt')
-      .map(({ params }) => params[0])),
-    new Set([ordinary.hash])
-  );
-  for (const entry of [single, batch, cancellation]) {
-    assert(!JSON.stringify(calls).includes(entry.hash));
-    assert(await f.records.readExact(session, mainnet, signer.address, entry.hash));
-  }
-  assert.equal(await f.records.readExact(session, mainnet, signer.address, ordinary.hash), null);
 });

@@ -65,7 +65,7 @@ async function checkNativePrebuildPreservation() {
       },
       async prepareAssets() {
         assert(fs.existsSync(path.join(root, '.pali-build/inflight/owner.json')));
-        // This minimal app does not load Pali's proof plugins or compile code.
+        // This minimal app does not load Pali's native plugins or compile code.
       },
       async execute(args, env) {
         assert.equal(args[0], 'prebuild', 'The preservation check must never compile or launch an app.');

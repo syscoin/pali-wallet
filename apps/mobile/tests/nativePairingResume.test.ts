@@ -392,12 +392,6 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
     }
     async release() { releases++; lifecycleActive = false; await releaseGate?.promise; }
   };
-  const noteRestore = {
-    cancel() {},
-    lock() {},
-    resume: () => false,
-    step: { phase: 'select' },
-  };
   const source = readFileSync(
     new URL('../src/screens/NativeWallet.native.tsx', import.meta.url),
     'utf8'
@@ -462,7 +456,6 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
       NativeControllerLifecycle: lifecycle,
     },
     '../custody/networkView': { createNativeNetworkView: () => ({}) },
-    './useNativeNoteBackup': { useNativeNoteBackup: () => noteRestore },
     './useRealShell': {
       useRealShell: () => ({
         tab: shellTab,

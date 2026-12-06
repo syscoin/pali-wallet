@@ -81,8 +81,6 @@ export type WalletIdentityRead = Readonly<{
   root: Readonly<{ address: string; publicKey: string; profileId: string }> | null;
   verification: 'requires-unlock';
 }>;
-/** Opaque encrypted note row. Never expose the stored value to UI. */
-export type NoteDomainRow = Readonly<{ profileId: string; walletBindingId: string; value: string }>;
 /** Opaque common-codec bundle bytes; no transaction policy lives in this row. */
 export type SignedRecordDomainRow = Readonly<{ profileId: string; walletBindingId: string; value: string }>;
 /** Private, byte-preserving wallet snapshot. Credential references contain no key material. */
@@ -91,7 +89,6 @@ export type RecoveryStorageSnapshot = Readonly<{
   state: WalletStoredState;
   records: readonly Readonly<{ key: string; value: string }>[];
   metadata: readonly Readonly<{ key: string; value: string }>[];
-  notes: readonly NoteDomainRow[];
   signedRecords: readonly SignedRecordDomainRow[];
 }>;
 /** Opaque, storage-owned one-use replacement; never a UI value. */
@@ -124,18 +121,6 @@ export interface OpenWalletStorage {
       scope: SentryStorageScope,
       assertCurrent: () => void
     ): Pick<ISentryKeyVaultHost, 'read' | 'write'>;
-  }>;
-  /** Private note domain, sharing this owner’s SQL queue and lease. */
-  readonly notes?: Readonly<{
-    read(): Promise<readonly NoteDomainRow[]>;
-    /** Caller binds the SDK-authenticated profile and current wallet identity. */
-    compareAndSet(
-      profileId: string,
-      walletBindingId: string,
-      expected: string | undefined,
-      next: string,
-      assertCurrent: () => void
-    ): Promise<boolean>;
   }>;
   /** Matching-phrase recovery throttling; OS credential prompts own their policy. */
   readonly authGuard: Readonly<{

@@ -13,7 +13,7 @@ import { createGuardianRecoveryFixture } from './guardianRecoveryFixture';
 import { WatchOnlyAuthority } from '../../src/core/watchOnlyAuthority';
 import { UTXO_NETWORKS } from '../../src/core/utxoNetworks';
 import App from '../../App';
-import { latestAuthority, retiredAuthorities, latestTransfers, fixtureFetch, fixtureCatalogue, noteInventoryFixture, recreateRemovalWallet, visualReviewFixture } from './nativeFactory';
+import { latestAuthority, retiredAuthorities, latestTransfers, fixtureFetch, fixtureCatalogue, recreateRemovalWallet, visualReviewFixture } from './nativeFactory';
 import { UpdateFixture } from './UpdateFixture';
 import { ADDRESS, audit, events, publicShares, setWatchBalanceMode, readAccounts, readSelection, setReadFailure, setDelayUnlock, setDelaySign, releaseUnlock, setDelayClose, releaseClose, releaseSign, setDelayActivityReset, failActivityReset, finishActivityReset, setDelayKeyRead, releaseKeyRead, setKeyFailure, setDelayImport, releaseImport, setImportFailure } from './state';
 import { recoveryAudit, holdRecovery, releaseRecovery } from './recoveryState';
@@ -80,7 +80,6 @@ declare global {
       selectNativeNetwork(id: string): Promise<void>;
       evmActivity: typeof evmActivityFixture;
       guardian: typeof guardianFixture;
-      notes: typeof noteInventoryFixture;
       removal: typeof walletRemovalFixture & { recreate: typeof recreateRemovalWallet };
       idle: typeof idleFixture;
       quotes(): string[];
@@ -134,7 +133,7 @@ window.__watchFixture = {
     const authority = latestAuthority!;
     await authority.selectNetwork(id, authority.getSnapshot().revision, authority.getCatalogue()!.revision, () => {});
   },
-  activity: activityFixture, evmActivity: evmActivityFixture, idle: idleFixture, notes: noteInventoryFixture,
+  activity: activityFixture, evmActivity: evmActivityFixture, idle: idleFixture,
   removal: { ...walletRemovalFixture, recreate: recreateRemovalWallet },
   quotes: () => [...quoteRequests], releaseQuote: () => quoteGate?.resolve(), audit: () => ({ ...audit }), events: () => [...events], shares: () => [...publicShares], watchBalance: setWatchBalanceMode, accounts: readAccounts, selection: readSelection,
   readFailure: setReadFailure, delayUnlock: setDelayUnlock, releaseUnlock, delayClose: setDelayClose, releaseClose, delaySign: setDelaySign, releaseSign,

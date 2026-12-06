@@ -85,14 +85,14 @@ module.exports = {
       {
         test: /\.json$/,
         include: join(sourcePath, 'assets/locales'),
-        resourceQuery: /^(?:\?(?:baseMessages|privacyMessages))?$/,
+        resourceQuery: /^(?:\?baseMessages)?$/,
         type: 'javascript/auto',
         use: join(__dirname, 'loaders/compactLocaleJson.js'),
       },
       {
         test: /\.json$/,
         include: join(sourcePath, 'assets/locales'),
-        resourceQuery: /^\?(?:localeStructure|baseStructure|privacyStructure)$/,
+        resourceQuery: /^\?(?:localeStructure|baseStructure)$/,
         type: 'javascript/auto',
         use: join(__dirname, 'loaders/localeStructure.js'),
       },
@@ -346,22 +346,6 @@ module.exports = {
           },
         },
         {
-          from: 'source/scripts/privacyProver/assets',
-          to: 'assets/privacy-prover',
-          globOptions: {
-            ignore: ['**/*.json'],
-          },
-        },
-        {
-          from: 'source/scripts/privacyProver/COPYING',
-          to: 'assets/privacy-prover/COPYING',
-          toType: 'file',
-        },
-        {
-          from: 'source/scripts/privacyProver/LICENSES.md',
-          to: 'assets/privacy-prover/LICENSES.md',
-        },
-        {
           from: 'source/scripts/offscreen-setup.js',
           to: 'source/scripts/offscreen-setup.js',
         },
@@ -499,40 +483,6 @@ module.exports = {
           minChunks: 2,
           enforce: true,
         },
-        // Share only identical privacy modules across pre-registered background chunks.
-        privacyBackgroundShared: {
-          test(module) {
-            const resource = (module.resource || '')
-              .split(String.fromCharCode(92))
-              .join('/');
-            return (
-              /\/source\/utils\/privacy\/(?:note|relayers|relayJobs|withdrawal|withdrawTypes)\.ts$/.test(
-                resource
-              ) ||
-              resource.endsWith(
-                '/node_modules/@noble/curves/abstract/edwards.js'
-              ) ||
-              resource.endsWith(
-                '/node_modules/@noble/curves/esm/abstract/edwards.js'
-              )
-            );
-          },
-          chunks(chunk) {
-            return [
-              'private-vault',
-              'note-backup',
-              'privacy-withdrawals',
-              'privacy-relayers',
-              'privacy-withdrawal',
-              'privacy-prover',
-            ].includes(chunk.name);
-          },
-          name: 'privacy-background-shared',
-          priority: 100,
-          minChunks: 2,
-          enforce: true,
-        },
-
         // Only UI locale imports reference this structure/restorer. Worker
         // notifications use their separate, small JSON projection above.
         localeCatalog: {
@@ -550,17 +500,6 @@ module.exports = {
           },
           chunks: 'all',
           name: 'locale-catalog',
-          enforce: true,
-        },
-        privacyLocaleCatalog: {
-          test(module) {
-            return (module.resource || '')
-              .split(String.fromCharCode(92))
-              .join('/')
-              .endsWith('/source/assets/locales/en.json?privacyStructure');
-          },
-          chunks: 'async',
-          name: 'privacy-locale-catalog',
           enforce: true,
         },
         // The same installed Sentry curve/hash modules serve several lazy

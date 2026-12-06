@@ -53,7 +53,7 @@ async function fixture(beforeAuthorization?: (owner: NativeCredentialOwner) => P
       await beforeAuthorization?.(owner);
       return credentialPort.withSecret(input, owner, async secret => { secretConsumptions++; return consume(secret); });
     } },
-    privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null,
+    slhExecution: null, readEvmRetirement: null,
     async ensureCryptoReady() { assert(globalThis.crypto?.subtle); },
     async openStorage() { storage = await SqliteWalletStorage.open(nodeConnection(filename).connection, digest, INSTALLATION, first); first = false; return storage; },
     loadSdk: async () => ({ ...sdk, HostKeyring: ObservedKeyring }),

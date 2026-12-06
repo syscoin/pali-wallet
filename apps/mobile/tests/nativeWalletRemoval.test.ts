@@ -1,5 +1,5 @@
 import { createTestCredentialPort } from './fixtures/credential.ts';
-import { createTestPrivateAuthentication, bindTestRequestAuthentication } from './fixtures/privateAuthentication.ts';
+import { bindTestRequestAuthentication } from './fixtures/privateAuthentication.ts';
 import { signingFixtureHost } from './unsupportedDappPorts.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -7,7 +7,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { loadNativeKeyringSdk } from '../src/custody/keyringSdk.ts';
-import { createNoteBackupCodec } from '../../../source/wallet/noteBackup.ts';
 import { ACCOUNT_SELECTION_KEY, createPublicAccountStorage, PUBLIC_ACCOUNTS_KEY } from '../src/core/publicAccountStorage.ts';
 import { NativeCustodyAuthority } from '../src/custody/authority.ts';
 import { createKeyringRuntimeFactory, type KeyringRuntime } from '../src/custody/keyringRuntime.ts';
@@ -26,8 +25,6 @@ const credentialPort = createTestCredentialPort();
 const sdk = await loadNativeKeyringSdk();
 
 const PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
-const FILE_PASSWORD = 'Public fixture wallet removal backup password!';
-const NOTE = { note: `tornado-eth-1-1-0x${'01'.repeat(62)}`, createdAt: 10 };
 const NATIVE_HINT = JSON.stringify({ kind: 'hd', id: 'hd:60:0' });
 const WATCH_HINT = JSON.stringify({ kind: 'watch', id: 'independent-watch' });
 const current = () => undefined;
@@ -130,7 +127,7 @@ async function fixture(withSlhCache = false) {
   const underlyingStorage = await openWalletStorage(ports);
   const storage = underlyingStorage;
   const factory = createKeyringRuntimeFactory({ isAuthenticationActive: owner => prompt?.signal === owner && !owner.aborted, credentialPort: credentials,
-    privacyServiceSettings: null, slhExecution: withSlhCache ? {
+    slhExecution: withSlhCache ? {
     open() { throw Error('No signing context belongs to this removal fixture'); },
     async purgePublicCache(namespace, guard) {
       guard(); assert.equal(owner.getSnapshot().phase, 'disposed'); assert.equal(rings.some(ring => ring.isUnlocked()), false);
@@ -190,7 +187,7 @@ async function fixture(withSlhCache = false) {
     failCredentialRemoval(value: 'before' | 'after' | undefined) { credentialFailure = value; },
     async reopenRuntime() {
       return await createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort: credentials,
-        privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null,
+        slhExecution: null, readEvmRetirement: null,
         ensureCryptoReady: async () => undefined, loadSdk: async () => sdk,
         openStorage: () => openWalletStorage(ports),
       }).open() as KeyringRuntime;
@@ -211,17 +208,6 @@ async function fixture(withSlhCache = false) {
     holdCommit() { const gate = pause(); afterRemovalCommit = () => gate.hold(); return gate; },
     loseRemovalAck(when: 'before' | 'after') { droppingRemovalAck = when; },
     loseHintAck() { loseHintAck = true; },
-    async savedNotes() {
-      const bytes = await createNoteBackupCodec({ crypto: globalThis.crypto, assertCurrent: current }).encrypt({
-        format: 'pali-private-notes', version: 1, createdAt: 20, notes: [NOTE],
-      }, FILE_PASSWORD);
-      try {
-        const service = await runtime.openNoteBackup!(current, createTestPrivateAuthentication(current));
-        const id = service.begin();
-        await service.prepareImport(id, bytes, FILE_PASSWORD);
-        assert.equal((await service.commitImport(id)).added, 1);
-      } finally { bytes.fill(0); }
-    },
     async close() {
       authenticationScopes.forEach(scope => scope.retire());
       await removal.dispose().catch(() => undefined);
@@ -340,7 +326,6 @@ test('aborting a held OS removal proof cannot issue a ticket or retire producers
 test('real SDK authorization issues an empty one-use ticket and only explicit confirmation removes records', async () => {
   const f = await fixture();
   try {
-    await f.savedNotes();
     const owner = f.owner.getSnapshot(), key = f.key;
     const unlocks = f.unlocks;
     const ticket = await f.authorize();
@@ -349,7 +334,6 @@ test('real SDK authorization issues an empty one-use ticket and only explicit co
     assert.equal(f.unlocks, unlocks + 1);
     assert.equal(f.removalCommits, 0);
     assert.equal(f.owner.getSnapshot(), owner);
-    assert.equal((await f.storage.notes!.read()).length, 1);
     await assert.rejects(f.removal.confirm({ ...ticket }, current), { code: 'STATE_CHANGED' });
     f.loseHintAck();
     const removal = f.removal.confirm(ticket, current);
@@ -484,7 +468,7 @@ for (const interruption of ['cancel', 'cancel-during-retirement', 'lock', 'expir
         assert.equal(created, 2);
         const authority = new NativeCustodyAuthority({ async open() {
           nextStorage = await openWalletStorage(f.ports);
-          nextRuntime = await createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null,
+          nextRuntime = await createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, slhExecution: null, readEvmRetirement: null,
             ensureCryptoReady: async () => undefined, openStorage: async () => nextStorage!,
           }).open() as KeyringRuntime;
           return nextRuntime;

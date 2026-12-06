@@ -19,7 +19,7 @@ dapps erhalten öffentliche Account-Identifikatoren, Provider-Zustand, Signature
 
 ## Lokales Entsperren mit Passkey
 
-Nach dem Festlegen eines Passworts können Sie die Pali-Erweiterung auf diesem Gerät mit einem Passkey entsperren. Für eine Wiederherstellung auf einem anderen Gerät benötigen Sie Ihre Wiederherstellungsphrase und separate Sicherungen für importierte Schlüssel und private Notizen.
+Nach dem Festlegen eines Passworts können Sie die Pali-Erweiterung auf diesem Gerät mit einem Passkey entsperren. Für eine Wiederherstellung auf einem anderen Gerät benötigen Sie Ihre Wiederherstellungsphrase und separate Sicherungen für importierte Schlüssel.
 
 ## Sicherheit von Sponsor-Policies
 

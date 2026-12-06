@@ -57,7 +57,7 @@ final class PaliCryptoContext: SharedObject {
   }
 
   func importKey(_ kind: String, _ usages: [String], _ data: Data) throws -> PaliCryptoKey {
-    let allowed: Set<String> = kind == "AES-GCM" ? ["encrypt", "decrypt"] : kind == "HMAC-SHA512" ? ["sign"] : ["deriveBits", "deriveKey"]
+    let allowed: Set<String> = kind == "AES-GCM" ? ["encrypt", "decrypt"] : kind == "HMAC-SHA512" ? ["sign"] : kind == "PBKDF2" ? ["deriveBits"] : ["deriveBits", "deriveKey"]
     guard ["AES-GCM", "PBKDF2", "HKDF", "HMAC-SHA512"].contains(kind), !usages.isEmpty,
           usages.count <= 2, Set(usages).count == usages.count,
           Set(usages).isSubset(of: allowed), data.count <= 4_096,
@@ -117,7 +117,6 @@ public final class PaliWalletCryptoModule: Module {
     "com.paliwallet.qualification.physical.slh",
   ]
   private let queue = DispatchQueue(label: "org.paliwallet.crypto", qos: .userInitiated)
-  private let publicMerkleOwner = PaliPublicMerkleBatchOwner()
   private let slhOwner = PaliSlhOperationOwner()
   private let slhQualificationResources = PaliSlhQualificationResources()
 
@@ -150,7 +149,7 @@ public final class PaliWalletCryptoModule: Module {
       guard self.slhForeground() else { throw PaliSlhFailure.unavailable }
       return try PaliSlhCachePurge(namespace: namespace, owner: self.slhOwner)
     } }
-    OnDestroy { self.publicMerkleOwner.retire(); self.slhOwner.retire(); self.slhQualificationResources.cancel(dispose: true) }
+    OnDestroy { self.slhOwner.retire(); self.slhQualificationResources.cancel(dispose: true) }
     OnAppContextDestroys { self.slhQualificationResources.cancel(dispose: true) }
     OnAppEntersBackground { self.slhOwner.background(); self.slhQualificationResources.cancel() }
     OnAppEntersForeground { self.slhOwner.resume() }
@@ -163,14 +162,6 @@ public final class PaliWalletCryptoModule: Module {
         return try self.slhQualificationResources.finish(id)
       })
     slhResourceDefinition(Function("cancelSlhQualificationResources") { (id: String) in self.slhQualificationResources.cancel(id) })
-    AsyncFunction("publicMerkleBatch") { (program: Data, promise: Promise) in
-      PaliPublicMerkleBatch.shared.execute(program, owner: self.publicMerkleOwner) { result in
-        switch result {
-        case .success(let bytes): promise.resolve(bytes)
-        case .failure: promise.reject(PaliCryptoOperationException())
-        }
-      }
-    }
     Class("Key", PaliCryptoKey.self) { Function("destroy") { (key: PaliCryptoKey) in key.destroy() } }
     Class("SlhTree", PaliSlhTree.self) {
       AsyncFunction("release") { (tree: PaliSlhTree, erase: Bool, promise: Promise) in
@@ -251,16 +242,6 @@ public final class PaliWalletCryptoModule: Module {
         try self.operation { try context.usingKey(key, kind: "PBKDF2", usage: "deriveBits") {
           try PaliCryptoPrimitives.pbkdf2($0, salt, iterations, hash, length)
         } }
-      }.runOnQueue(queue)
-      AsyncFunction("pbkdf2Key") { (context: PaliCryptoContext, key: PaliCryptoKey, salt: Data, iterations: Int, hash: String, usages: [String]) in
-        try self.operation {
-          guard hash == "SHA-512" else { throw PaliCryptoFailure.invalidInput }
-          var raw = try context.usingKey(key, kind: "PBKDF2", usage: "deriveKey") {
-            try PaliCryptoPrimitives.pbkdf2($0, salt, iterations, hash, 32)
-          }
-          defer { raw.resetBytes(in: raw.startIndex..<raw.endIndex) }
-          return try context.importKey("AES-GCM", usages, raw)
-        }
       }.runOnQueue(queue)
       AsyncFunction("hkdfBits") { (context: PaliCryptoContext, key: PaliCryptoKey, salt: Data, info: Data, length: Int) in
         try self.operation { try context.usingKey(key, kind: "HKDF", usage: "deriveBits") { try PaliCryptoPrimitives.hkdf($0, salt, info, length) } }

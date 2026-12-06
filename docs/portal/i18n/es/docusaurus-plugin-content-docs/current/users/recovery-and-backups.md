@@ -12,10 +12,6 @@ Anota la frase semilla de tu billetera y mantenla offline. Cualquiera con la fra
 
 La opción **Sugerir una contraseña fácil de recordar** crea una contraseña de desbloqueo, no tu Frase Secreta de Recuperación. Guárdala en tu gestor de contraseñas.
 
-## Respaldo de notas privadas
-
-Antes de recuperar, olvidar, borrar o sustituir una billetera, respalda cada nota privada por separado mientras esté desbloqueada y aún conozcas la contraseña. En Privacidad, elige **Mostrar para respaldo** para cada nota guardada y mantén secreto el respaldo: quien lo tenga puede retirar. La frase de recuperación no recrea notas generadas aleatoriamente y la recuperación elimina las notas privadas guardadas. Si ya olvidaste la contraseña, no puedes usar Pali para revelar las notas cifradas anteriores y crear un respaldo nuevo antes de la recuperación.
-
 ## Si olvidas la contraseña
 
 En la pantalla bloqueada, selecciona **¿Olvidaste la contraseña? Recupera con la semilla**, introduce la Frase Secreta de Recuperación de esta billetera y elige una nueva contraseña. No necesitas la contraseña anterior. Una frase diferente se rechaza antes de restablecer la billetera.
@@ -30,7 +26,7 @@ Si la recuperación falla, comprueba tu frase y vuelve a intentarlo. Si sigue fa
 
 Un servicio del navegador no disponible, un problema de almacenamiento o una función criptográfica no compatible pueden impedir el desbloqueo sin que la contraseña sea incorrecta. Lee el error, restablece el servicio o la conexión necesarios y vuelve a intentar desbloquear. No elimines ni reimportes la billetera para solucionar un error operativo. Los errores operativos no cuentan como intentos fallidos de contraseña.
 
-Después de crear una contraseña, puedes usar una passkey para desbloquear esta instalación de la extensión Pali. Para restaurar la billetera en otro dispositivo, guarda la frase de recuperación y copias separadas de las claves importadas y las notas privadas.
+Después de crear una contraseña, puedes usar una passkey para desbloquear esta instalación de la extensión Pali. Para restaurar la billetera en otro dispositivo, guarda la frase de recuperación y copias separadas de las claves importadas.
 
 ## Recuperar cuentas inteligentes
 

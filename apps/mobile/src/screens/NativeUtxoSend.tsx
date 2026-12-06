@@ -397,13 +397,13 @@ export function NativeUtxoSendScreen({
         if (!screenActive.current || inFlight.current || currentOutcome.current !== outcome || currentNetwork.current.network !== network) return;
         onViewActivity(outcome.txid);
       }} />}
-      <Button title={t('privacy.deposit.done')} variant={onViewActivity ? 'secondary' : 'primary'} onPress={close} />
+      <Button title={t('mobile.common.done')} variant={onViewActivity ? 'secondary' : 'primary'} onPress={close} />
     </View>
   ) : review ? confirm : (
     <Button
       title={phase === 'opening' ? t('buttons.loading') : phase === 'preparing'
         ? fundingProgress ? t('send.verifyingFundsProgress', fundingProgress)
-          : t(max && !asset ? 'send.verifyingBalance' : 'privacy.deposit.preparing')
+          : t(max && !asset ? 'send.verifyingBalance' : 'mobile.common.preparingReview')
         : t('mobile.smartSendViews.reviewTransfer')}
       busy={busy}
       singleLine

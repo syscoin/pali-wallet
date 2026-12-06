@@ -19,7 +19,7 @@ Les dapps reçoivent des identifiants de compte publics, l'état du provider, de
 
 ## Déverrouillage local par clé d’accès
 
-Une fois le mot de passe défini, une clé d’accès permet de déverrouiller cette installation de l’extension Pali. Pour restaurer le portefeuille sur un autre appareil, conservez la phrase de récupération et des sauvegardes distinctes des clés importées et des notes privées.
+Une fois le mot de passe défini, une clé d’accès permet de déverrouiller cette installation de l’extension Pali. Pour restaurer le portefeuille sur un autre appareil, conservez la phrase de récupération et des sauvegardes distinctes des clés importées.
 
 ## Sécurité de la politique de sponsor
 

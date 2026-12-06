@@ -132,12 +132,6 @@ const blockedStates: Partial<
 };
 
 function networkFor(spec: ScreenSpec) {
-  if (spec.family === 'privacy')
-    return {
-      name: 'Ethereum',
-      detail: 'Private pools · Mainnet',
-      coin: 'ethereum',
-    };
   const networkField = spec.fields?.find((field) =>
     /^(network|asset & network|pool & network|network family)$/i.test(
       field.label
@@ -182,7 +176,6 @@ function isSigningScreen(spec: ScreenSpec) {
       /sign|typed|transaction|batch|decrypt|module/.test(spec.id)) ||
     (spec.family === 'transfer' &&
       !/receive|result|submitted|unknown/.test(spec.id)) ||
-    /^privacy\.(deposit|withdraw-direct)/.test(spec.id) ||
     /^sentry\.(operation|vote)$/.test(spec.id) ||
     /^smart\.(setup-review|module-consent|guardian-edit)$/.test(spec.id) ||
     spec.id === 'settings.authorize' ||
@@ -707,7 +700,7 @@ function Portfolio({
         <View style={{ flex: 1 }}>
           <Text style={s.listTitle}>Make it your wallet</Text>
           <Text style={s.listDescription}>
-            Private assets, smart accounts and more
+            Smart accounts and Sentry nodes
           </Text>
         </View>
         <Icon name="chevron-right" size={18} color={colors.muted} />
@@ -837,17 +830,10 @@ function ScreenContent({
       {spec.description && <Text style={s.bodyCopy}>{spec.description}</Text>}
       {spec.layout === 'form' && <SampleFields spec={spec} />}
       {spec.layout === 'phrase' &&
-        (spec.id === 'settings.key-reveal' ||
-        spec.id === 'privacy.backup-review' ||
-        spec.id === 'privacy.deposit-note' ||
-        spec.id === 'privacy.reveal-1' ? (
+        (spec.id === 'settings.key-reveal' ? (
           <View style={s.keyPlaceholder}>
             <Icon name="lock" size={26} color={colors.blue} />
-            <Text style={s.keyText}>
-              {spec.id.startsWith('privacy.')
-                ? 'PRIVATE-NOTE-PLACEHOLDER'
-                : 'PRIVATE-KEY-PLACEHOLDER'}
-            </Text>
+            <Text style={s.keyText}>PRIVATE-KEY-PLACEHOLDER</Text>
             <Text style={s.fieldHint}>
               No usable secret is present in this design.
             </Text>
@@ -1010,18 +996,13 @@ function Inspector({
       <View style={s.inspectorSection}>
         <Text style={s.eyebrow}>SCOPE</Text>
         <Text style={s.inspectorBody}>
-          {spec.scope === 'shared-enhancement'
-            ? 'Proposed shared enhancement · extension + mobile'
-            : 'Extension-equivalence design target'}
+          Extension-equivalence design target
         </Text>
         <Text style={s.smallMuted}>
           {Object.entries(featureCoverage)
             .filter(([, ids]) => ids.includes(spec.id))
             .map(([id]) => id)
-            .join(' · ') ||
-            (spec.scope === 'shared-enhancement'
-              ? 'B01 · New encrypted note-vault backup'
-              : 'Supporting flow')}
+            .join(' · ') || 'Supporting flow'}
         </Text>
       </View>
       <View style={s.inspectorSection}>
@@ -1108,7 +1089,6 @@ export function DesignStudio({ onExit }: { onExit: () => void }) {
         'activity',
         'connections',
         'smart',
-        'privacy',
         'sentry',
       ].includes(spec.family)
   );
@@ -1489,7 +1469,7 @@ export function DesignStudio({ onExit }: { onExit: () => void }) {
                       spec.id !== 'wallet.tools') ||
                     (tab.family === 'tools' &&
                       (spec.id === 'wallet.tools' ||
-                        ['connections', 'privacy', 'smart', 'sentry'].includes(
+                        ['connections', 'smart', 'sentry'].includes(
                           spec.family
                         )));
                   return (

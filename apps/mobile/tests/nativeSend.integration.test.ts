@@ -81,7 +81,7 @@ test('shared SDK and SQLite admit a different pending nonce and retain both sign
       enableLegacyReplaySdk(this.ethereumTransaction);
     }
   }
-  const factory = createKeyringRuntimeFactory({ credentialPort, isAuthenticationActive: () => false, privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null,
+  const factory = createKeyringRuntimeFactory({ credentialPort, isAuthenticationActive: () => false, slhExecution: null, readEvmRetirement: null,
     loadSdk: async () => ({ ...sdk, HostKeyring: LegacyReplayKeyring }),
     async ensureCryptoReady() {
       assert.ok(globalThis.crypto.subtle);
@@ -295,7 +295,7 @@ async function cancellationFixture(type: 0 | 2 = 2, backupConfirmed = true, star
       if (authenticationStorageFailure) throw Error('Synthetic authentication storage failure');
       return credentialPort.authorize(reference, owner);
     },
-  }, isAuthenticationActive: () => false, privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null,
+  }, isAuthenticationActive: () => false, slhExecution: null, readEvmRetirement: null,
     async observeActivity(_network, expected, signal, guard) {
       guard();
       const result = await rpc.observation(
@@ -985,16 +985,6 @@ test('legacy mobile checkpoints keep signing and upgrade inside the first author
   } finally { await f.close(); }
 });
 
-test('private-note records do not offer an unsupported ordinary fee replacement', async () => {
-  const f = await cancellationFixture();
-  try {
-    await f.seedOriginal({ to: RECIPIENT, data: '0x12345678', metadata: { privateDeposit: { id: 'fixture' } } });
-    const local = (await f.runtime.activity!.load(() => undefined)).locals[0]!;
-    assert.equal(local.speedUpEligible, undefined);
-    await assert.rejects(f.transfers.prepareSpeedUp(local.hash));
-    assert.equal(f.signatures, 0);
-  } finally { await f.close(); }
-});
 
 for (const scenario of ['contract-call', 'contract-creation', 'access-list', 'erc721', 'erc1155', 'erc20-transferFrom'] as const) {
   test(`Speed Up preserves the complete ${scenario} envelope through the real SDK`, async () => {

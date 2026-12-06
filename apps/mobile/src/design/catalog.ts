@@ -7,7 +7,6 @@ export type FamilyId =
   | 'activity'
   | 'connections'
   | 'smart'
-  | 'privacy'
   | 'sentry'
   | 'settings';
 export type LayoutKind =
@@ -49,7 +48,6 @@ export type ScreenSpec = {
   description?: string;
   fields?: DesignField[];
   rows?: DesignRow[];
-  scope?: 'extension-parity' | 'shared-enhancement';
   hiddenInCatalog?: boolean;
   authorization?: boolean;
   deviceConfirmation?: boolean;
@@ -105,12 +103,6 @@ export const families: {
     entry: 'connections.home',
   },
   { id: 'smart', label: 'Smart accounts', icon: 'shield', entry: 'smart.hub' },
-  {
-    id: 'privacy',
-    label: 'Private assets',
-    icon: 'lock',
-    entry: 'privacy.home',
-  },
   { id: 'sentry', label: 'Sentry', icon: 'shield', entry: 'sentry.home' },
   {
     id: 'settings',
@@ -133,8 +125,6 @@ const src = {
     'source/routers/index.tsx (external routes); source/pages/Connections; source/pages/Transactions/SignEth.tsx; source/scripts/Background/controllers/message-handler',
   smart:
     'source/pages/SmartAccount/Hub.tsx; source/pages/Settings/SmartAccountPolicy.tsx; source/utils/slhDsa',
-  privacy:
-    'source/pages/Privacy; source/scripts/Background/controllers/privateVault.ts; privacyWithdrawals.ts',
   sentry:
     'source/pages/Settings/SentryKeys.tsx; source/pages/Transactions/SentryOperation.tsx; SentryLink.tsx; SentryVote.tsx',
   settings:
@@ -154,12 +144,6 @@ const row = (
   icon?: string,
   value?: string
 ): DesignRow => ({ title, detail, to, icon, value });
-// One immutable sample inventory is carried through export and read-back review.
-const sampleNoteBackupInventory = (): DesignRow[] => [
-  row('Snapshot', 'PN-0941 · 2 Nov 2026, 09:41 · sample'),
-  row('Retained inventory', '2 notes · 1 private-vault profile'),
-  row('Pools', 'Ethereum Mainnet · one 0.1 ETH note and one 1 ETH note'),
-];
 const baseScreens: ScreenSpec[] = [
   make('wallet', 'wallet.home', 'Wallet', 'portfolio', {
     purpose:
@@ -338,7 +322,7 @@ const baseScreens: ScreenSpec[] = [
   }),
   make('onboarding', 'onboarding.backup-intro', 'Back up your wallet', 'hub', {
     purpose:
-      'Explain what the phrase restores and why separate imported accounts/private notes need separate backups.',
+      'Explain what the phrase restores and why imported accounts need separate backups.',
     headline: 'A backup you control.',
     rows: [
       row(
@@ -355,7 +339,7 @@ const baseScreens: ScreenSpec[] = [
       ),
       row(
         'More than one backup',
-        'Imported keys and private notes need their own backups',
+        'Imported keys need their own backups',
         undefined,
         'info'
       ),
@@ -438,7 +422,7 @@ const baseScreens: ScreenSpec[] = [
     rows: [
       row('Seed-derived accounts', 'Restored by the matching recovery phrase'),
       row(
-        'Imported keys and private notes',
+        'Imported keys',
         'Keep their separate backups before making changes'
       ),
     ],
@@ -1427,294 +1411,6 @@ const baseScreens: ScreenSpec[] = [
     },
     accountContext: true,
   }),
-  make('privacy', 'privacy.home', 'Private assets', 'hub', {
-    purpose:
-      'Separate public and private balance authority; incomplete sync is not zero and note availability depends on proofs/reservations.',
-    headline: 'Private balance',
-    amount: '1.1',
-    unit: 'ETH',
-    rows: [
-      row(
-        'Pool data',
-        'Prepare and verify Ethereum pool history',
-        'privacy.pool-data',
-        'globe'
-      ),
-      row(
-        'Deposit',
-        'Move funds into the private pool',
-        'privacy.deposit',
-        'arrow-down-left'
-      ),
-      row(
-        'Withdraw',
-        'Send from available notes',
-        'privacy.withdraw',
-        'arrow-up-right'
-      ),
-      row(
-        'Your notes',
-        'View status and backup coverage',
-        'privacy.notes',
-        'lock'
-      ),
-      row(
-        'Backups & import',
-        'Whole-vault file or individual note',
-        'privacy.backup-center',
-        'wallet'
-      ),
-      row(
-        'Privacy settings',
-        'Services, capacity and cleanup',
-        'privacy.settings',
-        'settings'
-      ),
-    ],
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.deposit', 'Private deposit', 'form', {
-    purpose:
-      'A deposit produces a new bearer-secret note that needs a separate backup; ordinary seed backup is insufficient.',
-    fields: [
-      { label: 'Source account', value: 'Personal wallet' },
-      {
-        label: 'Pool & network',
-        value: 'Ethereum Mainnet · pinned 0.1 ETH pool',
-      },
-      { label: 'Amount', value: '0.1 ETH · fixed denomination' },
-    ],
-    notice: {
-      title: 'Back up the note',
-      body: 'Your recovery phrase does not restore private notes.',
-      tone: 'amber',
-    },
-    primary: { label: 'Review deposit', to: 'privacy.deposit-review' },
-    accountContext: true,
-  }),
-  make(
-    'privacy',
-    'privacy.deposit-review',
-    'Review private deposit',
-    'review',
-    {
-      purpose:
-        'Review pool, amount, fees and backup requirements before reserving/publishing; recovery must survive app termination.',
-      rows: [
-        row('Network / pool', 'Ethereum Mainnet · pinned 0.1 ETH pool'),
-        row('Public amount', '0.1 ETH'),
-        row('Maximum network fee', 'Quote required'),
-        row('Backup coverage', 'New private note must be exported'),
-      ],
-      primary: { label: 'Back up deposit note', to: 'privacy.deposit-backup' },
-      secondary: { label: 'Edit deposit', to: 'privacy.deposit' },
-      accountContext: true,
-    }
-  ),
-  make('privacy', 'privacy.withdraw', 'Private withdrawal', 'form', {
-    requiresAccountSigner: false,
-    purpose:
-      'Available notes exclude reserved/spent/unknown states; separate recipient and relayer selections.',
-    fields: [
-      { label: 'Selected note', value: '0.1 ETH pool note' },
-      { label: 'Recipient', value: 'Sample complete address' },
-      { label: 'Delivery', value: 'Relayed withdrawal · selected' },
-    ],
-    primary: {
-      label: 'Review relayed withdrawal',
-      to: 'privacy.withdraw-review',
-    },
-    secondary: {
-      label: 'Use direct withdrawal',
-      to: 'privacy.withdraw-direct',
-    },
-    accountContext: true,
-  }),
-  make(
-    'privacy',
-    'privacy.withdraw-review',
-    'Review private withdrawal',
-    'review',
-    {
-      requiresAccountSigner: false,
-      purpose:
-        'Proof generation, relayer fee and on-chain amount are distinct; persist note reservation before submission.',
-      rows: [
-        row('Delivery', 'Relayed withdrawal'),
-        row('Recipient', 'Sample full address'),
-        row('Recipient receives', '0.099 ETH · example after relayer fee'),
-        row('Relayer / network fee', 'Live quote required'),
-        row('Selected notes', 'Reserved only after authorization'),
-        row('Proof', 'Generated on this device when supported'),
-      ],
-      primary: { label: 'Authorize withdrawal', to: 'privacy.pending' },
-      secondary: { label: 'Edit withdrawal', to: 'privacy.withdraw' },
-      accountContext: true,
-    }
-  ),
-  make('privacy', 'privacy.pending', 'Private transaction', 'hub', {
-    purpose:
-      'Expose proving, submitting, unknown, confirmed and failed-before-broadcast states without unsafe auto-retry.',
-    headline: 'Preparing your proof',
-    description: 'Keep Pali open while this device completes the proof.',
-    rows: [
-      row('Proof', 'In progress'),
-      row('Submission', 'Not submitted'),
-      row('Notes', 'Reserved for this request'),
-    ],
-    primary: {
-      label: 'View transaction status',
-      to: 'privacy.withdraw-status',
-    },
-    secondary: { label: 'Return to private assets', to: 'privacy.home' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.notes', 'Your private notes', 'list', {
-    purpose:
-      'Note identity, value, spend/reservation status and backup coverage must remain inspectable without exposing the note secret.',
-    rows: [
-      row('Note 01', '0.1 ETH · available · backed up', 'privacy.note', 'lock'),
-      row(
-        'Note 02',
-        '1 ETH · available · backup needed',
-        'privacy.note-1',
-        'lock'
-      ),
-      row(
-        'Import one note',
-        'Restore a raw private note',
-        'privacy.import',
-        'plus'
-      ),
-    ],
-    primary: { label: 'Back up notes', to: 'privacy.backup' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.note', 'Private note', 'hub', {
-    purpose:
-      'Bearer secrets require OS authorization, are document-scoped and cleared on background. Copy/export must be deliberate.',
-    rows: [
-      row('Value', '0.1 ETH'),
-      row('Status', 'Available'),
-      row('Backup', 'Individual private-note backup'),
-      row(
-        'Reveal secret',
-        'Requires fresh OS authorization',
-        'privacy.backup',
-        'lock'
-      ),
-    ],
-    notice: {
-      title: 'A note can control funds',
-      body: 'Anyone with a spendable note may be able to withdraw its value.',
-      tone: 'amber',
-    },
-    primary: { label: 'Reveal note for backup', to: 'privacy.backup' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.backup', 'Reveal private note', 'form', {
-    purpose:
-      'Match source OS-authorized reveal of one raw note. There is no encrypted-file export or copy/download button in this flow.',
-    description:
-      'Your device asks for biometrics or your system passcode before revealing this note.',
-    fields: [
-      { label: 'Selected note', value: 'Note 01 · Ethereum 0.1 ETH pool' },
-    ],
-    notice: {
-      title: 'Back up this note separately',
-      body: 'The recovery phrase does not restore private notes.',
-      tone: 'amber',
-    },
-    primary: { label: 'Reveal note', to: 'privacy.backup-review' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.backup-review', 'Private note backup', 'phrase', {
-    purpose:
-      'Display a single raw bearer note after authorization. Match source read-only note reveal and explicit Hide, with no default copy/download.',
-    headline: 'Private note',
-    description:
-      'Record this note privately. Anyone with a spendable note can use it.',
-    notice: {
-      title: 'This is not a recovery phrase',
-      body: 'Back up each note separately and keep it private.',
-      tone: 'amber',
-    },
-    primary: { label: 'Hide note', to: 'privacy.notes' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.import', 'Import private note', 'form', {
-    purpose:
-      'Match source raw note import. Validate format, pool, network and duplicate/spent status without claiming encrypted bundle import.',
-    fields: [
-      {
-        label: 'Private note',
-        value: 'Protected raw note entry — disabled in design',
-        secret: true,
-        multiline: true,
-      },
-    ],
-    primary: { label: 'Review note to import', to: 'privacy.notes' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.settings', 'Privacy settings', 'list', {
-    purpose:
-      'Service endpoints, vault capacity and eligible cleanup remain distinct controls; no silent truncation.',
-    rows: [
-      row(
-        'Network services',
-        'Privacy indexer, relayer and pool',
-        'privacy.services',
-        'globe'
-      ),
-      row(
-        'Note capacity',
-        'Configured storage budget',
-        'privacy.capacity',
-        'wallet'
-      ),
-      row(
-        'Clean up completed notes',
-        'Review eligible spent/completed entries',
-        'privacy.cleanup',
-        'trash'
-      ),
-    ],
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.services', 'Privacy services', 'form', {
-    purpose:
-      'Changing the privacy service is not changing Ethereum RPC or the relayer; identify every endpoint separately.',
-    fields: [
-      { label: 'Privacy service', value: 'https://privacy.example.invalid' },
-      { label: 'Relayer', value: 'https://relayer.example.invalid' },
-      { label: 'Pool contract', value: 'Pinned registry · not user editable' },
-    ],
-    primary: { label: 'Verify services', to: 'privacy.settings' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.capacity', 'Note capacity', 'list', {
-    purpose:
-      'Supported capacities and encrypted-bundle budgets must fit native storage. Never reduce capacity below current note count.',
-    rows: [
-      row('128 notes', '4 MiB bundle budget'),
-      row('256 notes', '8 MiB bundle budget'),
-      row('512 notes', '16 MiB bundle budget'),
-    ],
-    primary: { label: 'Save capacity', to: 'privacy.settings' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.cleanup', 'Review note cleanup', 'review', {
-    purpose:
-      'Only eligible completed notes may be removed, with counts and explicit consent; available or uncertain notes stay protected.',
-    rows: [
-      row('Eligible completed notes', '3'),
-      row('Available / pending notes', 'Protected · not removed'),
-      row('Backup', 'Verify before removing local records'),
-    ],
-    primary: { label: 'Remove eligible records', to: 'privacy.notes' },
-    secondary: { label: 'Keep records', to: 'privacy.settings' },
-    accountContext: true,
-  }),
   make('sentry', 'sentry.home', 'Sentry', 'hub', {
     purpose:
       'Syscoin signing/governance features; Sentry here is not an analytics service.',
@@ -1993,12 +1689,6 @@ const baseScreens: ScreenSpec[] = [
         'lock'
       ),
       row(
-        'Private notes',
-        'Whole-vault backup or individual notes',
-        'privacy.backup-center',
-        'lock'
-      ),
-      row(
         'Smart account recovery',
         'Guardian recovery policy',
         'smart.guardians',
@@ -2110,12 +1800,6 @@ const baseScreens: ScreenSpec[] = [
         'settings'
       ),
       row(
-        'Privacy services',
-        'Pool data, relayer and storage',
-        'privacy.settings',
-        'lock'
-      ),
-      row(
         'Sentry settings',
         'Keys, trusted service and collateral',
         'sentry.home',
@@ -2145,7 +1829,6 @@ const baseScreens: ScreenSpec[] = [
     rows: [
       row('Seed-derived accounts', 'Recovery phrase required'),
       row('Imported keys', 'Separate key backups required'),
-      row('Private notes', 'Individual private-note backups required'),
       row('Smart accounts', 'Recovery credentials and policy required'),
     ],
     notice: {
@@ -2200,7 +1883,7 @@ const baseScreens: ScreenSpec[] = [
       rows: [
         row('Stored wallet identity', 'Matched by wallet authority'),
         row(
-          'Imported keys / private notes',
+          'Imported keys',
           'Separate recovery coverage shown before proceeding'
         ),
       ],
@@ -2235,12 +1918,6 @@ const baseScreens: ScreenSpec[] = [
         'globe'
       ),
       row(
-        'Private assets',
-        'Notes, pool data and private transfers',
-        'privacy.home',
-        'lock'
-      ),
-      row(
         'Smart accounts',
         'Signers, modules and recovery',
         'smart.hub',
@@ -2250,21 +1927,6 @@ const baseScreens: ScreenSpec[] = [
     ],
   }),
 
-  make('privacy', 'privacy.pool-data', 'Pool data', 'hub', {
-    purpose:
-      'Public pool history is verified separately from private note ownership, with pinned addresses, block progress, pause and resume.',
-    headline: 'Verified pool history',
-    rows: [
-      row('Network', 'Ethereum Mainnet'),
-      row('Pool', 'Pinned 0.1 ETH deployment'),
-      row('Sync state', 'Verifying downloaded events'),
-      row('Verified through', 'Sample block number'),
-      row('Prepare / refresh data', 'Resume bounded index synchronization'),
-      row('Clear public cache', 'Does not delete private notes'),
-    ],
-    primary: { label: 'Pause synchronization', to: 'privacy.home' },
-    accountContext: true,
-  }),
   make('transfer', 'transfer.options', 'Transaction options', 'list', {
     purpose:
       'Present only options supported by the selected UTXO chain and transaction; feature toggles cannot alter an approved review silently.',
@@ -2771,54 +2433,6 @@ const baseScreens: ScreenSpec[] = [
       accountContext: true,
     }
   ),
-  make(
-    'privacy',
-    'privacy.deposit-backup',
-    'Back up the deposit note',
-    'form',
-    {
-      purpose:
-        'A prepared deposit keeps its existing note and intent while backup is completed, before authorization and broadcast.',
-      fields: [
-        { label: 'Prepared note', value: 'Ethereum Mainnet · 0.1 ETH pool' },
-      ],
-      primary: { label: 'Reveal prepared note', to: 'privacy.deposit-note' },
-      secondary: { label: 'Cancel deposit', to: 'privacy.home' },
-      accountContext: true,
-    }
-  ),
-  make('privacy', 'privacy.deposit-note', 'Deposit note backup', 'phrase', {
-    purpose:
-      'Show the prepared raw note under a protected grant; no automatic clipboard/download. Return to the same deposit intent.',
-    headline: 'Private note',
-    description:
-      'Record this individual note privately before continuing. No valid note is present in this design.',
-    primary: {
-      label: 'I have recorded this note',
-      to: 'privacy.deposit-ready',
-    },
-    secondary: { label: 'Cancel deposit', to: 'privacy.home' },
-    accountContext: true,
-  }),
-  make(
-    'privacy',
-    'privacy.deposit-ready',
-    'Confirm private deposit',
-    'review',
-    {
-      purpose:
-        'Backup acknowledgement, prepared note, account, pool and fee remain bound to the same deposit intent.',
-      rows: [
-        row('Network', 'Ethereum Mainnet'),
-        row('Pool amount', '0.1 ETH'),
-        row('Note backup', 'Acknowledged for this prepared note'),
-        row('Maximum fee', 'Same current review quote'),
-      ],
-      primary: { label: 'Authorize deposit', to: 'privacy.pending' },
-      secondary: { label: 'Cancel', to: 'privacy.home' },
-      accountContext: true,
-    }
-  ),
   make('wallet', 'wallet.asset-btc', 'Bitcoin', 'hub', {
     purpose:
       'Asset detail preserves the selected Bitcoin asset and uses only matching send/receive paths.',
@@ -2943,254 +2557,6 @@ const baseScreens: ScreenSpec[] = [
     accountContext: true,
   }),
 
-  make('privacy', 'privacy.backup-center', 'Private-note backups', 'list', {
-    scope: 'shared-enhancement',
-    purpose:
-      'Proposed shared extension/mobile enhancement: whole-note-vault encrypted backup alongside existing individual-note reveal/import.',
-    rows: [
-      row(
-        'Back up all private notes',
-        'Create a portable encrypted file',
-        'privacy.bundle-export',
-        'wallet'
-      ),
-      row(
-        'Restore note backup',
-        'Review and merge a backup file',
-        'privacy.bundle-import',
-        'plus'
-      ),
-      row(
-        'Reveal one note',
-        'OS-authorized individual note backup',
-        'privacy.backup',
-        'lock'
-      ),
-      row(
-        'Import one note',
-        'Existing raw-note import',
-        'privacy.import',
-        'plus'
-      ),
-    ],
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.bundle-export', 'Back up all notes', 'review', {
-    scope: 'shared-enhancement',
-    purpose:
-      'Export all retained private-note records and essential metadata in an independent password-encrypted format; not a copy of device-bound internal ciphertext. Freeze this exact inventory for one export attempt.',
-    headline: 'A backup for every note.',
-    rows: [
-      ...sampleNoteBackupInventory(),
-      row('Included', 'Every retained note in this wallet at this snapshot'),
-      row('Note state', 'Retained regardless of available, pending, uncertain or completed status'),
-      row('Not included', 'Wallet seed, imported account keys'),
-    ],
-    notice: {
-      title: 'Keep the file and password',
-      body: 'You will need both to restore these private notes. Notes added after this snapshot require a new backup.',
-    },
-    primary: { label: 'Set backup password', to: 'privacy.bundle-password' },
-    secondary: { label: 'Cancel', to: 'privacy.backup-center' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.bundle-password', 'Protect note backup', 'form', {
-    scope: 'shared-enhancement',
-    purpose:
-      'Fresh OS authorization permits secret export. A separate portable backup password encrypts the file without relying on this device’s key store.',
-    fields: [
-      {
-        label: 'Backup file password',
-        value: 'Choose a strong password for this file',
-        secret: true,
-      },
-      {
-        label: 'Confirm backup password',
-        value: 'Repeat backup password',
-        secret: true,
-      },
-    ],
-    notice: {
-      title: 'Keep the backup password safe',
-      body: 'Pali cannot recover an unknown backup password.',
-    },
-    primary: { label: 'Review encrypted backup', to: 'privacy.bundle-review' },
-    secondary: { label: 'Cancel', to: 'privacy.backup-center' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.bundle-review', 'Review note backup', 'review', {
-    scope: 'shared-enhancement',
-    purpose:
-      'Show the same frozen inventory before invoking native save/share. Cancellation or failed handoff never marks backup complete.',
-    rows: [
-      ...sampleNoteBackupInventory(),
-      row('File', 'pali-private-notes.pali-notes'),
-      row('Protection', 'Password-encrypted and authenticated'),
-      row('Recovery scope', 'Private notes only · not a complete wallet backup'),
-    ],
-    primary: { label: 'Save encrypted file', to: 'privacy.bundle-saved' },
-    secondary: { label: 'Cancel', to: 'privacy.backup-center' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.bundle-saved', 'Backup handed to destination', 'hub', {
-    scope: 'shared-enhancement',
-    purpose:
-      'Show this acknowledgement only after the save/share adapter reports handoff. Handoff does not prove the file was durably saved; only a read-back can verify this exact inventory.',
-    headline: 'Verify your saved copy.',
-    description:
-      'The encrypted file was handed to your chosen destination. Select the saved file to check that it contains this backup.',
-    rows: [
-      ...sampleNoteBackupInventory(),
-      row('Verification', 'Not yet verified'),
-    ],
-    notice: {
-      title: 'Handoff is not verification',
-      body: 'A destination or share-sheet acknowledgement does not prove that the file can be opened later.',
-      tone: 'amber',
-    },
-    primary: { label: 'Verify saved backup', to: 'privacy.bundle-verify' },
-    secondary: { label: 'Verify later', to: 'privacy.backup-center' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.bundle-verify', 'Verify note backup', 'form', {
-    scope: 'shared-enhancement',
-    purpose:
-      'Read and authenticate the saved export in memory and compare its manifest with this exact expected snapshot. Another valid file does not verify this inventory. Verification never imports notes.',
-    fields: [
-      { label: 'Saved backup', value: 'Choose the file saved for snapshot PN-0941' },
-      { label: 'Backup file password', value: 'Enter the file’s password', secret: true },
-    ],
-    rows: sampleNoteBackupInventory(),
-    primary: { label: 'Verify this snapshot', to: 'privacy.bundle-verified' },
-    secondary: { label: 'Cancel', to: 'privacy.backup-center' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.bundle-verified', 'Backup verified', 'success', {
-    scope: 'shared-enhancement',
-    purpose:
-      'A read-back result proves that this file/password pair authenticated and matched the expected snapshot inventory. It does not prove long-term storage safety or chain spend status.',
-    headline: 'This snapshot can be opened.',
-    description:
-      'Both notes and the profile inventory matched snapshot PN-0941. Keep the file and password safe; create a new backup after adding notes.',
-    rows: [
-      ...sampleNoteBackupInventory(),
-      row('Result', 'File authenticated · complete snapshot inventory matched'),
-    ],
-    primary: { label: 'Done', to: 'privacy.backup-center' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.bundle-import', 'Restore note backup', 'form', {
-    scope: 'shared-enhancement',
-    purpose:
-      'Accept only bounded versioned authenticated export files. Never pass the external file straight into an internal encrypted-vault restore routine.',
-    fields: [
-      { label: 'Encrypted note backup', value: 'Choose a .pali-notes backup file' },
-      { label: 'Backup file password', value: 'Enter the file’s password', secret: true },
-    ],
-    primary: { label: 'Check backup', to: 'privacy.bundle-merge' },
-    secondary: { label: 'Cancel', to: 'privacy.backup-center' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.bundle-merge', 'Review notes to restore', 'review', {
-    scope: 'shared-enhancement',
-    purpose:
-      'Authenticate and validate the entire import before a single mutation. Default merge deduplicates commitments and never replaces newer spend state. Bind the next OS authorization to this file, destination and frozen merge preview.',
-    rows: [
-      ...sampleNoteBackupInventory(),
-      row('New notes', '1 sample record · 0.1 ETH pool'),
-      row('Already present', '1 duplicate · 1 ETH pool · existing record retained'),
-      row('Conflicts', '0 in this sample · conflicts must be resolved'),
-      row('Spend status', 'Imported note requires current-chain reconciliation'),
-      row('Existing notes', 'Current state and reservations kept unchanged'),
-    ],
-    notice: {
-      title: 'Restoring is not a balance check',
-      body: 'Imported notes stay unverified until Pali checks their current status.',
-    },
-    primary: {
-      label: 'Authorize note restore',
-      to: 'privacy.bundle-authorize',
-    },
-    secondary: { label: 'Cancel', to: 'privacy.backup-center' },
-    accountContext: true,
-  }),
-  make(
-    'privacy',
-    'privacy.bundle-authorize',
-    'Authorize note restore',
-    'form',
-    {
-      scope: 'shared-enhancement',
-      authorization: true,
-      requiresAccountSigner: false,
-      purpose:
-        'Fresh OS authentication authorizes this exact validated backup merge. The file password does not authorize mutation. Recheck destination generation, snapshot and capacity before one atomic commit.',
-      description:
-        'Your device asks for biometrics or your system passcode before restoring the reviewed notes.',
-      rows: [
-        row('Destination', 'Current initialized Pali wallet · sample'),
-        row('Backup snapshot', 'PN-0941 · 2 retained notes'),
-        row('Import', '1 new note · keep 1 existing duplicate'),
-        row(
-          'Existing records',
-          'No replacement, deletion or reservation changes'
-        ),
-      ],
-      notice: {
-        title: 'Check the destination',
-        body: 'Changing the wallet or the validated file returns you to a fresh merge review.',
-      },
-      primary: { label: 'Import reviewed note', to: 'privacy.bundle-restored' },
-      secondary: { label: 'Cancel', to: 'privacy.bundle-merge' },
-      accountContext: true,
-    }
-  ),
-  make('privacy', 'privacy.bundle-restored', 'Notes restored', 'success', {
-    scope: 'shared-enhancement',
-    purpose:
-      'Publish only after atomic durable merge. The new note is retained with a reconciliation guard, while the duplicate’s existing state and reservations remain unchanged.',
-    headline: 'Note saved. Verification pending.',
-    description:
-      'One new note was saved locally and one existing note was kept. The imported note is not available to withdraw until its current status is verified.',
-    rows: [
-      row('Imported', '1 note · needs chain verification'),
-      row('Already present', '1 note · current state kept unchanged'),
-    ],
-    primary: { label: 'View restored notes', to: 'privacy.bundle-notes' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.bundle-notes', 'Restored notes', 'list', {
-    scope: 'shared-enhancement',
-    purpose:
-      'Keep the imported snapshot’s reconciliation state visible. This restoration scenario is separate from the ordinary ready-note examples and cannot imply immediate withdrawal availability.',
-    rows: [
-      row('Imported note · 0.1 ETH pool', 'Needs chain verification · withdrawal unavailable', 'privacy.bundle-note-status', 'activity'),
-      row('Existing note · 1 ETH pool', 'Already present · existing state and reservations retained', undefined, 'lock'),
-    ],
-    notice: {
-      title: 'Verification is still pending',
-      body: 'Offline, stale or unavailable pool data never becomes an unspent result. Retain the note safely while Pali checks.',
-      tone: 'amber',
-    },
-    primary: { label: 'Check imported note status', to: 'privacy.bundle-note-status' },
-    secondary: { label: 'Back to backups', to: 'privacy.backup-center' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.bundle-note-status', 'Imported note status', 'review', {
-    scope: 'shared-enhancement',
-    purpose:
-      'Represent the unresolved imported-note state without trusting a backup’s cached spent/unspent flags. No withdrawal action is available until current-chain reconciliation succeeds.',
-    rows: [
-      row('Network', 'Ethereum Mainnet'),
-      row('Pool', 'Pinned 0.1 ETH pool'),
-      row('Status', 'Needs chain verification'),
-      row('Current observation', 'Not yet verified'),
-      row('Withdrawal', 'Unavailable while status is unresolved'),
-    ],
-    primary: { label: 'Return to restored notes', to: 'privacy.bundle-notes' },
-    secondary: { label: 'Back to backups', to: 'privacy.backup-center' },
-    accountContext: true,
-  }),
 
   make(
     'activity',
@@ -3215,78 +2581,6 @@ const baseScreens: ScreenSpec[] = [
       },
       primary: { label: 'Authorize cancellation', to: 'settings.authorize' },
       secondary: { label: 'Keep original', to: 'activity.detail' },
-      accountContext: true,
-    }
-  ),
-  make('privacy', 'privacy.note-1', 'Private note', 'hub', {
-    purpose:
-      'The selected one-ETH note retains its pool and note identity through reveal and withdrawal.',
-    rows: [
-      row('Value', '1 ETH'),
-      row('Pool', 'Ethereum Mainnet · 1 ETH'),
-      row('Status', 'Available'),
-      row(
-        'Reveal note',
-        'OS-authorized individual backup',
-        'privacy.backup-1',
-        'lock'
-      ),
-    ],
-    primary: { label: 'Reveal for backup', to: 'privacy.backup-1' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.backup-1', 'Reveal private note', 'form', {
-    purpose:
-      'Fresh OS authorization reveals the specifically selected one-ETH note, not an arbitrary note.',
-    description:
-      'Your device asks for biometrics or your system passcode before revealing this note.',
-    fields: [
-      {
-        label: 'Selected note',
-        value: 'Note 02 · Ethereum Mainnet · 1 ETH pool',
-      },
-    ],
-    primary: { label: 'Reveal selected note', to: 'privacy.reveal-1' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.reveal-1', 'Private note', 'phrase', {
-    purpose:
-      'The revealed bearer note corresponds to Note02 and the one-ETH pool; no copy or download is performed by default.',
-    headline: 'Private note',
-    description: 'Selected note: Note 02 · 1 ETH pool.',
-    primary: { label: 'Hide note', to: 'privacy.note-1' },
-    accountContext: true,
-  }),
-  make('privacy', 'privacy.deposit-pending', 'Deposit status', 'hub', {
-    purpose:
-      'A deposit is a public funding transaction and does not run the private-withdrawal proof step.',
-    headline: 'Deposit submitted',
-    rows: [
-      row('Network', 'Ethereum Mainnet'),
-      row('Pool amount', '0.1 ETH'),
-      row('Transaction status', 'Waiting for confirmation'),
-      row('Note', 'Prepared note retained and backed up'),
-    ],
-    primary: { label: 'View deposit status', to: 'privacy.deposit-status' },
-    secondary: { label: 'Back to notes', to: 'privacy.notes' },
-    accountContext: true,
-  }),
-  make(
-    'privacy',
-    'privacy.deposit-status',
-    'Private deposit transaction',
-    'review',
-    {
-      purpose:
-        'Deposit status shows the exact public funding transaction and associated pool, not a generic SYS receipt.',
-      rows: [
-        row('Network', 'Ethereum Mainnet'),
-        row('Pool', 'Pinned 0.1 ETH pool'),
-        row('Amount', '0.1 ETH'),
-        row('Transaction', 'Sample deposit transaction ID'),
-        row('State', 'Pending confirmation'),
-      ],
-      secondary: { label: 'Back to private assets', to: 'privacy.home' },
       accountContext: true,
     }
   ),
@@ -3326,75 +2620,7 @@ const baseScreens: ScreenSpec[] = [
     accountContext: true,
   }),
 
-  make(
-    'privacy',
-    'privacy.withdraw-direct',
-    'Direct private withdrawal',
-    'form',
-    {
-      requiresAccountSigner: true,
-      purpose:
-        'Direct withdrawal requires an eligible account to sign and pay gas; watch-only accounts must use an available relayed path instead.',
-      fields: [
-        { label: 'Network', value: 'Ethereum Mainnet' },
-        { label: 'Private note', value: 'Selected 0.1 ETH pool note' },
-        { label: 'Recipient', value: 'Sample complete address' },
-        { label: 'Gas payer', value: 'Eligible signing account' },
-      ],
-      primary: {
-        label: 'Review direct withdrawal',
-        to: 'privacy.withdraw-direct-review',
-      },
-      secondary: { label: 'Use relayer instead', to: 'privacy.withdraw' },
-      accountContext: true,
-    }
-  ),
-  make(
-    'privacy',
-    'privacy.withdraw-direct-review',
-    'Review direct withdrawal',
-    'review',
-    {
-      requiresAccountSigner: true,
-      purpose:
-        'Direct withdrawal binds the note proof, recipient and gas-paying signer under the current account/network context.',
-      rows: [
-        row('Delivery', 'Direct transaction'),
-        row('Network', 'Ethereum Mainnet'),
-        row('Recipient', 'Sample complete address'),
-        row('Pool amount', '0.1 ETH'),
-        row('Gas payer', 'Selected eligible account'),
-        row('Maximum gas fee', 'Explicit ETH quote'),
-      ],
-      primary: {
-        label: 'Authorize direct withdrawal',
-        to: 'settings.authorize',
-      },
-      secondary: { label: 'Edit details', to: 'privacy.withdraw-direct' },
-      accountContext: true,
-    }
-  ),
 
-  make(
-    'privacy',
-    'privacy.withdraw-status',
-    'Private withdrawal status',
-    'review',
-    {
-      purpose:
-        'The withdrawal receipt remains bound to Ethereum and its original note/recipient/relayer context, never a generic NEVM sample.',
-      rows: [
-        row('Network', 'Ethereum Mainnet'),
-        row('Pool', 'Selected pinned ETH pool'),
-        row('Recipient', 'Sample complete recipient'),
-        row('Delivery', 'Relayed / direct as selected'),
-        row('Transaction', 'Sample withdrawal transaction ID'),
-        row('Status', 'Waiting for verified confirmation'),
-      ],
-      secondary: { label: 'Back to private assets', to: 'privacy.home' },
-      accountContext: true,
-    }
-  ),
 ];
 // Each shared authorization view is materialized with its caller's operation and return paths.
 // This keeps the prototype from changing an EVM request into a SYS transfer or a local edit into a registration.
@@ -3467,21 +2693,6 @@ const operationDestinations: Record<
   'activity.cancel-review': {
     next: 'activity.detail',
     headline: 'Cancellation attempt submitted',
-  },
-  'privacy.deposit-ready': {
-    next: 'privacy.deposit-pending',
-    headline: '',
-    flow: true,
-  },
-  'privacy.withdraw-review': {
-    next: 'privacy.pending',
-    headline: '',
-    flow: true,
-  },
-  'privacy.withdraw-direct-review': {
-    next: 'privacy.pending',
-    headline: '',
-    flow: true,
   },
 };
 for (const [sourceId, destination] of Object.entries(operationDestinations)) {
@@ -3666,25 +2877,6 @@ export const featureCoverage: Readonly<Record<string, readonly string[]>> = {
     'smart.module-consent',
   ],
   S06: ['smart.guardians', 'smart.guardian-edit', 'smart.recovery'],
-  P01: ['privacy.home', 'privacy.pool-data'],
-  P02: [
-    'privacy.notes',
-    'privacy.note',
-    'privacy.backup',
-    'privacy.import',
-    'privacy.capacity',
-    'privacy.cleanup',
-  ],
-  P03: [
-    'privacy.deposit',
-    'privacy.deposit-review',
-    'privacy.deposit-backup',
-    'privacy.deposit-note',
-    'privacy.deposit-ready',
-    'privacy.pending',
-  ],
-  P04: ['privacy.withdraw', 'privacy.withdraw-review', 'privacy.pending'],
-  P05: ['privacy.services'],
   Y01: ['sentry.keys', 'sentry.import', 'sentry.key-detail', 'sentry.service'],
   Y02: ['sentry.link', 'sentry.collateral', 'sentry.collateral-release'],
   Y03: ['sentry.operation', 'sentry.vote'],
@@ -3692,21 +2884,3 @@ export const featureCoverage: Readonly<Record<string, readonly string[]>> = {
   G02: ['settings.autolock', 'settings.refresh', 'settings.advanced'],
   G03: ['settings.about'],
 };
-
-export const enhancementCoverage = {
-  B01: [
-    'privacy.backup-center',
-    'privacy.bundle-export',
-    'privacy.bundle-password',
-    'privacy.bundle-review',
-    'privacy.bundle-saved',
-    'privacy.bundle-verify',
-    'privacy.bundle-verified',
-    'privacy.bundle-import',
-    'privacy.bundle-merge',
-    'privacy.bundle-authorize',
-    'privacy.bundle-restored',
-    'privacy.bundle-notes',
-    'privacy.bundle-note-status',
-  ],
-} as const;

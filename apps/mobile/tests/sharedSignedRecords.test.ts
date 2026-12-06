@@ -19,48 +19,6 @@ function fixture(now: () => number = () => 1000) {
   return { store:new EvmSignedRecords(port,now),session,value:()=>stored,replace(value:string|undefined){stored=value;},writes:()=>writes,revoke(){revision++;},port };
 }
 
-test('privacy nonce resets are durable and scoped to Ethereum mainnet payers', async () => {
-  const f = fixture();
-  const input = await signed(0, 2, '0x', 'HDAccount', 1);
-  const payer = signer.address;
-  const other = new Wallet(`0x${'22'.repeat(32)}`).address;
-  const untouched = new Wallet(`0x${'33'.repeat(32)}`).address;
-  const profileId = await f.session().keyring.getPrivateRecordProfileId();
-  const clear = (chainId: string, from: string) =>
-    f.store.clearScope(f.session(), { chainId, from, profileId });
-  const read = (from: string, store = f.store) =>
-    store.readPrivateNonceResetGeneration(f.session(), from);
-
-  assert.equal(await read(payer), 0, 'empty legacy journal');
-  await f.store.append(f.session(), input);
-  assert.equal(await read(payer), 0, 'legacy root without markers');
-  await clear('8453', payer);
-  assert.equal(await read(payer), 0);
-
-  await clear('1', payer);
-  assert.equal(await read(payer.toLowerCase()), 2, 'normalized payer');
-  await clear('1', other);
-  assert.equal(await read(other), 3, 'clear records a marker for an empty scope');
-  assert.equal(await read(untouched), 0);
-
-  const reopened = new EvmSignedRecords(f.port);
-  assert.equal(await read(payer, reopened), 2);
-  assert.equal(await read(other, reopened), 3);
-  await reopened.append(f.session(), input);
-  await reopened.updatePhase(f.session(), input.chainId, input.from, input.hash, 'submitted');
-  await clear('8453', payer);
-  assert.equal(await read(payer, reopened), 2);
-  assert.equal(await read(other, reopened), 3);
-  assert.equal((await reopened.readExact(f.session(), input.chainId, payer, input.hash))?.phase, 'submitted');
-
-  await clear('1', payer);
-  const final = new EvmSignedRecords(f.port);
-  assert.equal(await read(payer, final), 5);
-  assert.equal(await read(other, final), 3);
-  assert.equal(await read(untouched, final), 0);
-  assert.equal(await final.readExact(f.session(), input.chainId, payer, input.hash), null);
-});
-
 async function callsAdmissionFixture() {
   const f = fixture(), input = await signed();
   let data: CallsBundleStore = {}, refuseBundle = false;
@@ -369,7 +327,7 @@ test('native Activity exposes unsigned saved records for inspection without repl
 test('legacy native migration rechecks CAS and preserves protected rows and phase', async () => {
   const f = fixture(), session = f.session(), ordinary = await signed(), tagged = await signed(1);
   await f.store.append(session, ordinary);
-  await f.store.append(session, tagged, { privateDeposit: true });
+  await f.store.append(session, tagged, { smartAccountExecution: true });
   await f.store.updatePhase(session, ordinary.chainId, ordinary.from, ordinary.hash, 'attempted');
   const previous = f.port.compareAndSet;
   let refuse = true;
@@ -411,7 +369,7 @@ test('EOA Speed Up returns only unsigned intent for the current actionable hash'
 
 test('EOA Speed Up excludes private, smart-account, and dapp recovery records', async () => {
   const original = await signed();
-  for (const marker of ['privateDeposit', 'privateWithdrawal', 'smartAccountExecution', 'eoaCalls']) {
+  for (const marker of ['smartAccountExecution', 'eoaCalls']) {
     const f = fixture(), session = f.session();
     await f.store.append(session, original, { [marker]: true });
     assert.equal(await f.store.readEoaSpeedUpIntent(session, original.chainId, signer.address, original.hash), null);
@@ -1254,19 +1212,12 @@ test('stopped EOA batch receipts reconcile after both authenticated stores reope
   );
 });
 
-for (const marker of ['ordinary', 'privateDeposit', 'privateWithdrawal'] as const) test(`generic payer cancellation preserves the ${marker} authority boundary`, async () => {
+test('ordinary payer cancellation preserves signer authority', async () => {
   const f = fixture(), input = await signed(), session = f.session();
-  const metadata = marker === 'ordinary' ? undefined : { [marker]: { noteId: 'synthetic-note', intentId: 'synthetic-attempt' } };
-  await f.store.append(session, input, metadata);
+  await f.store.append(session, input);
   const read = () => f.store.readReplacement(session, input.chainId, signer.address, input.hash, 'cancel');
   const evidence = await read();
-  if (marker === 'privateWithdrawal') {
-    assert.equal(evidence, null);
-    await assert.rejects(f.store.captureVerifiedReplacement(session, { chainId: input.chainId, from: signer.address,
-      nonce: input.nonce, operation: 'cancel', originalHash: input.hash }), /EVM_PRIVATE_NOTE_REPLACEMENT_UNAVAILABLE/);
-    assert.equal((await f.store.readExact(session, input.chainId, signer.address, input.hash))!.rawTransaction, input.rawTransaction);
-  } else {
-    assert(evidence?.binding, 'ordinary EOA and private-deposit payer cancellation remain available');
+    assert(evidence?.binding, 'ordinary EOA payer cancellation remains available');
     const rawTransaction = await signer.signTransaction({ type: 2, chainId: 7654321, nonce: input.nonce, to: signer.address, value: 0, data: '0x', gasLimit: 21000, maxFeePerGas: 6, maxPriorityFeePerGas: 2 });
     const hash = Transaction.from(rawTransaction).hash!;
     const context = { ...input.context, operation: 'cancel' as const, originalHash: input.hash };
@@ -1277,45 +1228,6 @@ for (const marker of ['ordinary', 'privateDeposit', 'privateWithdrawal'] as cons
     await submitSignedEvmTransaction(rawTransaction, ({ admit }) => admit(async () => hash),
       boundary, undefined, Transaction.from(rawTransaction).unsignedSerialized);
     assert.equal((await f.store.readExact(session, input.chainId, signer.address, hash))!.metadata, undefined);
-    assert.deepEqual((await f.store.readExact(session, input.chainId, signer.address, input.hash))!.metadata, metadata);
+    assert.deepEqual((await f.store.readExact(session, input.chainId, signer.address, input.hash))!.metadata, undefined);
 
-    if (marker === 'privateDeposit') {
-      // An authenticated pre-fix record copied the original note marker.
-      const stored = JSON.parse(f.value()!);
-      stored.entries[1].metadata = metadata;
-      const rootContext = { domain: stored.root.domain, recordId: 'manifest' };
-      const plain = await session.keyring.decryptPrivateRecord({ ...rootContext, envelope: stored.root });
-      const root = JSON.parse(new TextDecoder().decode(plain));
-      plain.fill(0);
-      root.entriesHash = '0x' + createHash('sha256').update(JSON.stringify(stored.entries)).digest('hex');
-      stored.root = await session.keyring.encryptPrivateRecord({
-        ...rootContext, plaintext: new TextEncoder().encode(JSON.stringify(root)),
-      });
-      f.replace(JSON.stringify(stored));
-
-      const reopened = new EvmSignedRecords(f.port);
-      const scope = { chainId: input.chainId, from: signer.address, nonce: input.nonce, originalHash: hash };
-      assert.equal(await reopened.readPendingCancellation(f.session(), scope), rawTransaction);
-      await reopened.captureVerifiedReplacement(f.session(), { ...scope, operation: 'speed-up' });
-      assert.equal((await reopened.readExact(f.session(), input.chainId, signer.address, hash))!.metadata, undefined);
-      assert.deepEqual((await reopened.readExact(f.session(), input.chainId, signer.address, input.hash))!.metadata, metadata);
-    }
-  }
-  if (marker !== 'ordinary') assert.equal(await f.store.readReplacement(session, input.chainId, signer.address, input.hash, 'speed-up'), null);
-});
-
-test('private withdrawal cancellation exclusion is projected to both hosts without hiding retained bytes', async () => {
-  const { createNativeSignedRecordView } = await import('../src/custody/sharedSignedRecords.ts');
-  const { createNativeNetwork } = await import('../src/custody/networkContext.ts');
-  const { projectSavedEvmTransaction } = await import('../../../source/wallet/evmSignedReplay.ts');
-  const f = fixture(), input = await signed();
-  await f.store.append(f.session(), input, { privateWithdrawal: { noteId: 'fixture', intentId: 'attempt' } });
-  const entry = await f.store.readExact(f.session(), input.chainId, signer.address, input.hash); assert(entry);
-  assert.equal(projectSavedEvmTransaction(entry).cancellationUnavailable, true);
-  const network = createNativeNetwork({ id: 'custom:7654321', name: 'Fixture', kind: 'evm', chainId: input.chainId, slip44: 60,
-    rpcUrl: 'https://fixture.invalid', symbol: 'TEST', decimals: 18, testnet: true });
-  const view = createNativeSignedRecordView(f.store, f.session(), '1'.repeat(64), { type: 'HDAccount', index: 0, address: signer.address }, network);
-  const [row] = (await view.activities()).records; assert(row);
-  assert.equal(row.cancellationUnavailable, true); assert.equal(row.speedUpEligible, undefined); assert.equal(row.inspectionOnly, undefined);
-  assert.equal((await f.store.readExact(f.session(), input.chainId, signer.address, input.hash))!.rawTransaction, input.rawTransaction);
 });

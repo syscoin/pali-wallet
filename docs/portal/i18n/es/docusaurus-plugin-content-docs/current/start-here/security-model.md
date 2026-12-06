@@ -19,7 +19,7 @@ Las dapps reciben identificadores públicos de cuenta, estado del proveedor, fir
 
 ## Desbloqueo local con passkey
 
-Después de crear una contraseña, puedes usar una passkey para desbloquear esta instalación de la extensión Pali. Para restaurar la billetera en otro dispositivo, guarda la frase de recuperación y copias separadas de las claves importadas y las notas privadas.
+Después de crear una contraseña, puedes usar una passkey para desbloquear esta instalación de la extensión Pali. Para restaurar la billetera en otro dispositivo, guarda la frase de recuperación y copias separadas de las claves importadas.
 
 ## Seguridad de la política de módulos
 

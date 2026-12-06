@@ -63,19 +63,6 @@ test('a scalar-only custom endpoint retains quote and requote while approved fee
   assert.equal(f.calls.slice(offset).filter(call => call.method === 'eth_chainId').length, 2);
   assert(f.requests > 0);
 });
-test('private withdrawal fee observations retain shared nonce and fixed-gas funding checks', async () => {
-  const f = fixture(createNativeNetwork({ id: 'private-fees', name: 'Private fees', kind: 'evm', chainId: '921344', slip44: 60,
-    rpcUrl: 'https://private-fees.example/rpc', symbol: 'TST', decimals: 18, testnet: true }));
-  const fees = await f.readRpc.withdrawalFees(from, emptyNoncePlanner, new AbortController().signal, () => {});
-  assert(fees);
-  assert.equal(f.calls.filter(call => call.method === 'eth_chainId').length, 2);
-  assert.equal(f.calls.filter(call => call.method === 'eth_getTransactionCount').length, 3);
-  assert.equal(f.calls.filter(call => call.method === 'eth_getBalance').length, 2);
-  f.calls.length = 0;
-  assert(BigInt(await f.readRpc.withdrawalGasPrice(new AbortController().signal, () => {})) > 0n);
-  assert.equal(f.calls.filter(call => call.method === 'eth_chainId').length, 2);
-  assert.equal(f.calls.some(call => call.method === 'eth_getBalance' || call.method === 'eth_getTransactionCount'), false);
-});
 const custom = (id: string, chainId: string) => createNativeNetwork({ id, name: id, kind: 'evm', chainId, slip44: 60, rpcUrl: `https://${id}.example/rpc`, symbol: 'TEST', decimals: 18, testnet: true });
 for (const legacy of [false, true]) test(`native MAX quotes an unlisted ${legacy ? 'legacy' : 'dynamic-fee'} chain with exact fee coverage`, async () => {
   const f = fixture(custom('maximum-chain', '98760'), legacy), signal = new AbortController().signal;

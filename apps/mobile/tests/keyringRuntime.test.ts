@@ -127,8 +127,7 @@ function memoryDisk(loadSdk?: KeyringRuntimeDependencies['loadSdk'], assertActiv
   const snapshot = (): import('../src/storage/types.ts').RecoveryStorageSnapshot => ({
     identity: identity ?? (records.has('vault') ? {walletBindingId:fingerprint(),pairFingerprint:fingerprint(),root:null,verification:'requires-unlock'} : null),
     state: records.has('vault') ? {presence:'existing',backup:confirmation===fingerprint()?'confirmed':'unconfirmed'} : {presence:'empty',backup:'unconfirmed'},
-    records:[...records].map(([key,value])=>({key,value:JSON.stringify(value)})),metadata:[...(credential ? [{key:'local-credential-v1',value:JSON.stringify(credential)}] : []), ...(obsoleteCredential ? [{ key:'removed-credential', value:JSON.stringify(obsoleteCredential) }] : [])],notes:[],
-    signedRecords:[...signedBundles].map(([profileId,value])=>({profileId,value,walletBindingId:identity!.walletBindingId})),
+    records:[...records].map(([key,value])=>({key,value:JSON.stringify(value)})),metadata:[...(credential ? [{key:'local-credential-v1',value:JSON.stringify(credential)}] : []), ...(obsoleteCredential ? [{ key:'removed-credential', value:JSON.stringify(obsoleteCredential) }] : [])],signedRecords:[...signedBundles].map(([profileId,value])=>({profileId,value,walletBindingId:identity!.walletBindingId})),
   });
   const plans = new WeakMap<object, { before: ReturnType<typeof snapshot>; after: ReturnType<typeof snapshot> }>();
   const open = async (): Promise<OpenWalletStorage> => { let signedUnavailable=false; return ({
@@ -151,7 +150,7 @@ function memoryDisk(loadSdk?: KeyringRuntimeDependencies['loadSdk'], assertActiv
         nextRecords.set(NATIVE_PUBLIC_SESSION_KEY, pair.publicSession);
         const binding = createHash('sha256').update(JSON.stringify([pair.vault,pair.keys])).digest('hex');
         const after: ReturnType<typeof snapshot> = { identity:{walletBindingId:binding,pairFingerprint:binding,root:structuredClone(root),verification:'requires-unlock'},
-          state:{presence:'existing',backup:'unconfirmed'},records:[...nextRecords].map(([key,value])=>({key,value:JSON.stringify(value)})),metadata:[{key:'local-credential-v1',value:JSON.stringify(pair.credential)}],notes:[],signedRecords:[] };
+          state:{presence:'existing',backup:'unconfirmed'},records:[...nextRecords].map(([key,value])=>({key,value:JSON.stringify(value)})),metadata:[{key:'local-credential-v1',value:JSON.stringify(pair.credential)}],signedRecords:[] };
         obsoleteCredential = pair.credential;
         const plan = {}; plans.set(plan,{before:structuredClone(snapshot()),after}); return plan as import('../src/storage/types.ts').RecoveryWritePlan;
       },
@@ -236,7 +235,7 @@ function memoryDisk(loadSdk?: KeyringRuntimeDependencies['loadSdk'], assertActiv
     async confirmBackup(expected) { assert.equal(expected, fingerprint()); confirmation = expected; },
     async close() { closes++; if(signedUnavailable) throw Error('ambiguous storage'); },
   }); };
-  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null, ensureCryptoReady: async () => {
+  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, slhExecution: null, readEvmRetirement: null, ensureCryptoReady: async () => {
     assert.ok(globalThis.crypto.subtle, 'Node supplies real WebCrypto for this control');
   }, openStorage: open, loadSdk, assertActive, connectionFetch, trezorSessions, utxoFetch, prepareSmartAccount });
   return {
@@ -573,7 +572,7 @@ test('a committed wallet with lost acknowledgment is quarantined and reopened in
 test('native qualification fails before storage or SDK loading', async () => {
   let opened = false;
   let loaded = false;
-  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort: null, privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null,
+  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort: null, slhExecution: null, readEvmRetirement: null,
     async ensureCryptoReady() { throw new Error('provider unavailable'); },
     async openStorage() { opened = true; throw new Error('must not open'); },
     async loadSdk() { loaded = true; throw new Error('must not load'); },

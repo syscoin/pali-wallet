@@ -3,13 +3,11 @@ import {
   walletTokenReviewError,
 } from '../../../shared/walletTokenReview';
 import { onMessage } from '../controllers/message-handler';
-import { PRIVACY_ALARM_PREFIX } from '../controllers/privacy';
 import { IMasterController } from 'scripts/Background/controllers';
 import { handleLogout } from 'scripts/Background/handlers/handleLogout';
 import { startPolling } from 'scripts/Background/utils/startPolling';
 import store from 'state/store';
 import vaultCache from 'state/vaultCache';
-import type { PrivacyPoolId } from 'utils/privacy/types';
 import { assertSentryDappResponseCurrent } from 'utils/sentry/approvalLifetime';
 import { persistSLHDSASmartAccountSetupProgress } from 'utils/slhDsa/smartAccountSetup';
 
@@ -67,15 +65,6 @@ export const handleListeners = (masterController: IMasterController) => {
   // Create and store alarm listener
   alarmListener = (alarm) => {
     console.log(`Alarm triggered: ${alarm.name}`);
-
-    if (alarm.name.startsWith(PRIVACY_ALARM_PREFIX)) {
-      void currentMasterController.privacy
-        ?.resumePending(
-          alarm.name.slice(PRIVACY_ALARM_PREFIX.length) as PrivacyPoolId
-        )
-        .catch(() => undefined);
-      return;
-    }
 
     if (alarm.name === 'check_for_updates') {
       console.log(`🎯 handleListeners: Processing check_for_updates alarm`);

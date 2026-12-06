@@ -19,7 +19,7 @@ Dapps recebem identificadores públicos de conta, estado do provider, assinatura
 
 ## Desbloqueio local com chave de acesso
 
-Depois de definir uma senha, você pode usar uma chave de acesso para desbloquear esta instalação da extensão Pali. Para restaurar a carteira em outro dispositivo, guarde a frase de recuperação e cópias separadas das chaves importadas e notas privadas.
+Depois de definir uma senha, você pode usar uma chave de acesso para desbloquear esta instalação da extensão Pali. Para restaurar a carteira em outro dispositivo, guarde a frase de recuperação e cópias separadas das chaves importadas.
 
 ## Segurança da política de módulos
 

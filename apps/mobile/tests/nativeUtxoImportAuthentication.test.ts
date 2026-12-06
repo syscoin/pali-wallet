@@ -141,7 +141,7 @@ async function runtimeFixture() {
       return app.prompt.run(owner.signal, async () => { entered.resolve(); await hold.promise;
         if (denial) throw denial;
         return credential.withSecret(reference, owner, consume); });
-    } }, privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null,
+    } }, slhExecution: null, readEvmRetirement: null,
     loadSdk: loadNativeKeyringSdk, ensureCryptoReady: async () => undefined, openStorage: async () => storage,
     utxoFetch: async () => { throw Error('Preview must not fetch'); },
     readUtxoBalance: async () => { throw Error('Preview must not read balances'); },

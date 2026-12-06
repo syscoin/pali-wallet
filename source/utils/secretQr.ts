@@ -1,14 +1,11 @@
 import { isRecoveryPhraseWordCount } from '../shared/recoveryPhrase.ts';
 
-import { matchClassicNote } from './privacy/classicNoteFormat.ts';
-
-export type SecretQrKind = 'privateKey' | 'recoveryPhrase' | 'privateNote';
+export type SecretQrKind = 'privateKey' | 'recoveryPhrase';
 
 /** Admit plain import text. The owning form still validates it before import. */
 export function parseSecretQr(text: string, kind: SecretQrKind): string | null {
   if (typeof text !== 'string' || text.length > 512) return null;
   const value = text.trim();
-  if (kind === 'privateNote') return matchClassicNote(value) ? value : null;
   if (kind === 'recoveryPhrase') {
     const words = value.split(/\s+/u);
     return isRecoveryPhraseWordCount(words.length) &&

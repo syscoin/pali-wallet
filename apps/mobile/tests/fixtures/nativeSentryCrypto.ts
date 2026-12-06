@@ -22,7 +22,7 @@ export function nativeSentryCryptoFixture(options: {
       switch (name) {
         case '../platform/cryptoBootstrap': return { ensureNativeCryptoReady: options.ready };
         case './sentryCryptoExecutor': return { createSentryCryptoExecutor };
-        case '../../modules/pali-private-prover': return { runNativeSentryCrypto: options.isolated() };
+        case '../../modules/pali-sentry-crypto': return { runNativeSentryCrypto: options.isolated() };
         case '../../../../source/wallet/sentryCryptoExecution.ts': {
           assert(options.shared, 'unexpected renderer Sentry load');
           return { executeSentryCryptoJob: options.shared() };

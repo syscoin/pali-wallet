@@ -135,7 +135,7 @@ for (const scenario of ['import', 'generate'] as const)
       let initialized = false;
       let runtime!: KeyringRuntime;
       let storage!: SqliteWalletStorage;
-      const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, privacyServiceSettings: null, slhExecution: null, readEvmRetirement: null,
+      const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, slhExecution: null, readEvmRetirement: null,
         ensureCryptoReady: async () => undefined,
         openStorage: async () => {
           storage = await SqliteWalletStorage.open(

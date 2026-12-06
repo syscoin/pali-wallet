@@ -728,8 +728,8 @@ export function NativeGuardianRecoveryView({
             <Button
               title={
                 details
-                  ? t('mobile.privacyFlows.deposit.hideTransactionDetails')
-                  : t('mobile.privacyFlows.deposit.viewTransactionDetails')
+                  ? t('mobile.dappConsent.transactionReview.hideTransactionDetails')
+                  : t('mobile.dappConsent.transactionReview.viewTransactionDetails')
               }
               expanded={details}
               variant="secondary"

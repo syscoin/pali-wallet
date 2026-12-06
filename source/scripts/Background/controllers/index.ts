@@ -15,33 +15,16 @@ import {
   setNetworks,
 } from 'state/vaultGlobal';
 import { IDAppController } from 'types/controllers';
-import { INetwork, INetworkType } from 'types/network';
+import { INetwork } from 'types/network';
 import {
   SYSCOIN_UTXO_MAINNET_NETWORK,
   CHAIN_IDS,
   PALI_NETWORKS_STATE,
 } from 'utils/constants';
-import type { INoteBackupController } from 'utils/privacy/noteBackupTypes';
-import type { IPrivateVaultController } from 'utils/privacy/privateVaultTypes';
-import type { IPrivacyTransactionsController } from 'utils/privacy/transactionTypes';
-import type { PrivacyController } from 'utils/privacy/types';
-import type { IPrivacyWithdrawalsController } from 'utils/privacy/withdrawTypes';
 
 import DAppController from './DAppController';
 import { createExternalWalletView } from './externalWalletCreation';
 import MainController from './MainController';
-import { createPrivacyController } from './privacy';
-import {
-  createPrivacySettings,
-  fetchConfiguredPrivacySnapshot,
-} from './privacySettings';
-import type { WalletAuthentication } from '../../../shared/walletAuthentication.ts';
-
-const extensionPassword = (value: WalletAuthentication): string => {
-  if (typeof value !== 'string')
-    throw new Error('Password authentication is required');
-  return value;
-};
 
 export interface IMasterController {
   appRoute: (newRoute?: string, external?: boolean) => string;
@@ -57,29 +40,6 @@ export interface IMasterController {
     isReady: boolean;
     maxAttempts: number;
   };
-  noteBackups: INoteBackupController;
-  privacy: PrivacyController;
-  privacySettings: {
-    getServiceOrigin: () => Promise<string>;
-    setServiceOrigin: (
-      origin: string,
-      expectedOrigin: string
-    ) => Promise<string>;
-  };
-  privacyTransactions: Pick<
-    IPrivacyTransactionsController,
-    'prepareDeposit' | 'submitDeposit' | 'discardDeposit'
-  >;
-  privacyWithdrawals: Pick<
-    IPrivacyWithdrawalsController,
-    | 'getRelayers'
-    | 'prepareWithdrawal'
-    | 'submitWithdrawal'
-    | 'discardWithdrawal'
-    | 'cancelPreparation'
-    | 'statusByNote'
-  >;
-  privateVault: IPrivateVaultController;
   refresh: () => void;
   rehydrate: () => void;
   retryInitialization?: () => Promise<{ retrying: boolean }>;
@@ -331,24 +291,6 @@ const MasterController = (
 
   initializeMainController();
 
-  const privacy = createPrivacyController(
-    () => {
-      const state = externalStore.getState();
-      return {
-        chainId: state.vault.activeNetwork.chainId,
-        isEthereum:
-          state.vault.activeNetwork.kind === INetworkType.Ethereum &&
-          !state.vault.isBitcoinBased,
-        url: state.vault.activeNetwork.url,
-      };
-    },
-    {
-      fetchSnapshot: fetchConfiguredPrivacySnapshot,
-    },
-    (reader) => wallet.setPrivateVaultNoteReader(reader),
-    (reader) => wallet.setPrivacySnapshotReader(reader)
-  );
-
   return {
     rehydrate,
     appRoute,
@@ -358,54 +300,6 @@ const MasterController = (
     refresh,
     callGetLatestUpdateForAccount,
     wallet,
-    privacy,
-    privacySettings: createPrivacySettings(privacy, () =>
-      wallet.invalidatePrivacyServiceWithdrawals()
-    ),
-    noteBackups: {
-      begin: () => wallet.beginNoteBackup(),
-      cancel: (id) => wallet.cancelNoteBackup(id),
-      exportEncrypted: (id, walletPassword, backupPassword) =>
-        wallet.exportEncryptedNoteBackup(id, walletPassword, backupPassword),
-      prepareImport: (id, file, backupPassword) =>
-        wallet.prepareNoteBackupImport(id, file, backupPassword),
-      commitImport: (id, walletPassword) =>
-        wallet.commitNoteBackupImport(id, walletPassword),
-      readCommitReceipt: (id) => wallet.readNoteBackupCommitReceipt(id),
-      verifyExport: (id, file, backupPassword) =>
-        wallet.verifyNoteBackupExport(id, file, backupPassword),
-    },
-    privateVault: {
-      clearArchive: (password) =>
-        wallet.clearPrivateVaultArchive(extensionPassword(password)),
-      getArchivedNotes: () => wallet.getArchivedPrivateVaultNotes(),
-      restoreArchivedNote: (id, password) =>
-        wallet.restoreArchivedPrivateVaultNote(id, extensionPassword(password)),
-      clearCompletedNotes: (ids, selection) =>
-        wallet.clearPrivateVaultCompletedNotes(ids, selection),
-      createDepositNote: (poolId) =>
-        wallet.createPrivateVaultDepositNote(poolId),
-      getNotes: () => wallet.getPrivateVaultNotes(),
-      getCapacity: () => wallet.getPrivateVaultCapacity(),
-      setCapacity: (capacity) => wallet.setPrivateVaultCapacity(capacity),
-      importNote: (note) => wallet.importPrivateVaultNote(note),
-      revealNote: (id, password) =>
-        wallet.revealPrivateVaultNote(id, extensionPassword(password)),
-    },
-    privacyTransactions: {
-      prepareDeposit: (request) => wallet.preparePrivacyDeposit(request),
-      submitDeposit: (intentId) => wallet.submitPrivacyDeposit(intentId),
-      discardDeposit: (intentId) => wallet.discardPrivacyDeposit(intentId),
-    },
-    privacyWithdrawals: {
-      getRelayers: () => wallet.getPrivacyRelayers(),
-      prepareWithdrawal: (request) => wallet.preparePrivacyWithdrawal(request),
-      submitWithdrawal: (intentId) => wallet.submitPrivacyWithdrawal(intentId),
-      discardWithdrawal: (intentId) =>
-        wallet.discardPrivacyWithdrawal(intentId),
-      cancelPreparation: () => wallet.cancelPrivacyWithdrawalPreparation(),
-      statusByNote: (noteId) => wallet.getPrivacyWithdrawalStatus(noteId),
-    },
     // These will be overridden in the background script if initialization fails
     getInitializationStatus: () => ({
       isReady: true,

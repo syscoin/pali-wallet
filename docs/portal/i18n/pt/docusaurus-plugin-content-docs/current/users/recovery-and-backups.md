@@ -12,10 +12,6 @@ Anote a seed phrase da sua carteira e mantenha-a offline. Qualquer pessoa com a 
 
 A opção **Sugerir uma senha fácil de lembrar** cria uma senha de desbloqueio, não sua Frase de Recuperação Secreta. Salve-a no seu gerenciador de senhas.
 
-## Backup de notas privadas
-
-Antes de recuperar, esquecer, apagar ou substituir uma carteira, faça backup separado de cada nota privada enquanto ela estiver desbloqueada e você ainda souber a senha. Em Privacidade, escolha **Revelar para backup** em cada nota salva e mantenha o backup em segredo: quem o tiver pode sacar. A frase de recuperação não recria notas geradas aleatoriamente, e a recuperação apaga as notas privadas salvas. Se você já esqueceu a senha, não poderá usar a Pali para revelar as notas criptografadas antigas e criar um novo backup antes da recuperação.
-
 ## Se você esquecer a senha
 
 Na tela bloqueada, selecione **Esqueceu a senha? Recupere com a seed**, digite a Frase de Recuperação Secreta desta carteira e escolha uma nova senha. A senha antiga não é necessária. Uma frase diferente é recusada antes de redefinir a carteira.
@@ -30,7 +26,7 @@ Se a recuperação falhar, confira sua frase e tente novamente. Se continuar fal
 
 Um serviço do navegador indisponível, um problema de armazenamento ou um recurso criptográfico sem suporte podem impedir o desbloqueio sem que a senha esteja errada. Leia o erro, restabeleça o serviço ou a conexão necessários e tente desbloquear novamente. Não exclua nem reimporte a carteira para contornar um erro operacional. Erros operacionais não contam como tentativas de senha malsucedidas.
 
-Depois de definir uma senha, você pode usar uma chave de acesso para desbloquear esta instalação da extensão Pali. Para restaurar a carteira em outro dispositivo, guarde a frase de recuperação e cópias separadas das chaves importadas e notas privadas.
+Depois de definir uma senha, você pode usar uma chave de acesso para desbloquear esta instalação da extensão Pali. Para restaurar a carteira em outro dispositivo, guarde a frase de recuperação e cópias separadas das chaves importadas.
 
 ## Recuperar contas inteligentes
 

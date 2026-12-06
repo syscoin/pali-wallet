@@ -13,7 +13,7 @@ test('resource exports compile in the installed Expo builder and exist only in t
   const bodyStart = module.indexOf('    slhResourceDefinition(Function("beginSlhQualificationResources")');
   assert(helperStart > 0 && bodyStart > helperStart, 'the guarded definitions must use supported builder expressions');
   const helper = module.slice(helperStart, module.indexOf('  public func definition()', helperStart));
-  const definitions = module.slice(bodyStart, module.indexOf('    AsyncFunction("publicMerkleBatch")', bodyStart));
+  const definitions = module.slice(bodyStart, module.indexOf('    Class("Key", PaliCryptoKey.self)', bodyStart));
   assert.equal((definitions.match(/slhResourceDefinition\(Function\(/g) || []).length, 3);
   assert.equal((module.match(/Function\("(?:begin|finish|cancel)SlhQualificationResources"/g) || []).length, 3);
   assert(helper.includes('guard Bundle.main.bundleIdentifier == PaliSlhQualificationResources.bundleIdentifier'));
