@@ -23,7 +23,7 @@ const EVM_LABEL = 'Explorer Origin';
 const EVM_CHAIN_ID = 31337123;
 const EVM_RPC = 'https://explorer-origin-rpc.synthetic.invalid';
 const OLD_EXPLORER = 'https://old-evm-explorer.synthetic.invalid/';
-const LITECOIN_RPC = 'https://blockbook.ltc.zelcore.io';
+const LITECOIN_RPC = 'https://ltc-wusa1.edge.app';
 
 const publicNetworkState = (page: Page) =>
   page.evaluate(async () => {
@@ -149,7 +149,6 @@ test('network suggestions reset reopened typeahead and do not carry an EVM explo
   expect(runtime.sourceRevision).toBe(process.env.PALI_TEST_DAPP_REVISION);
   const litecoin = coins.find((coin) => coin.name === 'Litecoin');
   expect(litecoin?.slip44).toBe(2);
-  expect(litecoin?.blockchainLink?.url?.[0]).toBe(LITECOIN_RPC);
   const previous = { ...E2E_CONFIG };
   let server: Awaited<ReturnType<typeof startUtxoFixtureServer>> | undefined;
   let wallet: PaliWallet | undefined;

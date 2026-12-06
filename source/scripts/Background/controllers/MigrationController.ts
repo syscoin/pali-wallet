@@ -1,6 +1,7 @@
 /* eslint-disable camelcase */
 import paliData from '../../../../package.json';
 import { getIsMigratedVersion } from 'state/paliStorage';
+import vaultCache from 'state/vaultCache';
 import { INetwork, INetworkType } from 'types/network';
 import { CHAIN_IDS, PALI_NETWORKS_STATE } from 'utils/constants';
 import { chromeStorage } from 'utils/storageAPI';
@@ -115,6 +116,34 @@ const migrateBuiltInExplorerApi = (network?: INetwork) => {
   return true;
 };
 
+const isBuiltInBitcoin = (network?: INetwork) =>
+  network?.kind === INetworkType.Syscoin &&
+  network.chainId === 0 &&
+  network.slip44 === 0 &&
+  network.label === 'Bitcoin' &&
+  network.currency === 'btc' &&
+  network.default === false &&
+  (network.utxoBackendChain === undefined ||
+    network.utxoBackendChain === 'main');
+
+// Only retire the previous stock URL. Settings may have edited either field.
+const upgradeBitcoinEndpoint = (
+  network?: INetwork,
+  registration: Pick<INetwork, 'url' | 'explorer'> = PALI_NETWORKS_STATE
+    .syscoin[0]
+) => {
+  if (!isBuiltInBitcoin(network)) return network;
+  const retired = (url?: string) =>
+    url === 'https://btc1.trezor.io/' || url === 'https://btc1.trezor.io';
+  const url = retired(network.url) ? registration.url : network.url;
+  const explorer = retired(network.explorer)
+    ? registration.explorer
+    : network.explorer;
+  return url === network.url && explorer === network.explorer
+    ? network
+    : { ...network, url, explorer };
+};
+
 // Define migration entries in order
 const migrations: Array<{
   description: string;
@@ -213,6 +242,54 @@ const migrations: Array<{
       if (migrateBuiltInExplorerApi(evmVaultState?.activeNetwork)) {
         await chromeStorage.setItem('state-vault-60', evmVaultState);
       }
+    },
+  },
+  {
+    version: '5.0.0',
+    description: 'Update the built-in Bitcoin Blockbook endpoint',
+    handler: async (state: any) => {
+      const global = state.vaultGlobal;
+      const registered = global?.networks?.syscoin?.[0];
+      if (registered && !isBuiltInBitcoin(registered)) return;
+      const registration = upgradeBitcoinEndpoint(registered);
+      const target = upgradeBitcoinEndpoint(
+        global?.networkTarget,
+        registration
+      );
+      const vault = await chromeStorage.getItem('state-vault-0');
+      const activeNetwork = upgradeBitcoinEndpoint(
+        vault?.activeNetwork,
+        registration
+      );
+      const updates: Record<string, unknown> = {};
+      let nextGlobal = global;
+      if (registration !== registered || target !== global?.networkTarget) {
+        nextGlobal = { ...global };
+        if (registration !== registered) {
+          nextGlobal.networks = {
+            ...global.networks,
+            syscoin: { ...global.networks.syscoin, 0: registration },
+          };
+        }
+        if (target !== global.networkTarget) nextGlobal.networkTarget = target;
+        updates.state = {
+          ...getMainStateForStorage(state),
+          vaultGlobal: nextGlobal,
+        };
+      }
+      if (activeNetwork !== vault?.activeNetwork)
+        updates['state-vault-0'] = { ...vault, activeNetwork };
+
+      if (Object.keys(updates).length) await chromeStorage.setItems(updates);
+      // Recovery may have loaded this group before the startup migrations ran.
+      if (activeNetwork !== vault?.activeNetwork)
+        vaultCache.clearSlip44FromCache(0);
+      if (nextGlobal !== global) state.vaultGlobal = nextGlobal;
+      if (state.vault)
+        state.vault.activeNetwork = upgradeBitcoinEndpoint(
+          state.vault.activeNetwork,
+          registration
+        );
     },
   },
 ];

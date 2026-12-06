@@ -16,6 +16,7 @@ import vaultGlobalReducer, { setIsSwitchingAccount } from 'state/vaultGlobal';
 import { INetworkType, KeyringAccountType } from 'types/network';
 
 let mockStore: any;
+const mockUnconfirmed = jest.fn();
 const mockWrite = jest.fn();
 const mockSuccess = jest.fn();
 const mockError = jest.fn();
@@ -65,7 +66,8 @@ jest.mock('components/TransactionOptions', () => ({
   TransactionOptions: () => null,
 }));
 jest.mock('scripts/Background/controllers/controllerEmitter', () => ({
-  controllerEmitter: () => {
+  controllerEmitter: ([, method]: string[]) => {
+    if (method === 'getUnconfirmedUtxoActivity') return mockUnconfirmed();
     throw new Error('Clipboard probe cannot query a provider');
   },
 }));
@@ -92,6 +94,7 @@ const settle = async () => {
 };
 beforeEach(() => {
   jest.useFakeTimers();
+  mockUnconfirmed.mockReset().mockResolvedValue([]);
   jest.setSystemTime((clock += 10_000));
   jest.clearAllMocks();
   mockWrite.mockReset().mockResolvedValue(undefined);
@@ -380,3 +383,31 @@ it.each(['resolve', 'reject'] as const)(
     expect(mockError).not.toHaveBeenCalled();
   }
 );
+
+it('shows an unacknowledged local transfer while history is unavailable, then uses the indexed row', async () => {
+  const initial =
+    mockStore.getState().vault.accountTransactions[TYPE][0].syscoin[5700];
+  const setHistory = (transactions: any[]) =>
+    mockStore.dispatch(
+      setAccountTransactions({
+        accountId: 0,
+        accountType: TYPE,
+        chainId: 5700,
+        networkType: TransactionsType.Syscoin,
+        transactions,
+      })
+    );
+  setHistory([]);
+  mockUnconfirmed.mockResolvedValue([{ txid: TXID, feeSatoshis: '1000' }]);
+  mount();
+  await settle();
+  const copyName = 'buttons.copy: send.transactionId ' + TXID;
+  expect(screen.getAllByRole('button', { name: copyName })).toHaveLength(1);
+  // The admission carries no reliable account delta or timestamp.
+  expect(screen.queryByText(/0\.00/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: copyName }));
+  expect(mockWrite).toHaveBeenCalledWith(TXID);
+  act(() => setHistory(initial));
+  expect(screen.getAllByRole('button', { name: copyName })).toHaveLength(1);
+  expect(screen.getByText('send.confirmed')).toBeTruthy();
+});

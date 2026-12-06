@@ -2203,29 +2203,35 @@ it.each(['isLoading', 'connectionUnavailable'] as const)(
   }
 );
 
-it('opens Activity with a rate-limit alert after an explicit UTXO submission 429', async () => {
-  mockControllerEmitter.mockImplementation(async ([, method]: string[]) => {
-    if (method === 'signSendAndSaveTransaction')
-      throw Object.assign(new Error('Blockbook rate limited the submission.'), {
-        code: 'UTXO_SUBMISSION_RATE_LIMITED',
-        transactionNotBroadcast: false,
-        txid: 'ab'.repeat(32),
-      });
-    return { nativeBalance: '100' };
-  });
-  render(<SendConfirm />);
-  fireEvent.click(screen.getByRole('button', { name: 'buttons.confirm' }));
-  await waitFor(() =>
-    expect(mockAlert.error).toHaveBeenCalledWith(
-      `transactions.replay.rateLimited\nsend.transactionId: ${'ab'.repeat(32)}`,
-      expect.objectContaining({ closeOnClick: false, pauseOnHover: true })
-    )
-  );
-  expect(mockNavigate).toHaveBeenLastCalledWith('/home?tab=activity', {
-    replace: true,
-  });
-  expect(mockAlert.error).toHaveBeenCalledTimes(1);
-});
+it.each([
+  ['UTXO_SUBMISSION_RATE_LIMITED', 'transactions.replay.rateLimited'],
+  ['UTXO_SUBMISSION_UNKNOWN', 'transactions.replay.unknown'],
+])(
+  'opens Activity with the original transaction ID for %s',
+  async (code, message) => {
+    mockControllerEmitter.mockImplementation(async ([, method]: string[]) => {
+      if (method === 'signSendAndSaveTransaction')
+        throw Object.assign(new Error(code), {
+          code,
+          transactionNotBroadcast: false,
+          txid: 'ab'.repeat(32),
+        });
+      return { nativeBalance: '100' };
+    });
+    render(<SendConfirm />);
+    fireEvent.click(screen.getByRole('button', { name: 'buttons.confirm' }));
+    await waitFor(() =>
+      expect(mockAlert.error).toHaveBeenCalledWith(
+        `${message}\nsend.transactionId: ${'ab'.repeat(32)}`,
+        expect.objectContaining({ closeOnClick: false, pauseOnHover: true })
+      )
+    );
+    expect(mockNavigate).toHaveBeenLastCalledWith('/home?tab=activity', {
+      replace: true,
+    });
+    expect(mockAlert.error).toHaveBeenCalledTimes(1);
+  }
+);
 
 it('an ambiguous attempt opens Activity without restoring its draft after trust recovers', async () => {
   mockLocation.state.returnContext.returnContext = {

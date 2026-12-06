@@ -635,7 +635,7 @@ module.exports = {
           enforce: true,
         },
         transactionErrors: {
-          test: /[\\/]source[\\/]utils[\\/](?:errorHandling|commonMethodSignatures|utxoRateLimitFeedback|validations)\.ts$/,
+          test: /[\\/]source[\\/](?:shared[\\/]utxoSendErrors|utils[\\/](?:errorHandling|commonMethodSignatures|syscoinErrorSanitizer|utxoRateLimitFeedback|validations))\.ts$/,
           chunks: 'async',
           name: 'transaction-errors',
           minChunks: 2,

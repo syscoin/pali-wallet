@@ -13,6 +13,7 @@ import { getUtxoNetwork } from '../src/core/utxoNetworks.ts';
 import { NativeCustodyAuthority } from '../src/custody/authority.ts';
 import { createKeyringRuntimeFactory, type KeyringRuntime } from '../src/custody/keyringRuntime.ts';
 import { loadNativeKeyringSdk } from '../src/custody/keyringSdk.ts';
+import { utxoInputOutpoints } from '../../../source/utils/utxoAcknowledgedInputs.ts';
 import { UtxoSignedRecords } from '../../../source/wallet/utxoSignedRecords.ts';
 import { createNativeUtxoActivity } from '../src/custody/utxoActivity.ts';
 import { SqliteWalletStorage } from '../src/storage/sqlite.ts';
@@ -44,13 +45,17 @@ test('seeded UTXO Activity reuses bounded Blockbook history and retires old rows
     }
     assert.fail('Reconciliation did not reach the expected boundary');
   };
+  let records!: UtxoSignedRecords;
   const originalReconcile = UtxoSignedRecords.prototype.reconcile;
   const originalClearScope = UtxoSignedRecords.prototype.clearScope;
-  t.mock.method(UtxoSignedRecords.prototype, 'clearScope', function (this: UtxoSignedRecords, ...args: Parameters<UtxoSignedRecords['clearScope']>) {
+  t.mock.method(UtxoSignedRecords.prototype, 'clearScope', async function (this: UtxoSignedRecords, ...args: Parameters<UtxoSignedRecords['clearScope']>) {
     cleared.push(args[1]);
-    return originalClearScope.apply(this, args);
+    const result = await originalClearScope.apply(this, args);
+    assert.deepEqual((await this.fundingExclusions(...args)).outpoints, []);
+    return result;
   });
   t.mock.method(UtxoSignedRecords.prototype, 'reconcile', async function (this: UtxoSignedRecords, ...args: Parameters<UtxoSignedRecords['reconcile']>) {
+    records = this;
     reconciled.push(args[1]);
     reconciliationSessions.push(args[0]);
     try { await heldReconciliation?.promise; return await originalReconcile.apply(this, args); }
@@ -59,7 +64,7 @@ test('seeded UTXO Activity reuses bounded Blockbook history and retires old rows
   const calls: string[] = [];
   let held: { detail: ReturnType<typeof deferred<AbortSignal>>; release: ReturnType<typeof deferred<void>> } | undefined;
   const holdNextDetail = () => held = { detail: deferred<AbortSignal>(), release: deferred<void>() };
-  let badGenesis = false, disclose = false, historyEmpty = false;
+  let badGenesis = false, disclose = false, historyEmpty = false, historyTxid = TXID;
   const fetch = exactUtxoResponseFetch(async (url, init) => {
     assert.ok(url.startsWith(network.endpoint + '/'));
     assert.equal(init.method, 'GET');
@@ -68,7 +73,7 @@ test('seeded UTXO Activity reuses bounded Blockbook history and retires old rows
     const path = url.slice(network.endpoint.length);
     calls.push(path);
     let body: unknown;
-    const tx = { txid: TXID, blockHash: BLOCK, blockHeight: 119, confirmations: 5, blockTime: 1700000000,
+    const tx = { txid: historyTxid, blockHash: BLOCK, blockHeight: 119, confirmations: 5, blockTime: 1700000000,
       value: '2000', fees: '10', addressValueIn: '0', addressValueOut: '2000',
       vin: [{ value: '2010' }], vout: [{ value: '2000', isOwn: true }] };
     if (path === statusPath) body = metadata(network);
@@ -247,7 +252,44 @@ test('seeded UTXO Activity reuses bounded Blockbook history and retires old rows
     assert.deepEqual(model.getSnapshot().rows, []);
     assert.equal(model.getSnapshot().detail, null);
 
-    historyEmpty = false;
+    // An admitted payment remains visible after reopening while the indexer is down.
+    const key = bitcoin.ECPair.fromPrivateKey(Buffer.alloc(32, 7));
+    const { output } = bitcoin.payments.p2wpkh({ pubkey: key.publicKey });
+    const psbt = new bitcoin.Psbt();
+    psbt.addInput({ hash: Buffer.alloc(32, 8), index: 0, sequence: 0xfffffffd, witnessUtxo: { script: output, value: 5000n } });
+    psbt.addOutput({ script: output, value: 4800n });
+    psbt.signInput(0, key).finalizeAllInputs();
+    const signed = psbt.extractTransaction(), txid = signed.getId();
+    const nextPass = reconciled.length + 1, gate = heldReconciliation = deferred<void>();
+    await readPage();
+    await waitForReconciliation(() => reconciled.length === nextPass);
+    const session = reconciliationSessions.at(-1)!, recordOwner = reconciled.at(-1)!;
+    await records.persist(session, {
+      txid, owner: recordOwner, feeSatoshis: '200', operation: 'wallet', outpoints: utxoInputOutpoints(signed.ins),
+      rawTransaction: signed.toHex(), url: 'https://previous-btc.invalid/api/v2/sendtx/', virtualSize: signed.virtualSize(),
+    });
+    heldReconciliation = undefined; gate.resolve();
+    model.revoke();
+    badGenesis = true;
+    await model.load();
+    assert.equal(model.getSnapshot().status, 'stale');
+    assert.deepEqual(model.getSnapshot().rows.map(row => row.txid), [txid]);
+    const beforeLocalDetail = calls.length;
+    await model.selectDetail(txid);
+    const local = model.getSnapshot().detail!;
+    assert.equal(local.status, 'ready'); assert.equal(local.row.observedConfirmations, 0);
+    assert.equal(local.row.transactionFeeUnits, '200'); assert.equal(local.row.netUnits, null);
+    assert.equal(local.row.block, null); assert.equal(calls.length, beforeLocalDetail);
+    badGenesis = false; historyEmpty = false; historyTxid = txid;
+    await model.load();
+    assert.deepEqual(model.getSnapshot().rows.map(row => [row.txid, row.observedConfirmations]), [[txid, 5]]);
+    await runtime!.resetActivity(() => undefined, activity.releaseUtxoActivity);
+    historyEmpty = true;
+    model.revoke();
+    await model.load();
+    assert.deepEqual(model.getSnapshot().rows, []);
+
+    historyEmpty = false; historyTxid = TXID;
     model.revoke();
     await model.load();
     const locking = holdNextDetail();

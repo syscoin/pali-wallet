@@ -96,7 +96,7 @@ import { smartAccountPendingReviewKey } from 'utils/smartAccountErrors';
 import { sanitizeErrorMessage } from 'utils/syscoinErrorSanitizer';
 import { getTokenTypeBadgeColor } from 'utils/tokens';
 import {
-  utxoRateLimitMessage,
+  utxoMessageWithTxid,
   utxoTxidToast,
 } from 'utils/utxoRateLimitFeedback';
 
@@ -2312,9 +2312,12 @@ export const SendConfirm = () => {
 
   const rateLimited =
     submission.unknownMessage === 'transactions.replay.rateLimited';
-  const unknownMessage = rateLimited
-    ? utxoRateLimitMessage(t, submission.unknownTxid)
-    : t(submission.unknownMessage);
+  const unknownMessage = utxoMessageWithTxid(
+    t,
+    t(submission.unknownMessage),
+    submission.unknownTxid
+  );
+  const showTxidToast = rateLimited || Boolean(submission.unknownTxid);
   const reportedSubmission = useRef<string>();
   useEffect(() => {
     if (confirmed || !submission.ownsRoute()) return;
@@ -2322,7 +2325,7 @@ export const SendConfirm = () => {
       if (reportedSubmission.current === submission.reviewScope) return;
       reportedSubmission.current = submission.reviewScope;
       navigateAfterConfirmation('/home?tab=activity', { replace: true });
-      if (rateLimited) alert.error(unknownMessage, utxoTxidToast);
+      if (showTxidToast) alert.error(unknownMessage, utxoTxidToast);
       else alert.error(unknownMessage);
       return;
     }
@@ -2341,7 +2344,7 @@ export const SendConfirm = () => {
     submission.returnContext,
     submission.reviewScope,
     submission.unknown,
-    rateLimited,
+    showTxidToast,
     unknownMessage,
   ]);
 

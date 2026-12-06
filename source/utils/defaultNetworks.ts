@@ -34,6 +34,8 @@ export const getSyscoinUTXOTestnetNetwork = (): DefaultUtxoNetwork => ({
   kind: utxoKind,
 });
 
+const bitcoinBlockbook = 'https://btc-wusa1.edge.app/';
+
 export const getBitcoinMainnetNetwork = (): DefaultUtxoNetwork => ({
   utxoBackendChain: 'main',
   chainId: 0,
@@ -41,8 +43,8 @@ export const getBitcoinMainnetNetwork = (): DefaultUtxoNetwork => ({
   label: 'Bitcoin',
   coingeckoId: 'bitcoin',
   currency: 'btc',
-  url: 'https://btc1.trezor.io/',
-  explorer: 'https://btc1.trezor.io/',
+  url: bitcoinBlockbook,
+  explorer: bitcoinBlockbook,
   default: false,
   kind: utxoKind,
 });

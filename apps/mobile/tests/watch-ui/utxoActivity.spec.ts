@@ -1,3 +1,4 @@
+import { getBitcoinMainnetNetwork } from '../../../../source/utils/defaultNetworks';
 import { waitForNativePublicSession } from '../ui/operationAuthentication';
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { SENTRY_COLLATERAL_TXID, SENTRY_TXID } from '../sentryNodeFixtures';
@@ -77,7 +78,7 @@ test('actual WatchSession automatically loads account activity, preserves list a
   await copyTransaction(page).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(ID(6));
   await page.getByRole('button', { name: 'View on explorer', exact: true }).click();
-  expect(await page.evaluate(() => window.__watchFixture.activity.opened())).toEqual([`https://btc1.trezor.io/tx/${ID(6)}`]);
+  expect(await page.evaluate(() => window.__watchFixture.activity.opened())).toEqual([`${getBitcoinMainnetNetwork().explorer}tx/${ID(6)}`]);
   await page.screenshot({ path: testInfo.outputPath('btc-watch-activity-detail.png'), fullPage: true });
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect.poll(() => page.getByTestId('watch-activity-list').evaluate(element => element.scrollTop)).toBe(scroll);

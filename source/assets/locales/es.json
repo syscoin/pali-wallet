@@ -851,7 +851,7 @@
     "rpcAuthenticationRequired": "Este punto de acceso RPC requiere autenticación. Usa una URL de RPC que incluya tu clave de API o elige otro proveedor.",
     "unableToConnectToNetwork": "No se puede conectar a {{networkName}}. Todos los {{rpcType}} probados requieren autenticación o fallaron las verificaciones de calidad. Por favor, pruebe con una URL personalizada.",
     "searchNetworksPlaceholder": "Comience a escribir para buscar redes {{networkType}}",
-    "blockbookUrlPlaceholder": "URL de Blockbook (ej. https://btc1.trezor.io)",
+    "blockbookUrlPlaceholder": "URL de Blockbook (ej. https://blockbook.example.com)",
     "rpcUrlPlaceholder": "URL de RPC (ej. https://rpc.example.com)",
     "chainIdAutoDetectedUtxo": "Chain ID / slip44 (detectado automáticamente)",
     "chainIdCannotBeEdited": "Chain ID (no se puede editar)",

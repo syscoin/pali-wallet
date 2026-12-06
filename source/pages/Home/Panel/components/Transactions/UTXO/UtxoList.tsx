@@ -4,6 +4,10 @@ import { useSelector } from 'react-redux';
 
 import { parseSyscoinAssetGuid } from '../../../../../../shared/syscoinAssetIds';
 import { isPendingZdagActivity } from '../../../../../../shared/utxoActivityStatus';
+import {
+  pendingUtxoActivityRow,
+  type UnconfirmedUtxoActivity,
+} from '../../../../../../shared/utxoSubmissionActivity';
 import { getHomeBrowsingScope } from '../../../../useHomeBrowsingState';
 import { useHistoryBrowsingState } from '../useHistoryBrowsingState';
 import { useTransactionConfirmationToast } from '../useTransactionConfirmationToast';
@@ -72,9 +76,11 @@ const mergeHistoryRows = (...lists: ITransactionInfoUtxo[][]) => {
 
 const UtxoTransactionsListComponentBase = ({
   locallyAcknowledged = false,
+  localOnly = false,
   replacement,
   tx,
 }: {
+  localOnly?: boolean;
   locallyAcknowledged?: boolean;
   replacement?: UtxoAcknowledgedReplacement;
   tx: ITransactionInfoUtxo;
@@ -364,7 +370,7 @@ const UtxoTransactionsListComponentBase = ({
       </div>
 
       <div className="flex flex-[0.8] flex-col gap-1">
-        {formatTimeStampUtxo(tx[blocktime] * 1000)}
+        {!localOnly && formatTimeStampUtxo(tx[blocktime] * 1000)}
         {(normalizedTokenType || intent) && (
           <div
             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full max-w-fit transition-all duration-200 hover:scale-105 hover:brightness-110 cursor-default"
@@ -475,9 +481,11 @@ export const UtxoTransactionsListComponent = React.memo(
 
 export const UtxoTransactionsList = ({
   userTransactions,
+  unconfirmed = [],
   firstPageHasMore,
 }: {
   firstPageHasMore?: boolean;
+  unconfirmed?: UnconfirmedUtxoActivity[];
   userTransactions: ITransactionInfoUtxo[];
 }) => {
   const { t } = useTranslation();
@@ -581,6 +589,10 @@ export const UtxoTransactionsList = ({
   const { filteredTransactions } = useTransactionsListConfig(combined);
 
   const array = filteredTransactions as ITransactionInfoUtxo[];
+  // Local admissions are extra rows, never part of Blockbook pagination.
+  // A provider row at any loaded page always wins for the same transaction.
+  const indexedIds = new Set(combined.map((tx) => tx.txid.toLowerCase()));
+  const localRows = unconfirmed.filter((entry) => !indexedIds.has(entry.txid));
   useTransactionConfirmationToast(
     confirmationContext,
     currentAccountTransactions?.syscoin?.[chainId],
@@ -738,6 +750,14 @@ export const UtxoTransactionsList = ({
     firstPageHasMore !== false && (hasMoreServer ?? headHasMore);
   return (
     <>
+      {localRows.map((entry) => (
+        <UtxoTransactionsListComponent
+          key={entry.txid}
+          localOnly
+          replacement={entry.replacement}
+          tx={pendingUtxoActivityRow(entry.txid, 0, entry.feeSatoshis)}
+        />
+      ))}
       {array.slice(0, visibleCount).map((tx) => (
         <UtxoTransactionsListComponent
           key={tx.txid}

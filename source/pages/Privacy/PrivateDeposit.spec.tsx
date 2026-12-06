@@ -160,11 +160,13 @@ it('requires acknowledgement and performs one explicit submit before showing pen
   mount();
   await prepare();
   fireEvent.click(screen.getByLabelText(en.privacy.deposit.backupAck));
-  fireEvent.click(
-    screen.getByRole('button', { name: en.privacy.deposit.confirm })
-  );
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole('button', { name: en.privacy.deposit.confirm })
+    );
+  });
   expect(
-    await screen.findByRole('heading', { name: en.privacy.deposit.submitted })
+    screen.getByRole('heading', { name: en.privacy.deposit.submitted })
   ).toBeVisible();
   expect(mockEmitter).toHaveBeenCalledWith(
     ['privacyTransactions', 'submitDeposit'],

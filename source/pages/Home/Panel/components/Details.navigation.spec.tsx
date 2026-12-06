@@ -240,13 +240,25 @@ it('reopens hardware activity in a wallet tab from the currently selected accoun
   mockState.vault.isBitcoinBased = true;
   mockState.transactions.syscoin[1] = [tx];
   mockLocation.search = `?utxoTxid=${txid}`;
+  mockEmitter.mockResolvedValue({
+    hardware: true,
+    speedUp: true,
+    cancel: true,
+  });
   const view = render(<DetailsView />);
   expect(TransactionDetails).toHaveBeenLastCalledWith(
     { hash: txid, tx },
     expect.anything()
   );
+  await waitFor(() =>
+    expect(TransactionDetails).toHaveBeenLastCalledWith(
+      { hash: txid, tx, ownedUtxoReplacementTarget: true },
+      expect.anything()
+    )
+  );
 
   jest.mocked(TransactionDetails).mockClear();
+  mockState.scopeAccount = 'account2';
   mockState.transactions.syscoin[1] = [];
   view.rerender(<DetailsView />);
   expect(TransactionDetails).not.toHaveBeenCalled();
@@ -254,6 +266,36 @@ it('reopens hardware activity in a wallet tab from the currently selected accoun
     expect(navigateBack).toHaveBeenCalledWith(mockNavigate, mockLocation)
   );
 });
+
+it.each([
+  { speedUp: true, cancel: true },
+  { hardware: true, speedUp: false, cancel: false },
+])(
+  'keeps a cached tab transaction read-only without hardware eligibility (%j)',
+  async (actions) => {
+    const txid = 'ab'.repeat(32);
+    const tx = { txid };
+    mockState.vault.isBitcoinBased = true;
+    mockState.transactions.syscoin[1] = [tx];
+    mockLocation.search = `?utxoTxid=${txid}`;
+    mockEmitter.mockResolvedValueOnce(actions);
+
+    await act(async () => {
+      render(<DetailsView />);
+    });
+
+    expect(mockEmitter).toHaveBeenCalledWith(
+      ['wallet', 'getUtxoReplacementActions'],
+      [txid, { account: 'account1', network: 'network1' }],
+      15_000,
+      false
+    );
+    expect(TransactionDetails).toHaveBeenLastCalledWith(
+      { hash: txid, tx },
+      expect.anything()
+    );
+  }
+);
 
 it('opens a paged hardware predecessor in its wallet tab through the ownership lookup', async () => {
   const txid = 'ab'.repeat(32);
@@ -267,9 +309,12 @@ it('opens a paged hardware predecessor in its wallet tab through the ownership l
     state: { hash: txid, tx, walletScope },
   };
   const view = render(<DetailsView />);
-  expect(TransactionDetails).toHaveBeenLastCalledWith(
-    expect.objectContaining({ hash: txid, tx }),
-    expect.anything()
+  expect(jest.mocked(TransactionDetails).mock.lastCall?.[0]).toMatchObject({
+    hash: txid,
+    tx,
+  });
+  expect(jest.mocked(TransactionDetails).mock.lastCall?.[0]).not.toHaveProperty(
+    'ownedUtxoReplacementTarget'
   );
   expect(mockEmitter).not.toHaveBeenCalled();
 
