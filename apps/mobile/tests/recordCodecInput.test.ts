@@ -6,7 +6,7 @@ const domain = 'org.syscoin.pali.evm.signed.root.v1';
 test('record lease snapshots domain and plaintext before asynchronous authentication', () => {
   const source = { domain, recordId: 'manifest', plaintext: new Uint8Array([1, 2, 3]) };
   const captured = snapshotRecordEncryption(source, [domain]);
-  source.domain = 'org.syscoin.pali.evm.signed.root.v1'; source.plaintext.fill(9);
+  source.domain = 'org.syscoin.pali.evm.signed.chunk.v1'; source.plaintext.fill(9);
   assert.equal(captured.domain, domain); assert.deepEqual([...captured.plaintext], [1, 2, 3]);
   assert.throws(() => snapshotRecordEncryption(source, [domain]), /INVALID_INPUT/);
 });
