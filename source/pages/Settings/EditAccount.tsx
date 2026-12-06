@@ -1,3 +1,5 @@
+import { p2mrAddressChain } from '../../shared/p2mrPublication';
+import { useP2MRPublication } from 'hooks/useP2MRPublication';
 import { Form, Input } from 'antd';
 import { QRCodeSVG } from 'qrcode.react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -43,7 +45,7 @@ const EditAccountView = () => {
   const chainId = useSelector(
     (reduxState: RootState) => reduxState.vault.activeNetwork?.chainId
   );
-  const canPublishAddress = canPublishAccountAddress(
+  const canPublishIdentity = canPublishAccountAddress(
     account,
     accountType,
     chainId
@@ -64,6 +66,8 @@ const EditAccountView = () => {
     account?.xpub,
     walletScope,
   ]);
+  const publication = useP2MRPublication(account?.address, entryKey);
+  const canPublishAddress = canPublishIdentity && publication.active;
   const entry = useRef({ key: entryKey });
   if (entry.current.key !== entryKey) entry.current = { key: entryKey };
   const currentEntry = entry.current;
@@ -179,8 +183,12 @@ const EditAccountView = () => {
     }
   };
 
-  const handleCopyToClipboard = () => {
-    if (canPublishAddress) void copyText(state.address);
+  const handleCopyToClipboard = async () => {
+    if (
+      canPublishAddress &&
+      (!p2mrAddressChain(state.address) || (await publication.check()))
+    )
+      void copyText(state.address);
   };
 
   const openSmartAccountPolicy = () => {

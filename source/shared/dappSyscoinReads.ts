@@ -4,6 +4,7 @@ import { UTXO_SUMMARY_OBSERVATION } from './utxoDetailFreshness.ts';
 export const DAPP_SYSCOIN_READ_METHODS = Object.freeze([
   'sys_requestAccounts',
   'sys_getAccount',
+  'wallet_getAccount',
   'sys_isConnected',
   'sys_getNetwork',
   'sys_getPublicKey',

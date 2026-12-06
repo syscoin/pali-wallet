@@ -2,7 +2,7 @@ import isEqual from 'lodash/isEqual.js';
 import { createBoundedRpcFetch } from './boundedRpcFetch.ts';
 import { createSmartAccountInfrastructureReader } from '../../../../source/utils/smartAccount/infrastructureObservation.ts';
 import { createRpcReadCapabilitiesOwner } from '../../../../source/shared/rpcReadCapabilities.ts';
-import { isGeneratedPhraseWordCount, isRecoveryPhraseWordCount, type GeneratedPhraseWordCount } from '../../../../source/shared/recoveryPhrase.ts';
+import { DEFAULT_GENERATED_PHRASE_WORD_COUNT, isGeneratedPhraseWordCount, isRecoveryPhraseWordCount, type GeneratedPhraseWordCount } from '../../../../source/shared/recoveryPhrase.ts';
 import { buildSmartAccountBuiltinInstall, assertSmartAccountBuiltinInstallApplied, type SmartAccountAuthenticatorPurpose } from '../../../../source/utils/smartAccount/moduleCommands.ts';
 import { isAccountCompatibleWithNetwork } from '../../../../source/utils/accountCompatibility.ts';
 import type { PaliRecoveryTarget } from '../../../../source/utils/smartAccount/account.ts';
@@ -178,7 +178,9 @@ import { exactUtxoResponseFetch, verifySavedUtxoEndpoint, verifyUtxoRegistration
 import { createOwnedUtxoBlockbookRead } from '../../../../source/wallet/utxoBlockbookReads.ts';
 import type { UtxoActivityContext, UtxoActivitySource } from '../core/utxoActivity.ts';
 import type { UtxoBalance } from '../core/utxoBalanceReader.ts';
-import { findWifAddressType, normalizeUtxoAddress } from '../core/utxoAddresses.ts';
+import { previewP2MRPaymentBackup } from '@sidhujag/sysweb3-keyring/cjs/payment-p2mr.js';
+import { p2mrPaymentNetwork } from '../../../../source/utils/syscoinPsbtReview.ts';
+import { isP2MRPaymentAddress, findWifAddressType, normalizeUtxoAddress } from '../core/utxoAddresses.ts';
 import { parseUtxoPublicIdentifier, type UtxoPublicIdentifier } from '../core/utxoIdentifier.ts';
 import { WalletStorageError, type OpenWalletStorage, type RecoveryStorageSnapshot, type WalletIdentityRead } from '../storage/types.ts';
 import type { CustodyRuntime, CustodyRuntimeFactory, NativeOperationCredential, NativeOperationAuthorization } from './types.ts';
@@ -215,7 +217,7 @@ import { getAddress } from 'ethers/address';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 import { keyExportRegistrationHash, snapshotHdKeyExportScope, type NativeHdKeyExportRuntime } from './hdKeyExport.ts';
 import { parseNativeAccountId, type NativeAccountType } from './accountIdentity.ts';
-import { importedKeyIdentity, isUtxoAccountPrivateKey, isUtxoWifText, normalizeImportedKey, normalizeUtxoImport } from './importedAccounts.ts';
+import { isP2MRPaymentBackup, importedKeyIdentity, isUtxoAccountPrivateKey, isUtxoWifText, normalizeImportedKey, normalizeUtxoImport } from './importedAccounts.ts';
 import { importAccountWithRecovery } from '../../../../source/wallet/importedAccountRecovery.ts';
 import type { NativeImportRuntime } from './importedAccounts.ts';
 import { stageInitialWallet, type RecoveryAccountGroup } from '../../../../source/wallet/accountRecovery.ts';
@@ -232,6 +234,7 @@ import { createSentryCollateralCoordinator } from '../../../../source/wallet/sen
 import { createNativeSentryCollateral, createNativeSentryNodeManagement, type NativeSentryNodeManagement } from './sentryNodeManagement.ts';
 import { createNativeSentryApprovals, createNativeSentryJsonReader, type NativeSentryApprovals } from './sentryApprovals.ts';
 import { createNativeSentryWalletAuthority } from './sentryWalletAuthority.ts';
+import { bindP2MRPaymentSigner } from '../../../../source/wallet/p2mrPaymentSigner.ts';
 import type { RunSentryCrypto } from '../../../../source/wallet/sentryCryptoJobs.ts';
 import { createNativeHardwareDappSigning, type NativeHardwareDappAccount, type NativeHardwareDappSigning, type NativeHardwareDappSession } from '../hardware/dappSigning.ts';
 import { createOwnedKeyringTransfer } from '../hardware/ownedKeyringTransfer.ts';
@@ -551,7 +554,8 @@ export function createKeyringRuntimeFactory(
         let preparedLedger: { account: IKeyringAccountState; generation: number; snapshot: NativeWalletCatalogueSnapshot } | undefined;
         const ledgerHost = createNativeLedgerHost(() => ledgerTransport);
         const openKeyring = (scope: State, trezorHost?: TrezorHost) => {
-          const options = { captureEvmSubmission: null, secretLifetime: 'operation' as const };
+          const options = { captureEvmSubmission: null, secretLifetime: 'operation' as const,
+            signP2MRPayment: bindP2MRPaymentSigner(dependencies.runSentryCrypto) };
           const instance = new sdk.HostKeyring(host, options, () => {
             const hardware = sdk.createLedgerHardware(ledgerHost);
             if (!trezorHost) return hardware;
@@ -2338,6 +2342,8 @@ export function createKeyringRuntimeFactory(
               network: bound.scope.network, nodeStorage: bound.storage, vaultHost: {...owned, crypto: () => crypto},
               vaultId: bound.scope.vaultId, readJson, walletAuthority, runCrypto,
               scope: {identity: crypto.randomUUID(), rootPublicIdentity: bound.rootPublicIdentity,
+                ...(selected.type === 'Imported' && account.xpub === account.address && isP2MRPaymentAddress(account.address, network) &&
+                  {selectedPaymentAddress: account.address}),
                 network: {chainId: network.chainId, kind: sdkNetwork.kind, url: network.endpoint}},
               async readSettings() {check(); const value = await storage.keyringStorage.get(settingsKey); check(); return value;},
               isAuthenticating: () => {
@@ -2456,6 +2462,7 @@ export function createKeyringRuntimeFactory(
                 assertCurrent();
               },
               derivePublicKey,
+              runCrypto: dependencies.runSentryCrypto,
               lifetime,
               network,
               async readSeed(assertCurrent, signal) {
@@ -3399,7 +3406,7 @@ export function createKeyringRuntimeFactory(
             const accountTarget = 'id' in request && !['select-network', 'remove-network'].includes(request.kind);
             const requiresUtxoApproval = request.kind === 'add-utxo-network' ||
               request.kind === 'edit-utxo-network' || request.kind === 'remove-utxo-network';
-            const fields = request.kind === 'import-ledger' || request.kind === 'import-trezor' || request.kind === 'create' || request.kind === 'create-smart' ? ['kind', 'label'] : request.kind === 'rename' ? ['kind', 'id', 'label']
+            const fields = request.kind === 'import-ledger' || request.kind === 'import-trezor' || request.kind === 'create' || request.kind === 'create-p2mr' || request.kind === 'create-smart' ? ['kind', 'label'] : request.kind === 'rename' ? ['kind', 'id', 'label']
               : request.kind === 'remove' ? ['kind', 'id'] : request.kind === 'save-network' ? ['kind', 'registration'] : requiresUtxoApproval ? ['kind'] : request.kind === 'select' || request.kind === 'select-network' || request.kind === 'remove-network' ? ['kind', 'id'] : [];
             if (!fields.length || Object.keys(request).sort().join(',') !== fields.sort().join(',') ||
                 (accountTarget && (typeof request.id !== 'string' || (() => { try { parseNativeAccountId(request.id); return false; } catch { return true; } })())) ||
@@ -3435,7 +3442,7 @@ export function createKeyringRuntimeFactory(
             const generationAtAdmission = revokeGeneration();
             let used = false;
             const cancellation = new AbortController();
-            const protectedAccount = request.kind === 'create' || request.kind === 'create-smart' || request.kind === 'remove';
+            const protectedAccount = request.kind === 'create' || request.kind === 'create-p2mr' || request.kind === 'create-smart' || request.kind === 'remove';
             let committing = false;
             return {
               cancel() { cancellation.abort(); if (!used && reserved === token) reserved = null; used = true; },
@@ -3472,6 +3479,28 @@ export function createKeyringRuntimeFactory(
                     if (!trezor || trezor.snapshot !== before) throw new KeyringRuntimeError('CANCELLED');
                     derived = { ...trezor.account, label: request.label };
                     mutation = { kind: 'import-trezor', account: derived } as const;
+                  } else if (request.kind === 'create-p2mr') {
+                    const network = findUtxoNetwork(before.active.networkId, before.utxoNetworks);
+                    if (!network || !p2mrPaymentNetwork(network) || !utxoRecords || !dependencies.utxoFetch || !dependencies.readUtxoBalance)
+                      throw new KeyringRuntimeError('NOT_READY');
+                    const read = createOwnedUtxoBlockbookRead({ kind: 'status', url: network.endpoint },
+                      cancellation.signal, guard, dependencies.utxoFetch);
+                    await read.assertP2MRPaymentActive(network.genesisHash);
+                    guard();
+                    const next = await withSoftwareSecret('account-change', cancellation.signal, guard, async () => {
+                      const { backup, paymentDerivationIndex } = await keyring.generateP2MRPaymentBackup();
+                      guard();
+                      const prepared = await importAccountWithRecovery(keyring, {
+                        secret: backup, label: request.label, network: { kind: 'syscoin', slip44: network.slip44 },
+                      }, guard);
+                      const account = { ...checkedUtxoImport(prepared.account, network, 'address'), paymentDerivationIndex };
+                      guard();
+                      committing = true;
+                      return catalogue.mutate(expectedRevision, { kind: 'import', account, recovery: prepared.recovery }, guard);
+                    }, null, null);
+                    guard();
+                    publishAccounts(next);
+                    return null;
                   } else if (request.kind === 'create') {
                     const created = await withSoftwareSecret('account-change', cancellation.signal, guard, async () => {
                       const account = await keyring.addNewAccount(request.label); guard();
@@ -3603,11 +3632,13 @@ export function createKeyringRuntimeFactory(
               const { privateKey, utxoAddressType } = normalizeUtxoImport(input);
               if (!supportsUtxoSoftwareCustody(network, utxoAddressType === 'p2tr' ? 1 : 0))
                 throw new KeyringRuntimeError('INVALID_INPUT');
+              if (isP2MRPaymentBackup(privateKey) && !p2mrPaymentNetwork(network))
+                throw new KeyringRuntimeError('INVALID_INPUT');
               guard();
               const account = await withSoftwareSecret('account-change', signal, guard,
                 () => ring.importAccount(privateKey, undefined, utxoAddressType ? { utxoAddressType } : undefined), null, null, { authentication, assertCurrent: checkOwnership }, true);
               guard();
-              return checkedUtxoImport(account, network, utxoAddressType ? 'address' : 'account').address;
+              return checkedUtxoImport(account, network, utxoAddressType || isP2MRPaymentBackup(privateKey) ? 'address' : 'account').address;
             } catch (cause) {
               guard();
               if (cause instanceof KeyringRuntimeError || cause && typeof cause === 'object' && secretAuthenticationRefusals.has(cause)) throw cause;
@@ -3643,6 +3674,7 @@ export function createKeyringRuntimeFactory(
               const key = utxo
                 ? normalizeUtxoImport({ privateKey: request.privateKey, utxoAddressType: request.utxoAddressType }).privateKey
                 : normalizeImportedKey(request.privateKey);
+              if (utxo && isP2MRPaymentBackup(key) && !p2mrPaymentNetwork(utxo)) throw new KeyringRuntimeError('INVALID_INPUT');
               const address = utxo ? normalizeUtxoAddress(request.expectedAddress, utxo) : importedKeyIdentity(key, 0).address;
               if (request.expectedAddress !== address) throw new Error('INVALID_INPUT');
               request = Object.freeze({ ...request, privateKey: key });
@@ -3690,7 +3722,7 @@ export function createKeyringRuntimeFactory(
                     guard();
                     const index = prepared.account.id;
                     const imported = utxo
-                      ? checkedUtxoImport(prepared.account, utxo, request.utxoAddressType ? 'address' : 'account')
+                      ? checkedUtxoImport(prepared.account, utxo, request.utxoAddressType || isP2MRPaymentBackup(request.privateKey) ? 'address' : 'account')
                       : checkedImported(prepared.account, request.privateKey, index);
                     if (imported.address !== request.expectedAddress) throw new KeyringRuntimeError('INVALID_INPUT');
                     committing = true;
@@ -7220,6 +7252,7 @@ export function createKeyringRuntimeFactory(
                           type,
                           address: account.address,
                           xpub: source.xpub,
+                          ...(source.paymentCommitment && { paymentCommitment: source.paymentCommitment }),
                           label: account.label,
                         }),
                       ];
@@ -7437,7 +7470,7 @@ export function createKeyringRuntimeFactory(
                 check();
                 if (type !== 'HDAccount' && type !== 'Imported') throw new KeyringRuntimeError('INVALID_INPUT');
                 if (utxo && type === 'Imported') {
-                  if (!extended && !script) throw new KeyringRuntimeError('CANCELLED');
+                  if (!extended && !script && !isP2MRPaymentAddress(scope.address, utxo)) throw new KeyringRuntimeError('CANCELLED');
                   checkedUtxoImport(state.accounts.Imported[scope.index]!, utxo, extended ? 'account' : 'address');
                 }
                 const stored = await storage.readState(); check();
@@ -7451,6 +7484,12 @@ export function createKeyringRuntimeFactory(
                     if (!isUtxoAccountPrivateKey(privateKey, utxo.testnet)) throw new KeyringRuntimeError('OPERATION_FAILED');
                     const result = ring.validateZprv(privateKey, sdkNetwork);
                     if (!result.isValid || !result.node || result.node.neutered().toBase58() !== xpub)
+                      throw new KeyringRuntimeError('OPERATION_FAILED');
+                    check();
+                    return privateKey;
+                  }
+                  if (isP2MRPaymentAddress(scope.address, utxo)) {
+                    if (!isP2MRPaymentBackup(privateKey) || (await previewP2MRPaymentBackup(privateKey, sdkNetwork)).address !== scope.address)
                       throw new KeyringRuntimeError('OPERATION_FAILED');
                     check();
                     return privateKey;
@@ -7476,7 +7515,7 @@ export function createKeyringRuntimeFactory(
             },
           },
           session: {
-            createWallet: (wordCount: GeneratedPhraseWordCount = 12) => run(async (captured) => {
+            createWallet: (wordCount: GeneratedPhraseWordCount = DEFAULT_GENERATED_PHRASE_WORD_COUNT) => run(async (captured) => {
               current(captured);
               if (!isGeneratedPhraseWordCount(wordCount)) throw new KeyringRuntimeError('INVALID_INPUT');
               const phrase = keyring.createNewSeed(wordCount);

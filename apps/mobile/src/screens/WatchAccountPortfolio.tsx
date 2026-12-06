@@ -1,3 +1,6 @@
+import type { NativeAccountView } from '../custody/accounts';
+import { p2mrAddressChain } from '../../../../source/shared/p2mrPublication';
+import { useNativeP2MRPublication } from './useNativeP2MRPublication';
 import { WalletBackHandler as BackHandler } from '../ui/WalletBackHandler';
 import { CopyableAddress } from './CopyableAddress';
 import { nativeI18n, useNativeTranslation } from '../platform/localization';
@@ -24,7 +27,8 @@ import type { ShellLeafNavigation } from './RealAppShell';
 const t = nativeI18n.t.bind(nativeI18n);
 
 /** Public observation only: this component never receives native custody. */
-export function WatchAccountPortfolio({ authority, onAccounts, onExit, onLock, navigation }: {
+export function WatchAccountPortfolio({ authority, getP2MRPaymentActive, onAccounts, onExit, onLock, navigation }: {
+  getP2MRPaymentActive?: NativeAccountView['getP2MRPaymentActive'];
   authority: WatchOnlyAuthority; onAccounts(): void; onExit(): void; onLock(): void; navigation?: ShellLeafNavigation;
 }) {
   useNativeTranslation();
@@ -65,16 +69,19 @@ export function WatchAccountPortfolio({ authority, onAccounts, onExit, onLock, n
   const account = snapshot.accounts.find((entry) => entry.id === snapshot.selectedAccountId);
   const network = authority.getNetwork(snapshot.selectedNetworkId);
   const address = account?.addresses[network.id];
-  const receiving = mode === 'receive' && snapshot.status === 'ready' && snapshot.capabilities.receive && !!address;
+  const publication = useNativeP2MRPublication(address, JSON.stringify([snapshot.generation, mode, account?.id, network.id]), getP2MRPaymentActive);
+  const canReceive = snapshot.capabilities.receive && publication.canShow(address);
+  const receiving = mode === 'receive' && snapshot.status === 'ready' && canReceive && !!address;
   const current = (generation: number) => lifecycle.current.alive && AppState.currentState === 'active' && authority.getSnapshot().generation === generation && authority.getSnapshot().status === 'ready';
   const publicAction = async (kind: 'copy' | 'share' | 'faucet') => {
-    if (!address || !snapshot.capabilities.receive || lifecycle.current.busy || AppState.currentState !== 'active') return;
+    if (!address || !canReceive || lifecycle.current.busy || AppState.currentState !== 'active') return;
     if (kind === 'faucet' && AppState.currentState !== 'active') return;
     const generation = snapshot.generation;
     const action = ++lifecycle.current.action;
     lifecycle.current.busy = true; setBusy(true); setOpeningFaucet(kind === 'faucet'); setFeedback(''); setFeedbackError(false);
     try {
-      if (!current(generation)) return;
+      if (p2mrAddressChain(address) && !(await publication.check())) return;
+      if (!current(generation) || lifecycle.current.action !== action) return;
       if (kind === 'copy') { if (await Clipboard.setStringAsync(address) === false) throw new Error('Copy failed'); }
       else if (kind === 'share') { const result = await Share.share({ title: t('mobile.activityViews.watchAccountPortfolio.receiveTitle', { network: network.name }), message: t('mobile.activityViews.watchAccountPortfolio.shareAddressMessage', { network: network.name, symbol: network.symbol, address }) }); if (result?.action !== Share.sharedAction) return; }
       else await openTestnetFaucet(getNativeNetwork(network.id), (url) => Linking.openURL(url), () => {
@@ -97,7 +104,7 @@ export function WatchAccountPortfolio({ authority, onAccounts, onExit, onLock, n
   const pendingAmount = pending === null ? null : formatBalanceDelta(pending, network.decimals);
   const loading = snapshot.balance.status === 'loading';
   const back = () => { invalidateActions(); if (!handleBack()) onExit(); };
-  const receive = () => { if (!current(snapshot.generation) || !snapshot.capabilities.receive || !address) return; navigation?.beginNavigation(); receiveReturn.current = mode === 'asset' ? 'asset' : 'home'; invalidateActions(); setMode('receive'); };
+  const receive = () => { if (!current(snapshot.generation) || !canReceive || !address) return; navigation?.beginNavigation(); receiveReturn.current = mode === 'asset' ? 'asset' : 'home'; invalidateActions(); setMode('receive'); };
   const faucetCard = address && network.kind === 'evm' && <TestnetFaucetCard registration={getNativeNetwork(network.id)} busy={busy} opening={openingFaucet} onCopy={mode === 'receive' ? undefined : () => void publicAction('copy')} onOpen={() => void publicAction('faucet')} />;
   const feedbackView = !!feedback && <Text accessibilityRole={feedbackError ? 'alert' : undefined} accessibilityLiveRegion="polite" style={[s.feedback, feedbackError && { color: colors.red }]}>{feedback}</Text>;
   return <SafeAreaView style={s.safe} edges={navigation && mode === 'home' && !tokenTitle ? ['top'] : ['top', 'bottom']}>
@@ -138,7 +145,7 @@ export function WatchAccountPortfolio({ authority, onAccounts, onExit, onLock, n
           <Button title={t('buttons.receive')} icon="arrow-down-left" size="compact" onPress={receive} />
           {mode === 'asset' ? <>
             <AssetMarketCard asset={{ kind: 'native', networkId: network.id, registration: quoteNetwork }} />
-            <Card style={s.identity}><Text style={s.label}>{account.name}</Text><CopyableAddress address={address} style={s.address} disabled={busy} onCopy={() => void publicAction('copy')} /></Card>
+            <Card style={s.identity}><Text style={s.label}>{account.name}</Text>{publication.canShow(address) && <CopyableAddress address={address} style={s.address} disabled={busy} onCopy={() => void publicAction('copy')} />}</Card>
           </> : <View style={s.assetList}>
             <Text accessibilityRole="header" style={s.assetHeading}>{t('buttons.assets')}</Text>
             <Card><Row title={network.symbol} subtitle={network.name} icon={<Coin id={utxo ? network.symbol : network.id} fallbackSymbol={utxo ? network.symbol : undefined} size={32} />}

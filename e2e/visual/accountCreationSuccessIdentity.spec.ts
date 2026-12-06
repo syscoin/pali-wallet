@@ -14,6 +14,7 @@ import { extensionEvidence } from '../harness/testDappConformance';
 import {
   startUtxoFixtureServer,
   UTXO_FIXTURE_SEED,
+  utxoFixtureStatus,
 } from '../harness/utxoFixture';
 import { isOfflineWalletReleaseAbort } from '../harness/walletReleaseFixture';
 
@@ -497,14 +498,7 @@ for (const viewport of [
             ['/api/v2', '/api/v2/'].includes(url.pathname) &&
             !url.search
           )
-            body = {
-              blockbook: {
-                coin: 'Syscoin Testnet',
-                inSync: true,
-                bestHeight: 1,
-              },
-              backend: { chain: 'test', blocks: 1 },
-            };
+            body = utxoFixtureStatus();
           if (match) {
             const identifier = decodeURIComponent(match[2]);
             const initial =

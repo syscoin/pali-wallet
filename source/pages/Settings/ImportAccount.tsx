@@ -27,12 +27,14 @@ const ImportAccountView = () => {
     const prefix = privKey.substring(0, 4);
     return (
       !hasBip84UtxoPrivateKeyPrefix(privKey) &&
+      !privKey.startsWith('syspqkey1:') &&
       !['xprv', 'tprv'].includes(prefix) &&
       !privKey.startsWith('0x') &&
       !/^[0-9a-fA-F]{64}$/.test(privKey)
     );
   }, form);
   const [validPrivateKey, setValidPrivateKey] = useState(false);
+  const [p2mrPreview, setP2mrPreview] = useState<string | null>(null);
   const location = useLocation();
 
   //* States
@@ -117,6 +119,7 @@ const ImportAccountView = () => {
     validationRevision.current += 1;
     setValidPrivateKey(false);
     setValidIdentifier(false);
+    setP2mrPreview(null);
     if (form.getFieldValue('privKey'))
       void form.validateFields(['privKey']).catch(() => undefined);
   }, [form, inputScope]);
@@ -136,6 +139,7 @@ const ImportAccountView = () => {
     // A draft entered as a secret remains masked on switching modes
     // until it is cleared, or the user explicitly reveals it.
     if (!watchOnly || !value) setPublicDraft(watchOnly);
+    setP2mrPreview(null);
     validationRevision.current += 1;
     setValidPrivateKey(false);
     setValidIdentifier(false);
@@ -180,7 +184,9 @@ const ImportAccountView = () => {
           : [
               inputValue,
               optionalLabel,
-              isBitcoinBased && !hasBip84UtxoPrivateKeyPrefix(inputValue)
+              isBitcoinBased &&
+              !hasBip84UtxoPrivateKeyPrefix(inputValue) &&
+              !inputValue.startsWith('syspqkey1:')
                 ? { utxoAddressType: selectedUtxoAddressType }
                 : undefined,
             ]
@@ -350,6 +356,32 @@ const ImportAccountView = () => {
                     );
                   }
                   if (!watchOnly) {
+                    if (value.startsWith('syspqkey1:')) {
+                      try {
+                        const preview = (await controllerEmitter(
+                          ['wallet', 'previewP2MRPaymentBackup'],
+                          [value]
+                        )) as { address?: string };
+                        if (!isCurrent())
+                          return Promise.reject(
+                            new Error(t('settings.invalidPrivateKeyFormat'))
+                          );
+                        if (typeof preview?.address !== 'string')
+                          throw new Error('Invalid P2MR payment backup');
+                        setP2mrPreview(preview.address);
+                        setValidPrivateKey(true);
+                        setValidIdentifier(false);
+                        return Promise.resolve();
+                      } catch {
+                        if (isCurrent()) {
+                          setP2mrPreview(null);
+                          setValidPrivateKey(false);
+                        }
+                        return Promise.reject(
+                          new Error(t('settings.invalidPrivateKeyFormat'))
+                        );
+                      }
+                    }
                     const isValid = await validatePrivateKeyValue(
                       typeof value === 'string' ? value : '',
                       isBitcoinBased,
@@ -466,6 +498,17 @@ const ImportAccountView = () => {
               id="import-account-identifier"
             />
           </Form.Item>
+          {p2mrPreview && !watchOnly && (
+            <p
+              className="mb-2 break-all text-left text-sm text-white"
+              data-testid="p2mr-payment-preview"
+            >
+              {t('settings.p2mrPaymentPreview', {
+                network: activeNetwork.label,
+                address: p2mrPreview,
+              })}
+            </p>
+          )}
           <PageActionFooter
             error={
               visibleImportError ? (

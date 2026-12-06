@@ -3,6 +3,7 @@ import { bufferUtils as syscoinBufferUtils } from 'syscointx-js';
 
 import { SYSX_ASSET_GUID } from '../shared/syscoinAssetIds.ts';
 
+import { isP2MRScript } from './p2mrPaymentPsbt.ts';
 import type { Transaction } from 'bitcoinjs-lib';
 
 export const ALLOCATION_BURN_TO_SYSCOIN_VERSION = 138;
@@ -386,7 +387,8 @@ export const resolvePreviousTransactions = async (
   fetchRawTransaction: RawTransactionFetcher,
   maxRawBytes?: number,
   onFundingProgress?: FundingProgress,
-  schedule: FundingReadSchedule = 'interactive'
+  schedule: FundingReadSchedule = 'interactive',
+  reviewedParents?: ReadonlyMap<string, Transaction>
 ): Promise<Transaction[]> => {
   const previousTransactions = new Array(psbt.txInputs.length);
   const remoteInputIndexesByTxid = new Map<string, number[]>();
@@ -403,6 +405,14 @@ export const resolvePreviousTransactions = async (
     }
 
     const previousTxid = Buffer.from(txInput.hash).reverse().toString('hex');
+    if (reviewedParents) {
+      const parent = reviewedParents.get(previousTxid);
+      if (!parent)
+        throw new Error(`Missing reviewed parent for PSBT input ${inputIndex}`);
+      verifyPreviousTransaction(psbt, inputIndex, parent);
+      previousTransactions[inputIndex] = parent;
+      return;
+    }
     const inputIndexes = remoteInputIndexesByTxid.get(previousTxid);
     if (inputIndexes) {
       inputIndexes.push(inputIndex);
@@ -602,11 +612,12 @@ export const getSyscoinPsbtValueSummary = (
     if (inputValue === undefined) {
       throw new Error(`Unable to verify PSBT input ${index}`);
     }
-    const isTaproot =
+    const supportsDefaultSighash =
       inputScript instanceof Uint8Array &&
-      inputScript.length === 34 &&
-      inputScript[0] === syscoinUtils.bitcoinjs.opcodes.OP_1 &&
-      inputScript[1] === 32;
+      (isP2MRScript(inputScript) ||
+        (inputScript.length === 34 &&
+          inputScript[0] === syscoinUtils.bitcoinjs.opcodes.OP_1 &&
+          inputScript[1] === 32));
     const baseSighashType =
       input.sighashType === undefined
         ? undefined
@@ -616,7 +627,7 @@ export const getSyscoinPsbtValueSummary = (
       input.sighashType !== undefined &&
       baseSighashType !== syscoinUtils.bitcoinjs.Transaction.SIGHASH_ALL &&
       !(
-        isTaproot &&
+        supportsDefaultSighash &&
         input.sighashType === syscoinUtils.bitcoinjs.Transaction.SIGHASH_DEFAULT
       )
     ) {
@@ -693,7 +704,9 @@ export const getVerifiedSyscoinPsbtValueSummary = async (
   psbt: any,
   fetchRawTransaction: RawTransactionFetcher,
   onFundingProgress?: FundingProgress,
-  schedule: FundingReadSchedule = 'interactive'
+  schedule: FundingReadSchedule = 'interactive',
+  reviewedParents?: ReadonlyMap<string, Transaction>,
+  onVerifiedParents?: (parents: readonly Transaction[]) => void
 ): Promise<
   ReturnType<typeof getSyscoinPsbtValueSummary> & {
     inputAssets: ISyscoinPsbtInputAsset[];
@@ -706,7 +719,8 @@ export const getVerifiedSyscoinPsbtValueSummary = async (
     fetchRawTransaction,
     undefined,
     onFundingProgress,
-    schedule
+    schedule,
+    reviewedParents
   );
   const summary = getSyscoinPsbtValueSummary(psbt, previousTransactions);
   const transaction = psbt.extractTransaction(true, true);
@@ -720,6 +734,7 @@ export const getVerifiedSyscoinPsbtValueSummary = async (
   const inputOutputs = previousTransactions.map(
     (previous, index) => previous.outs[psbt.txInputs[index].index]!
   );
+  onVerifiedParents?.(previousTransactions);
   return {
     ...summary,
     inputAssets,

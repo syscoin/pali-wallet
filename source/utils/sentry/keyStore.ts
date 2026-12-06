@@ -13,6 +13,7 @@ const readSentryKeyBucket = async (key: string) =>
   (await chromeStorage.getItems([key]))[key];
 
 export const {
+  ownerDisclosure,
   getSentryVaultId,
   listSentryKeys,
   loadSentryKey,

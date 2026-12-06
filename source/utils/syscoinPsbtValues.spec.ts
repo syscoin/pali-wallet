@@ -1066,37 +1066,53 @@ describe('Syscoin PSBT value summary', () => {
   });
 
   it.each([
-    syscoinUtils.bitcoinjs.Transaction.SIGHASH_DEFAULT,
-    syscoinUtils.bitcoinjs.Transaction.SIGHASH_ALL |
-      syscoinUtils.bitcoinjs.Transaction.SIGHASH_ANYONECANPAY,
-  ])('allows output-binding Taproot sighash %s', async (sighashType) => {
-    const taprootScript = Buffer.concat([
-      Buffer.from([syscoinUtils.bitcoinjs.opcodes.OP_1, 32]),
-      Buffer.alloc(32, 1),
-    ]);
-    const previousTransaction = emptyTransaction();
-    previousTransaction.addInput(Buffer.alloc(32), 0xffffffff);
-    previousTransaction.addOutput(taprootScript, BigInt(1000));
-    const psbt = new syscoinUtils.bitcoinjs.Psbt({
-      network: syscoinUtils.syscoinNetworks.testnet,
-    });
-    psbt.addInput({
-      hash: previousTransaction.getHash(),
-      index: 0,
-      nonWitnessUtxo: previousTransaction.toBuffer(),
-    });
-    // bip174's updater rejects an explicit zero even though zero is the
-    // serialized Taproot SIGHASH_DEFAULT value accepted in parsed PSBTs.
-    psbt.data.inputs[0].sighashType = sighashType;
-    psbt.addOutput({ script: taprootScript, value: BigInt(900) });
-    const parsedPsbt = syscoinUtils.bitcoinjs.Psbt.fromBuffer(psbt.toBuffer(), {
-      network: syscoinUtils.syscoinNetworks.testnet,
-    });
+    [
+      syscoinUtils.bitcoinjs.opcodes.OP_1,
+      syscoinUtils.bitcoinjs.Transaction.SIGHASH_DEFAULT,
+    ],
+    [
+      syscoinUtils.bitcoinjs.opcodes.OP_1,
+      syscoinUtils.bitcoinjs.Transaction.SIGHASH_ALL |
+        syscoinUtils.bitcoinjs.Transaction.SIGHASH_ANYONECANPAY,
+    ],
+    [
+      syscoinUtils.bitcoinjs.opcodes.OP_2,
+      syscoinUtils.bitcoinjs.Transaction.SIGHASH_DEFAULT,
+    ],
+  ])(
+    'allows output-binding witness opcode %s sighash %s',
+    async (opcode, sighashType) => {
+      const paymentScript = Buffer.concat([
+        Buffer.from([opcode, 32]),
+        Buffer.alloc(32, 1),
+      ]);
+      const previousTransaction = emptyTransaction();
+      previousTransaction.addInput(Buffer.alloc(32), 0xffffffff);
+      previousTransaction.addOutput(paymentScript, BigInt(1000));
+      const psbt = new syscoinUtils.bitcoinjs.Psbt({
+        network: syscoinUtils.syscoinNetworks.testnet,
+      });
+      psbt.addInput({
+        hash: previousTransaction.getHash(),
+        index: 0,
+        nonWitnessUtxo: previousTransaction.toBuffer(),
+      });
+      // bip174's updater rejects an explicit zero even though zero is the
+      // serialized SIGHASH_DEFAULT value accepted in parsed PSBTs.
+      psbt.data.inputs[0].sighashType = sighashType;
+      psbt.addOutput({ script: paymentScript, value: BigInt(900) });
+      const parsedPsbt = syscoinUtils.bitcoinjs.Psbt.fromBuffer(
+        psbt.toBuffer(),
+        {
+          network: syscoinUtils.syscoinNetworks.testnet,
+        }
+      );
 
-    await expect(
-      getVerifiedSyscoinPsbtValueSummary(parsedPsbt, jest.fn())
-    ).resolves.toMatchObject({ feeSatoshis: '100', inputAssets: [] });
-  });
+      await expect(
+        getVerifiedSyscoinPsbtValueSummary(parsedPsbt, jest.fn())
+      ).resolves.toMatchObject({ feeSatoshis: '100', inputAssets: [] });
+    }
+  );
 
   it('conserves unrelated asset inputs even in a v139 transaction', async () => {
     const { psbt } = createAssetBearingV139Psbt({

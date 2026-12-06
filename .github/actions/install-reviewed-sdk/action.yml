@@ -1,0 +1,18 @@
+name: Install reviewed SDK tarballs
+description: Verify the PR SDK packages against the consumer lock before dependency installation.
+inputs:
+  manager:
+    description: Package manager used by the consumer job.
+    default: npm
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        name: reviewed-native-sdk
+        path: ${{ runner.temp }}/reviewed-sdk
+    - shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        SDK_MANAGER: ${{ inputs.manager }}
+      run: node .github/scripts/cache-reviewed-native-sdk.cjs "$RUNNER_TEMP/reviewed-sdk" "$SDK_MANAGER"

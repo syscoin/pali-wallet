@@ -1,3 +1,4 @@
+import { projectPaymentCommitment } from '../../../../source/shared/p2mrPaymentCommitment.ts';
 import { UTXO_ACTIVITY_LIMITS } from '../core/utxoActivity.ts';
 import type { DappSyscoinReadRequest } from '../../../../source/shared/dappSyscoinReads.ts';
 import { projectDappSyscoinTransactions } from '../../../../source/shared/dappSyscoinReads.ts';
@@ -9,12 +10,13 @@ import type { NativeConnectionAccount } from '../connections/host.ts';
 import { findUtxoNetwork, getUtxoSdkNetwork, resolveUtxoNetwork, type UtxoNetwork } from '../core/utxoNetworks.ts';
 import { parseUtxoPublicIdentifier } from '../core/utxoIdentifier.ts';
 import { normalizeUtxoAddress } from '../core/utxoAddresses.ts';
-import { openUtxoReadSession } from '../core/utxoReadSession.ts';
+import { openUtxoReadSession, readNativeP2MRPaymentActive } from '../core/utxoReadSession.ts';
 import type { NativeCustodyAuthority } from './authority.ts';
 
 export type NativeConnectionUtxoHost = Readonly<{
   registration(): UtxoNetwork;
   anchor(xpub: string): string;
+  assertPaymentPublication?(address: string, signal: AbortSignal, assertCurrent: () => void): Promise<void>;
   read(request: DappSyscoinReadRequest, owner: NativeConnectionAccount, signal: AbortSignal, assertCurrent: () => void): Promise<unknown>;
 }>;
 export type NativeConnectionUtxoPublicMethod = 'getChangeAddress' | 'getCurrentAddressPubkey' | 'getBip32Path';
@@ -34,6 +36,12 @@ export function createNativeDappSyscoinHost(ports: Readonly<{
   };
   const history = createBlockbookAccountHistory(async () => { throw new Error('An owned history read is required'); });
   return Object.freeze({ registration, anchor: xpub => parseUtxoPublicIdentifier(xpub, registration()).address,
+    async assertPaymentPublication(address, signal, assertCurrent) {
+      const network = registration(), captured = JSON.stringify(network);
+      const check = () => { assertCurrent(); if (signal.aborted || JSON.stringify(registration()) !== captured) throw new Error('CONTEXT_CHANGED'); };
+      if (!(await readNativeP2MRPaymentActive(network, address, signal, check, ports.fetch))) throw new Error('Payment preparation is inactive');
+      check();
+    },
     async read(request, owner, signal, assertCurrent) {
       const network = registration(), captured = JSON.stringify(network);
       const check = () => { assertCurrent(); if (signal.aborted || JSON.stringify(registration()) !== captured) throw new Error('CONTEXT_CHANGED'); };
@@ -42,7 +50,11 @@ export function createNativeDappSyscoinHost(ports: Readonly<{
       if (account.identifier !== owner.xpub) throw new Error('CONTEXT_CHANGED');
       switch (request.method) {
         case 'sys_requestAccounts': return [owner.address];
-        case 'sys_getAccount': return { id: owner.index, label: owner.label, address: owner.address, xpub: owner.xpub };
+        case 'wallet_getAccount':
+        case 'sys_getAccount': {
+          const paymentCommitment = projectPaymentCommitment({ ...owner, isImported: owner.type === 'Imported' }, { ...network, kind: 'syscoin' });
+          return { id: owner.index, label: owner.label, address: owner.address, xpub: owner.xpub, ...(paymentCommitment && { paymentCommitment }) };
+        }
         case 'sys_isConnected': return true;
         case 'sys_getNetwork': return getUtxoSdkNetwork(network);
         case 'sys_getPublicKey': return owner.xpub;

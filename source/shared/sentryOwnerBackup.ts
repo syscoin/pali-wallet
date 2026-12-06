@@ -1,0 +1,24 @@
+/** Core's dumppqkey format. Offsets below are in bytes, before the checksum. */
+export const CORE_OWNER_PREFIX = 'syspqkey1:';
+export const CORE_OWNER_MASTER_OFFSET = 7 + 32;
+export const CORE_OWNER_MASTER_END = CORE_OWNER_MASTER_OFFSET + 64;
+const checkedBytes = CORE_OWNER_MASTER_END + 4;
+export const CORE_OWNER_PATH_BYTES = 32 + 32 + 4 + 32;
+export const CORE_OWNER_BACKUP_MAX =
+  CORE_OWNER_PREFIX.length + 2 * (checkedBytes + CORE_OWNER_PATH_BYTES + 1);
+
+// Shape only. The signing worker checks the role, contents, checksum and network.
+export function isCoreOwnerBackup(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.startsWith(CORE_OWNER_PREFIX))
+    return false;
+  const bytes = (value.length - CORE_OWNER_PREFIX.length) / 2;
+  return (
+    [
+      checkedBytes,
+      checkedBytes + 1,
+      checkedBytes + CORE_OWNER_PATH_BYTES,
+      checkedBytes + CORE_OWNER_PATH_BYTES + 1,
+    ].includes(bytes) &&
+    /^[0-9a-f]+$/i.test(value.slice(CORE_OWNER_PREFIX.length))
+  );
+}

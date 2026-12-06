@@ -21,6 +21,7 @@ import {
   refineNativeEvmMaximum,
 } from '../../shared/evmNativeMaximum';
 import { getEvmTransferCost } from '../../shared/evmTransferCost';
+import { usesP2MRPaymentSigner } from '../../shared/p2mrPaymentAddress';
 import { SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED } from '../../shared/smartAccountFeeQuote';
 import {
   isUtxoFundingError,
@@ -229,6 +230,12 @@ export const SendConfirm = () => {
   const [capacityNotice, setCapacityNotice] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
+  const isPaymentSigner = usesP2MRPaymentSigner(
+    activeAccountMeta.type,
+    activeAccount,
+    activeNetwork
+  );
+  const [paymentSigning, setPaymentSigning] = useState(false);
   const [signingAuthenticator, setSigningAuthenticator] =
     useState<SmartAccountValidatorModule['id']>();
   const [customFee, setCustomFee] = useState<ICustomFeeParams>({
@@ -1485,6 +1492,7 @@ export const SendConfirm = () => {
         // SYSCOIN/UTXO TRANSACTIONS
         case TransactionType.UTXO:
           try {
+            setPaymentSigning(isPaymentSigner);
             // Use atomic wrapper for all wallets
             await submitEmitter(
               ['wallet', 'signSendAndSaveTransaction'],
@@ -1499,8 +1507,10 @@ export const SendConfirm = () => {
                   isLedger: activeAccount.isLedgerWallet,
                 },
               ],
-              activeAccount.isTrezorWallet || activeAccount.isLedgerWallet
-                ? 300000 // 5 minutes timeout for hardware wallet operations
+              activeAccount.isTrezorWallet ||
+                activeAccount.isLedgerWallet ||
+                isPaymentSigner
+                ? 300_000
                 : SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS
             );
 
@@ -1546,6 +1556,8 @@ export const SendConfirm = () => {
             }
 
             setLoading(false);
+          } finally {
+            setPaymentSigning(false);
           }
           break;
 
@@ -3123,9 +3135,14 @@ export const SendConfirm = () => {
             show={loading}
             waitingForPasskey={signingAuthenticator === 'p256-webauthn'}
           />
+          {isPaymentSigner && isBitcoinBased && (
+            <p className="text-center text-sm text-content-secondary">
+              {t('settings.p2mrSigningConsent')}
+            </p>
+          )}
           <PqSigningOverlay
-            expectedSeconds={90}
-            show={signingAuthenticator === 'slh-dsa'}
+            expectedSeconds={paymentSigning ? undefined : 90}
+            show={paymentSigning || signingAuthenticator === 'slh-dsa'}
             subtitle={t('settings.slhDsaSigningOverlayDescription')}
             title={t('settings.slhDsaSigningInProgress')}
             warningSeconds={180}

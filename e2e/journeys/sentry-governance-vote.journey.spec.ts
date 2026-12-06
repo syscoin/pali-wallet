@@ -164,7 +164,12 @@ test('Pali reviews and signs exact legacy governance votes without disclosing ke
         expect(
           (await providerRequest(page, 'sys_getSentryCapabilities'))
             .governanceVote
-        ).toEqual({ scheme: 'secp256k1', signal: 'funding', maxNodes: 20 });
+        ).toEqual({
+          scheme: 'secp256k1',
+          schemes: ['secp256k1', 'slh-dsa-shake-128s'],
+          signal: 'funding',
+          maxNodes: 20,
+        });
         return fixtureRoutes;
       }
     );

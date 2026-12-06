@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import path from 'path';
 
+import { SENTRY_NETWORKS } from '../../source/shared/sentryNetworks';
 import { E2E_CONFIG } from '../harness/config';
 import { PaliWallet } from '../harness/pali';
 import {
@@ -103,6 +104,32 @@ test('Sentry operator custody stays local, survives locking, and fits short wind
         await expect(
           page.getByText('No Sentry keys imported on this network.')
         ).toBeVisible();
+      }
+    );
+    await wallet.step(
+      'preview a payment backup after Chrome activates the wallet worker',
+      async () => {
+        const sdk = await import('@sidhujag/sysweb3-sentry/p2mr');
+        const key = await sdk.p2mrPaymentBackupFromSeed(
+          new Uint8Array(48).fill(1)
+        );
+        const network = SENTRY_NETWORKS.testnet;
+        const address = sdk.sentryP2MRAddress(
+          sdk.paymentP2MRRoot(network.genesisHash, key.publicKey),
+          network.encoding.bech32Hrp
+        );
+        const result = await page.evaluate(
+          (backup) =>
+            chrome.runtime.sendMessage({
+              type: 'CONTROLLER_ACTION',
+              data: {
+                methods: ['wallet', 'previewP2MRPaymentBackup'],
+                params: [backup],
+              },
+            }),
+          key.backup
+        );
+        expect(result).toEqual({ address });
       }
     );
     await wallet.step(
@@ -262,13 +289,22 @@ for (const scheme of ['bls-basic', 'slh-dsa-shake-128s'] as const) {
       ...(scheme === 'slh-dsa-shake-128s'
         ? {
             globalKeyVersion: 1,
+            pqOwnerRecord: {
+              commitment: sdk.sentryP2MRRoot(
+                chain.genesisHash,
+                'owner',
+                '61'.repeat(32)
+              ),
+              keyVersion: 1,
+              activatedHeight: 1000,
+            },
             pqRecord: {
               version: 1,
               profile: 1,
               keyVersion: 1,
               publicKey: key.publicKey,
               childKeyCommitmentHex:
-                '01000100eb0010000100000064000000' +
+                '01000200eb0010000100000064000000' +
                 '66'.repeat(32) +
                 '77'.repeat(32),
               activatedHeight: 1000,

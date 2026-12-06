@@ -167,7 +167,7 @@ test('regenerating a phrase requires fresh acknowledgement and exact-word confir
               exact: true,
             })
             .click();
-          await expect(page.locator('.select-none p')).toHaveCount(12);
+          await expect(page.locator('.select-none p')).toHaveCount(24);
         }
       );
       const digest = () =>
@@ -200,7 +200,7 @@ test('regenerating a phrase requires fresh acknowledgement and exact-word confir
               exact: true,
             })
             .click();
-          await expect(page.locator('.select-none p')).toHaveCount(12);
+          await expect(page.locator('.select-none p')).toHaveCount(24);
           await expect.poll(digest).not.toBe(before);
           observations.checkedAfterRegenerate = await check.isChecked();
           await expect(check).not.toBeChecked();
@@ -208,7 +208,7 @@ test('regenerating a phrase requires fresh acknowledgement and exact-word confir
           await capture(page, info, 'regenerated-acknowledgement');
           await check.check();
           await page.locator('#unlock-btn').click();
-          await expect(page.locator('button.min-w-xs')).toHaveCount(12);
+          await expect(page.locator('button.min-w-xs')).toHaveCount(24);
           observations.challengeRequiredBeforeWalletCreation = true;
         }
       );

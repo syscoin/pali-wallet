@@ -37,7 +37,7 @@ test('BLS management links the node and preserves operator authorization through
     cwd: backendRoot,
     encoding: 'utf8',
   }).trim();
-  expect(backendRevision).toBe('4312e660cfa9a06a03a398cecf40a87c904bb095');
+  expect(backendRevision).toBe('b2620086d2cd01abdaad2ac6bc16b0d2a6798d9b');
   const { createSentryAdapter } = require(path.join(
     backendRoot,
     'lib/sentryAdapter'
@@ -153,6 +153,7 @@ test('BLS management links the node and preserves operator authorization through
           collateralHash: fixture.parentTxs[1].getId(),
           collateralIndex: 0,
           state: {
+            registeredHeight: 80,
             pubKeyOperator: operator.publicKey,
             ownerAddress: addressFor(owner),
             votingAddress: fixture.userAddress,

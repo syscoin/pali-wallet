@@ -597,7 +597,7 @@ for (const wordCount of [12, 24] as const) {
     const backup = new SeedBackupFlow(original, () => runtime.backup);
     try {
       await original.initialize();
-      await original.create(wordCount === 12 ? undefined : wordCount);
+      await original.create(wordCount === 24 ? undefined : wordCount);
       const address = original.getSnapshot().account?.address;
       assert.ok(address);
       const presentation = await backup.begin({ method: 'device' });

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { SentryManagementFields } from 'components/TransactionDetails/SentryManagementFields';
 import { Button, Icon, PageActionFooter } from 'components/index';
 import { useQueryData, useUtils } from 'hooks/index';
 import { useController } from 'hooks/useController';
@@ -99,7 +100,7 @@ const SentryOperation = () => {
       inFlight.current ||
       !approval ||
       !password ||
-      !keyId ||
+      (!approval?.fundingOnly && !keyId) ||
       connectionUnavailable ||
       !isUnlocked
     )
@@ -107,7 +108,7 @@ const SentryOperation = () => {
     const selectedKey = approval.keys.find(
       (key) => `${key.id}:${key.authorizationId || ''}` === keyId
     );
-    if (!selectedKey) return;
+    if (!selectedKey && !approval.fundingOnly) return;
     const job = Symbol('sentry-authorization');
     inFlight.current = job;
     setBusy(true);
@@ -117,9 +118,9 @@ const SentryOperation = () => {
         [
           {
             id: sentryApprovalId,
-            keyId: selectedKey.id,
+            keyId: selectedKey?.id ?? '',
             password,
-            ...(selectedKey.authorizationId
+            ...(selectedKey?.authorizationId
               ? { authorizationId: selectedKey.authorizationId }
               : {}),
           },
@@ -246,20 +247,15 @@ const SentryOperation = () => {
           )}
           {managementReview && (
             <section className="min-w-0 rounded-xl border border-brand-blue600 p-4">
-              <dl className="space-y-3">
-                {Object.entries(managementReview.fields)
-                  .filter(([, value]) => value !== '')
-                  .map(([field, value]) => (
-                    <div key={field}>
-                      <dt className="text-sm text-brand-gray200">
-                        {field.replace(/([A-Z])/g, ' $1')}
-                      </dt>
-                      <dd className="mt-1 break-all font-mono text-xs">
-                        {value}
-                      </dd>
-                    </div>
-                  ))}
-              </dl>
+              <div className="space-y-3">
+                <SentryManagementFields
+                  fields={Object.fromEntries(
+                    Object.entries(managementReview.fields).filter(
+                      ([, value]) => value !== ''
+                    )
+                  )}
+                />
+              </div>
               <h3 className="mt-4 text-sm font-medium">
                 {t('sentry.requiredNodeAuthorizations')}
               </h3>
@@ -292,7 +288,7 @@ const SentryOperation = () => {
                 </div>
               ))}
           </section>
-          {!approval.keys.length ? (
+          {!approval.keys.length && !approval.fundingOnly ? (
             <p role="alert" className="text-sm text-warning-error">
               {serviceReview
                 ? t('sentry.theRegisteredOperatorKeyIsNotInThis')
@@ -301,24 +297,26 @@ const SentryOperation = () => {
             </p>
           ) : (
             <>
-              <label className="text-sm">
-                {t('sentry.nodeAuthorityKey')}
-                <select
-                  className="mt-2 min-h-11 w-full rounded-xl border border-fields-input-border bg-bkg-1 p-3"
-                  value={keyId}
-                  disabled={busy}
-                  onChange={(e) => setKeyId(e.target.value)}
-                >
-                  {approval.keys.map((key) => (
-                    <option
-                      key={`${key.id}:${key.authorizationId || ''}`}
-                      value={`${key.id}:${key.authorizationId || ''}`}
-                    >
-                      {key.label} · {key.authorizationId || key.role}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {!approval.fundingOnly && (
+                <label className="text-sm">
+                  {t('sentry.nodeAuthorityKey')}
+                  <select
+                    className="mt-2 min-h-11 w-full rounded-xl border border-fields-input-border bg-bkg-1 p-3"
+                    value={keyId}
+                    disabled={busy}
+                    onChange={(e) => setKeyId(e.target.value)}
+                  >
+                    {approval.keys.map((key) => (
+                      <option
+                        key={`${key.id}:${key.authorizationId || ''}`}
+                        value={`${key.id}:${key.authorizationId || ''}`}
+                      >
+                        {key.label} · {key.authorizationId || key.role}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label className="text-sm">
                 {t('sentry.walletPassword')}
                 <input
@@ -350,7 +348,7 @@ const SentryOperation = () => {
             disabled={
               busy ||
               !password ||
-              !keyId ||
+              (!approval?.fundingOnly && !keyId) ||
               !approval ||
               connectionUnavailable ||
               !isUnlocked

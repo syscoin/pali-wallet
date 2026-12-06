@@ -1,9 +1,11 @@
 import { Form, Input } from 'antd';
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 import { useNavigate, useLocation } from 'react-router-dom';
 
+import { p2mrPaymentNetwork } from '../../shared/p2mrPaymentAddress';
+import { usePaymentAccountType } from '../../shared/usePaymentAccountType';
 import { Button, Icon, PageActionFooter } from 'components/index';
 import { CreatedAccountSuccessfully } from 'components/Modal/WarningBaseModal';
 import { useController } from 'hooks/useController';
@@ -28,16 +30,36 @@ const CreateAccount = () => {
     (state: RootState) => state.vault.activeNetwork
   );
   const isSmartAccountSupported = activeNetwork.kind === INetworkType.Ethereum;
+  const isP2MRPaymentSupported =
+    !smartAccountOnly &&
+    activeNetwork.kind === INetworkType.Syscoin &&
+    !!p2mrPaymentNetwork(activeNetwork);
+  const checkActivation = useCallback(async () => {
+    const result = await controllerEmitter(['wallet', 'getP2MRPaymentActive']);
+    if (typeof result !== 'boolean') throw new Error('Invalid P2MR status');
+    return result;
+  }, [controllerEmitter]);
+  const payment = usePaymentAccountType(
+    isP2MRPaymentSupported
+      ? JSON.stringify([activeNetwork.chainId, activeNetwork.url])
+      : undefined,
+    checkActivation
+  );
 
   const onSubmit = async ({ label }: { label?: string }) => {
-    if (creationPending.current) return;
+    if (creationPending.current || isContextChanging || !payment.type) return;
     creationPending.current = true;
     setLoading(true);
     setError('');
 
     try {
       const { address: newAddress } = (await controllerEmitter(
-        ['wallet', 'createAccount'],
+        [
+          'wallet',
+          payment.type === 'p2mr'
+            ? 'createP2MRPaymentAccount'
+            : 'createAccount',
+        ],
         [label?.trim() ? label : undefined]
       )) as any;
 
@@ -172,6 +194,47 @@ const CreateAccount = () => {
             </button>
           )}
 
+          {isP2MRPaymentSupported && (
+            <fieldset
+              className="w-full space-y-3 text-left"
+              disabled={loading || isContextChanging}
+            >
+              <legend className="mb-2 font-medium">
+                {t('settings.paymentAccountType')}
+              </legend>
+              {(['p2mr', 'ecdsa'] as const).map((type) => (
+                <label key={type} className="flex items-center gap-3">
+                  <input
+                    type="radio"
+                    name="paymentAccountType"
+                    checked={payment.type === type}
+                    disabled={
+                      type === 'p2mr' && payment.activation !== 'active'
+                    }
+                    onChange={() => payment.select(type)}
+                  />
+                  {type === 'p2mr' ? t('settings.p2mrRecommended') : 'ECDSA'}
+                </label>
+              ))}
+              {payment.activation !== 'active' && (
+                <p role="status" className="text-sm text-brand-graylight">
+                  {t(
+                    payment.activation === 'checking'
+                      ? 'buttons.loading'
+                      : payment.activation === 'inactive'
+                      ? 'settings.p2mrInactive'
+                      : 'settings.p2mrAvailabilityUnknown'
+                  )}
+                </p>
+              )}
+              {payment.type === 'p2mr' && (
+                <p className="text-sm text-brand-graylight">
+                  {t('settings.createP2MRPaymentAccountDescription')}
+                </p>
+              )}
+            </fieldset>
+          )}
+
           <PageActionFooter error={error}>
             <Button
               variant="neutral"
@@ -179,8 +242,9 @@ const CreateAccount = () => {
               type="submit"
               disabled={
                 loading ||
-                (smartAccountOnly &&
-                  (isContextChanging || !isSmartAccountSupported))
+                isContextChanging ||
+                !payment.type ||
+                (smartAccountOnly && !isSmartAccountSupported)
               }
               loading={loading}
               id="create-btn"

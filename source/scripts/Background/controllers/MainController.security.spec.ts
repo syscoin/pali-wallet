@@ -58,7 +58,7 @@ describe('wallet authentication session boundaries', () => {
 
   afterEach(() => errorSpy.mockRestore());
 
-  it('rejects invalid phrase lengths before the keyring can default to 12 words', () => {
+  it('rejects invalid phrase lengths and generates 24 words by default', () => {
     for (const invalid of [256, 13, 0, NaN, null, '24']) {
       expect(() => wallet.createNewSeed(invalid)).toThrow(RangeError);
     }
@@ -69,7 +69,7 @@ describe('wallet authentication session boundaries', () => {
     wallet.createNewSeed();
     for (const count of [12, 15, 18, 21, 24]) wallet.createNewSeed(count);
     expect(keyring.createNewSeed.mock.calls).toEqual([
-      [12],
+      [24],
       [12],
       [15],
       [18],

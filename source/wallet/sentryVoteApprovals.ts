@@ -1,3 +1,7 @@
+import {
+  sentryColdKeyCommitment,
+  sentryP2MRRoot,
+} from '@sidhujag/sysweb3-sentry/p2mr';
 import isEqual from 'lodash/isEqual.js';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 
@@ -61,7 +65,8 @@ export class SharedSentryVoteApprovals {
   private async context(
     scope: SentryRequestScope,
     request: SentryGovernanceVoteRequest,
-    lifetime: SentryRequestLifetime
+    lifetime: SentryRequestLifetime,
+    anchor = request.signingBlock
   ) {
     this.assertCurrent(scope, lifetime);
     const settings = await this.host.getSettings(scope);
@@ -78,6 +83,10 @@ export class SharedSentryVoteApprovals {
       proposalHash: request.proposalHash,
       proTxHashes: request.nodes.map((node) => node.proTxHash).join(','),
     });
+    if (anchor) {
+      query.set('signingHeight', String(anchor.height));
+      query.set('signingBlockHash', anchor.hash);
+    }
     const context = (await this.host.readJson(
       `${settings.serviceUrl}/api/sentry/v1/voting-context?${query}`,
       65536,
@@ -91,9 +100,24 @@ export class SharedSentryVoteApprovals {
       SENTRY_NETWORKS[settings.network].genesisHash
     )
       throw new Error('Sentry service returned the wrong network genesis.');
+    if (anchor && !isEqual(context.signingBlock, anchor))
+      throw new Error('The reviewed funding vote block is no longer available');
     if (!context.proposal)
       throw new Error(
         'Sentry service could not verify the registered proposal.'
+      );
+    if (
+      request.chain.era === 'pq-v4' &&
+      (!Array.isArray(context.nodes) ||
+        context.nodes.some(
+          (node) =>
+            typeof node.ownerCommitment !== 'string' ||
+            !/^[0-9a-f]{64}$/.test(node.ownerCommitment) ||
+            /^0+$/.test(node.ownerCommitment)
+        ))
+    )
+      throw new Error(
+        'The current Sentry owner commitment could not be verified'
       );
     // Time is a wallet observation, not a server-controlled authorization window.
     return {
@@ -118,20 +142,43 @@ export class SharedSentryVoteApprovals {
       { type: 'reviewVote', request, context },
       () => this.assertCurrent(scope, lifetime)
     );
+    const pq = request.chain.era === 'pq-v4';
     const votingKeys = settings.keys.filter(
-      (key) => key.role === 'voting' && key.scheme === 'secp256k1'
+      (key) =>
+        key.role === 'voting' &&
+        key.scheme === (pq ? 'slh-dsa-shake-128s' : 'secp256k1')
     );
-    const identities = votingKeys.length
-      ? await this.host.runCrypto<
-          Array<{ compressed: string; publicKey: string; uncompressed: string }>
-        >(
-          {
-            type: 'votingIdentities',
-            publicKeys: votingKeys.map((key) => key.publicKey),
-          },
-          () => this.assertCurrent(scope, lifetime)
-        )
-      : [];
+    const pqKeys = new Map(
+      pq
+        ? votingKeys.map(
+            (key) =>
+              [
+                sentryP2MRRoot(
+                  request.chain.genesisHash,
+                  'voting',
+                  key.publicKey
+                ),
+                key,
+              ] as const
+          )
+        : []
+    );
+    const identities =
+      !pq && votingKeys.length
+        ? await this.host.runCrypto<
+            Array<{
+              compressed: string;
+              publicKey: string;
+              uncompressed: string;
+            }>
+          >(
+            {
+              type: 'votingIdentities',
+              publicKeys: votingKeys.map((key) => key.publicKey),
+            },
+            () => this.assertCurrent(scope, lifetime)
+          )
+        : [];
     this.assertCurrent(scope, lifetime);
     const candidates = request.nodes.map((requested) => {
       const node = context.nodes.find(
@@ -142,13 +189,35 @@ export class SharedSentryVoteApprovals {
           item.compressed === node.votingKeyId ||
           item.uncompressed === node.votingKeyId
       )?.publicKey;
-      const key = votingKeys.find((item) => item.publicKey === publicKey);
-      const address = key
-        ? null
-        : syscoinUtils.bitcoinjs.address.toBase58Check(
-            Buffer.from(node.votingKeyId, 'hex'),
-            SENTRY_NETWORKS[settings.network].encoding.pubKeyHash
-          );
+      const key = pq
+        ? pqKeys.get(node.votingKeyId)
+        : votingKeys.find((item) => item.publicKey === publicKey);
+      if (
+        pq &&
+        key &&
+        sentryP2MRRoot(request.chain.genesisHash, 'owner', key.publicKey) ===
+          node.ownerCommitment
+      )
+        throw new Error(
+          'The selected voting key exposes the current Sentry owner key'
+        );
+      if (
+        pq &&
+        key &&
+        node.boundCollateral &&
+        sentryColdKeyCommitment(request.chain.genesisHash, key.publicKey) ===
+          node.boundCollateral.coldKeyCommitment
+      )
+        throw new Error(
+          'The selected voting key exposes the bound cold collateral key'
+        );
+      const address =
+        key || pq
+          ? null
+          : syscoinUtils.bitcoinjs.address.toBase58Check(
+              Buffer.from(node.votingKeyId, 'hex'),
+              SENTRY_NETWORKS[settings.network].encoding.pubKeyHash
+            );
       return { requested, node, key, address };
     });
     const addresses = [
@@ -254,7 +323,12 @@ export class SharedSentryVoteApprovals {
           throw new Error(
             'SENTRY_VOTING_KEY_MISSING: Import matching voting keys in Pali and start again.'
           );
-        const fresh = await this.context(scope, approval.request, lifetime);
+        const fresh = await this.context(
+          scope,
+          approval.request,
+          lifetime,
+          pending.context.signingBlock
+        );
         await this.host.runCrypto<SentryGovernanceVoteReview>(
           {
             type: 'reviewVote',
@@ -334,7 +408,10 @@ export class SharedSentryVoteApprovals {
                 assertPending();
                 if (
                   key.role !== 'voting' ||
-                  key.scheme !== 'secp256k1' ||
+                  key.scheme !==
+                    (approval.request.chain.era === 'pq-v4'
+                      ? 'slh-dsa-shake-128s'
+                      : 'secp256k1') ||
                   (node.publicKey && node.publicKey !== key.publicKey)
                 )
                   throw new Error(

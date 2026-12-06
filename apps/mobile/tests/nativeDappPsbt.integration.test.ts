@@ -15,6 +15,8 @@ import type { NativeLedgerTransport } from '../src/hardware/ownedLedgerTransport
 import { createOwnedUtxoBlockbookRead } from '../../../source/wallet/utxoBlockbookReads.ts';
 import { matchesUtxoSignedDigest, UtxoSignedRecords } from '../../../source/wallet/utxoSignedRecords.ts';
 import { observeRetainedUtxo } from '../../../source/wallet/utxoSubmission.ts';
+import { createSentryCollateralCoordinator, createSentryCollateralRegistry } from '../../../source/wallet/sentryCollateral.ts';
+import type { SentryFeeReview } from '../../../source/wallet/sentryFeeAuthorizations.ts';
 import { prepareNativeDappPsbt } from '../src/custody/dappPsbt.ts';
 import { getUtxoNetwork, getUtxoSdkNetwork } from '../src/core/utxoNetworks.ts';
 import { SqliteWalletStorage } from '../src/storage/sqlite.ts';
@@ -26,7 +28,13 @@ const phrase = 'abandon abandon abandon abandon abandon abandon abandon abandon 
 const password = 'synthetic external PSBT fixture password';
 const origin = 'https://exact-origin.example';
 
-for (const custody of ['HDAccount', 'Ledger'] as const) test(`${custody} native custody uses the installed SDK, encrypted SQLite admission and original-route saved status`, async t => {
+for (const journey of ['HDAccount', 'Ledger', 'Sentry Ledger'] as const) test(journey === 'Sentry Ledger'
+  ? 'native Sentry fee handoff supplies authorized collateral to Ledger within the PSBT limit'
+  : `${journey} native custody uses the installed SDK, encrypted SQLite admission and original-route saved status`, async t => {
+  const sentryLedger = journey === 'Sentry Ledger';
+  const custody = journey === 'HDAccount' ? 'HDAccount' as const : 'Ledger' as const;
+  const network = getUtxoNetwork(sentryLedger ? 'syscoin' : 'bitcoin'), sdkNetwork = getUtxoSdkNetwork(network);
+  const derivation = `m/84'/${network.slip44}'/0'/0/0`;
   const directory = await mkdtemp(join(tmpdir(), 'pali-native-psbt-'));
   let wrongGenesis = false, changeGenesisOnPersist = false;
   const database = nodeConnection(join(directory, 'wallet.sqlite'), { after(kind, sql) {
@@ -45,8 +53,15 @@ for (const custody of ['HDAccount', 'Ledger'] as const) test(`${custody} native 
         async signPsbt(request, authority) {
           authority.assertCurrent(); deviceCalls++;
           const candidate = bitcoin.Psbt.fromBase64(request.psbtBase64);
+          if (sentryLedger) {
+            const raw = candidate.data.inputs[0]!.nonWitnessUtxo!;
+            assert(raw.length >= 273000 && raw.length < 274000);
+            const parent = bitcoin.Transaction.fromBuffer(raw);
+            assert.equal(parent.hasWitnesses(), false);
+            assert(Buffer.from(parent.getHash()).equals(Buffer.from(candidate.txInputs[0]!.hash)));
+          }
           const hd = new syscoinUtils.HDSigner(phrase, '', false);
-          candidate.signInput(0, hd.deriveKeypair("m/84'/0'/0'/0/0"));
+          candidate.signInput(0, hd.deriveKeypair(derivation));
           const partial = candidate.data.inputs[0]!.partialSig![0]!;
           return { fingerprint: Buffer.from(hd.getMasterFingerprint()).toString('hex'), signatures: [{ inputIndex: 0,
             pubkeyHex: Buffer.from(partial.pubkey).toString('hex'), signatureHex: Buffer.from(partial.signature).toString('hex') }] };
@@ -57,7 +72,6 @@ for (const custody of ['HDAccount', 'Ledger'] as const) test(`${custody} native 
     ? new HostKeyring(createKeyringHost(storage.keyringStorage), { captureEvmSubmission: null },
         () => createLedgerHardware(createNativeLedgerHost(() => transport)))
     : new SoftwareKeyring(createKeyringHost(storage.keyringStorage), { captureEvmSubmission: null });
-  const network = getUtxoNetwork('bitcoin'), sdkNetwork = getUtxoSdkNetwork(network);
   const state = { activeAccount: { id: 0, type: KeyringAccountType.HDAccount }, activeNetwork: sdkNetwork,
     accounts: { HDAccount: {} as Record<number, Awaited<ReturnType<typeof ring.initializeWalletSecurely>>>, Imported: {}, Ledger: {} as Record<number, Awaited<ReturnType<typeof ring.initializeWalletSecurely>>>, Trezor: {}, SmartAccount: {} } };
   ring.setVaultStateGetter(() => state);
@@ -90,7 +104,7 @@ for (const custody of ['HDAccount', 'Ledger'] as const) test(`${custody} native 
       if (path === '/api/v2/estimatefee/1') return reply(url, { result: '0.00001024' });
       if (path === `/api/v2/xpub/${account.xpub}?tokens=used&details=tokens`) return reply(url, { tokens: [] });
       if (path === `/api/v2/utxo/${account.xpub}`) return reply(url, [{ txid: previous.getId(), vout: 0,
-        value: '100000', address: account.address, confirmations: 10, path: "m/84'/0'/0'/0/0" }]);
+        value: '100000', address: account.address, confirmations: 10, path: derivation }]);
       if (path === `/api/v2/tx/${previous.getId()}`) return reply(url, { hex: previous.toHex() });
       if (path === '/api/v2/sendtx/' && init?.method === 'POST') {
         postCount++; const raw = init.body as string, txid = bitcoin.Transaction.fromHex(raw).getId();
@@ -123,6 +137,51 @@ for (const custody of ['HDAccount', 'Ledger'] as const) test(`${custody} native 
             () => ring.syscoinTransaction.signPSBT(...args))
           : ring.syscoinTransaction.signPSBT(...args) }, records, fetch: fetcher, collateral: null, sentry: null };
     const sign = t.mock.method(ring.syscoinTransaction, 'signPSBT');
+
+    if (sentryLedger) {
+      const collateral = { scope: { genesisHash: network.genesisHash, walletIdentity: account.xpub },
+        registry: createSentryCollateralRegistry({ keyFor: async () => 'fixture', read: async () => [],
+          write: async () => { throw Error('Unexpected collateral write'); } }, createSentryCollateralCoordinator()) };
+      const destination = Buffer.from('5220' + '19'.repeat(32), 'hex');
+      for (const oversized of [false, true]) {
+        const parent = previous.clone();
+        for (let i = 0; i < (oversized ? 17000 : 8810); i++)
+          parent.addOutput(previous.outs[0]!.script, 1n);
+        parent.setWitness(0, [Buffer.alloc(256, 7)]);
+        const blockbook = { hex: parent.toHex(), vout: parent.outs.map((output: { script: Uint8Array; value: bigint }, n: number) => ({
+          n, value: String(output.value), hex: Buffer.from(output.script).toString('hex'),
+          addresses: [account.address], spentTxId: 'ab'.repeat(32),
+        })) };
+        assert(Buffer.byteLength(JSON.stringify(blockbook)) > 2 * 1024 * 1024);
+        const feePsbt = new bitcoin.Psbt({ network: network.addressNetwork });
+        const { nonWitnessUtxo: _oldParent, ...input } = candidate.data.inputs[0]!;
+        feePsbt.setVersion(82).addInput({ ...input, hash: parent.getId(), index: 0 });
+        feePsbt.addOutput({ script: destination, value: 99000n });
+        const hex = Buffer.from(feePsbt.data.globalMap.unsignedTx.toBuffer()).toString('hex');
+        const token = 'fixture-fee-grant';
+        const assertGrant = (id: string, unsigned: string) => { guard(); assert.equal(id, token); assert.equal(unsigned, hex); };
+        const review = { operation: 'updateRegistrar', feeSatoshis: '1000',
+          authorizedCollateralInput: { txid: parent.getId(), vout: 0 },
+          collateralOutput: { outputIndex: 0, scriptHex: destination.toString('hex'), valueSatoshis: '99000' } } as SentryFeeReview;
+        const sentry = {
+          prepareFeePsbt(unsigned: string, site: string) { assert.equal(site, origin); assertGrant(token, unsigned); return token; },
+          getFeeParents(id: string, unsigned: string) { assertGrant(id, unsigned); return [parent.toHex()]; },
+          async reviewFeePsbt(id: string, unsigned: string) { assertGrant(id, unsigned); return review; },
+          beginFeeSigning(id: string, unsigned: string) { assertGrant(id, unsigned); return () => undefined; },
+        };
+        const start = reads.length;
+        const approval = await prepareNativeDappPsbt({ method: 'sys_sign', origin, psbt: PsbtUtils.toPali(feePsbt) }, lifetime.signal, { ...ports, collateral, sentry });
+        if (oversized) await assert.rejects(approval.approve(), /maximum 512 KiB decoded PSBT/);
+        else {
+          const signed = await approval.approve(); assert('psbt' in signed);
+          assert(PsbtUtils.fromPali(signed, sdkNetwork).extractTransaction().ins[0]!.witness.length > 0);
+        }
+        assert.equal(sign.mock.callCount(), 1); assert.equal(deviceCalls, 1); assert.equal(postCount, 0);
+        assert(!reads.slice(start).some(route => route.startsWith('GET /api/v2/tx/')));
+        approval.dispose();
+      }
+      return;
+    }
     if (custody === 'HDAccount') {
       wrongGenesis = true;
       const start = reads.length;

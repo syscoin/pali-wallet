@@ -6,6 +6,7 @@ const mockFeeReview = jest.fn();
 jest.mock(
   '@sidhujag/sysweb3-sentry',
   () => ({
+    isSentryOwnerDraft: () => false,
     importSentryAuthorityKey: jest.fn(),
     signSentryManagementOperation: jest.fn(),
     signSentryOperation: jest.fn(),

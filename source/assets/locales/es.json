@@ -685,6 +685,14 @@
     "balanceUnavailable": "Saldo no disponible"
   },
   "settings": {
+    "paymentAccountType": "Tipo de cuenta",
+    "p2mrRecommended": "P2MR (recomendado)",
+    "p2mrInactive": "Los pagos P2MR aún no están activos en esta red.",
+    "p2mrAvailabilityUnknown": "Pali no pudo verificar la activación de P2MR. Selecciona ECDSA para crear una cuenta convencional.",
+    "p2mrSigningConsent": "Al aprobar esta transacción, autorizas a Pali a firmarla localmente con tu clave de pagos P2MR (SLH-DSA).",
+    "createP2MRPaymentAccount": "Crear cuenta de pagos P2MR",
+    "createP2MRPaymentAccountDescription": "Para recuperar esta cuenta de pagos, añádela de nuevo en la misma red y en el mismo orden. Con frases aleatorias, una búsqueda cuántica requiere unos 2^64 intentos con 12 palabras o 2^128 con 24.",
+    "p2mrPaymentPreview": "Dirección de pago P2MR en {{network}}: {{address}}",
     "clearUtxoActivity": "Borrar actividad",
     "clearUtxoActivityWarning": "¿Borrar la actividad guardada y liberar las reservas locales de entradas de {{account}} en {{network}}? La actividad se volverá a cargar desde Blockbook. Las transacciones pendientes aún pueden confirmarse.",
     "clearUtxoActivitySuccess": "Actividad guardada borrada.",
@@ -1614,6 +1622,10 @@
     "feeHelp": "Autoriza las entradas para la comisión de red de esta operación. El sitio envía la transacción firmada.",
     "feeChanges": "Cambios autorizados",
     "managementFields": {
+      "ownerAddress": "Dirección del propietario",
+      "votingAddress": "Dirección de votación",
+      "collateralAddress": "Dirección de garantía",
+      "ownerSuccessorMode": "Rotación de la clave del propietario",
       "action": "Acción",
       "childKeyCommitment": "Compromiso de clave secundaria",
       "collateralSatoshis": "Garantía (satoshis)",
@@ -1646,6 +1658,7 @@
     "importSentryKey": "Importar clave Sentry",
     "trustedDataService": "Servicio de datos de confianza",
     "noSentryKeysImportedOnThisNetwork": "No hay claves Sentry importadas en esta red.",
+    "ownerMaster": "Clave maestra del propietario de Core (dumppqkey / hex)",
     "copyPublicKey": "Copiar clave pública",
     "removeLocalKey": "Eliminar clave local",
     "protectedCollateral": "Garantía protegida",

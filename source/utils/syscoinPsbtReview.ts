@@ -1,7 +1,16 @@
+import { bech32m } from 'bech32';
+
+import { p2mrPaymentNetwork } from '../shared/p2mrPaymentAddress.ts';
 import { normalizeSyscoinTransactionType } from '../shared/utxoNativeAmounts.ts';
 
 import { formatSyscoinValue } from './formatSyscoinValue.ts';
+import { hexToBytes } from './passkey/base64url.ts';
 import type { SentryFeeReview } from '../wallet/sentryFeeAuthorizations.ts';
+
+export {
+  p2mrPaymentNetwork,
+  usesP2MRPaymentSigner,
+} from '../shared/p2mrPaymentAddress.ts';
 
 export interface IAssetMetadata {
   assetGuid?: string;
@@ -70,17 +79,30 @@ export const bindVerifiedSyscoinBurn = (
 };
 
 export const getCanonicalOutputRecipient = (
-  output: NonNullable<IDecodedReviewTransaction['vout']>[number] | undefined
-): string | undefined =>
-  [
+  output: NonNullable<IDecodedReviewTransaction['vout']>[number] | undefined,
+  network?: { chainId: number; slip44: number }
+): string | undefined => {
+  const address = output?.scriptPubKey?.addresses?.[0];
+  const script = output?.scriptPubKey?.hex;
+  if (script && /^5220[0-9a-f]{64}$/i.test(script)) {
+    const selected = p2mrPaymentNetwork(network);
+    if (!selected) return undefined;
+    const expected = bech32m.encode(selected === 'mainnet' ? 'sys' : 'tsys', [
+      2,
+      ...bech32m.toWords(hexToBytes(script.slice(4))),
+    ]);
+    return address === expected ? expected : undefined;
+  }
+  return [
     'pubkeyhash',
     'scripthash',
     'witness_v0_keyhash',
     'witness_v0_scripthash',
     'witness_v1_taproot',
   ].includes(output?.scriptPubKey?.type || '')
-    ? output?.scriptPubKey?.addresses?.[0]
+    ? address
     : undefined;
+};
 
 const getAssetMetadataError = (
   assetGuid: string,
@@ -148,7 +170,8 @@ const getAssetMetadataError = (
 
 export const getSyscoinPsbtReviewError = (
   decodedTx: IDecodedReviewTransaction | null,
-  assetInfoMap: Record<string, IAssetMetadata>
+  assetInfoMap: Record<string, IAssetMetadata>,
+  network?: { chainId: number; slip44: number }
 ): string | null => {
   if (!decodedTx) return 'Transaction details are not available';
   if (decodedTx.error) return decodedTx.error;
@@ -190,7 +213,9 @@ export const getSyscoinPsbtReviewError = (
   }
 
   for (const output of decodedTx.vout || []) {
-    const hasCanonicalAddress = Boolean(getCanonicalOutputRecipient(output));
+    const hasCanonicalAddress = Boolean(
+      getCanonicalOutputRecipient(output, network)
+    );
     const scriptHex = output.scriptPubKey?.hex || '';
     if (!hasCanonicalAddress && !/^(?:[0-9a-fA-F]{2})+$/.test(scriptHex)) {
       return `Unable to verify output ${output.n} script`;
@@ -255,7 +280,8 @@ export const getSyscoinPsbtReviewError = (
 
 export const getAssetReviewRows = (
   decodedTx: IDecodedReviewTransaction,
-  assetInfoMap: Record<string, IAssetMetadata>
+  assetInfoMap: Record<string, IAssetMetadata>,
+  network?: { chainId: number; slip44: number }
 ): IAssetReviewRow[] =>
   (decodedTx.syscoin?.allocations?.assets || []).flatMap((asset) => {
     const metadata = assetInfoMap[asset.assetGuid];
@@ -274,7 +300,7 @@ export const getAssetReviewRows = (
         assetGuid: asset.assetGuid,
         outputIndex: value.n,
         rawAmount,
-        recipient: getCanonicalOutputRecipient(output),
+        recipient: getCanonicalOutputRecipient(output, network),
         isBurn: output?.scriptPubKey?.type === 'nulldata',
         symbol:
           metadata?.symbol ||

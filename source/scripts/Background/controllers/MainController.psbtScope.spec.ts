@@ -1,3 +1,4 @@
+import { signP2MRPaymentInWorker } from '../../../wallet/p2mrPaymentWasm';
 jest.unmock('syscoinjs-lib');
 
 jest.mock('..', () => ({ getController: jest.fn() }));
@@ -974,6 +975,31 @@ describe('PSBT approval context', () => {
     expect(keyring.syscoinTransaction.signPSBT).not.toHaveBeenCalled();
   });
 
+  function makePaymentTestKeyring() {
+    const { SoftwareKeyring, createKeyringHost } = jest.requireActual(
+      '@sidhujag/sysweb3-keyring/cjs/software.js'
+    );
+    const storage = new Map<string, unknown>();
+    return new SoftwareKeyring(
+      createKeyringHost({
+        get: async (key: string) => storage.get(key),
+        set: async (key: string, value: unknown) => {
+          storage.set(key, value);
+        },
+        deleteItem: async (key: string) => {
+          storage.delete(key);
+        },
+        createManyIfAbsent: async (items: Record<string, unknown>) => {
+          if (Object.keys(items).some((key) => storage.has(key))) return false;
+          for (const [key, value] of Object.entries(items))
+            storage.set(key, value);
+          return true;
+        },
+      }),
+      { captureEvmSubmission: null, signP2MRPayment: signP2MRPaymentInWorker }
+    );
+  }
+
   it.each([
     {
       chainId: 5700,
@@ -990,31 +1016,10 @@ describe('PSBT approval context', () => {
       backend: 'Provider-main_2',
     },
   ])('rejects a mismatched $label WIF prevout', async (registration) => {
-    const { SoftwareKeyring, createKeyringHost } = jest.requireActual(
-      '@sidhujag/sysweb3-keyring/cjs/software.js'
-    );
     const actualPsbtUtils = jest.requireActual(
       '@sidhujag/sysweb3-keyring/cjs/utils/psbt.js'
     ).PsbtUtils;
-    const storage = new Map<string, unknown>();
-    const ring = new SoftwareKeyring(
-      createKeyringHost({
-        get: async (key: string) => storage.get(key),
-        set: async (key: string, value: unknown) => {
-          storage.set(key, value);
-        },
-        deleteItem: async (key: string) => {
-          storage.delete(key);
-        },
-        createManyIfAbsent: async (items: Record<string, unknown>) => {
-          if (Object.keys(items).some((key) => storage.has(key))) return false;
-          for (const [key, value] of Object.entries(items))
-            storage.set(key, value);
-          return true;
-        },
-      }),
-      { captureEvmSubmission: null }
-    );
+    const ring = makePaymentTestKeyring();
     const bitcoin = syscoinUtils.bitcoinjs;
     const coin = findUtxoCoinByRegistration(registration)!;
     const { networks } = getNetworkConfigFromCoin(coin);
@@ -1132,6 +1137,241 @@ describe('PSBT approval context', () => {
     }
   });
 
+  it.each(['abandon '.repeat(11) + 'about', 'abandon '.repeat(23) + 'art'])(
+    'restores successive payment addresses from a fresh phrase-only wallet',
+    async (phrase) => {
+      async function derive(network: typeof state.vault.activeNetwork) {
+        const ring = makePaymentTestKeyring();
+        const vault = {
+          ...state.vault,
+          activeNetwork: network,
+          accounts: {
+            HDAccount: {},
+            Imported: {},
+            Ledger: {},
+            Trezor: {},
+            SmartAccount: {},
+          },
+        };
+        ring.setVaultStateGetter(() => vault);
+        try {
+          await ring.initializeWalletSecurely(phrase, 'synthetic password');
+          const first = await ring.generateP2MRPaymentBackup();
+          const imported = await ring.importAccount(first.backup);
+          Object.assign(vault.accounts.Imported, { 7: imported });
+          const next = await ring.generateP2MRPaymentBackup();
+          expect([
+            first.paymentDerivationIndex,
+            next.paymentDerivationIndex,
+          ]).toEqual([0, 1]);
+          const second = await ring.previewP2MRPaymentBackup(next.backup);
+          expect(imported.address).not.toBe(second.address);
+          return [imported.paymentCommitment, second.paymentCommitment];
+        } finally {
+          await ring.destroy();
+        }
+      }
+      const main = state.vault.activeNetwork;
+      const original = await derive(main);
+      expect(original.every((value) => /^[a-f0-9]{64}$/.test(value))).toBe(
+        true
+      );
+      expect(await derive(main)).toEqual(original);
+      const testnet = {
+        ...main,
+        chainId: 5700,
+        slip44: 1,
+        currency: 'tsys',
+        isTestnet: true,
+      };
+      expect(await derive(testnet)).not.toEqual(original);
+    },
+    90000
+  );
+
+  it('quotes and signs a prepared P2MR payment with verified parents and P2MR change', async () => {
+    const actualPsbtUtils = jest.requireActual(
+      '@sidhujag/sysweb3-keyring/cjs/utils/psbt.js'
+    ).PsbtUtils;
+    const ring = makePaymentTestKeyring();
+    const bitcoin = syscoinUtils.bitcoinjs;
+    const network = state.vault.activeNetwork;
+    const coin = findUtxoCoinByRegistration(network)!;
+    const bitcoinNetwork = getNetworkConfigFromCoin(coin).networks.mainnet;
+    state.vault.accounts = {
+      HDAccount: {},
+      Imported: {},
+      Ledger: {},
+      Trezor: {},
+      SmartAccount: {},
+    };
+    ring.setVaultStateGetter(() => state.vault);
+    wallet.getActiveKeyring.mockReturnValue(ring);
+    wallet.verifySyscoinPsbt = MainController.prototype['verifySyscoinPsbt'];
+    jest
+      .mocked(PsbtUtils.fromPali)
+      .mockImplementation(actualPsbtUtils.fromPali);
+    jest.spyOn(PsbtUtils, 'toPali').mockImplementation(actualPsbtUtils.toPali);
+    try {
+      state.vault.accounts.HDAccount[0] = await ring.initializeWalletSecurely(
+        'abandon '.repeat(23) + 'art',
+        'synthetic test password'
+      );
+      const fetch = jest.mocked(globalThis.fetch);
+      const fallback = fetch.getMockImplementation()!;
+      let preparationActive = false;
+      fetch.mockImplementation(async (url, init) => {
+        if (String(url).endsWith('/api/v2/'))
+          return jsonFrom(url, {
+            blockbook: {
+              coin: coin.coinLabel,
+              network: coin.coinShortcut,
+              decimals: coin.decimals,
+            },
+            backend: {
+              chain: 'main',
+              blocks: 99,
+              p2mr: {
+                genesisHash: coin.hashGenesisBlock,
+                nextBlockHeight: 100,
+                preparationActive,
+              },
+            },
+          });
+        return fallback(url, init);
+      });
+      wallet.storeCreatedAccount = jest.fn(async (record, _type, check) => {
+        check();
+        state.vault.accounts.Imported[record.id] = record;
+      });
+      const create = () => wallet.createP2MRPaymentAccount('Payment account');
+      await expect(create()).rejects.toThrow('requires active PQ preparation');
+      preparationActive = true;
+      const account = await create();
+      expect(account.paymentCommitment).toMatch(/^[0-9a-f]{64}$/);
+      const recovery = wallet.storeCreatedAccount.mock.calls[0][3];
+      const { readImportedRecoverySecret } = jest.requireActual(
+        '../../../wallet/importedAccountRecovery'
+      );
+      const recovered = await readImportedRecoverySecret(
+        ring,
+        recovery,
+        recovery.identity,
+        () => undefined
+      );
+      expect(await wallet.previewP2MRPaymentBackup(recovered.secret)).toEqual({
+        address: account.address,
+      });
+      state.vault.activeAccount = {
+        id: account.id,
+        type: KeyringAccountType.Imported,
+      };
+      const previous = new bitcoin.Transaction();
+      previous.addInput(Buffer.alloc(32, 20), 0);
+      previous.addOutput(
+        bitcoin.address.toOutputScript(account.address, bitcoinNetwork),
+        BigInt(100000)
+      );
+      const txid = previous.getId();
+      const statusRead = fetch.getMockImplementation()!;
+      preparationActive = false;
+      fetch.mockImplementation(async (url, init) => {
+        if (String(url).endsWith('/api/v2/utxo/' + account.address))
+          return jsonFrom(url, [
+            { txid, vout: 0, value: '100000', confirmations: 10 },
+          ]);
+        if (String(url).endsWith('/api/v2/tx/' + txid))
+          return jsonFrom(url, { hex: previous.toHex() });
+        return statusRead(url, init);
+      });
+      const request = {
+        amount: '0.0004',
+        receivingAddress: bitcoin.payments.p2pkh({
+          hash: Buffer.alloc(20, 19),
+          network: bitcoinNetwork,
+        }).address,
+        feeRate: 0.00000002,
+      };
+      await expect(
+        wallet.getEstimateSysTransactionFee(request)
+      ).rejects.toThrow('requires active PQ preparation');
+      preparationActive = true;
+      const quote = await wallet.getEstimateSysTransactionFee(request);
+      const unsigned = actualPsbtUtils.fromPali(quote.psbt, network);
+      expect(unsigned.txOutputs.map(({ address }) => address)).toContain(
+        account.address
+      );
+      const { getCanonicalOutputRecipient } = jest.requireActual(
+        'utils/syscoinPsbtReview'
+      );
+      const decoded = ring.syscoinTransaction.decodeRawTransaction(quote.psbt);
+      const change =
+        decoded.vout[
+          unsigned.txOutputs.findIndex(
+            ({ address }) => address === account.address
+          )
+        ];
+      expect(getCanonicalOutputRecipient(change, network)).toBe(
+        account.address
+      );
+      expect(
+        getCanonicalOutputRecipient(change, { chainId: 5700, slip44: 1 })
+      ).toBeUndefined();
+      const { preparePsbtApproval } = jest.requireActual(
+        '../../../wallet/psbtApprovals'
+      );
+      const scope = wallet.captureUtxoSigningContext();
+      const approval = await preparePsbtApproval(
+        {
+          network,
+          sdk: ring.syscoinTransaction,
+          assertCurrent: scope.assertCurrent,
+          assertSoftwareSpend: scope.assertSoftwareSpend,
+          assertUnprotected: jest.fn(),
+          withSignatureRelease: jest.fn(),
+          withRead: (_check, _signal, operation) => scope.withRead(operation),
+          fee: { verify: async () => null, acquire: jest.fn() },
+          broadcast: {
+            owner: jest.fn(),
+            records: {},
+            session: {},
+            withAdmission: jest.fn(),
+          },
+          readAssetMetadata: jest.fn(),
+        },
+        {
+          method: 'sys_sign',
+          origin: 'https://dapp.invalid',
+          psbt: quote.psbt,
+          feeAuthorization: null,
+        }
+      );
+      expect(approval.review.outputs.map(({ address }) => address)).toContain(
+        account.address
+      );
+      approval.dispose();
+      const sign = () =>
+        wallet.signSyscoinPsbt({
+          psbt: quote.psbt,
+          utxoFeeReview: quote.utxoFeeReview,
+        });
+      preparationActive = false;
+      await expect(sign()).rejects.toThrow('requires active PQ preparation');
+      preparationActive = true;
+      const signed = actualPsbtUtils
+        .fromPali(await sign(), network)
+        .extractTransaction();
+      expect(signed.ins[0].witness.map((value) => value.length)).toEqual([
+        7856, 32, 68, 33,
+      ]);
+      expect(Number(quote.utxoFeeReview.feeSatoshis)).toBeGreaterThanOrEqual(
+        signed.virtualSize() * 2
+      );
+    } finally {
+      await ring.destroy();
+    }
+  }, 90000);
+
   it('signs an unchanged account after prevout verification', async () => {
     await expect(
       wallet.signSyscoinPsbt({ psbt: 'public-fixture' })
@@ -1152,6 +1392,87 @@ describe('PSBT approval context', () => {
       })
     );
   });
+
+  it.each(['match', 'amount', 'script', 'parent'] as const)(
+    'verifies witness-only Sentry fee inputs against the grant during decode and signing (%s)',
+    async (change) => {
+      // Leave the fixture gateway unavailable for this parent, as with an oversized Blockbook response.
+      delete wallet.verifySyscoinPsbt;
+      const controller = decoderController();
+      const previous = new syscoinUtils.bitcoinjs.Transaction();
+      const script = Buffer.from('0014' + '31'.repeat(20), 'hex');
+      previous.addInput(Buffer.alloc(32, 2), 0);
+      previous.addOutput(script, BigInt(1000000));
+      const psbt = new syscoinUtils.bitcoinjs.Psbt();
+      psbt.setVersion(82);
+      psbt.addInput({
+        hash: previous.getId(),
+        index: 0,
+        witnessUtxo: {
+          script:
+            change === 'script'
+              ? Buffer.from('0014' + '32'.repeat(20), 'hex')
+              : script,
+          value: BigInt(change === 'amount' ? 1001000 : 1000000),
+        },
+      });
+      psbt.addOutput({ script, value: BigInt(999000) });
+      const bytes = Buffer.from(
+        psbt.data.globalMap.unsignedTx.toBuffer()
+      ).toString('hex');
+      const grant = 'local-token';
+      const review = { operation: 'updateRegistrar', feeSatoshis: '1000' };
+      const parents = jest.fn(() =>
+        change === 'parent' ? [] : [previous.toHex()]
+      );
+      controller.getSentryController = jest.fn(async () => ({
+        getFeeParents: parents,
+        reviewFeePsbt: jest.fn(async () => review),
+        beginFeeSigning: () => jest.fn(),
+      }));
+      const envelope = {
+        ...quoteEnvelope(psbt),
+        sentryFeeAuthorization: grant,
+      };
+      (PsbtUtils.fromPali as jest.Mock).mockReturnValue(psbt);
+      keyring.syscoinTransaction.decodeRawTransaction.mockImplementation(
+        () => ({ vout: [{}] })
+      );
+      keyring.syscoinTransaction.signPSBT.mockResolvedValue(
+        quoteEnvelope(psbt)
+      );
+      if (change === 'match') {
+        await expect(
+          controller.decodeRawTransaction(envelope)
+        ).resolves.toMatchObject({ feeSatoshis: '1000', sentry: review });
+        await expect(
+          controller.signSyscoinPsbt({ psbt: envelope })
+        ).resolves.toEqual(quoteEnvelope(psbt));
+        expect(keyring.syscoinTransaction.signPSBT).toHaveBeenCalledTimes(1);
+      } else {
+        const error =
+          change === 'parent'
+            ? /Missing reviewed parent/
+            : /Conflicting PSBT input/;
+        await expect(controller.decodeRawTransaction(envelope)).rejects.toThrow(
+          error
+        );
+        await expect(
+          controller.signSyscoinPsbt({ psbt: envelope })
+        ).rejects.toThrow(error);
+        expect(keyring.syscoinTransaction.signPSBT).not.toHaveBeenCalled();
+      }
+      expect(parents.mock.calls).toEqual([
+        [grant, bytes],
+        [grant, bytes],
+      ]);
+      expect(
+        jest
+          .mocked(globalThis.fetch)
+          .mock.calls.some(([url]) => String(url).includes('/api/v2/tx/'))
+      ).toBe(false);
+    }
+  );
 
   it('rejects direct Sentry fee signing without a local authorization token before the signer', async () => {
     const psbt = syntheticPsbt(BigInt(1000), false);
@@ -1606,7 +1927,9 @@ describe('PSBT approval context', () => {
       psbt,
       summary: syntheticSummary(psbt),
     });
-    expect(() => psbt.extractTransaction()).toThrow('10272 satoshi per byte');
+    expect(() => psbt.extractTransaction()).toThrow(
+      '10272 satoshis per virtual byte'
+    );
     (PsbtUtils.fromPali as jest.Mock).mockImplementation((value) =>
       value?.psbt === signedEnvelope().psbt ? psbt : syntheticPsbt(BigInt(1000))
     );

@@ -1,3 +1,8 @@
+import type { NetworkId } from './types.ts';
+import type { WatchOnlyAuthority } from './watchOnlyAuthority.ts';
+import { createOwnedUtxoBlockbookRead } from '../../../../source/wallet/utxoBlockbookReads.ts';
+import { p2mrPaymentNetwork } from '../../../../source/utils/syscoinPsbtReview.ts';
+import { p2mrAddressChain } from '../../../../source/shared/p2mrPublication.ts';
 import { observeFirstUseUtxoRpc, verifyOwnedUtxoRpc } from '@sidhujag/sysweb3-network/cjs/ownedUtxoRpc.js';
 import { utxoRegistrationDisplayName } from '../../../../source/shared/utxoChainCatalogue.ts';
 import { createUtxoRegistrationPin } from '../../../../source/shared/utxoRegistration.ts';
@@ -15,6 +20,32 @@ export function exactUtxoResponseFetch(fetch: UtxoFetch): UtxoFetch {
     }
     return response;
   };
+}
+export function readNativeP2MRPaymentActive(network: UtxoNetwork, address: string | undefined,
+  signal: AbortSignal, guard: () => void, fetch: UtxoFetch): Promise<boolean> {
+  guard();
+  if (!p2mrPaymentNetwork(network) || (address !== undefined && p2mrAddressChain(address) !== network.chainId))
+    return Promise.resolve(false);
+  const exactFetch = exactUtxoResponseFetch(fetch);
+  const reader = createOwnedUtxoBlockbookRead({ kind: 'status', url: network.endpoint }, signal, guard, (url, init) => {
+    if (typeof url !== 'string' || !init) throw new Error('Invalid status request');
+    return exactFetch(url, init);
+  });
+  return reader.getP2MRPaymentActive(network.genesisHash);
+}
+export function readWatchP2MRPaymentActive(authority: WatchOnlyAuthority, networkId: NetworkId, address: string | undefined,
+  signal: AbortSignal, fetch: UtxoFetch): Promise<boolean> {
+  const selected = authority.getSnapshot();
+  const network = authority.getNetworkRegistration(networkId);
+  if (network.kind !== 'utxo') return Promise.resolve(false);
+  const guard = () => {
+    const current = authority.getSnapshot();
+    const registered = authority.getNetworkRegistration(networkId);
+    if (current.status !== 'ready' || current.generation !== selected.generation || registered.kind !== 'utxo' ||
+        registered.id !== network.id || registered.endpoint !== network.endpoint || registered.genesisHash !== network.genesisHash)
+      throw new Error('CONTEXT_CHANGED');
+  };
+  return readNativeP2MRPaymentActive(network, address, signal, guard, fetch);
 }
 export type UtxoBalanceErrorCode = 'INVALID_INPUT' | 'NETWORK_MISMATCH' | 'UNAVAILABLE' | 'INVALID_RESPONSE' | 'RESPONSE_TOO_LARGE' | 'CANCELLED';
 export class UtxoBalanceError extends Error {

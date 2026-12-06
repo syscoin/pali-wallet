@@ -29,6 +29,7 @@ export type SentrySettings = {
 export type SentryLinkApproval = SentryNodeLinkReview;
 
 export type SentryApproval = {
+  fundingOnly?: true;
   id: string;
   keys: Array<
     SentryKeySummary & { authorizationId?: SentryRequiredAuthorization['id'] }
@@ -59,6 +60,7 @@ export type SentryVoteApproval = {
 };
 
 export type SentryApprovalScope = Readonly<{
+  selectedPaymentAddress?: string;
   identity: string;
   network: { chainId: number; kind?: string; url: string };
   rootPublicIdentity: string;

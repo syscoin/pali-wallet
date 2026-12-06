@@ -235,7 +235,10 @@ async function fixture(hooks?: { before?: SqlHook; after?: SqlHook }) {
   };
 }
 
-test('opens the current wallet schema and preserves 100 maximum-size encrypted Sentry keys across reopen', async () => {
+for (const master of [false, true]) test(`reopens 100 maximum-size encrypted ${master ? 'owner masters' : 'operator keys'}`, async () => {
+  const material = (index: number) => master
+    ? { ...key(index), role: 'owner' as const, ownerMaster: true as const }
+    : key(index);
   const f = await fixture();
   try {
     await f.reopenExistingWalletSchema();
@@ -244,7 +247,7 @@ test('opens the current wallet schema and preserves 100 maximum-size encrypted S
     const label = '\0'.repeat(80);
     const entries = Array.from({ length: 100 }, (_, i) => ({
       label,
-      key: key(i + 1),
+      key: material(i + 1),
     }));
     for (let start = 0; start < entries.length; start += 20) {
       const saved = await vault.saveSentryKeys({
@@ -257,8 +260,8 @@ test('opens the current wallet schema and preserves 100 maximum-size encrypted S
     const raw = f.raw('mainnet')!;
     const stored = JSON.parse(raw) as ISentryKeyStore;
     assert.equal(stored.keys.length, 100);
-    assert(stored.keys.every((entry) => entry.ciphertext.length === 574));
-    assert.equal(Buffer.byteLength(raw), 131919);
+    assert(stored.keys.every((entry) => entry.ciphertext.length === (master ? 606 : 574)));
+    assert.equal(Buffer.byteLength(raw), master ? 136719 : 131919);
     assert(!raw.includes(marker) && !raw.includes(seed));
     await assert.rejects(
       vault.saveSentryKeys({ ...args, entries: [{ label, key: key(101) }] }),
@@ -276,7 +279,7 @@ test('opens the current wallet schema and preserves 100 maximum-size encrypted S
         ...restored.args,
         id: summaries[99]!.id,
       }),
-      key(100)
+      material(100)
     );
     assert.equal(f.raw('mainnet'), raw);
   } finally {
@@ -365,6 +368,7 @@ test('held SQL rolls back on owner retirement and exact CAS rejects a conflictin
     const observed = (await first.bound.read(first.key)) as ISentryKeyStore;
     const unsupported = structuredClone(observed);
     unsupported.keys[0]!.summary.role = 'collateral';
+    unsupported.keys[0]!.summary.ownerMaster = true;
     await assert.rejects(
       first.bound.write(first.key, observed, unsupported, current),
       { code: 'STORAGE_CORRUPT' }

@@ -1,5 +1,4 @@
 import type {
-  SentryAuthorityKey,
   SentryAuthorityRole,
   SentryAuthorityScheme,
   SentryManagementRequest,
@@ -17,7 +16,16 @@ import type {
   SentryManagementReview,
 } from '@sidhujag/sysweb3-sentry';
 
+import type { SentryAuthorityKey } from './sentryKeyVault.ts';
+
 export type SentryCryptoJob =
+  | { type: 'signPayment'; secretKey: string; digest: string }
+  | { type: 'importOwnerMaster'; secretKey: string; genesisHash: string }
+  | {
+      type: 'deriveOwner';
+      secretKey: string;
+      path?: { proTxHash: string; keyVersion: number; nonce: string };
+    }
   | {
       context: SentryManagementContext;
       request: SentryOperationRequest | SentryManagementRequest;
@@ -58,6 +66,7 @@ export type SentryCryptoJob =
     };
 
 export type SentryCryptoResult =
+  | { signature: string }
   | SentryAuthorityKey
   | SentryOperationResponse
   | SentryManagementResponse
@@ -67,6 +76,35 @@ export type SentryCryptoResult =
   | SentryOperationReview
   | SentryManagementReview
   | Array<{ compressed: string; publicKey: string; uncompressed: string }>;
+
+// A block has at most 1,000,000 non-witness bytes. The wallet sends only the
+// non-witness serialization of a separate, registered collateral transaction.
+export const MAX_SENTRY_COLLATERAL_HEX_LENGTH = 2_000_000;
+export const SENTRY_JOB_BYTES = 4 * 1024 * 1024;
+export function sentryCollateralJobAllowance(job: SentryCryptoJob): number {
+  if (
+    job.type !== 'verifyFee' &&
+    job.type !== 'reviewOperation' &&
+    job.type !== 'signManagement'
+  )
+    return 0;
+  const operation = job.request?.operation;
+  if (
+    operation !== 'register' &&
+    operation !== 'updateRegistrar' &&
+    operation !== 'registerOperator' &&
+    operation !== 'rotateOperator'
+  )
+    return 0;
+  const raw =
+    operation === 'register'
+      ? job.context?.registration?.collateralTransactionHex
+      : job.context?.registeredCollateralTransactionHex;
+  return typeof raw === 'string' &&
+    raw.length <= MAX_SENTRY_COLLATERAL_HEX_LENGTH
+    ? raw.length
+    : 0;
+}
 
 export type RunSentryCrypto = <T extends SentryCryptoResult>(
   job: SentryCryptoJob,

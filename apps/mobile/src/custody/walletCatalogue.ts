@@ -61,6 +61,7 @@ export type NativeCatalogueAccount = Readonly<{
   address: string;
   label: string;
   utxoExtended?: true;
+  paymentDerivationIndex?: number;
 }>;
 /** Public projection. Complete encrypted SDK records remain inside custody. */
 export type NativeWalletCatalogueSnapshot = Readonly<{
@@ -592,6 +593,7 @@ function publicAccounts(group: RecoveryAccountGroup, chainId?: number): NativeCa
     Object.values(group.accounts[type]).map((account) => Object.freeze({
       id: nativeAccountId(type, account.id, slip44), type, index: account.id, slip44,
       address: account.address, label: account.label,
+      ...(group.activeNetwork.kind === 'syscoin' && type === 'Imported' && Number.isSafeInteger(account.paymentDerivationIndex) && { paymentDerivationIndex: account.paymentDerivationIndex }),
       ...(group.activeNetwork.kind === 'syscoin' && type === 'Imported' && account.xpub !== account.address ? { utxoExtended: true as const } : {}),
     }))
   );

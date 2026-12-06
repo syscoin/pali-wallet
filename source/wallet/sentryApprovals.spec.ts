@@ -1,4 +1,5 @@
 import { webcrypto } from 'crypto';
+import { sentryP2MRRoot } from '@sidhujag/sysweb3-sentry/p2mr';
 
 import { SENTRY_NETWORKS } from '../shared/sentryNetworks';
 import { HOST_WALLET_AUTHENTICATION } from '../shared/walletAuthentication';
@@ -88,10 +89,19 @@ jest.mock('syscoinjs-lib', () => ({
 jest.mock(
   '@sidhujag/sysweb3-sentry',
   () => ({
+    isSentryOwnerDraft: () => false,
     validateSentryOperationRequest: (value: unknown) => structuredClone(value),
     validateSentryManagementRequest: (value: unknown) => structuredClone(value),
     inspectSentryOperation: () => ({ proTxHash: 'ab'.repeat(32) }),
-    inspectSentryManagementOperation: () => ({ proTxHash: 'ab'.repeat(32) }),
+    inspectSentryManagementOperation: (request: { operation: string }) =>
+      request.operation === 'register'
+        ? {
+            fundedCollateral: {
+              outputIndex: 0,
+              scriptHex: '5220' + '12'.repeat(32),
+            },
+          }
+        : { proTxHash: 'ab'.repeat(32) },
     sentryKeyId: () => '11'.repeat(20),
   }),
   { virtual: true }
@@ -333,7 +343,12 @@ it('retires completed operation fee consent with its original site grant', async
   await f.operations.sign({ id, keyId: 'operator', password: 'password' });
   f.operations.publishFeeAuthorization(id);
   const token = f.operations.prepareFeePsbt('0102', 'https://dapp.example');
+  expect(f.operations.getFeeParents(token, '0102')).toHaveLength(1);
+  expect(() => f.operations.getFeeParents(token, 'changed')).toThrow(
+    'AUTHORIZATION_REQUIRED'
+  );
   f.revokeRequest();
+  expect(() => f.operations.getFeeParents(token, '0102')).toThrow();
   expect(() =>
     f.operations.prepareFeePsbt('0102', 'https://dapp.example')
   ).toThrow();
@@ -418,6 +433,9 @@ it('shares public operation review and remembers only the exact completed transa
   ).toThrow('AUTHORIZATION_REQUIRED');
   const finish = f.operations.beginFeeSigning(fee, response.transactionHex);
   finish(true);
+  expect(() =>
+    f.operations.getFeeParents(fee, response.transactionHex)
+  ).toThrow('AUTHORIZATION_REQUIRED');
   await expect(
     f.operations.reviewFeePsbt(fee, response.transactionHex, {
       assertCurrent: () => undefined,
@@ -601,3 +619,130 @@ it('passes the fresh child signal to every owned fee read and aborts a held revi
     token
   );
 });
+
+it('matches the PQ delegate to the voting root and signs against the reviewed block', async () => {
+  const f = fixture();
+  const scope = f.scope();
+  const lifetime = { assertCurrent() {}, signal: new AbortController().signal };
+  const pqChain = { ...chain, era: 'pq-v4' as const };
+  const signingBlock = { height: 1840, hash: '54'.repeat(32) };
+  const publicKey = '68'.repeat(32);
+  const voteKey = {
+    id: 'pq-voter',
+    network: 'mainnet' as const,
+    label: 'PQ delegate',
+    role: 'voting' as const,
+    scheme: 'slh-dsa-shake-128s' as const,
+    publicKey,
+  };
+  const context = {
+    chain: pqChain,
+    proposal: { name: 'Test proposal' },
+    proposalHash: voteRequest.proposalHash,
+    signingBlock,
+    nodes: [
+      {
+        ...node,
+        valid: true,
+        votingKeyId: sentryP2MRRoot(chain.genesisHash, 'voting', publicKey),
+        votingKeyVersion: 2,
+        votingKeyActivatedHeight: 1634,
+        ownerEnrolledHeight: 1600,
+        ownerCommitment: '12'.repeat(32),
+      },
+    ],
+  };
+  const settings = await f.host.getSettings(scope);
+  jest
+    .spyOn(f.host, 'getSettings')
+    .mockResolvedValue({ ...settings, keys: [voteKey] });
+  const reads = jest.spyOn(f.host, 'readJson').mockResolvedValue(context);
+  const contextWithOwner = (ownerCommitment: string) => ({
+    ...context,
+    nodes: [{ ...context.nodes[0], ownerCommitment }],
+  });
+  const fallback = jest.spyOn(f.host, 'hasWalletAuthority');
+  jest
+    .spyOn(f.host, 'loadKey')
+    .mockResolvedValue({ ...voteKey, secretKey: '69'.repeat(64) });
+  const id = await f.votes.prepare(
+    { ...voteRequest, chain: pqChain },
+    'https://node.example',
+    scope,
+    lifetime
+  );
+  expect(f.votes.getApproval(id).nodes[0].keyId).toBe('pq-voter');
+  await f.votes.sign({ id, password: 'password' });
+  const query = new URL(
+    reads.mock.calls.filter(([url]) => url.includes('/voting-context'))[1][0]
+  ).searchParams;
+  expect(query.get('signingHeight')).toBe(String(signingBlock.height));
+  expect(query.get('signingBlockHash')).toBe(signingBlock.hash);
+  expect(fallback).not.toHaveBeenCalled();
+
+  expect(reads.mock.calls).toHaveLength(2);
+  const makeApproval = () =>
+    f.votes.prepare(
+      { ...voteRequest, chain: pqChain },
+      'https://node.example',
+      scope,
+      lifetime
+    );
+  for (const invalid of ['', '00'.repeat(32), 'AA'.repeat(32)]) {
+    reads.mockResolvedValue(contextWithOwner(invalid));
+    await expect(makeApproval()).rejects.toThrow(
+      'current Sentry owner commitment'
+    );
+  }
+  reads.mockResolvedValue(
+    contextWithOwner(sentryP2MRRoot(chain.genesisHash, 'owner', publicKey))
+  );
+  await expect(makeApproval()).rejects.toThrow(
+    'voting key exposes the current Sentry owner'
+  );
+  reads.mockResolvedValue(context);
+  const rotated = await makeApproval();
+  reads.mockResolvedValue(contextWithOwner('13'.repeat(32)));
+  await expect(
+    f.votes.sign({ id: rotated, password: 'password' })
+  ).rejects.toThrow('Review the vote again');
+  reads.mockResolvedValue(context);
+  const second = await f.votes.prepare(
+    { ...voteRequest, chain: pqChain },
+    'https://node.example',
+    scope,
+    lifetime
+  );
+  reads.mockResolvedValue({
+    ...context,
+    signingBlock: { height: 1841, hash: '55'.repeat(32) },
+  });
+  await expect(
+    f.votes.sign({ id: second, password: 'password' })
+  ).rejects.toThrow('reviewed funding vote block');
+});
+
+it.each([undefined, false])(
+  'requires the trusted service to advertise committed funded registrations (%s)',
+  async (active) => {
+    const f = fixture();
+    jest.spyOn(f.host, 'readJson').mockResolvedValue({
+      chain,
+      fundedRegistration: active,
+      selectedFundingRegistration: true,
+    });
+    const request = {
+      ...operationRequest,
+      operation: 'register',
+      chain: { ...chain, era: 'pq-v4' },
+      fundedRegistration: true,
+    };
+    await expect(
+      f.operations.prepare(request, 'https://dapp.example', f.scope(), {
+        assertCurrent() {},
+        signal: new AbortController().signal,
+      })
+    ).rejects.toThrow('Funded cold collateral registration is not active');
+    expect(f.runCrypto).not.toHaveBeenCalled();
+  }
+);

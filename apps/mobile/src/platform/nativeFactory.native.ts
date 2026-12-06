@@ -54,7 +54,7 @@ import { createErc20Reader } from '../portfolio/erc20ReadRpc.ts';
 import { createNftEnumerationReader, createNftOwnershipReader } from '../portfolio/nftOwnershipReadRpc.ts';
 import { createOwnedTokenReader } from '../portfolio/ownedTokenReader.ts';
 import { findUtxoNetwork, hasUtxoEndpointOverride, type UtxoNetwork } from '../core/utxoNetworks.ts';
-import { exactUtxoResponseFetch } from '../core/utxoReadSession.ts';
+import { exactUtxoResponseFetch, readNativeP2MRPaymentActive } from '../core/utxoReadSession.ts';
 import { createNativeUtxoActivity } from '../custody/utxoActivity.ts';
 import { createUtxoActivityReader } from '../core/utxoActivity.ts';
 import { createUtxoBalanceReader } from '../core/utxoBalanceReader.ts';
@@ -499,6 +499,16 @@ export function createNativeWalletControllers() {
         if (authority.getSnapshot() !== before || authority.getCatalogue() !== catalogue) throw new CustodyOperationError('CANCELLED');
       }
       return authority.manageAccounts(...args);
+    },
+    getP2MRPaymentActive: async (signal: AbortSignal, address?: string) => {
+      const catalogue = authority.getCatalogue(), revision = authority.getSnapshot().revision;
+      const network = catalogue && findUtxoNetwork(catalogue.active.networkId, catalogue.utxoNetworks);
+      if (!network) throw new CustodyOperationError('NOT_READY');
+      const guard = () => {
+        if (authority.getSnapshot().revision !== revision || authority.getCatalogue() !== catalogue)
+          throw new CustodyOperationError('CANCELLED');
+      };
+      return readNativeP2MRPaymentActive(network, address, signal, guard, walletFetch);
     },
     supportsSmartAccounts: () => runtime?.accounts?.supportsSmartAccounts?.() === true,
     cancel: () => authority.cancelAccountOperation(),

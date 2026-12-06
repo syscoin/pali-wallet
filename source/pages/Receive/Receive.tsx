@@ -1,3 +1,5 @@
+import { p2mrAddressChain } from '../../shared/p2mrPublication';
+import { useP2MRPublication } from 'hooks/useP2MRPublication';
 import { QRCodeSVG } from 'qrcode.react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -48,6 +50,7 @@ export const Receive = () => {
     ? Boolean(address)
     : validatedAddress?.address === address &&
       validatedAddress?.scope === walletScope;
+  const publication = useP2MRPublication(address, walletScope);
   const canReceive = isEthereum
     ? isValidEthereumAddress(address) &&
       canPublishAccountAddress(
@@ -55,7 +58,7 @@ export const Receive = () => {
         activeAccountMeta.type,
         activeNetwork.chainId
       )
-    : isAddressReady && validatedAddress?.valid;
+    : isAddressReady && validatedAddress?.valid && publication.active;
   const [isCopied, copyText, isCurrentCopy] = useCopyClipboard(
     1000,
     walletScope
@@ -130,6 +133,7 @@ export const Receive = () => {
 
   const retryValidation = () => {
     // Retire a timed-out response before React runs effect cleanup.
+    if (!publication.active) void publication.check();
     validationRevision.current += 1;
     timeoutAttempt.current += 1;
     setValidatedAddress(undefined);
@@ -193,7 +197,13 @@ export const Receive = () => {
               className="text-sm text-brand-royalblue"
               type="button"
               fullWidth={true}
-              onClick={() => copyText(address)}
+              onClick={() => {
+                if (p2mrAddressChain(address))
+                  void publication.check().then((active) => {
+                    if (active) copyText(address);
+                  });
+                else copyText(address);
+              }}
             >
               <span className="text-xs">{t('buttons.copy')}</span>
             </Button>
