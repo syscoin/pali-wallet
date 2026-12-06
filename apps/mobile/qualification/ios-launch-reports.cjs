@@ -31,6 +31,7 @@ function summarizeReport(text, filePhase, scenario) {
         completedCryptoChecks: report.checks.slice(0, requiredCryptoChecks(report.phase, report.scenario).length).map(({ name, durationMs }) => ({ name, durationMs })),
         quickCryptoIdentity: expectedQuickCryptoIdentity,
       } : {}),
+    ...(report.sentryIsolatedDiagnostic ? { sentryIsolatedDiagnostic: report.sentryIsolatedDiagnostic } : {}),
     ...(report.walletConnectDiagnostic ? { walletConnectDiagnostic: report.walletConnectDiagnostic } : {}),
     storageDiagnostic: report.storageDiagnostic };
 }

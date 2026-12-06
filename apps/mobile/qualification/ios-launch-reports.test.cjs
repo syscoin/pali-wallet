@@ -112,6 +112,19 @@ test('missing, nonregular, malformed, mismatched and oversized reports remain di
   assert.equal(directory.evidence.reports[1].availability, 'unavailable'); assert.equal(directory.reads.length, 0);
 });
 
+test('retains only validated isolated Sentry failure evidence on iOS', () => {
+  const diagnostic = { step: 'service-sign', phase: 'started', elapsedMs: 120000,
+    code: 'SENTRY_EXECUTION_FAILED', nativeExecutionCode: 'sdk-job-timeout' };
+  const failedStage = 'native isolated Sentry SHAKE service and owner authorization vectors';
+  const capture = (sentryIsolatedDiagnostic) => collect({
+    [filename('create')]: JSON.stringify(report({ failedStage, sentryIsolatedDiagnostic })),
+  });
+  assert.deepEqual(capture(diagnostic).evidence.reports[1].sentryIsolatedDiagnostic, diagnostic);
+  const invalid = capture({ ...diagnostic, message: SECRET });
+  assert.equal(invalid.evidence.reports[1].availability, 'invalid');
+  assert(!invalid.text.includes(SECRET));
+});
+
 test('failed WalletConnect initialization and bounded SDK rejection survive iOS diagnostic projection', () => {
   const diagnostic = { substage: 'init', errorName: 'WalletConnectTransportError', errorCode: 'CONNECTION_UNAVAILABLE',
     initialization: { stage: 'client-init', errorName: 'TypeError', errorCode: 'UNCLASSIFIED' } };
