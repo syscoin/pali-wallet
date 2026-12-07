@@ -14,5 +14,5 @@ export const deferred = <T>() => { let resolve!: (value: T) => void; const promi
 export const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
 export const metadata = (networkId: UtxoNetworkId | UtxoNetwork) => {
   const n = resolveUtxoNetwork(networkId);
-  return { blockbook: { coin: n.blockbookCoin, network: n.symbol, decimals: n.decimals, initialSync: false, inSync: true, inSyncMempool: true, bestHeight: 123 }, backend: { chain: n.backendChain } };
+  return { blockbook: { coin: n.blockbookCoin, network: n.chainId === 31337 ? 'regtest' : n.symbol, decimals: n.decimals, initialSync: false, inSync: true, inSyncMempool: true, bestHeight: 123 }, backend: { chain: n.backendChain } };
 };

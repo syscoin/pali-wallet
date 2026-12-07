@@ -1,12 +1,12 @@
-import { p2mrAddressChain } from '../../shared/p2mrPublication';
-import { useP2MRPublication } from 'hooks/useP2MRPublication';
 import { QRCodeSVG } from 'qrcode.react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 
+import { p2mrAddressChain } from '../../shared/p2mrPublication';
 import { Button } from 'components/index';
 import { useUtils } from 'hooks/index';
+import { useP2MRPublication } from 'hooks/useP2MRPublication';
 import { RootState } from 'state/store';
 import { INetworkType, KeyringAccountType } from 'types/network';
 import { getWalletNavigationScope } from 'utils/navigationState';
@@ -50,7 +50,11 @@ export const Receive = () => {
     ? Boolean(address)
     : validatedAddress?.address === address &&
       validatedAddress?.scope === walletScope;
-  const publication = useP2MRPublication(address, walletScope);
+  const publication = useP2MRPublication(
+    address,
+    walletScope,
+    activeNetwork.chainId
+  );
   const canReceive = isEthereum
     ? isValidEthereumAddress(address) &&
       canPublishAccountAddress(

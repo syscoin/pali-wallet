@@ -2710,8 +2710,8 @@
 
 "@sidhujag/sysweb3-keyring@2.1.25":
   version "2.1.25"
-  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-keyring/-/sysweb3-keyring-2.1.25.tgz#6517f72800f13b41f61171331ad358fc17e78a00"
-  integrity sha512-kDl0U1YGJErdIGAzBEmuf3Lg4T80ZQ7YzEQmdoNi8FoQkiKWL+8rYTznNmWROoswPKYCYQwcceDy72s0lUcGwA==
+  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-keyring/-/sysweb3-keyring-2.1.25.tgz#3091db2e525cd04a89a5707e5d272c770c61ec92"
+  integrity sha512-VnjDRK1TgHggKlnKof2B9dlHbtsNdgxUX/6TDFQekwgvv8aUGjtJy4AgnfRPivvB2PMykkf0FzuUXW5A3JoRWQ==
   dependencies:
     "@bitcoinerlab/secp256k1" "^1.2.0"
     "@ledgerhq/context-module" "2.8.0"
@@ -2737,16 +2737,16 @@
 
 "@sidhujag/sysweb3-network@2.0.2":
   version "2.0.2"
-  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-network/-/sysweb3-network-2.0.2.tgz#9d85f40f1b253591325ee8f7ad4b65ff9e819825"
-  integrity sha512-9nP6RoTQnauahSJr2kaFB/ouKTf7oFA9lSUWRviAVIs3EO7aQpz3P4cXrYdoqeyPKDEh7O5ejd+QTQUcvPZzJA==
+  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-network/-/sysweb3-network-2.0.2.tgz#1dfe2dc3847c32dcee99137bbb239a6737328386"
+  integrity sha512-L9jFdNAXnwd4I8kQUjv+XxKWUgiNjDWpj61umVEN/sZuULYA6B6cXEUVvXb+kgXTjZSl2KEjE7hVRAtazjcg/A==
   dependencies:
     eth-chains "^1.0.0"
     ethers "^6.17.0"
 
 "@sidhujag/sysweb3-sentry@0.1.4":
   version "0.1.4"
-  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-sentry/-/sysweb3-sentry-0.1.4.tgz#d7d708deb567bfbc28f59534fda3da84ac86fd23"
-  integrity sha512-WFEdQLrw2yZXAWTyZqYQyVBhP9VPvYniui4w2x5bNKsO1BKB8XCc42VuV7MFmM2+18KLV/NtHhm7GwYT4mr6/Q==
+  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-sentry/-/sysweb3-sentry-0.1.4.tgz#813c2f60610e509ebae41e574ccbb20427ee513d"
+  integrity sha512-oswd/1SN15dySJrSzLAbYT+0Yo3JsqtUYilUyWWC4tseFUl7nEdwMejnffIWznTBQldCcBVVq0mWgadXnsvB4w==
   dependencies:
     "@noble/curves" "2.4.0"
     "@noble/hashes" "2.4.0"
@@ -2755,8 +2755,8 @@
 
 "@sidhujag/sysweb3-utils@1.1.284":
   version "1.1.284"
-  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-utils/-/sysweb3-utils-1.1.284.tgz#db2d9e9e6aecfc71f73645c0c2af9785a0dc47e8"
-  integrity sha512-qfrBAmOJuI0cNP92eVNDZ3Hhd8fAQVfCCkAEBRzM0VRn2rzTyYN9TAcTARL2feAuM6PP9P130vi+BR7UB7COtQ==
+  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-utils/-/sysweb3-utils-1.1.284.tgz#1b0d3fe696b9347b6a0a5ec8acf137d3ad126612"
+  integrity sha512-zvDJWrD3Ne5rIKigiXAwELCyJQRF2nWcHyuQJWZQTnQnzPKqQcUfDgQhRguei8NAelES/M4lsFTdD7ldHbhJgQ==
   dependencies:
     "@sidhujag/sysweb3-network" "2.0.2"
     bech32 "^2.0.0"
@@ -4814,9 +4814,9 @@ co@^4.6.0:
   resolved "https://registry.yarnpkg.com/co/-/co-4.6.0.tgz#6ea6bdf3d853ae54ccb8e47bfa0bf3f9031fb184"
   integrity sha512-QVb0dM5HvG+uaxitm8wONl7jltx8dqhfU33DcqtOZcLSVIKSDDLDi7+0LbAKiyI8hD9u42m2YxXSkMGWThaecQ==
 
-"coinselectsyscoin@git+https://github.com/syscoin/coinselectsyscoin.git#f2e274841ceabe7928b85089eac6420a99442374":
+"coinselectsyscoin@git+https://github.com/syscoin/coinselectsyscoin.git#a035e6344b5288eff70a4421754c0246064f6b78":
   version "1.1.12"
-  resolved "git+https://github.com/syscoin/coinselectsyscoin.git#f2e274841ceabe7928b85089eac6420a99442374"
+  resolved "git+https://github.com/syscoin/coinselectsyscoin.git#a035e6344b5288eff70a4421754c0246064f6b78"
   dependencies:
     bn.js "^5.2.4"
 
@@ -10866,9 +10866,9 @@ symbol-tree@^3.2.4:
   resolved "https://registry.yarnpkg.com/symbol-tree/-/symbol-tree-3.2.4.tgz#430637d248ba77e078883951fb9aa0eed7c63fa2"
   integrity sha512-9QNk5KwDF+Bvz+PyObkmSYjI5ksVUYtjW7AU22r2NKcfLJcXp96hkDWU3+XndOsUb+AQ9QhfzfCT2O+CNWT5Tw==
 
-"syscoinjs-lib@git+https://github.com/syscoin/syscoinjs-lib.git#54053a934a2b1a782551019bd2881e09c7fa55ed":
+"syscoinjs-lib@git+https://github.com/syscoin/syscoinjs-lib.git#b9f61bd5b2cf2769e3baf18ffa3d00ea82fb37de":
   version "2.0.0"
-  resolved "git+https://github.com/syscoin/syscoinjs-lib.git#54053a934a2b1a782551019bd2881e09c7fa55ed"
+  resolved "git+https://github.com/syscoin/syscoinjs-lib.git#b9f61bd5b2cf2769e3baf18ffa3d00ea82fb37de"
   dependencies:
     "@bitcoinerlab/secp256k1" "^1.2.0"
     axios "^1.18.1"
@@ -10882,18 +10882,18 @@ symbol-tree@^3.2.4:
     eth-object "https://github.com/syscoin/eth-object.git"
     eth-proof "^2.1.6"
     ethers "^6.17.0"
-    syscointx-js "git+https://github.com/syscoin/syscointx-js.git#b6bdf6b2a007e31d9a620b6d05ebe887217d1501"
+    syscointx-js "git+https://github.com/syscoin/syscointx-js.git#5425f0c0d134b64cbc93c90254f3019cd6301997"
     varuint-bitcoin "^2.0.0"
 
-"syscointx-js@git+https://github.com/syscoin/syscointx-js.git#b6bdf6b2a007e31d9a620b6d05ebe887217d1501":
+"syscointx-js@git+https://github.com/syscoin/syscointx-js.git#5425f0c0d134b64cbc93c90254f3019cd6301997":
   version "2.0.0"
-  resolved "git+https://github.com/syscoin/syscointx-js.git#b6bdf6b2a007e31d9a620b6d05ebe887217d1501"
+  resolved "git+https://github.com/syscoin/syscointx-js.git#5425f0c0d134b64cbc93c90254f3019cd6301997"
   dependencies:
     "@bitcoinerlab/secp256k1" "^1.2.0"
     bitcoin-ops "^1.4.1"
     bitcoinjs-lib "^7.0.1"
     bn.js "^5.2.4"
-    coinselectsyscoin "git+https://github.com/syscoin/coinselectsyscoin.git#f2e274841ceabe7928b85089eac6420a99442374"
+    coinselectsyscoin "git+https://github.com/syscoin/coinselectsyscoin.git#a035e6344b5288eff70a4421754c0246064f6b78"
     ecpair "^3.0.1"
     typeforce "^1.18.0"
     varuint-bitcoin "^2.0.0"

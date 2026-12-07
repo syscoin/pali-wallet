@@ -1,7 +1,8 @@
 const { withInfoPlist, withDangerousMod } = require('expo/config-plugins');
 const { parseBuildNumber } = require('../../../scripts/build-number.cjs');
 
-const packageId = 'com.paliwallet.mobile';
+const packageId = process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
+  ? 'com.paliwallet.mobile.regtest' : 'com.paliwallet.mobile';
 const qualificationIds = new Set([
   'com.paliwallet.qualification',
   'com.paliwallet.qualification.physical.import',

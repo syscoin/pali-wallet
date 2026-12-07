@@ -8949,7 +8949,7 @@ class MainController {
       return false;
     if (
       address !== undefined &&
-      (p2mrAddressChain(address) !== network.chainId ||
+      (p2mrAddressChain(address, network.chainId) !== network.chainId ||
         network.kind !== INetworkType.Syscoin ||
         network.slip44 !== (network.chainId === 57 ? 57 : 1))
     )
@@ -16882,7 +16882,9 @@ class MainController {
             !paymentNetwork ||
             !isP2MRScript(script) ||
             selected.type !== KeyringAccountType.Imported ||
-            !selectedAccount?.address
+            !selectedAccount?.address ||
+            (paymentNetwork === 'regtest' &&
+              selectedAccount.paymentSuite !== 'regtest-shrincs')
           )
             return true;
           const decoded = syscoinjs.utils.bitcoinjs.address.fromBech32(

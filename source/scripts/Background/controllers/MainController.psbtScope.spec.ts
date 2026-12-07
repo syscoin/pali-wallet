@@ -358,7 +358,7 @@ describe('PSBT approval context', () => {
           return jsonFrom(url, {
             blockbook: {
               coin: coin.coinLabel,
-              network: coin.coinShortcut,
+              network: coin.chainId === 31337 ? 'regtest' : coin.coinShortcut,
               decimals: coin.decimals,
             },
             backend: {
@@ -1204,6 +1204,10 @@ describe('PSBT approval context', () => {
     'quotes and signs a prepared P2MR payment with verified parents and P2MR change (SHRINCS=%s)',
     async (shrincs) => {
       if (shrincs) {
+        jest.replaceProperty(process, 'env', {
+          ...process.env,
+          EXPO_PUBLIC_PALI_SHRINCS_REGTEST: '1',
+        });
         selectUtxoNetwork(31337, 1, 'rsys');
         state.vaultGlobal.networks.syscoin[31337].utxoBackendChain = 'regtest';
       }
@@ -1250,7 +1254,7 @@ describe('PSBT approval context', () => {
             return jsonFrom(url, {
               blockbook: {
                 coin: coin.coinLabel,
-                network: coin.coinShortcut,
+                network: coin.chainId === 31337 ? 'regtest' : coin.coinShortcut,
                 decimals: coin.decimals,
               },
               backend: {
@@ -1395,6 +1399,10 @@ describe('PSBT approval context', () => {
         expect(signed.ins[0].witness.map((value) => value.length)).toEqual(
           shrincs ? [5777, 48, 68, 33] : [7856, 32, 68, 33]
         );
+        if (shrincs)
+          expect(Number(quote.utxoFeeReview.feeSatoshis)).toBeLessThanOrEqual(
+            (signed.virtualSize() + 4) * 2
+          );
         expect(Number(quote.utxoFeeReview.feeSatoshis)).toBeGreaterThanOrEqual(
           signed.virtualSize() * 2
         );

@@ -23,13 +23,17 @@ export const p2mrPaymentNetwork = (network?: {
     ? 'mainnet'
     : network?.chainId === 5700 && network.slip44 === 1
     ? 'testnet'
-    : network?.chainId === 31337 && network.slip44 === 1
+    : network?.chainId === 31337 &&
+      network.slip44 === 1 &&
+      process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
     ? 'regtest'
     : undefined;
 
 export function usesP2MRPaymentSigner(
   type: string,
-  account: { address: string; xpub?: string } | undefined,
+  account:
+    | { address: string; paymentSuite?: string; xpub?: string }
+    | undefined,
   network: { chainId: number; kind?: string; slip44: number }
 ): boolean {
   const chain = p2mrPaymentNetwork(network);
@@ -38,6 +42,7 @@ export function usesP2MRPaymentSigner(
     !chain ||
     type !== 'Imported' ||
     !account?.address ||
+    (chain === 'regtest' && account.paymentSuite !== 'regtest-shrincs') ||
     account.xpub !== account.address
   )
     return false;

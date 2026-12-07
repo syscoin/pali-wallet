@@ -72,8 +72,8 @@
     "react-native-svg": "15.16.0",
     "react-native-web": "^0.21.4",
     "readable-stream": "3.6.2",
-    "syscoinjs-lib": "git+https://github.com/syscoin/syscoinjs-lib.git#54053a934a2b1a782551019bd2881e09c7fa55ed",
-    "syscointx-js": "git+https://github.com/syscoin/syscointx-js.git#b6bdf6b2a007e31d9a620b6d05ebe887217d1501"
+    "syscoinjs-lib": "git+https://github.com/syscoin/syscoinjs-lib.git#b9f61bd5b2cf2769e3baf18ffa3d00ea82fb37de",
+    "syscointx-js": "git+https://github.com/syscoin/syscointx-js.git#5425f0c0d134b64cbc93c90254f3019cd6301997"
   },
   "devDependencies": {
     "@playwright/test": "1.61.1",

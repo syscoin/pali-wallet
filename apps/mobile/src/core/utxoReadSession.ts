@@ -24,7 +24,7 @@ export function exactUtxoResponseFetch(fetch: UtxoFetch): UtxoFetch {
 export function readNativeP2MRPaymentActive(network: UtxoNetwork, address: string | undefined,
   signal: AbortSignal, guard: () => void, fetch: UtxoFetch): Promise<boolean> {
   guard();
-  if (!p2mrPaymentNetwork(network) || (address !== undefined && p2mrAddressChain(address) !== network.chainId))
+  if (!p2mrPaymentNetwork(network) || (address !== undefined && p2mrAddressChain(address, network.chainId) !== network.chainId))
     return Promise.resolve(false);
   const exactFetch = exactUtxoResponseFetch(fetch);
   const reader = createOwnedUtxoBlockbookRead({ kind: 'status', url: network.endpoint }, signal, guard, (url, init) => {

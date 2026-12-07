@@ -1,8 +1,17 @@
 // All native Syscoin witness-v2 addresses start with the Bech32m version symbol z.
 // Gate the whole prefix, including malformed stored addresses, before disclosure.
-export function p2mrAddressChain(address: unknown): number | undefined {
+export function p2mrAddressChain(
+  address: unknown,
+  selectedChain?: number
+): number | undefined {
   if (typeof address !== 'string') return undefined;
-  if (/^bcrt1z/i.test(address)) return 31337;
+  // Bitcoin and Syscoin regtest share bcrt. Unscoped publication events in
+  // the isolated regtest build are candidates for a host registration check.
+  if (/^bcrt1z/i.test(address))
+    return process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' &&
+      (selectedChain === undefined || selectedChain === 31337)
+      ? 31337
+      : undefined;
   if (/^sys1z/i.test(address)) return 57;
   if (/^tsys1z/i.test(address)) return 5700;
   return undefined;

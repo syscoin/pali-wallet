@@ -55,8 +55,12 @@ function AccountAddressPublication({ entry, wallet, render }: {
   const read = watched ? (signal: AbortSignal) => network && wallet.watch.status === 'ready' && wallet.watchConnection?.status === 'ready'
     ? wallet.getWatchP2MRPaymentActive?.(network, entry.address, signal) ?? Promise.resolve(false) : Promise.resolve(false)
     : wallet.getP2MRPaymentActive;
-  const { canShow } = useNativeP2MRPublication(entry.address, scope, read);
-  return render(address => !p2mrAddressChain(address) || address === entry.address && canShow(address));
+  let chainId: number | undefined;
+  if (network) {
+    try { chainId = getNetwork(network, wallet.watch.utxoNetworks).chainId; } catch { /* An unavailable registration stays gated. */ }
+  }
+  const { canShow } = useNativeP2MRPublication(entry.address, scope, read, chainId);
+  return render(address => !p2mrAddressChain(address, chainId) || address === entry.address && canShow(address));
 }
 
 /** Shared public chooser. It receives no signing, backup or authentication authority. */

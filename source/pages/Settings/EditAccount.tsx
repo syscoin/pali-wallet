@@ -1,5 +1,3 @@
-import { p2mrAddressChain } from '../../shared/p2mrPublication';
-import { useP2MRPublication } from 'hooks/useP2MRPublication';
 import { Form, Input } from 'antd';
 import { QRCodeSVG } from 'qrcode.react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -7,10 +5,12 @@ import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 import { useLocation } from 'react-router-dom';
 
+import { p2mrAddressChain } from '../../shared/p2mrPublication';
 import { LockIconSvg } from 'components/Icon/Icon';
 import { Button, Icon, PageActionFooter } from 'components/index';
 import { useUtils } from 'hooks/index';
 import { useController } from 'hooks/useController';
+import { useP2MRPublication } from 'hooks/useP2MRPublication';
 import type { AccountLabelEditContext } from 'scripts/Background/controllers/MainController';
 import { HardWallets } from 'scripts/Background/controllers/message-handler/types';
 import { RootState } from 'state/store';
@@ -66,7 +66,7 @@ const EditAccountView = () => {
     account?.xpub,
     walletScope,
   ]);
-  const publication = useP2MRPublication(account?.address, entryKey);
+  const publication = useP2MRPublication(account?.address, entryKey, chainId);
   const canPublishAddress = canPublishIdentity && publication.active;
   const entry = useRef({ key: entryKey });
   if (entry.current.key !== entryKey) entry.current = { key: entryKey };

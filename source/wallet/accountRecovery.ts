@@ -1,6 +1,5 @@
 import { getNetworkConfig } from '@sidhujag/sysweb3-network';
 
-import { p2mrAddressChain } from '../shared/p2mrPublication.ts';
 import { isStrongWalletPassword } from '../shared/passwordPolicy.ts';
 
 import type { AccountRecords, AccountRecordSelection } from './accountRecords';
@@ -351,30 +350,11 @@ async function stageWallet(
               }
             })();
             check();
-            // Tanenbaum and regtest share the SLIP-44 group. Reopen each
-            // authenticated P2MR identity under its original registration.
-            const chainId = p2mrAddressChain(copy.identity.address);
-            if (
-              network.kind === 'syscoin' &&
-              network.slip44 === 1 &&
-              (chainId === 5700 || chainId === 31337)
-            ) {
-              state.activeNetwork = {
-                ...network,
-                chainId,
-                currency: chainId === 31337 ? 'rsys' : 'tsys',
-                utxoBackendChain: chainId === 31337 ? 'regtest' : 'test',
-              };
-            }
-            const restored = await keyring
-              .importAccount(
-                opened.secret,
-                account.label,
-                opened.options ?? undefined
-              )
-              .finally(() => {
-                state.activeNetwork = network;
-              });
+            const restored = await keyring.importAccount(
+              opened.secret,
+              account.label,
+              opened.options ?? undefined
+            );
             check();
             if (
               restored.xpub !== copy.identity.xpub ||

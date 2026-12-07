@@ -1796,5 +1796,7 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
   assert(signed);
   assert.equal(result.txid, signed.getId());
   assert.deepEqual(signed.ins[0]!.witness.map((item: Uint8Array) => item.length), shrincs ? [5777, 48, 68, 33] : [7856, 32, 68, 33]);
+  if (shrincs) assert(BigInt(next.feeSatoshis) <= BigInt(signed.virtualSize() + 4),
+    `owned SHRINCS fee ${next.feeSatoshis}, signed vsize ${signed.virtualSize()}`);
   assert(BigInt(next.feeSatoshis) >= BigInt(signed.virtualSize()), `fee ${next.feeSatoshis}, signed vsize ${signed.virtualSize()}`);
 });

@@ -1,5 +1,3 @@
-import { p2mrAddressChain } from '../../shared/p2mrPublication';
-import { useP2MRPublication } from 'hooks/useP2MRPublication';
 import { toSvg } from 'jdenticon';
 import React, {
   useEffect,
@@ -13,11 +11,13 @@ import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 import { useLocation } from 'react-router-dom';
 
+import { p2mrAddressChain } from '../../shared/p2mrPublication';
 import { AccountExplorerAvatar } from 'components/AccountExplorerAvatar';
 import { IconButton, Icon, Tooltip, ConfirmationModal } from 'components/index';
 import SkeletonLoader from 'components/Loader/SkeletonLoader';
 import { useUtils } from 'hooks/index';
 import { useController } from 'hooks/useController';
+import { useP2MRPublication } from 'hooks/useP2MRPublication';
 import { RootState } from 'state/store';
 import { selectActiveAccount } from 'state/vault/selectors';
 import { IKeyringAccountState, KeyringAccountType } from 'types/network';
@@ -100,7 +100,8 @@ export const AccountHeader: React.FC = () => {
   ]);
   const publication = useP2MRPublication(
     currentAccount?.address,
-    verificationScope
+    verificationScope,
+    activeNetwork.chainId
   );
   const canPublishAddress = canPublishIdentity && publication.active;
   const [copied, copy, isCurrentCopy] = useCopyClipboard(

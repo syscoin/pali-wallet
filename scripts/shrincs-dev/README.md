@@ -99,3 +99,15 @@ test. It verifies each signature, successor opening, transaction identifier
 and fee calculation before export. The roots apply to the fixed test ledger.
 A wallet signing for another ledger would need a trusted parent header and
 authenticated account/commitment state, including proof of absence at birth.
+
+For an end-to-end private ledger run, build zkOS's standalone development
+ledger executable from the reviewed source and pin its SHA256 digest. Run
+`sh scripts/shrincs-dev/run.sh --private-ledger /absolute/path/to/ledger SHA256`.
+Pali starts that binary with private stdin/stdout, generates fresh process-local
+owner keys and funds their address in the disposable local genesis. It checks
+the sender and recipient snapshots before signing, verifies every signed proof,
+and checks the transaction ID, fees, balances, nonce and installed successor at
+the resulting state root. The four actions exercise two payments (including
+the official stateless fallback), an intentional action revert and a payment
+by the successor installed on revert. The local process owns the tree for the
+duration of this run. Public RPC and normal EVM accounts are outside this lane.

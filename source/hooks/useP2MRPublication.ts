@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+
 import { p2mrAddressChain } from '../shared/p2mrPublication';
 import { useP2MRAddressPublication } from '../shared/useP2MRAddressPublication';
 import { controllerEmitter } from 'scripts/Background/controllers/controllerEmitter';
@@ -7,8 +8,12 @@ function visible() {
   return document.visibilityState !== 'hidden';
 }
 
-export function useP2MRPublication(address: string | undefined, scope: string) {
-  const chain = p2mrAddressChain(address);
+export function useP2MRPublication(
+  address: string | undefined,
+  scope: string,
+  chainId?: number
+) {
+  const chain = p2mrAddressChain(address, chainId);
   const [visibility, setVisibility] = useState(() =>
     typeof document === 'undefined' ? 'hidden' : document.visibilityState
   );
@@ -44,14 +49,15 @@ export function useP2MRAccountListPublication(
     .flatMap((rows) => Object.values(rows || {}))
     .find(
       (row) =>
-        chainId !== undefined && p2mrAddressChain(row?.address) === chainId
+        chainId !== undefined &&
+        p2mrAddressChain(row?.address, chainId) === chainId
     )?.address;
-  const publication = useP2MRPublication(address, scope);
+  const publication = useP2MRPublication(address, scope, chainId);
   return {
     active: publication.active,
     canShow: (candidate?: string) =>
-      !p2mrAddressChain(candidate) ||
-      (p2mrAddressChain(candidate) === chainId &&
+      !p2mrAddressChain(candidate, chainId) ||
+      (p2mrAddressChain(candidate, chainId) === chainId &&
         !!address &&
         publication.active),
     check: publication.check,

@@ -1,3 +1,7 @@
+import { bech32m } from 'bech32';
+
+import { usesP2MRPaymentSigner } from '../shared/p2mrPaymentAddress';
+import { p2mrAddressChain } from '../shared/p2mrPublication';
 import { INetwork, INetworkType, KeyringAccountType } from 'types/network';
 
 import {
@@ -61,7 +65,20 @@ describe('isAccountCompatibleWithNetwork', () => {
         network
       );
     expect(check('bcrt1zexample', regtest)).toBe(true);
-    expect(check('bcrt1zexample', utxoNetwork)).toBe(false);
+    expect(check('bcrt1zexample', { ...utxoNetwork, chainId: 10000 })).toBe(
+      true
+    );
+    expect(
+      isAccountCompatibleWithNetwork(
+        {
+          address: 'bcrt1zexample',
+          slip44: 1,
+          paymentSuite: 'regtest-shrincs',
+        },
+        KeyringAccountType.Imported,
+        { ...utxoNetwork, chainId: 10000 }
+      )
+    ).toBe(false);
     expect(check('tsys1zexample', regtest)).toBe(false);
   });
 
@@ -193,5 +210,33 @@ describe('getFirstCompatibleAccountForNetwork', () => {
     expect(
       getFirstCompatibleAccountForNetwork(accounts, utxoNetwork)
     ).toBeNull();
+  });
+});
+
+describe('shared Bitcoin and Syscoin regtest witness program', () => {
+  it('requires both the isolated registration and authenticated custody marker', () => {
+    const address = bech32m.encode('bcrt', [
+      2,
+      ...bech32m.toWords(Buffer.alloc(32, 7)),
+    ]);
+    const sys = { chainId: 31337, slip44: 1, kind: 'syscoin' };
+    const bitcoin = { ...sys, chainId: 10000 };
+    const watch = { address, xpub: address };
+    const owned = { ...watch, paymentSuite: 'regtest-shrincs' };
+    const env = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      EXPO_PUBLIC_PALI_SHRINCS_REGTEST: '1',
+    });
+    try {
+      expect(p2mrAddressChain(address, bitcoin.chainId)).toBeUndefined();
+      expect(p2mrAddressChain(address, sys.chainId)).toBe(31337);
+      expect(usesP2MRPaymentSigner('Imported', watch, sys)).toBe(false);
+      expect(usesP2MRPaymentSigner('Imported', owned, bitcoin)).toBe(false);
+      expect(usesP2MRPaymentSigner('Imported', owned, sys)).toBe(true);
+      process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = '0';
+      expect(usesP2MRPaymentSigner('Imported', owned, sys)).toBe(false);
+    } finally {
+      env.restore();
+    }
   });
 });

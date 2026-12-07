@@ -8,7 +8,7 @@ import type {
 } from '../types/network.ts';
 
 type AccountForCompatibility = Pick<IKeyringAccountState, 'address'> &
-  Partial<Pick<IKeyringAccountState, 'slip44'>> & {
+  Partial<Pick<IKeyringAccountState, 'slip44' | 'paymentSuite'>> & {
     smartAccount?: Pick<
       NonNullable<IKeyringAccountState['smartAccount']>,
       'chainId'
@@ -41,7 +41,14 @@ export const isAccountCompatibleWithNetwork = (
   if (network.kind === 'syscoin') {
     if (isHexString(account.address)) return false;
     // Regtest and Tanenbaum share slip44, but their P2MR accounts commit to different networks.
-    const paymentChain = p2mrAddressChain(account.address);
+    if (
+      account.paymentSuite === 'regtest-shrincs' &&
+      (network.chainId !== 31337 ||
+        network.slip44 !== 1 ||
+        process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST !== '1')
+    )
+      return false;
+    const paymentChain = p2mrAddressChain(account.address, network.chainId);
     if (paymentChain && paymentChain !== network.chainId) return false;
 
     // UTXO accounts are not interchangeable: a Bitcoin account (slip44 0)

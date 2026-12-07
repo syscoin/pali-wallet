@@ -1,5 +1,3 @@
-import { p2mrAddressChain } from '../../shared/p2mrPublication';
-import { useP2MRAccountListPublication } from 'hooks/useP2MRPublication';
 /* eslint-disable react/prop-types */
 import { Menu } from '@headlessui/react';
 import React, {
@@ -12,6 +10,7 @@ import React, {
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 
+import { p2mrAddressChain } from '../../shared/p2mrPublication';
 import ledgerLogo from 'assets/all_assets/ledgerLogo.png';
 import trezorLogo from 'assets/all_assets/trezorLogo.png';
 import { RiUserReceivedLine } from 'components/Icon/Icon';
@@ -21,6 +20,7 @@ import {
   LockIconSvg,
 } from 'components/Icon/Icon';
 import { Icon } from 'components/index';
+import { useP2MRAccountListPublication } from 'hooks/useP2MRPublication';
 import { useUtils } from 'hooks/useUtils';
 import { RootState } from 'state/store';
 import { selectActiveAccountRef } from 'state/vault';
@@ -404,8 +404,8 @@ const RenderAccountsListByBitcoinBased =
               account,
               accountType: accountType as KeyringAccountType,
               address:
-                (!p2mrAddressChain(account.address) ||
-                  (p2mrAddressChain(account.address) ===
+                (!p2mrAddressChain(account.address, activeNetwork.chainId) ||
+                  (p2mrAddressChain(account.address, activeNetwork.chainId) ===
                     activeNetwork.chainId &&
                     publication.active)) &&
                 canPublishAccountAddress(

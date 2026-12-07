@@ -25,12 +25,12 @@ pub extern "C" fn digest_address() -> *mut u8 {
     REQUEST.with_borrow_mut(|r| r.digest.as_mut_ptr())
 }
 #[no_mangle]
-pub extern "C" fn public_address() -> *const u8 {
-    REQUEST.with_borrow(|r| r.public.as_ptr())
+pub extern "C" fn public_address() -> *mut u8 {
+    REQUEST.with_borrow_mut(|r| r.public.as_mut_ptr())
 }
 #[no_mangle]
-pub extern "C" fn signature_address() -> *const u8 {
-    REQUEST.with_borrow(|r| r.signature.as_ptr())
+pub extern "C" fn signature_address() -> *mut u8 {
+    REQUEST.with_borrow_mut(|r| r.signature.as_mut_ptr())
 }
 
 #[no_mangle]

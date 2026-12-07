@@ -69,7 +69,7 @@ export function WatchAccountPortfolio({ authority, getP2MRPaymentActive, onAccou
   const account = snapshot.accounts.find((entry) => entry.id === snapshot.selectedAccountId);
   const network = authority.getNetwork(snapshot.selectedNetworkId);
   const address = account?.addresses[network.id];
-  const publication = useNativeP2MRPublication(address, JSON.stringify([snapshot.generation, mode, account?.id, network.id]), getP2MRPaymentActive);
+  const publication = useNativeP2MRPublication(address, JSON.stringify([snapshot.generation, mode, account?.id, network.id]), getP2MRPaymentActive, network.chainId);
   const canReceive = snapshot.capabilities.receive && publication.canShow(address);
   const receiving = mode === 'receive' && snapshot.status === 'ready' && canReceive && !!address;
   const current = (generation: number) => lifecycle.current.alive && AppState.currentState === 'active' && authority.getSnapshot().generation === generation && authority.getSnapshot().status === 'ready';
@@ -80,7 +80,7 @@ export function WatchAccountPortfolio({ authority, getP2MRPaymentActive, onAccou
     const action = ++lifecycle.current.action;
     lifecycle.current.busy = true; setBusy(true); setOpeningFaucet(kind === 'faucet'); setFeedback(''); setFeedbackError(false);
     try {
-      if (p2mrAddressChain(address) && !(await publication.check())) return;
+      if (p2mrAddressChain(address, network.chainId) && !(await publication.check())) return;
       if (!current(generation) || lifecycle.current.action !== action) return;
       if (kind === 'copy') { if (await Clipboard.setStringAsync(address) === false) throw new Error('Copy failed'); }
       else if (kind === 'share') { const result = await Share.share({ title: t('mobile.activityViews.watchAccountPortfolio.receiveTitle', { network: network.name }), message: t('mobile.activityViews.watchAccountPortfolio.shareAddressMessage', { network: network.name, symbol: network.symbol, address }) }); if (result?.action !== Share.sharedAction) return; }
