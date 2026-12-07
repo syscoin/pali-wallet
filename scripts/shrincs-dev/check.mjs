@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { testFramePayments } from './payment-frame.test.mjs';
 
 const module = await WebAssembly.compile(readFileSync(process.argv[2]));
 const sha256 = (value) => createHash('sha256').update(value).digest();
@@ -14,11 +15,25 @@ async function session(seed, fresh) {
   assert.equal(core.initialize(fresh ? 1 : 0), 0);
   return {
     forgetLeafState: () => core.forget_leaf_state(),
+    publicKey: Buffer.from(new Uint8Array(core.memory.buffer, core.public_key(), 48)),
+    verifyProof(digest, proof) {
+      assert.equal(digest.length, 32);
+      if (proof.length > 5825) return false;
+      write(digest);
+      new Uint8Array(core.memory.buffer, core.proof_input(), proof.length).set(proof);
+      return core.verify_proof(proof.length) === 1;
+    },
     sign(digest) {
+      return this.signPrepared(() => digest);
+    },
+    signPrepared(digestForLength) {
+      const reservedLength = core.reserve_signature();
+      assert.ok(reservedLength);
+      const digest = digestForLength(reservedLength);
       assert.equal(digest.length, 32);
       write(digest);
       const length = core.sign_digest();
-      if (!length) throw new Error('SHRINCS signing failed');
+      assert.equal(length, reservedLength);
       assert.equal(core.verify_digest(), 1);
       const signature = Buffer.from(new Uint8Array(core.memory.buffer, core.signature_bytes(), length));
       const changed = Buffer.from(digest);
@@ -63,7 +78,10 @@ checkFallback(interrupted, 'Pali SHRINCS dev 3', afterBudget);
 checkFallback(interrupted, 'Pali SHRINCS recovered', afterRecovery);
 console.log('Matched stateful and stateless reference signatures across exhaustion and recovery.');
 
-const digests = process.argv.slice(3);
+const args = process.argv.slice(3);
+const printFrames = args[0] === '--frame-vectors';
+await testFramePayments(session, printFrames);
+const digests = printFrames ? args.slice(1) : args;
 if (digests.some((digest) => !/^[0-9a-f]{64}$/i.test(digest))) {
   throw new Error('Expected 32-byte hexadecimal digests');
 }
