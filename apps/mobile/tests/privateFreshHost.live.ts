@@ -131,6 +131,37 @@ try {
   fresh.close();
   restored.close();
   await assert.rejects(fresh.sign(c!));
+  const cancelled = createFreshP2mrCustody();
+  const { channel: cancelledChannel } = await openChannel();
+  let reached!: () => void, finish!: () => void, wasClosed!: () => boolean;
+  const writing = new Promise<void>((r) => {
+    reached = r;
+  });
+  const written = new Promise<void>((r) => {
+    finish = r;
+  });
+  const enrollment = cancelled.enroll(
+    async (key) => {
+      const host = await createRetainedPrivateSigner(
+        key,
+        cancelledChannel,
+        true
+      );
+      wasClosed = () => !host.available();
+      return host;
+    },
+    () => {},
+    async () => {
+      reached();
+      await written;
+      return { id: 0, address: 'pending' };
+    }
+  );
+  await writing;
+  cancelled.clear();
+  assert.equal(wasClosed(), true);
+  finish();
+  await assert.rejects(enrollment, /enrollment ended/);
   const freshUtxo = createFreshP2mrCustody();
   const { channel: paymentChannel } = await openChannel();
   const guard = () => {};
@@ -151,6 +182,56 @@ try {
   );
   const sdk = require(entry);
   const { Psbt, Transaction } = createRequire(entry)('bitcoinjs-lib');
+  const {
+    SoftwareKeyring,
+    createKeyringHost,
+  } = require('@sidhujag/sysweb3-keyring/cjs/software.js');
+  async function vault(phrase: string, custody = freshUtxo) {
+    const data = new Map<string, unknown>();
+    const ring = new SoftwareKeyring(
+      createKeyringHost({
+        get: async (k: string) => data.get(k),
+        set: async (k: string, v: unknown) => {
+          data.set(k, v);
+        },
+        deleteItem: async (k: string) => {
+          data.delete(k);
+        },
+        createManyIfAbsent: async (items: Record<string, unknown>) => {
+          if (Object.keys(items).some((k) => data.has(k))) return false;
+          for (const [k, v] of Object.entries(items)) data.set(k, v);
+          return true;
+        },
+      }),
+      {
+        captureEvmSubmission: null,
+        ...portablePorts,
+        signFreshRegtestShrincsPayment: custody.sign,
+      }
+    );
+    const state = {
+      activeNetwork: {
+        ...registration,
+        label: 'Syscoin Regtest',
+        isTestnet: true,
+      },
+      activeAccount: { id: 0, type: 'HDAccount' },
+      accounts: {
+        HDAccount: {} as Record<number, unknown>,
+        Imported: {} as Record<number, unknown>,
+        Trezor: {},
+        Ledger: {},
+        SmartAccount: {},
+      },
+    };
+    ring.setVaultStateGetter(() => state);
+    state.accounts.HDAccount[0] = await ring.initializeWalletSecurely(
+      phrase,
+      'test vault password'
+    );
+    return { ring, state };
+  }
+  const original = await vault('abandon '.repeat(23) + 'art');
   let backup = '',
     script = Buffer.alloc(0);
   const account = await freshUtxo.enroll(
@@ -164,10 +245,27 @@ try {
         guard
       );
       assert.equal(desc.publicKey, publicKey);
-      backup = encoded;
+      const saved = await original.ring.importAccount(
+        encoded,
+        'Fresh random payment'
+      );
+      original.state.accounts.Imported[saved.id] = saved;
+      assert.equal(saved.address, desc.address);
+      assert.equal(saved.paymentDerivationIndex, undefined);
+      assert.equal(saved.paymentSuite, 'regtest-shrincs');
+      assert.ok(saved.xprv !== encoded);
+      await assert.rejects(
+        original.ring.getPrivateKeyByAccountId(saved.id, 'Imported', 'wrong')
+      );
+      backup = await original.ring.getPrivateKeyByAccountId(
+        saved.id,
+        'Imported',
+        'test vault password'
+      );
+      assert.equal(backup, encoded);
       script = Buffer.from(desc.opening.scriptPubKey, 'hex');
       return {
-        id: 8,
+        id: saved.id,
         address: desc.address,
         publicKey,
         genesisHash:
@@ -197,24 +295,52 @@ try {
       });
     }
     psbt.addOutput({ script, value: 248000n * BigInt(count) });
-    await sdk.signRegtestShrincsPsbt(
-      psbt,
-      backup,
-      registration,
-      account.address,
+    const device = restore ? replacement : original;
+    device.state.activeAccount = { id: account.id, type: 'Imported' };
+    const {
+      PsbtUtils,
+    } = require('@sidhujag/sysweb3-keyring/cjs/utils/psbt.js');
+    const signed = await device.ring.syscoinTransaction.signPSBT(
+      { psbt: PsbtUtils.toPali(psbt) },
       {
-        ...portablePorts,
-        signFreshRegtestShrincsPayment: restore
-          ? createFreshP2mrCustody().sign
-          : freshUtxo.sign,
-      },
-      guard,
-      account.id
+        assertCurrent: guard,
+        signal: new AbortController().signal,
+        fetch: async (input: unknown) => {
+          const url = String(input);
+          const parent = Array.from({ length: count }, (_, i) =>
+            parentTx(i)
+          ).find((tx) => url.endsWith('/' + tx.getId()));
+          if (!parent) throw Error('Unexpected public Blockbook read: ' + url);
+          const response = Response.json({ hex: parent.toHex() });
+          Object.defineProperty(response, 'url', { value: url });
+          return response;
+        },
+      }
     );
-    return psbt
+    return PsbtUtils.fromPali(signed, device.state.activeNetwork)
       .extractTransaction()
       .ins.map((input: { witness: Uint8Array[] }) => input.witness[0]!.length);
   }
+  const replacement = await vault(
+    'abandon '.repeat(11) + 'about',
+    createFreshP2mrCustody()
+  );
+  const recovered = await replacement.ring.importAccount(
+    backup,
+    'Recovered on replacement device'
+  );
+  replacement.state.accounts.Imported[recovered.id] = recovered;
+  assert.equal(recovered.address, account.address);
+  assert.equal(recovered.paymentSuite, 'regtest-shrincs');
+  assert.equal(recovered.paymentDerivationIndex, undefined);
+  assert.equal(
+    await replacement.ring.getPrivateKeyByAccountId(
+      recovered.id,
+      'Imported',
+      'test vault password'
+    ),
+    backup
+  );
   assert.deepEqual(await spend(1, true), [5777]);
   assert.deepEqual(await spend(5, false), [548, 564, 580, 5777, 5777]);
   freshUtxo.clear();

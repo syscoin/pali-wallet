@@ -6,7 +6,7 @@ export function installFreshP2mrHost(create: P2mrFreshFactory) {
     if (installed === create) installed = undefined;
   };
 }
-export const createNativeFreshP2mr: P2mrFreshFactory = (key) => {
+export const createNativeFreshP2mr: P2mrFreshFactory = (key, signal) => {
   if (!installed) throw Error('Fresh regtest payment signer is unavailable.');
-  return installed(key);
+  return installed(key, signal);
 };

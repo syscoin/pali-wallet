@@ -2,7 +2,10 @@ import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { encodeRegtestShrincsBackup } from '@sidhujag/sysweb3-sentry';
 
 import type { FreshP2mrChannel } from './freshP2mrHost';
-export type P2mrFreshFactory = (key: string) => Promise<FreshP2mrChannel>;
+export type P2mrFreshFactory = (
+  key: string,
+  signal?: AbortSignal
+) => Promise<FreshP2mrChannel>;
 type Identity = {
   address: string;
   genesisHash: string;
@@ -15,9 +18,12 @@ export function createFreshP2mrCustody() {
   let active:
     | { current: () => void; host: FreshP2mrChannel; identity: Identity }
     | undefined;
+  let opening: AbortController | undefined;
   let generation = 0;
   function clear() {
     generation++;
+    opening?.abort();
+    opening = undefined;
     active?.host.close();
     active = undefined;
   }
@@ -31,16 +37,20 @@ export function createFreshP2mrCustody() {
     ) {
       current();
       clear();
+      const lifetime = new AbortController();
+      opening = lifetime;
       const ticket = generation;
       const key = crypto.getRandomValues(new Uint8Array(32));
       let host: FreshP2mrChannel | undefined;
+      const stop = () => host?.close();
+      lifetime.signal.addEventListener('abort', stop, { once: true });
       const guard = () => {
         current();
         if (generation !== ticket)
           throw Error('Fresh payment enrollment ended.');
       };
       try {
-        host = await create(bytesToHex(key));
+        host = await create(bytesToHex(key), lifetime.signal);
         guard();
         const wrapped = hexToBytes(host.wrapped);
         if (wrapped.length !== 76 || !/^[0-9a-f]{96}$/.test(host.publicKey))
@@ -81,6 +91,8 @@ export function createFreshP2mrCustody() {
         host = undefined;
         return account;
       } finally {
+        lifetime.signal.removeEventListener('abort', stop);
+        if (opening === lifetime) opening = undefined;
         key.fill(0);
         host?.close();
       }

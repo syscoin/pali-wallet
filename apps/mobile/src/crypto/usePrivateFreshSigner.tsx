@@ -21,7 +21,8 @@ export function usePrivateFreshSigner() {
   const active = useRef<Session | null>(null),
     view = useRef<DomWebViewRef>(null),
     serial = useRef(0);
-  const open = useCallback(async () => {
+  const open = useCallback(async (signal?: AbortSignal) => {
+    if (signal?.aborted) throw Error('Private signing session ended.');
     if (active.current) throw Error('Private signing session already exists.');
     let resolveReady!: () => void, rejectReady!: (e: Error) => void;
     const ready = new Promise<void>((resolve, reject) => {
@@ -31,6 +32,7 @@ export function usePrivateFreshSigner() {
     const id = ++serial.current;
     const retire = () => {
       if (active.current?.id !== id) return;
+      signal?.removeEventListener('abort', record.fail);
       active.current = null;
       show(null);
       rejectReady(Error('Native private signing session ended.'));
@@ -63,6 +65,7 @@ export function usePrivateFreshSigner() {
         retire();
       },
     };
+    signal?.addEventListener('abort', record.fail, { once: true });
     active.current = record;
     show(record);
     const timer = setTimeout(record.fail, 20000);
@@ -108,7 +111,8 @@ export function usePrivateFreshSigner() {
     [open]
   );
   const createP2mr = useCallback(
-    async (key: string) => createRetainedPrivateSigner(key, await open(), true),
+    async (key: string, signal?: AbortSignal) =>
+      createRetainedPrivateSigner(key, await open(signal), true),
     [open]
   );
   return { host, createFresh, createP2mr };

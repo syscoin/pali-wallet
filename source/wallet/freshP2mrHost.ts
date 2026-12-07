@@ -21,13 +21,14 @@ export type FreshP2mrChannel = {
 };
 
 export async function generateFreshP2mrHost(
-  wrappingKey: string
+  wrappingKey: string,
+  signal?: AbortSignal
 ): Promise<FreshP2mrChannel> {
   if (!/^[0-9a-f]{64}$/.test(wrappingKey))
     throw Error('Invalid private enrollment.');
   const response = await fetch(
     new URL('../../scripts/shrincs-dev/private-signer.wasm', import.meta.url),
-    { redirect: 'error' }
+    { redirect: 'error', signal }
   );
   if (!response.ok) throw Error('Missing private signer.');
   const bytes = new Uint8Array(await response.arrayBuffer());
@@ -38,6 +39,7 @@ export async function generateFreshP2mrHost(
     throw Error('Unexpected private signer.');
   let c: Core | undefined = (await WebAssembly.instantiate(bytes)).instance
     .exports as unknown as Core;
+  if (signal?.aborted) throw Error('Fresh payment enrollment ended.');
   const seed = crypto.getRandomValues(new Uint8Array(48)),
     iv = crypto.getRandomValues(new Uint8Array(12)),
     key = hexToBytes(wrappingKey);
