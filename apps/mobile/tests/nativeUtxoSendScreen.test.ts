@@ -81,7 +81,7 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
   const prompt = screenFixture(new URL('../src/screens/SubmissionLeavePrompt.tsx', import.meta.url), 'SubmissionLeavePrompt', imports);
   imports['./SubmissionLeavePrompt'] = { SubmissionLeavePrompt: prompt.render };
   const module = { exports: {} as any };
-  runInNewContext(code, { module, exports: module.exports, Error, require(name: string) { const walletUi = walletUiFixture(name, imports); if (walletUi) return walletUi; assert(Object.hasOwn(imports, name), name); return imports[name]; } });
+  runInNewContext(code, { process: { env: {} }, module, exports: module.exports, Error, require(name: string) { const walletUi = walletUiFixture(name, imports); if (walletUi) return walletUi; assert(Object.hasOwn(imports, name), name); return imports[name]; } });
   const requests: any[] = []; let cancels = 0, confirmations = 0, networkChanges = 0, gate: Promise<void> | undefined, release: (() => void) | undefined;
   let preparationFailure: Error | undefined, confirmationFailure: Error | undefined, confirmationGate: Promise<void> | undefined, signatures = 0;
   const authorized: { review: NativeUtxoReview; credential: NativeOperationCredential }[] = [];

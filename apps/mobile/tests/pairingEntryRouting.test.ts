@@ -278,7 +278,7 @@ function harness(watch = false, locked = watch, idleMinutes = 0) {
       },
     }
   ).outputText;
-  runInNewContext(code, {
+  runInNewContext(code, { process: { env: {} },
     module,
     exports: module.exports,
     AbortController,
