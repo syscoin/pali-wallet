@@ -10,6 +10,7 @@ type PaymentWorker = WebAssembly.Exports & {
   seed_address(): number;
   signature_address(): number;
   verify_payment(domain: number): number;
+  verify_private_short(length: number): number;
 };
 
 async function loadWorker() {
@@ -72,7 +73,12 @@ export async function verifyRegtestShrincsInWorker(
   if (
     !/^[0-9a-f]{96}$/.test(publicKey) ||
     !/^[0-9a-f]{64}$/.test(digest) ||
-    !/^ff[0-9a-f]{11552}$/.test(signature)
+    !(
+      /^ff[0-9a-f]{11552}$/.test(signature) ||
+      (domain === 'private-zksys' &&
+        [1096, 1128, 1160].includes(signature.length) &&
+        /^[0-9a-f]+$/.test(signature))
+    )
   )
     return false;
   const wasm = await loadWorker();
@@ -80,5 +86,7 @@ export async function verifyRegtestShrincsInWorker(
   memory.set(hexToBytes(publicKey), wasm.public_address());
   memory.set(hexToBytes(digest), wasm.digest_address());
   memory.set(hexToBytes(signature), wasm.signature_address());
-  return wasm.verify_payment(domain === 'private-zksys' ? 1 : 0) === 1;
+  return signature.length !== 11554
+    ? wasm.verify_private_short(signature.length / 2) === 1
+    : wasm.verify_payment(domain === 'private-zksys' ? 1 : 0) === 1;
 }

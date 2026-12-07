@@ -64,3 +64,9 @@ pub extern "C" fn verify_payment(domain: u32) -> bool {
     let context: &[u8] = match domain { 0 => CONTEXT, 1 => b"", _ => return false };
     REQUEST.with_borrow(|r| r.signature[0] == 0xff && verify(&r.digest, &r.signature, context, &r.public))
 }
+
+#[no_mangle]
+pub extern "C" fn verify_private_short(length: usize) -> bool {
+    if !matches!(length, 548 | 564 | 580) { return false; }
+    REQUEST.with_borrow(|r| verify(&r.digest, &r.signature[..length], b"", &r.public))
+}

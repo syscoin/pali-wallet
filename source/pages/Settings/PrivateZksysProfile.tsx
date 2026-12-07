@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { runBackgroundPaymentWorker } from '../../utils/sentry/backgroundPaymentWorker';
+import { createFreshPrivateSigner } from '../../wallet/privateFreshClient';
 import {
   privateLabels,
   usePrivateZksysProfile,
@@ -25,6 +26,7 @@ const storage = {
 };
 const ports = async () => ({
   crypto: window.crypto,
+  createFresh: createFreshPrivateSigner,
   fetch: window.fetch.bind(window),
   run: runBackgroundPaymentWorker,
 });

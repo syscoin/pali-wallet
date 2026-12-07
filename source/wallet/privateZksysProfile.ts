@@ -31,7 +31,9 @@ const uint = (value: unknown) =>
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw Error(message);
 }
+type Fresh = import('./privateFreshClient').RetainedPrivateSigner;
 type Host = {
+  createFresh?: (password: string) => Promise<Fresh>;
   crypto: Crypto;
   current: () => void;
   fetch: typeof fetch;
@@ -48,7 +50,7 @@ const fields = [
 ];
 const random = (host: Host, length: number) =>
   host.crypto.getRandomValues(new Uint8Array(length));
-export async function unlockPrivateProfile(
+async function unlockPortableProfile(
   host: Host,
   password: string,
   backup: string
@@ -133,6 +135,55 @@ export async function unlockPrivateProfile(
   } catch (error) {
     root.fill(0);
     throw error;
+  }
+}
+export async function unlockPrivateProfile(
+  host: Host,
+  password: string,
+  backup: string
+) {
+  let live: Fresh | undefined;
+  try {
+    if (!backup && host.createFresh) {
+      live = await host.createFresh(password);
+      host.current();
+    }
+    const portable = await unlockPortableProfile(
+      host,
+      password,
+      live?.backup ?? backup
+    );
+    return {
+      ...portable,
+      async reserve(
+        n: number,
+        pk: string,
+        installed: string | null,
+        tx: unknown
+      ) {
+        if (!live) return null;
+        try {
+          const r = await live.reserve(n, pk, installed, tx);
+          host.current();
+          if (!r) return null;
+          const signer = live;
+          return { ...r, sign: () => signer.sign(r) };
+        } catch {
+          live?.close();
+          live = undefined;
+          host.current();
+          return null;
+        }
+      },
+      close() {
+        live?.close();
+        live = undefined;
+        portable.close();
+      },
+    };
+  } catch (e) {
+    live?.close();
+    throw e;
   }
 }
 type Account = Awaited<ReturnType<typeof unlockPrivateProfile>>;
@@ -312,6 +363,35 @@ export function pairPrivateProfile(
       const tip = BigInt(1000000000),
         maxFee = BigInt(4000000),
         feeLimit = maxFee;
+      const tx = {
+        chainId: chain,
+        nonce: BigInt(before.nonce),
+        sender: account.sender,
+        recipient,
+        value: BigInt(amount),
+        calldata: '0x',
+        maxFee,
+        tip,
+        verifyStateGas: BigInt(183600),
+        authorization: concat([current.salt, successor]),
+      };
+      const reserved = await account.reserve(
+        before.nonce,
+        current.publicKey,
+        before.commitment,
+        tx
+      );
+      const signatureBytes = reserved?.length ?? 5777;
+      const digest = signingHash(
+        tx,
+        sha256(current.publicKey),
+        48 + signatureBytes
+      ).slice(2);
+      if (reserved)
+        check(
+          reserved.digest === digest,
+          'Retained signer digest differs from the reviewed payment.'
+        );
       const summary = {
         sender: account.sender,
         recipient,
@@ -320,6 +400,7 @@ export function pairPrivateProfile(
         parent: before.root,
         rotation: before.nonce,
         feeLimit: feeLimit.toString(),
+        signatureBytes,
         successor,
       };
       let consumed = false;
@@ -333,33 +414,23 @@ export function pairPrivateProfile(
             fresh.root === before.root,
             'Private chain advanced. Review again.'
           );
-          const tx = {
-            chainId: chain,
-            nonce: BigInt(before.nonce),
-            sender: account.sender,
-            recipient,
-            value: BigInt(amount),
-            calldata: '0x',
-            maxFee,
-            tip,
-            verifyStateGas: BigInt(183600),
-            authorization: concat([current.salt, successor]),
-          };
-          const digest = signingHash(tx, sha256(current.publicKey), 5825).slice(
-            2
-          );
-          const { signature } = await host.run<{ signature: string }>(
-            {
-              type: 'signRegtestShrincsPayment',
-              domain: 'private-zksys',
-              secretKey: current.secretKey,
-              digest,
-            },
-            host.current
-          );
+          const signature = reserved
+            ? await reserved.sign()
+            : (
+                await host.run<{ signature: string }>(
+                  {
+                    type: 'signRegtestShrincsPayment',
+                    domain: 'private-zksys',
+                    secretKey: current.secretKey,
+                    digest,
+                  },
+                  host.current
+                )
+              ).signature;
           check(
-            /^ff[0-9a-f]{11552}$/.test(signature),
-            'Invalid stateless proof.'
+            signature.length === 2 * signatureBytes &&
+              (reserved || signature.startsWith('ff')),
+            'Unexpected private signature encoding.'
           );
           const { verified } = await host.run<{ verified: boolean }>(
             {

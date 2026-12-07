@@ -39,6 +39,7 @@ const empty: PrivateFields = {
 };
 export function usePrivateZksysProfile(
   ports: () => Promise<{
+    createFresh?: typeof import('./privateFreshClient').createFreshPrivateSigner;
     crypto: Crypto;
     fetch: typeof fetch;
     run: RunSentryCrypto;

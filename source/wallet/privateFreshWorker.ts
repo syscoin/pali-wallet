@@ -1,0 +1,145 @@
+import { hkdf } from '@noble/hashes/hkdf';
+import { sha256 as sha } from '@noble/hashes/sha256';
+import { concat, getBytes, hexlify, scrypt, sha256, toUtf8Bytes } from 'ethers';
+
+import {
+  signingHash,
+  ownerCommitment,
+} from '../../scripts/shrincs-dev/payment-frame.mjs';
+
+const profile = 'shrincs-private-v1';
+const random = (count: number) => crypto.getRandomValues(new Uint8Array(count));
+type Core = {
+  initialize(f: number, domain: number, depth: number): number;
+  input(): number;
+  memory: WebAssembly.Memory;
+  public_key(): number;
+  reserve_signature(): number;
+  sign_digest(): number;
+  signature_bytes(): number;
+  verify_digest(): number;
+};
+let modulePromise: Promise<WebAssembly.Module> | undefined,
+  root: Uint8Array | undefined,
+  used = 0,
+  created = false;
+const signers = new Map<number, Core>();
+let reservation:
+  | { core: Core; digest: string; length: number; token: string }
+  | undefined;
+function ensure(value: unknown): asserts value {
+  if (!value) throw Error('Invalid retained private signer request.');
+}
+async function core(n: number) {
+  let c = signers.get(n);
+  if (c) return c;
+  ensure(root && Number.isSafeInteger(n) && n >= 0 && n <= 2);
+  modulePromise ??= (async () => {
+    const r = await fetch(
+      new URL('../../scripts/shrincs-dev/private-signer.wasm', import.meta.url),
+      { redirect: 'error' }
+    );
+    ensure(r.ok);
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    ensure(
+      sha256(bytes) ===
+        '0xf43ff7c67fcf558d3b09726f4aac5e994969fff9dba82b1a47668cfc69e7a068'
+    );
+    return WebAssembly.compile(bytes);
+  })();
+  const wasm = await WebAssembly.instantiate(await modulePromise);
+  c = wasm.exports as unknown as Core;
+  const seed = hkdf(sha, root, profile, 'owner/' + n, 48);
+  new Uint8Array(c.memory.buffer).set(seed, c.input());
+  seed.fill(0);
+  ensure(c.initialize(1, 0, 8) === 1);
+  signers.set(n, c);
+  return c;
+}
+async function handle(m: any) {
+  if (m.op === 'create') {
+    ensure(!created && typeof m.password === 'string');
+    created = true;
+    const pass = toUtf8Bytes(m.password);
+    ensure(pass.length >= 16 && pass.length <= 4096);
+    root = random(48);
+    const salt = random(32),
+      iv = random(12);
+    const derived = getBytes(await scrypt(pass, salt, 16384, 8, 1, 32));
+    pass.fill(0);
+    const key = await crypto.subtle.importKey(
+      'raw',
+      derived as BufferSource,
+      'AES-GCM',
+      false,
+      ['encrypt']
+    );
+    derived.fill(0);
+    const sealed = await crypto.subtle.encrypt(
+      {
+        name: 'AES-GCM',
+        iv,
+        additionalData: toUtf8Bytes(profile) as BufferSource,
+      },
+      key,
+      root as BufferSource
+    );
+    return hexlify(concat([salt, iv, new Uint8Array(sealed)])).slice(2);
+  }
+  ensure(root);
+  if (m.op === 'reserve') {
+    // Invalidate the previous capability even if validation or hashing below fails.
+    reservation = undefined;
+    const n = m.rotation;
+    ensure(
+      Number.isSafeInteger(n) &&
+        n >= 0 &&
+        m.tx.chainId === BigInt(31337) &&
+        m.tx.nonce === BigInt(n)
+    );
+    if (n > 2 || used >= 3) return null;
+    const c = await core(n);
+    const pk = hexlify(new Uint8Array(c.memory.buffer, c.public_key(), 48));
+    ensure(pk === m.publicKey);
+    const salt = hexlify(hkdf(sha, root, profile, 'salt/' + n, 32));
+    const current = ownerCommitment(m.tx.chainId, m.tx.nonce, salt, pk);
+    ensure(
+      m.tx.authorization.startsWith(salt) &&
+        (n === 0
+          ? '0x' + current.slice(-40) === m.tx.sender
+          : current === m.installed)
+    );
+    used++;
+    const length = c.reserve_signature();
+    ensure([548, 564, 580].includes(length));
+    const digest = signingHash(m.tx, sha256(pk), 48 + length).slice(2);
+    const token = hexlify(random(32));
+    reservation = { core: c, token, digest, length };
+    return { token, digest, length };
+  }
+  if (m.op === 'sign') {
+    const r = reservation;
+    reservation = undefined;
+    ensure(r && m.token === r.token && m.digest === r.digest);
+    new Uint8Array(r.core.memory.buffer).set(
+      getBytes('0x' + r.digest),
+      r.core.input()
+    );
+    ensure(r.core.sign_digest() === r.length && r.core.verify_digest() === 1);
+    return hexlify(
+      new Uint8Array(r.core.memory.buffer, r.core.signature_bytes(), r.length)
+    ).slice(2);
+  }
+  throw Error('Unsupported retained private signer operation.');
+}
+// Serialized dispatch covers overlapping asynchronous initialization and reservations.
+let serial = Promise.resolve();
+self.onmessage = ({ data }) => {
+  serial = serial.then(async () => {
+    try {
+      self.postMessage({ id: data.id, value: await handle(data) });
+    } catch {
+      self.postMessage({ id: data.id, error: true });
+    }
+  });
+};
