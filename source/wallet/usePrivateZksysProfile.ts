@@ -1,0 +1,227 @@
+import { useEffect, useRef, useState } from 'react';
+
+import {
+  pairPrivateProfile,
+  unlockPrivateProfile,
+} from './privateZksysProfile';
+import type { RunSentryCrypto } from './sentryCryptoJobs';
+type Account = Awaited<ReturnType<typeof unlockPrivateProfile>>;
+type Review = Awaited<
+  ReturnType<ReturnType<typeof pairPrivateProfile>['review']>
+>;
+type Receipt = Awaited<ReturnType<Review['confirm']>>;
+export type PrivateFields = {
+  amount: string;
+  backup: string;
+  key: string;
+  manifest: string;
+  password: string;
+  port: string;
+  recipient: string;
+};
+export const privateLabels: Record<keyof PrivateFields, string> = {
+  backup: 'Encrypted backup (hex)',
+  password: 'Private wallet password',
+  manifest: 'Operator genesis JSON',
+  port: 'Loopback port',
+  key: 'Operator pairing key',
+  recipient: 'Recipient',
+  amount: 'Amount (base units)',
+};
+const empty: PrivateFields = {
+  backup: '',
+  password: '',
+  manifest: '',
+  port: '19043',
+  key: '',
+  recipient: '',
+  amount: '',
+};
+export function usePrivateZksysProfile(
+  ports: () => Promise<{
+    crypto: Crypto;
+    fetch: typeof fetch;
+    run: RunSentryCrypto;
+  }>,
+  subscribeLock: (fn: () => void) => () => void,
+  storage: {
+    last(): Promise<string | undefined>;
+    read(): Promise<string | undefined>;
+    save(backup: string): Promise<void>;
+    signed(id: string): Promise<void>;
+  }
+) {
+  const [fields, setFields] = useState<PrivateFields>(empty),
+    [account, setAccount] = useState<Account>(),
+    [review, setReview] = useState<Review>(),
+    [receipt, setReceipt] = useState<Receipt>(),
+    [error, setError] = useState(''),
+    [busy, setBusy] = useState(false);
+  const generation = useRef(0),
+    owned = useRef<Account | undefined>(undefined),
+    running = useRef(false);
+  const [lookupResult, setLookupResult] = useState('');
+  const saved = useRef(''),
+    [loaded, setLoaded] = useState(false),
+    [signedId, setSignedId] = useState('');
+  useEffect(() => {
+    let active = true;
+    void Promise.all([storage.read(), storage.last()])
+      .then(([value, id]) => {
+        if (!active) return;
+        if (value && !/^[0-9a-f]{216}$/.test(value)) throw Error();
+        saved.current = value ?? '';
+        setFields((old) => ({ ...old, backup: saved.current }));
+        if (id && /^0x[0-9a-f]{64}$/.test(id)) setSignedId(id);
+        setLoaded(true);
+      })
+      .catch(() => {
+        if (active) setError('Could not read the saved private wallet.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [storage]);
+  const lock = () => {
+    generation.current++;
+    owned.current?.close();
+    owned.current = undefined;
+    running.current = false;
+    setAccount(undefined);
+    setLookupResult('');
+    setReview(undefined);
+    setReceipt(undefined);
+    setFields({ ...empty, backup: saved.current });
+    setError('');
+    setBusy(false);
+  };
+  useEffect(() => {
+    const off = subscribeLock(lock);
+    return () => {
+      off();
+      generation.current++;
+      owned.current?.close();
+    };
+  }, [subscribeLock]);
+  const operation = async (
+    fn: (host: Parameters<typeof unlockPrivateProfile>[0]) => Promise<void>
+  ) => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    setError('');
+    const token = generation.current;
+    const current = () => {
+      if (generation.current !== token)
+        throw Error('Private wallet session ended.');
+    };
+    try {
+      const host = await ports();
+      current();
+      await fn({ ...host, current });
+      current();
+    } catch (e) {
+      if (generation.current === token)
+        setError(
+          e instanceof Error ? e.message : 'Private wallet operation failed.'
+        );
+    } finally {
+      if (generation.current === token) {
+        running.current = false;
+        setBusy(false);
+      }
+    }
+  };
+  return {
+    fields,
+    account,
+    review,
+    receipt,
+    error,
+    busy: busy || !loaded,
+    lookupResult,
+    lookup: () =>
+      operation(async (host) => {
+        if (!account || !signedId) return;
+        const text = await pairPrivateProfile(
+          host,
+          account,
+          fields.manifest,
+          fields.port,
+          fields.key
+        ).lookup(signedId);
+        host.current();
+        setLookupResult(text);
+      }),
+    signedId,
+    lock,
+    set: (k: keyof PrivateFields, v: string) => {
+      if (!running.current && !review) setFields((old) => ({ ...old, [k]: v }));
+    },
+    unlock: (create: boolean) =>
+      operation(async (host) => {
+        if (!create && !fields.backup)
+          throw Error('Enter the encrypted backup.');
+        if (create && fields.backup)
+          throw Error(
+            'Clear the existing backup before creating another wallet.'
+          );
+        if (
+          !loaded ||
+          (saved.current && (create || saved.current !== fields.backup))
+        )
+          throw Error(
+            'A different encrypted wallet is already stored in this profile.'
+          );
+        const a = await unlockPrivateProfile(
+          host,
+          fields.password,
+          create ? '' : fields.backup
+        );
+        host.current();
+        try {
+          if (!saved.current) {
+            await storage.save(a.backup);
+            saved.current = a.backup;
+          }
+          host.current();
+        } catch (e) {
+          a.close();
+          throw e;
+        }
+        owned.current = a;
+        setAccount(a);
+        setFields((old) => ({ ...old, password: '', backup: a.backup }));
+      }),
+    prepare: () =>
+      operation(async (host) => {
+        if (!account) return;
+        setReceipt(undefined);
+        const r = await pairPrivateProfile(
+          host,
+          account,
+          fields.manifest,
+          fields.port,
+          fields.key
+        ).review(fields.recipient, fields.amount);
+        host.current();
+        setReview(r);
+      }),
+    cancel: () => setReview(undefined),
+    confirm: () =>
+      operation(async (host) => {
+        if (!review) return;
+        try {
+          const r = await review.confirm(async (id) => {
+            await storage.signed(id);
+            host.current();
+            setSignedId(id);
+          });
+          host.current();
+          setReceipt(r);
+        } finally {
+          setReview(undefined);
+        }
+      }),
+  };
+}

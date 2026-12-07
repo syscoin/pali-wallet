@@ -92,7 +92,15 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
     !exact(
       job,
       fields[job.type as SentryCryptoJob['type']],
-      job.type === 'deriveOwner' ? ['path'] : []
+      job.type === 'deriveOwner'
+        ? ['path']
+        : [
+            'deriveRegtestShrincsPayment',
+            'signRegtestShrincsPayment',
+            'verifyRegtestShrincsPayment',
+          ].includes(job.type)
+        ? ['domain']
+        : []
     )
   )
     throw failed();
@@ -124,6 +132,7 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
       !hex(job.genesisHash, 32))
   )
     throw failed();
+  if ('domain' in job && job.domain !== 'private-zksys') throw failed();
   if (
     job.type === 'signPayment' &&
     (!hex(job.secretKey, 64) || !hex(job.digest, 32))

@@ -6,10 +6,10 @@ type PaymentWorker = WebAssembly.Exports & {
   digest_address(): number;
   memory: WebAssembly.Memory;
   public_address(): number;
-  run_payment(sign: number): number;
+  run_payment(sign: number, domain: number): number;
   seed_address(): number;
   signature_address(): number;
-  verify_payment(): number;
+  verify_payment(domain: number): number;
 };
 
 async function loadWorker() {
@@ -22,7 +22,8 @@ async function loadWorker() {
 
 export async function regtestShrincsPaymentInWorker(
   secretKey: string,
-  digest?: string
+  digest?: string,
+  domain?: 'private-zksys'
 ) {
   if (
     !/^[0-9a-f]{96}$/.test(secretKey) ||
@@ -37,7 +38,12 @@ export async function regtestShrincsPaymentInWorker(
     input.set(seed, wasm.seed_address());
     if (digest !== undefined)
       input.set(hexToBytes(digest), wasm.digest_address());
-    if (wasm.run_payment(digest === undefined ? 0 : 1) !== 1) {
+    if (
+      wasm.run_payment(
+        digest === undefined ? 0 : 1,
+        domain === 'private-zksys' ? 1 : 0
+      ) !== 1
+    ) {
       throw new Error('Regtest SHRINCS payment operation failed');
     }
     // Key generation or signing can grow WASM memory, invalidating the input view.
@@ -60,7 +66,8 @@ export async function regtestShrincsPaymentInWorker(
 export async function verifyRegtestShrincsInWorker(
   publicKey: string,
   digest: string,
-  signature: string
+  signature: string,
+  domain?: 'private-zksys'
 ) {
   if (
     !/^[0-9a-f]{96}$/.test(publicKey) ||
@@ -73,5 +80,5 @@ export async function verifyRegtestShrincsInWorker(
   memory.set(hexToBytes(publicKey), wasm.public_address());
   memory.set(hexToBytes(digest), wasm.digest_address());
   memory.set(hexToBytes(signature), wasm.signature_address());
-  return wasm.verify_payment() === 1;
+  return wasm.verify_payment(domain === 'private-zksys' ? 1 : 0) === 1;
 }

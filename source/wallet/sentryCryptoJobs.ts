@@ -20,12 +20,22 @@ import type {
 export type SentryCryptoJob =
   | {
       digest: string;
+      domain?: 'private-zksys';
       publicKey: string;
       signature: string;
       type: 'verifyRegtestShrincsPayment';
     }
-  | { secretKey: string; type: 'deriveRegtestShrincsPayment' }
-  | { digest: string; secretKey: string; type: 'signRegtestShrincsPayment' }
+  | {
+      domain?: 'private-zksys';
+      secretKey: string;
+      type: 'deriveRegtestShrincsPayment';
+    }
+  | {
+      digest: string;
+      domain?: 'private-zksys';
+      secretKey: string;
+      type: 'signRegtestShrincsPayment';
+    }
   | { digest: string; secretKey: string; type: 'signPayment' }
   | { genesisHash: string; secretKey: string; type: 'importOwnerMaster' }
   | {

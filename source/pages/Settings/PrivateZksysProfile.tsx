@@ -1,0 +1,125 @@
+import React from 'react';
+
+import { runBackgroundPaymentWorker } from '../../utils/sentry/backgroundPaymentWorker';
+import {
+  privateLabels,
+  usePrivateZksysProfile,
+  type PrivateFields,
+} from '../../wallet/usePrivateZksysProfile';
+const storeKey = 'privateZksysEncryptedAccount.v1',
+  idKey = storeKey + '.lastId';
+const read = async (k: string) =>
+  (await chrome.storage.local.get(k))[k] as string | undefined;
+const storage = {
+  read: () => read(storeKey),
+  last: () => read(idKey),
+  signed: async (id: string) => chrome.storage.local.set({ [idKey]: id }),
+  async save(value: string) {
+    await navigator.locks.request(storeKey, async () => {
+      const prev = await read(storeKey);
+      if (prev && prev !== value)
+        throw Error('Another private profile is already enrolled.');
+      await chrome.storage.local.set({ [storeKey]: value });
+    });
+  },
+};
+const ports = async () => ({
+  crypto: window.crypto,
+  fetch: window.fetch.bind(window),
+  run: runBackgroundPaymentWorker,
+});
+const onLock = (fn: () => void) => {
+  const hide = () => {
+    if (document.hidden) fn();
+  };
+  document.addEventListener('visibilitychange', hide);
+  return () => document.removeEventListener('visibilitychange', hide);
+};
+export default function PrivateZksysProfile({
+  onBack,
+}: {
+  onBack: () => void;
+}) {
+  const s = usePrivateZksysProfile(ports, onLock, storage);
+  const field = (key: keyof PrivateFields) => (
+    <label key={key} className="block my-2">
+      {privateLabels[key]}
+      <input
+        className="block text-black w-full"
+        value={s.fields[key]}
+        autoComplete="off"
+        spellCheck={false}
+        type={['key', 'password'].includes(key) ? 'password' : 'text'}
+        onChange={(e) => s.set(key, e.target.value)}
+        disabled={s.busy}
+      />
+    </label>
+  );
+  const action = (title: string, click: () => void) => (
+    <button
+      type="button"
+      className="rounded border p-2 my-1 mr-1"
+      disabled={s.busy}
+      onClick={click}
+    >
+      {title}
+    </button>
+  );
+  return (
+    <section className="w-full break-all text-white">
+      <h2>Private zkSYS payments</h2>
+      {!s.account ? (
+        <>
+          {field('password')}
+          {field('backup')}
+          {action('Create private account', () => void s.unlock(true))}
+          {action('Unlock backup', () => void s.unlock(false))}
+        </>
+      ) : (
+        <>
+          <p>Sender {s.account.sender}</p>
+          <details>
+            <summary>Encrypted backup</summary>
+            <output>{s.account.backup}</output>
+          </details>
+          {s.review ? (
+            <>
+              <h3>Review private payment</h3>
+              {Object.entries(s.review.summary).map(([k, v]) => (
+                <p key={k}>
+                  {k} {v}
+                </p>
+              ))}
+              {action('Approve payment', () => void s.confirm())}
+              {action('Cancel', s.cancel)}
+            </>
+          ) : (
+            <>
+              {(
+                ['manifest', 'port', 'key', 'recipient', 'amount'] as const
+              ).map(field)}
+              {action('Review payment', () => void s.prepare())}
+            </>
+          )}
+          {s.signedId && (
+            <>
+              <p>Last signed transaction {s.signedId}</p>
+              {action('Check stored receipt', () => void s.lookup())}
+            </>
+          )}
+          {s.lookupResult && <output>{s.lookupResult}</output>}
+          {s.receipt && (
+            <output>
+              Action {s.receipt.success ? 'succeeded' : 'reverted'} · Rotation{' '}
+              {s.receipt.rotation} · Fee {s.receipt.fee} · Transaction{' '}
+              {s.receipt.id} · Root {s.receipt.root}
+            </output>
+          )}
+          {action('Lock private account', s.lock)}
+        </>
+      )}
+      {s.error && <p role="alert">{s.error}</p>}
+      {action('Back', onBack)}
+    </section>
+  );
+}

@@ -35,6 +35,14 @@ function isLazyUiChunk(chunk) {
 
 module.exports = {
   entry: {
+    ...(process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
+      ? {
+          privateZksys: join(
+            sourcePath,
+            'pages/Settings/privateZksysEntry.tsx'
+          ),
+        }
+      : {}),
     background: {
       import: join(sourcePath, 'scripts/Background', 'index.ts'),
       // MV3 runs without a DOM. Only packaged scripts may load in its worker.
@@ -253,6 +261,15 @@ module.exports = {
     new NodePolyfillPlugin({
       excludeAliases: ['console'],
     }),
+    ...(process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
+      ? [
+          new HtmlWebpackPlugin({
+            template: join(viewsPath, 'private-zksys.html'),
+            chunks: ['privateZksys'],
+            filename: 'private-zksys.html',
+          }),
+        ]
+      : []),
     new HtmlWebpackPlugin({
       template: join(viewsPath, 'app.html'),
       inject: 'body',

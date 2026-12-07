@@ -139,18 +139,24 @@ export async function executeSentryCryptoJob<T extends SentryCryptoResult>(
         verified: await verifyRegtestShrincsInWorker(
           job.publicKey,
           job.digest,
-          job.signature
+          job.signature,
+          job.domain
         ),
       });
     }
     if (job.type === 'deriveRegtestShrincsPayment') {
-      const { publicKey } = await regtestShrincsPaymentInWorker(job.secretKey);
+      const { publicKey } = await regtestShrincsPaymentInWorker(
+        job.secretKey,
+        undefined,
+        job.domain
+      );
       return complete({ publicKey });
     }
     if (job.type === 'signRegtestShrincsPayment') {
       const { signature } = await regtestShrincsPaymentInWorker(
         job.secretKey,
-        job.digest
+        job.digest,
+        job.domain
       );
       if (!signature) throw new Error('Regtest payment signing failed');
       return complete({ signature });

@@ -14,6 +14,7 @@ import { request } from 'node:http';
 import { decodeRlp, getBytes } from 'ethers';
 import { createFixtureSigner } from './development-signer.mjs';
 import { ownerCommitment, signOwnerPayment } from './payment-frame.mjs';
+import { checkPrivateReceipt } from './payment-receipt.mjs';
 import { loadPrivateSigner } from './private-signer-pin.mjs';
 
 const chain = 31337n;
@@ -260,7 +261,7 @@ try {
           recipient,
           value,
           calldata: '0x',
-          maxFee: 10n ** 18n,
+          maxFee: 4000000n,
           tip: 10n ** 9n,
           verifyStateGas: 183600n,
         };
@@ -283,32 +284,23 @@ try {
           parent: before.root,
           raw: signed.raw,
         });
-        assert.equal(receipt.transaction_id, signed.id);
-        assert.equal(receipt.parent, before.root);
-        assert.equal(receipt.height, before.height + 1);
-        assert.deepEqual(
-          await rpc.call('zks_getPrivatePaymentReceipt', {
-            transaction_id: signed.id,
-          }),
-          receipt
-        );
+        const stored = await rpc.call('zks_getPrivatePaymentReceipt', {
+          transaction_id: signed.id,
+        });
         const after = await snapshot(sender),
           destAfter = await snapshot(recipient);
-        assert.equal(after.root, receipt.root);
-        assert.equal(destAfter.root, receipt.root);
-        assert.equal(after.nonce, before.nonce + 1);
-        assert.equal(after.commitment, signed.next);
-        assert.equal(typeof receipt.action_success, 'boolean');
-        const gas = BigInt(receipt.execution_gas) + BigInt(receipt.state_gas);
-        assert.equal(BigInt(receipt.fee_burned), gas);
-        assert.equal(BigInt(receipt.tip), gas * tx.tip);
-        const moved = receipt.action_success ? value : 0n;
-        assert.equal(
-          BigInt(after.balance),
-          BigInt(before.balance) - gas * (1n + tx.tip) - moved
-        );
-        assert.equal(BigInt(destAfter.balance), BigInt(dest.balance) + moved);
-        log({ ...receipt, rotation: after.nonce, installed: after.commitment });
+        const checked = checkPrivateReceipt({
+          receipt,
+          stored,
+          before,
+          destination: dest,
+          after,
+          destAfter,
+          tx,
+          id: signed.id,
+          next: signed.next,
+        });
+        log({ ...receipt, rotation: checked.rotation, installed: signed.next });
       }
     }
   }

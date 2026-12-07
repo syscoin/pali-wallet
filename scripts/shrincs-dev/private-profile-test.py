@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory() as tmp:
         finally:
             proc.terminate()
             proc.wait(timeout=10)
-    recipient = "0x" + secrets.token_hex(20)
+    recipient = "0x" + "96" * 20
     receipts = []
     with node() as port:
         wallet("status",genesis,port,wrong,ok=False)

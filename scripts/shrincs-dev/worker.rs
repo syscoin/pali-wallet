@@ -34,7 +34,8 @@ pub extern "C" fn signature_address() -> *mut u8 {
 }
 
 #[no_mangle]
-pub extern "C" fn run_payment(want_signature: u32) -> bool {
+pub extern "C" fn run_payment(want_signature: u32, domain: u32) -> bool {
+    let context: &[u8] = match domain { 0 => CONTEXT, 1 => b"", _ => return false };
     REQUEST.with_borrow_mut(|r| {
         let keys = keygen(&r.seed, Structure::unbalanced(8));
         r.seed.fill(0);
@@ -44,10 +45,10 @@ pub extern "C" fn run_payment(want_signature: u32) -> bool {
             0 => true,
             1 => {
                 // Software backups and wallet restores do not establish exclusive leaf ownership.
-                let Some(sig) = sign(&r.digest, CONTEXT, &sk, None, None) else {
+                let Some(sig) = sign(&r.digest, context, &sk, None, None) else {
                     return false;
                 };
-                if sig.len() != SL_SIGNATURE_SIZE || !verify(&r.digest, &sig, CONTEXT, &pk) {
+                if sig.len() != SL_SIGNATURE_SIZE || !verify(&r.digest, &sig, context, &pk) {
                     return false;
                 }
                 r.signature.copy_from_slice(&sig);
@@ -59,6 +60,7 @@ pub extern "C" fn run_payment(want_signature: u32) -> bool {
 }
 
 #[no_mangle]
-pub extern "C" fn verify_payment() -> bool {
-    REQUEST.with_borrow(|r| r.signature[0] == 0xff && verify(&r.digest, &r.signature, CONTEXT, &r.public))
+pub extern "C" fn verify_payment(domain: u32) -> bool {
+    let context: &[u8] = match domain { 0 => CONTEXT, 1 => b"", _ => return false };
+    REQUEST.with_borrow(|r| r.signature[0] == 0xff && verify(&r.digest, &r.signature, context, &r.public))
 }

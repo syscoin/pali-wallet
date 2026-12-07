@@ -247,6 +247,18 @@ const Advanced = () => {
 
   return (
     <>
+      {process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' && (
+        <button
+          type="button"
+          onClick={() =>
+            void chrome.tabs.create({
+              url: chrome.runtime.getURL('private-zksys.html'),
+            })
+          }
+        >
+          Private zkSYS payments
+        </button>
+      )}
       <p className="mb-8 text-center text-white text-sm">
         {t('settings.hereYouCanEnable')}
       </p>

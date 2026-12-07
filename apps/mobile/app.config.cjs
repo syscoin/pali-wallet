@@ -5,6 +5,7 @@ module.exports = ({ config }) => {
   if (process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1') {
     config = {
       ...config, name: 'Pali Regtest', scheme: 'pali-regtest',
+      plugins: [...(config.plugins ?? []), './qualification/withHttpFixture.cjs'],
       ios: { ...config.ios, bundleIdentifier: 'com.paliwallet.mobile.regtest' },
       android: { ...config.android, package: 'com.paliwallet.mobile.regtest' },
     };

@@ -8,8 +8,10 @@ const { publicPoolBuild } = require('./public-pool-contract.ts');
 module.exports = function withHttpFixture(config) {
   const pool = config.extra?.paliPublicPoolQualification;
   const http = config.extra?.paliHttpQualification;
-  if (config.ios?.bundleIdentifier !== 'com.paliwallet.qualification' ||
-      config.android?.package !== 'com.paliwallet.qualification' || (!!pool === !!http))
+  const regtest = process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' && !pool && !http &&
+    config.ios?.bundleIdentifier === 'com.paliwallet.mobile.regtest' && config.android?.package === 'com.paliwallet.mobile.regtest';
+  if (!regtest && (config.ios?.bundleIdentifier !== 'com.paliwallet.qualification' ||
+      config.android?.package !== 'com.paliwallet.qualification' || (!!pool === !!http)))
     throw Error('HTTP fixture configuration requires the isolated qualification identity');
   const ca = pool ? readPublicPoolCa(process.env.PALI_PUBLIC_POOL_FIXTURE_CA) : undefined;
   if (ca && publicPoolBuild(pool).caSha256 !== ca.sha256)

@@ -142,5 +142,21 @@ The standalone development ledger builds from the prepared zkOS tree with
 `ZKSYNC_USE_CUDA_STUBS=1 cargo +nightly-2026-02-10 build --locked --release -p zksync_os_api --features dev-frame-payment --example private_payment_ledger`.
 Run `python3 scripts/shrincs-dev/private-profile-test.py SIGNER_WASM NODE_SCRIPT NATIVE_LEDGER GUEST_BIN`
 to qualify a fresh enrollment, a payment, a revert, journal replay after restart,
-receipt recovery and a successful successor payment. This profile has no normal
-browser, mobile, public JSON-RPC or dapp entrypoint.
+receipt recovery and a successful successor payment. The CLI and wallet screens share the encrypted backup format.
+
+Open **Settings → Advanced → Private zkSYS payments** in the isolated extension
+or **Settings → Private zkSYS payments** in the isolated native app. Create or
+unlock the private account and enter the operator genesis, numeric loopback port
+and pairing key. A new account saves its encrypted backup before displaying
+its sender. Review the amount, recipient, total fee cap, parent and owner rotation.
+The wallet saves the signed ID before submission and can retrieve its immutable
+receipt after restart. A physical mobile device needs its own loopback connection
+to the operator, such as an Android USB reverse port forward. Only the isolated
+app permits cleartext on 127.0.0.1. Enroll separate keys on separate private chains.
+
+Run `node scripts/shrincs-dev/private-app-journey.mjs NODE_SCRIPT NATIVE_LEDGER GUEST_BIN`
+after building the isolated Chromium extension. The test approves a payment and
+a revert in the packaged extension, reopens its saved encrypted backup and
+restarts the operator. It then sends two payments from the recovered mobile JS
+profile using its actual isolated worker and verifies both receipts when the
+second payment advances the tip before the first can inspect balances.
