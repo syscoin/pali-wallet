@@ -191,6 +191,10 @@ test.beforeAll(async () => {
       },
       resolveLoader: { modules: [path.join(root, 'node_modules')] },
       plugins: [
+        // The extension compiler resolves this flag before browser startup.
+        new webpack.DefinePlugin({
+          'process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST': JSON.stringify(''),
+        }),
         new webpack.NormalModuleReplacementPlugin(/^\.\.$/, (resource) => {
           if (resource.context === path.join(root, 'source/components/Modal'))
             resource.request = components;
