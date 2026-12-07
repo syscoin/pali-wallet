@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { pairOrdinaryProfile, usesOrdinaryNode } from './ordinaryZksysProfile';
-import type { PrivateReceiptRef } from './privateReceiptJournal';
+import {
+  PendingPayments,
+  type privateReceiptJournal,
+  type PrivateReceiptRef,
+} from './privateReceiptJournal';
 import {
   pairPrivateProfile,
   unlockPrivateProfile,
@@ -61,19 +65,19 @@ export function usePrivateZksysProfile(
     list(): Promise<PrivateReceiptRef[]>;
     read(): Promise<string | undefined>;
     save(backup: string): Promise<void>;
-    signed(ref: PrivateReceiptRef): Promise<void>;
-  }
+  } & ReturnType<typeof privateReceiptJournal>
 ) {
   const [fields, setFields] = useState<PrivateFields>(empty),
     [account, setAccount] = useState<Account>(),
     [review, setReview] = useState<Review>(),
-    [receipt, setReceipt] = useState<Receipt>(),
+    [receipt, setReceipt] = useState<Receipt & { genesis: string }>(),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
   const lifetime = useRef(new AbortController());
   const generation = useRef(0),
     owned = useRef<Account | undefined>(undefined),
     running = useRef(false);
+  const [replacements, setReplacements] = useState<string[]>([]);
   const [lookupResult, setLookupResult] = useState('');
   const [legacyId, setLegacyId] = useState('');
   const saved = useRef(''),
@@ -105,6 +109,7 @@ export function usePrivateZksysProfile(
     owned.current?.close();
     owned.current = undefined;
     running.current = false;
+    setReplacements([]);
     setAccount(undefined);
     setLookupResult('');
     setReview(undefined);
@@ -161,6 +166,7 @@ export function usePrivateZksysProfile(
       : pairPrivateProfile(host, a, fields.manifest, fields.port, fields.key);
   return {
     fields,
+    replacements,
     connectionFields: (ordinary
       ? ['manifest', 'port', 'recipient', 'amount', 'calldata', 'feeCap']
       : [
@@ -188,11 +194,29 @@ export function usePrivateZksysProfile(
         if (!account) return;
         setLookupResult('');
         const pair = pairWithNode(host, account);
-        const selected =
+        const selected: PrivateReceiptRef =
           ref === 'legacy' ? { genesis: pair.genesis, id: legacyId } : ref;
         if (pair.genesis !== selected.genesis)
           throw Error('Select the genesis paired with this signed ID.');
-        const text = await pair.lookup(selected.id);
+        const result =
+          'lookupStatus' in pair
+            ? await pair.lookupStatus(selected.id, selected.expected)
+            : { text: await pair.lookup(selected.id), sealed: false };
+        if (result.sealed) {
+          await storage.settled(selected);
+          const records = await storage.list();
+          host.current();
+          setEntries(records);
+          setReceipt((current) =>
+            current &&
+            'pending' in current &&
+            current.id === selected.id &&
+            current.genesis === selected.genesis
+              ? undefined
+              : current
+          );
+        }
+        const text = (selected.expected ? '' : 'ID only · ') + result.text;
         host.current();
         setLookupResult(selected.genesis + ' · ' + selected.id + ' · ' + text);
       }),
@@ -252,27 +276,74 @@ export function usePrivateZksysProfile(
           fields.feeCap
         );
         host.current();
+        setReplacements([]);
         setReview(r);
       }),
     cancel: () => setReview(undefined),
-    confirm: () =>
+    confirm: (replace = false) =>
       operation(async (host) => {
         if (!review) return;
+        const summary = review.summary;
+        const expected =
+          'guestSha256' in summary
+            ? {
+                guestSha256: summary.guestSha256,
+                sender: summary.sender,
+                recipient: summary.recipient,
+                rotation: summary.rotation,
+                feeLimit: summary.feeLimit,
+                successor: summary.successor,
+              }
+            : undefined;
+        let retain = false;
         try {
-          const r = await review.confirm(async (id) => {
-            const record = { genesis: review.summary.genesis, id };
-            await storage.signed(record);
+          const send = async () => {
             host.current();
-            setLookupResult('');
-            setEntries((old) => [
-              record,
-              ...old.filter((e) => e.genesis !== record.genesis || e.id !== id),
-            ]);
-          });
-          host.current();
-          setReceipt(r);
+            const onSigned = async (id: string) => {
+              const record = { genesis: summary.genesis, id, expected };
+              await storage.signed(record);
+              host.current();
+              setLookupResult('');
+              setEntries((old) => [
+                record,
+                ...old.filter(
+                  (e) => e.genesis !== record.genesis || e.id !== id
+                ),
+              ]);
+            };
+            const r = await review.confirm(
+              onSigned,
+              Boolean(expected && replace && replacements.length)
+            );
+            if (expected && !('pending' in r))
+              await storage.settled({
+                genesis: summary.genesis,
+                id: r.id,
+                expected,
+              });
+            const records = await storage.list();
+            host.current();
+            setEntries(records);
+            setReceipt({ ...r, genesis: summary.genesis });
+          };
+          if (expected)
+            await storage.coordinate(
+              summary.genesis,
+              expected,
+              replace ? replacements : [],
+              send
+            );
+          else await send();
+        } catch (e) {
+          if (e instanceof PendingPayments) {
+            host.current();
+            setReplacements(e.ids);
+            retain = true;
+          }
+          throw e;
         } finally {
-          setReview((active) => (active === review ? undefined : active));
+          if (!retain)
+            setReview((active) => (active === review ? undefined : active));
         }
       }),
   };

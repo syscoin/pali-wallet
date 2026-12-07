@@ -46,7 +46,7 @@ function evaluate(source: string, dependencies: Record<string, unknown>, flow = 
   }).code : ts.transpileModule(source, { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React, esModuleInterop: true,
   } }).outputText;
-  runInNewContext(code, { module, exports: module.exports, console, setTimeout, clearTimeout, AbortController,
+  runInNewContext(code, { process: { env: { EXPO_PUBLIC_PALI_SHRINCS_REGTEST: undefined } }, module, exports: module.exports, console, setTimeout, clearTimeout, AbortController,
     require(name: string) { const walletUi = walletUiFixture(name, dependencies); if (walletUi) return walletUi; assert.ok(Object.hasOwn(dependencies, name), `Unexpected import: ${name}`); return dependencies[name]; },
   });
   return module.exports;

@@ -1,5 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { privateReceiptJournal } from '../../../../source/wallet/privateReceiptJournal';
+import {
+  localPaymentLock,
+  privateReceiptJournal,
+} from '../../../../source/wallet/privateReceiptJournal';
 import React from 'react';
 import { usePrivateFreshSigner } from '../crypto/usePrivateFreshSigner';
 import * as SecureStore from 'expo-secure-store';
@@ -26,7 +29,9 @@ const storage = {
   },
   ...privateReceiptJournal(
     () => AsyncStorage.getAllKeys(),
-    (key) => AsyncStorage.setItem(key, '1')
+    (key, value) => AsyncStorage.setItem(key, value),
+    (key) => AsyncStorage.getItem(key),
+    localPaymentLock()
   ),
   async save(value: string) {
     if (registering) throw Error('Another profile is being enrolled.');
@@ -107,7 +112,21 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
                   {k} {v}
                 </Text>
               ))}
-              {action('Approve payment', () => void s.confirm())}
+              {s.replacements.length ? (
+                <>
+                  <Text>
+                    A signed payment already uses this rotation. Either
+                    transaction could seal. Pending IDs:{' '}
+                    {s.replacements.join(', ')}
+                  </Text>
+                  {action(
+                    'Approve replacement payment',
+                    () => void s.confirm(true)
+                  )}
+                </>
+              ) : (
+                action('Approve payment', () => void s.confirm())
+              )}
               {action('Cancel', s.cancel)}
             </>
           ) : (
@@ -129,7 +148,8 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
           {s.entries.map((ref) => (
             <Card key={ref.genesis + ref.id}>
               <Text selectable>
-                {ref.genesis} · {ref.id}
+                {ref.genesis} · {ref.id} ·{' '}
+                {ref.expected ? (ref.sealed ? 'Sealed' : 'Signed') : 'ID only'}
               </Text>
               {action('Check stored receipt', () => void s.lookup(ref))}
             </Card>

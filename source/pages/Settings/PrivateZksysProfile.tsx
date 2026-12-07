@@ -16,9 +16,11 @@ const storage = {
   read: () => read(storeKey),
   ...privateReceiptJournal(
     async () => Object.keys(localStorage),
-    async (key) => {
-      localStorage.setItem(key, '1');
-    }
+    async (key, value) => {
+      localStorage.setItem(key, value);
+    },
+    async (key) => localStorage.getItem(key),
+    async (key, task) => await navigator.locks.request(key, task)
   ),
   async save(value: string) {
     await navigator.locks.request(storeKey, async () => {
@@ -97,7 +99,21 @@ export default function PrivateZksysProfile({
                   {k} {v}
                 </p>
               ))}
-              {action('Approve payment', () => void s.confirm())}
+              {s.replacements.length ? (
+                <>
+                  <p>
+                    A signed payment already uses this rotation. Either
+                    transaction could seal. Pending IDs:{' '}
+                    {s.replacements.join(', ')}
+                  </p>
+                  {action(
+                    'Approve replacement payment',
+                    () => void s.confirm(true)
+                  )}
+                </>
+              ) : (
+                action('Approve payment', () => void s.confirm())
+              )}
               {action('Cancel', s.cancel)}
             </>
           ) : (
@@ -119,7 +135,8 @@ export default function PrivateZksysProfile({
           {s.entries.map((ref) => (
             <div key={ref.genesis + ref.id}>
               <p>
-                {ref.genesis} · {ref.id}
+                {ref.genesis} · {ref.id} ·{' '}
+                {ref.expected ? (ref.sealed ? 'Sealed' : 'Signed') : 'ID only'}
               </p>
               {action('Check stored receipt', () => void s.lookup(ref))}
             </div>

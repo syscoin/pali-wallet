@@ -1,4 +1,10 @@
-export type PrivateReceiptRef = { genesis: string; id: string };
+import type { OrdinaryApproval } from './ordinaryZksysProfile';
+export type PrivateReceiptRef = {
+  expected?: OrdinaryApproval;
+  genesis: string;
+  id: string;
+  sealed?: true;
+};
 const prefix = 'pali.privatePayment.v1.';
 const hash = /^0x[0-9a-f]{64}$/;
 export function receiptStorageKey(ref: PrivateReceiptRef) {
@@ -6,27 +12,129 @@ export function receiptStorageKey(ref: PrivateReceiptRef) {
     throw Error('Invalid private receipt identity.');
   return prefix + ref.genesis + '.' + ref.id;
 }
+export type PaymentLock = <T>(
+  key: string,
+  task: () => Promise<T>
+) => Promise<T>;
+export function localPaymentLock(): PaymentLock {
+  const tails = new Map<string, Promise<void>>();
+  return async (key, task) => {
+    const prior = tails.get(key);
+    let release!: () => void;
+    const next = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    tails.set(key, next);
+    await prior;
+    try {
+      return await task();
+    } finally {
+      release();
+      if (tails.get(key) === next) tails.delete(key);
+    }
+  };
+}
+export class PendingPayments extends Error {
+  readonly ids: string[];
+  constructor(ids: string[]) {
+    super(
+      'A signed payment already uses this rotation. The original or a replacement could seal.'
+    );
+    this.ids = ids;
+  }
+}
 export function privateReceiptJournal(
   keys: () => Promise<readonly string[]>,
-  write: (key: string) => Promise<void>
+  write: (key: string, value: string) => Promise<void>,
+  read: (key: string) => Promise<string | null>,
+  lock: PaymentLock
 ) {
+  async function list(): Promise<PrivateReceiptRef[]> {
+    const records: PrivateReceiptRef[] = [];
+    for (const key of await keys()) {
+      if (!key.startsWith(prefix)) continue;
+      const [genesis, id, ...rest] = key.slice(prefix.length).split('.');
+      if (
+        !genesis ||
+        !id ||
+        rest.length ||
+        !hash.test(genesis) ||
+        !hash.test(id)
+      )
+        continue;
+      const value = await read(key);
+      if (value === null) continue;
+      if (value === '1') {
+        records.push({ genesis, id });
+        continue;
+      }
+      const { expected, sealed } = JSON.parse(value);
+      if (
+        !expected ||
+        !hash.test(expected.guestSha256) ||
+        !hash.test(expected.successor) ||
+        !/^0x[0-9a-f]{40}$/i.test(expected.sender) ||
+        !/^0x[0-9a-f]{40}$/i.test(expected.recipient) ||
+        !Number.isSafeInteger(expected.rotation) ||
+        expected.rotation < 0 ||
+        typeof expected.feeLimit !== 'string' ||
+        !/^\d+$/.test(expected.feeLimit) ||
+        (sealed !== undefined && sealed !== true)
+      )
+        throw Error('Invalid stored private payment approval.');
+      records.push({
+        genesis,
+        id,
+        expected,
+        ...(sealed ? { sealed: true as const } : {}),
+      });
+    }
+    return records;
+  }
   return {
-    async list(): Promise<PrivateReceiptRef[]> {
-      return (await keys())
-        .filter((k) => k.startsWith(prefix))
-        .flatMap((k) => {
-          const [genesis, id, ...extra] = k.slice(prefix.length).split('.');
-          return genesis &&
-            id &&
-            !extra.length &&
-            hash.test(genesis) &&
-            hash.test(id)
-            ? [{ genesis, id }]
-            : [];
-        });
-    },
+    list,
     async signed(ref: PrivateReceiptRef) {
-      await write(receiptStorageKey(ref));
+      const key = receiptStorageKey(ref);
+      if ((await read(key)) === null)
+        await write(
+          key,
+          ref.expected ? JSON.stringify({ expected: ref.expected }) : '1'
+        );
+    },
+    async settled(ref: PrivateReceiptRef) {
+      if (ref.expected)
+        await write(
+          receiptStorageKey(ref),
+          JSON.stringify({ expected: ref.expected, sealed: true })
+        );
+    },
+    async coordinate<T>(
+      genesis: string,
+      expected: OrdinaryApproval,
+      replacements: readonly string[],
+      task: () => Promise<T>
+    ): Promise<T> {
+      return lock(
+        prefix +
+          genesis +
+          '.' +
+          expected.sender.toLowerCase() +
+          '.' +
+          expected.rotation,
+        async () => {
+          const pending = (await list()).filter(
+            (r) =>
+              r.genesis === genesis &&
+              r.expected?.sender.toLowerCase() ===
+                expected.sender.toLowerCase() &&
+              r.expected?.rotation === expected.rotation &&
+              !r.sealed
+          );
+          if (pending.some((r) => !replacements.includes(r.id)))
+            throw new PendingPayments(pending.map((r) => r.id));
+          return task();
+        }
+      );
     },
   };
 }

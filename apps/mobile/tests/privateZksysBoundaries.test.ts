@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createHash,createHmac,webcrypto} from 'node:crypto';
-import {privateReceiptJournal} from '../../../source/wallet/privateReceiptJournal.ts';
+import {localPaymentLock, PendingPayments, privateReceiptJournal} from '../../../source/wallet/privateReceiptJournal.ts';
 import {pairPrivateProfile} from '../../../source/wallet/privateZksysProfile.ts';
 const hex=(n:string)=>'0x'+n.repeat(32);
 test('two wallet windows preserve both IDs and distinguish the same ID on another genesis',async()=>{
  const disk=new Map<string,string>();
- const window=()=>privateReceiptJournal(async()=>[...disk.keys()],async k=>{await Promise.resolve();disk.set(k,'1');});
+ const window=()=>privateReceiptJournal(async()=>[...disk.keys()],async (k,v)=>{await Promise.resolve();disk.set(k,v);},async k=>disk.get(k)??null,localPaymentLock());
  const a=window(),b=window(),first={genesis:hex('aa'),id:hex('11')},second={genesis:hex('aa'),id:hex('22')},other={genesis:hex('bb'),id:hex('11')};
  await Promise.all([a.signed(first),b.signed(second),b.signed(other)]);
  assert.deepEqual(await window().list(),[first,second,other]);await a.signed(first);assert.equal(disk.size,3);
@@ -51,4 +51,20 @@ test('retained P2MR survives owned inactive authentication and always retires on
  const {retireFreshHostOnState}=await import('../src/crypto/freshNativeReply.ts');
  for(const [state,prompt,retire] of [['inactive',true,false],['inactive',false,true],['active',false,false],['background',true,true],['background',false,true]] as const)
    assert.equal(retireFreshHostOnState(state,()=>prompt),retire);
+});
+
+test('concurrent wallet approval, restart, explicit replacement and late original receipt', async()=>{
+ const disk=new Map<string,string>();
+ const sharedLock=localPaymentLock();
+ const window=()=>privateReceiptJournal(async()=>[...disk.keys()],async(k,v)=>{disk.set(k,v);},async k=>disk.get(k)??null,sharedLock);
+ const a=window(),b=window(), expected={guestSha256:hex('ab'),sender,recipient:sender,rotation:1,feeLimit:'50000',successor:hex('cd')};
+ const first={genesis,id:hex('11'),expected},second={genesis,id:hex('22'),expected};
+ const race=await Promise.allSettled([a.coordinate(genesis,expected,[],()=>a.signed(first)),b.coordinate(genesis,expected,[],()=>b.signed(second))]);
+ assert.equal(race[0].status,'fulfilled');assert.ok(race[1].status==='rejected' && race[1].reason instanceof PendingPayments);
+ const restored=window();assert.deepEqual(await restored.list(),[first]);
+ await restored.coordinate(genesis,expected,[first.id],()=>restored.signed(second));
+ await restored.settled(first);
+ assert.deepEqual(await window().list(),[{...first,sealed:true},second]);
+ await assert.rejects(a.coordinate(genesis,expected,[first.id],async()=>assert.fail()),PendingPayments);
+ await restored.signed(first);assert.equal((await restored.list())[0]?.sealed,true);
 });
