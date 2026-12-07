@@ -1,4 +1,26 @@
 {
+  "ownerVectors": [
+    {
+      "sender": "0xbf5d9ee295e5594811e5c8bdf55314f8a006814a",
+      "rotation": 0,
+      "salt": "0xcebc20124d7127df6d5e6afe7376daa40df2ff444b05b93430ff2d458f40cd3b",
+      "current": "0xc3f09cac825413d8f3bb6d43bf5d9ee295e5594811e5c8bdf55314f8a006814a",
+      "next": "0xb3a3dcf39e261ad27d6780632f920516740b670c0ac69547d12bcd226032a746",
+      "digest": "0xd30c21bb08c1116d44fc1d8852e735ce37ba0ea8ed0ebb919cc69e3ddf3d735c",
+      "id": "0xbe400a655fd4686ca2afa6da213a90bc6e1ff89e9bb93ee5be6e560e226a92ec",
+      "rawSha256": "0x6aa5720a81fed8abd2796104c54eaef9e7417bd0cc2e4a8d4af62aff2a8cbac9"
+    },
+    {
+      "sender": "0xbf5d9ee295e5594811e5c8bdf55314f8a006814a",
+      "rotation": 1,
+      "salt": "0x48ff3b19cd46e9ed33ccd906cd134472b31fbb49a022b6fb545f72b67d927a9d",
+      "current": "0xb3a3dcf39e261ad27d6780632f920516740b670c0ac69547d12bcd226032a746",
+      "next": "0xeb8610ac6d69bcf484c90ed6cf4d63d4f964caf4876e395d9d5302e2dabeeddf",
+      "digest": "0x3d423aa833e86976599d44ce597d94233a0f63fbf993716235ddf816bbbfaeaf",
+      "id": "0x90925c0dd6078dea16edb66855de1c6ae63eb255799aa4b5010b488c49c1281a",
+      "rawSha256": "0xd349dc1d4c5a280e20e5838042c62c3e842f8b2cdecb64a9298cdead4afc1581"
+    }
+  ],
   "publicKey": "0x505152535455565758595a5b5c5d5e5f3a1d23e71c2456e5bbcd997a62474c192b65995caf2dab164f257071c23848bc",
   "vectors": [
     {

@@ -5,6 +5,7 @@ use std::cell::RefCell;
 struct Session {
     key: SecretKey,
     public: PublicKey,
+    context: &'static [u8],
     next: Option<u64>,
     reservation: Option<Option<u64>>,
     signature: Vec<u8>,
@@ -21,13 +22,21 @@ pub extern "C" fn input() -> *mut u8 {
 }
 
 #[no_mangle]
-pub extern "C" fn initialize(fresh: u32) -> bool {
+pub extern "C" fn initialize(fresh: u32, domain: u32, depth: u8) -> bool {
     SESSION.with_borrow_mut(|session| {
         if session.is_some() {
             return false;
         }
+        let context: &[u8] = match domain {
+            0 => b"",
+            1 => b"SYS_P2MR_SHRINCS_DEV",
+            _ => return false,
+        };
+        if !matches!(depth, 6 | 8) {
+            return false;
+        }
         let keys = INPUT.with_borrow_mut(|seed| {
-            let keys = keygen(seed, Structure::unbalanced(8));
+            let keys = keygen(seed, Structure::unbalanced(depth));
             seed.fill(0);
             keys
         });
@@ -37,6 +46,7 @@ pub extern "C" fn initialize(fresh: u32) -> bool {
         *session = Some(Session {
             key,
             public,
+            context,
             next: (fresh == 1).then_some(0),
             reservation: None,
             signature: Vec::new(),
@@ -88,7 +98,7 @@ pub extern "C" fn sign_digest() -> usize {
         };
         session.signature.clear();
         INPUT.with_borrow(|input| {
-            let Some(sig) = sign(&input[..32], b"", &session.key, leaf, None) else {
+            let Some(sig) = sign(&input[..32], session.context, &session.key, leaf, None) else {
                 return 0;
             };
             session.signature = sig;
@@ -101,7 +111,14 @@ pub extern "C" fn sign_digest() -> usize {
 pub extern "C" fn verify_digest() -> bool {
     SESSION.with_borrow(|session| {
         let Some(session) = session else { return false };
-        INPUT.with_borrow(|input| verify(&input[..32], &session.signature, b"", &session.public))
+        INPUT.with_borrow(|input| {
+            verify(
+                &input[..32],
+                &session.signature,
+                session.context,
+                &session.public,
+            )
+        })
     })
 }
 
@@ -132,6 +149,11 @@ pub extern "C" fn verify_proof(length: usize) -> bool {
     }
     PROOF.with_borrow(|proof| {
         let pk = proof[..48].try_into().expect("fixed public key length");
-        INPUT.with_borrow(|digest| verify(&digest[..32], &proof[48..length], b"", pk))
+        SESSION.with_borrow(|session| {
+            let Some(session) = session else { return false };
+            INPUT.with_borrow(|digest| {
+                verify(&digest[..32], &proof[48..length], session.context, pk)
+            })
+        })
     })
 }

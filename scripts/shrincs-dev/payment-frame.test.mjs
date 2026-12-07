@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { decodeRlp, getBytes, hexlify, sha256 } from 'ethers';
-import { encodeSignedPayment, signPayment, signingHash } from './payment-frame.mjs';
+import { encodeSignedPayment, signPayment, signOwnerPayment, ownerCommitment, signingHash } from './payment-frame.mjs';
 
 const expected = JSON.parse(readFileSync(new URL('./payment-vectors.json', import.meta.url)));
 const payment = {
@@ -60,4 +61,46 @@ export async function testFramePayments(session, printFrames) {
     assert.equal(signer.verifyProof(getBytes(altered.digest), proof), false);
   }
   console.log('Matched two EIP-8141 payment wire vectors and five changed signing digests.');
+}
+
+export async function testOwnerPayments(session, printFrames) {
+  const owners = [];
+  for (let i = 0; i < 3; i++) {
+    const secret = createHash('sha384').update(`pali owner fixture ${i}`).digest();
+    const signer = await session(secret, i !== 1);
+    const salt = createHash('sha256').update(`pali owner salt ${i}`).digest();
+    owners.push({ signer, salt, publicKey: signer.publicKey });
+  }
+  let installed;
+  for (const [i, target] of expected.ownerVectors.entries()) {
+    const owner = owners[i];
+    const next = owners[i + 1];
+    const tx = { ...payment, sender: target.sender, nonce: BigInt(i) };
+    const sign = (account, salt, successor, current) => signOwnerPayment(tx, account, salt, successor, current);
+    assert.throws(() => sign(owner.signer, next.salt, next, installed), /opening/);
+    assert.throws(() => sign(owner.signer, owner.salt, owner, installed), /new owner/);
+    const signed = sign(owner.signer, owner.salt, next, installed);
+    assert.equal(signed.current, target.current);
+    assert.equal(signed.next, target.next);
+    assert.equal(signed.digest, target.digest);
+    assert.equal(signed.id, target.id);
+    assert.equal(sha256(signed.raw), target.rawSha256);
+    const fields = decodeRlp('0x' + signed.raw.slice(4));
+    const authorization = fields[3][1][5];
+    assert.equal(authorization, target.salt + target.next.slice(2));
+    const proof = getBytes(fields[3][0][5]).subarray(64);
+    assert.ok(owner.signer.verifyProof(getBytes(signed.digest), proof));
+    const changed = getBytes(authorization);
+    changed[63] ^= 1;
+    const key = sha256(owner.publicKey);
+    const changedDigest = signingHash({ ...tx, authorization: changed }, key, proof.length);
+    assert.notEqual(changedDigest, signed.digest);
+    assert.equal(owner.signer.verifyProof(getBytes(changedDigest), proof), false);
+    assert.equal(ownerCommitment(tx.chainId, tx.nonce, owner.salt, owner.publicKey), signed.current);
+    if (printFrames) console.log(JSON.stringify({
+      ...target, raw: signed.raw, key, proof: hexlify(proof),
+    }));
+    installed = signed.next;
+  }
+  console.log('Matched signed owner birth and successor spend to independent frame vectors.');
 }

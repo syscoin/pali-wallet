@@ -31,10 +31,10 @@ def encoding(fields):
     return b"\x06" + cast("to-rlp", json.dumps(fields_to_hex(fields)))
 
 
-def payment(data, fee=10**18, sender=b"\x11" * 20, call=b""):
-    return [31337, 7, sender, [
+def payment(data, fee=10**18, sender=b"\x11" * 20, call=b"", authorization=b"", nonce=7):
+    return [31337, nonce, sender, [
         [3, 0, (258).to_bytes(20, "big"), [500000, 0], 0, data],
-        [1, 3, b"", [65536, 0], 0, b""],
+        [1, 3, b"", [65536, 0], 0, authorization],
         [2, 0, b"\x22" * 20, [65536, 183600], 100, call],
     ], [fee, 10**9], []]
 
@@ -63,5 +63,35 @@ mutations = dict(
     key=keccak(encoding(payment([bytes([key[0] ^ 1])+key[1:]+bytes(32), length]))),
     length=keccak(encoding(payment([claim, length+1]))),
 )
-print(json.dumps(dict(publicKey=hexbytes(public), vectors=vectors,
+# Independent owner-bound fixture for birth and a spend using its installed successor.
+def owner_material(rotation):
+    seed = hashlib.sha384(f"pali owner fixture {rotation}".encode()).digest()
+    sk, pk = shrincs.shrincs_keygen(seed, bytes([0, 8]))
+    salt = hashlib.sha256(f"pali owner salt {rotation}".encode()).digest()
+    tag = hashlib.sha256(b"zkSYS/SHRINCS/AccountKey/dev1").digest()
+    commitment = hashlib.sha256(tag + tag + (31337).to_bytes(32, "big") +
+                                rotation.to_bytes(8, "big") + salt + pk).digest()
+    return sk, pk, salt, commitment
+
+
+owners = [owner_material(i) for i in range(3)]
+owner_vectors = []
+for i, leaf, sig_len in [(0, 0, 548), (1, None, 5777)]:
+    sk, pk, salt, current = owners[i]
+    following = owners[i + 1][3]
+    sender = owners[0][3][-20:]
+    def bound(data):
+        return payment(data, sender=sender, authorization=salt + following, nonce=i)
+    claim = hashlib.sha256(pk).digest() + bytes(32)
+    digest = keccak(encoding(bound([claim, len(pk) + sig_len])))
+    sig = shrincs.shrincs_sign(digest, b"", sk, leaf, None)
+    assert shrincs.shrincs_verify(digest, sig, b"", pk)
+    proof = pk + sig
+    raw = encoding(bound(claim + proof))
+    txid = keccak(encoding([digest, keccak(keccak(proof))]))
+    owner_vectors.append(dict(sender=hexbytes(sender), rotation=i, salt=hexbytes(salt),
+                              current=hexbytes(current), next=hexbytes(following),
+                              digest=hexbytes(digest), id=hexbytes(txid),
+                              rawSha256=hexbytes(hashlib.sha256(raw).digest())))
+print(json.dumps(dict(ownerVectors=owner_vectors, publicKey=hexbytes(public), vectors=vectors,
                       mutations={k: hexbytes(v) for k,v in mutations.items()}), indent=2))

@@ -1,4 +1,4 @@
-import { concat, encodeRlp, getBytes, hexlify, keccak256, sha256, toBeHex } from 'ethers';
+import { concat, encodeRlp, getBytes, hexlify, keccak256, sha256, toBeHex, toUtf8Bytes, zeroPadValue } from 'ethers';
 
 const empty = '0x';
 const zeroMessage = '0x' + '00'.repeat(32);
@@ -25,7 +25,7 @@ function paymentFields(payment, proofData) {
   }
   return [uint(chainId), uint(nonce), sender, [
     [uint(3), empty, verifier, [uint(500000), empty], empty, proofData],
-    [uint(1), uint(3), empty, [uint(65536), empty], empty, empty],
+    [uint(1), uint(3), empty, [uint(65536), empty], empty, payment.authorization ?? empty],
     [uint(2), empty, recipient, [uint(65536), uint(183600)], uint(value), calldata],
   ], [uint(maxFee), uint(tip)], []];
 }
@@ -53,6 +53,7 @@ export function encodeSignedPayment(payment, publicKey, signature) {
 }
 
 export function signPayment(payment, signer) {
+  if (signer.domain !== 'zksys') throw new Error('Expected zkSYS frame signer');
   const publicKey = hexlify(signer.publicKey);
   const key = sha256(publicKey);
   let digest;
@@ -63,4 +64,37 @@ export function signPayment(payment, signer) {
   const signed = encodeSignedPayment(payment, publicKey, signature);
   if (signed.digest !== digest) throw new Error('Reserved and signed proof lengths differ');
   return signed;
+}
+
+const accountTag = sha256(toUtf8Bytes('zkSYS/SHRINCS/AccountKey/dev1'));
+
+export function ownerCommitment(chainId, rotation, salt, publicKey) {
+  checkUint(chainId, (1n << 256n) - 1n, 'chain ID');
+  checkUint(rotation, (1n << 64n) - 1n, 'rotation');
+  if (getBytes(salt).length !== 32 || getBytes(publicKey).length !== 48) {
+    throw new Error('Invalid owner opening');
+  }
+  return sha256(concat([accountTag, accountTag, zeroPadValue(toBeHex(chainId), 32),
+    zeroPadValue(toBeHex(rotation), 8), salt, publicKey]));
+}
+
+// For an installed account the caller supplies the ledger's current commitment.
+// Birth instead authenticates the opening against the sender address.
+export function signOwnerPayment(payment, signer, salt, successor, installed) {
+  const { chainId, nonce, sender } = payment;
+  const current = ownerCommitment(chainId, nonce, salt, signer.publicKey);
+  if (nonce === 0n) {
+    if (installed !== undefined || hexlify(sender) !== '0x' + current.slice(-40)) {
+      throw new Error('Invalid account birth opening');
+    }
+  } else if (installed === undefined || hexlify(installed) !== current) {
+    throw new Error('Invalid installed account opening');
+  }
+  if (hexlify(successor.publicKey) === hexlify(signer.publicKey) || hexlify(successor.salt) === hexlify(salt)) {
+    throw new Error('A new owner key and salt are required');
+  }
+  const next = ownerCommitment(chainId, nonce + 1n, successor.salt, successor.publicKey);
+  if (next === zeroMessage || next === current) throw new Error('Invalid successor commitment');
+  const authorization = concat([salt, next]);
+  return { ...signPayment({ ...payment, authorization }, signer), current, next };
 }

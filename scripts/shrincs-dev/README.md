@@ -43,3 +43,32 @@ run `PYTHONPATH=/path/to/shrincs-bip/impl python3 reference.py` in this folder.
 The checks cover changed fee, sender, calldata, claim key, proof length and
 same-length signature mutation. Encoding and signature verification run
 locally. No frame is submitted or executed by this tool.
+
+## Shared development signer and Syscoin regtest
+
+Both payment templates invoke the same WASM implementation through
+`development-signer.mjs`. Fresh process-local test signers use separate HKDF
+labels for zkSYS and P2MR. The scope is fixed at initialization. zkSYS signs the
+canonical frame digest with an empty context. P2MR signs the tapscript
+`SIGHASH_DEFAULT` digest with the ASCII context `SYS_P2MR_SHRINCS_DEV`.
+The explicit fixture constructor accepts published test seeds to reproduce
+vectors. The harness has no wallet seed import, persistence, or broadcast path.
+
+The P2MR template is for plain version-two payments on Core's opt-in regtest
+draft at syscoin/syscoin commit `07a6b0db1d`. It authenticates the spent
+witness-v2 script against the supplied genesis in wire byte order and the
+48-byte public key. It constructs the `0xc4` payment leaf, its `0xc5` control
+block and the four witness items. `p2mr-vectors.json` fingerprints the exact
+stateful and stateless signatures and serialized transactions from Core's
+`p2mr_regtest_draft_shrincs_payment` test. Changing the SHRINCS context
+invalidates both modes with the original key and digest.
+
+## Owner commitment frame fixtures
+
+The owner-bound development template adds 64 signed bytes to VERIFY containing
+the current salt and next owner commitment. The first fixture opens the account
+at nonce zero. The next fixture opens the commitment installed by that first
+spend. Each uses a fresh public key and salt. The caller of the template must
+supply the trusted installed commitment for a later spend. The harness checks
+the signatures and transaction IDs against the independent Python reference
+and outputs both full transactions with `--frame-vectors`.
