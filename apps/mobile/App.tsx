@@ -1936,10 +1936,15 @@ function SecurityGate(props: AppProps) {
     </SafeAreaView>
   );
 }
+// Metro omits the retained development signer from normal release bundles.
+const FreshP2mrView = process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  ? (require('./src/crypto/FreshP2mrView') as typeof import('./src/crypto/FreshP2mrView')).default : null;
 export default function App(props: AppProps = {}) {
   return (
     <SafeAreaProvider>
       <SecurityGate {...props} />
+      {FreshP2mrView && <FreshP2mrView/>}
     </SafeAreaProvider>
   );
 }

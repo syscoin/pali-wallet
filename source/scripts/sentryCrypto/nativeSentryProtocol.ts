@@ -144,8 +144,7 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
       !hex(job.digest, 32) ||
       !(
         hex(job.signature, 5777) ||
-        (job.domain === 'private-zksys' &&
-          [548, 564, 580].some((n) => hex(job.signature, n)))
+        [548, 564, 580].some((n) => hex(job.signature, n))
       ))
   )
     throw failed();

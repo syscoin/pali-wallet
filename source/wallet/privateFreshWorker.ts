@@ -8,6 +8,8 @@ import {
   ownerCommitment,
 } from '../../scripts/shrincs-dev/payment-frame.mjs';
 
+import { generateFreshP2mrHost, type FreshP2mrChannel } from './freshP2mrHost';
+
 const profile = 'shrincs-private-v1';
 const random = (count: number) => crypto.getRandomValues(new Uint8Array(count));
 type Core = {
@@ -57,7 +59,19 @@ async function core(n: number, portable = false) {
   if (!portable) signers.set(n, c);
   return c;
 }
+let payment: FreshP2mrChannel | undefined;
 async function handle(m: any) {
+  if (m.op === 'createP2mr') {
+    ensure(!created);
+    created = true;
+    payment = await generateFreshP2mrHost(m.wrappingKey);
+    return { publicKey: payment.publicKey, wrapped: payment.wrapped };
+  }
+  if (m.op === 'signP2mr') {
+    ensure(payment);
+    return payment.sign(m.digest);
+  }
+
   if (m.op === 'create') {
     ensure(!created && typeof m.password === 'string');
     created = true;

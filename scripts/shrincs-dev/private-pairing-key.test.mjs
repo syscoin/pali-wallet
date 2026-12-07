@@ -15,6 +15,9 @@ test('reads an owner-only pairing key, rejects symlinks and Darwin ACLs', () => 
     symlinkSync(key, link);
     assert.throws(() => readPrivatePairingKey(link));
     if (process.platform === 'darwin') {
+      execFileSync('/bin/chmod', ['+a', 'everyone deny delete', key]);
+      assert.equal(readPrivatePairingKey(key).length, 32);
+      execFileSync('/bin/chmod', ['-N', key]);
       execFileSync('/bin/chmod', ['+a', 'everyone allow read', key]);
       assert.throws(() => readPrivatePairingKey(key));
     }

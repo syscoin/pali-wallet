@@ -79,7 +79,7 @@ export function NativeAccounts({
   controller,
   onBack,
   onImport,
-  p2mrAvailable,
+  p2mrAvailable, freshRegtest,
   onLedger,
   onTrezor,
   networkLabel = 'EVM',
@@ -88,12 +88,13 @@ export function NativeAccounts({
   networkLabel?: string;
   onBack(): void;
   onImport?(): void;
-  p2mrAvailable?: boolean;
+  p2mrAvailable?: boolean; freshRegtest?:boolean;
   onLedger?(): void;
   onTrezor?(): void;
 }) {
   const { t } = useNativeTranslation();
   const [form, setForm] = useState<Form | null>(null);
+  const [fresh,setFresh]=useState(false);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -241,7 +242,7 @@ export function NativeAccounts({
       return;
     const request: NativeAccountRequest =
       form.kind === 'create' || form.kind === 'create-smart'
-        ? { kind: form.kind === 'create' && payment.type === 'p2mr' ? 'create-p2mr' : form.kind, label: name.trim() }
+        ? { kind: form.kind === 'create' && payment.type === 'p2mr' ? (fresh && freshRegtest ? 'create-fresh-p2mr':'create-p2mr') : form.kind, label: name.trim() }
         : form.kind === 'remove'
         ? { kind: 'remove', id: form.id! }
         : { kind: 'rename', id: form.id!, label: name.trim() };
@@ -488,12 +489,13 @@ export function NativeAccounts({
                         </Text>
                       </IdlePressable>;
                     })}
+                    {freshRegtest && payment.type==='p2mr' && <IdlePressable accessibilityRole="checkbox" accessibilityState={{checked:fresh}} onPress={()=>setFresh(!fresh)}><Text>{fresh?'☑':'☐'} Use a fresh random key for short signatures. Export this payment key separately. Your wallet phrase cannot recover it.</Text></IdlePressable>}
                     {payment.activation !== 'active' && <Text accessibilityLiveRegion="polite" style={styles.muted}>
                       {t(payment.activation === 'checking' ? 'buttons.loading' :
                         payment.activation === 'inactive' ? 'settings.p2mrInactive' : 'settings.p2mrAvailabilityUnknown')}
                     </Text>}
                   </Card>}
-                  {form.kind !== 'rename' && (
+                  {form.kind !== 'rename' && !(form.kind==='create' && freshRegtest && fresh && payment.type==='p2mr') && (
                     <Notice
                       title={form.kind === 'create' && payment.type === 'p2mr' ? t('mobile.accounts.phrase') : form.kind === 'create-smart' ? t('mobile.accounts.managed') : t('mobile.accounts.derived')}
                       body={form.kind === 'create' && payment.type === 'p2mr' ? t('settings.createP2MRPaymentAccountDescription') : form.kind === 'create-smart' ? t('mobile.accounts.smartBody') : t('mobile.accounts.derivedBody')}

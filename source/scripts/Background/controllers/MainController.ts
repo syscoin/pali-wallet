@@ -193,6 +193,7 @@ import {
   observeRetainedEvmTransaction,
   projectSavedEvmTransaction,
 } from '../../../wallet/evmSignedReplay';
+import { createFreshP2mrCustody } from '../../../wallet/freshP2mrCustody';
 import {
   assertImportedRecoveryAccount,
   importAccountWithRecovery,
@@ -780,6 +781,7 @@ class MainController {
     string,
     { kind: 'edit' | 'switch'; pending: number }
   >;
+  private readonly freshP2mr = createFreshP2mrCustody();
   private walletSessionGeneration = 0;
   private extensionActivityNotifications?: ExtensionActivityNotifications;
   private guardianNotificationScan?: Promise<void>;
@@ -3368,6 +3370,9 @@ class MainController {
     ));
     let controls: DeviceUnlockControls | undefined;
     const keyring = new KeyringManager(host, {
+      ...(process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
+        ? { signFreshRegtestShrincsPayment: this.freshP2mr.sign }
+        : {}),
       signP2MRPayment: bindP2MRPaymentSigner(runSentryCrypto),
       ...bindRegtestShrincsPayment(runSentryCrypto, async (network, check) => {
         const guard = () => {
@@ -5589,6 +5594,7 @@ class MainController {
   }
 
   public lock() {
+    this.freshP2mr.clear();
     this.fiatQuoteGeneration += 1;
     this.advanceWalletSession();
     this.networkRequestGeneration += 1;
@@ -7697,7 +7703,7 @@ class MainController {
     );
   }
 
-  public async createP2MRPaymentAccount(label?: string) {
+  public async createP2MRPaymentAccount(label?: string, fresh = false) {
     const { keyring, assertCurrent } = this.accountMutationContext();
     const network = store.getState().vault.activeNetwork;
     const checkImportContext = () => {
@@ -7721,31 +7727,69 @@ class MainController {
             : SENTRY_NETWORKS[getSentryNetwork(network)].genesisHash
         )
     );
-    const { backup, paymentDerivationIndex } =
+    const persist = async (
+      backup: string,
+      expected?: string,
+      paymentDerivationIndex?: number
+    ) => {
+      checkImportContext();
+      if (expected) {
+        const preview = await keyring.previewRegtestShrincsPaymentBackup(
+          backup
+        );
+        if (preview.publicKey !== expected)
+          throw Error('Fresh payment key mismatch.');
+        checkImportContext();
+      }
+      const imported = await importAccountWithRecovery(
+        keyring,
+        {
+          secret: backup,
+          label,
+          network: { kind: network.kind, slip44: network.slip44 },
+        },
+        checkImportContext
+      );
+      checkImportContext();
+      const account =
+        paymentDerivationIndex === undefined
+          ? imported.account
+          : { ...imported.account, paymentDerivationIndex };
+      await this.storeCreatedAccount(
+        account,
+        KeyringAccountType.Imported,
+        checkImportContext,
+        imported.recovery
+      );
+      return account;
+    };
+    if (fresh) {
+      if (
+        process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST !== '1' ||
+        fresh !== true ||
+        p2mrPaymentNetwork(network) !== 'regtest'
+      )
+        throw Error('Fresh payment accounts require Syscoin regtest.');
+      // MV3 cannot load a new script chunk after the service worker is installed.
+      const { generateFreshP2mrHost } =
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        require('../../../wallet/freshP2mrHost') as typeof import('../../../wallet/freshP2mrHost');
+      return this.freshP2mr.enroll(
+        generateFreshP2mrHost,
+        checkImportContext,
+        persist
+      );
+    }
+    const generated =
       p2mrPaymentNetwork(network) === 'regtest'
         ? await keyring.generateRegtestShrincsPaymentBackup()
         : await keyring.generateP2MRPaymentBackup();
-    checkImportContext();
-    const imported = await importAccountWithRecovery(
-      keyring,
-      {
-        secret: backup,
-        label,
-        network: { kind: network.kind, slip44: network.slip44 },
-      },
-      checkImportContext
+    return persist(
+      generated.backup,
+      undefined,
+      generated.paymentDerivationIndex
     );
-    checkImportContext();
-    const account = { ...imported.account, paymentDerivationIndex };
-    await this.storeCreatedAccount(
-      account,
-      KeyringAccountType.Imported,
-      checkImportContext,
-      imported.recovery
-    );
-    return account;
   }
-
   public validateWatchOnlyIdentifier(identifier: unknown): boolean {
     return isPublicWatchOnlyIdentifier(identifier);
   }

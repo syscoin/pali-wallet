@@ -21,7 +21,6 @@ import {
 } from '../../../source/scripts/sentryCrypto/nativeSentryProtocol.ts';
 import type {
   SentryCryptoJob,
-  SentryCryptoResult,
 } from '../../../source/wallet/sentryCryptoJobs.ts';
 
 const ID = '00000000-0000-4000-8000-000000000001';

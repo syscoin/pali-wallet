@@ -1,3 +1,4 @@
+import type { FreshP2mrChannel } from './freshP2mrHost';
 export type FreshReservation = {
   digest: string;
   length: number;
@@ -21,10 +22,20 @@ export type PrivateChannel = {
   postMessage(input: unknown): void;
   terminate(): void;
 };
-export async function createRetainedPrivateSigner(
+export function createRetainedPrivateSigner(
   password: string,
   worker: PrivateChannel
-): Promise<RetainedPrivateSigner> {
+): Promise<RetainedPrivateSigner>;
+export function createRetainedPrivateSigner(
+  key: string,
+  worker: PrivateChannel,
+  payment: true
+): Promise<FreshP2mrChannel>;
+export async function createRetainedPrivateSigner(
+  password: string,
+  worker: PrivateChannel,
+  payment = false
+): Promise<RetainedPrivateSigner | FreshP2mrChannel> {
   let serial = 0,
     closed = false;
   const pending = new Map<
@@ -36,6 +47,7 @@ export async function createRetainedPrivateSigner(
     }
   >();
   function close() {
+    if (closed) return;
     closed = true;
     worker.terminate();
     for (const v of pending.values()) {
@@ -63,13 +75,27 @@ export async function createRetainedPrivateSigner(
     });
   }
   try {
+    if (payment) {
+      const record = await request<{ publicKey: string; wrapped: string }>(
+        'createP2mr',
+        { wrappingKey: password }
+      );
+      return {
+        ...record,
+        available: () => !closed,
+        sign: (digest: string) =>
+          request<string | undefined>('signP2mr', { digest }),
+        close,
+      };
+    }
     const backup = await request<string>('create', { password });
     return {
       backup,
       owner: (rotation) => request('owner', { rotation }),
       reserve: (rotation, publicKey, installed, tx) =>
         request('reserve', { rotation, publicKey, installed, tx }),
-      sign: (r) => request('sign', { token: r.token, digest: r.digest }),
+      sign: (r: FreshReservation) =>
+        request<string>('sign', { token: r.token, digest: r.digest }),
       close,
     };
   } catch (e) {

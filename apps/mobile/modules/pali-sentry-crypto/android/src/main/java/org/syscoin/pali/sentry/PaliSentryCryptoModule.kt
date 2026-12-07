@@ -382,6 +382,9 @@ class PaliSentryCryptoModule : Module() {
       require(port in 1..65535 && body.toByteArray().size <= 65536)
       require(listOf(nonce, auth).all { it.matches(Regex("[0-9a-f]{64}")) })
       val conn = java.net.URL("http://127.0.0.1:$port/").openConnection(java.net.Proxy.NO_PROXY) as java.net.HttpURLConnection
+      val expiresAt = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30)
+      val deadline = java.util.Timer(true)
+      deadline.schedule(object:java.util.TimerTask(){override fun run(){conn.disconnect()}},30000L)
       try {
         conn.instanceFollowRedirects = false
         conn.connectTimeout = 30000
@@ -399,14 +402,16 @@ class PaliSentryCryptoModule : Module() {
         conn.inputStream.use { input ->
           val chunk = ByteArray(4096)
           while (true) {
+            check(System.nanoTime() - expiresAt < 0)
             val count = input.read(chunk)
             if (count < 0) break
             check(count <= 65536 - bytes.size())
             bytes.write(chunk, 0, count)
           }
         }
+        check(System.nanoTime() - expiresAt < 0)
         mapOf("raw" to bytes.toString("UTF-8"), "auth" to (conn.getHeaderField("X-Zks-Auth") ?: ""))
-      } finally { conn.disconnect() }
+      } finally { deadline.cancel(); conn.disconnect() }
     }
     Function("createHost") {
       try {

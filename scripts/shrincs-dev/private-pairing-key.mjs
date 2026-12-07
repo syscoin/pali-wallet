@@ -33,14 +33,19 @@ lib = c.CDLL(None, use_errno=True)
 lib.acl_get_fd_np.argtypes = [c.c_int, c.c_int]
 lib.acl_get_fd_np.restype = c.c_void_p
 lib.acl_get_entry.argtypes = [c.c_void_p, c.c_int, c.POINTER(c.c_void_p)]
+lib.acl_get_tag_type.argtypes = [c.c_void_p, c.POINTER(c.c_int)]
 lib.acl_free.argtypes = [c.c_void_p]
 acl = lib.acl_get_fd_np(3, 0x100)
 if not acl:
     sys.exit(0 if c.get_errno() == errno.ENOENT else 1)
 try:
     entry = c.c_void_p()
-    if lib.acl_get_entry(acl, 0, c.byref(entry)) == 0:
-        sys.exit("Private pairing key has an extended ACL")
+    cursor = 0
+    while lib.acl_get_entry(acl, cursor, c.byref(entry)) == 0:
+        tag=c.c_int()
+        if lib.acl_get_tag_type(entry,c.byref(tag)) != 0 or tag.value != 2:
+            sys.exit("Private pairing key has an extended ACL grant")
+        cursor=-1
 finally:
     lib.acl_free(acl)
 `,

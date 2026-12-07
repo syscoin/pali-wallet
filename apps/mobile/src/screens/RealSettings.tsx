@@ -106,6 +106,8 @@ export function RealSettings({ accountLabel, watchOnly, onSecurity, onAutoLock, 
   useLayoutEffect(() => navigation?.registerBack(() => { back(); return true; }));
   useLayoutEffect(() => { navigation?.setImmersive(leaf !== null); return () => navigation?.setImmersive(false); }, [navigation, leaf]);
   if (leaf === 'private-zksys' && !watchOnly && process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1') {
+    // Release bundles omit the development profile and its host.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { PrivateZksysProfile } = require('./PrivateZksysProfile') as typeof import('./PrivateZksysProfile');
     return <PrivateZksysProfile onBack={back} />;
   }

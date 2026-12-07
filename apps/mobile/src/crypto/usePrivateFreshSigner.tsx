@@ -1,3 +1,4 @@
+import { deliverFreshNativeReply } from './freshNativeReply';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { WebView, type DomWebViewRef } from '@expo/dom-webview';
@@ -20,7 +21,7 @@ export function usePrivateFreshSigner() {
   const active = useRef<Session | null>(null),
     view = useRef<DomWebViewRef>(null),
     serial = useRef(0);
-  const createFresh = useCallback(async (password: string) => {
+  const open = useCallback(async () => {
     if (active.current) throw Error('Private signing session already exists.');
     let resolveReady!: () => void, rejectReady!: (e: Error) => void;
     const ready = new Promise<void>((resolve, reject) => {
@@ -67,7 +68,7 @@ export function usePrivateFreshSigner() {
     const timer = setTimeout(record.fail, 20000);
     try {
       await ready;
-      return await createRetainedPrivateSigner(password, channel);
+      return channel;
     } catch (e) {
       retire();
       throw e;
@@ -97,17 +98,18 @@ export function usePrivateFreshSigner() {
       onContentProcessDidTerminate={session.fail}
       onMessage={({ nativeEvent }) => {
         if (active.current !== session) return;
-        try {
-          if (nativeEvent.url !== source.uri || nativeEvent.data.length > 4096)
-            throw Error();
-          const r = JSON.parse(nativeEvent.data);
-          if (r.ready === true) session.ready();
-          else session.channel.onmessage?.({ data: r });
-        } catch {
-          session.fail();
-        }
+        deliverFreshNativeReply(source.uri, nativeEvent, session);
       }}
     />
   ) : null;
-  return { host, createFresh };
+  const createFresh = useCallback(
+    async (password: string) =>
+      createRetainedPrivateSigner(password, await open()),
+    [open]
+  );
+  const createP2mr = useCallback(
+    async (key: string) => createRetainedPrivateSigner(key, await open(), true),
+    [open]
+  );
+  return { host, createFresh, createP2mr };
 }

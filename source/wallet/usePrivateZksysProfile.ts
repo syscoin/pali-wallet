@@ -61,6 +61,7 @@ export function usePrivateZksysProfile(
     [receipt, setReceipt] = useState<Receipt>(),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
+  const lifetime = useRef(new AbortController());
   const generation = useRef(0),
     owned = useRef<Account | undefined>(undefined),
     running = useRef(false);
@@ -90,6 +91,8 @@ export function usePrivateZksysProfile(
   }, [storage]);
   const lock = () => {
     generation.current++;
+    lifetime.current.abort();
+    lifetime.current = new AbortController();
     owned.current?.close();
     owned.current = undefined;
     running.current = false;
@@ -106,6 +109,7 @@ export function usePrivateZksysProfile(
     return () => {
       off();
       generation.current++;
+      lifetime.current.abort();
       owned.current?.close();
     };
   }, [subscribeLock]);
@@ -124,7 +128,7 @@ export function usePrivateZksysProfile(
     try {
       const host = await ports();
       current();
-      await fn({ ...host, current });
+      await fn({ ...host, current, signal: lifetime.current.signal });
       current();
     } catch (e) {
       if (generation.current === token)
@@ -201,8 +205,8 @@ export function usePrivateZksysProfile(
           fields.password,
           create ? '' : fields.backup
         );
-        host.current();
         try {
+          host.current();
           if (!saved.current) {
             await storage.save(a.backup);
             saved.current = a.backup;

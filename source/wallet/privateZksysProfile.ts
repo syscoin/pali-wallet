@@ -46,6 +46,7 @@ type Host = {
   fetch: typeof fetch;
   nativePost?: PrivateNativePost;
   run: RunSentryCrypto;
+  signal?: AbortSignal;
 };
 const fields = [
   'balance',
@@ -162,10 +163,12 @@ export async function unlockPrivateProfile(
   backup: string
 ) {
   let live: Fresh | undefined;
+  const retire = () => live?.close();
   try {
     if (!backup && host.createFresh) {
       live = await host.createFresh(password);
       host.current();
+      host.signal?.addEventListener('abort', retire, { once: true });
     }
     const retained = live;
     const account = retained
@@ -184,9 +187,18 @@ export async function unlockPrivateProfile(
                   birth.publicKey
                 ).slice(-40)
             ),
-          close: () => retained.close(),
+          close: () => {
+            host.signal?.removeEventListener('abort', retire);
+            retained.close();
+          },
         }
       : await unlockPortableProfile(host, password, backup);
+    try {
+      host.current();
+    } catch (e) {
+      account.close();
+      throw e;
+    }
     return {
       ...account,
       async reserve(
@@ -204,6 +216,7 @@ export async function unlockPrivateProfile(
       },
     };
   } catch (e) {
+    host.signal?.removeEventListener('abort', retire);
     live?.close();
     throw e;
   }

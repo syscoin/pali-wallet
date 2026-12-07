@@ -15,6 +15,7 @@ import { INetworkType } from 'types/network';
 import { navigateBack } from 'utils/navigationState';
 
 const CreateAccount = () => {
+  const [fresh, setFresh] = useState(false);
   const [address, setAddress] = useState<string | undefined>();
   const [loading, setLoading] = useState<boolean>(false);
   const [accountName, setAccountName] = useState<string>('');
@@ -60,7 +61,14 @@ const CreateAccount = () => {
             ? 'createP2MRPaymentAccount'
             : 'createAccount',
         ],
-        [label?.trim() ? label : undefined]
+        [
+          label?.trim() ? label : undefined,
+          ...(fresh &&
+          payment.type === 'p2mr' &&
+          p2mrPaymentNetwork(activeNetwork) === 'regtest'
+            ? [true]
+            : []),
+        ]
       )) as any;
 
       setAddress(newAddress);
@@ -227,11 +235,25 @@ const CreateAccount = () => {
                   )}
                 </p>
               )}
-              {payment.type === 'p2mr' && (
-                <p className="text-sm text-brand-graylight">
-                  {t('settings.createP2MRPaymentAccountDescription')}
-                </p>
-              )}
+              {payment.type === 'p2mr' &&
+                p2mrPaymentNetwork(activeNetwork) === 'regtest' && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={fresh}
+                      onChange={(e) => setFresh(e.target.checked)}
+                    />
+                    Use a fresh random key for short signatures. Export this
+                    payment key separately. Your wallet phrase cannot recover
+                    it.
+                  </label>
+                )}
+              {payment.type === 'p2mr' &&
+                !(fresh && p2mrPaymentNetwork(activeNetwork) === 'regtest') && (
+                  <p className="text-sm text-brand-graylight">
+                    {t('settings.createP2MRPaymentAccountDescription')}
+                  </p>
+                )}
             </fieldset>
           )}
 

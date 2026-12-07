@@ -79,8 +79,7 @@ The extension and mobile payment workers use the same pinned SHA256 upstream
 source. Run `sh scripts/shrincs-dev/build-worker.sh` to regenerate their
 embedded WASM with Rust 1.97.1 and the wasm32-unknown-unknown target. The
 worker derives the 48-byte public key from a 48-byte seed using depth 8. It
-signs only the P2MR digest, verifies the resulting 5777-byte stateless
-signature and wipes the WASM memory after each job. Backups and seed-derived
+signs the P2MR digest using the official 5777-byte fallback for portable accounts, verifies the signature and wipes the WASM memory after each job. Backups and seed-derived
 accounts can exist on several devices, so the shipping worker has no stateful
 signing interface. Regtest creation, receive publication and signing require
 the selected endpoint to report active SHRINCS rules for the next block.
@@ -169,5 +168,5 @@ signatures across the first three rotations. Each review burns a reservation,
 including a canceled or replaced review. The resulting digest and signature
 length are fixed before approval. Loss of the host, exhaustion, lock and backup
 restore leave only the official stateless signer. New reviews authenticate the
-owner opening regardless of signing mode. UTXO wallet accounts stay stateless.
+owner opening regardless of signing mode. The extension and mobile regtest UTXO account creation screens also offer a fresh random payment key. The authenticated vault saves the separate imported-account recovery record before displaying the address. Export this payment key separately because a mnemonic cannot regenerate it. The original signer can use its first three leaves across transaction inputs. A restored wallet, an expired signing session or an exhausted key uses the 5,777-byte fallback. Phrase-backed accounts always use that fallback.
 The native host bundle is reproducible with `node scripts/shrincs-dev/build-fresh-native.cjs`.

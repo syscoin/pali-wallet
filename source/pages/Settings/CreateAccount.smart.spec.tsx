@@ -295,6 +295,38 @@ describe('Syscoin payment account selection', () => {
     };
   });
 
+  it('only selects fresh, separately backed-up custody on explicit regtest opt-in', async () => {
+    const old = process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
+    process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = '1';
+    try {
+      mockState.vault.activeNetwork = {
+        kind: INetworkType.Syscoin,
+        chainId: 31337,
+        slip44: 1,
+        url: 'http://127.0.0.1',
+      };
+      mockEmitter.mockImplementation(async ([, action]) =>
+        action === 'getP2MRPaymentActive' ? true : { address: newAddress }
+      );
+      render(<CreateAccount />);
+      const option = await screen.findByRole('checkbox', {
+        name: /fresh random key/i,
+      });
+      expect((option as HTMLInputElement).checked).toBe(false);
+      fireEvent.click(option);
+      submit();
+      await waitFor(() =>
+        expect(mockEmitter).toHaveBeenCalledWith(
+          ['wallet', 'createP2MRPaymentAccount'],
+          [undefined, true]
+        )
+      );
+    } finally {
+      if (old === undefined)
+        delete process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
+      else process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = old;
+    }
+  });
   it.each([
     [true, false, 'createP2MRPaymentAccount'],
     [true, true, 'createAccount'],
