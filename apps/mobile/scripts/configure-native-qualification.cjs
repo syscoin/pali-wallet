@@ -29,46 +29,20 @@ const walletConnectIdentity = readWalletConnectSdkIdentity(root);
 const productionEntry = fs.readFileSync(path.join(root, 'index.ts'));
 const physicalScenario = process.env.PALI_PHYSICAL_QUALIFICATION;
 const httpEnabled = process.env.PALI_NATIVE_HTTP_QUALIFICATION === '1';
-const publicPoolEnabled = process.env.PALI_NATIVE_PUBLIC_POOL_QUALIFICATION === '1';
-const privateProofEnabled = process.env.PALI_NATIVE_PRIVATE_PROOF_QUALIFICATION === '1';
 const fullSlhEnabled = process.env.PALI_NATIVE_FULL_SLH_QUALIFICATION === '1';
 if (process.env.PALI_NATIVE_FULL_SLH_QUALIFICATION !== undefined && !['0', '1'].includes(process.env.PALI_NATIVE_FULL_SLH_QUALIFICATION))
   throw Error('Full SLH qualification requires an explicit boolean mode');
 let fullSlh;
 if (fullSlhEnabled) {
-  if (httpEnabled || publicPoolEnabled || privateProofEnabled || physicalScenario !== undefined && physicalScenario !== 'full_slh' ||
+  if (httpEnabled || physicalScenario !== undefined && physicalScenario !== 'full_slh' ||
       !/^[0-9a-f]{40}$/.test(process.env.GITHUB_SHA || '') ||
-      ['paliFullSlhQualification', 'paliPrivateProofQualification', 'paliPublicPoolQualification', 'paliHttpQualification', 'paliPhysicalQualification'].some(key => app.expo.extra?.[key] !== undefined))
+      ['paliFullSlhQualification', 'paliHttpQualification', 'paliPhysicalQualification'].some(key => app.expo.extra?.[key] !== undefined))
     throw Error('Full SLH qualification requires a dedicated isolated build');
   fullSlh = { version: 1, sourceRevision: process.env.GITHUB_SHA,
     lockfileSha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'package-lock.json'))).digest('hex') };
 }
 if (!fullSlhEnabled && app.expo.extra?.paliFullSlhQualification !== undefined)
   throw Error('Full SLH qualification requires a dedicated isolated build');
-let privateProof;
-if (privateProofEnabled) {
-  if (httpEnabled || publicPoolEnabled || physicalScenario !== undefined ||
-      !/^[0-9a-f]{40}$/.test(process.env.GITHUB_SHA || '') ||
-      app.expo.extra?.paliPrivateProofQualification !== undefined ||
-      app.expo.extra?.paliPublicPoolQualification !== undefined || app.expo.extra?.paliHttpQualification !== undefined)
-    throw Error('Private proof qualification requires a dedicated isolated build');
-  privateProof = { version: 1, sourceRevision: process.env.GITHUB_SHA,
-    lockfileSha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'package-lock.json'))).digest('hex') };
-}
-if (!privateProofEnabled && app.expo.extra?.paliPrivateProofQualification !== undefined)
-  throw Error('Private proof qualification requires a dedicated isolated build');
-let publicPool;
-if (publicPoolEnabled) {
-  if (httpEnabled || physicalScenario !== undefined || !/^[0-9a-f]{40}$/.test(process.env.GITHUB_SHA || '') ||
-      app.expo.extra?.paliPublicPoolQualification || app.expo.extra?.paliHttpQualification)
-    throw Error('Public pool qualification requires a dedicated isolated build');
-  const { readPublicPoolCa } = require('../qualification/public-pool-ca.cjs');
-  publicPool = {
-    build: { version: 1, sourceRevision: process.env.GITHUB_SHA,
-      lockfileSha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'package-lock.json'))).digest('hex') },
-    caSha256: readPublicPoolCa(process.env.PALI_PUBLIC_POOL_FIXTURE_CA).sha256,
-  };
-}
 let http;
 if (httpEnabled) {
   if (physicalScenario !== undefined || !/^[0-9a-f]{40}$/.test(process.env.GITHUB_SHA || '') ||
@@ -83,7 +57,7 @@ if (physicalScenario !== undefined) {
   if (
     !Object.hasOwn(PHYSICAL_BUNDLES, physicalScenario) ||
     (physicalScenario === 'full_slh') !== fullSlhEnabled ||
-    httpEnabled || publicPoolEnabled || privateProofEnabled ||
+    httpEnabled ||
     !/^[0-9a-f]{40}$/.test(process.env.GITHUB_SHA || '') ||
     app.expo.extra?.paliPhysicalQualification
   )
@@ -115,8 +89,6 @@ const receipt = {
   ...(walletConnectIdentity ? { walletConnectIdentity } : {}),
   ...(physical ? { physical } : {}),
   ...(http ? { http } : {}),
-  ...(publicPool ? { publicPool } : {}),
-  ...(privateProof ? { privateProof } : {}),
   ...(fullSlh ? { fullSlh } : {}),
 };
 pkg.main = receipt.qualificationEntry;
@@ -138,11 +110,6 @@ if (http) {
   app.expo.extra = { ...app.expo.extra, paliHttpQualification: http };
   app.expo.plugins = [...(app.expo.plugins || []), './qualification/withHttpFixture.cjs'];
 }
-if (publicPool) {
-  app.expo.extra = { ...app.expo.extra, paliPublicPoolQualification: publicPool };
-  app.expo.plugins = [...(app.expo.plugins || []), './qualification/withHttpFixture.cjs'];
-}
-if (privateProof) app.expo.extra = { ...app.expo.extra, paliPrivateProofQualification: privateProof };
 if (fullSlh) app.expo.extra = { ...app.expo.extra, paliFullSlhQualification: fullSlh };
 if (physical) {
   app.expo.name =

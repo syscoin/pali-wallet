@@ -355,7 +355,7 @@ export function NativeSmartAccountOperationContent({
     state.intent.kind === 'authenticator' ? state.intent.command : null;
   const modules = state.intent.kind === 'modules' ? state.intent.command : null;
   const additiveAuthenticator = authenticator?.purpose === 'add-to-combined';
-  const methodName = (id: string) => id === 'ecdsa' ? t('mobile.recoveryStatusViews.operation.walletOwners') : id === 'p256-webauthn' ? t('settings.passkeyAuthenticator') : id === 'slh-dsa' ? t('mobile.recoveryStatusViews.operation.postquantumKey') : id === 'composite' ? t('mobile.recoveryStatusViews.operation.combinedApprovalMethods') : t('mobile.recoveryStatusViews.operation.customApprovalMethod');
+  const methodName = (id: string) => id === 'ecdsa' ? t('mobile.recoveryStatusViews.operation.walletOwners') : id === 'slh-dsa' ? t('mobile.recoveryStatusViews.operation.postquantumKey') : id === 'composite' ? t('mobile.recoveryStatusViews.operation.combinedApprovalMethods') : t('mobile.recoveryStatusViews.operation.customApprovalMethod');
   const transfer =
     state.intent.kind !== 'deploy' &&
     state.intent.kind !== 'cancel-operation' &&
@@ -440,7 +440,7 @@ export function NativeSmartAccountOperationContent({
       <Screen scrollResetKey={`${state.phase}:${payer?.id ?? ''}`} footer={<>{primary}{viewableHash && onViewTransaction && <Button title={t('mobile.sendAssetViews.evm.viewTransaction')} onPress={() => {
         if (!live.current || AppState.currentState !== 'active' || latest.current.transactionHash !== viewableHash || latest.current.phase !== phase) return;
         onViewTransaction(viewableHash);
-      }} />}<Button title={t(viewableHash && onViewTransaction ? 'privacy.deposit.done' : 'buttons.close')} variant="secondary" size="compact" onPress={close} /></>}>
+      }} />}<Button title={t(viewableHash && onViewTransaction ? 'mobile.common.done' : 'buttons.close')} variant="secondary" size="compact" onPress={close} /></>}>
         <Header
           title={
             cancellation ? t('transactions.smartAuthorizations.cancelInstruction') : state.phase === 'authorize'
@@ -524,7 +524,6 @@ export function NativeSmartAccountOperationContent({
               </View>)}
             </>}
             {authenticator.targetModule.id === 'composite' && <Text>{t('mobile.recoveryStatusViews.operation.methodsThreshold', { threshold: authenticator.targetModule.config.threshold, count: authenticator.targetModule.config.childValidators.length })}</Text>}
-            {authenticator.targetModule.id === 'p256-webauthn' && <Text>{authenticator.targetModule.config.passkeyName || t('mobile.recoveryStatusViews.operation.useTheConfiguredPasskeyToApprove')}</Text>}
             {authenticator.targetModule.id === 'slh-dsa' && <Text>{t('mobile.recoveryStatusViews.operation.useTheConfiguredPostquantumKeyToApprove')}</Text>}
           </Card>
           <Button title={authorityDetails ? t('mobile.recoveryStatusViews.operation.hideApprovalDetails') : t('mobile.recoveryStatusViews.operation.viewApprovalDetails')} variant="quiet" size="compact" expanded={authorityDetails} onPress={() => setAuthorityDetails(!authorityDetails)} />
@@ -827,7 +826,7 @@ export function NativeSmartAccountOperationContent({
               <Text style={s.label}>
                 {payer.coveredFeeUnits !== '0'
                   ? t('mobile.recoveryStatusViews.operation.maximumFromPayingAccount')
-                  : t('privacy.deposit.total')}
+                  : t('mobile.common.maximumTotal')}
               </Text>
               {amount(payer.maximumTotalUnits)}
             </Card>
@@ -864,7 +863,7 @@ export function NativeSmartAccountOperationContent({
           <Notice
             title={
               cancellation
-                ? t('privacy.deposit.submitted')
+                ? t('mobile.common.transactionSubmitted')
                 : modules
                 ? t('mobile.smartAccountModules.confirmed')
                 : authenticator
@@ -880,7 +879,7 @@ export function NativeSmartAccountOperationContent({
                 : batch
                 ? t('send.callsSubmitted')
                 : transfer?.kind === 'dapp-call'
-                ? t('privacy.deposit.submitted')
+                ? t('mobile.common.transactionSubmitted')
                 : transfer
                 ? t('mobile.recoveryStatusViews.operation.transferSubmitted')
                 : t('mobile.recoveryStatusViews.operation.smartAccountDeployed')

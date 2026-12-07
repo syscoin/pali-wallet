@@ -27,7 +27,7 @@ export function assertNativeSmartAccountAuthenticator(
   metadata: ISmartAccountMetadata
 ) {
   const auth = requireSmartAccountAuthenticator(metadata);
-  if (!['ecdsa', 'p256-webauthn', 'slh-dsa', 'composite'].includes(auth.module))
+  if (!['ecdsa', 'slh-dsa', 'composite'].includes(auth.module))
     throw new Error('Native smart account validator identity changed');
   const address = getAddress(auth.validator);
   const active = metadata.installedModules?.find(
@@ -118,15 +118,15 @@ function captureNativeSmartAccountSigningContext(inputMetadata: ISmartAccountMet
   return { metadata, owners };
 }
 
-export function getNativeSmartAccountSigningPlan(metadata: ISmartAccountMetadata, localOwners: readonly NativeSmartAccountSigningOwner[], available: Readonly<{ p256WebAuthn: boolean; slhDsa: boolean; slhDsaKeyIds?: readonly string[] }>) {
-  if (typeof available?.slhDsa !== 'boolean' || typeof available?.p256WebAuthn !== 'boolean') throw new Error('Explicit native signing availability is required');
+export function getNativeSmartAccountSigningPlan(metadata: ISmartAccountMetadata, localOwners: readonly NativeSmartAccountSigningOwner[], available: Readonly<{ slhDsa: boolean; slhDsaKeyIds?: readonly string[] }>) {
+  if (typeof available?.slhDsa !== 'boolean') throw new Error('Explicit native signing availability is required');
   const captured = captureNativeSmartAccountSigningContext(metadata, localOwners);
-  const plan = getSmartAccountSigningPlan(captured.metadata, {ecdsa: captured.owners, p256WebAuthn: available.p256WebAuthn, slhDsa: available.slhDsa, ...(available.slhDsaKeyIds === undefined ? {} : {slhDsaKeyIds:available.slhDsaKeyIds})});
+  const plan = getSmartAccountSigningPlan(captured.metadata, {ecdsa: captured.owners, slhDsa: available.slhDsa, ...(available.slhDsaKeyIds === undefined ? {} : {slhDsaKeyIds:available.slhDsaKeyIds})});
   // One terminal signature per Suite job; ordered owner jobs share only the
   // process-owned, exact-intent proof continuation implemented by the host.
   return plan;
 }
-export function canSignNativeSmartAccountActionHash(metadata: ISmartAccountMetadata, localOwners: readonly NativeSmartAccountSigningOwner[], available: Readonly<{ p256WebAuthn: boolean; slhDsa: boolean; slhDsaKeyIds?: readonly string[] }>): boolean {
+export function canSignNativeSmartAccountActionHash(metadata: ISmartAccountMetadata, localOwners: readonly NativeSmartAccountSigningOwner[], available: Readonly<{ slhDsa: boolean; slhDsaKeyIds?: readonly string[] }>): boolean {
   try { return getNativeSmartAccountSigningPlan(metadata, localOwners, available) !== null; } catch { return false; }
 }
 
@@ -135,7 +135,6 @@ export async function signNativeSmartAccountActionHash(
   params: Readonly<{
     metadata: ISmartAccountMetadata;
     actionHash: string;
-    p256WebAuthn: SmartAccountAuthenticatorPorts['p256WebAuthn'];
     slhDsa: SmartAccountAuthenticatorPorts['slhDsa'];
     allowReservedSLHDSASignature: boolean;
     accountId: number;
@@ -158,8 +157,6 @@ export async function signNativeSmartAccountActionHash(
     !Array.isArray(params.localOwners) ||
     typeof params.assertOwnerCurrent !== 'function' ||
     typeof params.signOwner !== 'function' ||
-    !Object.hasOwn(params, 'p256WebAuthn') ||
-    (params.p256WebAuthn !== null && (!params.p256WebAuthn || typeof params.p256WebAuthn.signActionHash !== 'function')) ||
     !Object.hasOwn(params, 'slhDsa') ||
     (params.slhDsa !== null && (!params.slhDsa || typeof params.slhDsa.signActionHash !== 'function' || params.slhDsa.signMessageActionHash !== null)) ||
     typeof params.allowReservedSLHDSASignature !== 'boolean' ||
@@ -204,13 +201,6 @@ export async function signNativeSmartAccountActionHash(
           );
           ownerCurrent();
           return signature;
-        },
-      },
-      p256WebAuthn: params.p256WebAuthn === null ? null : {
-        async signActionHash(request) {
-          check();
-          const result = await params.p256WebAuthn!.signActionHash(request);
-          check(); return result;
         },
       },
       slhDsa,

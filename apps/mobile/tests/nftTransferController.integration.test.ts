@@ -110,7 +110,7 @@ async function withController(
   const committed = Promise.withResolvers<void>();
   const acknowledge = Promise.withResolvers<void>();
   const legacyReplay = ['hold-preflight', 'lost-ack', 'legacy-cancellation'].includes(mode);
-  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null,
+  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, slhExecution: null, readEvmRetirement: null,
     async observeActivity(_network, expected, signal, guard) {
       guard();
       const { hash, from, to, nonce } = expected;

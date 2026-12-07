@@ -81,7 +81,7 @@ export function WalletUpdatePanel({ allowInstall = false, onCloseWallet, service
       }, true)} /> : !allowInstall && (release || playAvailable || downloaded || inProgress || interrupted) && onCloseWallet ?
       <Button title={t('mobile.nativeUpdate.closeWallet')} icon="close" disabled={busy} onPress={onCloseWallet} /> :
       !inProgress && storeUrl && (release || playAvailable || interrupted) && <Button title={t('mobile.shellViews.walletUpdatePanel.viewInAppStore')} icon="external" disabled={busy} onPress={() => void act(() => Linking.openURL(storeUrl))} />}
-    <Button title={update.status === 'checking' ? t('privacy.checking') : t('updates.check')} variant="secondary" disabled={busy || update.status === 'checking'} onPress={() => void act(async () => {
+    <Button title={update.status === 'checking' ? t('mobile.common.checking') : t('updates.check')} variant="secondary" disabled={busy || update.status === 'checking'} onPress={() => void act(async () => {
       const current = owner.current;
       await service.check(true); const next = await checkAppUpdate();
       if (current.active && owner.current === current) setStore(next);
@@ -114,7 +114,7 @@ export function LockedWalletUpdate({ disabled = false, onOpen }: { disabled?: bo
 /** The owner enables installation only after the complete wallet close has settled. */
 export function WalletUpdateScreen({ phase, onBack }: { phase: 'closing' | 'ready' | 'failed'; onBack(): void }) {
   const { t } = useNativeTranslation();
-  return <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}><Screen footer={<Button title={t('privacy.deposit.done')} variant="secondary" disabled={phase === 'closing'} onPress={onBack} />}>
+  return <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}><Screen footer={<Button title={t('mobile.common.done')} variant="secondary" disabled={phase === 'closing'} onPress={onBack} />}>
     <Header title={t('mobile.nativeUpdate.title')} />
     {phase === 'closing' ? <Notice title={t('mobile.nativeUpdate.closingTitle')} body={t('mobile.nativeUpdate.closingBody')} /> :
       phase === 'failed' ? <Notice title={t('mobile.nativeUpdate.failedTitle')} body={t('mobile.nativeUpdate.failedBody')} tone="amber" /> :

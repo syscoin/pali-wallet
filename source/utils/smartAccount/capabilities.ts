@@ -12,7 +12,6 @@ export const getAvailablePaliModules = (chainId: number) =>
       Boolean(address) &&
       (entry.id !== 'slh-dsa' || isSLHDSAOffscreenSignerSupported());
     return {
-      ...(entry.capability ? { capability: entry.capability } : {}),
       displayName: entry.displayName,
       id: entry.id,
       kind: entry.kind,

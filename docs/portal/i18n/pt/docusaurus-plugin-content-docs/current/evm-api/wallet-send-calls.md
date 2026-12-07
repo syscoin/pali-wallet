@@ -45,7 +45,7 @@ const result = await window.ethereum.request({
 
 ## Comportamento de contas inteligentes
 
-O usuário aprova ou rejeita o lote solicitado inteiro; não é possível desmarcar chamadas individuais. Para contas inteligentes Pali, a Pali prepara todo o lote como uma execução, solicita autorização do validador ativo, verifica os destinos na lista de bloqueio da carteira e envia uma transação. Um validador de passkey usa uma asserção WebAuthn; proprietários ECDSA locais configurados assinam o hash da ação.
+O usuário aprova ou rejeita o lote solicitado inteiro; não é possível desmarcar chamadas individuais. Para contas inteligentes Pali, a Pali prepara todo o lote como uma execução, solicita autorização do validador ativo, verifica os destinos na lista de bloqueio da carteira e envia uma transação.
 
 ## Comportamento de EOA
 

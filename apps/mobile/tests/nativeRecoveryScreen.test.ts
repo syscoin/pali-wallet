@@ -33,10 +33,8 @@ import { NativeControllerLifecycle } from '../src/custody/nativeControllerLifecy
 import { NativeCustodyAuthority } from '../src/custody/authority.ts';
 import { NativeRecoveryFlow } from '../src/custody/recoveryFlow.ts';
 import * as recoveryCopy from '../src/screens/recoveryCopy.ts';
-import { createNativeNoteRestore } from '../src/custody/nativeNoteRestore.ts';
 import { createNativePrivateAuthenticationScope, type NativePrivateAuthenticationScope } from '../src/custody/privateAuthentication.ts';
 import { allowsPrivateAuthenticationInterruption } from '../src/screens/privateAuthenticationLifecycle.ts';
-import { createNoteBackupCodec } from '../../../source/wallet/noteBackup.ts';
 import * as networkContext from '../src/custody/networkContext.ts';
 import { isAllowedSentryKeyRoleScheme, type SentryKeySummary } from '../../../source/wallet/sentryKeyVault.ts';
 import { containsSentryPrivateKey, parseSentryKeyBatch } from '../../../source/utils/sentry/importBatch.ts';
@@ -64,7 +62,7 @@ function psbtLifecycle(events: string[] = []) {
 type Element = { type: unknown; props: Record<string, unknown>; children: unknown[] };
 type Cell = { value?: unknown; deps?: readonly unknown[]; cleanup?: () => void };
 type Snapshot = { phase: string; inventory: unknown; error: string; fieldErrors: Record<string, string> };
-const inventory = { status: 'needs-matching-phrase-verification', reason: null, backup: 'unconfirmed', privateNotes: 'not-supported', counts: {
+const inventory = { status: 'needs-matching-phrase-verification', reason: null, backup: 'unconfirmed', counts: {
   hdAccounts: 3, importedKeys: 2,
   retainedSignedTransactions: 5, tokenEntries: 6,
   historySummaries: 7, cachedTransactions: 8, activityPreferences: 9,
@@ -258,10 +256,8 @@ test('recovery shows public inventory only in the expanded disclosure', () => {
   press(button(tree, 'Saved-data details')); tree = f.render();
   assert.match(text(tree), /Seed-derived accounts 3/); assert.match(text(tree), /Imported keys saved on this device 2/);
   assert.match(text(tree), /Saved transactions 5/); assert.match(text(tree), /6 tokens · 7 summaries/);
-  assert.match(text(tree), /not confirmed/); assert.match(text(tree), /No private notes are saved on this phone/);
+  assert.match(text(tree), /not confirmed/);
   assert.match(text(tree), /Cached transactions 8/); assert.match(text(tree), /Activity preferences 9/);
-  f.snapshot.inventory = { ...inventory, privateNotes: 'requires-matching-phrase-verification' }; tree = f.render();
-  assert.match(text(tree), /Saved private notes will be verified and kept/);
   f.snapshot.inventory = { status: 'unavailable', counts: null }; tree = f.render();
   assert.equal(button(tree, 'Restore Wallet').props.disabled, true);
   assert.ok(all(tree).some(entry => entry.props.title === 'Saved data unavailable'));
@@ -289,7 +285,7 @@ for (const order of ['parent-first', 'child-first'] as const) test(`actual Nativ
     async openSmartAccountModules() { throw Error('Modules are outside this fixture'); },
     async openSlhDsaManagement() { throw Error('SLH is outside this fixture'); },
     canUseWalletAuthenticator: () => false,
-    guardianRecovery: { supportsPasskeys: () => false, hasIntent: () => false, async open() { throw Error('Unavailable in this fixture'); } },
+    guardianRecovery: { hasIntent: () => false, async open() { throw Error('Unavailable in this fixture'); } },
     authority: { getSnapshot: () => state, getCatalogue: () => null, supportsAccountManagement: () => false,
       async getAuthenticationStatus() { return { deviceAuth: 'ready', credentialPresent: true };  },
       async initialize() {}, subscribe: () => () => {}, lock() {}, async dispose() { state = { ...state, phase: 'disposed' }; } },
@@ -301,7 +297,6 @@ for (const order of ['parent-first', 'child-first'] as const) test(`actual Nativ
   };
   const source = readFileSync(new NodeURL('../src/screens/NativeWallet.native.tsx', import.meta.url), 'utf8');
   const dependencies: Record<string, unknown> = Object.fromEntries([...source.matchAll(/from ['"]([^'"]+)['"]/g)].map((match) => [match[1]!, {}]));
-  const noteRestore = { cancel() {}, lock() {}, step: { phase: 'select' } };
   Object.assign(dependencies, {
     ...walletScreenPorts,
     '../portfolio/nativePortfolio': { NativePortfolioController: class { getSnapshot = () => null; subscribe = () => () => {}; connect() { return () => {}; } }, sameNativePortfolioAccount: () => false },
@@ -317,7 +312,6 @@ for (const order of ['parent-first', 'child-first'] as const) test(`actual Nativ
 
     '../custody/nativeControllerLifecycle': { NativeControllerLifecycle }, '../custody/recoveryFlow': { NativeRecoveryFlow },
     './NativeRecovery': { NativeRecovery: leaf.component }, '../custody/networkView': { createNativeNetworkView: () => ({}) },
-    './useNativeNoteBackup': { useNativeNoteBackup: () => noteRestore },
     './useRealShell': { useRealShell: () => ({ tab: 'wallet', navigation: {}, goBack() { exits++; }, restoreRoot() {} }) },
   });
   const Root = evaluate(source, dependencies).NativeWalletContent as (props: object) => Element;
@@ -355,8 +349,8 @@ test('recovery renders controller errors in the chosen language without English 
   } finally { f.dispose(); }
 });
 
-async function walletFeedbackFixture(deviceUnlock = false, empty = false, setting?: { enabled: boolean; wait: Promise<void> }, backupCompletion?: Promise<void>, depositMode = false, networkMode?: 'evm' | 'utxo', pinChange?: { calls: [string, string][]; refusal: 'INVALID_CREDENTIAL' | 'AUTH_THROTTLED'; verifyCalls?: string[]; wait?: Promise<void> }, notificationPort: NotificationTestPort = quietActivityNotifications,
-  networkLifecycle?: { wait?: Promise<void>; onSelectingNetwork?(): Promise<void>; onAuthenticating?(): void; tab?: 'wallet' | 'activity' | 'settings'; phases?: string[]; backup?: 'confirmed' | 'unconfirmed' }, utxoResume?: { nativeUnits: string }, restoreFailure?: { commits: number; wait: Promise<void> }, networkOverride?: networkContext.NativeNetworkRegistration, publicNavigation?: { initialAccountId?: string; guardianActivity?: { onSelecting(): Promise<void>; onReady(): Promise<void> } }, idleClock?: { minutes: number; time: number }) {
+async function walletFeedbackFixture(deviceUnlock = false, empty = false, setting?: { enabled: boolean; wait: Promise<void> }, backupCompletion?: Promise<void>, networkMode?: 'evm' | 'utxo', pinChange?: { calls: [string, string][]; refusal: 'INVALID_CREDENTIAL' | 'AUTH_THROTTLED'; verifyCalls?: string[]; wait?: Promise<void> }, notificationPort: NotificationTestPort = quietActivityNotifications,
+  networkLifecycle?: { wait?: Promise<void>; onSelectingNetwork?(): Promise<void>; onAuthenticating?(): void; tab?: 'wallet' | 'activity' | 'settings'; phases?: string[]; backup?: 'confirmed' | 'unconfirmed' }, utxoResume?: { nativeUnits: string }, networkOverride?: networkContext.NativeNetworkRegistration, publicNavigation?: { initialTab?: 'tools'; initialAccountId?: string; guardianActivity?: { onSelecting(): Promise<void>; onReady(): Promise<void> } }, idleClock?: { minutes: number; time: number }) {
   const root = setup();
   if (idleClock) {
     await root.idle.ready;
@@ -373,7 +367,7 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
     accounts: [{ id: 'hd:60:0', type: utxoResume ? 'Trezor' : 'HDAccount', index: 0, slip44: 60, address, label: 'Account 1' }],
     networks: networkOverride ? [...networkContext.NATIVE_NETWORKS.filter(network => network.id !== networkOverride.id), networkOverride] : networkContext.NATIVE_NETWORKS, utxoNetworks: networkMode ? UTXO_NETWORKS : [] };
   let state: { phase: string; revision: number; presence: string; backup: string; account: { address: string; network: string } | null; error: string | null } =
-    { phase: setting || depositMode || networkMode || pinChange ? 'ready' : empty ? 'empty' : 'locked', revision: 1, presence: empty ? 'empty' : 'existing', backup: empty ? 'unconfirmed' : 'confirmed', account: setting || depositMode || networkMode || pinChange ? { address, network: networkId } : null, error: null };
+    { phase: setting || networkMode || pinChange ? 'ready' : empty ? 'empty' : 'locked', revision: 1, presence: empty ? 'empty' : 'existing', backup: empty ? 'unconfirmed' : 'confirmed', account: setting || networkMode || pinChange ? { address, network: networkId } : null, error: null };
   if (publicNavigation) catalogue = { ...catalogue, accounts: [...catalogue.accounts, { ...catalogue.accounts[0]!, id: 'hd:60:1', index: 1, address: '0x' + '22'.repeat(20), label: 'Account 2' }] };
   const guardianActivity = publicNavigation?.guardianActivity;
   if (guardianActivity) {
@@ -392,7 +386,7 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
   let backupFailure: Error | undefined;
   let backupStart: Promise<void> | undefined;
   let backupCancels = 0, backupShown = false;
-  let shellTab: string = networkLifecycle?.tab ?? (depositMode || guardianActivity ? 'tools' : 'wallet');
+  let shellTab: string = networkLifecycle?.tab ?? publicNavigation?.initialTab ?? (guardianActivity ? 'tools' : 'wallet');
   let shellImmersive = !!guardianActivity;
   const lifecycle: string[] = [];
   const notificationRoutes: { tab: string; identity: string }[] = [];
@@ -425,7 +419,7 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
     async openSlhDsaManagement() { throw Error('SLH is outside this fixture'); },
     canUseWalletAuthenticator: () => false,
     ...(guardianActivity ? { async readGuardianRecovery() { throw Error('Recovery data is outside this fixture'); } } : {}),
-    guardianRecovery: { supportsPasskeys: () => false, hasIntent: () => false, async open() { throw Error('Unavailable in this fixture'); } },
+    guardianRecovery: { hasIntent: () => false, async open() { throw Error('Unavailable in this fixture'); } },
     ...(deviceUnlock ? { authentication } : {}),
     async configureDeviceUnlock(enabled: boolean, signal: AbortSignal, authentication: NativePrivateAuthenticationScope, check: () => void) {
       check(); configurations.push({ enabled, signal, authentication });
@@ -433,7 +427,6 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
       check(); if (signal.aborted) throw Error('CANCELLED');
       biometricsEnabled = enabled; enrollments.push({ enabled });
     },
-    ...(depositMode ? { async openPrivateDeposit() { throw Error('Deposit child owns opening in the dedicated screen test'); } } : {}),
     ...(networkMode ? { async openUtxoSend() { throw Error('UTXO child owns opening'); } } : {}),
     authority: { getSnapshot: () => state, getCatalogue: () => ['ready'].includes(state.phase) ? catalogue : null, supportsAccountManagement: () => false,
       async selectNetwork(id: string, contextRevision: number, catalogueRevision: number, onCommitted: (proof: NativeNetworkSelectionProof) => void) {
@@ -473,7 +466,7 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
         catch (cause) { publish({ phase: 'locked', account: null, error: 'DEVICE_UNLOCK_UNAVAILABLE' }); throw cause; }
         check(); publish({ phase: 'ready', backup: 'unconfirmed', account: { address, network: networkId }, error: null });
       },
-      lock() { if (deviceUnlock || pinChange || restoreFailure || idleClock || setupOperation) { lifecycle.push('lock'); locks++; publish({ phase: state.presence === 'empty' ? 'empty' : state.presence === 'existing' ? 'locked' : 'opening', revision: state.revision + 1, account: null }); } }, async dispose() { state = { ...state, phase: 'disposed' }; },
+      lock() { if (deviceUnlock || pinChange || idleClock || setupOperation) { lifecycle.push('lock'); locks++; publish({ phase: state.presence === 'empty' ? 'empty' : state.presence === 'existing' ? 'locked' : 'opening', revision: state.revision + 1, account: null }); } }, async dispose() { state = { ...state, phase: 'disposed' }; },
       async unlock() {
         publish({ phase: 'authenticating', error: null });
         if (nextError) { const code = nextError; publish({ phase: 'locked', error: code }); throw new Error(code); }
@@ -549,8 +542,6 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
   }
   const source = readFileSync(new NodeURL('../src/screens/NativeWallet.native.tsx', import.meta.url), 'utf8');
   const dependencies: Record<string, unknown> = Object.fromEntries([...source.matchAll(/from ['"]([^'"]+)['"]/g)].map((match) => [match[1]!, {}]));
-  const noteRestore = { cancel() {}, lock() {}, resume: () => false, step: { phase: 'select' }, exportStep: { phase: 'select' } as { phase: 'select' | 'saved'; noteCount?: number }, busy: false, error: '',
-    begin(mode: string) { assert(depositMode && mode === 'export'); return true; }, leaveExport: () => true };
   Object.assign(dependencies, {
     ...walletScreenPorts,
     '../notifications/permissionReturn': { NotificationPermissionReturn },
@@ -586,13 +577,9 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
     './RealTools': { RealTools: 'RealTools' }, './RealAppShell': { RealAppShell: 'RealAppShell' },
     './NativeConnections': { NativeConnections: 'NativeConnections', NativeCallsStatus: 'NativeCallsStatus' },
     './NativeTransactionReview': { NativeTransactionReviewScreen: 'NativeTransactionReviewScreen' },
-    './NativePrivateDeposit': { NativePrivateDeposit: 'NativePrivateDeposit' },
-    './NativeNoteExport': { NativeNoteExport: 'NativeNoteExport', NativeNoteFilesMenu: 'NativeNoteFilesMenu' },
-    '../../../../source/utils/privacy/registry': { PRIVACY_CHAIN_ID: 1 },
     './NativeCustodyFeedback': { NativeCustodyFeedback: 'NativeCustodyFeedback' },
-    './NativeRecovery': { NativeRecovery: 'NativeRecovery' }, './NativeNoteRestore': { NoteRestoreUnconfirmedNotice: 'NoteRestoreUnconfirmedNotice' },
+    './NativeRecovery': { NativeRecovery: 'NativeRecovery' },
     '../custody/networkView': { createNativeNetworkView: networkMode ? createNativeNetworkView : () => ({}) },
-    './useNativeNoteBackup': { useNativeNoteBackup: () => noteRestore },
     './useRealShell': { useRealShell: (_identity: unknown, _current: unknown, _exit: unknown, onNavigation: (explicit: boolean) => void) => {
       const select = (tab: string) => { onNavigation(true); shellTab = tab; notificationRoutes.push({ tab, identity: 'tab-switch' }); };
       return { tab: shellTab, immersive: shellImmersive, navigation: {}, goBack() { select('wallet'); }, select, finishLeave: select,
@@ -604,29 +591,6 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
     async authorizePublicView(signal: AbortSignal, check: () => void) { signal.throwIfAborted(); check(); },
     isNativeCredentialPromptActive: () => false,
   };
-  if (restoreFailure) {
-    const file = await createNoteBackupCodec({ crypto: globalThis.crypto, assertCurrent() {} }).encrypt({
-      format: 'pali-private-notes', version: 1, createdAt: 1,
-      notes: [{ note: 'tornado-eth-1-1-0x' + '01'.repeat(62), createdAt: 1 }],
-    }, 'Portable test backup password');
-    Object.assign(controllers, {
-      async captureNoteFileOwner() { return async () => undefined; },
-      async openNoteBackup(check: () => void) {
-        check();
-        return { begin: () => 'restore-preview', cancel() {}, async prepareImport() {
-          check(); return { id: 'restore-preview', added: 1, duplicates: 0, guarded: 0, expiresAt: performance.now() + 10000 };
-        }, async commitImport() { check(); restoreFailure.commits++; await restoreFailure.wait; throw Error('BACKUP_COMMIT_UNCONFIRMED'); } };
-      },
-    });
-    dependencies['./NativeNoteRestore'] = { NativeNoteRestore: 'NativeNoteRestore', NoteRestoreUnconfirmedNotice: 'NoteRestoreUnconfirmedNotice' };
-    dependencies['./useNativeNoteBackup'] = evaluate(readFileSync(new NodeURL('../src/screens/useNativeNoteBackup.ts', import.meta.url), 'utf8'), {
-      react: root.hook, 'react-native': root.native,
-      '../custody/privateAuthentication': { createNativePrivateAuthenticationScope },
-      './privateAuthenticationLifecycle': { allowsPrivateAuthenticationInterruption },
-      '../platform/noteBackupPicker': { shouldLockWalletForNotePicker: () => false, pickNoteBackupFile: async () => file.slice() },
-      '../custody/nativeNoteRestore': { createNativeNoteRestore },
-    });
-  }
   const Root = evaluate(source, dependencies).NativeWalletContent as (props: object) => Element;
   const props = { controllerRef: { current: null }, initialAccountId: publicNavigation?.initialAccountId, onExit() { exits++; },
     onExplicitNavigation() {
@@ -649,7 +613,7 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
     await new Promise((resolve) => setImmediate(resolve));
     return render();
   };
-  return { render, unlock, publish, noteRestore, notificationRoutes, creationWordCounts,
+  return { render, unlock, publish, notificationRoutes, creationWordCounts,
     setShellImmersive(value: boolean) { shellImmersive = value; },
     setConnectionState(patch: Partial<typeof connectionState>) { connectionState = { ...connectionState, ...patch }; connectionObservers.forEach(listener => listener()); },
     notificationNavigationBlocked: () => notificationNavigationBlocked?.(), notificationNavigationChanges: () => notificationNavigationChanges,
@@ -785,7 +749,7 @@ test('empty setup ignores Android blur and owned OS authorization interruption',
 });
 
 test('an existing wallet never leaves its normal background/lock route', async () => {
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm');
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm');
   try {
     f.emit('change', 'background'); f.render(); f.emit('change', 'active'); f.render();
     assert.equal(f.exits(), 0); assert.equal(f.state().presence, 'existing');
@@ -804,8 +768,8 @@ test('abandoned setup uses the latest exit callback without remounting listeners
 });
 
 async function nativeIdleFixture(clock: { minutes: number; time: number }) {
-  return walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined,
-    quietActivityNotifications, undefined, undefined, undefined, undefined, undefined, clock);
+  return walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined,
+    quietActivityNotifications, undefined, undefined, undefined, undefined, clock);
 }
 const lifecycleTick = () => new Promise<void>(resolve => setImmediate(resolve));
 
@@ -923,8 +887,8 @@ test('cancelled backup authorization returns to its introduction without locking
 });
 
 test('automatic public entry selects the requested native account once without device authentication', async () => {
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, undefined,
-    undefined, undefined, undefined, undefined, { initialAccountId: 'hd:60:1' });
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, undefined,
+    undefined, undefined, undefined, { initialAccountId: 'hd:60:1' });
   try {
     assert.deepEqual(f.selectedAccounts, ['hd:60:1']);
     assert.equal(f.selectedAddress(), '0x' + '22'.repeat(20));
@@ -937,8 +901,8 @@ test('automatic public entry selects the requested native account once without d
 });
 
 test('a changed requested native account is selected on the mounted public wallet', async () => {
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, undefined,
-    undefined, undefined, undefined, undefined, { initialAccountId: 'hd:60:0' });
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, undefined,
+    undefined, undefined, undefined, { initialAccountId: 'hd:60:0' });
   try {
     assert.deepEqual(f.selectedAccounts, []);
     f.requestAccount('hd:60:1'); await new Promise(resolve => setImmediate(resolve));
@@ -951,7 +915,7 @@ test('a changed requested native account is selected on the mounted public walle
 
 for (const backup of ['confirmed', 'unconfirmed'] as const) test(`missing device credential opens phrase recovery with ${backup} backup`, async () => {
   const tap = notificationTapPort('recovery-started', Promise.resolve(), 'watch');
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, tap.port);
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, tap.port);
   try {
     const home = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(home);
     (home.props.onSecurity as () => void)(); f.render();
@@ -1010,12 +974,12 @@ test('actual native Sentry surface reviews once, copies only public data and ret
     './IdleActivityBoundary': f.idle.components,
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
   };
-  const secure = evaluate(load('NoteBackupPasswordField'), common);
+  const secure = evaluate(load('BackupPasswordField'), common);
   const copied: string[] = [];
   const view = evaluate(load('NativeSentryKeys'), {
     ...common,
     './NativeSentrySettings': { NativeSentrySettings: () => null },
-    './NoteBackupPasswordField': secure,
+    './BackupPasswordField': secure,
     '../../../../source/wallet/sentryKeyVault': { isAllowedSentryKeyRoleScheme },
     '../../../../source/utils/sentry/importBatch': { containsSentryPrivateKey, parseSentryKeyBatch },
     'expo-clipboard': { async setStringAsync(value: string) { copied.push(value); return true; } },
@@ -1182,7 +1146,7 @@ for (const interruption of ['owned', 'background', 'unowned'] as const) test(`Se
   };
   const view = evaluate(load('NativeSentryKeys'), {
     ...common, './NativeSentrySettings': { NativeSentrySettings: () => null },
-    './NoteBackupPasswordField': evaluate(load('NoteBackupPasswordField'), common),
+    './BackupPasswordField': evaluate(load('BackupPasswordField'), common),
     '../../../../source/wallet/sentryKeyVault': { isAllowedSentryKeyRoleScheme },
     '../../../../source/utils/sentry/importBatch': { containsSentryPrivateKey }, 'expo-clipboard': {},
   }).NativeSentryKeys as (props: object) => Element;
@@ -1252,7 +1216,7 @@ test('Sentry batch paste reviews ordered public keys and rejects duplicates, ove
   const view = evaluate(load('NativeSentryKeys'), {
     ...common,
     './NativeSentrySettings': { NativeSentrySettings: () => null },
-    './NoteBackupPasswordField': evaluate(load('NoteBackupPasswordField'), common),
+    './BackupPasswordField': evaluate(load('BackupPasswordField'), common),
     '../../../../source/wallet/sentryKeyVault': { isAllowedSentryKeyRoleScheme },
     '../../../../source/utils/sentry/importBatch': { containsSentryPrivateKey },
     'expo-clipboard': { getStringAsync: () => pendingClipboard ?? Promise.resolve(clipboard), setStringAsync: async () => true },
@@ -1327,11 +1291,11 @@ for (const parentLast of [false, true]) test(`Sentry settings Android Back drain
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
   });
   const settingsView = evaluate(load('NativeSentrySettings'), {
-    ...common(child), './NoteBackupPasswordField': evaluate(load('NoteBackupPasswordField'), common(child)),
+    ...common(child), './BackupPasswordField': evaluate(load('BackupPasswordField'), common(child)),
   }).NativeSentrySettings as (props: object) => Element;
   const parentView = evaluate(load('NativeSentryKeys'), {
     ...common(parent), './NativeSentrySettings': { NativeSentrySettings: 'SettingsChild' },
-    './NoteBackupPasswordField': evaluate(load('NoteBackupPasswordField'), common(parent)),
+    './BackupPasswordField': evaluate(load('BackupPasswordField'), common(parent)),
     '../../../../source/wallet/sentryKeyVault': { isAllowedSentryKeyRoleScheme },
     '../../../../source/utils/sentry/importBatch': { containsSentryPrivateKey },
     'expo-clipboard': {},
@@ -1392,7 +1356,7 @@ test('Sentry settings Back cannot return a replacement owner after its old read 
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
   };
   const view = evaluate(load('NativeSentrySettings'), {
-    ...common, './NoteBackupPasswordField': evaluate(load('NoteBackupPasswordField'), common),
+    ...common, './BackupPasswordField': evaluate(load('BackupPasswordField'), common),
   }).NativeSentrySettings as (props: object) => Element;
   const held = Promise.withResolvers<{ serviceUrl: string; maxFeeSatoshis: string }>();
   let oldReturns = 0, newReturns = 0;
@@ -1426,7 +1390,7 @@ test('Sentry settings repeated Save keeps Back joined to the original operation'
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
   };
   const view = evaluate(load('NativeSentrySettings'), {
-    ...common, './NoteBackupPasswordField': evaluate(load('NoteBackupPasswordField'), common),
+    ...common, './BackupPasswordField': evaluate(load('BackupPasswordField'), common),
   }).NativeSentrySettings as (props: object) => Element;
   const held = Promise.withResolvers<void>();
   let saves = 0, returned = 0, writes = 0;
@@ -1521,7 +1485,7 @@ test('Sentry settings handles a synchronous stale-at-open failure without a read
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
   };
   const view = evaluate(load('NativeSentrySettings'), {
-    ...common, './NoteBackupPasswordField': evaluate(load('NoteBackupPasswordField'), common),
+    ...common, './BackupPasswordField': evaluate(load('BackupPasswordField'), common),
   }).NativeSentrySettings as (props: object) => Element;
   let writes = 0;
   const props = { manager: {
@@ -1541,117 +1505,9 @@ test('Sentry settings handles a synchronous stale-at-open failure without a read
 });
 
 
-test('ambiguous note restore retains its recovery instructions on the public reopen screen', async () => {
-  const acknowledgement = Promise.withResolvers<void>();
-  const failure = { commits: 0, wait: acknowledgement.promise };
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, true, undefined, undefined,
-    quietActivityNotifications, undefined, undefined, failure);
-  try {
-    const tools = all(f.render()).find(node => node.type === 'RealTools'); assert(tools);
-    (tools.props.onPrivateNotes as () => void)();
-    const menu = f.render(); assert.equal(menu.type, 'NativeNoteFilesMenu');
-    (menu.props.onRestore as () => void)();
-    let restore = f.render(); assert.equal(restore.type, 'NativeNoteRestore');
-    await (restore.props.onChoose as () => Promise<void>)();
-    restore = f.render();
-    assert.equal((restore.props.step as { phase: string }).phase, 'password');
-    await (restore.props.onOpen as (password: string) => Promise<void>)('Portable test backup password');
-    restore = f.render();
-    const step = restore.props.step as { phase: string; preview: { id: string } };
-    assert.equal(step.phase, 'review');
-    const commit = (restore.props.onRestore as (id: string) => Promise<void>)(step.preview.id);
-    (restore.props.onBack as () => void)();
-    const committing = f.render();
-    assert.equal(committing.type, 'NativeNoteRestore', 'a Back callback captured before the busy render cannot leave the commit');
-    assert.equal(committing.props.busy, true);
-    acknowledgement.resolve();
-    await commit;
-    const locked = f.render();
-    assert.equal(button(locked, 'Open wallet').props.disabled, false);
-    assert(!all(locked).some(node => node.type === 'PinEntryScreen'));
-    assert.equal(failure.commits, 1);
-    assert.equal(f.locks, 1);
-    const notices = all(locked);
-    assert(notices.some(node => node.type === 'Notice' && node.props.title === 'Restore could not be confirmed'));
-    assert(notices.some(node => String(node.props.body).includes('after unlocking')));
-    assert(!notices.some(node => node.props.title === 'Notes restored'));
-    const retry = await f.unlock('INVALID_CREDENTIAL');
-    assert.equal(button(retry, 'Open wallet').props.disabled, false);
-    assert(all(retry).some(node => node.props.title === 'Restore could not be confirmed'), 'a failed unlock must retain the restore warning');
-    assert.equal(failure.commits, 1, 'unlock retry must not repeat the restore');
-  } finally { acknowledgement.resolve(); f.dispose(); }
-});
-
-test('elapsed auto-lock preserves an interrupted restore outcome for the same wallet after unlock', async () => {
-  const acknowledgement = Promise.withResolvers<void>();
-  const restore = { commits: 0, wait: acknowledgement.promise };
-  const clock = { minutes: 5, time: 0 };
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, true, undefined, undefined,
-    quietActivityNotifications, undefined, undefined, restore, undefined, undefined, clock);
-  try {
-    const tools = all(f.render()).find(node => node.type === 'RealTools'); assert(tools);
-    (tools.props.onPrivateNotes as () => void)();
-    (f.render().props.onRestore as () => void)();
-    await (f.render().props.onChoose as () => Promise<void>)();
-    await (f.render().props.onOpen as (password: string) => Promise<void>)('Portable test backup password');
-    const review = f.render();
-    const step = review.props.step as { phase: string; preview: { id: string } };
-    assert.equal(step.phase, 'review');
-    const pending = (review.props.onRestore as (id: string) => Promise<void>)(step.preview.id);
-    assert.equal(restore.commits, 1);
-
-    clock.time = 10000; f.emit('change', 'background'); f.render();
-    clock.time = 310000; f.emit('change', 'active'); await lifecycleTick();
-    const locked = f.render();
-    assert.equal(f.publicViewLock.getSnapshot().phase, 'locked');
-    assert.notEqual(locked.type, 'NativeNoteRestore');
-    press(button(locked, 'Unlock wallet'));
-    await lifecycleTick();
-    assert.equal(f.publicViewLock.getSnapshot().phase, 'unlocked');
-    const outcome = f.render();
-    assert.equal(outcome.type, 'NativeNoteRestore');
-    assert.equal((outcome.props.step as { phase: string }).phase, 'unconfirmed');
-
-    acknowledgement.resolve(); await pending;
-    assert.equal((f.render().props.step as { phase: string }).phase, 'unconfirmed');
-    assert.equal(restore.commits, 1);
-  } finally { acknowledgement.resolve(); f.dispose(); }
-});
-
-test('private deposit backup returns its public task and discards stale export callbacks', async () => {
-  for (const finish of ['saved', 'back', 'changed-context'] as const) {
-    const f = await walletFeedbackFixture(false, false, undefined, undefined, true);
-    try {
-      const tools = all(f.render()).find(node => node.type === 'RealTools'); assert(tools);
-      (tools.props.onPrivateNotes as () => void)();
-      let menu = f.render(); assert.equal(menu.type, 'NativeNoteFilesMenu');
-      (menu.props.onDeposit as () => void)();
-      let deposit = f.render(); assert.equal(deposit.type, 'NativePrivateDeposit');
-      assert.equal(deposit.props.initialTask, undefined);
-      const task = { poolId: 'eth-10', noteId: 'public-note-id' };
-      (deposit.props.onBackup as (task: object) => void)(task);
-      if (finish === 'saved') f.noteRestore.exportStep = { phase: 'saved', noteCount: 1 };
-      const exported = f.render(); assert.equal(exported.type, 'NativeNoteExport');
-      assert.equal(exported.props.doneLabel, 'Continue deposit');
-      assert(!JSON.stringify(exported.props).includes('intentId'));
-      if (finish === 'changed-context') f.publish({ revision: 2, account: { address: '0x' + '22'.repeat(20), network: 'syscoin-nevm' } });
-      (exported.props.onBack as () => void)();
-      const after = f.render();
-      if (finish === 'changed-context') { assert.notEqual(after.type, 'NativePrivateDeposit'); continue; }
-      assert.equal(after.type, 'NativePrivateDeposit');
-      assert.deepEqual(JSON.parse(JSON.stringify(after.props.initialTask)), task);
-      assert.deepEqual(Object.keys(after.props.initialTask as object).sort(), ['noteId', 'poolId']);
-      (exported.props.onBack as () => void)();
-      assert.deepEqual(JSON.parse(JSON.stringify(f.render().props.initialTask)), task, 'retired export cannot navigate again');
-      (after.props.onBack as () => void)(); menu = f.render();
-      (menu.props.onDeposit as () => void)(); deposit = f.render();
-      assert.equal(deposit.props.initialTask, undefined, 'a new deposit starts without the old task');
-    } finally { f.dispose(); }
-  }
-});
 
 for (const family of ['evm'] as ('evm' | 'utxo')[]) test(`contextual ${family} network picker preserves Cancel draft and resets only after a proven selection`, async () => {
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, family);
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, family);
   const form = family === 'evm'
     ? { kind: 'evm', recipient: '0x52908400098527886E0F7030069857D2E4169EE7', amount: '2.5', nonce: '8', tokenId: '3', max: true, advanced: true }
     : { kind: 'utxo', recipient: UTXO_ADDRESSES.bitcoin, amount: '0.2', max: true, rbf: false };
@@ -1695,8 +1551,8 @@ test('Tools uses the selected saved network label for custom EVM, renamed preset
     { family: 'evm' as const, registration: undefined, expected: ethereum.name },
     { family: 'utxo' as const, registration: undefined, expected: findUtxoNetwork('bitcoin')!.name },
   ]) {
-    const f = await walletFeedbackFixture(false, false, undefined, undefined, true, family, undefined,
-      quietActivityNotifications, undefined, undefined, undefined, registration);
+    const f = await walletFeedbackFixture(false, false, undefined, undefined, family, undefined,
+      quietActivityNotifications, undefined, undefined, registration, { initialTab: 'tools' });
     try {
       const tools = all(f.render()).find(node => node.type === 'RealTools'); assert(tools);
       assert.equal(tools.props.networkLabel, expected);
@@ -1705,7 +1561,7 @@ test('Tools uses the selected saved network label for custom EVM, renamed preset
 });
 
 test('unconfirmed backup UTXO Send opens its known network directly without a source selector', async () => {
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'utxo');
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'utxo');
   try {
     f.publish({ backup: 'unconfirmed' });
     const portfolio = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(portfolio);
@@ -1717,7 +1573,7 @@ test('unconfirmed backup UTXO Send opens its known network directly without a so
 test('resumed Trezor SPT drafts never label native funds as tokens while native and fresh SPT availability stay exact', async () => {
   const asset = { assetGuid: '123456', symbol: 'SPT', decimals: 3 };
   for (const resumedAsset of [undefined, asset]) {
-    const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'utxo', undefined, quietActivityNotifications, undefined, { nativeUnits: '125000001' });
+    const f = await walletFeedbackFixture(false, false, undefined, undefined, 'utxo', undefined, quietActivityNotifications, undefined, { nativeUnits: '125000001' });
     try {
       const home = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(home);
       ((home.props.hardwareRequest as Element).props.onResume as () => void)();
@@ -1744,7 +1600,7 @@ test('resumed Trezor SPT drafts never label native funds as tokens while native 
 });
 
 test('Trezor replacement resumes into the original transaction route with its fee preference', async () => {
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'utxo', undefined, quietActivityNotifications, undefined, { nativeUnits: '125000001' });
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'utxo', undefined, quietActivityNotifications, undefined, { nativeUnits: '125000001' });
   try {
     const home = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(home);
     ((home.props.hardwareRequest as Element).props.onResume as () => void)();
@@ -1762,7 +1618,7 @@ test('Trezor replacement resumes into the original transaction route with its fe
 });
 
 test('same-network asset changes preserve recipient but clear amount, MAX, and advanced draft state', async () => {
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm');
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm');
   try {
     (all(f.render()).find(node => node.type === 'NativePortfolio')!.props.onSend as () => void)();
     const send = f.render(), asset = { contractAddress: '0x' + 'ab'.repeat(20), name: 'Saved token', symbol: 'TOK', decimals: 6 };
@@ -1780,7 +1636,7 @@ test('same-network asset changes preserve recipient but clear amount, MAX, and a
 });
 
 test('Receive network selection returns to the canonical address and does not reuse the previous network acknowledgement', async () => {
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm');
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm');
   try {
     let portfolio = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(portfolio);
     const continuation = { account: { network: 'ethereum', address: '0x' + '11'.repeat(20), revision: 1 }, backupAcknowledged: true };
@@ -1832,7 +1688,7 @@ function notificationTapPort(kind: 'transaction-confirmed' | 'recovery-started',
 
 test('a source sheet and Receive warning each defer a native alert until both close', async () => {
   const held = Promise.withResolvers<void>(), tap = notificationTapPort('transaction-confirmed', held.promise);
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, tap.port);
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, tap.port);
   const settle = () => new Promise<void>(resolve => setImmediate(resolve));
   try {
     const portfolio = all(f.render()).find(node => node.type === 'NativePortfolio')!;
@@ -1860,7 +1716,7 @@ test('a source sheet and Receive warning each defer a native alert until both cl
 
 test('manual Send retires the prior watch tap and defers a later tap until the draft closes', async () => {
   const tap = notificationTapPort('transaction-confirmed', Promise.resolve(), 'watch');
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, tap.port);
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, tap.port);
   try {
     const portfolio = all(f.render()).find(node => node.type === 'NativePortfolio')!;
     (portfolio.props.onSend as () => void)();
@@ -1879,7 +1735,7 @@ test('manual Send retires the prior watch tap and defers a later tap until the d
 
 for (const kind of ['transaction-confirmed', 'recovery-started'] as const) test(`native ${kind} tap selects its exact network before opening the public destination`, async () => {
   const tap = notificationTapPort(kind);
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, tap.port);
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, tap.port);
   try {
     f.render(); await new Promise(resolve => setImmediate(resolve)); f.render();
     assert.equal(f.selectedNetwork(), 'syscoin-nevm');
@@ -1896,7 +1752,7 @@ for (const repeatDuringLookup of [false, true]) test(`a repeat native tap retrie
     if (++lookups === 1) { await held.promise; throw Error('Monitoring metadata temporarily unavailable'); }
     return getOwner();
   };
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, tap.port);
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, tap.port);
   const settle = () => new Promise<void>(resolve => setImmediate(resolve));
   try {
     f.render(); await settle();
@@ -1917,7 +1773,7 @@ for (const repeatDuringLookup of [false, true]) test(`a repeat native tap retrie
 test('a failed post-lookup network selection keeps its alert pending without looping', async () => {
   const tap = notificationTapPort('transaction-confirmed');
   let attempts = 0;
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, tap.port, {
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, tap.port, {
     async onSelectingNetwork() { if (++attempts === 1) throw Error('Temporary network selection failure'); },
   });
   const settle = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -1938,7 +1794,7 @@ test('a failed post-lookup network selection keeps its alert pending without loo
 for (const [field, name] of [['signingReview', 'signing review'], ['callsStatus', 'calls status dialog']] as const)
 test(`a ${name} arriving during an alert lookup keeps the active network until it closes`, async () => {
   const held = Promise.withResolvers<void>(), tap = notificationTapPort('transaction-confirmed', held.promise);
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, tap.port);
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, tap.port);
   const settle = () => new Promise<void>(resolve => setImmediate(resolve));
   try {
     f.render(); await settle();
@@ -1969,7 +1825,7 @@ test(`a ${name} arriving during an alert lookup keeps the active network until i
 
 test('native alert routing waits for Connections startup and proceeds if Connections becomes unavailable', async () => {
   const tap = notificationTapPort('transaction-confirmed');
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, tap.port);
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, tap.port);
   const settle = () => new Promise<void>(resolve => setImmediate(resolve));
   try {
     f.setConnectionState({ status: 'locked' }); f.render(); await settle();
@@ -1985,7 +1841,7 @@ test('native alert routing waits for Connections startup and proceeds if Connect
 });
 
 test('the parent alert guard stays held while WalletConnect switches the review account', async () => {
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm');
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm');
   try {
     const account = f.state().account;
     const review = { id: 'incoming-request', kind: 'transaction' };
@@ -2016,8 +1872,8 @@ for (const invalidateScope of [false, true]) test(`Guardian and Activity retain 
   const toActivity = { selecting: Promise.withResolvers<void>(), ready: Promise.withResolvers<void>() };
   const toGuardian = { selecting: Promise.withResolvers<void>(), ready: Promise.withResolvers<void>() };
   let transition = toActivity;
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, tap.port,
-    undefined, undefined, undefined, undefined, { guardianActivity: {
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, tap.port,
+    undefined, undefined, undefined, { guardianActivity: {
       onSelecting: () => transition.selecting.promise, onReady: () => transition.ready.promise,
     } });
   const settle = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -2071,7 +1927,7 @@ for (const invalidateScope of [false, true]) test(`Guardian and Activity retain 
 
 test('native tap resolution cannot select a network after background revocation', async () => {
   const held = Promise.withResolvers<void>(), tap = notificationTapPort('transaction-confirmed', held.promise);
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, tap.port);
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, tap.port);
   try {
     f.render(); await new Promise(resolve => setImmediate(resolve));
     f.emit('change', 'background'); held.resolve(); await new Promise(resolve => setImmediate(resolve)); f.render();
@@ -2081,7 +1937,7 @@ test('native tap resolution cannot select a network after background revocation'
 
 test('Back from native Settings declines the held alert until a new tap', async () => {
   const held = Promise.withResolvers<void>(), tap = notificationTapPort('transaction-confirmed', held.promise);
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, tap.port, { tab: 'settings' });
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, tap.port, { tab: 'settings' });
   const settle = () => new Promise<void>(resolve => setImmediate(resolve));
   try {
     f.render(); await settle();
@@ -2099,7 +1955,7 @@ test('Back from native Settings declines the held alert until a new tap', async 
 
 test('a newer same-ID guardian tap retires the earlier native route before selecting its network', async () => {
   const held = Promise.withResolvers<void>(), tap = notificationTapPort('recovery-started', held.promise);
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, tap.port);
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, tap.port);
   const settle = () => new Promise<void>(resolve => setImmediate(resolve));
   try {
     f.render(); await settle();
@@ -2141,7 +1997,7 @@ test(`root-owned ${action} navigation survives the real authority's transient au
   let viewAlive = true, checks = 0;
   const phases: string[] = [], transientAccounts: unknown[] = [];
   let f: Awaited<ReturnType<typeof walletFeedbackFixture>> | undefined;
-  f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, quietActivityNotifications, {
+  f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, quietActivityNotifications, {
     tab: action === 'speed-up' ? 'activity' : 'wallet', phases, backup: 'unconfirmed',
     onAuthenticating() { viewAlive = false; if (f) transientAccounts.push(f.authority!.getSnapshot().account); },
   });
@@ -2174,7 +2030,7 @@ test(`root-owned ${action} navigation survives the real authority's transient au
 for (const interruption of ['back', 'lock'] as const)
 test(`root-owned navigation stops when ${interruption} interrupts real authority authentication`, async () => {
   const held = Promise.withResolvers<void>();
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, quietActivityNotifications, { wait: held.promise });
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, quietActivityNotifications, { wait: held.promise });
   try {
     const pending = startRootNavigation(f, 'native', () => {});
     const refused = assert.rejects(pending, /CANCELLED|OPERATION_FAILED/);
@@ -2190,7 +2046,7 @@ test(`root-owned navigation stops when ${interruption} interrupts real authority
 
 for (const interruption of ['back', 'tab', 'network-aba'] as const)
 test(`root-owned queued send is cancelled by ${interruption} before its destination effect`, async () => {
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, quietActivityNotifications, {});
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, quietActivityNotifications, {});
   try {
     const shell = all(f.render()).find(node => node.type === 'RealAppShell'); assert(shell);
     await startRootNavigation(f, 'native', () => {});
@@ -2218,7 +2074,7 @@ const currentNavigationChoice = () => {
 };
 
 test('unbacked Receive can select another network without authorizing a send', async () => {
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, quietActivityNotifications, { backup: 'unconfirmed' });
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, quietActivityNotifications, { backup: 'unconfirmed' });
   try {
     let portfolio = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(portfolio);
     await (portfolio.props.navigateDetail as (...args: unknown[]) => Promise<void>)(currentNavigationChoice(), true, undefined, () => {});
@@ -2243,7 +2099,7 @@ test('unbacked Receive can select another network without authorizing a send', a
 });
 
 test('unconfirmed backup allows the normal Send route on the selected public network', async () => {
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, quietActivityNotifications, { backup: 'unconfirmed' });
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, quietActivityNotifications, { backup: 'unconfirmed' });
   try {
     const portfolio = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(portfolio);
     await (portfolio.props.sendFrom as (...args: unknown[]) => Promise<void>)(navigationChoice(), undefined, () => {});
@@ -2258,7 +2114,7 @@ test('unconfirmed backup allows the normal Send route on the selected public net
 
 for (const kind of ['native', 'token', 'ERC-721', 'ERC-1155'] as const)
   test(`unconfirmed wallet ${kind} uses the ordinary reviewed send route`, async () => {
-    const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined,
+    const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined,
       quietActivityNotifications, { backup: 'unconfirmed' });
     try {
       const home = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(home);
@@ -2279,7 +2135,7 @@ for (const kind of ['native', 'token', 'ERC-721', 'ERC-1155'] as const)
 
 test('same-network root Send uses the current authority without an authentication transition', async () => {
   const phases: string[] = [];
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, quietActivityNotifications, { phases });
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, quietActivityNotifications, { phases });
   phases.length = 0;
   try {
     const portfolio = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(portfolio);
@@ -2291,7 +2147,7 @@ test('same-network root Send uses the current authority without an authenticatio
 });
 
 for (const operation of ['speed-up', 'cancel', 'cancel-saved'] as const) test(`root Trezor ${operation} return retains routing and refuses stale account, network and lock state`, async () => {
-  const f = await walletFeedbackFixture(false, false, undefined, undefined, false, 'evm', undefined, quietActivityNotifications, undefined, { nativeUnits: '1' });
+  const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, quietActivityNotifications, undefined, { nativeUnits: '1' });
   try {
     const home = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(home);
     ((home.props.hardwareRequest as Element).props.onResume as () => void)();
@@ -2315,7 +2171,7 @@ for (const operation of ['speed-up', 'cancel', 'cancel-saved'] as const) test(`r
 });
 
 async function securityNavigationFixture() {
-  const f = await walletFeedbackFixture(true, false, undefined, Promise.resolve(), false, 'evm');
+  const f = await walletFeedbackFixture(true, false, undefined, Promise.resolve(), 'evm');
   const shell = all(f.render()).find(node => node.type === 'RealAppShell'); assert(shell);
   (shell.props.onTab as (tab: string) => void)('settings');
   const settings = all(f.render()).find(node => node.type === 'RealSettings'); assert(settings);
@@ -2429,7 +2285,7 @@ for (const boundary of ['new-child', 'background', 'context'] as const) test(`re
 });
 
 test('home phrase introduction still returns to the wallet rather than Security', async () => {
-  const f = await walletFeedbackFixture(true, false, undefined, Promise.resolve(), false, 'evm');
+  const f = await walletFeedbackFixture(true, false, undefined, Promise.resolve(), 'evm');
   try {
     const home = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(home);
     (home.props.onBackup as () => void)();
@@ -2467,7 +2323,7 @@ for (const boundary of ['new-child', 'background', 'context'] as const) test(`re
 });
 
 async function notificationReturnFixture() {
-  const f = await walletFeedbackFixture(true, false, undefined, undefined, false, 'evm');
+  const f = await walletFeedbackFixture(true, false, undefined, undefined, 'evm');
   const shell = all(f.render()).find(node => node.type === 'RealAppShell'); assert(shell);
   (shell.props.onTab as (tab: string) => void)('settings');
   const settings = all(f.render()).find(node => node.type === 'RealSettings'); assert(settings);

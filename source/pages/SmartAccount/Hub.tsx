@@ -69,7 +69,7 @@ import SmartAccountEntry from './SmartAccountEntry';
 //  - module marketplace (builtin set-up links + bring-your-own validator)
 //  - composite policy builder over installed validators
 //  - recovery + infrastructure shortcuts
-// Deep flows (passkey creation, guardian recovery, validator switching) stay
+// Deep flows (guardian recovery, validator switching) stay
 // on the proven SmartAccountPolicy page; the hub links into it.
 // ---------------------------------------------------------------------------
 
@@ -78,8 +78,6 @@ const moduleDisplayName = (
   t: (key: string) => string
 ): string => {
   switch (module.id) {
-    case 'p256-webauthn':
-      return t('settings.passkeyAuthenticator');
     case 'ecdsa':
       return t('settings.ecdsaAuthenticator');
     case 'slh-dsa':
@@ -1142,9 +1140,7 @@ const SmartAccountHub = () => {
                   <div className="flex min-w-0 flex-1 flex-col break-words text-left">
                     <span className="text-sm">{module.displayName}</span>
                     <span className="text-xs text-brand-gray200">
-                      {module.capability === 'p256-precompile'
-                        ? t('settings.p256ModuleHint')
-                        : module.id === 'guardian-recovery'
+                      {module.id === 'guardian-recovery'
                         ? t('settings.smartAccountGuardianRecoveryDescription')
                         : module.id === 'slh-dsa'
                         ? t('settings.slhDsaModuleHint')

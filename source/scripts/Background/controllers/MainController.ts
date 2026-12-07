@@ -122,7 +122,6 @@ import {
   readBlockbookNativeQuote,
 } from '../../../shared/nativeCoinQuotes';
 import { snapshotNftTransferIntent } from '../../../shared/nftTransfer';
-import { getPrivacyPoolActivity } from '../../../shared/privacyPoolActivity';
 import {
   capturePsbtEnvelope,
   type PsbtEnvelope,
@@ -172,7 +171,6 @@ import { projectEvmActivityRow } from '../../../wallet/evmActivityRow';
 import {
   createEvmSignedRecordLifecycle,
   EVM_SIGNED_RECORD_LIMITS,
-  EVM_SIGNED_RECORD_NONCE_CONFLICT,
   EVM_SIGNED_RECORD_PREFIX,
 } from '../../../wallet/evmSignedRecords';
 import {
@@ -200,7 +198,6 @@ import {
   PasswordCooldownError,
   type LocalPasskeyController,
 } from '../../../wallet/localPasskeyTypes';
-import { createPrivateVaultSession } from '../../../wallet/privateVaultInspection';
 import {
   signVerifiedPsbt,
   verifyPsbtEnvelope,
@@ -392,39 +389,6 @@ import {
   withPinnedUtxoBackendChain,
 } from 'utils/networkRegistration';
 import { normalizeNftTokenId } from 'utils/nftTokenId';
-import { PRIVACY_DEPOSIT_GAS_LIMIT } from 'utils/privacy/depositFees';
-import type { IClassicNoteIdentity } from 'utils/privacy/note';
-import type { INoteBackupController } from 'utils/privacy/noteBackupTypes';
-import type {
-  IPrivacyNoteReader,
-  IPrivateVaultController,
-  PrivateVaultArchiveSelection,
-} from 'utils/privacy/privateVaultTypes';
-import type { IPrivacyRelayerClient } from 'utils/privacy/relayers';
-import {
-  assertPrivacyServiceStable,
-  getPrivacyServiceOrigin,
-  privacyServiceRevision,
-} from 'utils/privacy/service';
-import type {
-  IPrivacyDepositSession,
-  IPrivacyTransactionsController,
-  IPrivacyTransactionsHost,
-} from 'utils/privacy/transactionTypes';
-import type { IPrivacySnapshotReader } from 'utils/privacy/trustedSnapshot';
-import {
-  privacyFeeQuantity,
-  privacyWithdrawalFees,
-} from 'utils/privacy/withdrawalFees';
-import type { IPrivacyWithdrawalJournal } from 'utils/privacy/withdrawalTransactionTypes';
-import type {
-  IPrivacyWithdrawalSession,
-  IPrivacyWithdrawalAttempt,
-} from 'utils/privacy/withdrawalTransactionTypes';
-import type {
-  IPrivacyWithdrawalsController,
-  IPrivacyWithdrawalsHost,
-} from 'utils/privacy/withdrawTypes';
 import { blacklistService } from 'utils/security/blacklistService';
 import {
   getSentryCollateralReservations,
@@ -561,7 +525,6 @@ import {
 import { PaliEvents, PaliSyscoinEvents } from './message-handler/types';
 import {
   bindGenericEvmFeeDispatch,
-  bindPrivateNoteFeeAttempt,
   captureGenericEvmFeeSdkEntryState,
   markGenericEvmFeeSdkEntered,
   captureGenericEvmFeeDispatch,
@@ -572,12 +535,6 @@ import {
   discardNativeEvmFeeReview,
   issueNativeEvmFeeReview,
 } from './nativeEvmFeeReviews';
-import type {
-  IPrivateVaultDepositController,
-  IPrivateVaultWithdrawalController,
-  IPrivateVaultRestoreController,
-  IPrivateVaultSession,
-} from './privateVault';
 import {
   CancellablePromises,
   PromiseTargets,
@@ -616,7 +573,6 @@ import type {
 } from '../../../shared/activityNotifications';
 import type { EvmAutoNonceSnapshot } from '../../../shared/evmAutoNonce';
 import type { SmartAccountControllerAuthority } from '../../../shared/smartAccountControllerAuthority';
-import type { WalletAuthentication } from '../../../shared/walletAuthentication';
 import type {
   GuardianRecoveryClaim,
   GuardianRecoveryReplacement,
@@ -737,7 +693,7 @@ const supportsRetainedSpeedUpIntent = (
 
 const utxoRecordsByWallet = new WeakMap<MainController, UtxoSignedRecords>();
 
-class PrivateSubmissionError extends Error {
+class EvmSubmissionError extends Error {
   readonly failure: Readonly<{
     signedTransactionHash?: string;
     transactionNotBroadcast: boolean;
@@ -749,7 +705,9 @@ class PrivateSubmissionError extends Error {
     },
     cause?: unknown
   ) {
-    super(cause instanceof Error ? cause.message : 'privacy_submission_failed');
+    super(
+      cause instanceof Error ? cause.message : 'Transaction submission failed'
+    );
     this.failure = Object.freeze({ ...failure });
   }
 }
@@ -826,47 +784,6 @@ class MainController {
   private recoveryJournalPending = false;
   private isResettingWallet = false;
   private authenticationMutex = new AsyncMutex();
-  private privateVaultController?: Promise<
-    IPrivateVaultController &
-      IPrivateVaultDepositController &
-      IPrivateVaultWithdrawalController &
-      IPrivateVaultRestoreController
-  >;
-  private noteBackupController?: Promise<Readonly<INoteBackupController>>;
-  private noteBackupInvalidators?: Set<() => void>;
-  private privacyTransactionsController?: Promise<IPrivacyTransactionsController>;
-  private privacyWithdrawalsController?: Promise<IPrivacyWithdrawalsController>;
-  private unsignedWithdrawalRuntime?: string;
-  private knownUnbroadcast = new Map<
-    string,
-    {
-      attemptHash: string;
-      context: IPrivacyWithdrawalAttempt['context'];
-      intentId: string;
-      noteId: string;
-      profileId: string;
-      walletStateGeneration: number;
-    }
-  >();
-  private privacyDepositSessions = new WeakMap<
-    () => void,
-    {
-      acknowledgementSession: IPrivateVaultSession;
-      provider: CustomJsonRpcProvider;
-      session: IPrivateVaultSession;
-    }
-  >();
-  private privacyDepositContexts = new WeakMap<
-    IEvmTransactionContext,
-    {
-      acknowledgementSession: IPrivateVaultSession;
-      assertCurrent: () => void;
-      provider: CustomJsonRpcProvider;
-      session: IPrivateVaultSession;
-    }
-  >();
-  private privateVaultNoteReader?: IPrivacyNoteReader;
-  private privacySnapshotReader?: IPrivacySnapshotReader;
   private sentryController: Promise<SentryController> | undefined;
   private ethPropertyMutex = new AsyncMutex();
   private accountLabelMutex = new AsyncMutex();
@@ -990,18 +907,7 @@ class MainController {
     this.fiatQuoteGeneration += 1;
     this.advanceWalletSession();
     this.walletStateGeneration += 1;
-    this.knownUnbroadcast?.clear();
     this.networkRequestGeneration += 1;
-    const privacyTransactions = this.privacyTransactionsController;
-    this.privacyTransactionsController = undefined;
-    void privacyTransactions
-      ?.then((controller) => controller.close())
-      .catch(() => undefined);
-    const withdrawals = this.privacyWithdrawalsController;
-    this.privacyWithdrawalsController = undefined;
-    void withdrawals
-      ?.then((controller) => controller.close())
-      .catch(() => undefined);
     // Clear all timers first to prevent any background operations
     this.clearAllTimers();
     // Receipt jobs have their own queue and in-flight freshness markers. Stop
@@ -4280,61 +4186,6 @@ class MainController {
     }
   }
 
-  public setPrivateVaultNoteReader(reader: IPrivacyNoteReader): void {
-    this.privateVaultNoteReader = reader;
-  }
-
-  public setPrivacySnapshotReader(reader: IPrivacySnapshotReader): void {
-    this.privacySnapshotReader = reader;
-  }
-
-  private capturePrivateVaultSession(): IPrivateVaultSession {
-    if (this.getWalletSetupStatus())
-      throw new Error('privacy_vault_unavailable');
-    const generation = this.walletSessionGeneration;
-    const keyring = this.getActiveKeyring();
-    if (!keyring.isUnlocked()) throw new Error('privacy_vault_locked');
-    return createPrivateVaultSession({
-      generation,
-      keyring,
-      assertCurrent: () => {
-        if (this.getWalletSetupStatus())
-          throw new Error('privacy_vault_session_changed');
-        try {
-          this.assertCurrentWalletSession(generation, keyring);
-        } catch {
-          throw new Error('privacy_vault_session_changed');
-        }
-      },
-    });
-  }
-
-  private capturePrivateVaultAcknowledgementSession(
-    session: IPrivateVaultSession
-  ): IPrivateVaultSession {
-    session.assertCurrent();
-    const keyring = this.getActiveKeyring();
-    if (session.keyring !== keyring)
-      throw new Error('privacy_vault_session_changed');
-    const assertUnlocked = keyring.captureUnlockedSessionGuard();
-    const walletGeneration = this.walletStateGeneration;
-    const assertCurrent = () => {
-      assertSynchronousEvmFeeGuard(assertUnlocked);
-      if (
-        this.getWalletSetupStatus() ||
-        walletGeneration !== this.walletStateGeneration ||
-        keyring !== this.getActiveKeyring()
-      )
-        throw new Error('privacy_vault_session_changed');
-    };
-    assertCurrent();
-    return createPrivateVaultSession({
-      generation: session.generation,
-      keyring,
-      assertCurrent,
-    });
-  }
-
   private advanceWalletSession(): void {
     this.walletSessionGeneration += 1;
     this.activeSelectedBalanceReads?.forEach((owner) => owner.abort());
@@ -4351,1145 +4202,6 @@ class MainController {
     this.utxoFeeCache = undefined;
     this.retainedEvmRecords = undefined;
     utxoRecordsByWallet.delete(this);
-    // Revoke decoded file staging synchronously, before a lock or account switch
-    // can yield. A pending KDF can finish only into a revoked operation.
-    this.noteBackupInvalidators?.forEach((invalidate) => invalidate());
-  }
-
-  private getNoteBackupController(): Promise<Readonly<INoteBackupController>> {
-    if (!this.noteBackupController) {
-      this.noteBackupController = Promise.all([
-        import(/* webpackChunkName: "note-backup" */ './noteBackup'),
-        this.getPrivateVaultController(),
-      ])
-        .then(([{ createExtensionNoteBackupController }, vault]) =>
-          createExtensionNoteBackupController({
-            vault,
-            captureSession: () => this.capturePrivateVaultSession(),
-            crypto: globalThis.crypto,
-            monotonicNow: () => performance.now(),
-            randomId: () => crypto.randomUUID(),
-            scheduleExpiry: (expire, delay) => {
-              const timer = setTimeout(expire, delay);
-              return () => clearTimeout(timer);
-            },
-            subscribeInvalidation: (invalidate) => {
-              this.noteBackupInvalidators ??= new Set();
-              this.noteBackupInvalidators.add(invalidate);
-              return () => this.noteBackupInvalidators?.delete(invalidate);
-            },
-          })
-        )
-        .catch(() => {
-          this.noteBackupController = undefined;
-          throw new Error('BACKUP_UNAVAILABLE');
-        });
-    }
-    return this.noteBackupController;
-  }
-
-  private async useNoteBackup<T>(
-    operation: (controller: Readonly<INoteBackupController>) => Promise<T>
-  ): Promise<T> {
-    const session = this.capturePrivateVaultSession();
-    const controller = await this.getNoteBackupController();
-    session.assertCurrent();
-    const result = await operation(controller);
-    session.assertCurrent();
-    return result;
-  }
-
-  public beginNoteBackup() {
-    return this.useNoteBackup((controller) => controller.begin());
-  }
-
-  public async cancelNoteBackup(id: string): Promise<void> {
-    // Cancellation remains available after locking, and cannot create a service
-    // or disturb an unrelated operation in another extension page.
-    const controller = await this.noteBackupController;
-    await controller?.cancel(id);
-  }
-
-  public exportEncryptedNoteBackup(
-    id: string,
-    walletPassword: string,
-    backupPassword: string
-  ) {
-    return this.useNoteBackup((controller) =>
-      controller.exportEncrypted(id, walletPassword, backupPassword)
-    );
-  }
-
-  public prepareNoteBackupImport(
-    id: string,
-    file: string,
-    backupPassword: string
-  ) {
-    return this.useNoteBackup((controller) =>
-      controller.prepareImport(id, file, backupPassword)
-    );
-  }
-
-  public commitNoteBackupImport(id: string, walletPassword: string) {
-    return this.useNoteBackup((controller) =>
-      controller.commitImport(id, walletPassword)
-    );
-  }
-
-  public readNoteBackupCommitReceipt(id: string) {
-    return this.useNoteBackup((controller) => controller.readCommitReceipt(id));
-  }
-
-  public verifyNoteBackupExport(
-    id: string,
-    file: string,
-    backupPassword: string
-  ) {
-    return this.useNoteBackup((controller) =>
-      controller.verifyExport(id, file, backupPassword)
-    );
-  }
-
-  private getPrivateVaultController(): Promise<
-    IPrivateVaultController &
-      IPrivateVaultDepositController &
-      IPrivateVaultWithdrawalController &
-      IPrivateVaultRestoreController
-  > {
-    if (!this.privateVaultController) {
-      this.privateVaultController = import(
-        /* webpackChunkName: "private-vault" */ './privateVault'
-      )
-        .then(({ createPrivateVaultController }) =>
-          createPrivateVaultController(
-            {
-              captureSession: () => this.capturePrivateVaultSession(),
-              prepareCompletionProof: (
-                identity,
-                withdrawal,
-                session,
-                selection
-              ) =>
-                this.preparePrivateVaultCompletionProof(
-                  identity,
-                  withdrawal,
-                  session,
-                  selection
-                ),
-              readNote: (identity) =>
-                this.privateVaultNoteReader
-                  ? this.privateVaultNoteReader(identity)
-                  : Promise.resolve({ phase: 'waiting' }),
-              authenticate: (password, session, reveal) => {
-                if (typeof password !== 'string')
-                  return Promise.reject(new Error('privacy_vault_unavailable'));
-                return this.authenticatePrivateVault(password, session, reveal);
-              },
-            },
-            {
-              readPrivateNonceResetGeneration: (payer, session) =>
-                this.getRetainedEvmRecords().readPrivateNonceResetGeneration(
-                  session,
-                  payer
-                ),
-            }
-          )
-        )
-        .catch(() => {
-          this.privateVaultController = undefined;
-          throw new Error('privacy_vault_unavailable');
-        });
-    }
-    return this.privateVaultController;
-  }
-
-  private async usePrivateVault<T>(
-    operation: (vault: IPrivateVaultController) => Promise<T>,
-    session = this.capturePrivateVaultSession()
-  ): Promise<T> {
-    const vault = await this.getPrivateVaultController();
-    session.assertCurrent();
-    const result = await operation(vault);
-    session.assertCurrent();
-    return result;
-  }
-
-  private withdrawalLifetime(): string {
-    this.unsignedWithdrawalRuntime ??= crypto.randomUUID();
-    return `${this.unsignedWithdrawalRuntime}:${this.walletSessionGeneration}`;
-  }
-
-  private async reconcileKnownUnbroadcast() {
-    if (!this.knownUnbroadcast?.size) return;
-    try {
-      const session = this.capturePrivateVaultSession();
-      const current = this.capturePrivacyDepositContext();
-      const profileId = await session.keyring.getPrivateRecordProfileId();
-      session.assertCurrent();
-      current.assertCurrent();
-      for (const [id, pending] of this.knownUnbroadcast) {
-        try {
-          const expected = pending.context,
-            actual = current.context;
-          if (
-            pending.walletStateGeneration !== this.walletStateGeneration ||
-            pending.profileId !== profileId ||
-            expected.slip44 !== actual.slip44 ||
-            expected.chainId !== actual.chainId ||
-            expected.rpcUrl !== actual.rpcUrl ||
-            expected.account.id !== actual.account.id ||
-            expected.account.type !== actual.account.type ||
-            expected.account.address.toLowerCase() !==
-              actual.account.address.toLowerCase()
-          )
-            continue;
-          const vault = await this.getPrivateVaultController();
-          current.assertCurrent();
-          await vault.clearKnownUnbroadcastWithdrawal(
-            pending.noteId,
-            pending.intentId,
-            pending.attemptHash,
-            pending.profileId,
-            session,
-            current.assertCurrent
-          );
-          this.knownUnbroadcast.delete(id);
-        } catch {
-          /* A stale journal does not block independent attempts. */
-        }
-      }
-    } catch {
-      /* Retain only while this worker can prove no send was entered. */
-    }
-  }
-
-  // Only invoked by the explicit user-confirmed clear action. Keep the
-  // configured RPC, account, provider and wallet session bound through proof
-  // preparation and the vault's later pre-write revalidation.
-  private async preparePrivateVaultCompletionProof(
-    identity: IClassicNoteIdentity,
-    withdrawal: IPrivacyWithdrawalJournal,
-    session: IPrivateVaultSession,
-    selection?: PrivateVaultArchiveSelection
-  ): Promise<{ revalidate: () => Promise<void> }> {
-    session.assertCurrent();
-    const state = store.getState();
-    const ref = state.vault.activeAccount;
-    const account = state.vault.accounts[ref.type]?.[ref.id];
-    const network = state.vault.activeNetwork;
-    if (
-      state.vault.isBitcoinBased ||
-      network.kind !== 'ethereum' ||
-      network.chainId !== 1 ||
-      typeof network.url !== 'string' ||
-      !account?.address ||
-      !/^0x[0-9a-fA-F]{40}$/.test(account.address) ||
-      this.isNetworkSwitching ||
-      this.isAccountSwitching
-    )
-      throw new Error('privacy_spent_proof_unavailable');
-    const rpcUrl = network.url;
-    const accountType = ref.type,
-      accountId = ref.id,
-      address = account.address.toLowerCase();
-    const slip44 = state.vaultGlobal.activeSlip44;
-    const walletGeneration = this.walletStateGeneration;
-    const networkGeneration = this.networkRequestGeneration;
-    const provider = this.ethereumTransaction.web3Provider;
-    const assertCurrent = () => {
-      session.assertCurrent();
-      const now = store.getState(),
-        selected = now.vault.activeAccount;
-      const active = now.vault.accounts[selected.type]?.[selected.id];
-      if (
-        walletGeneration !== this.walletStateGeneration ||
-        networkGeneration !== this.networkRequestGeneration ||
-        this.isNetworkSwitching ||
-        this.isAccountSwitching ||
-        now.vault.isBitcoinBased ||
-        now.vault.activeNetwork.kind !== 'ethereum' ||
-        now.vault.activeNetwork.chainId !== 1 ||
-        now.vault.activeNetwork.url !== rpcUrl ||
-        now.vaultGlobal.activeSlip44 !== slip44 ||
-        selected.type !== accountType ||
-        selected.id !== accountId ||
-        active?.address?.toLowerCase() !== address ||
-        this.ethereumTransaction.web3Provider !== provider
-      )
-        throw new Error('privacy_spent_proof_unavailable');
-    };
-    const [
-      { prepareSpentCompletion, spentCompletionWithdrawals },
-      { readCompletionRpc },
-      { getPrivacyPool },
-    ] = await Promise.all([
-      import(
-        /* webpackChunkName: "private-vault" */ 'utils/privacy/spentCompletion'
-      ),
-      import(/* webpackChunkName: "private-vault" */ 'utils/privacy/client'),
-      import(/* webpackChunkName: "private-vault" */ 'utils/privacy/registry'),
-    ]);
-    assertCurrent();
-    return prepareSpentCompletion({
-      poolAddress: getPrivacyPool(identity.poolId).address,
-      nullifierHash: identity.nullifierHash,
-      ...spentCompletionWithdrawals(withdrawal, selection),
-      assertCurrent,
-      rpc: (method, params, signal) =>
-        readCompletionRpc(rpcUrl, method, params, signal),
-    });
-  }
-
-  public clearPrivateVaultCompletedNotes(
-    ids: string[],
-    selection?: PrivateVaultArchiveSelection
-  ) {
-    return this.usePrivateVault((vault) =>
-      vault.clearCompletedNotes(ids, selection)
-    );
-  }
-
-  public getArchivedPrivateVaultNotes() {
-    return this.usePrivateVault((vault) => vault.getArchivedNotes());
-  }
-
-  public restoreArchivedPrivateVaultNote(
-    id: string,
-    password: WalletAuthentication
-  ) {
-    return this.usePrivateVault((vault) =>
-      vault.restoreArchivedNote(id, password)
-    );
-  }
-
-  public clearPrivateVaultArchive(password: WalletAuthentication) {
-    return this.usePrivateVault((vault) => vault.clearArchive(password));
-  }
-
-  private async pendingPrivacyWithdrawalNotes(
-    context: IPrivacyDepositSession,
-    session: IPrivateVaultSession
-  ) {
-    const assertCurrent = () => {
-      context.assertCurrent();
-      session.assertCurrent();
-    };
-    assertCurrent();
-    const pending =
-      await this.getRetainedEvmRecords().pendingPrivacyWithdrawalNotes(
-        { keyring: session.keyring, assertCurrent },
-        context.context.account.address
-      );
-    assertCurrent();
-    return pending;
-  }
-
-  public async getPrivateVaultNotes() {
-    // Admission belongs to the current session even if reconciliation yields.
-    const session = this.capturePrivateVaultSession();
-    await this.reconcileKnownUnbroadcast();
-    session.assertCurrent();
-    let current: IPrivacyDepositSession | undefined;
-    try {
-      current = this.capturePrivacyDepositContext();
-    } catch {
-      // Notes remain viewable on accounts/networks that cannot withdraw them.
-    }
-    if (current) {
-      const vault = await this.getPrivateVaultController();
-      current.assertCurrent();
-      const result = await vault.reconcileUnsignedWithdrawals(
-        current.context,
-        this.withdrawalLifetime(),
-        session,
-        true
-      );
-      current.assertCurrent();
-      session.assertCurrent();
-      if (!result.notes.length) return result;
-      const pending = await this.pendingPrivacyWithdrawalNotes(
-        current,
-        session
-      );
-      return {
-        ...result,
-        notes: result.notes.map((note) =>
-          pending.has(note.id)
-            ? { ...note, withdrawalPending: true as const }
-            : note
-        ),
-      };
-    }
-    return this.usePrivateVault((vault) => vault.getNotes(true), session);
-  }
-
-  public getPrivateVaultCapacity() {
-    return this.usePrivateVault((vault) => vault.getCapacity());
-  }
-
-  public setPrivateVaultCapacity(
-    capacity: Parameters<IPrivateVaultController['setCapacity']>[0]
-  ) {
-    return this.usePrivateVault((vault) => vault.setCapacity(capacity));
-  }
-
-  public importPrivateVaultNote(note: string) {
-    return this.usePrivateVault((vault) => vault.importNote(note));
-  }
-
-  public createPrivateVaultDepositNote(
-    poolId: Parameters<IPrivateVaultController['createDepositNote']>[0]
-  ) {
-    return this.usePrivateVault((vault) => vault.createDepositNote(poolId));
-  }
-
-  public revealPrivateVaultNote(id: string, password: string) {
-    return this.usePrivateVault((vault) => vault.revealNote(id, password));
-  }
-
-  private capturePrivacyDepositContext(
-    requireDepositSigner = false
-  ): IPrivacyDepositSession {
-    this.assertWalletReadyForSigning();
-    const privateSession = this.capturePrivateVaultSession();
-    const { vault, vaultGlobal } = store.getState();
-    const selected = vault.activeAccount;
-    const account = vault.accounts[selected.type]?.[selected.id];
-    if (
-      vault.isBitcoinBased ||
-      vault.activeNetwork.kind !== 'ethereum' ||
-      vault.activeNetwork.chainId !== 1 ||
-      !account?.address ||
-      !/^0x[0-9a-fA-F]{40}$/.test(account.address) ||
-      this.isNetworkSwitching ||
-      this.isAccountSwitching
-    )
-      throw new Error('privacy_deposit_context_invalid');
-    // Private deposits currently expose software EOA approvals. Hardware and
-    // Smart-account deposits require their own reviewed product flow.
-    if (
-      (selected.type !== KeyringAccountType.HDAccount &&
-        selected.type !== KeyringAccountType.Imported) ||
-      account.isLedgerWallet ||
-      account.isTrezorWallet ||
-      account.isSmartAccount ||
-      (requireDepositSigner &&
-        selected.type === KeyringAccountType.Imported &&
-        !account.xprv)
-    )
-      throw new Error('privacy_deposit_unsupported_account');
-    const provider = this.ethereumTransaction.web3Provider;
-    const context: IEvmTransactionContext = Object.freeze({
-      account: Object.freeze({
-        id: selected.id,
-        type: selected.type,
-        address: account.address,
-      }),
-      chainId: 1,
-      rpcUrl: vault.activeNetwork.url,
-      slip44: vaultGlobal.activeSlip44,
-      sessionGeneration: privateSession.generation,
-    });
-    const assertCurrent = () => {
-      privateSession.assertCurrent();
-      const current = store.getState();
-      const ref = current.vault.activeAccount;
-      const active = current.vault.accounts[ref.type]?.[ref.id];
-      if (
-        this.isNetworkSwitching ||
-        this.isAccountSwitching ||
-        current.vault.isBitcoinBased ||
-        current.vault.activeNetwork.chainId !== 1 ||
-        current.vault.activeNetwork.url !== context.rpcUrl ||
-        current.vaultGlobal.activeSlip44 !== context.slip44 ||
-        ref.id !== context.account.id ||
-        ref.type !== context.account.type ||
-        active?.isLedgerWallet ||
-        active?.isTrezorWallet ||
-        active?.isSmartAccount ||
-        (requireDepositSigner &&
-          ref.type === KeyringAccountType.Imported &&
-          !active?.xprv) ||
-        active?.address?.toLowerCase() !==
-          context.account.address.toLowerCase() ||
-        this.ethereumTransaction.web3Provider !== provider
-      )
-        throw new Error('privacy_deposit_context_changed');
-    };
-    this.privacyDepositSessions.set(assertCurrent, {
-      acknowledgementSession:
-        this.capturePrivateVaultAcknowledgementSession(privateSession),
-      session: privateSession,
-      provider,
-    });
-    return { context, assertCurrent };
-  }
-
-  private createPrivacyTransactionsHost(): IPrivacyTransactionsHost {
-    const binding = (session: IPrivacyDepositSession) => {
-      const value = this.privacyDepositSessions.get(session.assertCurrent);
-      if (!value) throw new Error('privacy_deposit_context_changed');
-      return value;
-    };
-    const original = (
-      attempt: Parameters<IPrivacyTransactionsHost['beforeSubmission']>[0]
-    ) => {
-      const value = this.privacyDepositContexts.get(attempt.context);
-      if (!value) throw new Error('privacy_deposit_context_changed');
-      return value;
-    };
-    const reviews = new WeakMap<
-      IEvmTransactionContext,
-      Readonly<{
-        submit(
-          assertBeforeSign: () => void,
-          onBroadcast: (response: IEvmTransactionResponse) => Promise<void>,
-          dispatch?: () => Promise<void>
-        ): Promise<IEvmTransactionResponse>;
-        token: ReturnType<typeof issueGenericEvmFeeReview>;
-      }>
-    >();
-    const reviewed = (context: IEvmTransactionContext) => {
-      const result = reviews.get(context);
-      if (!result)
-        throw new PrivateSubmissionError({
-          transactionNotBroadcast: true,
-        });
-      return result;
-    };
-    return {
-      classifySubmissionFailure: (error) =>
-        error instanceof PrivateSubmissionError
-          ? error.failure
-          : { transactionNotBroadcast: false },
-      captureContext: () => this.capturePrivacyDepositContext(true),
-      prepareNote: async (poolId, noteId, session) => {
-        const saved = binding(session);
-        session.assertCurrent();
-        this.privacyDepositContexts.set(session.context, {
-          ...saved,
-          assertCurrent: session.assertCurrent,
-        });
-        const vault = await this.getPrivateVaultController();
-        session.assertCurrent();
-        const result = await vault.prepareDepositNote(
-          poolId,
-          noteId,
-          saved.session
-        );
-        session.assertCurrent();
-        return result;
-      },
-      withCommitment: async (noteId, session, use) => {
-        const saved = binding(session);
-        session.assertCurrent();
-        const vault = await this.getPrivateVaultController();
-        session.assertCurrent();
-        const result = await vault.withDepositCommitment(
-          noteId,
-          saved.session,
-          use
-        );
-        session.assertCurrent();
-        return result;
-      },
-      prepareFees: async (transaction, session) => {
-        binding(session);
-        const check = () => session.assertCurrent();
-        check();
-        const prepared = await this.prepareGenericEvmFeeReview(
-          { ...transaction, gasLimit: PRIVACY_DEPOSIT_GAS_LIMIT },
-          session.context,
-          undefined,
-          check,
-          { assertCurrentContext: check },
-          { kind: 'private-deposit', request: session }
-        );
-        check();
-        reviews.set(session.context, prepared);
-        const quote = prepared.token.transaction;
-        return {
-          nonce: quote.nonce,
-          gasLimit: quote.gasLimit,
-          ...(quote.type === 0
-            ? { gasPrice: quote.gasPrice }
-            : {
-                maxFeePerGas: quote.maxFeePerGas,
-                maxPriorityFeePerGas: quote.maxPriorityFeePerGas,
-              }),
-        };
-      },
-      beforeSubmission: async (attempt) => {
-        const saved = original(attempt);
-        reviewed(attempt.context);
-        const vault = await this.getPrivateVaultController();
-        saved.assertCurrent();
-        bindPrivateNoteFeeAttempt(
-          this,
-          reviewed(attempt.context).token.id,
-          attempt.context,
-          { kind: 'deposit', attempt }
-        );
-        let assertRestoreCurrent: (() => void) | undefined;
-        await vault.reserveDepositAttempt(
-          attempt,
-          saved.session,
-          (assertion) => {
-            assertRestoreCurrent = assertion;
-          }
-        );
-        saved.assertCurrent();
-        if (!assertRestoreCurrent) throw new Error('privacy_vault_unavailable');
-        return () => {
-          saved.assertCurrent();
-          assertRestoreCurrent!();
-        };
-      },
-      recordBroadcast: async (attempt, hash) => {
-        const saved = original(attempt);
-        saved.acknowledgementSession.assertCurrent();
-        const vault = await this.getPrivateVaultController();
-        saved.acknowledgementSession.assertCurrent();
-        await vault.recordDepositBroadcast(
-          attempt,
-          hash,
-          saved.acknowledgementSession
-        );
-      },
-      recordNotBroadcast: async (attempt) => {
-        const saved = original(attempt);
-        saved.acknowledgementSession.assertCurrent();
-        const vault = await this.getPrivateVaultController();
-        saved.acknowledgementSession.assertCurrent();
-        await vault.clearUnbroadcastDepositAttempt(
-          attempt,
-          saved.acknowledgementSession
-        );
-      },
-      sendTransaction: (
-        transaction,
-        session,
-        onBroadcast,
-        assertBeforeSign
-      ) => {
-        const prepared = reviewed(session.context);
-        // The shared intent transports quantities as RPC hex. Restore the SDK's
-        // canonical decimal envelope before matching the private fee capability.
-        try {
-          const envelope = snapshotPreparedEvmTransaction({
-            chainId: String(transaction.chainId),
-            from: transaction.from,
-            to: transaction.to,
-            data: transaction.data,
-            value: String(parseEvmFeeQuantity(transaction.value)),
-            nonce: String(parseEvmFeeQuantity(transaction.nonce)),
-            gasLimit: String(parseEvmFeeQuantity(transaction.gasLimit)),
-            ...(transaction.gasPrice !== undefined
-              ? {
-                  type: 0,
-                  gasPrice: String(parseEvmFeeQuantity(transaction.gasPrice)),
-                }
-              : {
-                  type: 2,
-                  accessList: [],
-                  maxFeePerGas: String(
-                    parseEvmFeeQuantity(transaction.maxFeePerGas)
-                  ),
-                  maxPriorityFeePerGas: String(
-                    parseEvmFeeQuantity(transaction.maxPriorityFeePerGas)
-                  ),
-                }),
-          });
-          if (
-            serializePreparedEvmTransaction(envelope) !==
-            serializePreparedEvmTransaction(prepared.token.transaction)
-          )
-            throw new Error('privacy_deposit_quote_changed');
-        } catch (error) {
-          throw new PrivateSubmissionError({
-            transactionNotBroadcast: true,
-          });
-        }
-        reviews.delete(session.context);
-        return prepared.submit(assertBeforeSign, onBroadcast);
-      },
-    };
-  }
-
-  private getPrivacyTransactionsController(): Promise<IPrivacyTransactionsController> {
-    if (!this.privacyTransactionsController) {
-      this.privacyTransactionsController = import(
-        /* webpackChunkName: "privacy-transactions" */ '../../../wallet/privacyTransactions'
-      )
-        .then(({ createPrivacyTransactionsController }) =>
-          createPrivacyTransactionsController(
-            this.createPrivacyTransactionsHost()
-          )
-        )
-        .catch(() => {
-          this.privacyTransactionsController = undefined;
-          throw new Error('privacy_deposit_unavailable');
-        });
-    }
-    return this.privacyTransactionsController;
-  }
-
-  public async preparePrivacyDeposit(
-    request: Parameters<IPrivacyTransactionsController['prepareDeposit']>[0]
-  ) {
-    const session = this.capturePrivacyDepositContext(true);
-    const controller = await this.getPrivacyTransactionsController();
-    session.assertCurrent();
-    const result = await controller.prepareDeposit(request);
-    session.assertCurrent();
-    return result;
-  }
-
-  public async submitPrivacyDeposit(intentId: string) {
-    return (await this.getPrivacyTransactionsController()).submitDeposit(
-      intentId
-    );
-  }
-
-  public async discardPrivacyDeposit(intentId: string) {
-    return (await this.getPrivacyTransactionsController()).discardDeposit(
-      intentId
-    );
-  }
-
-  private createPrivacyWithdrawalsHost(
-    relayers: IPrivacyRelayerClient
-  ): IPrivacyWithdrawalsHost {
-    const reservationIdentity = new WeakMap<
-      IPrivacyWithdrawalAttempt,
-      {
-        assertRestoreCurrent: () => void;
-        attemptHash: string;
-        profileId: string;
-        walletStateGeneration: number;
-      }
-    >();
-    const rememberKnownUnbroadcast = (attempt: IPrivacyWithdrawalAttempt) => {
-      const identity = reservationIdentity.get(attempt);
-      if (
-        !identity ||
-        identity.walletStateGeneration !== this.walletStateGeneration
-      )
-        return;
-      if (!this.knownUnbroadcast) this.knownUnbroadcast = new Map();
-      // Eviction keeps the existing unknown journal; it never authorizes reuse.
-      if (
-        !this.knownUnbroadcast.has(attempt.intentId) &&
-        this.knownUnbroadcast.size >= 8
-      ) {
-        const oldest = this.knownUnbroadcast.keys().next().value;
-        if (oldest) this.knownUnbroadcast.delete(oldest);
-      }
-      this.knownUnbroadcast.set(attempt.intentId, {
-        attemptHash: identity.attemptHash,
-        profileId: identity.profileId,
-        walletStateGeneration: identity.walletStateGeneration,
-        noteId: attempt.noteId,
-        intentId: attempt.intentId,
-        context: attempt.context,
-      });
-    };
-    const reviews = new WeakMap<
-      IEvmTransactionContext,
-      Readonly<{
-        submit(
-          assertBeforeSign: () => void,
-          onBroadcast: (response: IEvmTransactionResponse) => Promise<void>,
-          dispatch?: () => Promise<void>
-        ): Promise<IEvmTransactionResponse>;
-        token: ReturnType<typeof issueGenericEvmFeeReview>;
-      }>
-    >();
-    const sessions = new WeakMap<
-      IEvmTransactionContext,
-      {
-        acknowledgementSession: IPrivateVaultSession;
-        assertCurrent: () => void;
-        provider: CustomJsonRpcProvider;
-        session: IPrivateVaultSession;
-      }
-    >();
-    const lifetimes = new WeakMap<IEvmTransactionContext, string>();
-    const capturedLifetimes = new WeakMap<() => void, string>();
-    const capturedSessions = new WeakMap<
-      () => void,
-      {
-        acknowledgementSession: IPrivateVaultSession;
-        assertCurrent: () => void;
-        provider: CustomJsonRpcProvider;
-        session: IPrivateVaultSession;
-      }
-    >();
-    const sessionBinding = (session: IPrivacyWithdrawalSession) => {
-      const saved = capturedSessions.get(session.assertCurrent);
-      if (!saved) throw new Error('privacy_withdrawal_context_changed');
-      sessions.set(session.context, saved);
-      const lifetime = capturedLifetimes.get(session.assertCurrent);
-      if (!lifetime) throw new Error('privacy_withdrawal_context_changed');
-      lifetimes.set(session.context, lifetime);
-      return saved;
-    };
-    const binding = (context: IEvmTransactionContext) => {
-      const saved = sessions.get(context);
-      if (!saved) throw new Error('privacy_withdrawal_context_changed');
-      return saved;
-    };
-    const read = async <T>(
-      session: IPrivacyWithdrawalSession,
-      operation: () => Promise<T>
-    ) => {
-      session.assertCurrent();
-      const result = await operation();
-      session.assertCurrent();
-      return result;
-    };
-    return {
-      classifySubmissionFailure: (error) =>
-        error instanceof PrivateSubmissionError
-          ? error.failure
-          : { transactionNotBroadcast: false },
-      prove: async (request, options) => {
-        const [{ provePrivacyWithdrawal }, { runPrivacyProof }] =
-          await Promise.all([
-            import(
-              /* webpackChunkName: "privacy-withdrawal" */ 'utils/privacy/withdrawal'
-            ),
-            import(
-              /* webpackChunkName: "privacy-prover" */ 'utils/privacy/prover'
-            ),
-          ]);
-        return provePrivacyWithdrawal(request, {
-          ...options,
-          runProof: runPrivacyProof,
-        });
-      },
-      relayers,
-      captureSession: (requireSigner = false) => {
-        const captured = this.capturePrivacyDepositContext(requireSigner);
-        const saved = this.privacyDepositSessions.get(captured.assertCurrent);
-        if (!saved) throw new Error('privacy_withdrawal_context_changed');
-        capturedLifetimes.set(
-          captured.assertCurrent,
-          this.withdrawalLifetime()
-        );
-        capturedSessions.set(captured.assertCurrent, {
-          ...saved,
-          assertCurrent: captured.assertCurrent,
-        });
-        return captured;
-      },
-      getSnapshot: async (poolId) => {
-        if (!this.privacySnapshotReader)
-          throw new Error('privacy_verification_pending');
-        return this.privacySnapshotReader(poolId);
-      },
-      hasPendingWithdrawal: async (noteId, session) => {
-        const saved = sessionBinding(session);
-        const pending = await this.pendingPrivacyWithdrawalNotes(
-          session,
-          saved.session
-        );
-        return pending.has(noteId);
-      },
-      getWithdrawalAttempt: async (noteId, session) => {
-        const saved = sessionBinding(session);
-        session.assertCurrent();
-        const vault = await this.getPrivateVaultController();
-        session.assertCurrent();
-        return vault.getWithdrawalAttempt(noteId, saved.session);
-      },
-      recordJobStatus: async (
-        noteId,
-        attemptHash,
-        acknowledgement,
-        session
-      ) => {
-        const saved = sessionBinding(session);
-        session.assertCurrent();
-        if (!acknowledgement.jobId)
-          throw new Error('privacy_withdrawal_ack_invalid');
-        const vault = await this.getPrivateVaultController();
-        session.assertCurrent();
-        await vault.recordWithdrawalJobStatus(
-          noteId,
-          attemptHash,
-          {
-            jobId: acknowledgement.jobId,
-            transactionHash: acknowledgement.transactionHash,
-          },
-          saved.session
-        );
-      },
-      withNote: async (noteId, session, use) => {
-        const saved = sessionBinding(session);
-        session.assertCurrent();
-        const vault = await this.getPrivateVaultController();
-        session.assertCurrent();
-        const result = await vault.withWithdrawalNote(
-          noteId,
-          saved.session,
-          use
-        );
-        session.assertCurrent();
-        return result;
-      },
-      quoteDirectFees: async (session) => {
-        const { provider } = sessionBinding(session);
-        if (
-          privacyFeeQuantity(
-            await readLiveEvmChainId(provider, session.assertCurrent)
-          ) !== BigInt(1)
-        )
-          throw new Error('privacy_withdrawal_context_changed');
-        const fees = await read(session, () => provider.getFeeData());
-        const owned = this.captureFreshEvmRead(getWalletNavigationScope());
-        const check = () => {
-          session.assertCurrent();
-          owned.assertCurrent();
-        };
-        const plan = await this.inspectOrdinaryEvmNonce(
-          owned,
-          session.context.account.address,
-          { assertCurrent: check }
-        ).catch((error: unknown) => {
-          if (
-            error instanceof Error &&
-            'code' in error &&
-            error.code === EVM_SIGNED_RECORD_NONCE_CONFLICT
-          )
-            throw new Error('privacy_withdrawal_nonce_conflict');
-          throw error;
-        });
-        check();
-        const nonce = plan.nonce;
-        const balance = await read(session, () =>
-          provider.getBalance(session.context.account.address)
-        );
-        // This fixed bound was qualified against all four deployed pool runtimes
-        // and their real verifier. Never disclose a note in gas-estimation calls.
-        return privacyWithdrawalFees(fees, nonce, balance);
-      },
-      quoteRelayerGasPrice: async (session) => {
-        const { provider } = sessionBinding(session);
-        if (
-          privacyFeeQuantity(
-            await readLiveEvmChainId(provider, session.assertCurrent)
-          ) !== BigInt(1)
-        )
-          throw new Error('privacy_withdrawal_context_changed');
-        const fee = await read(session, () => provider.getFeeData());
-        const price = privacyFeeQuantity(fee.maxFeePerGas ?? fee.gasPrice);
-        if (!price) throw new Error('privacy_withdrawal_fee_invalid');
-        return String(price);
-      },
-      beforeSubmission: async (attempt, approval) => {
-        const saved = binding(attempt.context);
-        saved.assertCurrent();
-        if (attempt.mode === 'direct') {
-          const walletNonce = reviewedExtensionNonce(
-            Number(privacyFeeQuantity(attempt.transaction.nonce)),
-            'automatic'
-          );
-          const prepared = await this.prepareGenericEvmFeeReview(
-            attempt.transaction,
-            attempt.context,
-            walletNonce,
-            saved.assertCurrent,
-            { assertCurrentContext: saved.assertCurrent },
-            { kind: 'private-withdrawal', request: saved }
-          );
-          saved.assertCurrent();
-          bindPrivateNoteFeeAttempt(this, prepared.token.id, attempt.context, {
-            kind: 'withdrawal',
-            attempt,
-          });
-          reviews.set(attempt.context, prepared);
-        }
-        const vault = await this.getPrivateVaultController();
-        saved.assertCurrent();
-        const walletStateGeneration = this.walletStateGeneration;
-        try {
-          await vault.reserveWithdrawalAttempt(
-            attempt,
-            saved.session,
-            lifetimes.get(attempt.context)!,
-            (identity) =>
-              reservationIdentity.set(attempt, {
-                ...identity,
-                walletStateGeneration,
-              }),
-            approval
-          );
-          const identity = reservationIdentity.get(attempt);
-          if (!identity) throw new Error('privacy_vault_unavailable');
-          return () => {
-            saved.assertCurrent();
-            identity.assertRestoreCurrent();
-          };
-        } catch (error) {
-          // This host has not entered send: identity is scoped to that attempt.
-          rememberKnownUnbroadcast(attempt);
-          throw error;
-        }
-      },
-      beforeDispatch: async (attempt, approval) => {
-        const saved = binding(attempt.context);
-        saved.assertCurrent();
-        const vault = await this.getPrivateVaultController();
-        saved.assertCurrent();
-        await vault.consumeUnsignedWithdrawal(
-          attempt,
-          saved.acknowledgementSession,
-          lifetimes.get(attempt.context)!,
-          approval
-        );
-        saved.assertCurrent();
-      },
-      recordSubmission: async (attempt, acknowledgement) => {
-        const saved = binding(attempt.context);
-        saved.acknowledgementSession.assertCurrent();
-        const vault = await this.getPrivateVaultController();
-        saved.acknowledgementSession.assertCurrent();
-        await vault.recordWithdrawalSubmission(
-          attempt,
-          acknowledgement,
-          saved.acknowledgementSession
-        );
-      },
-      recordNotBroadcast: async (attempt) => {
-        try {
-          const saved = binding(attempt.context);
-          saved.acknowledgementSession.assertCurrent();
-          const vault = await this.getPrivateVaultController();
-          saved.acknowledgementSession.assertCurrent();
-          await vault.clearUnbroadcastWithdrawalAttempt(
-            attempt,
-            saved.acknowledgementSession
-          );
-        } catch (error) {
-          rememberKnownUnbroadcast(attempt);
-          throw error;
-        }
-      },
-      sendTransaction: async (
-        _transaction,
-        session,
-        onBroadcast,
-        assertBeforeSign,
-        beforeDispatch
-      ) => {
-        const prepared = reviews.get(session.context);
-        if (!prepared)
-          throw new PrivateSubmissionError({ transactionNotBroadcast: true });
-        reviews.delete(session.context);
-        return prepared.submit(assertBeforeSign, onBroadcast, beforeDispatch);
-      },
-    };
-  }
-
-  private getPrivacyWithdrawalsController(): Promise<IPrivacyWithdrawalsController> {
-    if (!this.privacyWithdrawalsController) {
-      this.privacyWithdrawalsController = Promise.all([
-        import(
-          /* webpackChunkName: "privacy-withdrawals" */ '../../../wallet/privacyWithdrawals'
-        ),
-        import(
-          /* webpackChunkName: "privacy-relayers" */ 'utils/privacy/relayers'
-        ),
-      ])
-        .then(
-          ([
-            { createPrivacyWithdrawalsController },
-            { createPrivacyRelayerClient },
-          ]) =>
-            createPrivacyWithdrawalsController(
-              this.createPrivacyWithdrawalsHost(
-                createPrivacyRelayerClient({
-                  getDirectoryUrl: async () =>
-                    `${await getPrivacyServiceOrigin()}/api/privacy/v1/relayers`,
-                  getServiceRevision: privacyServiceRevision,
-                  assertServiceCurrent: assertPrivacyServiceStable,
-                })
-              )
-            )
-        )
-        .catch(() => {
-          this.privacyWithdrawalsController = undefined;
-          throw new Error('privacy_withdrawal_unavailable');
-        });
-    }
-    return this.privacyWithdrawalsController;
-  }
-
-  public async getPrivacyRelayers() {
-    this.capturePrivateVaultSession().assertCurrent();
-    return (await this.getPrivacyWithdrawalsController()).getRelayers();
-  }
-
-  public async preparePrivacyWithdrawal(
-    request: Parameters<IPrivacyWithdrawalsController['prepareWithdrawal']>[0]
-  ) {
-    const session = this.capturePrivacyDepositContext();
-    const controller = await this.getPrivacyWithdrawalsController();
-    session.assertCurrent();
-    return controller.prepareWithdrawal(request);
-  }
-
-  public async submitPrivacyWithdrawal(intentId: string) {
-    return (await this.getPrivacyWithdrawalsController()).submitWithdrawal(
-      intentId
-    );
-  }
-
-  public async discardPrivacyWithdrawal(intentId: string) {
-    return (await this.getPrivacyWithdrawalsController()).discardWithdrawal(
-      intentId
-    );
-  }
-
-  public async getPrivacyWithdrawalStatus(noteId: string) {
-    return (await this.getPrivacyWithdrawalsController()).statusByNote(noteId);
-  }
-
-  public cancelPrivacyWithdrawalPreparation() {
-    void this.privacyWithdrawalsController
-      ?.then((controller) => controller.cancelPreparation())
-      .catch(() => undefined);
-  }
-
-  public async invalidatePrivacyServiceWithdrawals() {
-    const previous = this.privacyWithdrawalsController;
-    this.privacyWithdrawalsController = undefined;
-    if (previous) {
-      const controller = await previous.catch(() => undefined);
-      controller?.close();
-    }
-  }
-
-  private authenticatePrivateVault(
-    password: string,
-    session: IPrivateVaultSession,
-    reveal: () => Promise<string>
-  ): Promise<string> {
-    // Reset also takes authentication before persistence. Never acquire these
-    // in the reverse order when a reveal waits for password verification.
-    return this.authenticationMutex.runExclusive(async () => {
-      session.assertCurrent();
-      const result = await this.unlockWithRateLimit(
-        password,
-        session.generation
-      );
-      session.assertCurrent();
-      if (!result.canLogin) throw new Error(INVALID_PASSWORD_ERROR);
-      const note = await reveal();
-      session.assertCurrent();
-      return note;
-    });
   }
 
   private async unlockKeyring(pwd: string, generation: number) {
@@ -9672,17 +8384,6 @@ class MainController {
         return null;
       }
     };
-    const assertNotPrivateWithdrawal = (transaction: {
-      data: string;
-      to: string | null;
-    }) => {
-      if (
-        getPrivacyPoolActivity(chainId, transaction.to, transaction.data)
-          ?.kind === 'withdrawal'
-      )
-        throw new Error('EVM_PRIVATE_NOTE_REPLACEMENT_UNAVAILABLE');
-    };
-
     const keyring = this.getActiveKeyring();
     const transactionController = keyring.ethereumTransaction;
     const provider = transactionController.web3Provider;
@@ -9718,7 +8419,6 @@ class MainController {
       if (transaction === null) {
         const signed = readSignedSubmission(findOriginal());
         if (!signed) throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-        assertNotPrivateWithdrawal(signed);
         usingFallback = true;
         return;
       }
@@ -9731,7 +8431,6 @@ class MainController {
         isTransactionInBlock(transaction)
       )
         throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-      assertNotPrivateWithdrawal(transaction);
     };
     assertCurrentContext();
     if (
@@ -11137,7 +9836,6 @@ class MainController {
       ) => Promise<void>;
       assertPendingStateIncludesAssets?: true;
       authorizeDapp?: () => void;
-      beforeDispatch?: () => Promise<void>;
       clearNavigation?: boolean;
       confirmFee?: SmartAccountControllerAuthority['confirmFee'];
       dappApprovalOwner?: object;
@@ -11452,7 +10150,7 @@ class MainController {
           }
         );
       } catch (error) {
-        if (error instanceof PrivateSubmissionError)
+        if (error instanceof EvmSubmissionError)
           throw Object.assign(error, error.failure);
         throw Object.assign(
           error instanceof Error ? error : new Error(String(error)),
@@ -11768,7 +10466,6 @@ class MainController {
         saveOptions?.genericDispatchId === undefined
           ? undefined
           : snapshotPreparedEvmTransaction(params);
-      if (saveOptions?.beforeDispatch) await saveOptions.beforeDispatch();
       assertBeforeSign();
       if (saveOptions?.genericDispatchId !== undefined)
         markGenericEvmFeeSdkEntered(this, saveOptions.genericDispatchId);
@@ -13091,8 +11788,7 @@ class MainController {
     Readonly<{
       submit(
         assertBeforeSign: () => void,
-        onBroadcast: (response: IEvmTransactionResponse) => Promise<void>,
-        dispatch?: () => Promise<void>
+        onBroadcast: (response: IEvmTransactionResponse) => Promise<void>
       ): Promise<IEvmTransactionResponse>;
       token: ReturnType<typeof issueGenericEvmFeeReview>;
     }>
@@ -13121,8 +11817,7 @@ class MainController {
     Readonly<{
       submit(
         assertBeforeSign: () => void,
-        onBroadcast: (response: IEvmTransactionResponse) => Promise<void>,
-        dispatch?: () => Promise<void>
+        onBroadcast: (response: IEvmTransactionResponse) => Promise<void>
       ): Promise<IEvmTransactionResponse>;
       token: ReturnType<typeof issueGenericEvmFeeReview>;
     }>
@@ -13209,7 +11904,6 @@ class MainController {
         };
     const initial: Admission = { kind: 'review' };
     let reviewId = '';
-    let beforeDispatch: (() => Promise<void>) | undefined;
     type Prepare = EvmDappReviewPorts<
       Admission,
       IEvmTransactionResponse
@@ -13296,11 +11990,7 @@ class MainController {
               ? { feePolicy: 'fixed' as const }
               : {}),
             gasPolicy:
-              feeAuthority.kind === 'private-withdrawal'
-                ? { kind: 'fixed', gasLimit: '650000' }
-                : feeAuthority.kind === 'private-deposit' && !approved
-                ? { kind: 'fixed', gasLimit: PRIVACY_DEPOSIT_GAS_LIMIT }
-                : approvedGasBound !== undefined
+              approvedGasBound !== undefined
                 ? { kind: 'fixed', gasLimit: approvedGasBound }
                 : { kind: 'estimate' },
             assertCurrent,
@@ -13584,7 +12274,6 @@ class MainController {
           {
             ...payerDispatch?.saveOptions,
             ...authority,
-            ...(beforeDispatch ? { beforeDispatch } : {}),
             assertBeforeSign: payerDispatch
               ? () => {
                   assertCurrent();
@@ -13657,7 +12346,7 @@ class MainController {
       !payerDispatch.reviewOnly &&
       typeof confirmPayerFee !== 'function'
     )
-      throw new PrivateSubmissionError(
+      throw new EvmSubmissionError(
         { transactionNotBroadcast: true },
         new Error('Explicit payer fee approval is required')
       );
@@ -13668,11 +12357,8 @@ class MainController {
       token,
       submit: async (
         assertBeforeSign: () => void,
-        onBroadcast: (response: IEvmTransactionResponse) => Promise<void>,
-        dispatch?: () => Promise<void>
+        onBroadcast: (response: IEvmTransactionResponse) => Promise<void>
       ) => {
-        if (feeAuthority.kind === 'private-withdrawal' && !dispatch)
-          throw new PrivateSubmissionError({ transactionNotBroadcast: true });
         const assertCurrent = () => {
           check();
           assertSynchronousEvmFeeGuard(assertBeforeSign);
@@ -13687,7 +12373,6 @@ class MainController {
             Math.floor(performance.now()),
             feeAuthority
           );
-          beforeDispatch = dispatch;
           return await consumed.review.submit(
             assertCurrent,
             (hash) =>
@@ -13700,7 +12385,7 @@ class MainController {
         } catch (error) {
           const failure = evmSubmissionFailure(error);
           const signedTransactionHash = failure?.signedTransactionHash;
-          throw new PrivateSubmissionError(
+          throw new EvmSubmissionError(
             {
               transactionNotBroadcast:
                 !sdkEntered() || failure?.transactionNotBroadcast === true,

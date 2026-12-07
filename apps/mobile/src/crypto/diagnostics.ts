@@ -54,8 +54,6 @@ export const CRYPTO_FULL_CASES = [
   "private-record-sdk-aad:reject-aad",
   "private-record-sdk-aad:reject-key",
   "private-record-sdk-aad:reject-invalid-arguments",
-  "backup-pbkdf2-derived-key",
-  "backup-eight-mib-boundary",
   "random-view-boundaries",
   "opaque-key-owner-and-disposal"
 ] as const;

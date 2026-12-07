@@ -2,7 +2,7 @@
 
 This local Expo module supplies the narrow WebCrypto operations used by the shared wallet SDK. It does not install globals automatically. Native bootstrap must install `createNativeWalletCrypto()` from `src/crypto/native` after the Node-compatibility provider, await `qualifyWalletCrypto()`, and only then construct the SDK. The web entry rejects native custody.
 
-The supported subset is raw, nonextractable PBKDF2/HKDF/AES keys; PBKDF2 bits with SHA-256 or SHA-512, PBKDF2-SHA512 to opaque AES keys; HKDF-SHA256; AES-256-GCM with a 12-byte IV and 128-bit appended tag; SHA-256 digest; raw nonextractable sign-only HMAC-SHA512 keys; and synchronous CSPRNG bytes. Unknown algorithms, key export, JWK import, incompatible usages, and other tag/key sizes fail closed. This includes the whole-note backup codec's PBKDF2-SHA512/AES256-GCM contract and its 8 MiB plaintext ceiling. This is not a complete WebCrypto implementation.
+The supported subset is raw, nonextractable PBKDF2/HKDF/AES keys; PBKDF2 bits with SHA-256 or SHA-512; HKDF-SHA256; AES-256-GCM with a 12-byte IV and 128-bit appended tag; SHA-256 digest; raw nonextractable sign-only HMAC-SHA512 keys; and synchronous CSPRNG bytes. Unknown algorithms, key export, JWK import, incompatible usages, and other tag/key sizes fail closed. This is not a complete WebCrypto implementation.
 
 Keys are opaque native Expo SharedObjects. JavaScript exposes only frozen CryptoKey metadata and privately associates each key with its owning context. Native operations validate owner, type, usage and lifetime again. GC releases native key material; explicit provider disposal closes the context and attempts to erase all surviving key buffers. Disposal is for fatal shutdown/tests, not each wallet lock. Swift/JVM/bridge copies and platform key schedules cannot be promised complete zeroization.
 
@@ -31,16 +31,6 @@ The CI/device harness can call `qualifyWalletCryptoFull(provider, createNativeWa
 `tests/main.swift` executes the production Swift primitive file against the public fixture JSON on macOS. Android `PaliCryptoPrimitivesTest` exercises the production Kotlin primitive code on a JVM. Neither host check proves iOS/Android device or bridge behavior. The startup self-test uses one PBKDF2 round solely as a capability check and never changes SDK parameters.
 
 Before custody is enabled, run native builds and the actual Expo/Hermes bridge on both target platforms; include full 20k/900k vectors, native error-classification checks, malformed input, offset views, key lifetime/disposal, and background/foreground responsiveness on supported physical devices. The native build, device, OS and artifact hashes belong in that qualification report.
-
-## Dormant public Merkle arithmetic
-
-The top-level `publicMerkleBatch(program)` async method evaluates only the bounded public MiMC program defined in `shared/mimc_batch.h`. Each native host copies its input and admits one process-wide invocation. Results use a new output buffer. Native completion releases the slot only after the synchronous C call returns. Module destruction retires its owner and withholds any later result. Caller cancellation must wait for the native Promise to settle before reusing its operation lease.
-
-The shared JavaScript controller remains responsible for topology, immutable snapshot ownership, cancellation, root comparison and both chain-anchor checks. This primitive has no wallet key, note secret, provider, polling or signing interface. It is exported for qualification and remains unused by production composition. Generated field source and upstream provenance are in `shared/PROVENANCE.md`. Native bridge, ABI and physical-device performance qualification remain required.
-
-The standalone `tests/run-public-merkle.sh` harness builds both generated limb widths with ASan/UBSan against small deterministic vectors from the actual shared JavaScript planner. It covers dependent carries/folds, malformed references, canonical field bounds, exact sizes, buffer overlap and unchanged output on rejection. Its explicit test-only limb selector cannot change a normal production build. These arithmetic tests do not qualify native Promise/lifetime behavior or Android/iOS device execution.
-
-The separate `src/crypto/qualificationHmac.ts` helper exercises public RFC 4231 SHA512 vectors through the actual provider when explicitly called by a native qualification harness. Primitive Swift/JVM tests use the same RFC vectors. [RFC 4231](https://www.rfc-editor.org/rfc/rfc4231.html)
 
 ## SLH leaf qualification
 

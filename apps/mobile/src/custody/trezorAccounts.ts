@@ -32,7 +32,6 @@ export type NativeSmartLocalAction =
   | Readonly<{kind:'operation';intent:Exclude<NativeSmartAccountIntent,{kind:'guardian-policy' | 'authenticator' | 'modules' | 'dapp-call' | 'dapp-batch'}>}>
   | Readonly<{kind:'guardian-policy';draft:NativeGuardianPolicyDraft}>
   | Readonly<{kind:'wallet-authenticator';purpose:SmartAccountAuthenticatorPurpose}>
-  | Readonly<{kind:'passkey-authenticator';purpose:SmartAccountAuthenticatorPurpose;credentialIdHash:string}>
   | Readonly<{kind:'modules';draft:NativeSmartModuleDraft}>
   | Readonly<{kind:'slh-installation';purpose:SmartAccountAuthenticatorPurpose;keyId:string}>;
 

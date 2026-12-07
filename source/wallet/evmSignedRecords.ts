@@ -17,8 +17,6 @@ import { EVM_SIGNED_RECORD_LIMITS } from '../shared/evmSignedRecordLimits.ts';
 import { observeEvmTransaction } from '../shared/evmTransactionObservation.ts';
 import { assertJsonTextBudget } from '../shared/jsonTextBudget.ts';
 import { decodeRetainedNftTransfer } from '../shared/nftTransfer.ts';
-import { getPrivacyPoolActivity } from '../shared/privacyPoolActivity.ts';
-import { decodeSmartAccountExecutions } from '../shared/smartAccountExecutions.ts';
 import {
   EVM_ASSET_REVIEW_MESSAGE,
   EVM_ASSET_REVIEW_REQUIRED,
@@ -327,8 +325,7 @@ function isReconstructableEoa(
     return false;
   if (
     tx.to.toLowerCase() ===
-      getPaliEntryPointAddress(Number(tx.chainId)).toLowerCase() ||
-    getPrivacyPoolActivity(tx.chainId.toString(), tx.to, tx.data.slice(0, 10))
+    getPaliEntryPointAddress(Number(tx.chainId)).toLowerCase()
   )
     return false;
   if (operation === 'send') return metadata === undefined;
@@ -496,6 +493,31 @@ type AuthorizationEntry = SmartAccountAuthorizationSummary &
   Readonly<{ chunks: readonly IEncryptedPrivateRecord[] }>;
 type MinedObservation = Extract<EvmTransactionObservation, { status: 'mined' }>;
 
+// Capacity reclamation can look up hashes without opening Activity. Only
+// request them for nonce groups whose locally retained metadata is understood.
+const retirementMetadataKeys = new Set([
+  'intent',
+  'nftTransfer',
+  'eoaCalls',
+  'balanceRefreshNativeAddresses',
+  'balanceRefreshTokenAddresses',
+  'smartAccountAddress',
+  'smartAccountDeploymentPrefund',
+  'smartAccountExecution',
+  'smartAccountExecutionFrom',
+  'smartAccountOperationHash',
+  'smartAccountOperationCancellation',
+  'smartAccountToken',
+  'smartAccountNftStandard',
+  'smartAccountInfrastructureDeployment',
+  'smartAccountInfrastructureId',
+  'smartAccountInfrastructureAttemptId',
+  'smartAccountInfrastructureRpcUrl',
+  'smartAccountGuardianRecovery',
+  'smartAccountGuardianRecoveryFinalize',
+  'smartAccountRecoveryAccount',
+]);
+
 function completedNonceGroups(entries: readonly Entry[]): readonly Entry[][] {
   const groups = new Map<string, Entry[]>();
   for (const entry of entries) {
@@ -504,15 +526,14 @@ function completedNonceGroups(entries: readonly Entry[]): readonly Entry[][] {
     group.push(entry);
     groups.set(key, group);
   }
-  // Automatic cleanup must not reveal a private deposit or withdrawal hash,
-  // including when a different transaction in that nonce group won.
   return [...groups.values()].filter(
     (group) =>
       group.every(
         (entry) =>
           !isPendingPhase(entry.phase) &&
-          !Object.hasOwn(entry.metadata ?? {}, 'privateDeposit') &&
-          !Object.hasOwn(entry.metadata ?? {}, 'privateWithdrawal')
+          Object.keys(entry.metadata ?? {}).every((key) =>
+            retirementMetadataKeys.has(key)
+          )
       ) &&
       group.some(
         (entry) => entry.phase === 'confirmed' || entry.phase === 'reverted'
@@ -546,11 +567,9 @@ function replacementMetadata(
 ) {
   const fields = { ...metadata };
   delete fields.nftTransfer;
-  // An empty self-call carries none of the original payment or note intent.
+  // An empty self-call carries none of the original payment intent.
   if (operation === 'cancel') {
     delete fields.intent;
-    delete fields.privateDeposit;
-    delete fields.privateWithdrawal;
   }
   const nftTransfer =
     operation === 'speed-up' &&
@@ -577,9 +596,7 @@ export type EvmSignedRetirementReadForChain = (
   assertCurrent: () => void
 ) => EvmSignedRetirementRead | null;
 type NonceFloor = Readonly<{ chainId: string; from: string; nonce: number }>;
-type PrivateNonceReset = readonly [payer: string, generation: number];
 type NonceResetState = Readonly<{
-  privateNonceResets: readonly PrivateNonceReset[];
   resetGeneration: number;
 }>;
 const ROOT_PLAINTEXT_LIMIT = 64 * 1024;
@@ -612,33 +629,6 @@ function nonceFloors(value: unknown): readonly NonceFloor[] {
       });
     })
   );
-}
-function parsePrivateNonceResets(
-  value: unknown,
-  resetGeneration: number
-): readonly PrivateNonceReset[] {
-  if (
-    !Array.isArray(value) ||
-    value.length > EVM_SIGNED_RECORD_LIMITS.transactions
-  )
-    return invalid();
-  let previous = '';
-  const resets = value.map((item): PrivateNonceReset => {
-    if (!Array.isArray(item) || item.length !== 2) return invalid();
-    const [payer, generation] = item;
-    if (
-      typeof payer !== 'string' ||
-      !/^0x[0-9a-f]{40}$/.test(payer) ||
-      payer <= previous ||
-      !Number.isSafeInteger(generation) ||
-      generation < 1 ||
-      generation > resetGeneration
-    )
-      return invalid();
-    previous = payer;
-    return Object.freeze([payer, generation] as const);
-  });
-  return Object.freeze(resets);
 }
 function minimumNonce(
   bundle: Bundle | null,
@@ -1153,7 +1143,6 @@ export class EvmSignedRecords {
     });
     let floors: readonly NonceFloor[];
     let resetGeneration: number;
-    let privateNonceResets: readonly PrivateNonceReset[];
     try {
       guard(session);
       if (plaintext.length > ROOT_PLAINTEXT_LIMIT) return invalid();
@@ -1168,10 +1157,6 @@ export class EvmSignedRecords {
         !!value &&
         typeof value === 'object' &&
         Object.hasOwn(value, 'resetGeneration');
-      const hasPrivateNonceResets =
-        !!value &&
-        typeof value === 'object' &&
-        Object.hasOwn(value, 'privateNonceResets');
       const hasAuthorizationCount =
         !!value &&
         typeof value === 'object' &&
@@ -1186,14 +1171,20 @@ export class EvmSignedRecords {
         hasAuthorizationCount !== hasAuthorizationEntries
       )
         return invalid();
+      // Clear Activity on Ethereum previously added an optional field to this
+      // authenticated manifest. It has no bearing on transaction nonce floors.
       const root = exact(value, [
+        ...(value &&
+        typeof value === 'object' &&
+        Object.hasOwn(value, 'privateNonceResets')
+          ? ['privateNonceResets']
+          : []),
         'version',
         'revision',
         'transactions',
         'entriesHash',
         ...(hasFloors ? ['nonceFloors'] : []),
         ...(hasResetGeneration ? ['resetGeneration'] : []),
-        ...(hasPrivateNonceResets ? ['privateNonceResets'] : []),
         ...(hasAuthorizationCount
           ? ['authorizations', 'authorizationsHash']
           : []),
@@ -1213,36 +1204,14 @@ export class EvmSignedRecords {
       resetGeneration = hasResetGeneration ? root.resetGeneration : 0;
       if (!Number.isSafeInteger(resetGeneration) || resetGeneration < 0)
         return invalid();
-      privateNonceResets = parsePrivateNonceResets(
-        hasPrivateNonceResets ? root.privateNonceResets : [],
-        resetGeneration
-      );
       this.bindGeneration(session, resetGeneration);
     } finally {
       plaintext.fill(0);
     }
-    // Strip inherited intent from older cancellation records only after the
-    // manifest authenticates the stored entries. The original note keeps it.
-    const entries = parsed.entries.map((entry) => {
-      if (
-        entry.operation !== 'cancel' ||
-        (!Object.hasOwn(entry.metadata ?? {}, 'privateDeposit') &&
-          !Object.hasOwn(entry.metadata ?? {}, 'privateWithdrawal'))
-      )
-        return entry;
-      const { metadata, ...record } = entry;
-      const clean = replacementMetadata(metadata, undefined, 'cancel');
-      return Object.freeze({
-        ...record,
-        ...(clean ? { metadata: clean } : {}),
-      });
-    });
     const bundle: Bundle = Object.freeze({
       ...parsed,
-      entries: Object.freeze(entries),
       nonceFloors: floors,
       resetGeneration,
-      privateNonceResets,
     });
     const byScope = new Map(
       floors.map((floor) => [floorKey(floor), floor.nonce])
@@ -1270,7 +1239,7 @@ export class EvmSignedRecords {
       EVM_SIGNED_RECORD_LIMITS.transactions
     )
       return reserveStatusGrowth ? appendLimit() : limit();
-    const { resetGeneration = 0, privateNonceResets = [] } = reset ?? {};
+    const { resetGeneration = 0 } = reset ?? {};
     const digest = await entriesHash(entries);
     guard(session);
     const bytes = encoder.encode(
@@ -1287,7 +1256,6 @@ export class EvmSignedRecords {
           : {}),
         nonceFloors: nonceFloors(floors),
         ...(resetGeneration ? { resetGeneration } : {}),
-        ...(privateNonceResets.length ? { privateNonceResets } : {}),
       })
     );
     let root: IEncryptedPrivateRecord;
@@ -2257,25 +2225,8 @@ export class EvmSignedRecords {
     const tracked = entries.find(
       (entry) => entry.hash === original.originalHash
     );
-    if (
-      tracked &&
-      (Object.hasOwn(tracked.metadata ?? {}, 'privateWithdrawal') ||
-        (original.operation === 'speed-up' &&
-          Object.hasOwn(tracked.metadata ?? {}, 'privateDeposit')))
-    )
-      throw new Error('EVM_PRIVATE_NOTE_REPLACEMENT_UNAVAILABLE');
     if (tracked && !matchesNonce(tracked, original))
       throw new Error('EVM_SIGNED_RECORD_ORIGINAL_CHANGED');
-    if (tracked) {
-      const tx = retainedEvmTransaction(
-        await this.materializeRecord(session, tracked)
-      );
-      if (
-        getPrivacyPoolActivity(tx.chainId.toString(), tx.to, tx.data)?.kind ===
-        'withdrawal'
-      )
-        throw new Error('EVM_PRIVATE_NOTE_REPLACEMENT_UNAVAILABLE');
-    }
     if (await this.cancellationFence(session, entries, original)) {
       const tip = (await this.replayableVariants(session, sameNonce)).at(-1);
       if (
@@ -2738,14 +2689,6 @@ export class EvmSignedRecords {
 
       const original = await this.materializeRecord(session, selected);
       const base = retainedEvmTransaction(original);
-      if (
-        Object.hasOwn(original.metadata ?? {}, 'privateWithdrawal') ||
-        (operation === 'speed-up' &&
-          Object.hasOwn(original.metadata ?? {}, 'privateDeposit')) ||
-        getPrivacyPoolActivity(base.chainId.toString(), base.to, base.data)
-          ?.kind === 'withdrawal'
-      )
-        return null;
       if (base.type !== 0 && base.type !== 2) return null;
       let executionOperation: EvmSignedRecordSummary['operation'] | undefined;
       if (eoaSpeedUpOnly) {
@@ -3069,24 +3012,6 @@ export class EvmSignedRecords {
     return matched;
   }
 
-  /** The privacy pools use Ethereum mainnet payer nonces. Legacy scopes start at zero. */
-  readPrivateNonceResetGeneration(
-    session: EvmSignedRecordSession,
-    payer: string
-  ): Promise<number> {
-    const from = getAddress(payer).toLowerCase();
-    session = this.captureSession(session);
-    return this.exclusive(async () => {
-      const id = await profile(session);
-      const { bundle } = await this.load(session, id);
-      guard(session);
-      return (
-        bundle?.privateNonceResets.find(([address]) => address === from)?.[1] ??
-        0
-      );
-    });
-  }
-
   /** Explicitly forget local tracking for one account and chain. Network-held
    * transactions can still execute. The host must revoke its signing/review and
    * history-publication authorities before calling this method. */
@@ -3151,17 +3076,7 @@ export class EvmSignedRecords {
         );
         const resetGeneration = (previous.bundle?.resetGeneration ?? 0) + 1;
         if (!Number.isSafeInteger(resetGeneration)) return limit();
-        let privateNonceResets = previous.bundle?.privateNonceResets ?? [];
-        if (chainId === '1') {
-          const byPayer = new Map(privateNonceResets);
-          byPayer.set(from, resetGeneration);
-          if (byPayer.size > EVM_SIGNED_RECORD_LIMITS.transactions)
-            return limit();
-          privateNonceResets = [...byPayer].sort(([left], [right]) =>
-            left < right ? -1 : left > right ? 1 : 0
-          );
-        }
-        const reset = { resetGeneration, privateNonceResets };
+        const reset = { resetGeneration };
         if (
           await this.write(
             resetSession,
@@ -3278,41 +3193,6 @@ export class EvmSignedRecords {
         const tx = retainedEvmTransaction(
           await this.materializeRecord(session, winner)
         );
-        if (chainId === '1') {
-          // Generic dapp and Smart Account sends may lack note metadata.
-          // Inspect every local envelope, including a replaced private call.
-          const callsPrivacyPool = (entry: Entry, transaction: Transaction) =>
-            Boolean(
-              getPrivacyPoolActivity(chainId, transaction.to, transaction.data)
-            ) ||
-            decodeSmartAccountOperations({
-              chainId,
-              data: transaction.data,
-              hash: entry.hash,
-              nonce: entry.nonce,
-              payer: entry.from,
-              to: transaction.to,
-              value: transaction.value.toString(),
-            }).some(({ callData }) =>
-              decodeSmartAccountExecutions(callData)?.some(({ target, data }) =>
-                getPrivacyPoolActivity(chainId, target, data)
-              )
-            );
-          let privateGroup = callsPrivacyPool(winner, tx);
-          for (const entry of group) {
-            if (privateGroup) break;
-            if (entry === winner) continue;
-            assertFresh();
-            const sibling = retainedEvmTransaction(
-              await this.materializeRecord(session, entry)
-            );
-            privateGroup = callsPrivacyPool(entry, sibling);
-          }
-          if (privateGroup) {
-            advanceGroup();
-            continue;
-          }
-        }
         const observe = async () => {
           const observed = await observeEvmTransaction(
             {
@@ -3844,37 +3724,6 @@ export class EvmSignedRecords {
       return entry ? this.materializeRecord(session, entry) : null;
     });
   }
-  pendingPrivacyWithdrawalNotes(
-    session: EvmSignedRecordSession,
-    payer: string
-  ): Promise<ReadonlySet<string>> {
-    const from = getAddress(payer).toLowerCase();
-    session = this.captureSession(session);
-    return this.exclusive(async () => {
-      const id = await profile(session);
-      const { bundle } = await this.load(session, id);
-      const notes = new Set<string>();
-      for (const entry of bundle?.entries ?? []) {
-        if (
-          entry.from !== from ||
-          entry.chainId !== '1' ||
-          !isPendingPhase(entry.phase)
-        )
-          continue;
-        const withdrawal = entry.metadata?.privateWithdrawal;
-        if (
-          withdrawal &&
-          typeof withdrawal === 'object' &&
-          'noteId' in withdrawal &&
-          typeof withdrawal.noteId === 'string'
-        )
-          notes.add(withdrawal.noteId);
-      }
-      guard(session);
-      return notes;
-    });
-  }
-
   readRecent(
     session: EvmSignedRecordSession,
     chainId: string,

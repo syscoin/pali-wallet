@@ -38,7 +38,8 @@ test('CI bounds build parallelism and sampler cleanup preserves the qualificatio
     fs.writeFileSync(path.join(directory, 'node'), '#!/bin/sh\nif [ "$1" = "qualification/ios-resource-sampler.cjs" ]; then if [ "$SAMPLER_FAIL" = 1 ]; then exit 55; fi; trap "exit 0" TERM; while :; do sleep 0.05; done; fi\nexit "$QUALIFICATION_EXIT"\n', { mode: 0o700 });
     for (const code of [0, 37]) for (const samplerFailure of ['0', '1']) {
       const result = spawnSync('/bin/bash', ['-e', '-c', run], {
-        env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, QUALIFICATION_EXIT: String(code), SAMPLER_FAIL: samplerFailure, QUALIFICATION_ARTIFACTS: directory, RUNNER_TEMP: directory }, timeout: 5000,
+        env: { ...process.env, PALI_NATIVE_FULL_SLH_QUALIFICATION: '0',
+          PALI_CI_IMPORT_DEVICE: '11111111-2222-3333-4444-555555555555', PATH: `${directory}:${process.env.PATH}`, QUALIFICATION_EXIT: String(code), SAMPLER_FAIL: samplerFailure, QUALIFICATION_ARTIFACTS: directory, RUNNER_TEMP: directory }, timeout: 5000,
       });
       assert.equal(result.error, undefined);
       assert.equal(result.status, code);

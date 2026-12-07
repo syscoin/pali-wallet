@@ -2,7 +2,7 @@
 title: Gas et financement
 ---
 
-L’autorisation du compte intelligent et le paiement du gas sont séparés. Un passkey ou un validateur autorise l’action ; un compte financé paie les frais réseau.
+Le validateur autorise l’action et le compte payeur règle les frais de réseau.
 
 ## Modèle actuel
 

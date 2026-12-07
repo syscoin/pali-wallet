@@ -2,7 +2,6 @@ import { computeAddress } from 'ethers/transaction';
 
 import { assertSynchronousEvmFeeGuard } from '../../../../source/shared/evmFeeGuard.ts';
 import {
-  defaultAbiCoder,
   getAddress,
   isHexString,
 } from '../../../../source/utils/ethersV6Compat.ts';
@@ -18,15 +17,9 @@ import {
   assertSmartAccountOwnerSigningIntent,
   type SmartAccountOwnerSigningIntent,
 } from '../../../../source/utils/smartAccount/ownerSigningIntent.ts';
-import type { SmartAccountP256WebAuthnConfig, SmartAccountSLHDSAConfig } from '../../../../source/types/network.ts';
+import type { SmartAccountSLHDSAConfig } from '../../../../source/types/network.ts';
 import { getSLHDSAKeyId, SLH_DSA_ABSOLUTE_SIGNATURE_LIMIT, SLH_DSA_PARAMETER_SET, SLH_DSA_SIGNATURE_HEX_LENGTH } from '../../../../source/utils/slhDsa/constants.ts';
 import { normalizeSLHDSAPublicKeyField } from '../../../../source/utils/slhDsa/hex.ts';
-import {
-  encodePasskeyWebAuthnProof,
-  type PasskeyWebAuthnProof,
-} from '../../../../source/utils/passkey/validation.ts';
-import { MAX_PASSKEY_RESPONSE_BYTES } from '../../../../source/utils/passkey/credentialResponse.ts';
-
 export type NativeOwnerProofIdentity = Readonly<{
   type: 'HDAccount' | 'Imported' | 'Ledger' | 'Trezor';
   /** SDK owner index, identical to the selected shared-plan owner id. */
@@ -39,12 +32,6 @@ export type NativeOwnerProofStep = Readonly<{
   validator: string;
   childIndex: number;
   owner: NativeOwnerProofIdentity;
-}>;
-export type NativePasskeyProofStep = Readonly<{
-  ordinal: number;
-  validator: string;
-  childIndex: number;
-  config: SmartAccountP256WebAuthnConfig;
 }>;
 export type NativeSlhProofStep = Readonly<{
   ordinal: number;
@@ -67,11 +54,6 @@ export type NativeOwnerProofRequest = Readonly<{
   intent: SmartAccountOwnerSigningIntent;
   step: NativeOwnerProofStep;
 }>;
-export type NativePasskeyProofRequest = Readonly<{
-  binding: string;
-  intent: SmartAccountOwnerSigningIntent;
-  step: NativePasskeyProofStep;
-}>;
 export type NativeSlhProofRequest = Readonly<{
   binding: string;
   intent: SmartAccountOwnerSigningIntent;
@@ -82,12 +64,10 @@ type State = {
   intent: SmartAccountOwnerSigningIntent;
   intentJson: string;
   steps: readonly NativeOwnerProofStep[];
-  passkeys: readonly NativePasskeyProofStep[];
   slh: readonly NativeSlhProofStep[];
   order: readonly string[];
   expiresAt: number;
   outputs: string[];
-  passkeyOutputs: string[];
   slhOutputs: string[];
   completed: number;
 };
@@ -184,58 +164,6 @@ function step(value: unknown): NativeOwnerProofStep {
     owner: identity(input.owner),
   });
 }
-function passkeyStep(value: unknown): NativePasskeyProofStep {
-  const input = fields(value, ['ordinal', 'validator', 'childIndex', 'config']);
-  if (
-    !Number.isSafeInteger(input.ordinal) ||
-    Number(input.ordinal) < 0 ||
-    !Number.isSafeInteger(input.childIndex) ||
-    Number(input.childIndex) < 0 ||
-    typeof input.validator !== 'string'
-  )
-    throw Error('Invalid passkey proof occurrence');
-  return Object.freeze({
-    ordinal: Number(input.ordinal),
-    validator: getAddress(input.validator),
-    childIndex: Number(input.childIndex),
-    config: jsonCopy(input.config as SmartAccountP256WebAuthnConfig),
-  });
-}
-function canonicalPasskeyProof(signature: string): string {
-  const maximumHexLength = (2 * MAX_PASSKEY_RESPONSE_BYTES + 320) * 2 + 2;
-  if (!isHexString(signature) || signature.length > maximumHexLength)
-    throw Error('Invalid retained passkey proof');
-  const decoded = defaultAbiCoder.decode(
-    [
-      'tuple(bytes authenticatorData,bytes clientDataJSON,uint256 typeOffset,uint256 challengeOffset,uint256 originOffset,bytes32 r,bytes32 s)',
-    ],
-    signature
-  )[0];
-  const proof: PasskeyWebAuthnProof = {
-    authenticatorData: decoded.authenticatorData,
-    clientDataJSON: decoded.clientDataJSON,
-    typeOffset: Number(decoded.typeOffset),
-    challengeOffset: Number(decoded.challengeOffset),
-    originOffset: Number(decoded.originOffset),
-    r: decoded.r,
-    s: decoded.s,
-  };
-  if (
-    proof.authenticatorData.length < 76 ||
-    proof.authenticatorData.length > MAX_PASSKEY_RESPONSE_BYTES * 2 + 2 ||
-    proof.clientDataJSON.length < 4 ||
-    proof.clientDataJSON.length > MAX_PASSKEY_RESPONSE_BYTES * 2 + 2 ||
-    [proof.typeOffset, proof.challengeOffset, proof.originOffset].some(
-      (offset) =>
-        !Number.isSafeInteger(offset) ||
-        offset < 0 ||
-        offset >= (proof.clientDataJSON.length - 2) / 2
-    ) ||
-    encodePasskeyWebAuthnProof(proof).toLowerCase() !== signature.toLowerCase()
-  )
-    throw Error('Invalid retained passkey proof');
-  return signature.toLowerCase();
-}
 function slhStep(value: unknown): NativeSlhProofStep {
   const input = fields(value, ['ordinal', 'validator', 'childIndex', 'config']);
   const config = fields(input.config, ['keyId', 'parameterSet', 'pkRoot', 'pkSeed', 'signatureLimit']);
@@ -271,7 +199,6 @@ function captureSteps(
     throw Error('Owner proof plan is required');
   const inventory = captured.owners.map(identity),
     steps: NativeOwnerProofStep[] = [],
-    passkeys: NativePasskeyProofStep[] = [],
     slh: NativeSlhProofStep[] = [],
     order: string[] = [];
   const identities = new Set<string>();
@@ -292,19 +219,7 @@ function captureSteps(
         order.push(`slh:${ordinal}`);
         continue;
       }
-      if (entry.validator.id !== 'p256-webauthn')
-        throw Error('Unsupported retained authenticator');
-      const ordinal = passkeys.length;
-      passkeys.push(
-        passkeyStep({
-          ordinal,
-          validator: entry.validator.address,
-          childIndex: entry.index,
-          config: entry.validator.config,
-        })
-      );
-      order.push(`passkey:${ordinal}`);
-      continue;
+      throw Error('Unsupported retained authenticator');
     }
     for (const selected of entry.owners) {
       const selectedAddress = getAddress(selected.address);
@@ -326,10 +241,9 @@ function captureSteps(
       order.push(`owner:${steps.length - 1}`);
     }
   }
-  if (!steps.length && !passkeys.length && !slh.length) throw Error('An owner proof plan is required');
+  if (!steps.length && !slh.length) throw Error('An owner proof plan is required');
   return {
     steps: Object.freeze(steps),
-    passkeys: Object.freeze(passkeys),
     slh: Object.freeze(slh),
     order: Object.freeze(order),
   };
@@ -361,8 +275,7 @@ export class NativeOwnerProofReceipts {
   ): Readonly<{
     handle: NativeOwnerProofHandle;
     steps: readonly NativeOwnerProofStep[];
-    passkeys: readonly NativePasskeyProofStep[];
-    slh: readonly NativeSlhProofStep[];
+      slh: readonly NativeSlhProofStep[];
     expiresAt: number;
   }> {
     const now = this.current(assertCurrent);
@@ -395,14 +308,12 @@ export class NativeOwnerProofReceipts {
       ...occurrences,
       expiresAt,
       outputs: [],
-      passkeyOutputs: [],
       slhOutputs: [],
       completed: 0,
     });
     return Object.freeze({
       handle,
       steps: occurrences.steps,
-      passkeys: occurrences.passkeys,
       slh: occurrences.slh,
       expiresAt,
     });
@@ -480,9 +391,8 @@ export class NativeOwnerProofReceipts {
     }
   }
   private accessProof(
-    kind: 'passkey' | 'slh',
     handle: NativeOwnerProofHandle,
-    request: NativePasskeyProofRequest | NativeSlhProofRequest,
+    request: NativeSlhProofRequest,
     assertCurrent: () => void
   ) {
     const state = this.#states.get(handle);
@@ -493,9 +403,9 @@ export class NativeOwnerProofReceipts {
       const intent = captureIntent(
           source.intent as SmartAccountOwnerSigningIntent
         ),
-        requested = kind === 'passkey' ? passkeyStep(source.step) : slhStep(source.step);
-      const steps = kind === 'passkey' ? state.passkeys : state.slh;
-      const outputs = kind === 'passkey' ? state.passkeyOutputs : state.slhOutputs;
+        requested = slhStep(source.step);
+      const steps = state.slh;
+      const outputs = state.slhOutputs;
       if (
         now >= state.expiresAt ||
         binding(source.binding) !== state.binding ||
@@ -505,7 +415,7 @@ export class NativeOwnerProofReceipts {
         requested.ordinal > outputs.length
       )
         throw Error('Owner proof context changed or expired');
-      if (requested.ordinal === outputs.length && state.order[state.completed] !== `${kind}:${requested.ordinal}`)
+      if (requested.ordinal === outputs.length && state.order[state.completed] !== `slh:${requested.ordinal}`)
         throw Error('Owner proof order changed');
       if (
         this.current(assertCurrent) >= state.expiresAt ||
@@ -518,42 +428,13 @@ export class NativeOwnerProofReceipts {
       throw error;
     }
   }
-  readPasskey(
-    handle: NativeOwnerProofHandle,
-    request: NativePasskeyProofRequest,
-    assertCurrent: () => void
-  ): string | null {
-    const { requested, outputs } = this.accessProof(
-      'passkey',
-      handle,
-      request,
-      assertCurrent
-    );
-    return outputs[requested.ordinal] ?? null;
-  }
-  /** Called only with the private native capability's already-validated assertion. */
-  recordPasskey(
-    handle: NativeOwnerProofHandle,
-    request: NativePasskeyProofRequest,
-    signature: string,
-    assertCurrent: () => void
-  ): void {
-    this.recordProof('passkey', handle, request, signature, assertCurrent);
-  }
   readSlh(handle: NativeOwnerProofHandle, request: NativeSlhProofRequest, assertCurrent: () => void): string | null {
-    const { requested, outputs } = this.accessProof('slh', handle, request, assertCurrent);
+    const { requested, outputs } = this.accessProof(handle, request, assertCurrent);
     return outputs[requested.ordinal] ?? null;
   }
   /** Only the private host may retain a proof returned after the shared signer's durable usage commit. */
   recordSlh(handle: NativeOwnerProofHandle, request: NativeSlhProofRequest, signature: string, assertCurrent: () => void): void {
-    this.recordProof('slh', handle, request, signature, assertCurrent);
-  }
-  private recordProof(
-    kind: 'passkey' | 'slh', handle: NativeOwnerProofHandle,
-    request: NativePasskeyProofRequest | NativeSlhProofRequest, signature: string, assertCurrent: () => void
-  ): void {
     const { state, requested, outputs } = this.accessProof(
-      kind,
       handle,
       request,
       assertCurrent
@@ -561,10 +442,10 @@ export class NativeOwnerProofReceipts {
     try {
       if (
         requested.ordinal !== outputs.length ||
-        state.order[state.completed] !== `${kind}:${requested.ordinal}`
+        state.order[state.completed] !== `slh:${requested.ordinal}`
       )
         throw Error('Owner proof order changed');
-      const proof = kind === 'passkey' ? canonicalPasskeyProof(signature) : canonicalSlhProof(signature);
+      const proof = canonicalSlhProof(signature);
       if (
         this.current(assertCurrent) >= state.expiresAt ||
         this.#states.get(handle) !== state
@@ -581,7 +462,6 @@ export class NativeOwnerProofReceipts {
     const state = this.#states.get(handle);
     if (state) {
       state.outputs.length = 0;
-      state.passkeyOutputs.length = 0;
       state.slhOutputs.length = 0;
     }
     this.#states.delete(handle);

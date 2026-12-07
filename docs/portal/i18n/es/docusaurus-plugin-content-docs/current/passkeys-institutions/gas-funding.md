@@ -2,7 +2,7 @@
 title: Gas y financiación
 ---
 
-La autorización de una cuenta inteligente y el pago de gas son cosas separadas. Un passkey o validador autoriza la acción; una cuenta financiada paga la comisión de red.
+El validador autoriza la acción y la cuenta pagadora abona la comisión de red.
 
 ## Modelo actual
 

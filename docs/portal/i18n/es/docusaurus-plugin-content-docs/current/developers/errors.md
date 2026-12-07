@@ -2,7 +2,7 @@
 title: Errores
 ---
 
-Envuelve siempre las solicitudes de proveedor en `try` / `catch`. Pali usa errores estándar de estilo JSON-RPC y EIP-1193 cuando es posible, además de errores específicos de la billetera para redes no admitidas, restricciones de hardware wallet y estados passkey.
+Envuelve siempre las solicitudes de proveedor en `try` / `catch`. Pali usa errores estándar de estilo JSON-RPC y EIP-1193 cuando es posible, además de errores específicos de la billetera para redes no admitidas, restricciones de hardware wallet y errores de cuentas inteligentes.
 
 ```js
 try {

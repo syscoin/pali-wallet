@@ -42,10 +42,8 @@ See [SECURITY.md](SECURITY.md) for the custody and transaction release gates and
 
 - Strict TypeScript check and web production export pass.
 - All 24 unit tests pass, including six design tests for complete navigation targets, source capability mapping, operation-specific authorization, inert secret samples and consistent backup inventory.
-- All 16 browser tests pass: seven foundation checks and nine design checks, including Ethereum/PSBT identity, account-change re-review, watch-only restrictions, three responsive sizes, local versus hardware authorization, and password-confirmed note-package restoration with verification pending.
+- All 16 browser tests pass: seven foundation checks and nine design checks, including Ethereum/PSBT identity, account-change re-review, watch-only restrictions, three responsive sizes, local versus hardware authorization.
 - Representative screens were visually inspected in Chromium and the in-app browser. The review used a local preview at `http://127.0.0.1:4177/`; this record does not establish that the server is still running.
-- Independent source/design review corrected the guardian/composite distinction, pinned Ethereum privacy scope, individual-note backup behavior, per-operation results, restored-note verification and backup handoff versus read-back verification.
+- Independent source/design review corrected the guardian/composite distinction and per-operation results.
 
 The draft PR integration also adds a package-local Expo lint configuration and a dedicated CI workflow. Extension lint and unit-test discovery exclude the mobile package because its own lint, Node tests and browser tests run separately. The extension's 736-suite `test:unit` selection is unchanged. Mobile screens derive their visible route from the current watch-authority state, and modal dismissal content is retained in state rather than mutating refs during render. Design Back closes panels, follows local design history, then exits; the shared Escape path is browser-tested while native Back delivery remains a device check.
-
-The encrypted whole-note-vault package is a proposed shared enhancement, described in [NOTE_BUNDLE_BACKUP.md](design/NOTE_BUNDLE_BACKUP.md). These checks do not test a real backup codec, import transaction, password KDF, signing service or native custody. Design controls use inert samples and make no live wallet calls.

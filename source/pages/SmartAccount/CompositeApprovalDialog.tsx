@@ -1,10 +1,5 @@
 import { Dialog } from '@headlessui/react';
-import {
-  CubeIcon,
-  FingerPrintIcon,
-  KeyIcon,
-  ShieldCheckIcon,
-} from '@heroicons/react/outline';
+import { CubeIcon, KeyIcon, ShieldCheckIcon } from '@heroicons/react/outline';
 import React, { useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -124,17 +119,13 @@ const CompositeApprovalDialog = ({
                     : t(
                         candidate.id === 'ecdsa'
                           ? 'settings.ecdsaAuthenticator'
-                          : candidate.id === 'slh-dsa'
-                          ? 'settings.slhDsaAuthenticator'
-                          : 'settings.passkeyAuthenticator'
+                          : 'settings.slhDsaAuthenticator'
                       );
                 const description = t(
                   candidate.id === 'ecdsa'
                     ? 'smartAccountHub.compositeEcdsaDescription'
                     : candidate.id === 'slh-dsa'
                     ? 'smartAccountHub.compositeSlhDescription'
-                    : candidate.id === 'p256-webauthn'
-                    ? 'smartAccountHub.compositePasskeyDescription'
                     : 'smartAccountHub.compositeCustomDescription'
                 );
                 const MethodIcon =
@@ -142,8 +133,6 @@ const CompositeApprovalDialog = ({
                     ? KeyIcon
                     : candidate.id === 'slh-dsa'
                     ? ShieldCheckIcon
-                    : candidate.id === 'p256-webauthn'
-                    ? FingerPrintIcon
                     : CubeIcon;
                 return (
                   <label

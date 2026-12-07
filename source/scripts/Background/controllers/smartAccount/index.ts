@@ -81,7 +81,6 @@ import {
   aggregateContractCalls,
   AggregateCallResult,
   clearMulticall3AddressCache,
-  buildP256WebAuthnAuthenticator,
   buildSLHDSAAuthenticator,
   getGuardianRecoveryDigestContext,
   getPaliErc7739PersonalSignHash,
@@ -1765,12 +1764,6 @@ class SmartAccountController {
     authenticator: PaliSmartAccountAuthenticatorSetup
   ): SmartAccountAuthenticatorBuildResult {
     switch (authenticator.id) {
-      case 'p256-webauthn': {
-        return buildP256WebAuthnAuthenticator({
-          chainId,
-          config: authenticator.config,
-        });
-      }
       case 'slh-dsa': {
         return buildSLHDSAAuthenticator({
           chainId,
@@ -1811,10 +1804,8 @@ class SmartAccountController {
         throw new Error(
           'Composite cannot be the initial smart-account authenticator because its child validators must be installed first.'
         );
-      default: {
-        const exhaustive: never = authenticator;
-        return exhaustive;
-      }
+      default:
+        throw new Error('Unsupported smart account authenticator');
     }
   }
 
@@ -3791,7 +3782,6 @@ class SmartAccountController {
           executionContextId
         );
         return;
-      case 'p256-webauthn':
       case 'composite':
         return;
       case 'slh-dsa':
@@ -3802,7 +3792,7 @@ class SmartAccountController {
         );
         return;
       default:
-        return;
+        throw new Error('Unsupported guardian recovery authenticator');
     }
   }
 

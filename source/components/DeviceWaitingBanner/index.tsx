@@ -3,9 +3,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 /**
- * Shared interstitial banner shown while waiting for an out-of-app
- * confirmation: hardware wallets (Trezor/Ledger) or WebAuthn passkeys
- * (smart accounts). Renders nothing for plain key accounts.
+ * Shared banner shown while a hardware wallet waits for confirmation.
  *
  * Rendered through a portal as a fixed overlay pinned to the bottom of
  * the viewport, so it stays visible regardless of where the host screen
@@ -14,23 +12,17 @@ import { useTranslation } from 'react-i18next';
 export const DeviceWaitingBanner: React.FC<{
   account: any;
   show: boolean;
-  waitingForPasskey?: boolean;
-}> = ({ account, show, waitingForPasskey = false }) => {
+}> = ({ account, show }) => {
   const { t } = useTranslation();
 
   if (!show || !account) return null;
 
   const isHardware = account.isTrezorWallet || account.isLedgerWallet;
-  if (!isHardware && !(account.isSmartAccount && waitingForPasskey))
-    return null;
+  if (!isHardware) return null;
 
   const deviceName = account.isTrezorWallet ? 'Trezor' : 'Ledger';
-  const title = isHardware
-    ? t('transactions.confirmOnDevice')
-    : t('transactions.useYourPasskey');
-  const subtitle = isHardware
-    ? t('transactions.checkYourDevice', { device: deviceName })
-    : t('transactions.passkeyPrompt');
+  const title = t('transactions.confirmOnDevice');
+  const subtitle = t('transactions.checkYourDevice', { device: deviceName });
 
   // z-[90]: above headers/toasts (z-[60]) but below warning/error modals
   // (z-[100]+) -- see the z-index ladder documented in Dialog.tsx.

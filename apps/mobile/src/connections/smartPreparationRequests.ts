@@ -134,7 +134,7 @@ export class NativeSmartPreparationRequests {
       return;
     }
     if (snapshot.intent.kind !== 'authenticator') throw Error('Creation target changed');
-    if (entry.target?.id === 'p256-webauthn' || entry.target?.id === 'slh-dsa') {
+    if (entry.target?.id === 'slh-dsa') {
       const expected = entry.allocation.targetAuth, command = snapshot.intent.command;
       if (!expected || command.targetModule.id !== entry.target.id || command.target.module !== entry.target.id ||
           command.chainId !== entry.allocation.chainId || getAddress(command.accountAddress) !== getAddress(entry.allocation.account.address) ||
@@ -156,7 +156,7 @@ export class NativeSmartPreparationRequests {
         command.target.data.toLowerCase() !== expected.auth.data.toLowerCase() || command.targetModule.data?.toLowerCase() !== expected.auth.data.toLowerCase()) throw Error('Creation target changed');
   }
   private async prepareNext(entry: Pending) {
-    if (!entry.allocation || !(entry.target?.id === 'p256-webauthn' || entry.target?.id === 'slh-dsa' || entry.target?.id === 'ecdsa' && entry.target.config) || entry.stages >= 3) throw Error('Creation stages unavailable');
+    if (!entry.allocation || !(entry.target?.id === 'slh-dsa' || entry.target?.id === 'ecdsa' && entry.target.config) || entry.stages >= 3) throw Error('Creation stages unavailable');
     this.check(entry);
     const operation = await this.options.host().prepareSmartAccountCreationOperation(entry.allocation, this.handoff(entry), () => this.check(entry), this.authentication(entry));
     try {
@@ -178,7 +178,7 @@ export class NativeSmartPreparationRequests {
     this.check(entry);
     const allocation = entry.allocation!;
     let validator: string | undefined;
-    if (entry.target?.id === 'p256-webauthn' || entry.target?.id === 'slh-dsa' || entry.target?.id === 'ecdsa' && entry.target.config) {
+    if (entry.target?.id === 'slh-dsa' || entry.target?.id === 'ecdsa' && entry.target.config) {
       const snapshot = entry.operation?.getSnapshot();
       if (!snapshot || snapshot.phase !== 'complete' || snapshot.intent.kind !== 'authenticator' || snapshot.metadataRefresh !== 'complete') return;
       this.verifyOperation(entry, snapshot); validator = snapshot.intent.command.target.validator;
@@ -192,7 +192,7 @@ export class NativeSmartPreparationRequests {
     await this.retire(entry, false, false);
   }
   private async advance(entry: Pending) {
-    if (!(entry.target?.id === 'p256-webauthn' || entry.target?.id === 'slh-dsa' || entry.target?.id === 'ecdsa' && entry.target.config)) { await this.finishCreation(entry); return; }
+    if (!(entry.target?.id === 'slh-dsa' || entry.target?.id === 'ecdsa' && entry.target.config)) { await this.finishCreation(entry); return; }
     for (let stage = 0; stage < 3; stage++) {
       if (!entry.operation) await this.prepareNext(entry);
       const operation = entry.operation!, snapshot = operation.getSnapshot();

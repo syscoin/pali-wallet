@@ -51,12 +51,11 @@ into Pali. Remote metadata cannot substitute a different store/link.
 
 Extension channels and store identities are fixed in
 `source/shared/extensionReleaseChannel.ts`. Canary uses the version in `package.json`
-as its base and adds its own numbered manifest suffix. Its local packaging key is not proof of
-a Chrome Web Store listing: the verified Canary store ID and URL remain unset
-until that listing is confirmed. Do not add Canary releases to the stable feed.
-The existing stable listing is unchanged. Create a separate Canary item with its
-first ZIP upload, then verify its assigned store ID before configuring Canary
-notices and links. A numbered local Canary ZIP alone does not enable them.
+with a numbered manifest suffix. Upload its verified ZIP to the existing
+[Canary store item](https://chromewebstore.google.com/detail/pali-wallet-canary-beta/ogkamgifjlkfkjekifikgpmlkkmcabpk)
+(`ogkamgifjlkfkjekifikgpmlkkmcabpk`). The unpacked Canary uses
+`eaapkkbcdfhchkhgkmgimhihepifmehi`. Record a published Canary release in
+`wallet-updates-canary.json` according to the feed policy above.
 
 The extension checks its runtime ID and Chrome's `management.getSelf()` result,
 including normal installation type and the official store update URL, before

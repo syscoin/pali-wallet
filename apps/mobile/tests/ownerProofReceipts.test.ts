@@ -8,7 +8,6 @@ import {
   signSmartAccountActionHash,
 } from '../../../source/utils/smartAccount/authenticatorDispatch.ts';
 import { createSmartAccountTypedSigningIntent } from '../../../source/utils/smartAccount/ownerSigningIntent.ts';
-import { encodePasskeyWebAuthnProof } from '../../../source/utils/passkey/validation.ts';
 import { getSLHDSAKeyId, SLH_DSA_PARAMETER_SET, SLH_DSA_SIGNATURE_LENGTH, SLH_DSA_SIGNATURE_LIMIT } from '../../../source/utils/slhDsa/constants.ts';
 import type {
   ISmartAccountMetadata,
@@ -52,198 +51,6 @@ const intent = createSmartAccountTypedSigningIntent(
   TypedDataEncoder.hash(data.domain, data.types, data.message)
 );
 const guard = () => undefined;
-const passkeyProof = encodePasskeyWebAuthnProof({
-  authenticatorData: '0x' + '01'.repeat(37),
-  clientDataJSON: '0x' + '02'.repeat(128),
-  typeOffset: 1,
-  challengeOffset: 2,
-  originOffset: 3,
-  r: '0x' + '03'.repeat(32),
-  s: '0x' + '04'.repeat(32),
-});
-const p256: SmartAccountValidatorModule = {
-  id: 'p256-webauthn',
-  type: 'validator',
-  address: external,
-  config: {
-    publicKey: {
-      x: '0x' + '11'.repeat(32),
-      y: '0x' + '22'.repeat(32),
-      originHash: '0x' + '33'.repeat(32),
-      rpIdHash: '0x' + '44'.repeat(32),
-      originLength: 25,
-    },
-  },
-};
-
-for (const order of ['first', 'middle', 'last'] as const)
-  test(`mixed P256 receipts retain shared child order and reuse admitted proof (${order})`, async () => {
-    const first = ecdsa(validator, owners.slice(0, 1)),
-      last = ecdsa(otherValidator, owners.slice(0, 1));
-    const children =
-      order === 'first'
-        ? [p256, first, last]
-        : order === 'middle'
-        ? [first, p256, last]
-        : [first, last, p256];
-    const outer: SmartAccountValidatorModule = {
-      id: 'composite',
-      type: 'validator',
-      address: composite,
-      config: {
-        childValidators: children.map((child) => child.address),
-        threshold: 3,
-      },
-    };
-    const account = metadata([...children, outer], outer),
-      plan = getSmartAccountSigningPlan(account, {
-        ecdsa: owners,
-        p256WebAuthn: true,
-        slhDsa: false,
-      });
-    assert(plan);
-    const receipts = new NativeOwnerProofReceipts({ now: () => 100 }),
-      binding = 'exact mixed policy and request';
-    const captured = receipts.capture(
-      { binding, intent, plan, owners, expiresAt: 1000 },
-      guard
-    );
-    let passkeyCalls = 0,
-      ownerCalls = 0;
-    const run = async () => {
-      let ownerIndex = 0,
-        passkeyIndex = 0;
-      return signSmartAccountActionHash({
-        smartAccount: account,
-        actionHash: intent.actionHash,
-        async assertBeforeAuthentication() {},
-        ports: {
-          slhDsa: null,
-          ecdsa: {
-            localOwners: owners,
-            async signActionHash(request) {
-              const current = {
-                  binding,
-                  intent,
-                  step: captured.steps[ownerIndex++]!,
-                },
-                previous = receipts.read(captured.handle, current, guard);
-              if (previous) return previous;
-              ownerCalls++;
-              const signature = wallets[request.owner.id]!.signingKey.sign(
-                request.actionHash
-              ).serialized;
-              receipts.record(captured.handle, current, signature, guard);
-              return signature;
-            },
-          },
-          p256WebAuthn: {
-            async signActionHash() {
-              const current = {
-                  binding,
-                  intent,
-                  step: captured.passkeys[passkeyIndex++]!,
-                },
-                previous = receipts.readPasskey(
-                  captured.handle,
-                  current,
-                  guard
-                );
-              if (previous) return { signature: previous };
-              passkeyCalls++;
-              receipts.recordPasskey(
-                captured.handle,
-                current,
-                passkeyProof,
-                guard
-              );
-              return { signature: passkeyProof };
-            },
-          },
-        },
-      });
-    };
-    const firstResult = await run(),
-      secondResult = await run();
-    assert.equal(passkeyCalls, 1);
-    assert.equal(ownerCalls, 2);
-    assert.deepEqual(secondResult, firstResult);
-    const slots = defaultAbiCoder.decode(['bytes[]'], firstResult.signature)[0];
-    assert.equal(
-      slots[children.findIndex((child) => child.id === 'p256-webauthn')],
-      passkeyProof
-    );
-  });
-
-for (const failure of [
-  'expired',
-  'cancelled',
-  'context',
-  'config',
-  'malformed',
-] as const)
-  test(`mixed P256 receipts refuse ${failure} reuse`, () => {
-    const first = ecdsa(validator, owners.slice(0, 1)),
-      outer: SmartAccountValidatorModule = {
-        id: 'composite',
-        type: 'validator',
-        address: composite,
-        config: {
-          childValidators: [p256.address, first.address],
-          threshold: 2,
-        },
-      };
-    const account = metadata([first, p256, outer], outer),
-      plan = getSmartAccountSigningPlan(account, {
-        ecdsa: owners,
-        p256WebAuthn: true,
-        slhDsa: false,
-      });
-    assert(plan);
-    let now = 100,
-      live = true;
-    const check = () => {
-      if (!live) throw Error('Cancelled');
-    };
-    const receipts = new NativeOwnerProofReceipts({ now: () => now });
-    const captured = receipts.capture(
-        { binding: 'exact', intent, plan, owners, expiresAt: 1000 },
-        check
-      ),
-      request = { binding: 'exact', intent, step: captured.passkeys[0]! };
-    if (failure === 'malformed') {
-      assert.throws(() =>
-        receipts.recordPasskey(captured.handle, request, '0xab', check)
-      );
-      return;
-    }
-    receipts.recordPasskey(captured.handle, request, passkeyProof, check);
-    if (failure === 'expired') now = 1000;
-    if (failure === 'cancelled') live = false;
-    const changed =
-      failure === 'context'
-        ? { ...request, binding: 'different' }
-        : failure === 'config'
-        ? {
-            ...request,
-            step: {
-              ...request.step,
-              config: {
-                ...request.step.config,
-                publicKey: {
-                  ...request.step.config.publicKey,
-                  x: '0x' + '99'.repeat(32),
-                },
-              },
-            },
-          }
-        : request;
-    assert.throws(() => receipts.readPasskey(captured.handle, changed, check));
-    assert.throws(
-      () => receipts.readPasskey(captured.handle, request, guard),
-      /retired/
-    );
-  });
 function ecdsa(
   address: string,
   selected = owners,
@@ -272,7 +79,6 @@ function metadata(
 function planFor(account: ISmartAccountMetadata) {
   const plan = getSmartAccountSigningPlan(account, {
     ecdsa: owners,
-    p256WebAuthn: false,
     slhDsa: false,
   });
   assert(plan);
@@ -364,7 +170,6 @@ test('a resumed common collector consumes prior verified proofs and assembles th
     actionHash: intent.actionHash,
     async assertBeforeAuthentication() {},
     ports: {
-      p256WebAuthn: null,
       slhDsa: null,
       ecdsa: {
         localOwners: owners,
@@ -451,7 +256,6 @@ test('repeated owners in distinct selected composite children retain distinct or
     actionHash: intent.actionHash,
     async assertBeforeAuthentication() {},
     ports: {
-      p256WebAuthn: null,
       slhDsa: null,
       ecdsa: {
         localOwners: owners,
@@ -547,62 +351,6 @@ test('capture detaches and freezes public occurrence identities while handles ex
   assert.equal(receipts.read(captured.handle, request, guard), signature);
 });
 
-test('P256 has a separate proof occurrence without an invented ECDSA owner', () => {
-  const passkey: SmartAccountValidatorModule = {
-    id: 'p256-webauthn',
-    type: 'validator',
-    address: otherValidator,
-    config: {
-      credentialId: 'credential',
-      publicKey: {
-        x: '0x' + '11'.repeat(32),
-        y: '0x' + '22'.repeat(32),
-        originHash: '0x' + '33'.repeat(32),
-        originLength: 25,
-        rpIdHash: '0x' + '44'.repeat(32),
-      },
-    },
-  };
-  const outer: SmartAccountValidatorModule = {
-    id: 'composite',
-    type: 'validator',
-    address: composite,
-    config: { childValidators: [validator, otherValidator], threshold: 2 },
-  };
-  const account = metadata(
-    [ecdsa(validator, owners.slice(0, 1)), passkey, outer],
-    outer
-  );
-  const plan = getSmartAccountSigningPlan(account, {
-    ecdsa: owners,
-    p256WebAuthn: true,
-    slhDsa: false,
-  });
-  assert(plan);
-  const receipts = new NativeOwnerProofReceipts({ now: () => 100 });
-  const captured = receipts.capture(
-    { binding: 'mixed driver request', intent, plan, owners, expiresAt: 1000 },
-    guard
-  );
-  assert.equal(captured.steps.length, 1);
-  assert.equal(captured.steps[0]!.validator, validator);
-  assert.equal(captured.passkeys.length, 1);
-  assert.equal(captured.passkeys[0]!.validator, otherValidator);
-  const passkeyOnly = getSmartAccountSigningPlan(metadata([passkey]), {
-    ecdsa: owners,
-    p256WebAuthn: true,
-    slhDsa: false,
-  });
-  assert(passkeyOnly);
-  const phase = receipts.capture({ binding: 'passkey only request', intent, plan: passkeyOnly, owners: [], expiresAt: 1000 }, guard);
-  assert.equal(phase.steps.length, 0);
-  assert.equal(phase.passkeys.length, 1);
-  const request = { binding: 'passkey only request', intent, step: phase.passkeys[0]! };
-  receipts.recordPasskey(phase.handle, request, passkeyProof, guard);
-  assert.equal(receipts.readPasskey(phase.handle, request, guard), passkeyProof);
-  assert.throws(() => receipts.capture({ binding: 'empty phase', intent, plan: { ...passkeyOnly, authenticators: [] }, owners: [], expiresAt: 1000 }, guard), /owner proof plan/);
-});
-
 test('UserOperation proof receipts retain the existing request budget for derived typed calldata', () => {
   const large = {
     ...data,
@@ -663,7 +411,7 @@ function slhReceiptFixture(order: 'first' | 'last' = 'first') {
   const outer: SmartAccountValidatorModule = { id: 'composite', type: 'validator', address: composite,
     config: { childValidators: children.map(child => child.address), threshold: children.length } };
   const account = metadata([...children, outer], outer);
-  const plan = getSmartAccountSigningPlan(account, { ecdsa: owners, p256WebAuthn: false, slhDsa: true });
+  const plan = getSmartAccountSigningPlan(account, { ecdsa: owners, slhDsa: true });
   assert(plan);
   let now = 100, live = true;
   const check = () => { if (!live) throw Error('Cancelled'); };
@@ -673,19 +421,19 @@ function slhReceiptFixture(order: 'first' | 'last' = 'first') {
   return { receipts, captured, request, check, account, setClock(value: number) { now = value; }, cancel() { live = false; } };
 }
 
-for (const order of ['first', 'middle', 'last'] as const) test(`shared mixed collector retains each SLH proof once in child order (${order})`, async () => {
+for (const order of ['first', 'last'] as const) test(`shared mixed collector retains each SLH proof once in child order (${order})`, async () => {
   const eoa = ecdsa(validator, owners.slice(0, 1));
-  const children = order === 'first' ? [slh, eoa, p256] : order === 'middle' ? [eoa, slh, p256] : [eoa, p256, slh];
+  const children = order === 'first' ? [slh, eoa] : [eoa, slh];
   const outer: SmartAccountValidatorModule = { id: 'composite', type: 'validator', address: composite,
-    config: { childValidators: children.map(child => child.address), threshold: 3 } };
+    config: { childValidators: children.map(child => child.address), threshold: 2 } };
   const account = metadata([...children, outer], outer);
-  const plan = getSmartAccountSigningPlan(account, { ecdsa: owners, p256WebAuthn: true, slhDsa: true });
+  const plan = getSmartAccountSigningPlan(account, { ecdsa: owners, slhDsa: true });
   assert(plan);
   const receipts = new NativeOwnerProofReceipts({ now: () => 100 });
   const binding = 'same approved action and complete policy';
   const captured = receipts.capture({ binding, intent, plan, owners, expiresAt: 1000 }, guard);
   assert.equal(captured.slh.length, 1);
-  let ownerCalls = 0, passkeyCalls = 0, slhCalls = 0;
+  let ownerCalls = 0, slhCalls = 0;
   const run = () => signSmartAccountActionHash({ smartAccount: account, actionHash: intent.actionHash, async assertBeforeAuthentication() {},
     ports: {
       ecdsa: { localOwners: owners, async signActionHash(request) {
@@ -694,11 +442,6 @@ for (const order of ['first', 'middle', 'last'] as const) test(`shared mixed col
         ownerCalls++;
         const signature = wallets[request.owner.id]!.signingKey.sign(request.actionHash).serialized;
         receipts.record(captured.handle, current, signature, guard); return signature;
-      } },
-      p256WebAuthn: { async signActionHash() {
-        const current = { binding, intent, step: captured.passkeys[0]! };
-        const previous = receipts.readPasskey(captured.handle, current, guard); if (previous) return { signature: previous };
-        passkeyCalls++; receipts.recordPasskey(captured.handle, current, passkeyProof, guard); return { signature: passkeyProof };
       } },
       slhDsa: { signMessageActionHash: null, async signActionHash(request) {
         assert.equal(request.keyId, slh.config.keyId); assert.equal(request.actionHash, intent.actionHash);
@@ -710,7 +453,7 @@ for (const order of ['first', 'middle', 'last'] as const) test(`shared mixed col
   });
   const first = await run(); assert.deepEqual(await run(), first);
   assert.equal(slhCalls, 1, 'resuming the same action does not consume another SLH signature');
-  assert.equal(ownerCalls, 1); assert.equal(passkeyCalls, 1);
+  assert.equal(ownerCalls, 1);
   const slots = defaultAbiCoder.decode(['bytes[]'], first.signature)[0];
   assert.equal(slots[children.indexOf(slh)], slhSignature);
   assert(Object.isFrozen(captured.slh)); assert(Object.isFrozen(captured.slh[0]!.config));

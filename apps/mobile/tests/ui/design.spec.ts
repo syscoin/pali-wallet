@@ -52,7 +52,6 @@ test('full design covers product roots and never requests a live endpoint', asyn
     'transfer.eth-review',
     'connections.typed-data',
     'smart.composite',
-    'privacy.deposit-review',
     'sentry.operation',
     'settings.remove',
   ]) {
@@ -138,9 +137,9 @@ for (const viewport of [
     page,
   }) => {
     await open(page, viewport.width, viewport.height);
-    await choose(page, 'privacy.backup-review', true);
+    await choose(page, 'settings.key-reveal', true);
     await expect(
-      page.getByTestId('design-phone').getByText('PRIVATE-NOTE-PLACEHOLDER')
+      page.getByTestId('design-phone').getByText('PRIVATE-KEY-PLACEHOLDER')
     ).toBeVisible();
     expect(
       await page.evaluate(
@@ -150,39 +149,7 @@ for (const viewport of [
   });
 }
 
-test('note-vault package restoration previews a merge without accepting secrets', async ({
-  page,
-}) => {
-  await open(page);
-  await choose(page, 'privacy.bundle-import');
-  const phone = page.getByTestId('design-phone');
-  await expect(phone.getByRole('textbox')).toHaveCount(0);
-  await page.getByTestId('design-primary-action').click();
-  await expect(
-    phone.getByText('Existing notes', { exact: true })
-  ).toBeVisible();
-  await expect(
-    phone.getByText('Current state and reservations kept unchanged', { exact: true })
-  ).toBeVisible();
-  await page.getByTestId('design-primary-action').click();
-  await expect(
-    phone.getByText('Destination wallet password', { exact: true })
-  ).toHaveCount(0);
-  await expect(phone.getByRole('textbox')).toHaveCount(0);
-  await expect(
-    phone.getByText('Your device asks for biometrics or your system passcode before restoring the reviewed notes.', { exact: true })
-  ).toBeVisible();
-  await page.getByTestId('design-primary-action').click();
-  await expect(
-    phone.getByText('Note saved. Verification pending.', { exact: true })
-  ).toBeVisible();
-  await page.getByTestId('design-primary-action').click();
-  await expect(
-    phone.getByText('Needs chain verification · withdrawal unavailable', { exact: true })
-  ).toBeVisible();
-});
-
-test('local key administration and relayed note recovery are separate from account signing', async ({
+test('local key administration uses device authorization', async ({
   page,
 }) => {
   await open(page);
@@ -204,13 +171,4 @@ test('local key administration and relayed note recovery are separate from accou
   await expect(
     phone.getByText('Check your device.', { exact: true })
   ).toHaveCount(0);
-  await choose(page, 'privacy.withdraw-review');
-  await page.getByRole('radio', { name: 'Watch-only', exact: true }).click();
-  await page
-    .getByRole('button', { name: 'Return to review', exact: true })
-    .click();
-  await expect(
-    phone.getByText('Relayed withdrawal', { exact: true })
-  ).toBeVisible();
-  await expect(page.getByTestId('design-primary-action')).toBeEnabled();
 });

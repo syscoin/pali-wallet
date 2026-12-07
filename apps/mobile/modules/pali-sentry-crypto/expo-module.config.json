@@ -1,0 +1,8 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["PaliSentryCryptoModule"],
+    "podspecPath": "PaliSentryCrypto.podspec"
+  },
+  "android": { "modules": ["org.syscoin.pali.sentry.PaliSentryCryptoModule"] }
+}

@@ -2,7 +2,7 @@
 title: EIP 및 호환성
 ---
 
-Pali는 실제 dapp이 사용하는 wallet standard를 지원하면서 UTXO 및 passkey capability를 추가하는 것을 목표로 합니다.
+Pali는 실제 dapp이 사용하는 wallet standard를 지원하면서 UTXO 및 스마트 계정 기능를 추가하는 것을 목표로 합니다.
 
 ## EVM wallet standard
 

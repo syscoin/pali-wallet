@@ -176,7 +176,6 @@ export async function openWalletStorage(
     return Object.freeze({
       credential: owned.credential,
       keyringStorage: owned.keyringStorage,
-      notes: owned.notes,
       signedRecords: owned.signedRecords,
       utxoSignedRecords: owned.utxoSignedRecords,
       sentryNodes: owned.sentryNodes,

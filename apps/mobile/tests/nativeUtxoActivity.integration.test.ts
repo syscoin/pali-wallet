@@ -95,7 +95,7 @@ test('seeded UTXO Activity reuses bounded Blockbook history and retires old rows
     Object.defineProperty(response, 'url', { value: url });
     return response;
   });
-  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null, ensureCryptoReady: async () => undefined,
+  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, slhExecution: null, readEvmRetirement: null, ensureCryptoReady: async () => undefined,
     loadSdk: async () => ({ ...sdk, HostKeyring: class extends sdk.HostKeyring {
       constructor(...args: ConstructorParameters<typeof sdk.HostKeyring>) {
         super(...args);

@@ -50,4 +50,4 @@ Pali verwendet JSON-RPC, EIP-1193, EIP-1474 und wallet-spezifische Fehler. dapps
 - Behandeln Sie `4001` als normale Benutzerstornierung.
 - Behandeln Sie `4101` als Hinweis, den Benutzer zur richtigen Netzwerkfamilie zu führen.
 - Wiederholen Sie blockierende Requests nicht in einer engen Schleife. Pali schützt Benutzer vor Popup-Spam.
-- Zeigen Sie handlungsorientierten Text für Passkey-Sponsor-Fehler, insbesondere im erforderlichen Sponsor-Modus.
+- Zeigen Sie handlungsorientierten Text für Sponsor-Fehler, insbesondere im erforderlichen Sponsor-Modus.

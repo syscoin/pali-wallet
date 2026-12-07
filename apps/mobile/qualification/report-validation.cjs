@@ -8,7 +8,6 @@ const { isImportedQualificationReport, matchesImportedRestartEvidence, IMPORTED_
 const { isCryptoDiagnostic } = require('../src/crypto/diagnostics.ts');
 const { Buffer } = require('node:buffer');
 const { isWalletConnectQualificationDiagnostic } = require('./walletconnect-native.ts');
-const { readPrivateProofDiagnostic, PRIVATE_PROOF_CHECK } = require('./private-proof-diagnostics.ts');
 const { readSentryIsolatedDiagnostic } = require('./sentry-isolated-diagnostics.ts');
 const { SENTRY_ISOLATED_CHECK } = require('./native-sentry-isolated.ts');
 const { fullSlhBuild, readFullSlhEvidence, readFullSlhDiagnostic, matchesFullSlhRestart, FULL_SLH_CHECK, FULL_SLH_PHASE_TIMEOUT_MS } = require('./native-slh-full.ts');
@@ -34,7 +33,7 @@ const { isHdKeyRevealQualificationReport, matchesHdKeyRevealRestartEvidence } = 
 const {
   assertSimulatorRefusal,
   TIMED_CRYPTO_CASES,
-  CHECKS,
+  requiredCryptoChecks,
   completedCryptoChecks,
 } = require('./simulator-contract.cjs');
 const PUBLIC_PHRASE =
@@ -64,7 +63,6 @@ const FIELDS = new Set([
   'cryptoEvidence',
   'cryptoDiagnostic',
   'walletConnectDiagnostic',
-  'privateProofDiagnostic',
   'sentryIsolatedDiagnostic',
   'fullSlh',
   'fullSlhDiagnostic',
@@ -141,11 +139,6 @@ function decodeNativeReport(
       throw Error('Unexpected qualification report schema');
     readFullSlhDiagnostic(report.fullSlhDiagnostic);
   }
-  if (report?.privateProofDiagnostic !== undefined) {
-    if (report.status !== 'failed' || report.failedStage !== PRIVATE_PROOF_CHECK)
-      throw Error('Unexpected qualification report schema');
-    readPrivateProofDiagnostic(report.privateProofDiagnostic);
-  }
   if (report?.sentryIsolatedDiagnostic !== undefined) {
     if (report.status !== 'failed' || report.failedStage !== SENTRY_ISOLATED_CHECK)
       throw Error('Unexpected qualification report schema');
@@ -196,7 +189,7 @@ function assertFullNativeReport(report) {
     !isImportedQualificationReport(report) ||
     report.sdkVersion !== EXPECTED_SDK_VERSION ||
     (EXPECTED_QUICK_CRYPTO_IDENTITY && (report.quickCryptoIdentity !== EXPECTED_QUICK_CRYPTO_IDENTITY ||
-      !completedCryptoChecks(report.checks))) ||
+      !completedCryptoChecks(report.checks, report.phase, report.scenario))) ||
     !/^0x[0-9a-f]{64}$/.test(report.transferHash || '') ||
     report.mnemonicEntropyVerified !==
       (report.phase === 'create' && report.scenario === 'generate') ||
@@ -278,7 +271,7 @@ function decodePhysicalReport(text, expected) {
           : duration(item.durationMs))
     ) ||
     checked.checks.filter(item => item.name === FULL_SLH_CHECK).length !== (fullSlh ? 1 : 0) ||
-    CHECKS.some((name, index) => checked.checks[index]?.name !== name) ||
+    requiredCryptoChecks(checked.phase, checked.scenario).some((name, index) => checked.checks[index]?.name !== name) ||
     !checked.checks.some(
       (item) => item.name === 'synchronous lock and OS authorization refusal'
     ) ||

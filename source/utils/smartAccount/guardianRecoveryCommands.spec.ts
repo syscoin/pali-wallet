@@ -272,7 +272,7 @@ it('keeps the validated intent stable while policy reads are pending', async () 
   expect(ports.readScheduleHash).toHaveBeenCalledWith(original);
 });
 
-it.each(['ecdsa', 'p256-webauthn', 'composite', 'slh-dsa'] as const)(
+it.each(['ecdsa', 'composite', 'slh-dsa'] as const)(
   'captures only the public %s target fields',
   (module) => {
     const source = {

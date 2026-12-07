@@ -6,9 +6,7 @@ import * as sptInventory from '../../../source/shared/sptInventory.ts';
 import { assertSynchronousEvmFeeGuard } from '../../../source/shared/evmFeeGuard.ts';
 import * as privateAuthentication from '../src/custody/privateAuthentication.ts';
 import * as credentialPlatform from '../src/platform/credentialPort.ts';
-import * as unavailableNativePasskeys from '../src/platform/nativePasskeys.ts';
 import { createTestCredentialPort } from './fixtures/credential.ts';
-import { createNativePrivacyServiceSettings } from '../src/platform/privacyServiceSettings.native.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { URL as NodeURL } from 'node:url';
@@ -27,7 +25,6 @@ import { createAccountRecordTestFixture } from './accountRecordTestFixture.ts';
 import type { CustodyRuntime, CustodyRuntimeFactory, CustodyStoredState } from '../src/custody/types.ts';
 import type { KeyringRuntimeDependencies } from '../src/custody/keyringRuntime.ts';
 import type { OpenWalletStorage, RecoveryStorageSnapshot } from '../src/storage/types.ts';
-import type { NativeNoteInventory } from '../src/custody/noteBackupRuntime.ts';
 
 const BINDING = 'ab'.repeat(32);
 const PRIVATE_ERROR = 'fixture private storage failure that must never enter a DTO';
@@ -42,13 +39,13 @@ const cancelled = (error: unknown) => error instanceof CustodyOperationError &&
 function savedSnapshot(record: NativeAccountRecord, root: { address: string; publicKey: string; profileId: string }): RecoveryStorageSnapshot {
   return {
     identity: { walletBindingId: BINDING, pairFingerprint: BINDING, root, verification: 'requires-unlock' },
-    state: { presence: 'existing', backup: 'confirmed' }, metadata: [], notes: [], signedRecords: [],
+    state: { presence: 'existing', backup: 'confirmed' }, metadata: [], signedRecords: [],
     records: [{ key: WALLET_CATALOGUE_KEY, value: encodeAccountRecord(record) }],
   };
 }
 
 /** Execute the real factory, authority and inventory parser; replace only native/SDK ports. */
-async function fixture(existing = true, noteInventory?: NativeNoteInventory) {
+async function fixture(existing = true) {
   const keys = await createAccountRecordTestFixture();
   const record = keys.record(BINDING), root = { ...keys.identity, profileId: keys.staged.profileId };
   record.groups[0]!.accounts.HDAccount[0]!.label = 'Private account label';
@@ -62,8 +59,8 @@ async function fixture(existing = true, noteInventory?: NativeNoteInventory) {
   let snapshotRead = async () => snapshot();
   const storage = {
     keyringStorage: {
-      async get() { assert.fail('inventory must not read privacy service settings'); },
-      async compareAndSetMany() { counts.writes++; assert.fail('inventory must not write privacy service settings'); },
+      async get() { assert.fail('inventory must not read wallet settings'); },
+      async compareAndSetMany() { counts.writes++; assert.fail('inventory must not write wallet settings'); },
       set() { counts.writes++; assert.fail('inventory must not write'); },
     },
     recovery: {
@@ -85,20 +82,14 @@ async function fixture(existing = true, noteInventory?: NativeNoteInventory) {
       async importWallet() { assert.fail('unexpected import'); },
     },
   };
-  if (noteInventory) Object.assign(runtime, {
-    catalogue: { getSnapshot: () => ({}) },
-    async readNoteInventory(assertCurrent: () => void) { assertCurrent(); return noteInventory; },
-  });
   class PassiveController { readonly view = {}; dispose() {} }
   const unexpectedFeature = () => assert.fail('unexpected feature operation in native factory fixture');
   const credentialPort = createTestCredentialPort();
   const dependencies: Record<string, unknown> = {
-    './nativePasskeys': unavailableNativePasskeys,
     '../notifications/service': { nativeActivityNotifications: { replaceAccountTypes: unexpectedFeature, disableOwner: unexpectedFeature } },
     '../custody/accountIdentity': { parseNativeAccountId: unexpectedFeature },
     '../notifications/choices': { nativeNotificationChoices: unexpectedFeature },
     '../portfolio/scopedPortfolioAssets.ts': { createScopedPortfolioAssetReader: unexpectedFeature },
-    './privacyServiceSettings.native': { createNativePrivacyServiceSettings },
     '../../../../source/shared/evmFeeGuard': { assertSynchronousEvmFeeGuard },
     'react-native': { AppState: { currentState: 'active' }, Linking: { openURL: unexpectedFeature } },
     '../crypto/sentryCrypto.native': {
@@ -202,68 +193,6 @@ async function fixture(existing = true, noteInventory?: NativeNoteInventory) {
     setSnapshotRead(read: () => Promise<RecoveryStorageSnapshot>) { snapshotRead = read; } };
 }
 
-test('the native factory delivers guarded withdrawal and status routes to the inventory screen', async () => {
-  const note = Object.freeze({ amount: '1', createdAt: 1, reconciliation: 'withdrawal-history' as const });
-  let openings = 0, disposals = 0, screenCurrent = true;
-  let holdOpen: Promise<void> | undefined;
-  let holdDispose: Promise<void> | undefined;
-  const model = Object.freeze({ async dispose() { disposals++; await holdDispose; } }) as unknown as Awaited<ReturnType<NonNullable<NativeNoteInventory['openWithdrawal']>>>;
-  let checkModel: (() => void) | undefined;
-  const signal = new AbortController().signal;
-  const inventory: NativeNoteInventory = {
-    notes: [note],
-    async openWithdrawal(selected, ownerSignal, assertCurrent) {
-      openings++;
-      assert.equal(selected, note); assert.equal(ownerSignal, signal);
-      assertCurrent(); checkModel = assertCurrent;
-      await holdOpen;
-      return model;
-    },
-    async revealNote() { assert.fail('withdrawal route must not reveal the note'); },
-  };
-  const f = await fixture(true, inventory), controllers = f.factory.createNativeWalletControllers();
-  try {
-    await controllers.authority.initialize(); await controllers.authority.unlock();
-    const authentication = privateAuthentication.createNativePrivateAuthenticationScope();
-    const view = await controllers.readNoteInventory(() => undefined, authentication);
-    assert.equal(typeof view.openWithdrawal, 'function');
-    assert.equal(view.notes[0], note);
-    const assertScreen = () => { if (!screenCurrent) throw new Error('screen retired'); };
-    assert.equal(await view.openWithdrawal!(view.notes[0]!, signal, assertScreen, privateAuthentication.createNativePrivateAuthenticationChild(authentication)), model);
-    assert.equal(openings, 1);
-    screenCurrent = false;
-    assert.throws(() => checkModel!(), /screen retired/);
-    screenCurrent = true;
-    const opening = deferred<void>(); holdOpen = opening.promise;
-    const closing = deferred<void>(); holdDispose = closing.promise;
-    const lateView = view.openWithdrawal!(note, signal, assertScreen, privateAuthentication.createNativePrivateAuthenticationChild(authentication));
-    let lateSettled = false;
-    void lateView.catch(() => { lateSettled = true; });
-    screenCurrent = false; opening.resolve();
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(disposals, 1);
-    assert.equal(lateSettled, false);
-    closing.resolve();
-    await assert.rejects(lateView, /screen retired/);
-    screenCurrent = true; holdOpen = undefined; holdDispose = undefined;
-    controllers.authority.lock();
-    assert.throws(() => checkModel!(), cancelled);
-    await assert.rejects(view.openWithdrawal!(note, signal, assertScreen, privateAuthentication.createNativePrivateAuthenticationChild(authentication)), cancelled);
-    await controllers.authority.unlock();
-    await assert.rejects(view.openWithdrawal!(note, signal, assertScreen, privateAuthentication.createNativePrivateAuthenticationChild(authentication)), cancelled);
-    assert.equal(openings, 2);
-  } finally { await controllers.authority.dispose(); }
-});
-
-test('the native inventory facade preserves absence of an unsupported withdrawal capability', async () => {
-  const f = await fixture(true, { notes: [], async revealNote() { assert.fail('unexpected reveal'); } });
-  const controllers = f.factory.createNativeWalletControllers();
-  try {
-    await controllers.authority.initialize(); await controllers.authority.unlock();
-    assert.equal((await controllers.readNoteInventory(() => undefined, privateAuthentication.createNativePrivateAuthenticationScope())).openWithdrawal, undefined);
-  } finally { await controllers.authority.dispose(); }
-});
-
 test('locked inventory facade reads the original handle, returns only public counts and never opens or retires another owner', async () => {
   const f = await fixture(), controllers = f.factory.createNativeWalletControllers();
   await assert.rejects(controllers.readRecoveryInventory(), cancelled);
@@ -337,7 +266,7 @@ test('inventory read failures retain unavailable and never expose storage errors
   await controllers.authority.initialize();
   f.setSnapshotRead(async () => { throw Error(PRIVATE_ERROR); });
   const inventory = await controllers.readRecoveryInventory();
-  assert.deepEqual(inventory, { status: 'unavailable', reason: 'storage-unavailable', backup: 'unknown', counts: null, privateNotes: 'not-supported' });
+  assert.deepEqual(inventory, { status: 'unavailable', reason: 'storage-unavailable', backup: 'unknown', counts: null, });
   assert.equal(JSON.stringify(inventory).includes(PRIVATE_ERROR), false);
   assert.equal(f.counts.snapshotReads, 1); assert.equal(f.counts.opens, 1); assert.equal(f.counts.retirements, 0);
   await controllers.authority.dispose();

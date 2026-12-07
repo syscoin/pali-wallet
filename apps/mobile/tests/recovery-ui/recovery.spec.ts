@@ -31,7 +31,6 @@ test('scope gives exact saved-data and imported-backup limits without a phrase-m
   await expect(page.getByText('Pending transaction records', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Journal records', { exact: true })).toHaveCount(0);
   await expect(page.getByText(/backup status \(not confirmed\)/)).toBeVisible();
-  await expect(page.getByText('No private notes are saved on this phone.', { exact: true })).toBeVisible();
   await expect(page.getByText(/phrase cannot recreate them on a new or lost phone/)).toBeVisible();
   await expect(page.getByRole('tab')).toHaveCount(0);
   await expect(page.getByText('Your phrase matches this saved wallet.', { exact: true })).toHaveCount(0);

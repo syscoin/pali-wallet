@@ -10,15 +10,12 @@ import {
 } from '@testing-library/react';
 import { Wallet } from 'ethers/wallet';
 import React from 'react';
-import { acknowledgedGuardianRecoveryClaim } from 'tests/fixtures/guardianRecoveryClaim';
+import {
+  acknowledgedGuardianRecoveryClaim,
+  guardianRecoveryFixture,
+} from 'tests/fixtures/guardianRecoveryClaim';
 
 import { KeyringAccountType } from 'types/network';
-import { toP256WebAuthnRecoveryTarget } from 'utils/passkey';
-import {
-  createPasskeyCredential,
-  setActivePasskeyRecord,
-  signP256WebAuthnActionHash,
-} from 'utils/passkey';
 import {
   buildSmartAccountUserOperation,
   encodeEcdsaValidatorInitData,
@@ -105,12 +102,6 @@ jest.mock('utils/navigationState', () => ({
   ...jest.requireActual('utils/navigationState'),
   getWalletNavigationScope: () => mockScope,
 }));
-jest.mock('utils/passkey', () => ({
-  ...jest.requireActual('utils/passkey'),
-  createPasskeyCredential: jest.fn(),
-  setActivePasskeyRecord: jest.fn(() => true),
-  signP256WebAuthnActionHash: jest.fn(),
-}));
 
 const ACCOUNT = '0x1111111111111111111111111111111111111111';
 const mockOwnerWallet = new Wallet('0x' + '32'.repeat(32));
@@ -119,14 +110,6 @@ const GUARDIAN = '0x3333333333333333333333333333333333333333';
 const CHAIN_ID = 57057;
 const POLICY_ROUTE = '/settings/account/smart-account-policy';
 const REPLACEMENT_KEY = `pali-smart-account-recovery-replacement:${CHAIN_ID}:${ACCOUNT}`;
-const PUBLIC_KEY = {
-  x: `0x${'11'.repeat(32)}`,
-  y: `0x${'22'.repeat(32)}`,
-  originHash: `0x${'33'.repeat(32)}`,
-  rpIdHash: `0x${'44'.repeat(32)}`,
-  originLength: 52,
-};
-
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;
   let reject!: (error: Error) => void;
@@ -325,25 +308,12 @@ describe('SmartAccountPolicy async UI lifetime', () => {
 
   const beginRecoveryFinalization = async () => {
     mockLocation.state.smartAccountPolicyView = 'recovery';
-    const replacement = {
-      authenticator: {
-        id: 'p256-webauthn' as const,
-        config: {
-          credentialId: 'cmVwbGFjZW1lbnQ',
-          credentialIdHash: `0x${'55'.repeat(32)}`,
-          passkeyName: 'Replacement',
-          publicKey: PUBLIC_KEY,
-        },
-      },
-      credentialId: 'cmVwbGFjZW1lbnQ',
-      credentialIdHash: `0x${'55'.repeat(32)}`,
-      kind: 'p256-webauthn' as const,
-    };
+    const { target, replacement } = guardianRecoveryFixture(
+      ACCOUNT,
+      OWNER,
+      CHAIN_ID
+    );
     localStorage.setItem(REPLACEMENT_KEY, JSON.stringify(replacement));
-    const target = toP256WebAuthnRecoveryTarget({
-      validator: getPaliModuleAddress(CHAIN_ID, 'p256-webauthn'),
-      ...PUBLIC_KEY,
-    });
     mockVault.accounts.SmartAccount[1].smartAccount.guardianRecoveryClaim =
       captureGuardianRecoveryClaim({
         intent: {
@@ -484,11 +454,6 @@ describe('SmartAccountPolicy async UI lifetime', () => {
               name: 'settings.smartAccountGuardianRecoveryShowOptions',
             })
           );
-          fireEvent.click(
-            await screen.findByRole('button', {
-              name: 'settings.ecdsaAuthenticator settings.recoveryAuthenticatorEcdsaDescription',
-            })
-          );
           fireEvent.change(
             screen.getByPlaceholderText(
               'settings.recoveryAuthenticatorEcdsaOwner'
@@ -539,7 +504,6 @@ describe('SmartAccountPolicy async UI lifetime', () => {
         } else {
           await act(async () => undefined);
           expect(calls()).toHaveLength(1);
-          expect(setActivePasskeyRecord).not.toHaveBeenCalled();
         }
       });
 
@@ -1117,13 +1081,6 @@ describe('SmartAccountPolicy async UI lifetime', () => {
       const pending = await beginRecoveryFinalization();
       depart(reason, pending.view);
       await act(async () => pending.resolve({}));
-      expect(setActivePasskeyRecord).toHaveBeenCalledWith(
-        ACCOUNT,
-        expect.objectContaining({
-          credentialId: 'cmVwbGFjZW1lbnQ',
-          publicKey: PUBLIC_KEY,
-        })
-      );
       expect(localStorage.getItem(REPLACEMENT_KEY)).toBeNull();
       expect(mockNavigate).not.toHaveBeenCalled();
       expect(mockAlert.success).not.toHaveBeenCalled();
@@ -1375,58 +1332,33 @@ describe('SmartAccountPolicy async UI lifetime', () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
-  it('does not open a recreate prompt after a departed passkey assertion fails', async () => {
-    const p256 = getPaliModuleAddress(CHAIN_ID, 'p256-webauthn');
-    const passkey = {
-      address: p256,
-      config: {
-        credentialId: 'b2xk',
-        credentialIdHash: `0x${'55'.repeat(32)}`,
-        publicKey: PUBLIC_KEY,
-      },
-      id: 'p256-webauthn',
-      type: 'validator',
-    };
-    mockVault.accounts[
-      KeyringAccountType.SmartAccount
-    ][1].smartAccount.installedModules.push(passkey);
-    const assertion = deferred<any>();
-    (signP256WebAuthnActionHash as jest.Mock).mockReturnValue(
-      assertion.promise
-    );
-    const view = render(<SmartAccountPolicy />);
-    await act(async () => undefined);
-    const passkeyCard = screen
-      .getByText('settings.passkeyAuthenticator')
-      .closest('div.rounded-2xl')!;
-    fireEvent.click(passkeyCard.querySelector('button')!);
-    await waitFor(() => expect(signP256WebAuthnActionHash).toHaveBeenCalled());
-    setNativeEntry('/home', 'home-entry');
-    await act(async () => assertion.reject(new Error('Prompt cancelled')));
-    expect(
-      screen.queryByText('settings.smartAccountPasskeyRecreateConfirmTitle')
-    ).toBeNull();
-    expect(mockHandleLockedError).not.toHaveBeenCalled();
-    view.unmount();
-  });
-
   describe('policy approval lifetime before signing', () => {
     const prepared = (executions: unknown) => preparedExecution(executions);
-    const install = async (slow: 'gas' | 'prepare' | 'none') => {
+    beforeEach(() => {
+      mockVault.accounts.HDAccount[1] = { address: OWNER, id: 1 };
+      mockVault.accounts.HDAccount[0].address = GUARDIAN;
+    });
+    const install = async (slow: 'hydrate' | 'prepare' | 'none') => {
       const pending = deferred<any>();
       const original = mockEmitter.getMockImplementation()!;
-      (createPasskeyCredential as jest.Mock).mockResolvedValue({
-        ...PUBLIC_KEY,
-        rawId: 'bmV3',
-        credentialId: 'bmV3',
-        credentialIdHash: `0x${'66'.repeat(32)}`,
-        userHandle: 'ZnJlc2g',
-      });
+      let holdHydration = false;
+      let hydrationHeld = false;
       mockEmitter.mockImplementation((path: string[], params: any[]) => {
         if (path[1] === 'getWalletSessionGeneration')
           return Promise.resolve(mockGeneration);
-        if (path[1] === 'getSmartAccountNativeGasStatus' && slow === 'gas')
+        if (
+          path[1] === 'hydrateSmartAccount' &&
+          slow === 'hydrate' &&
+          holdHydration
+        ) {
+          hydrationHeld = true;
           return pending.promise;
+        }
+        if (
+          path[1] === 'prepareSmartAccountExecutions' &&
+          params[2]?.expectedContext?.sessionGeneration !== mockGeneration
+        )
+          return Promise.reject(new Error('PALI_TRANSACTION_CONTEXT_CHANGED'));
         if (path[1] === 'prepareSmartAccountExecutions')
           return slow === 'prepare'
             ? pending.promise
@@ -1449,16 +1381,17 @@ describe('SmartAccountPolicy async UI lifetime', () => {
       const view = render(<SmartAccountPolicy />);
       await act(async () => undefined);
       const card = screen
-        .getByText('settings.passkeyAuthenticator')
+        .getByText('settings.ecdsaAuthenticator', { selector: 'p' })
         .closest('div.rounded-2xl')!;
+      holdHydration = true;
       fireEvent.click(card.querySelector('button')!);
-      const method =
-        slow === 'prepare'
-          ? 'prepareSmartAccountExecutions'
-          : 'getSmartAccountNativeGasStatus';
       await waitFor(() =>
         expect(
-          mockEmitter.mock.calls.some(([path]) => path[1] === method)
+          slow === 'hydrate'
+            ? hydrationHeld
+            : mockEmitter.mock.calls.some(
+                ([path]) => path[1] === 'prepareSmartAccountExecutions'
+              )
         ).toBe(true)
       );
       return { pending, view };
@@ -1474,7 +1407,6 @@ describe('SmartAccountPolicy async UI lifetime', () => {
           )
         ).toBe(true)
       );
-      expect(createPasskeyCredential).toHaveBeenCalledTimes(1);
       const preparation = mockEmitter.mock.calls.find(
         ([path]) => path[1] === 'prepareSmartAccountExecutions'
       )!;
@@ -1492,11 +1424,10 @@ describe('SmartAccountPolicy async UI lifetime', () => {
       view.unmount();
     });
 
-    it('does not create credentials or sign after departing during the gas check', async () => {
-      const { pending, view } = await install('gas');
+    it('does not sign after departing during the policy read', async () => {
+      const { pending, view } = await install('hydrate');
       depart('native route', view);
-      await act(async () => pending.resolve({ hasNativeGas: true }));
-      expect(createPasskeyCredential).not.toHaveBeenCalled();
+      await act(async () => pending.resolve(metadata()));
       expect(
         mockEmitter.mock.calls.some(
           ([path]) => path[1] === 'signSmartAccountPreparedOwner'
@@ -1511,13 +1442,12 @@ describe('SmartAccountPolicy async UI lifetime', () => {
     });
 
     it('does not resume a prior signing action after an outage and reconnection', async () => {
-      const { pending, view } = await install('gas');
+      const { pending, view } = await install('hydrate');
       mockStatus = { ...mockStatus, connectionUnavailable: true };
       view.rerender(<SmartAccountPolicy />);
       mockStatus = { ...mockStatus, connectionUnavailable: false };
       view.rerender(<SmartAccountPolicy />);
-      await act(async () => pending.resolve({ hasNativeGas: true }));
-      expect(createPasskeyCredential).not.toHaveBeenCalled();
+      await act(async () => pending.resolve(metadata()));
       expect(
         mockEmitter.mock.calls.some(
           ([path]) => path[1] === 'signSmartAccountPreparedOwner'
@@ -1546,16 +1476,18 @@ describe('SmartAccountPolicy async UI lifetime', () => {
     });
 
     it.each(['account', 'network', 'native key', 'unmount', 'session'])(
-      'does not create a credential after %s changes during gas lookup',
+      'does not sign or submit after %s changes during the policy read',
       async (axis) => {
-        const { pending, view } = await install('gas');
+        const { pending, view } = await install('hydrate');
         if (axis === 'session') mockGeneration++;
         else depart(axis, view);
-        await act(async () => pending.resolve({ hasNativeGas: true }));
-        expect(createPasskeyCredential).not.toHaveBeenCalled();
+        await act(async () => pending.resolve(metadata()));
         expect(
-          mockEmitter.mock.calls.some(
-            ([path]) => path[1] === 'prepareSmartAccountExecutions'
+          mockEmitter.mock.calls.some(([path]) =>
+            [
+              'signSmartAccountPreparedOwner',
+              'submitSmartAccountExecution',
+            ].includes(path[1])
           )
         ).toBe(false);
       }
@@ -1566,7 +1498,7 @@ describe('SmartAccountPolicy async UI lifetime', () => {
       const view = render(<SmartAccountPolicy />);
       await act(async () => undefined);
       const card = screen
-        .getByText('settings.passkeyAuthenticator')
+        .getByText('settings.ecdsaAuthenticator', { selector: 'p' })
         .closest('div.rounded-2xl')!;
       fireEvent.click(card.querySelector('button')!);
       await waitFor(() =>
@@ -1574,7 +1506,6 @@ describe('SmartAccountPolicy async UI lifetime', () => {
           'settings.selectSmartAccountBeforePolicyChange'
         )
       );
-      expect(createPasskeyCredential).not.toHaveBeenCalled();
       expect(
         mockEmitter.mock.calls.some(
           ([path]) => path[1] === 'getSmartAccountNativeGasStatus'

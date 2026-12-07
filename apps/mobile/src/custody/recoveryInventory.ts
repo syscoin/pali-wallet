@@ -1,4 +1,3 @@
-import { PRIVACY_SERVICE_ORIGIN_STORAGE_KEY, normalizePrivacyServiceOrigin } from '../../../../source/shared/privacyServiceOrigin.ts';
 import { captureSLHDSAEncryptedStateEnvelope, parseSLHDSAStateStorageKey } from '../../../../source/wallet/slhDsaState.ts';
 import { captureSLHDSAProfileStateEnvelope } from '../../../../source/wallet/slhDsaStateCrypto.ts';
 import { normalizeSentryServiceSettings, parseSentrySettingsStorageKey } from '../../../../source/shared/sentrySettings.ts';
@@ -6,7 +5,6 @@ import { NATIVE_CONNECTION_STORAGE_KEY, NATIVE_CONNECTION_ADMISSION_KEY, inspect
 import { decodeConnectionRecord } from '../storage/connectionRecordKey.ts';
 import { decodeAccountRecord } from '../storage/accountRecordKey.ts';
 import { PUBLIC_SESSION_RECORD_KEY, decodePublicSessionRecord } from '../storage/publicSessionRecordKey.ts';
-import { inspectNoteDomain } from '../storage/noteDomain.ts';
 import { decodeStorageValue, STORAGE_LIMITS } from '../storage/json.ts';
 import type { OpenWalletStorage, RecoveryStorageSnapshot, WalletIdentityRead } from '../storage/types.ts';
 import { readSentrySlot, sentrySlotNetwork } from '../storage/sentryKeyDomain.ts';
@@ -17,7 +15,6 @@ import { inspectRecoveryCatalogue, WALLET_CATALOGUE_KEY } from './walletCatalogu
 import { parseNativeAccountId } from './accountIdentity.ts';
 import { inspectEvmSignedBundle } from '../../../../source/wallet/evmSignedRecords.ts';
 import { inspectUtxoSignedBundle, UTXO_SIGNED_RECORD_KEY } from '../../../../source/wallet/utxoSignedBundle.ts';
-import { inspectNativePasskeyStorageRecord } from '../smartAccount/passkeyRegistry.ts';
 
 export type RecoveryInventoryCounts = Readonly<{
   hdAccounts: number; importedKeys: number;
@@ -30,11 +27,10 @@ export type RecoveryInventory = Readonly<{
   reason: 'missing-catalogue' | 'unsupported-record' | 'invalid-record' | 'storage-unavailable' | null;
   backup: 'confirmed' | 'unconfirmed' | 'unknown';
   counts: RecoveryInventoryCounts | null;
-  privateNotes: 'not-supported' | 'requires-matching-phrase-verification';
 }>;
 const result = (status: RecoveryInventory['status'], reason: RecoveryInventory['reason'],
-  backup: RecoveryInventory['backup'], counts: RecoveryInventoryCounts | null, hasNotes = false): RecoveryInventory =>
-  Object.freeze({ status, reason, backup, counts: counts && Object.freeze(counts), privateNotes: hasNotes ? 'requires-matching-phrase-verification' : 'not-supported' });
+  backup: RecoveryInventory['backup'], counts: RecoveryInventoryCounts | null): RecoveryInventory =>
+  Object.freeze({ status, reason, backup, counts: counts && Object.freeze(counts) });
 const zero = (): RecoveryInventoryCounts => ({ hdAccounts: 0, importedKeys: 0,
   retainedSignedTransactions: 0, tokenEntries: 0, historySummaries: 0, cachedTransactions: 0, activityPreferences: 0 });
 
@@ -43,17 +39,11 @@ export function assertNativeRecordDomains(records: RecoveryStorageSnapshot['reco
   const profileId = identity?.root?.profileId ?? null;
   for (const { key, value } of records) {
     if (key === PUBLIC_SESSION_RECORD_KEY) { decodePublicSessionRecord(value); continue; }
-    if (inspectNativePasskeyStorageRecord(key, value)) continue;
     const slhKeyId = parseSLHDSAStateStorageKey(key);
     if (slhKeyId !== null) {
       const state = captureSLHDSAEncryptedStateEnvelope(decodeStorageValue(value), slhKeyId);
       const encrypted = captureSLHDSAProfileStateEnvelope(state.cipherText, slhKeyId);
       if (profileId === null || encrypted.profileId !== profileId) throw new Error('NATIVE_STORAGE_INVALID_SLH_PROFILE');
-      continue;
-    }
-    if (key === PRIVACY_SERVICE_ORIGIN_STORAGE_KEY) {
-      const origin = decodeStorageValue(value);
-      if (typeof origin !== 'string' || normalizePrivacyServiceOrigin(origin) !== origin) throw Error('NATIVE_STORAGE_INVALID_PRIVACY_SERVICE');
       continue;
     }
     if (parseSentrySettingsStorageKey(key)) {
@@ -99,14 +89,13 @@ export function inspectRecoveryInventory(snapshot: RecoveryStorageSnapshot): Rec
     catch { return result('unavailable', 'unsupported-record', backup, null); }
     if (snapshot.state.presence === 'empty') {
       if (snapshot.identity ||
-        [...records.keys()].some((key) => key !== 'utf8Error') || snapshot.notes.length || snapshot.signedRecords.length) throw new Error();
+        [...records.keys()].some((key) => key !== 'utf8Error') || snapshot.signedRecords.length) throw new Error();
       return result('empty', null, backup, zero());
     }
     if (!snapshot.identity) throw new Error();
     const rawCatalogue = records.get(WALLET_CATALOGUE_KEY);
     if (rawCatalogue === undefined) return result('unavailable', 'missing-catalogue', backup, null);
     const binding = snapshot.identity.walletBindingId;
-    inspectNoteDomain(snapshot.notes, binding, snapshot.identity.root?.profileId);
     const catalogue = inspectRecoveryCatalogue(decodeAccountRecord(rawCatalogue), binding);
     const root = snapshot.identity.root;
     if (root && (root.address !== catalogue.root.address || root.publicKey !== catalogue.root.publicKey)) throw new Error();
@@ -150,7 +139,7 @@ export function inspectRecoveryInventory(snapshot: RecoveryStorageSnapshot): Rec
         throw new Error();
       }
     }
-    return result('needs-matching-phrase-verification', null, backup, counts, snapshot.notes.length > 0);
+    return result('needs-matching-phrase-verification', null, backup, counts);
   } catch { return result('unavailable', 'invalid-record', backup, null); }
 }
 

@@ -4,7 +4,7 @@ title: Criar e recuperar smart accounts
 
 `wallet_prepareSmartAccount` cria uma conta inteligente da Pali para integrar usuários por uma dapp. A Pali deriva a conta, implanta-a pela fábrica configurada, instala o validador solicitado quando necessário, conecta a conta à dapp solicitante e grava metadados duráveis da conta no estado local da carteira.
 
-O estado local da carteira representa as contas inteligentes que a Pali pode operar. Uma conta pode usar um validador ECDSA, passkey, SLH-DSA ou composto. Um executor de recuperação por guardiões instalado separadamente pode substituir um validador após o prazo configurado.
+O estado local da carteira representa as contas inteligentes que a Pali pode operar. Um executor de recuperação por guardiões instalado separadamente pode substituir um validador após o prazo configurado. As contas inteligentes usam ECDSA, SLH-DSA ou uma combinação de validadores instalados com um limiar de aprovação.
 
 ## Estrutura da conta inteligente e da fábrica
 
@@ -12,7 +12,7 @@ O sistema de contas inteligentes tem estas partes:
 
 - **Fábrica:** calcula endereços determinísticos e implanta contas com os dados iniciais dos módulos.
 - **Conta inteligente:** executa chamadas, acompanha os módulos instalados e solicita aos validadores que aprovem assinaturas.
-- **Validadores:** Em redes configuradas, a Pali suporta ECDSA, passkeys P-256 WebAuthn, SLH-DSA e validadores compostos; os módulos compatíveis devem estar implantados e as chaves ou credenciais locais necessárias devem estar disponíveis.
+- As contas inteligentes usam ECDSA, SLH-DSA ou uma combinação de validadores instalados com um limiar de aprovação.
 - **Executores:** adicionam recursos à conta. A Pali usa a recuperação por guardiões como módulo executor.
 
 Os parâmetros de conta da fábrica incluem:
@@ -20,26 +20,25 @@ Os parâmetros de conta da fábrica incluem:
 | Parâmetro | Significado |
 | --- | --- |
 | `salt` | Salt de implantação determinístico derivado pela Pali a partir da âncora da carteira, do índice da conta, da chain e da versão da conta. |
-| `initialValidator` | Escolha um dos módulos de ECDSA, P-256 WebAuthn ou SLH-DSA configurados na fábrica. Ao fornecer uma lista de validadores iniciais, qualquer ordem é aceita e o último fica ativo. Em `wallet_prepareSmartAccount`, a Pali começa com um validador ECDSA controlado pela carteira. |
+| `initialValidator` | A fábrica aceita ECDSA e SLH-DSA como validadores iniciais. O último instalado fica ativo. A Pali implanta a conta com uma chave ECDSA da carteira e, se necessário, muda para o validador escolhido. |
 | `initData` | Dados codificados de inicialização do validador. |
 
-Após a implantação, a Pali pode instalar o validador solicitado e remover o inicial em um único lote da conta inteligente. Por isso, uma dapp pode solicitar uma conta controlada por passkey enquanto a Pali mantém determinístico o caminho da primeira implantação.
+Após a implantação, a Pali pode instalar o validador solicitado e remover o inicial em um único lote da conta inteligente.
 
-## Criar uma conta controlada por passkey
+## Criar uma conta inteligente
 
 ```js
 const smartAccount = await window.ethereum.request({
   method: 'wallet_prepareSmartAccount',
   params: [
     {
-      label: 'Pali Passkey',
-      authenticator: { id: 'p256-webauthn' },
+      label: 'Pali',
     },
   ],
 });
 ```
 
-Se a dapp omitir `authenticator`, a Pali usa o caminho de passkey por padrão. Use uma solicitação que contenha apenas o identificador, como `{ id: 'p256-webauthn' }`, e deixe a Pali selecionar ou criar a credencial controlada pela carteira. Proprietários ECDSA externos continuam usando o fluxo de confirmação explícita descrito abaixo.
+Se `authenticator` for omitido, a Pali usa uma chave ECDSA da carteira. Proprietários ECDSA externos continuam usando o fluxo de confirmação explícita descrito abaixo.
 
 ## Criar uma conta inteligente ECDSA
 
@@ -93,18 +92,6 @@ O endereço da conta inteligente é derivado da fábrica, da implementação da 
 Se o perfil do navegador, o armazenamento da extensão ou os metadados locais da conta inteligente forem perdidos, a recuperação dependerá dos módulos atuais da conta:
 
 - Contas determinísticas criadas pela Pali podem ser reconstruídas a partir da âncora da carteira, da chain, do índice da conta e da configuração da fábrica.
-- Validadores de passkey ainda exigem a credencial WebAuthn correspondente para autorizar ações futuras.
 - A recuperação por guardiões pode substituir o validador ativo após o atraso configurado se o método original de aprovação não estiver disponível.
 
 A recuperação da Pali funciona sob autocustódia. Ela não é uma porta dos fundos do servidor e não pode contornar os módulos instalados na conta.
-
-## RP ID e nome da credencial
-
-<figure>
-  <a className="pali-media-link" href="/img/screens/browser-passkey-assert.png" target="_blank" rel="noreferrer">
-  <img src="/img/screens/browser-passkey-assert.png" alt="Solicitação de asserção de passkey do navegador ou sistema operacional" />
-</a>
-  <figcaption>A recuperação e a execução exigem uma asserção WebAuthn da credencial de passkey correspondente.</figcaption>
-</figure>
-
-O navegador controla o RP ID efetivo do WebAuthn na origem da extensão, a menos que o fluxo da carteira forneça um RP ID. A Pali usa o rótulo de conta solicitado como nome e nome de exibição da credencial WebAuthn.

@@ -105,31 +105,6 @@ export async function qualifyWalletCryptoFull(
       await rejects(() => subtle.decrypt(params, key, new Uint8Array(15)), 'TypeError');
     });
   }
-  await run('backup-pbkdf2-derived-key', async () => {
-    const vector = vectors.pbkdf2[2]!;
-    const material = await subtle.importKey('raw', unhex(vector.passwordUtf8Hex), 'PBKDF2', false, ['deriveKey']);
-    const derived = await subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-512', salt: unhex(vector.saltHex), iterations: 900000 }, material,
-      { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-    const reference = await subtle.importKey('raw', unhex(vector.expectedHex), 'AES-GCM', false, ['encrypt']);
-    const params = { name: 'AES-GCM', iv: new Uint8Array(12), additionalData: new Uint8Array(64) };
-    const plaintext = new Uint8Array([1, 2, 3]);
-    const expected = await subtle.encrypt(params, reference, plaintext);
-    same(await subtle.encrypt(params, derived, plaintext), hex(expected));
-    await rejects(() => subtle.exportKey('raw', derived), 'NotSupportedError');
-  });
-  await run('backup-eight-mib-boundary', async () => {
-    const params = { name: 'AES-GCM', iv: new Uint8Array(12), additionalData: new Uint8Array(64) };
-    const key = await subtle.importKey('raw', new Uint8Array(32), 'AES-GCM', false, ['encrypt', 'decrypt']);
-    const plaintext = new Uint8Array(8 * 1024 * 1024).fill(0x37);
-    const encrypted = await subtle.encrypt(params, key, plaintext);
-    const decrypted = new Uint8Array(await subtle.decrypt(params, key, encrypted));
-    if (encrypted.byteLength !== plaintext.length + 16 || decrypted.length !== plaintext.length || decrypted.some((byte) => byte !== 0x37))
-      throw new Error('Large payload mismatch');
-    plaintext.fill(0); decrypted.fill(0); new Uint8Array(encrypted).fill(0);
-    await rejects(() => subtle.encrypt(params, key, new Uint8Array(8 * 1024 * 1024 + 1)), 'RangeError');
-    await rejects(() => subtle.decrypt(params, key, new Uint8Array(8 * 1024 * 1024 + 17)), 'RangeError');
-    await rejects(() => subtle.digest('SHA-256', new Uint8Array(1024 * 1024 + 1)), 'RangeError');
-  });
   await run('random-view-boundaries', async () => {
     const padded = new Uint8Array(40).fill(0x7e);
     const view = padded.subarray(4, 36);

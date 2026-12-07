@@ -13,7 +13,6 @@ const ids = [
   'compositeValidator',
   'ecdsaValidator',
   'guardianRecoveryModule',
-  'p256WebAuthnValidator',
   'slhDsaValidator',
   'slhDsaVerifier',
   'accountImplementation',

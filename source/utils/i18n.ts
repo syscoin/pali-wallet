@@ -2,8 +2,6 @@
 import i18next from 'i18next';
 import { initReactI18next } from 'react-i18next';
 
-// Keep navigation labels in the base resources; the lazy Privacy route
-// hydrates its own copy from packaged locale fragments.
 import {
   DEFAULT_PALI_LANGUAGE,
   PALI_LANGUAGE_OPTIONS,

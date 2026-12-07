@@ -60,4 +60,4 @@ Pali valida la estructura de datos tipados antes de mostrar el popup de firma. L
 
 ## Cuentas inteligentes y firma
 
-Las cuentas inteligentes de Pali aprueban transacciones y flujos de firma mediante el módulo validador activo. El usuario aún aprueba en Pali. Si el validador usa passkey, el navegador o el sistema operativo también muestra un prompt WebAuthn.
+Las cuentas inteligentes de Pali aprueban transacciones y flujos de firma mediante el módulo validador activo. El usuario aún aprueba en Pali.

@@ -9,7 +9,7 @@ import {
   captureNativeSentryInput,
   readNativeSentryMessage,
   NATIVE_SENTRY_MESSAGE_LIMIT,
-} from '../../../source/scripts/privacyProver/nativeSentryProtocol.ts';
+} from '../../../source/scripts/sentryCrypto/nativeSentryProtocol.ts';
 import type {
   SentryCryptoJob,
   SentryCryptoResult,

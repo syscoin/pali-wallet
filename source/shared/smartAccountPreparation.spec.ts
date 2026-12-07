@@ -5,6 +5,7 @@ import {
   projectSmartAccountPreparationResult,
   resolveSmartAccountPreparationTarget,
   SmartAccountPreparationError,
+  validateSmartAccountPreparationRequest,
 } from './smartAccountPreparation';
 
 const owner = '0x1111111111111111111111111111111111111111';
@@ -14,43 +15,67 @@ const resolve = (
   slhDsaSupported = true
 ) => resolveSmartAccountPreparationTarget(selected, { slhDsaSupported });
 
-it('selects the existing truthy authenticator precedence and P256 default without validating for presentation', () => {
-  const first = { id: 'future-validator' },
-    second = { id: 'ecdsa' },
-    third = { id: 'slh-dsa' };
-  expect(
-    getRequestedSmartAccountAuthenticator({
-      authenticator: first,
-      initialAuthenticator: second,
-      policy: { authenticator: third },
-    })
-  ).toBe(first);
-  expect(
-    getRequestedSmartAccountAuthenticator({
-      initialAuthenticator: second,
-      policy: { authenticator: third },
-    })
-  ).toBe(second);
-  expect(
-    getRequestedSmartAccountAuthenticator({ policy: { authenticator: third } })
-  ).toBe(third);
-  expect(getRequestedSmartAccountAuthenticator({})).toEqual({
-    id: 'p256-webauthn',
-  });
-  expect(
-    getRequestedSmartAccountAuthenticator({
-      authenticator: null as never,
-      initialAuthenticator: second,
-    })
-  ).toBe(second);
-  const empty = {};
-  expect(
-    getRequestedSmartAccountAuthenticator({
-      authenticator: empty,
-      initialAuthenticator: second,
-    })
-  ).toBe(empty);
-  expect(() => resolve(first)).toThrow('PREPARE_FAILED');
+it('defaults only an omitted authenticator and canonicalizes each supported alias', () => {
+  expect(validateSmartAccountPreparationRequest({})).toEqual({});
+  expect(getRequestedSmartAccountAuthenticator({})).toEqual({ id: 'ecdsa' });
+  const authenticator = { id: 'slh-dsa' };
+  for (const request of [
+    { authenticator },
+    { initialAuthenticator: authenticator },
+    { policy: { authenticator } },
+  ]) {
+    expect(
+      validateSmartAccountPreparationRequest({ label: 'Desk', ...request })
+    ).toEqual({ label: 'Desk', authenticator });
+    expect(getRequestedSmartAccountAuthenticator(request)).toEqual(
+      authenticator
+    );
+  }
+});
+
+it('accepts equivalent policies across aliases after normalizing addresses and threshold', () => {
+  const first = { id: 'ecdsa', config: { owners: [otherOwner, owner] } };
+  const equivalent = {
+    id: 'ecdsa',
+    config: { owners: [getAddress(otherOwner), owner], threshold: 1 },
+  };
+  const request = {
+    authenticator: first,
+    initialAuthenticator: equivalent,
+    policy: { authenticator: first },
+  };
+  const canonical = validateSmartAccountPreparationRequest(request);
+  expect(canonical).toEqual({ authenticator: equivalent });
+  expect(getRequestedSmartAccountAuthenticator(request)).toEqual(equivalent);
+  first.config.owners.reverse();
+  expect(canonical.authenticator).toEqual(equivalent);
+});
+
+it('rejects different methods, owners, thresholds or signing order before either host can use a policy', () => {
+  const policy = {
+    id: 'ecdsa',
+    config: { owners: [owner, otherOwner], threshold: 1 },
+  };
+  for (const conflict of [
+    { id: 'slh-dsa' },
+    { id: 'ecdsa' },
+    { id: 'ecdsa', config: { owners: [owner] } },
+    { id: 'ecdsa', config: { owners: [owner, otherOwner], threshold: 2 } },
+    { id: 'ecdsa', config: { owners: [otherOwner, owner] } },
+  ]) {
+    for (const request of [
+      { authenticator: policy, initialAuthenticator: conflict },
+      { initialAuthenticator: policy, policy: { authenticator: conflict } },
+      { authenticator: conflict, policy: { authenticator: policy } },
+    ]) {
+      expect(() => validateSmartAccountPreparationRequest(request)).toThrow(
+        'PREPARE_FAILED'
+      );
+      expect(() =>
+        resolve(getRequestedSmartAccountAuthenticator(request))
+      ).toThrow('PREPARE_FAILED');
+    }
+  }
 });
 
 it('keeps default ECDSA separate from an explicit owner/threshold target', () => {
@@ -111,41 +136,45 @@ it('rejects normalized duplicate owners and preserves address validation before 
   ).toThrow();
 });
 
-it.each([undefined, null])(
-  'permits only wallet-acquired P256 credentials (config %p)',
-  (config) => {
-    expect(resolve({ id: 'p256-webauthn', config })).toEqual({
-      id: 'p256-webauthn',
-    });
+it.each([{}, { config: null }, { config: { publicKey: {} } }])(
+  'rejects an explicit on-chain passkey in any supported request shape',
+  (options) => {
+    const unsupported = { id: 'p256-webauthn', ...options };
+    for (const request of [
+      { authenticator: unsupported },
+      { initialAuthenticator: unsupported },
+      { policy: { authenticator: unsupported } },
+      {
+        authenticator: { id: 'ecdsa' },
+        policy: { authenticator: unsupported },
+      },
+    ]) {
+      expect(() =>
+        resolve(getRequestedSmartAccountAuthenticator(request))
+      ).toThrow('PREPARE_FAILED');
+    }
   }
 );
 
-it.each([
-  {},
-  false,
-  '',
-  0,
-  {
-    credentialIdHash: 'remote-id',
-    publicKey: { x: 'remote-x', y: 'remote-y' },
-  },
-])('refuses every non-null supplied P256 config: %p', (config) => {
-  expect(() => resolve({ id: 'p256-webauthn', config })).toThrow(
-    'EXTERNAL_PASSKEY_UNSUPPORTED'
-  );
-});
-
-it.each([undefined, null, false, 0, ''])(
-  'retains wallet-owned SLH provisioning admission for absent/falsy config: %p',
-  (config) => {
-    expect(resolve({ id: 'slh-dsa', config })).toEqual({ id: 'slh-dsa' });
-    expect(() => resolve({ id: 'slh-dsa', config }, false)).toThrow(
+it.each([null, false, 0, {}, []])(
+  'rejects a non-string account label before approval: %p',
+  (label) => {
+    expect(() => validateSmartAccountPreparationRequest({ label })).toThrow(
       'PREPARE_FAILED'
     );
   }
 );
 
+it('admits a wallet-managed SLH signer only when supported', () => {
+  expect(resolve({ id: 'slh-dsa' })).toEqual({ id: 'slh-dsa' });
+  expect(() => resolve({ id: 'slh-dsa' }, false)).toThrow('PREPARE_FAILED');
+});
+
 it.each([
+  null,
+  false,
+  0,
+  '',
   {},
   [],
   { keyId: 'remote-key', pkSeed: 'remote-seed', pkRoot: 'remote-root' },

@@ -246,7 +246,7 @@ it.each(['HDAccount', 'Ledger', 'Trezor'] as const)(
                   sdk: f.sdk,
                 }),
             },
-            p256WebAuthn: null,
+
             slhDsa: null,
           },
         });

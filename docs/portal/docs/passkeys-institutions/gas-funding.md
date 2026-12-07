@@ -2,7 +2,7 @@
 title: Gas and funding
 ---
 
-Pali smart accounts are contract accounts, so the account authorization and the gas payer are separate concerns. A passkey or validator approval authorizes the smart account action. A funded wallet account still pays the network fee for deploying the account, installing modules, scheduling recovery, or executing calls.
+Pali smart accounts are contract accounts, so the account authorization and the gas payer are separate concerns. The active validator authorizes the action. A funded wallet account still pays the network fee for deploying the account, installing modules, scheduling recovery, or executing calls.
 
 ## Current model
 
@@ -13,7 +13,7 @@ The current Pali smart-account flow uses wallet-paid gas:
 - `wallet_sendCalls` batches are authorized by the active smart-account validator and submitted as one transaction.
 - Guardian recovery start/finalize transactions are sent by a local gas payer or guardian account.
 
-This means a user can approve with a passkey, but the wallet usually still needs native gas on the active chain unless a configured paymaster flow is available.
+The wallet usually needs native gas on the active chain unless a configured paymaster flow is available.
 
 ## zkSYS paymaster gas on configured networks
 

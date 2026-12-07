@@ -138,10 +138,9 @@ it.each(locales)(
         'Your saved accounts and settings stay on this device.'
       );
       expect(observed).toContain(
-        'Keep separate backups of imported keys and notes for a new or lost device.'
+        'Keep a separate backup of imported keys for a new or lost device.'
       );
       expect(observed).toContain('Recovery does not move funds.');
-      expect(observed).not.toContain('deletes saved private notes');
     }
     expect(mockEmitter).not.toHaveBeenCalled();
   }

@@ -12,7 +12,7 @@ Pali Smart Accounts und der SLH-DSA-Validator sind fruehe Infrastruktur. Beginne
 
 ## Was sich aendert
 
-Bei einem normalen EVM-Konto kontrolliert ein ECDSA-Private-Key die Adresse. Bei einem Smart Account ist die Adresse ein Vertrag, und ein Validator entscheidet, was als Genehmigung zaehlt. Dieser Validator kann ECDSA, Passkey, eine zusammengesetzte Richtlinie oder SLH-DSA sein.
+Bei einem normalen EVM-Konto kontrolliert ein ECDSA-Private-Key die Adresse. Bei einem Smart Account ist die Adresse ein Vertrag, und ein Validator entscheidet, was als Genehmigung zaehlt. Smart Accounts verwenden ECDSA, SLH-DSA oder eine Kombination installierter Validatoren mit einer festgelegten Freigabeschwelle.
 
 Was gleich bleibt:
 
@@ -24,7 +24,7 @@ Was gleich bleibt:
 Was sich aendert:
 
 - Die Einrichtung dauert laenger, weil Pali einen lokalen Cache vorbereitet.
-- Signieren kann laenger dauern als ECDSA oder Passkeys.
+- Das Signieren mit SLH-DSA kann länger dauern als mit ECDSA.
 - Der lokale Signiererzustand muss auf dem Geraet verfuegbar sein oder neu erzeugt werden.
 
 ## Aktivierung

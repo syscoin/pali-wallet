@@ -16,8 +16,8 @@ A self-custody wallet for Bitcoin, Syscoin and supported EVM and UTXO networks. 
 - **Assets and activity:** native coins, ERC-20 tokens, ERC-721/ERC-1155 collectibles and Syscoin assets, with network-aware balances, transaction details and explorer links. The EVM portfolio can span the selected account’s added networks.
 - **Transfers and recovery:** exact amounts, fee review, advanced nonce selection, eligible Speed Up/Cancel actions and retained signed transactions for reviewed retry after an interrupted submission.
 - **Connected apps:** the extension’s injected provider and mobile WalletConnect, with origin/account/network permissions and explicit transaction and signature reviews.
-- **Hardware and smart accounts:** Ledger and Trezor integrations, supported validator combinations, passkeys and guardian recovery. Availability depends on the device, transport, account policy and network.
-- **Private notes and Sentry:** note backup/restore and supported privacy-pool operations, plus Sentry keys and linked-node controls on configured networks.
+- **Hardware and smart accounts:** Ledger and Trezor integrations, supported validator combinations, and guardian recovery. Availability depends on the device, transport, account policy and network.
+- **Sentry:** Sentry keys and linked-node controls on configured networks.
 
 Both apps reuse shared account, amount, transaction, recovery and network-validation logic. Platform adapters handle browser permissions, native storage, device authentication and hardware transport.
 
@@ -90,6 +90,6 @@ The extension and mobile marketing version stays at **5.0.0** during v5 developm
 
 Mobile sensitive software operations require OS-enforced authorization; normal public wallet browsing does not decrypt the signing root. Extension vault access uses a password, with optional local passkey unlock. Mobile signing runs in the app process. Encryption and OS-protected credentials protect its keys at rest.
 
-Read the [privacy and safety guide](https://docs.paliwallet.com/docs/users/privacy-and-safety) and [mobile security requirements](apps/mobile/SECURITY.md). Never include a recovery phrase, private key, private note or password in an issue or support message. For security concerns, contact [pali@syscoin.org](mailto:pali@syscoin.org) privately.
+Read the [privacy and safety guide](https://docs.paliwallet.com/docs/users/privacy-and-safety) and [mobile security requirements](apps/mobile/SECURITY.md). Never include a recovery phrase, private key or password in an issue or support message. For security concerns, contact [pali@syscoin.org](mailto:pali@syscoin.org) privately.
 
 Pali Wallet is available under the [MIT license](LICENSE). The browser extension originally used [web-extension-starter](https://github.com/abhijithvijayan/web-extension-starter).

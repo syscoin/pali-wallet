@@ -361,7 +361,7 @@ export function NativeSentryNodes({ networkLabel, open, onBack }: Props) {
                 </Text>
               )}
               <Button
-                title={busy ? t("privacy.checking") : t("mobile.sentryViews.reviewNode")}
+                title={busy ? t("mobile.common.checking") : t("mobile.sentryViews.reviewNode")}
                 disabled={busy || !registrationValid}
                 onPress={() => {
                   const value = registrationId;

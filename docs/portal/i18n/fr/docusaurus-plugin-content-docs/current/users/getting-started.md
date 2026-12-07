@@ -49,4 +49,4 @@ Utilisez les comptes UTXO pour Syscoin UTXO et les flux de transaction de style 
 
 ## Comptes intelligents
 
-Les comptes intelligents sont des comptes de contrat contrôlés par des modules. Pali peut créer des comptes contrôlés par un validateur de passkey, un validateur ECDSA du portefeuille ou une politique de gestion partagée. Ils sont utiles pour l’intégration aux dapps, les actions groupées et la récupération par des gardiens. Certains comptes intelligents sont contrefactuels jusqu’à leur première transaction de déploiement.
+Les comptes intelligents sont des comptes de contrat contrôlés par des modules. Pali peut créer des comptes contrôlés par un validateur ECDSA du portefeuille ou une politique de gestion partagée. Ils sont utiles pour l’intégration aux dapps, les actions groupées et la récupération par des gardiens. Certains comptes intelligents sont contrefactuels jusqu’à leur première transaction de déploiement.

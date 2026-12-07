@@ -105,8 +105,8 @@ test('reservation refusal creates no receipt and never invokes Expo or source as
   assert.equal(existsSync(join(f.root, '.pali-build', 'build-47.json')), false);
 });
 
-test('failed proof-asset preparation releases the lock and retains its consumed reservation', async t => {
-  const f = fixture(t), failure = Error('proof assets unavailable');
+test('failed Sentry asset preparation releases the lock and retains its consumed reservation', async t => {
+  const f = fixture(t), failure = Error('Sentry assets unavailable');
   f.ports.prepareAssets = async () => { throw failure; };
   await assert.rejects(runNativeBuild(['ios'], f.ports), error => error === failure);
   assert.equal(f.reservations.length, 1); assert.equal(f.executions.length, 0);

@@ -95,7 +95,6 @@ export async function signSmartAccountEcdsaOperation({
           return signOwner(entry.address, digest, entry.owner);
         },
       },
-      p256WebAuthn: null,
       slhDsa: null,
     },
   });

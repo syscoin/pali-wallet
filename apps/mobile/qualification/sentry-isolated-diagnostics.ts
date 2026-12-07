@@ -1,4 +1,4 @@
-import { readNativeExecutionCode, readNativeExecutionTiming, type NativeExecutionCode, type NativeExecutionTiming } from '../../../source/scripts/privacyProver/nativeExecutionDiagnostic.ts';
+import { readNativeExecutionCode, readNativeExecutionTiming, type NativeExecutionCode, type NativeExecutionTiming } from '../../../source/scripts/sentryCrypto/nativeExecutionDiagnostic.ts';
 
 export const SENTRY_ISOLATED_STEPS = Object.freeze([
   'operator-import', 'service-sign', 'service-verify', 'owner-sign', 'owner-verify',
@@ -10,7 +10,6 @@ const CODES = Object.freeze([
   'QUALIFICATION_SENTRY_SHAKE_PUBLIC_KEY_FAILED',
   'QUALIFICATION_SENTRY_SHAKE_SERVICE_FAILED',
   'QUALIFICATION_SENTRY_SHAKE_OWNER_FAILED',
-  'PRIVATE_PROOF_QUALIFICATION_INACTIVE',
   'unrecognized',
 ] as const);
 type Code = (typeof CODES)[number];

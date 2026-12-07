@@ -6,7 +6,7 @@ Pali 스마트 계정은 account infrastructure로 다뤄야 합니다. Contract
 
 ## 체크리스트
 
-- 어떤 validator가 계정을 제어하는지 결정합니다: passkey, ECDSA, composite 또는 recovery.
+- 스마트 계정은 ECDSA, SLH-DSA 또는 설치된 검증기를 조합한 임계값 정책으로 작업을 승인합니다.
 - External ECDSA owners는 high risk로 다룹니다.
 - Guardians, threshold, recovery delay를 정의합니다.
 - Gas payer에 자금을 유지합니다.

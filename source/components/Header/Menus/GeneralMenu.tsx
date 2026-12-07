@@ -232,17 +232,6 @@ export const GeneralMenu: React.FC<IGeneralMenuProps> = ({
                   <Menu.Item>
                     <button
                       type="button"
-                      onClick={() => handleSettingsNavigation('/privacy')}
-                      className={MENU_ACTION_CLASS_NAME}
-                    >
-                      <LockIconSvg className="text-brand-white" />
-                      <span>{t('privacy.title')}</span>
-                    </button>
-                  </Menu.Item>
-
-                  <Menu.Item>
-                    <button
-                      type="button"
                       onClick={() =>
                         handleSettingsNavigation('/settings/sentry')
                       }

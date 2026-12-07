@@ -16,6 +16,6 @@ title: 이전 Pali 버전에서 업그레이드
 8. 새 wallet password를 설정합니다.
 9. 예상한 account와 network를 확인합니다.
 
-## Migration 후 passkey 계정
+## 스마트 계정
 
-Pali smart account는 이전 docs보다 새로운 기능입니다. passkey 계정을 사용했고 local metadata가 없다면 Settings의 passkey recovery flow를 사용하세요. 복구에는 같은 authenticator credential이 필요할 수 있습니다.
+스마트 계정의 로컬 데이터가 없으면 설정에서 스마트 계정 복구를 여세요. 새 작업을 승인하려면 활성 서명 키 또는 미리 설정된 가디언 복구 수단이 필요합니다.

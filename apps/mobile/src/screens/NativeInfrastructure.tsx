@@ -27,7 +27,7 @@ const emptySubscribe = () => () => {};
 /** Each presentation owns one bounded host; no pending open can adopt a replacement mount. */
 const setupPurpose: Record<string, string> = {
   entryPoint: 'mobile.infrastructure.purposeProcessTransactions', accountImplementation: 'mobile.infrastructure.purposeCreateAccounts',
-  ecdsaValidator: 'mobile.infrastructure.purposeWalletOwners', p256WebAuthnValidator: 'mobile.infrastructure.purposePasskeys',
+  ecdsaValidator: 'mobile.infrastructure.purposeWalletOwners',
   slhDsaVerifier: 'mobile.infrastructure.purposeVerifyPostQuantum', slhDsaValidator: 'mobile.infrastructure.purposePostQuantumKeys',
   compositeValidator: 'mobile.infrastructure.purposeCombineMethods', guardianRecoveryModule: 'mobile.infrastructure.purposeGuardianRecovery',
   factory: 'mobile.infrastructure.purposeDeployAccounts', multicall3: 'mobile.infrastructure.purposeReadAccounts',

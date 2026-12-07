@@ -15,6 +15,7 @@ import {
   normalizeSmartAccountModuleRequest,
   SmartAccountModuleRequestError,
 } from '../../../../shared/smartAccountModuleRequest.ts';
+import { validateSmartAccountPreparationRequest } from '../../../../shared/smartAccountPreparation.ts';
 import { getController } from 'scripts/Background';
 import cleanErrorStack from 'utils/cleanErrorStack';
 import {
@@ -110,6 +111,22 @@ export const methodRequest = async (
     !Array.isArray(data.params)
   ) {
     data.params = [data.params];
+  }
+
+  if (data.method === 'wallet_prepareSmartAccount') {
+    if (data.params === null || (data.params?.length ?? 0) > 1)
+      throw ethErrors.rpc.invalidParams('Expected one smart account request');
+    try {
+      data.params = [
+        validateSmartAccountPreparationRequest(
+          data.params?.length ? data.params[0] : {}
+        ),
+      ];
+    } catch {
+      throw ethErrors.rpc.invalidParams(
+        'Invalid smart account request. Supported authenticators are ecdsa and slh-dsa.'
+      );
+    }
   }
 
   // Reject malformed module fields before account selection or approval UI.

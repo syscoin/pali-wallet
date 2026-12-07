@@ -50,4 +50,4 @@ Pali utilise JSON-RPC, EIP-1193, EIP-1474 et des erreurs propres au portefeuille
 - Traitez `4001` comme une annulation utilisateur normale.
 - Traitez `4101` comme une invitation à guider l'utilisateur vers la bonne famille de réseau.
 - Ne réessayez pas les requêtes bloquantes dans une boucle serrée. Pali protège les utilisateurs contre le spam de popups.
-- Affichez un texte actionnable pour les échecs de sponsor passkey, surtout en mode sponsor requis.
+- Affichez un texte actionnable pour les échecs de sponsor, surtout en mode sponsor requis.

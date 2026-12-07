@@ -60,8 +60,6 @@ Pali validates typed data structure before showing the signing popup. Dapps shou
 
 ## Smart accounts and signing
 
-Pali smart accounts approve transactions and signing flows through the active validator module. The user still approves in Pali. If the validator is passkey-based, the browser or operating system also shows a WebAuthn prompt.
+Pali smart accounts approve transactions and signing flows through the active validator module. The user still approves in Pali.
 
 For normal transactions and `wallet_sendCalls`, Pali prepares the smart-account execution, obtains validator authorization over the action hash, checks execution targets against the wallet blacklist, and submits the smart-account transaction.
-
-For passkey-specific `eth_signTypedData_v4` requests, Pali can return an ABI-encoded WebAuthn proof for the requested action hash instead of an ECDSA EOA signature. Dapps should use explicit passkey typed-data fields such as `actionHash` and a passkey-specific primary type, then submit or fund the resulting on-chain transaction themselves.

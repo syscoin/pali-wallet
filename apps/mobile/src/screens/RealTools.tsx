@@ -9,8 +9,8 @@ import type { NativePairingEntry } from '../connections/pairingLinks';
 import type { NativeConnectionsView } from '../connections/types';
 import { NativeConnections } from './NativeConnections';
 
-export function RealTools({ accountLabel, networkLabel, watchOnly, onAccounts, onNetworks, onPrivateNotes, onSentryKeys, onBack, navigation, guardianRecovery, onGuardianClose, initialGuardianScope, onGuardianOpened, connections, incomingPairing, onPairingHandled, initialScan, onScanStarted, onScanFinished }: {
-  accountLabel: string; networkLabel: string; watchOnly: boolean; onAccounts(): void; onNetworks?: () => void; onPrivateNotes?: () => void; onSentryKeys?: () => void; onBack(): void;
+export function RealTools({ accountLabel, networkLabel, watchOnly, onAccounts, onNetworks, onSentryKeys, onBack, navigation, guardianRecovery, onGuardianClose, initialGuardianScope, onGuardianOpened, connections, incomingPairing, onPairingHandled, initialScan, onScanStarted, onScanFinished }: {
+  accountLabel: string; networkLabel: string; watchOnly: boolean; onAccounts(): void; onNetworks?: () => void; onSentryKeys?: () => void; onBack(): void;
   navigation: ShellLeafNavigation; guardianRecovery?: WatchGuardianRecoveryTool; onGuardianClose?(): void;
   initialGuardianScope?: string | null; onGuardianOpened?(): void;
   connections?: NativeConnectionsView;
@@ -56,12 +56,11 @@ export function RealTools({ accountLabel, networkLabel, watchOnly, onAccounts, o
     <Card><Row title={t('mobile.accounts.title')} subtitle={watchOnly ? t('mobile.tools.watchAccounts') : t('mobile.tools.walletAccounts')} icon="wallet" onPress={onAccounts} />
       {onNetworks && <Row title={t('mobile.tools.network')} subtitle={t('mobile.tools.chooseNetwork')} icon="globe" onPress={onNetworks} />}
       {connections && <Row title={t('mobile.tools.connections')} subtitle={t('mobile.tools.connectionsBody')} icon="globe" onPress={() => { navigation.beginNavigation(); setPane({ kind: 'connections' }); }} />}
-      <Row title={t('mobile.tools.checkSite')} subtitle={t('mobile.tools.checkSiteBody')} icon="shield" onPress={() => { navigation.beginNavigation(); setPane({ kind: 'lookup' }); }} last={!onPrivateNotes && !guardianRecovery && watchOnly} />
+      <Row title={t('mobile.tools.checkSite')} subtitle={t('mobile.tools.checkSiteBody')} icon="shield" onPress={() => { navigation.beginNavigation(); setPane({ kind: 'lookup' }); }} last={!guardianRecovery && watchOnly} />
       {guardianRecovery && <Row title={t('mobile.tools.guardian')} subtitle={t('mobile.tools.guardianBody')} icon="shield" onPress={() => {
         navigation.beginNavigation();
         setPane({ kind: 'guardian', scope: guardianRecovery.scope, lifetime: new AbortController() });
-      }} last={!onPrivateNotes && watchOnly} />}
-      {onPrivateNotes && <Row title={t('mobile.tools.notes')} subtitle={t('mobile.tools.notesBody')} icon="lock" onPress={onPrivateNotes} last={watchOnly} /> }
+      }} last={watchOnly} />}
       {!watchOnly && <Row title={t('mobile.tools.sentry')} subtitle={onSentryKeys ? t('mobile.tools.sentryBody') : t('mobile.tools.sentryUnavailable')} icon="shield" onPress={onSentryKeys} last />}</Card>
     {watchOnly && <Notice title={t('mobile.tools.publicTitle')} body={t('mobile.tools.publicBody')} />}
     <Text style={{ color: colors.muted, fontSize: 14, lineHeight: 22 }}>{t('mobile.tools.receiveHint')}</Text>

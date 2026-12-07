@@ -224,7 +224,7 @@ export function NativeTransactionReviewScreen({ review, controller, ledgerConnec
         {transfer && transaction?.value !== '0' && <View style={s.fact}><Text style={s.factLabel}>{t('mobile.dappConsent.transactionReview.alsoSending')}</Text><Text style={[s.factValue, s.factText]}>{amount(transaction!.value)}</Text></View>}
         <View style={s.fact}><Text style={s.factLabel}>{t('transactions.replay.network')}</Text><Text style={[s.factValue, s.factText]}>{t('mobile.dappConsent.transactionReview.networkChain', { network: review.networkLabel, chainId: review.chainId })}</Text></View>
         <View style={s.fact}><Text style={s.factLabel}>{t('transactions.replay.maximumFee')}</Text><Text selectable style={[s.factValue, s.factText]}>{feeLabel}</Text></View>
-        {!preparationFailed && !retryPreparation && review.maximumTotalUnits !== null && <View style={[s.fact, s.lastFact]}><Text style={s.factLabel}>{transfer || transaction?.data !== '0x' ? t('mobile.dappConsent.transactionReview.maximumDebit', { symbol: review.symbol }) : t('privacy.deposit.total')}</Text><Text selectable style={[s.factValue, s.factText]}>{amount(review.maximumTotalUnits)}</Text></View>}
+        {!preparationFailed && !retryPreparation && review.maximumTotalUnits !== null && <View style={[s.fact, s.lastFact]}><Text style={s.factLabel}>{transfer || transaction?.data !== '0x' ? t('mobile.dappConsent.transactionReview.maximumDebit', { symbol: review.symbol }) : t('mobile.common.maximumTotal')}</Text><Text selectable style={[s.factValue, s.factText]}>{amount(review.maximumTotalUnits)}</Text></View>}
       </Card>
     {transaction && <>
       {showFeeChoices && comparison && (

@@ -20,10 +20,4 @@ For a regular installation, follow the store link in the installation guide. ZIP
 - [UTXO and Syscoin API](https://docs.paliwallet.com/docs/utxo-syscoin-api/overview)
 - [Smart accounts and passkeys](https://docs.paliwallet.com/docs/passkeys-institutions/overview)
 
-## Implementation notes
-
-- [Private-note storage and imports](privacy-note-import.md)
-- [Privacy-pool synchronization](privacy-pool-sync.md)
-- [Private transactions](privacy-transactions.md)
-
 For portal development, translations, and production preview instructions, see the [portal README](portal/README.md).

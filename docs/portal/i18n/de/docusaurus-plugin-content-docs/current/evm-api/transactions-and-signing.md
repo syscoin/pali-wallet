@@ -60,4 +60,4 @@ Pali validiert die typed data-Struktur, bevor das Signatur-Popup angezeigt wird.
 
 ## Smart Accounts und Signatur
 
-Pali Smart Accounts geben Transaktionen und Signatur-Flows über das aktive Validator-Modul frei. Der Benutzer bestätigt weiterhin in Pali. Wenn der Validator passkey-basiert ist, zeigt der Browser oder das Betriebssystem zusätzlich einen WebAuthn-Prompt.
+Pali Smart Accounts geben Transaktionen und Signatur-Flows über das aktive Validator-Modul frei. Der Benutzer bestätigt weiterhin in Pali.

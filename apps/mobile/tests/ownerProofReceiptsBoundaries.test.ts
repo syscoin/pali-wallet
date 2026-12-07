@@ -46,7 +46,6 @@ function fixture() {
   };
   const plan = getSmartAccountSigningPlan(metadata, {
     ecdsa: owners,
-    p256WebAuthn: false,
     slhDsa: false,
   });
   assert(plan, 'The actual shared plan must select both configured ECDSA owners');

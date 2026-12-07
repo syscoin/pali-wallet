@@ -28,7 +28,7 @@ Cette référence résume les méthodes publiques exposées aux dapps, document�
 | `wallet_watchAsset` | EVM | Demander le suivi d'un actif. | Oui |
 | `wallet_addEthereumChain` | EVM | Ajouter une chaîne EVM. | Oui |
 | `wallet_switchEthereumChain` | EVM | Changer de chaîne EVM. | Oui |
-| `wallet_prepareSmartAccount` | EVM | Créer et déployer un compte intelligent passkey. | Oui |
+| `wallet_prepareSmartAccount` | EVM | Créer un compte intelligent | Oui |
 | `wallet_sendCalls` | EVM | Envoyer une requête groupée EIP-5792. | Oui |
 | `wallet_getCapabilities` | EVM | Lire les capacités du compte. | Non |
 | `wallet_getCallsStatus` | EVM | Résout un batch envoyé en statut EIP-5792 + receipts. | Non |

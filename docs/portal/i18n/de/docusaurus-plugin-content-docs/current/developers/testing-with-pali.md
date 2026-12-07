@@ -12,7 +12,7 @@ Die Syscoin-Test-dapp wird hier gehostet:
 https://syscoin-test-dapp.vercel.app/
 ```
 
-Sie umfasst Pali-Passkey-Flows, `wallet_prepareSmartAccount`, `wallet_sendCalls`, ERC-20-Allowance-Batch-Erzeugung und gängige Wallet-Requests.
+Sie umfasst `wallet_prepareSmartAccount`, `wallet_sendCalls`, ERC-20-Allowance-Batch-Erzeugung und gängige Wallet-Requests.
 
 ## Lokale Test-dapp
 
@@ -36,11 +36,11 @@ yarn dev:chrome
 
 Laden Sie anschließend `build/chrome` über die Entwicklerseite für Browser-Erweiterungen.
 
-## Passkey-Test-Checkliste
+## Tests für Smart Accounts
 
 1. Verbinden Sie Pali über die Standard-Provider-Auswahl.
-2. Erstellen oder stellen Sie einen Passkey-Account mit deaktiviertem Sponsoring wieder her.
-3. Fundieren oder deployen Sie den Passkey-Account, falls Ihr Test dies erfordert.
+2. Erstellen Sie einen Smart Account oder stellen Sie einen vorhandenen wieder her.
+3. Stellen Sie das Konto bereit und finanzieren Sie es, falls der Test dies erfordert.
 4. Erstellen Sie einen ERC-20-Approve-plus-`transferFrom`-Batch.
 5. Senden Sie den Batch mit `wallet_sendCalls`.
-6. Bestätigen Sie, dass die Wallet decodierte calldata und eine einzelne WebAuthn-Freigabe für den Passkey-Batch zeigt.
+6. Prüfen Sie die dekodierten Aufrufe und bestätigen Sie den gesamten Stapel einmal in Pali.

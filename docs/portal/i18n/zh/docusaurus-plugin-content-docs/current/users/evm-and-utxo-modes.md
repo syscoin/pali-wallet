@@ -13,7 +13,7 @@ EVM 模式用于使用 `window.ethereum` 的 dapp。它支持 MetaMask 风格的
 - Rollux 和 Syscoin NEVM dapp
 - ERC-20、ERC-721 和 ERC-1155 交互
 - EIP-712 typed data 签名
-- Passkey 智能账户创建和执行
+- 创建智能账户
 
 ## UTXO 模式
 

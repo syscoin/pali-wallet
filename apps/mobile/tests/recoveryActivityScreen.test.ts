@@ -1102,27 +1102,27 @@ for (const language of ['fr', 'ja']) test(`production Activity controller messag
   } finally { await englishI18n.changeLanguage('en'); }
 });
 
-for (const status of ['pending', 'missing'] as const) for (const privateWithdrawal of [false, true])
-test(`Activity ${status} generic Cancel respects retained private-withdrawal authority (${privateWithdrawal})`, async () => {
+for (const status of ['pending', 'missing'] as const) for (const cancellationBlocked of [false, true])
+test(`Activity ${status} generic Cancel respects retained cancellation eligibility (${cancellationBlocked})`, async () => {
   const f = fixture(undefined, false, { onReplay() {}, onCancelPending() {}, onCancelSaved() {} });
   try {
     const base = pendingScopedRow();
     const row = { ...base, local: { ...base.local, inspectionOnly: false,
-      ...(privateWithdrawal ? { cancellationUnavailable: true } : {}) },
+      ...(cancellationBlocked ? { cancellationUnavailable: true } : {}) },
       ...(status === 'missing' ? { observation: undefined, retainedObservation: { status: 'missing', latestNonce: '0' } } : {}) };
     const tree = all(await openFixtureRow(f, row));
     const title = status === 'pending' ? 'Cancel pending transaction' : 'Cancel transaction';
-    assert.equal(tree.some(node => node.type === 'Button' && node.props.title === title), !privateWithdrawal);
+    assert.equal(tree.some(node => node.type === 'Button' && node.props.title === title), !cancellationBlocked);
     assert(!tree.some(node => node.type === 'Button' && node.props.title === 'Review resend'));
   } finally { f.dispose(); }
 });
 
-for(const blocked of ['none','private-withdrawal','cancellation','multiple'] as const)test(`historical Smart instruction cancellation is independent of its consumed outer nonce (${blocked})`,async()=>{
+for(const blocked of ['none','unavailable','cancellation','multiple'] as const)test(`historical Smart instruction cancellation is independent of its consumed outer nonce (${blocked})`,async()=>{
  const navigation:[string,string][]=[];const f=fixture(undefined,false,{onNavigateToReview:(action:string,value:string)=>navigation.push([action,value])});
  try{
   const base=pendingScopedRow();
   const row={...base,observation:undefined,retainedObservation:{status:'missing',latestNonce:'1'},local:{...base.local,phase:'reverted',
-    ...(blocked==='private-withdrawal'?{cancellationUnavailable:true}:{}),smartAccount:{payer:base.local.address,
+    ...(blocked==='unavailable'?{cancellationUnavailable:true}:{}),smartAccount:{payer:base.local.address,
       operations:Array.from({length:blocked==='multiple'?2:1},(_,i)=>({operationHash:'0x'+(i?'cd':'ab').repeat(32),operationNonce:'0'})),
       ...(blocked==='cancellation'?{cancellation:true}:{})}}};
   const tree=all(await openFixtureRow(f,row));const action=tree.find(node=>node.type==='Button'&&node.props.title==='Cancel instruction');

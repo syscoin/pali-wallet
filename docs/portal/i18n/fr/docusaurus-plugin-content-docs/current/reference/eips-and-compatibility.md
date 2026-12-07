@@ -2,7 +2,7 @@
 title: EIPs et compatibilité
 ---
 
-Pali vise à prendre en charge les standards de portefeuille que les vraies dapps utilisent, tout en ajoutant des capacités UTXO et passkey.
+Pali vise à prendre en charge les standards de portefeuille que les vraies dapps utilisent, tout en ajoutant des fonctions UTXO et de comptes intelligents.
 
 ## Standards de portefeuille EVM
 

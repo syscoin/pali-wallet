@@ -7,7 +7,7 @@ Paliは、1つのセキュリティレイヤーからアカウントベースと
 
 EVM dapps向けに、PaliはEIP-1193リクエスト、EIP-6963ディスカバリー、アカウント権限、チェーン切り替え、署名、トランザクション、バッチ呼び出しに対応したMetaMask互換の`window.ethereum`プロバイダーを公開します。Syscoin UTXOおよびBitcoinスタイルのアプリケーション向けに、Paliはアカウント、xpub、変更アドレス、PSBT署名、トランザクション、アセットの各メソッドを備えた`window.pali`を公開します。
 
-Paliは、機関や高度なdapps向けのpasskeyスマートアカウントもサポートします。dappはPaliに対して、WebAuthnに裏付けられたスマートアカウントの作成とデプロイ、作成時のスポンサーpolicy付与、その後の`wallet_sendCalls`によるアトミックバッチ実行を要求できます。既存passkeyアカウントの復元はPali内で処理されます。
+dapp は `wallet_prepareSmartAccount` を使ってスマートアカウントの作成をリクエストできます。
 
 Pali の違いは、その組み合わせにあります。EVM と Syscoin UTXO の両方のフローを 1 つの拡張機能で扱い、Multicall3 と RPC バッチのフォールバックで高速に読み取り、通常アカウントとモジュール式スマートアカウントを並べて使えます。さらに、dapp 向けには MetaMask 互換の標準を提供し、署名、復元、アカウントポリシーは Pali サーバーではなく、ユーザー承認とオンチェーンモジュールで強制されるセルフカストディ型の安全モデルです。全体像は[Paliとは](./start-here/what-is-pali.md)を参照してください。
 
@@ -16,7 +16,7 @@ Pali の違いは、その組み合わせにあります。EVM と Syscoin UTXO 
 - **ユーザー**は[Getting started](./users/getting-started.md)から始めてください。
 - **EVM開発者**は[Provider discovery](./developers/provider-discovery.md)と[EVM API overview](./evm-api/overview.md)から始めてください。
 - **UTXOおよびSyscoin開発者**は[UTXO and Syscoin API overview](./utxo-syscoin-api/overview.md)から始めてください。
-- **passkeysを利用する機関**は[Passkeys and institutions](./passkeys-institutions/overview.md)から始めてください。
+- [スマートアカウント](./passkeys-institutions/overview.md)
 
 ## プロバイダーサーフェス
 

@@ -166,51 +166,6 @@ const mockMasterController: jest.Mocked<IMasterController> = {
   } as any, // Using 'as any' here for brevity in mocking the nested dapp object
   refresh: jest.fn(),
   rehydrate: jest.fn(),
-  privacy: {
-    clear: jest.fn(),
-    getStatus: jest.fn(),
-    pause: jest.fn(),
-    resumePending: jest.fn(async () => undefined),
-    start: jest.fn(),
-  },
-  privacySettings: {
-    getServiceOrigin: jest.fn(),
-    setServiceOrigin: jest.fn(),
-  },
-  noteBackups: {
-    begin: jest.fn(),
-    cancel: jest.fn(),
-    commitImport: jest.fn(),
-    exportEncrypted: jest.fn(),
-    prepareImport: jest.fn(),
-    readCommitReceipt: jest.fn(),
-    verifyExport: jest.fn(),
-  },
-  privateVault: {
-    clearArchive: jest.fn(),
-    getArchivedNotes: jest.fn(),
-    restoreArchivedNote: jest.fn(),
-    clearCompletedNotes: jest.fn(),
-    createDepositNote: jest.fn(),
-    getNotes: jest.fn(),
-    getCapacity: jest.fn(),
-    setCapacity: jest.fn(),
-    importNote: jest.fn(),
-    revealNote: jest.fn(),
-  },
-  privacyTransactions: {
-    prepareDeposit: jest.fn(),
-    submitDeposit: jest.fn(),
-    discardDeposit: jest.fn(),
-  },
-  privacyWithdrawals: {
-    statusByNote: jest.fn(),
-    getRelayers: jest.fn(),
-    prepareWithdrawal: jest.fn(),
-    submitWithdrawal: jest.fn(),
-    discardWithdrawal: jest.fn(),
-    cancelPreparation: jest.fn(),
-  },
   // Mock wallet methods used in handleListeners
   wallet: {
     setActiveNetwork: jest.fn(),
