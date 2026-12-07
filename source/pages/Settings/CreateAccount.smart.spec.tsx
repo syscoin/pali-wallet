@@ -310,7 +310,7 @@ describe('Syscoin payment account selection', () => {
       );
       render(<CreateAccount />);
       const option = await screen.findByRole('checkbox', {
-        name: /fresh random key/i,
+        name: 'privatePayment.freshWarning',
       });
       expect((option as HTMLInputElement).checked).toBe(false);
       fireEvent.click(option);
