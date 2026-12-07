@@ -345,10 +345,11 @@ export function pairOrdinaryProfile(
         verifyStateGas: BigInt(183600),
         sendExecutionGas: BigInt(120000),
       };
-      const quotes = new Map<string, boolean>();
+      const reviewQuotes = new Map<string, boolean>();
       const checkFee = async (
         at: Awaited<ReturnType<typeof head>>,
-        limits: bigint[]
+        limits: bigint[],
+        quotes?: Map<string, boolean>
       ) => {
         const base = quantity(at.baseFeePerGas);
         if (
@@ -374,7 +375,8 @@ export function pairOrdinaryProfile(
         );
         for (const limit of eligible) {
           const key = at.blockHash + '/' + limit;
-          if (!quotes.has(key)) {
+          let admitted = quotes?.get(key);
+          if (admitted === undefined) {
             const budget = await rpc('zks_checkPrivatePaymentBudget', [
               at.blockNumber,
               toQuantity(limit),
@@ -387,9 +389,10 @@ export function pairOrdinaryProfile(
                 typeof budget.ok === 'boolean',
               'Unexpected block for payment resource quote.'
             );
-            quotes.set(key, budget.ok);
+            admitted = budget.ok;
+            quotes?.set(key, budget.ok);
           }
-          if (quotes.get(key)) return;
+          if (admitted) return;
         }
         throw Error('The current fee schedule cannot admit this call.');
       };
@@ -399,9 +402,9 @@ export function pairOrdinaryProfile(
         before.nonce,
         before.installed,
         tx,
-        (limit) => checkFee(parent, limit)
+        (limit) => checkFee(parent, limit, reviewQuotes)
       );
-      await checkFee(parent, [authorization.gasLimit]);
+      await checkFee(parent, [authorization.gasLimit], reviewQuotes);
       const summary = {
         ...(pending
           ? { pendingPayment: 'Another payment already uses this rotation.' }
@@ -430,7 +433,6 @@ export function pairOrdinaryProfile(
           allowPendingReplacement = false
         ): Promise<OrdinaryReceipt> {
           const latest = await head();
-          await checkFee(latest, [authorization.gasLimit]);
           // Unrelated blocks can seal while the user reviews the signed call.
           const current = await snapshot(latest.blockNumber, latest.blockHash);
           check(
@@ -446,6 +448,8 @@ export function pairOrdinaryProfile(
                 (await knownPooledOffer())),
             'A payment already uses this rotation. Wait for it to seal or review a replacement.'
           );
+          // Pool capacity can change while the sealed block stays the same.
+          await checkFee(latest, [authorization.gasLimit]);
           const signed = await authorization.sign();
           await onSigned?.(signed.id);
           host.current();

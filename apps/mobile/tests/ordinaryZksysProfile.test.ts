@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { ownerCommitment } from '../../../scripts/shrincs-dev/payment-frame.mjs';
 import { pairOrdinaryProfile } from '../../../source/wallet/ordinaryZksysProfile.ts';
 
 const word = (n: string) => '0x' + n.repeat(32);
@@ -39,8 +40,10 @@ const snapshot = {
   balance: '0x10',
   installedCommitment: word('ab'),
 };
-function paired(answer: (method: string, params: unknown[]) => unknown) {
-  const account = { sender } as Parameters<typeof pairOrdinaryProfile>[1];
+function paired(
+  answer: (method: string, params: unknown[]) => unknown,
+  account = { sender } as Parameters<typeof pairOrdinaryProfile>[1]
+) {
   return pairOrdinaryProfile(
     {
       current() {},
@@ -165,4 +168,57 @@ test('ordinary wallet accepts a valid EIP-55 recipient and rejects an incorrect 
     /Reached the pinned node/
   );
   assert.equal(requests, 1);
+});
+
+test('confirmation checks current pool capacity at the same sealed block before signing or recording', async () => {
+  let admitted = true,
+    quotes = 0,
+    signatures = 0,
+    records = 0;
+  const publicKey = '0x' + '28'.repeat(48),
+    salt = word('19');
+  const opening = ownerCommitment(31337n, 0n, salt, publicKey);
+  const account = {
+    sender: '0x' + opening.slice(-40),
+    owner: async (rotation: number) => ({
+      publicKey,
+      salt: rotation ? word('20') : salt,
+      sign: async () => {
+        signatures++;
+        throw Error('Unexpected signing');
+      },
+    }),
+    reserve: async () => null,
+  } as unknown as Parameters<typeof pairOrdinaryProfile>[1];
+  const client = paired((method) => {
+    if (method === 'zks_getPrivatePaymentProfile') return profile;
+    if (method === 'zks_getPrivatePaymentAccount')
+      return {
+        ...snapshot,
+        address: account.sender,
+        nonce: '0x0',
+        rotation: '0x0',
+        installedCommitment: null,
+        balance: '0x1234567890abcdef',
+        blockNumber: profile.blockNumber,
+        blockHash: profile.blockHash,
+      };
+    if (method === 'eth_getTransactionCount') return '0x0';
+    assert.equal(method, 'zks_checkPrivatePaymentBudget');
+    quotes++;
+    return { ok: admitted, blockHash: profile.blockHash };
+  }, account);
+  const review = await client.review(sealed.to, '0', '0x', '1000000000000');
+  assert.equal(quotes, 1);
+  admitted = false;
+  await assert.rejects(
+    review.confirm(async () => {
+      records++;
+    }),
+    /cannot admit/
+  );
+  assert.deepEqual(
+    { quotes, signatures, records },
+    { quotes: 2, signatures: 0, records: 0 }
+  );
 });

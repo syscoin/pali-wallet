@@ -193,8 +193,10 @@ review again against the empty pool. The earlier signed transaction could still 
 
 The node supplies block and receipt data over trusted loopback. The descriptor detects
 configuration mistakes. Another process listening on that port can report the same public
-descriptor. These private networks share a development chain ID. Transactions sign that
-chain ID. Use a separate account on each private genesis.
+descriptor. Pair only with a trusted local endpoint and use a separate account
+for each private genesis. The wire digest binds chain ID 31337. Two fixtures
+with different genesis roots can therefore accept the same signed envelope
+if their nonce, owner commitment and other execution conditions agree.
 
 
 ### Reproduce an ordinary wallet payment from a clean mobile install
