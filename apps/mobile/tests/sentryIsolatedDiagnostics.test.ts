@@ -4,7 +4,7 @@ import {
   createSentryIsolatedDiagnostic,
   readSentryIsolatedDiagnostic,
 } from '../qualification/sentry-isolated-diagnostics.ts';
-import { nativeExecutionError, readNativeExecutionTiming, recordNativeExecutionTiming } from '../../../source/scripts/privacyProver/nativeExecutionDiagnostic.ts';
+import { nativeExecutionError, readNativeExecutionTiming, recordNativeExecutionTiming } from '../../../source/scripts/sentryCrypto/nativeExecutionDiagnostic.ts';
 
 test('isolated failure retains only its last public step, elapsed time and fixed native category', () => {
   let now = 10;
@@ -79,7 +79,7 @@ test('clock anomalies remain bounded diagnostics and cannot qualify a job', () =
 test('only owned timing survives error wrappers and exposes no job or secret fields', () => {
   const started = performance.now() - 100;
   const owned = recordNativeExecutionTiming(new Error('private input'), started, started + 80);
-  const wrapped = nativeExecutionError('SENTRY_EXECUTION_FAILED', nativeExecutionError('privacy_proof_failed', owned));
+  const wrapped = nativeExecutionError('SENTRY_EXECUTION_FAILED', nativeExecutionError('SENTRY_EXECUTION_UNAVAILABLE', owned));
   const timing = readNativeExecutionTiming(wrapped)!;
   assert(timing.elapsedMs >= 100 && timing.elapsedMs < 1000);
   assert.equal(timing.sdkStartedAfterMs, 80);

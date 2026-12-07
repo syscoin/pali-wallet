@@ -855,3 +855,29 @@ test('labels only locally matched indexed replacement rows and tolerates missing
   const unlabelled = await read(f, 1, { ...source, async readReplacementKinds() { throw new Error('Unavailable records'); } });
   assert.deepEqual(unlabelled.rows.map(row => row.replacementKind), [undefined, undefined]);
 });
+
+test('a local-only pending send becomes confirmed on the ordinary foreground poll', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let indexed = false;
+  const f = fixture({ count: 1, replace(path, body) {
+    if (path.includes('/address/') && !indexed) return { ...body, transactions: [], txs: 0, unconfirmedTxs: 0 };
+    return body;
+  } });
+  const publicOwner = authority(f); publicOwner.unlock();
+  assert.equal('readUnconfirmedUtxoActivity' in publicOwner, false);
+  const managedOwner = Object.assign(publicOwner, {
+    async readUnconfirmedUtxoActivity() { return [{ txid: ID(1), feeSatoshis: '200' }]; },
+  });
+  const model = new UtxoActivity(managedOwner, () => true);
+  try {
+    model.activate(); await settle(model);
+    assert.deepEqual(model.getSnapshot().rows.map(row => [row.txid, row.observedConfirmations]), [[ID(1), 0]]);
+    indexed = true; t.mock.timers.tick(15000);
+    for (let attempt = 0; attempt < 100 && !model.getSnapshot().rows[0]?.observedConfirmations; attempt++) await tick();
+    assert.deepEqual(model.getSnapshot().rows.map(row => [row.txid, row.observedConfirmations]), [[ID(1), 11]]);
+    assert.equal(f.calls.filter(path => path.includes('/address/')).length, 2);
+    assert.equal(f.calls.some(path => path.includes('/tx/')), false);
+    const count = f.calls.length; t.mock.timers.tick(15000); await tick();
+    assert.equal(f.calls.length, count);
+  } finally { model.dispose(); }
+});

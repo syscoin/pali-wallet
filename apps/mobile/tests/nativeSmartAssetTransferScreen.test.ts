@@ -56,7 +56,7 @@ test('Smart instruction cancellation reviews a no-op reference and both fees wit
     payer.find(node => node.type === 'Button' && node.props.title === englishI18n.t('mobile.recoveryStatusViews.operation.confirmTransaction'))!.props.onPress();
     assert.deepEqual(f.calls, [['authorize', false], ['payer', 8]]);
     const complete = f.render({ ...snapshot, phase: 'complete', transactionHash: '0x' + '88'.repeat(32) });
-    assert(complete.some(node => node.type === 'Notice' && node.props.title === englishI18n.t('privacy.deposit.submitted')));
+    assert(complete.some(node => node.type === 'Notice' && node.props.title === englishI18n.t('mobile.common.transactionSubmitted')));
     assert(!complete.some(node => node.type === 'Notice' && node.props.title === englishI18n.t('mobile.recoveryStatusViews.operation.smartAccountDeployed')));
   } finally { f.close(); }
 });

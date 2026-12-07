@@ -743,7 +743,7 @@ export function NativeSend({
     {onViewTransaction && <Button title={t('mobile.sendAssetViews.evm.viewTransaction')} onPress={() => {
       if (lifetime.current.alive && snapshot.hash && controller.getSnapshot().hash === snapshot.hash) onViewTransaction(snapshot.hash);
     }} />}
-    <Button title={t(knownOutcome ? 'privacy.deposit.done' : replacementHash ? 'mobile.sendAssetViews.evm.backToActivity' : 'mobile.sendAssetViews.evm.backToWallet')}
+    <Button title={t(knownOutcome ? 'mobile.common.done' : replacementHash ? 'mobile.sendAssetViews.evm.backToActivity' : 'mobile.sendAssetViews.evm.backToWallet')}
       variant={onViewTransaction ? 'secondary' : 'primary'} onPress={close} />
   </> : !replacementHash ? (
     <Button title={t('mobile.smartSendViews.reviewTransfer')} disabled={busy || !recipient.trim() ||
@@ -942,7 +942,7 @@ export function NativeSend({
                     ? snapshot.message === SIGNED_STORAGE_FULL_PREVIOUS_MESSAGE ? t('mobile.sendAssetViews.evm.checkEarlierTransaction') : snapshot.message === ASSET_STATE_SAVED_MESSAGE ? t('mobile.sendAssetViews.evm.savedNotSubmitted') : t('mobile.sendAssetViews.evm.checkingSubmission')
                     : snapshot.phase === 'unavailable'
                     ? t('mobile.sendAssetViews.evm.statusUnavailable')
-                    : cancellation ? t('mobile.sendAssetViews.evm.cancellationSubmitted') : replacementHash ? t('mobile.sendAssetViews.evm.replacementSubmitted') : t('privacy.deposit.submitted')}
+                    : cancellation ? t('mobile.sendAssetViews.evm.cancellationSubmitted') : replacementHash ? t('mobile.sendAssetViews.evm.replacementSubmitted') : t('mobile.common.transactionSubmitted')}
                 </Text>
               </View>
               {receiptReview && <Card style={s.summary}>

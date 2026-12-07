@@ -6,6 +6,7 @@ module.exports = defineConfig([
     '.expo/**',
     'dist/**',
     'dist-*/**',
+    'modules/pali-sentry-crypto/generated/**',
     'playwright-report/**',
     'test-results/**',
   ]),

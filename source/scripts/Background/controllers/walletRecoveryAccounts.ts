@@ -20,11 +20,6 @@ import {
   snapshotImportedRecoveryEntry,
 } from '../../../wallet/importedAccountRecovery';
 import { bindRegtestShrincsPublicKey } from '../../../wallet/p2mrPaymentSigner';
-import {
-  PRIVATE_VAULT_STORAGE_PREFIX,
-  createPrivateVaultSession,
-  readPrivateVaultBundle,
-} from '../../../wallet/privateVaultInspection';
 import { createSlhDsaProfileStateCrypto } from '../../../wallet/slhDsaStateCrypto';
 import {
   UTXO_SIGNED_RECORD_PREFIX,
@@ -143,18 +138,6 @@ export async function prepareExtensionAccountRecovery(
               assertOwner: assertCurrent,
             });
             if (!state) return invalid();
-          }
-          if (key.startsWith(PRIVATE_VAULT_STORAGE_PREFIX)) {
-            if (key !== `${PRIVATE_VAULT_STORAGE_PREFIX}${profileId}`)
-              return invalid();
-            await readPrivateVaultBundle(
-              value,
-              createPrivateVaultSession({
-                keyring,
-                assertCurrent,
-                generation: 0,
-              })
-            );
           }
           if (key.startsWith(EVM_SIGNED_RECORD_PREFIX)) {
             if (

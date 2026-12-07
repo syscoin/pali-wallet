@@ -20,7 +20,6 @@ import { recoveryVerificationRecords,
   WALLET_CATALOGUE_KEY,
   type NativeAccountRecord } from './walletCatalogue.ts';
 import { stageAccountRecovery, type StagedAccountRecovery } from '../../../../source/wallet/accountRecovery.ts';
-import { createPrivateVaultSession } from '../../../../source/wallet/privateVaultInspection.ts';
 import { createSentryKeyVault, sentryKeyVaultStorageKey } from '../../../../source/wallet/sentryKeyVault.ts';
 import { UTXO_SIGNED_RECORD_KEY } from '../../../../source/wallet/utxoSignedBundle.ts';
 
@@ -278,14 +277,6 @@ export class NativeRecoveryCoordinator {
                   hasUnsignedRecords = bundle.entries.some(entry => entry.payloadKind === 'unsigned-eoa');
                 } catch { check(); return fail('INVALID_SAVED_DATA'); }
               }
-        if (before.notes.length) {
-                const { readPrivateVaultBundle } = await import('../../../../source/wallet/privateVaultInspection.ts'); check();
-          for (const row of before.notes) {
-            if (row.walletBindingId !== before.identity!.walletBindingId || row.profileId !== profileId) return fail('INVALID_SAVED_DATA');
-            try { await readPrivateVaultBundle(JSON.parse(row.value), createPrivateVaultSession({ keyring, generation, assertCurrent: check })); check(); }
-            catch { check(); return fail('INVALID_SAVED_DATA'); }
-          }
-        }
               const nextRecords = replaceRecoveredAccountRecords(decodeAccountRecord(catalogueValue), before.identity!.walletBindingId, staged.groups);
               const pairFingerprint = await port.fingerprintPair!(staged.pair); check();
               const publicStates = await readNativeSlhPublicStates(before.records.filter(row => parseSLHDSAStateStorageKey(row.key) !== null)

@@ -3,6 +3,8 @@ const { SENTRY_CLASSICAL_CHECK } = require('./native-sentry-classical.ts');
 const { SENTRY_SHAKE_CHECK } = require('./native-sentry-shake.ts');
 const { SENTRY_APPROVAL_CHECK } = require('./native-sentry-approvals.ts');
 
+const { requiresIsolatedSentry, SENTRY_ISOLATED_CHECK } = require('./native-sentry-isolated.ts');
+
 const MODE = '--ios-simulator-contract';
 
 const REFUSAL_STAGES = Object.freeze([
@@ -11,16 +13,20 @@ const REFUSAL_STAGES = Object.freeze([
   'ios-policy-protection-unless-open',
   'ios-policy-protection-until-auth',
 ]);
-const CHECKS = Object.freeze([
+const commonChecks = Object.freeze([
   'Hermes text and string capabilities',
   'native crypto bridge and full vectors',
   'native factory handles reject direct construction',
-  'native public Merkle and HMAC vectors',
+  'native HMAC vectors',
   'native SLH leaf setup vector',
   SENTRY_CLASSICAL_CHECK,
   SENTRY_SHAKE_CHECK,
   SENTRY_APPROVAL_CHECK,
 ]);
+const CHECKS = Object.freeze([...commonChecks, SENTRY_ISOLATED_CHECK]);
+const requiredCryptoChecks = (phase, scenario) =>
+  requiresIsolatedSentry(phase, scenario) ? CHECKS : commonChecks;
+
 // The remaining labels are substeps, not completed timed cases.
 const TIMED_CRYPTO_CASES = Object.freeze(CRYPTO_FULL_CASES.filter((name) =>
   name !== 'sdk-hkdf-key-import' && name !== 'sdk-hkdf-domain-key' && !name.endsWith(':key-import')));
@@ -37,7 +43,8 @@ function exactKeys(value, keys) {
 }
 
 const duration = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 300000;
-const completedCryptoChecks = (checks) => Array.isArray(checks) && CHECKS.every((name, index) =>
+const completedCryptoChecks = (checks, phase = 'create', scenario = 'import') =>
+  Array.isArray(checks) && requiredCryptoChecks(phase, scenario).every((name, index) =>
   exactKeys(checks[index], ['name', 'durationMs']) && checks[index].name === name && duration(checks[index].durationMs));
 
 /** This recognizes a refusal after real crypto checks; it never recognizes custody success. */
@@ -98,4 +105,4 @@ function selectSimulatorTarget(runtimes, types, requestedRuntime, requestedType)
     type: Object.freeze({ identifier: type.identifier }) });
 }
 
-module.exports = { qualificationMode, assertSimulatorRefusal, assertSimulatorTarget, selectSimulatorTarget, completedCryptoChecks, REFUSAL_STAGES, CHECKS, TIMED_CRYPTO_CASES };
+module.exports = { qualificationMode, assertSimulatorRefusal, assertSimulatorTarget, selectSimulatorTarget, requiredCryptoChecks, completedCryptoChecks, REFUSAL_STAGES, CHECKS, TIMED_CRYPTO_CASES };

@@ -6,7 +6,7 @@ Pali Smart Accounts sind Kontoinfrastruktur. Der Contract hält Assets, und inst
 
 ## Checkliste
 
-- Entscheide, welcher Validator das Konto kontrolliert: Passkey, ECDSA, Composite oder Recovery.
+- Smart Accounts verwenden ECDSA, SLH-DSA oder eine Kombination installierter Validatoren mit einer festgelegten Freigabeschwelle.
 - Behandle externe ECDSA-Owner als hohes Risiko.
 - Definiere Guardians, Threshold und Recovery-Delay.
 - Halte den Gas-Payer finanziert.

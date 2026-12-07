@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { Worker } from 'node:worker_threads';
-import { readNativeSentryMessage } from '../../../../source/scripts/privacyProver/nativeSentryProtocol.ts';
+import { readNativeSentryMessage } from '../../../../source/scripts/sentryCrypto/nativeSentryProtocol.ts';
 import type { SentryCryptoJob, SentryCryptoResult } from '../../../../source/wallet/sentryCryptoJobs.ts';
 
 const ID = '00000000-0000-4000-8000-000000000001';

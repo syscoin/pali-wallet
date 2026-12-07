@@ -15,7 +15,7 @@ globalThis.self = {
     parentPort.postMessage(value);
   },
 };
-await import('../../../source/scripts/privacyProver/sentryWorker.ts');
+await import('../../../source/scripts/sentryCrypto/sentryWorker.ts');
 parentPort.once('message', (data) => {
   parentPort.postMessage({ type: 'started' });
   void self.onmessage({ data });

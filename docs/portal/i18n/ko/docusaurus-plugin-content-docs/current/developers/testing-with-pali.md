@@ -12,7 +12,7 @@ Syscoin test dapp은 다음 위치에 hosted되어 있습니다.
 https://syscoin-test-dapp.vercel.app/
 ```
 
-여기에는 Pali passkey flow, `wallet_prepareSmartAccount`, `wallet_sendCalls`, ERC-20 allowance batch generation, 일반적인 wallet request가 포함되어 있습니다.
+여기에는 `wallet_prepareSmartAccount`, `wallet_sendCalls`, ERC-20 allowance batch generation, 일반적인 wallet request가 포함되어 있습니다.
 
 ## Local test dapp
 
@@ -36,11 +36,11 @@ yarn dev:chrome
 
 그런 다음 browser extension developer page를 통해 `build/chrome`을 로드하세요.
 
-## Passkey testing checklist
+## 스마트 계정 테스트
 
 1. 기본 provider selector를 통해 Pali에 연결합니다.
-2. wallet-paid gas 상태로 smart account를 생성하고 Pali가 deployment confirmation을 완료할 때까지 기다립니다.
-3. test에서 필요하다면 smart account에 fund를 넣거나 deploy합니다.
+2. 스마트 계정을 만들거나 기존 계정을 복구하세요.
+3. 테스트에 필요하면 계정을 배포하고 자금을 넣으세요.
 4. ERC-20 approve와 `transferFrom` batch를 만듭니다.
 5. `wallet_sendCalls`로 batch를 전송합니다.
-6. wallet이 decoded calldata와 passkey batch에 대한 단일 WebAuthn approval을 표시하는지 확인합니다.
+6. 디코딩된 호출을 확인한 뒤 Pali에서 전체 배치를 한 번에 승인하세요.

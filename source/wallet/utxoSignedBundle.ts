@@ -9,7 +9,7 @@ import {
 } from './utxoAddressDiscovery.ts';
 import type { IEncryptedPrivateRecord } from '@sidhujag/sysweb3-keyring';
 
-export const UTXO_SIGNED_RECORD_PREFIX = 'pali-utxo-signed-v1:';
+export { UTXO_SIGNED_RECORD_PREFIX } from '../shared/utxoSubmissionActivity.ts';
 export const UTXO_SIGNED_RECORD_KEY = 'pali.utxo.signed.records';
 export const UTXO_SIGNED_RECORD_BYTES = 16 * 1024 * 1024;
 export const MAX_RECORDS = 4096;

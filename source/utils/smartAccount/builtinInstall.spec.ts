@@ -2,7 +2,7 @@ import { getAddress } from '../ethersV6Compat';
 
 import {
   buildECDSAAuthenticator,
-  buildP256WebAuthnAuthenticator,
+  buildHydratedSLHDSAAuthenticator,
 } from './authenticators';
 import { paliSmartAccountInterface } from './contracts';
 import {
@@ -18,17 +18,10 @@ const source = buildECDSAAuthenticator({
   chainId: 57057,
   config: { owners: [getAddress(`0x${'22'.repeat(20)}`)], threshold: 1 },
 });
-const target = buildP256WebAuthnAuthenticator({
+const target = buildHydratedSLHDSAAuthenticator({
   chainId: 57057,
-  config: {
-    publicKey: {
-      x: `0x${'33'.repeat(32)}`,
-      y: `0x${'44'.repeat(32)}`,
-      originHash: `0x${'55'.repeat(32)}`,
-      rpIdHash: `0x${'66'.repeat(32)}`,
-      originLength: 30,
-    },
-  },
+  pkRoot: '0x' + '33'.repeat(32),
+  pkSeed: '0x' + '44'.repeat(32),
 });
 const metadata = (): ISmartAccountMetadata => ({
   chainId: 57057,
@@ -108,7 +101,7 @@ it('refuses mutated target config or a non-canonical built-in address', () => {
   const changed = structuredClone(target);
   (
     changed.metadata.installedModules![0] as any
-  ).config.publicKey.x = `0x${'77'.repeat(32)}`;
+  ).config.pkRoot = `0x${'77'.repeat(32)}`;
   expect(() =>
     buildSmartAccountBuiltinInstall({
       accountAddress,
@@ -182,9 +175,7 @@ it('requires observed target configuration and unchanged original active authent
     })
   ).toThrow();
   const changed = structuredClone(applied());
-  (changed.installedModules![1] as any).config.publicKey.y = `0x${'88'.repeat(
-    32
-  )}`;
+  (changed.installedModules![1] as any).config.pkSeed = `0x${'88'.repeat(32)}`;
   expect(() =>
     assertSmartAccountBuiltinInstallApplied(command, changed)
   ).toThrow();

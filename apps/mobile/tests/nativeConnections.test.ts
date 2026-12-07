@@ -87,7 +87,6 @@ function fixture(
     moduleChanges?: boolean;
     smartCreation?: boolean;
     accountSwitch?: boolean;
-    unavailablePasskeys?: boolean;
     feeComparison?: EvmDappFeeComparison;
     minimumGasLimit?: string;
     batch?: boolean;
@@ -277,10 +276,6 @@ function fixture(
     async allocateSmartAccount(input, signal, check, onCommitted) {
       assert(options.smartCreation, 'Creation is outside this fixture'); check();
       assert.equal(creationAllocation, undefined, 'An allocated account cannot be replaced');
-      if (options.unavailablePasskeys) {
-        assert.equal(input.target.id, 'p256-webauthn', 'Unavailable passkeys must not fall back to ECDSA');
-        throw Error('Native passkeys unavailable');
-      }
       assert.equal(input.target.id, 'ecdsa'); creationRequests.push(input);
       const account = Object.freeze({ id: 'smart:60:7', index: 7, type: 'SmartAccount' as const,
         address: '0x' + '77'.repeat(20), xpub: 'new-smart-public-address', label: input.label });
@@ -1985,7 +1980,6 @@ async function connectedFixture(
     moduleChanges?: boolean;
     smartCreation?: boolean;
     accountSwitch?: boolean;
-    unavailablePasskeys?: boolean;
     feeComparison?: EvmDappFeeComparison;
     minimumGasLimit?: string;
     batch?: boolean;
@@ -5971,7 +5965,7 @@ for (const existingGrant of [true, false]) test(`Smart creation connects one cou
         await permissions.write(empty); permissions.publish(empty);
       });
     }
-    await messageRequest(f, 'wallet_prepareSmartAccount', [{ label: 'New dapp account', authenticator: { id: 'ecdsa' } }]);
+    await messageRequest(f, 'wallet_prepareSmartAccount', [{ label: 'New dapp account', ...(existingGrant ? { authenticator: { id: 'ecdsa' } } : {}) }]);
     const review = f.view.getSnapshot().preparationReview; assert(review, JSON.stringify(f.view.getSnapshot()));
     assert.equal(review.requestedAuthenticatorId, 'ecdsa'); assert.equal(f.creationRequests.length, 0);
     await f.view.approveSmartPreparation(review.id, review.revision, false);
@@ -5985,16 +5979,20 @@ for (const existingGrant of [true, false]) test(`Smart creation connects one cou
   } finally { await f.controller.dispose(); }
 });
 
-test('Smart creation surfaces unavailable native P256 without silently choosing ECDSA', async () => {
-  const f = await connectedFixture({ smartCreation: true, unavailablePasskeys: true });
+for (const [label, params] of [
+  ['explicit passkey', [{ authenticator: { id: 'p256-webauthn' } }]],
+  ['unsupported alias alongside ECDSA', [{ authenticator: { id: 'ecdsa' }, policy: { authenticator: { id: 'p256-webauthn' } } }]],
+  ['conflicting signing methods', [{ authenticator: { id: 'ecdsa' }, initialAuthenticator: { id: 'slh-dsa' } }]],
+  ['null authenticator', [{ authenticator: null }]],
+] as const) test(`Smart creation rejects ${label} before review and allocation`, async () => {
+  const f = await connectedFixture({ smartCreation: true });
   try {
-    await messageRequest(f, 'wallet_prepareSmartAccount', []);
-    const review = f.view.getSnapshot().preparationReview; assert(review);
-    assert.equal(review.requestedAuthenticatorId, 'p256-webauthn'); assert.equal(review.error, null);
+    await messageRequest(f, 'wallet_prepareSmartAccount', params);
+    assert.equal(f.view.getSnapshot().preparationReview, null);
+    assert.equal((f.responses.at(-1) as { result: { error: { code: number } } }).result.error.code, -32602);
     assert.equal(f.creationRequests.length, 0);
-    await assert.rejects(f.view.approveSmartPreparation(review.id, review.revision, false), /Native passkeys unavailable/);
-    assert.equal(f.view.getSnapshot().preparationReview?.error, 'PREPARATION_UNAVAILABLE');
-    assert.equal(f.creationRequests.length, 0); assert.equal(f.preparedAccountUpdates.length, 0);
+    assert.equal(f.preparedAccountUpdates.length, 0);
+    assert.equal(f.signatures.length, 0);
   } finally { await f.controller.dispose(); }
 });
 

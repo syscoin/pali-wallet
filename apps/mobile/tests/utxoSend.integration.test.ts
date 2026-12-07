@@ -189,6 +189,7 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
     let useCollateral: false | 'asset' | 'fee' = false;
     let quoteFreeFunding = false;
     let identityFunding = false;
+    let retryFunding: InstanceType<typeof bitcoin.Transaction> | undefined;
     let quoteReplacementFunding = false;
     let feeEstimate = '0.00001024';
     let fundingSpentElsewhere = false;
@@ -237,7 +238,7 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
         return reply(url, { tokens: [] });
       if (path === `/api/v2/utxo/${account.xpub}`) {
         if (fundingSpentElsewhere) return reply(url, []);
-        const funding = quoteReplacementFunding ? [replacementFunding] : identityFunding ? [freeFunding] : fragmented ? fragments : quoteFreeFunding ? [previous, freeFunding]
+        const funding = retryFunding ? [retryFunding] : quoteReplacementFunding ? [replacementFunding] : identityFunding ? [freeFunding] : fragmented ? fragments : quoteFreeFunding ? [previous, freeFunding]
           : useCollateral === 'fee' ? [assetCarrier, feeCollateral]
           : [useCollateral === 'asset' ? collateral : previous];
         return reply(url, funding.map((transaction) => ({
@@ -250,6 +251,8 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
           ...(asset && transaction !== feeCollateral ? { assetInfo: { assetGuid: originalAsset!.assetGuid, value: fragmented ? '10000000' : '200000000' } } : {}),
         })));
       }
+      if (retryFunding && path === `/api/v2/tx/${retryFunding.getId()}`)
+        return reply(url, { hex: retryFunding.toHex() });
       if (path === `/api/v2/tx/${previousId}`)
         return reply(url, { hex: previous.toHex() });
       if (path === `/api/v2/tx/${freeFundingId}`)
@@ -771,6 +774,7 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       assert.deepEqual(calls.slice(beforeCheck), ['GET /api/v2/', 'GET /api/v2/block-index/0', `GET /api/v2/tx/${txid}`]);
       assert.equal(posted.length, 1);
       assert.equal(state.activeNetwork.url, replacement.endpoint);
+      state.activeNetwork = getUtxoSdkNetwork(network);
     }
     const persisted = (await storage.recovery!.readSnapshot()).records.find(
       (entry) => entry.key === UTXO_SIGNED_RECORD_KEY
@@ -848,6 +852,31 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
           ...recordOwner, account: { ...recordOwner.account, id: recordOwner.account.id + 1 },
         }, submissionUrl, labelled), new Map());
         assert.equal(posted.length, before + 2);
+      });
+    }
+    if (!asset) {
+      await t.test('native sends identify still-listed reserved funds after a lost acknowledgement', async () => {
+        retryFunding = previous.clone();
+        retryFunding.ins[0].hash = Buffer.alloc(32, 13);
+        failAck = true;
+        const draft = network.id === 'bitcoin' ? { amount: '0.0003', recipient }
+          : { amount: '', recipient, max: true };
+        const reviewed = await send.prepare(draft);
+        await assert.rejects(send.confirm(reviewed, { method: 'device' }), { code: 'UTXO_SUBMISSION_UNKNOWN' });
+        const earlierTxid = bitcoin.Transaction.fromHex(posted.at(-1)!).getId();
+        const submissions = posted.length;
+        await assert.rejects(send.prepare(draft), {
+          code: 'UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED', txid: earlierTxid, transactionNotBroadcast: true,
+        });
+        const callsBefore = calls.length;
+        const ordinary = { amount: '0.0004', recipient: account.address };
+        await assert.rejects(send.prepare(ordinary), {
+          code: 'UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED', txid: earlierTxid, transactionNotBroadcast: true,
+        });
+        assert.equal(calls.slice(callsBefore).filter(call => call.includes('/api/v2/utxo/')).length, 1);
+        await assert.rejects(send.prepare({ ...ordinary, amount: '0.003' }), { code: 'INSUFFICIENT_FUNDS' });
+        assert.equal(posted.length, submissions);
+        retryFunding = undefined;
       });
     }
     const beforeCancel = calls.length;
@@ -1006,7 +1035,7 @@ test('native custody combines shared-default WIF and BIP84 accounts with verifie
   const sdk = await loadNativeKeyringSdk();
   let interceptExport: ((key: string) => Promise<string>) | undefined;
   let exports = 0;
-  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null,
+  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, slhExecution: null, readEvmRetirement: null,
     ensureCryptoReady: async () => undefined,
     openStorage,
     loadSdk: async () => ({ ...sdk, HostKeyring: class extends sdk.HostKeyring {
@@ -1663,7 +1692,7 @@ test('verified Bitcoin testnet conflict passes the existing Syscoin testnet name
   let owner: NativeCustodyAuthority | undefined;
   try {
     const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort,
-      privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null,
+      slhExecution: null, readEvmRetirement: null,
       ensureCryptoReady: async () => undefined, openStorage: async () => storage,
       loadSdk: loadNativeKeyringSdk,
       readUtxoAccount: async () => { throw Error('Registration cannot read accounts'); },
@@ -1737,7 +1766,7 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
   const factory = createKeyringRuntimeFactory({ credentialPort: createTestCredentialPort(),
     runSentryCrypto: executePaymentWorker,
     ensureCryptoReady: async () => undefined, openStorage: async () => storage, loadSdk: loadNativeKeyringSdk,
-    privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null,
+    slhExecution: null, readEvmRetirement: null,
     isAuthenticationActive: () => false, utxoFetch: fetcher, readUtxoAccount: reader.readAccount, readUtxoBalance: reader.readBalance });
   let runtime!: KeyringRuntime;
   const owner = new NativeCustodyAuthority({ async open() { runtime = await factory.open() as KeyringRuntime; return runtime; } });

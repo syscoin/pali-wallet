@@ -45,15 +45,12 @@ type Ports = Readonly<{
   funding: EvmFeeFunding;
   gasPolicy: EvmGasPolicy;
   feePolicy?: 'fixed';
-  /** Initial review and pre-authorization refresh use only the approved ceiling. */
-  estimateAfterAuthorization?: true;
   rpc: EvmTransferReadRpc;
   signal: AbortSignal;
   planner: NativeAutomaticNoncePlanner;
   assertCurrent(): void;
   assertRefreshedState?(provider: unknown): Promise<void>;
-  sign(transaction: PreparedEvmTransaction, assertCurrent: () => void,
-    recheckAfterAuthorization?: (guard: () => void) => Promise<void>): Promise<SignedTransaction>;
+  sign(transaction: PreparedEvmTransaction, assertCurrent: () => void): Promise<SignedTransaction>;
   submit(transaction: PreparedEvmTransaction, signed: SignedTransaction, assertCurrent: () => void,
     verifyDispatch: NativeTransferDispatchValidation, onBroadcast: (hash: string) => void,
     submission: NativeConnectionSubmission): Promise<string>;
@@ -63,13 +60,7 @@ type Ports = Readonly<{
 
 export async function prepareNativeConnectionTransaction(input: unknown, ports: Ports): Promise<NativePreparedConnectionTransaction> {
   const gasPolicy = captureEvmGasPolicy(ports.gasPolicy);
-  const estimateAfterAuthorization = ports.estimateAfterAuthorization === true;
-  if (estimateAfterAuthorization && gasPolicy.kind !== 'fixed') throw new Error('REVIEW_REQUIRED');
   const planner = ports.planner;
-  // Submission's first refresh is still before device authorization. A
-  // separate nonce context lets the authenticated refresh estimate the exact
-  // envelope, just as signed-journal dispatch does with its owned context.
-  const authorizationPlanner: NativeAutomaticNoncePlanner = input => planner(input);
   const check = () => {
     guardedRead(ports.assertCurrent);
     if (ports.signal.aborted) throw new Error('CANCELLED');
@@ -89,14 +80,10 @@ export async function prepareNativeConnectionTransaction(input: unknown, ports: 
     },
     prepare: (request, assertCurrent, nonceContext, approved) =>
       ports.rpc.prepareDapp(request, ports.signal, assertCurrent, nonceContext, approved, ports.funding,
-        estimateAfterAuthorization && nonceContext !== planner ? { kind: 'estimate' } : gasPolicy, ports.feePolicy,
+        gasPolicy, ports.feePolicy,
         nonceContext === planner ? ports.assertRefreshedState : undefined),
     async send(transaction, assertCurrent, verifyDispatch, onBroadcast, submission) {
-      const signed = await ports.sign(
-        transaction,
-        assertCurrent,
-        estimateAfterAuthorization ? guard => verifyDispatch(authorizationPlanner, guard) : undefined
-      );
+      const signed = await ports.sign(transaction, assertCurrent);
       assertCurrent();
       return ports.submit(transaction, signed, assertCurrent, verifyDispatch, onBroadcast, submission);
     },

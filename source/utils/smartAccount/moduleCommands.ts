@@ -156,7 +156,7 @@ export function buildSmartAccountBuiltinInstall(
   const command = buildSmartAccountValidatorSwitch(input);
   assertActiveConfiguration(input.metadata);
   if (
-    !['ecdsa', 'p256-webauthn', 'slh-dsa'].includes(command.targetModule.id) ||
+    !['ecdsa', 'slh-dsa'].includes(command.targetModule.id) ||
     input.metadata.installedModules?.some(
       (module) =>
         module.type === 'validator' &&

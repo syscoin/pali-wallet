@@ -1,3 +1,4 @@
+import { getBitcoinMainnetNetwork } from '../../../../source/utils/defaultNetworks';
 import { authenticateNativeOperation, waitForNativePublicSession, revealBackupPhrase } from '../ui/operationAuthentication';
 import { test, expect, type Page } from '@playwright/test';
 import { expectReceiveFooter, receiveViewports, scaleReceiveText } from '../receiveLayout';
@@ -303,7 +304,7 @@ test('fixed Bitcoin watch Activity loads automatically and its Wallet scope surv
   await expect(page.getByText('20 transactions shown', { exact: true })).toBeVisible();
   const accountCalls = (await page.evaluate(() => window.__watchFixture.activity.calls()))
     .filter(url => new URL(url).pathname.includes('/address/'));
-  expect(accountCalls).toEqual([`https://btc1.trezor.io/api/v2/address/${BTC}?details=txsummary&page=1&pageSize=20`]);
+  expect(accountCalls).toEqual([`${getBitcoinMainnetNetwork().url}api/v2/address/${BTC}?details=txsummary&page=1&pageSize=20`]);
   await chooseTab(page, 'Wallet');
   await expect(page.getByText('Network', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'BTC Bitcoin 1.23456789 BTC', exact: true })).toBeVisible();

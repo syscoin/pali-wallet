@@ -3,12 +3,12 @@ const { Buffer } = require('node:buffer');
 const { constants } = require('node:fs');
 const path = require('node:path');
 const { decodeNativeReport, expectedQuickCryptoIdentity } = require('./report-validation.cjs');
-const { CHECKS, completedCryptoChecks } = require('./simulator-contract.cjs');
+const { CHECKS, requiredCryptoChecks, completedCryptoChecks } = require('./simulator-contract.cjs');
 
 const INPUT_LIMIT = 100000;
 const OUTPUT_LIMIT = 8192;
-const STAGES = new Set([QUALIFICATION_SDK_IDENTITY_STAGE, 'parameters', 'Hermes text and string capabilities', 'native crypto bridge and full vectors',
-  'native factory handles reject direct construction', 'native public Merkle and HMAC vectors', 'native SLH leaf setup vector',
+const STAGES = new Set([...CHECKS, QUALIFICATION_SDK_IDENTITY_STAGE, 'parameters', 'Hermes text and string capabilities', 'native crypto bridge and full vectors',
+  'native factory handles reject direct construction', 'native HMAC vectors', 'native SLH leaf setup vector',
   'native HTTP transport', 'native WalletConnect lifecycle', 'native POST transport', 'open SQLCipher and device key', 'load software SDK',
   'initialize native custody', 'create or import real SDK wallet', 'public-fixture authorized seed confirmation',
   'public session after process restart', 'synchronous lock and OS authorization refusal',
@@ -26,11 +26,12 @@ function summarizeReport(text, filePhase, scenario) {
     reportedPhase: report.phase, reportedScenario: report.scenario, completedCheckCount: report.checks.length,
     ...(report.status === 'failed' ? { failedStage: STAGES.has(report.failedStage) ? report.failedStage : 'unrecognized' } : {}),
     ...(report.cryptoDiagnostic ? { cryptoDiagnostic: report.cryptoDiagnostic } : {}),
-    ...(completedCryptoChecks(report.checks) && typeof expectedQuickCryptoIdentity === 'string' &&
+    ...(completedCryptoChecks(report.checks, report.phase, report.scenario) && typeof expectedQuickCryptoIdentity === 'string' &&
       report.quickCryptoIdentity === expectedQuickCryptoIdentity ? {
-        completedCryptoChecks: report.checks.slice(0, CHECKS.length).map(({ name, durationMs }) => ({ name, durationMs })),
+        completedCryptoChecks: report.checks.slice(0, requiredCryptoChecks(report.phase, report.scenario).length).map(({ name, durationMs }) => ({ name, durationMs })),
         quickCryptoIdentity: expectedQuickCryptoIdentity,
       } : {}),
+    ...(report.sentryIsolatedDiagnostic ? { sentryIsolatedDiagnostic: report.sentryIsolatedDiagnostic } : {}),
     ...(report.walletConnectDiagnostic ? { walletConnectDiagnostic: report.walletConnectDiagnostic } : {}),
     storageDiagnostic: report.storageDiagnostic };
 }

@@ -2,7 +2,7 @@
 title: Batched execution
 ---
 
-Pali smart accounts support batched execution through `wallet_sendCalls`. This lets the user approve multiple calls with one wallet review and one smart-account authorization. Depending on the active validator, that authorization may be a passkey proof, an ECDSA signature, or a composite policy.
+Pali smart accounts support batched execution through `wallet_sendCalls`. This lets the user approve multiple calls with one wallet review and one smart-account authorization. Depending on the active validator, that authorization may be an SLH-DSA signature, an ECDSA signature, or a composite policy.
 
 <figure>
   <a className="pali-media-link" href="/img/screens/send-calls-smart-account-batch.png" target="_blank" rel="noreferrer">

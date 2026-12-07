@@ -1,8 +1,8 @@
 # Additional implemented screens
 
-67 feature states; 134 captures at 390×844 and 320×568.
+62 feature states; 124 captures at 390×844 and 320×568.
 
-Latest UI source: f56efcd161caa58a73379d785bdcade27776fdea. Each frame records its source checkpoint in manifest.json; unchanged prior captures are retained with their original revision, route, timestamp and asset URLs.
+November 2026 UI source: f56efcd161caa58a73379d785bdcade27776fdea. Each frame records its source checkpoint in manifest.json; unchanged prior captures are retained with their original revision, route, timestamp and asset URLs.
 
 All captures render actual RNWeb components with synthetic public fixture adapters. No physical hardware, device biometric/camera/keyboard, live funds, or live network signing is represented. All external network access was blocked. The healthy market chart uses locally fulfilled, explicitly synthetic test responses. Development-only copy may be visible because these are development fixture exports.
 
@@ -281,66 +281,6 @@ Actions: Initial state.
 ![Software account batched calls at 390px](23-eoa-batch-390.png)
 
 ![Software account batched calls at 320px](23-eoa-batch-320.png)
-
-## 24-private-deposit — Private deposit form
-
-Component: NativePrivateDeposit.
-
-Route: http://127.0.0.1:4291/?private-deposit=1
-
-Actions: Initial state.
-
-![Private deposit form at 390px](24-private-deposit-390.png)
-
-![Private deposit form at 320px](24-private-deposit-320.png)
-
-## 25-private-deposit-review — Private deposit review
-
-Component: NativePrivateDeposit.
-
-Route: http://127.0.0.1:4291/?private-deposit=1
-
-Actions: Review deposit.
-
-![Private deposit review at 390px](25-private-deposit-review-390.png)
-
-![Private deposit review at 320px](25-private-deposit-review-320.png)
-
-## 26-private-notes — Private note inventory
-
-Component: NativeNoteInventory.
-
-Route: http://127.0.0.1:4291/?private-withdrawal=1
-
-Actions: Initial state.
-
-![Private note inventory at 390px](26-private-notes-390.png)
-
-![Private note inventory at 320px](26-private-notes-320.png)
-
-## 27-private-withdrawal — Private withdrawal form
-
-Component: NativePrivateWithdrawal.
-
-Route: http://127.0.0.1:4291/?private-withdrawal=1
-
-Actions: Select 1 ETH pool → Check pool status → Withdraw.
-
-![Private withdrawal form at 390px](27-private-withdrawal-390.png)
-
-![Private withdrawal form at 320px](27-private-withdrawal-320.png)
-
-## 28-import-note — Import private note
-
-Component: NativeNoteImport.
-
-Route: http://127.0.0.1:4291/?note-import=1
-
-Actions: Initial state.
-
-![Import private note at 390px](28-import-note-390.png)
-
-![Import private note at 320px](28-import-note-320.png)
 
 ## 29-sentry-keys — Sentry key management
 

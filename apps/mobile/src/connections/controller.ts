@@ -5,7 +5,7 @@ import { isAccountCompatibleWithNetwork } from '../../../../source/utils/account
 import { NativeAccountChangeRequests } from './accountChangeRequests.ts';
 import { createNativePrivateAuthenticationScope, type NativePrivateAuthenticationScope, type NativePrivateAuthentication } from '../custody/privateAuthentication.ts';
 import { NativeSmartPreparationRequests } from './smartPreparationRequests.ts';
-import { getRequestedSmartAccountAuthenticator, type SmartAccountPreparationRequest } from '../../../../source/shared/smartAccountPreparation.ts';
+import { getRequestedSmartAccountAuthenticator, validateSmartAccountPreparationRequest, type SmartAccountPreparationRequest } from '../../../../source/shared/smartAccountPreparation.ts';
 import { SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED } from '../../../../source/shared/smartAccountFeeQuote.ts';
 import type { NativeSmartCreationAllocation } from '../smartAccount/preparation.ts';
 import { SmartAccountModulesProjectionError } from '../../../../source/shared/smartAccountModules.ts';
@@ -1737,7 +1737,16 @@ export class NativeConnectionsController {
     if (this.hasPendingWire(wire)) return;
     if (this.pendingCount() >= DAPP_REQUEST_LIMITS.pendingRequests || this.pendingCount(connection) >= DAPP_REQUEST_LIMITS.requestsPerOrigin)
       return reject(-32005, 'Too many requests');
-    const request = ((Array.isArray(wire.params) ? wire.params[0] : wire.params) || {}) as SmartAccountPreparationRequest;
+    const params = wire.params;
+    if (Array.isArray(params) && params.length > 1)
+      return reject(-32602, 'Invalid smart account creation request');
+    let request: SmartAccountPreparationRequest;
+    try {
+      const input = Array.isArray(params) ? (params.length ? params[0] : {}) : params === undefined ? {} : params;
+      request = validateSmartAccountPreparationRequest(input);
+    } catch {
+      return reject(-32602, 'Invalid smart account creation request');
+    }
     const fallbackLabel = `${new URL(session.binding.origin).hostname} Smart Account`.slice(0, 64);
     const label = typeof request.label === 'string' && request.label.trim() ? request.label.trim() : fallbackLabel;
     const network = JSON.stringify(context.network), generation = this.transportGeneration, wallet = host.walletBindingId;

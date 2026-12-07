@@ -64,7 +64,7 @@ test('real SDK and SQLite bind ERC20 intent, reject changed funding, and retain 
     loseResponse: true,
     finalized: false,
   };
-  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null,
+  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, slhExecution: null, readEvmRetirement: null,
     async loadSdk() {
       const sdk = await loadNativeKeyringSdk();
       class LegacySignedRecordKeyring extends sdk.HostKeyring {

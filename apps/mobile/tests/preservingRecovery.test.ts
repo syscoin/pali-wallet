@@ -2,7 +2,6 @@ import { createTestPrivateAuthentication, bindTestRequestAuthentication } from '
 import { createNativePrivateAuthenticationScope } from '../src/custody/privateAuthentication.ts';
 import { storageOnlyPublicSession } from './fixtures/publicSessionRecord.ts';
 import { prepareRecoveryCredential } from './fixtures/recoveryCredential.ts';
-import { createPrivateVaultSession } from '../../../source/wallet/privateVault.ts';
 import { withTestCredentialOperation } from './fixtures/credentialOperation.ts';
 import { createTestCredentialReference } from './fixtures/credentialReference.ts';
 import { createTestCredentialPort } from './fixtures/credential.ts';
@@ -37,7 +36,6 @@ import { getNativeNetwork } from '../src/custody/networkContext.ts';
 import { ACTIVITY_STORAGE_KEY } from '../src/activity/historyStore.ts';
 import { createActivityScope } from '../src/activity/types.ts';
 import { NATIVE_TOKEN_REGISTRY_KEY } from '../src/portfolio/tokenRegistry.ts';
-import { readPrivateVaultBundle, envelopeHash } from '../../../source/wallet/privateVaultInspection.ts';
 import { digest, INSTALLATION, nodeConnection, validPair, type SqlHook } from './storageHelpers.ts';
 import { EvmSignedRecords } from '../../../source/wallet/evmSignedRecords.ts';
 import { UTXO_SIGNED_RECORD_KEY, UtxoSignedRecords } from '../../../source/wallet/utxoSignedRecords.ts';
@@ -132,7 +130,7 @@ async function fixture(
       readState: () => local.readState(), getWalletFingerprint: () => local.getWalletFingerprint(), confirmBackup: (fp) => local.confirmBackup(fp),
       async close() { if (!closed) { await local.close(); if (closeFailure) throw new Error('synthetic close acknowledgement failure'); closed = true; leased = false; } } };
   };
-  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort: protectedPort, privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null,
+  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort: protectedPort, slhExecution: null, readEvmRetirement: null,
     ensureCryptoReady: async () => undefined,
     openStorage: open,
     readUtxoAccount,
@@ -170,7 +168,6 @@ async function fixture(
     const db = new DatabaseSync(file, { readOnly: true });
     try { return { records: db.prepare('SELECT * FROM keyring_records UNION ALL SELECT * FROM sentry_key_records ORDER BY key').all() as { key: string; value: string }[],
       metadata: db.prepare('SELECT * FROM wallet_metadata ORDER BY key').all() as { key: string; value: string }[],
-      notes: db.prepare('SELECT * FROM private_note_records ORDER BY profile_id').all(),
       signedRecords: db.prepare('SELECT * FROM evm_signed_records ORDER BY profile_id').all() }; }
     finally { db.close(); }
   };
@@ -179,7 +176,7 @@ async function fixture(
     const table = Object.values(SENTRY_SLOT_KEYS).some((slot) => key === slot) ? 'sentry_key_records' : 'keyring_records';
     try { db.prepare(`INSERT OR REPLACE INTO ${table} VALUES (?, ?)`).run(key, encodeStorageValue(value)); } finally { db.close(); }
   };
-  return { notes(profile: string, value: unknown, binding: string) { const db = new DatabaseSync(file); try { db.prepare('INSERT OR REPLACE INTO private_note_records VALUES (?, ?, ?)').run(profile, binding, JSON.stringify(value)); } finally { db.close(); } },
+  return {
     refuseOperation() { credentialPort.refuseNext(operationAuthenticationCancellation()); },
     get operationRequests() { return operationRequests; },
     get owner() {
@@ -287,7 +284,6 @@ function retained(
               if (account.xprv) account.xprv = '<rewrapped>';
         return { ...row, value: JSON.stringify(value) };
       }),
-    notes: state.notes,
     signedRecords: state.signedRecords,
   };
 }
@@ -673,7 +669,7 @@ test('changed snapshot and unknown data refuse replacement without overwriting t
 test('unknown saved data refuses preserving recovery without overwriting records', async () => {
   const f = await fixture(); f.owner.lock(); const recovery = f.coordinator();
   try {
-    f.write('unsupported-private-note-domain', {}); const unknown = f.read();
+    f.write('unsupported-wallet-record-domain', {}); const unknown = f.read();
     await assert.rejects(recovery.prepare(PHRASE, () => undefined), { code: 'INVALID_SAVED_DATA' });
     assert.deepEqual(f.read(), unknown);
   } finally { await recovery.dispose(); await f.close(); }
@@ -1189,7 +1185,7 @@ test('failure to capture the original pair still closes its lease and returns no
     await assert.rejects(prepareRecoveryCredential(recovery, PHRASE, () => undefined), { code: 'UNAVAILABLE', message: 'UNAVAILABLE' });
     assert.deepEqual(f.read(), before);
     // A failed retirement remains failed; a fresh owner must qualify a new lease.
-    const replacement = new NativeCustodyAuthority(createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null, ensureCryptoReady: async () => undefined, openStorage: f.open }));
+    const replacement = new NativeCustodyAuthority(createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, slhExecution: null, readEvmRetirement: null, ensureCryptoReady: async () => undefined, openStorage: f.open }));
     try { await replacement.initialize(); await replacement.unlock(); assert.equal(replacement.getSnapshot().phase, 'ready'); }
     finally { await replacement.dispose(); }
   } finally { await recovery.dispose(); await f.close(); }
@@ -1225,132 +1221,6 @@ test('recovery view model drives the real SDK and SQLite coordinator then requir
   } finally { flow.cancel(); await coordinator?.dispose(); await f.close(); }
 });
 
-/** Synthetic bearer notes only; real released SDK encryption, no private SDK fields. */
-async function noteBundle(count = 17) {
-  const values = new Map<string, unknown>();
-  const keyring = new sdk.SoftwareKeyring(sdk.createKeyringHost({
-    async get(key) { return values.get(key); }, async set(key, value) { values.set(key, value); }, async deleteItem(key) { values.delete(key); },
-    async createManyIfAbsent(items) { if (Object.keys(items).some((key) => values.has(key))) return false; Object.entries(items).forEach(([k, v]) => values.set(k, v)); return true; },
-  }), { captureEvmSubmission: null });
-  await keyring.initializeSession(PHRASE, `Pali#1:${'ab'.repeat(32)}`);
-  const profile = await keyring.getPrivateRecordProfileId(); let seq = 0;
-  const id = () => `00000000-0000-4000-8000-${(++seq).toString().padStart(12, '0')}`;
-  const notes = Array.from({ length: count }, (_, i) => ({ id: id(), createdAt: 1, note: `tornado-eth-1-1-0x${(i + 1).toString(16).padStart(124, '0')}` }));
-  const shards = [];
-  for (let i = 0; i < notes.length; i += 16) shards.push(await keyring.encryptPrivateRecord({ domain: 'org.syscoin.pali.privacy.notes.shard.v2', recordId: id(), plaintext: new TextEncoder().encode(JSON.stringify({ version: 1, notes: notes.slice(i, i + 16) })) }));
-  if (!shards.length) shards.push(await keyring.encryptPrivateRecord({ domain: 'org.syscoin.pali.privacy.notes.shard.v2', recordId: id(), plaintext: new TextEncoder().encode(JSON.stringify({ version: 1, notes: [] })) }));
-  const root = await keyring.encryptPrivateRecord({ domain: 'org.syscoin.pali.privacy.notes.v1', recordId: id(), plaintext: new TextEncoder().encode(JSON.stringify({
-    format: 'pali-private-note-vault', version: 1, noteCount: count, capacity: count > 128 ? 512 : 128, restore: { version: 1 },
-    shards: shards.map((shard, i) => ({ recordId: shard.recordId, hash: envelopeHash(shard), count: Math.min(16, count - i * 16) })),
-  })) });
-  return { keyring, profile, bundle: { format: 'pali-private-note-vault', version: 1, root, shards } };
-}
-
-test('real SDK recovery retires the exact enrollment and preserves multi-shard notes and retained records', async () => {
-  const f = await fixture(), data = await noteBundle(); let recovery: NativeRecoveryCoordinator | undefined;
-  try {
-    const old = (await f.store.credential.read())!;
-    const id = old.enrollmentId;
-    f.notes(data.profile, data.bundle, await f.store.getWalletFingerprint());
-    const original = f.read(); const inventory = await readRecoveryInventory(f.store);
-    assert.equal(inventory.privateNotes, 'requires-matching-phrase-verification');
-    assert.equal(JSON.stringify(inventory).includes(data.profile), false);
-    assert.equal(JSON.stringify(inventory).includes(id), false);
-    f.owner.lock(); recovery = f.coordinator(); const proof = await prepareRecoveryCredential(recovery, PHRASE, () => undefined);
-    assert.equal(await recovery.commit(proof), 'committed-locked');
-    assert.deepEqual(f.read().notes, original.notes); assert.deepEqual(retained(f.read()), retained(original));
-    assert.equal(f.read().metadata.some((row) => row.key === 'device-unlock-enrollment'), false);
-    await f.reopen(); await f.owner.unlock();
-    const fresh = (await f.store.credential.read())!;
-    assert.notEqual(fresh.enrollmentId, old.enrollmentId);
-    assert.equal(fresh.walletBindingId, old.walletBindingId);
-    assert.notEqual(fresh.pairFingerprint, old.pairFingerprint);
-    assert.equal((await credentialPort.capabilities(old)).credentialPresent, false);
-    assert.equal((await credentialPort.capabilities(fresh)).credentialPresent, true);
-    const result = await readPrivateVaultBundle(data.bundle, createPrivateVaultSession({ keyring: data.keyring, generation: 1, assertCurrent() {} }));
-    assert.equal(result.manifest.notes.length, 17);
-  } finally { await data.keyring.lockWallet(); await recovery?.dispose(); await f.close(); }
-});
-
-test('matching phrase plus damaged retained note AEAD refuses recovery without any rewrite', async () => {
-  const f = await fixture(), data = await noteBundle(1); let recovery: NativeRecoveryCoordinator | undefined;
-  try {
-    data.bundle.shards[0]!.ciphertext = (data.bundle.shards[0]!.ciphertext[0] === 'A' ? 'B' : 'A') + data.bundle.shards[0]!.ciphertext.slice(1);
-    // Authenticate a root which references the damaged shard, so this reaches
-    // the SDK AEAD rejection rather than only the outer shard-hash check.
-    const rootBytes = await data.keyring.decryptPrivateRecord({ domain: data.bundle.root.domain, recordId: data.bundle.root.recordId, envelope: data.bundle.root });
-    const root = JSON.parse(new TextDecoder().decode(rootBytes)); rootBytes.fill(0);
-    root.shards[0].hash = envelopeHash(data.bundle.shards[0]!);
-    data.bundle.root = await data.keyring.encryptPrivateRecord({ domain: data.bundle.root.domain, recordId: data.bundle.root.recordId, plaintext: new TextEncoder().encode(JSON.stringify(root)) });
-    f.notes(data.profile, data.bundle, await f.store.getWalletFingerprint()); f.owner.lock(); recovery = f.coordinator(); const before = f.read();
-    await assert.rejects(prepareRecoveryCredential(recovery, PHRASE, () => undefined), { code: 'INVALID_SAVED_DATA' }); assert.deepEqual(f.read(), before);
-  } finally { await data.keyring.lockWallet(); await recovery?.dispose(); await f.close(); }
-});
-
-test('a changed note row after proof invalidates the whole replacement CAS', async () => {
-  const f = await fixture(), data = await noteBundle(1); let recovery: NativeRecoveryCoordinator | undefined;
-  try {
-    const binding = await f.store.getWalletFingerprint(); f.notes(data.profile, data.bundle, binding); f.owner.lock(); recovery = f.coordinator();
-    const proof = await prepareRecoveryCredential(recovery, PHRASE, () => undefined);
-    data.bundle.root.ciphertext = (data.bundle.root.ciphertext[0] === 'A' ? 'B' : 'A') + data.bundle.root.ciphertext.slice(1); f.notes(data.profile, data.bundle, binding); const changed = f.read();
-    await assert.rejects(recovery.commit(proof), { code: 'STATE_CHANGED' }); assert.deepEqual(f.read(), withoutPendingPinRemoval(changed));
-  } finally { await data.keyring.lockWallet(); await recovery?.dispose(); await f.close(); }
-});
-
-test('shared actualSDK inspector accepts512unique notes and rejects a duplicated shard identity', async () => {
-  const data = await noteBundle(512);
-  try {
-    const session = createPrivateVaultSession({ keyring: data.keyring, generation: 1, assertCurrent() {} });
-    const result = await readPrivateVaultBundle(data.bundle, session); assert.equal(result.manifest.notes.length, 512); assert.equal(result.capacity, 512);
-    assert.equal(new Set(result.manifest.notes.map((note) => note.id)).size, 512);
-    assert.equal(new Set(result.manifest.notes.map((note) => note.note)).size, 512);
-    const forged = { ...data.bundle, shards: [...data.bundle.shards, data.bundle.shards[0]!] };
-    await assert.rejects(readPrivateVaultBundle(forged, session));
-  } finally { await data.keyring.lockWallet(); }
-});
-
-test('cancellation during actualSDK note decrypt discards successful stale work and preserves bytes', async () => {
-  const f = await fixture(), data = await noteBundle(1), pause = latch(); let recovery: NativeRecoveryCoordinator | undefined;
-  class Delayed extends sdk.SoftwareKeyring {
-    override async decryptPrivateRecord(params: Parameters<typeof data.keyring.decryptPrivateRecord>[0]) { pause.enter(); await pause.gate; return super.decryptPrivateRecord(params); }
-  }
-  try {
-    f.notes(data.profile, data.bundle, await f.store.getWalletFingerprint()); f.owner.lock(); recovery = f.coordinator(async () => ({ ...sdk, SoftwareKeyring: Delayed }));
-    const before = f.read(), pending = prepareRecoveryCredential(recovery, PHRASE, () => undefined); await pause.reached; recovery.cancel(); pause.release();
-    await assert.rejects(pending, { code: 'CANCELLED' }); assert.deepEqual(f.read(), before);
-  } finally { pause.release(); await data.keyring.lockWallet(); await recovery?.dispose(); await f.close(); }
-});
-
-test('wrong valid phrase with retained notes counts one failure and leaves every note byte intact', async () => {
-  const f = await fixture(), data = await noteBundle(1); let recovery: NativeRecoveryCoordinator | undefined;
-  try {
-    f.notes(data.profile, data.bundle, await f.store.getWalletFingerprint()); f.owner.lock(); recovery = f.coordinator(); const before = f.read();
-    await assert.rejects(prepareRecoveryCredential(recovery, WRONG, () => undefined), { code: 'WRONG_PHRASE' });
-    assert.deepEqual(f.read().notes, before.notes); assert.deepEqual(f.read().records, before.records);
-    assert.equal(JSON.parse(f.read().metadata.find((row) => row.key === 'auth')!.value).failures, 1);
-  } finally { await data.keyring.lockWallet(); await recovery?.dispose(); await f.close(); }
-});
-
-
-test('shared actualSDK inspector rejects an authenticated bundle containing513unique notes', async () => {
-  const data = await noteBundle(513);
-  try {
-    const rootBytes = await data.keyring.decryptPrivateRecord({ domain: data.bundle.root.domain, recordId: data.bundle.root.recordId, envelope: data.bundle.root });
-    const root = JSON.parse(new TextDecoder().decode(rootBytes)); rootBytes.fill(0);
-    assert.equal(root.noteCount, 513); assert.equal(root.capacity, 512); assert.equal(root.shards.length, 33);
-    const ids = new Set<string>(), notes = new Set<string>();
-    assert.equal(new Set(data.bundle.shards.map((shard) => shard.recordId)).size, 33);
-    for (const [index, shard] of data.bundle.shards.entries()) {
-      assert.equal(root.shards[index].hash, envelopeHash(shard));
-      const bytes = await data.keyring.decryptPrivateRecord({ domain: shard.domain, recordId: shard.recordId, envelope: shard });
-      const plain = JSON.parse(new TextDecoder().decode(bytes)); bytes.fill(0);
-      assert.equal(plain.notes.length, root.shards[index].count);
-      for (const note of plain.notes) { ids.add(note.id); notes.add(note.note); }
-    }
-    assert.equal(ids.size, 513); assert.equal(notes.size, 513);
-    await assert.rejects(readPrivateVaultBundle(data.bundle, createPrivateVaultSession({ keyring: data.keyring, generation: 1, assertCurrent() {} })), { message: 'privacy_vault_corrupt' });
-  } finally { await data.keyring.lockWallet(); }
-});
 
 
 type RecoveryFixture = Awaited<ReturnType<typeof fixture>>;
@@ -1524,7 +1394,6 @@ test('Sentry buckets survive cold unlock and recovery, then explicit wallet remo
     assert.equal(await removal.confirm(confirmed, current), 'wallet-records-removed');
     assert.equal(cleared, 1);
     assert.deepEqual(f.read().records, []);
-    assert.deepEqual(f.read().notes, []);
     assert.deepEqual(f.read().signedRecords, []);
   } finally {
     await removal?.dispose();

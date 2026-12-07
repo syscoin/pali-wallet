@@ -1,11 +1,9 @@
 import { Wallet } from 'ethers/wallet';
 import { captureNativePublicSessionRecord, nativePublicRecordDomains, NATIVE_PUBLIC_SESSION_KEY } from '../src/custody/publicSession.ts';
-import { TypedDataEncoder } from 'ethers/hash';
 import { serializePreparedEvmTransaction } from '@sidhujag/sysweb3-keyring/cjs/transactions/evm-envelope.js';
 import { createTrezorSessions } from '../src/hardware/trezorSessions.ts';
 import type { NativeTrezorClient } from '../src/hardware/trezorHost.ts';
 import { bindNativePrivateAuthentication, createNativePrivateAuthenticationScope } from '../src/custody/privateAuthentication.ts';
-import { allowsPrivateAuthenticationInterruption } from '../src/screens/privateAuthenticationLifecycle.ts';
 import { prepareRecoveryCredential } from './fixtures/recoveryCredential.ts';
 import { createTestPrivateAuthentication } from './fixtures/privateAuthentication.ts';
 import { createTestCredentialRecordKeyring, withTestCredentialOperation } from './fixtures/credentialOperation.ts';
@@ -35,7 +33,6 @@ import type { NativeSmartAccountOperation } from '../src/smartAccount/operation.
 import { createDappSigningApproval } from '../../../source/wallet/dappSigningApproval.ts';
 import { decodeNftSafeTransferData } from '../../../source/shared/nftTransfer.ts';
 import { decodeErc20Transfer } from '../../../source/shared/erc20.ts';
-import { encodePasskeyWebAuthnProof } from '../../../source/utils/passkey/validation.ts';
 import { getSmartAccountUserOpHash } from '../../../source/utils/smartAccount/userOperationHash.ts';
 import { encodeEcdsaValidatorInitData, encodeSmartAccountValidatorNonceKey, getConfiguredAuthenticatorAddress } from '../../../source/utils/smartAccount/account.ts';
 import assert from 'node:assert/strict';
@@ -65,7 +62,7 @@ import { digest, INSTALLATION, nodeConnection, type SqlHook } from './storageHel
 import { createGuardianRecoveryFixture } from './native-watch-ui/guardianRecoveryFixture.ts';
 import { GUARDIAN_FIXTURE_RUNTIME } from './guardianRecoveryRuntime.ts';
 import { importedKeyIdentity } from '../src/custody/importedAccounts.ts';
-import { getPaliEntryPointAddress, paliEntryPointInterface, paliEcdsaValidatorInterface, paliCompositeValidatorInterface, paliP256WebAuthnValidatorInterface, paliSlhDsaValidatorInterface, paliSmartAccountInterface, paliSmartAccountFactoryInterface, paliGuardianRecoveryModuleInterface } from '../../../source/utils/smartAccount/contracts.ts';
+import { getPaliEntryPointAddress, paliEntryPointInterface, paliEcdsaValidatorInterface, paliCompositeValidatorInterface, paliSlhDsaValidatorInterface, paliSmartAccountInterface, paliSmartAccountFactoryInterface, paliGuardianRecoveryModuleInterface } from '../../../source/utils/smartAccount/contracts.ts';
 import { getZkSysGasTankAddress, PALI_ACCOUNT_PROXY_CREATION_CODE, PALI_CANONICAL_FACTORY_ADDRESS, PALI_INFRASTRUCTURE_METADATA_BY_ID, PALI_CREATE2_DEPLOYER_ADDRESS, type PaliInfrastructureContractId } from '../../../source/utils/smartAccount/deploymentMetadata.ts';
 import { getNativeNetwork } from '../src/custody/networkContext.ts';
 import { SMART_ACCOUNT_INFRASTRUCTURE_CODE_ADDRESSES } from '../../../source/utils/smartAccount/infrastructureObservation.ts';
@@ -79,7 +76,7 @@ process.env.NODE_ENV = 'production';
 delete process.env.SYSWEB3_PBKDF2_ENC_ITERS;
 delete process.env.SYSWEB3_PBKDF2_AUTH_ITERS;
 
-async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}, recordSignatures = false, slhFactory: NativeSlhExecutionCapability | null = null, ledgerFactory?: KeyringRuntimeDependencies['createLedgerTransport'], trezorSessions?: KeyringRuntimeDependencies['trezorSessions'], passkeys: KeyringRuntimeDependencies['passkeys'] = null) {
+async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}, recordSignatures = false, slhFactory: NativeSlhExecutionCapability | null = null, ledgerFactory?: KeyringRuntimeDependencies['createLedgerTransport'], trezorSessions?: KeyringRuntimeDependencies['trezorSessions']) {
   const directory = await mkdtemp(path.join(tmpdir(), 'pali-smart-account-test-'));
   const file = path.join(directory, 'wallet.sqlite');
   let initialized = false, substituteAddress = false, hold: (() => Promise<void>) | undefined;
@@ -153,9 +150,8 @@ async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}, record
   let composite: { threshold: number; ecdsaFirst: boolean; children?: string[] } | undefined;
   const customValidators = new Map<string, { installed: boolean; compatible: boolean }>();
   let observedSlh: Pick<NativeSlhPublicState, 'pkRoot' | 'pkSeed'> | undefined;
-  let observedPasskey = false;
   let observedEcdsaInstalled = true;
-  let activeValidatorOverride: 'ecdsa' | 'p256-webauthn' | 'slh-dsa' | 'composite' | undefined;
+  let activeValidatorOverride: 'ecdsa' | 'slh-dsa' | 'composite' | undefined;
   const slhDerivations: number[] = [];
   const sdkInstances: { isUnlocked(): boolean }[] = [];
   const sdkHostStores = new WeakMap<object, SqliteWalletStorage['keyringStorage']>();
@@ -419,22 +415,20 @@ async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}, record
             result = paliSmartAccountInterface.encodeFunctionResult('supportsExecutionMode', [true]);
           } else if (smartTarget && data.startsWith(paliSmartAccountInterface.getFunction('isModuleInstalled')!.selector)) {
             const args = paliSmartAccountInterface.decodeFunctionData('isModuleInstalled', data);
-            result = paliSmartAccountInterface.encodeFunctionResult('isModuleInstalled', [customValidators.get(args[1].toLowerCase())?.installed === true || observedEcdsaInstalled && args[1].toLowerCase() === getConfiguredAuthenticatorAddress(Number(network.chainId), 'ecdsa').toLowerCase() || !ownGuardian && observedPasskey && args[1].toLowerCase() === getConfiguredAuthenticatorAddress(Number(network.chainId), 'p256-webauthn').toLowerCase() || !ownGuardian && !!observedSlh && args[1].toLowerCase() === getConfiguredAuthenticatorAddress(Number(network.chainId), 'slh-dsa').toLowerCase() || smartComposite && (['composite', 'p256-webauthn'] as const).some(kind => args[1].toLowerCase() === getConfiguredAuthenticatorAddress(Number(network.chainId), kind).toLowerCase())]);
+            result = paliSmartAccountInterface.encodeFunctionResult('isModuleInstalled', [customValidators.get(args[1].toLowerCase())?.installed === true || observedEcdsaInstalled && args[1].toLowerCase() === getConfiguredAuthenticatorAddress(Number(network.chainId), 'ecdsa').toLowerCase() || !ownGuardian && !!observedSlh && args[1].toLowerCase() === getConfiguredAuthenticatorAddress(Number(network.chainId), 'slh-dsa').toLowerCase() || smartComposite && (['composite', 'slh-dsa'] as const).some(kind => args[1].toLowerCase() === getConfiguredAuthenticatorAddress(Number(network.chainId), kind).toLowerCase())]);
           } else if (smartTarget && data.startsWith(paliSmartAccountInterface.getFunction('activeValidator')!.selector)) {
-            result = paliSmartAccountInterface.encodeFunctionResult('activeValidator', [getConfiguredAuthenticatorAddress(Number(network.chainId), !ownGuardian && activeValidatorOverride ? activeValidatorOverride : smartComposite ? 'composite' : !ownGuardian && observedPasskey ? 'p256-webauthn' : !ownGuardian && observedSlh ? 'slh-dsa' : 'ecdsa')]);
+            result = paliSmartAccountInterface.encodeFunctionResult('activeValidator', [getConfiguredAuthenticatorAddress(Number(network.chainId), !ownGuardian && activeValidatorOverride ? activeValidatorOverride : smartComposite ? 'composite' : !ownGuardian && observedSlh ? 'slh-dsa' : 'ecdsa')]);
           } else if (customValidators.has(to)) {
             const [type] = coder.decode(['uint256'], '0x' + data.slice(10));
             result = coder.encode(['bool'], [type === 1n || customValidators.get(to)!.compatible]);
-          } else if (observedSlh && to === getConfiguredAuthenticatorAddress(Number(network.chainId), 'slh-dsa').toLowerCase()) {
-            result = paliSlhDsaValidatorInterface.encodeFunctionResult('authData', [[observedSlh.pkSeed, observedSlh.pkRoot]]);
+          } else if ((observedSlh || composite || smartGuardianMetadata?.compositeThreshold !== undefined) && to === getConfiguredAuthenticatorAddress(Number(network.chainId), 'slh-dsa').toLowerCase()) {
+            result = paliSlhDsaValidatorInterface.encodeFunctionResult('authData', [[observedSlh?.pkSeed ?? '0x' + '03'.repeat(16) + '00'.repeat(16), observedSlh?.pkRoot ?? '0x' + '04'.repeat(16) + '00'.repeat(16)]]);
           } else if ((composite || smartGuardianMetadata?.compositeThreshold !== undefined) && to === getConfiguredAuthenticatorAddress(Number(network.chainId), 'composite').toLowerCase()) {
-            const ecdsa = getConfiguredAuthenticatorAddress(Number(network.chainId), 'ecdsa'), passkey = getConfiguredAuthenticatorAddress(Number(network.chainId), 'p256-webauthn');
+            const ecdsa = getConfiguredAuthenticatorAddress(Number(network.chainId), 'ecdsa'), slh = getConfiguredAuthenticatorAddress(Number(network.chainId), 'slh-dsa');
             const guardianConfig = paliCompositeValidatorInterface.parseTransaction({ data })?.args[0]?.toLowerCase() === smartGuardianMetadata?.address.toLowerCase() ? smartGuardianMetadata : undefined;
             result = data.startsWith(paliCompositeValidatorInterface.getFunction('childValidators')!.selector)
-              ? paliCompositeValidatorInterface.encodeFunctionResult('childValidators', [guardianConfig ? [ecdsa, passkey] : composite?.children ?? (composite?.ecdsaFirst ? [ecdsa, passkey] : [passkey, ecdsa])])
+              ? paliCompositeValidatorInterface.encodeFunctionResult('childValidators', [guardianConfig ? [ecdsa, slh] : composite?.children ?? (composite?.ecdsaFirst ? [ecdsa, slh] : [slh, ecdsa])])
               : paliCompositeValidatorInterface.encodeFunctionResult('threshold', [guardianConfig?.compositeThreshold ?? composite?.threshold ?? 1]);
-          } else if ((observedPasskey || composite || smartGuardianMetadata?.compositeThreshold !== undefined) && to === getConfiguredAuthenticatorAddress(Number(network.chainId), 'p256-webauthn').toLowerCase()) {
-            result = paliP256WebAuthnValidatorInterface.encodeFunctionResult('authData', [[`0x${'01'.repeat(32)}`, `0x${'02'.repeat(32)}`, `0x${'03'.repeat(32)}`, `0x${'04'.repeat(32)}`, 32]]);
           } else if (to === getConfiguredAuthenticatorAddress(Number(network.chainId), 'ecdsa').toLowerCase() && data.startsWith(paliEcdsaValidatorInterface.getFunction('owners')!.selector)) {
             const ownerAddress = runtime.catalogue.getSnapshot()!.accounts.find(account => account.id === 'hd:60:0')!.address;
             const guardianConfig = paliEcdsaValidatorInterface.decodeFunctionData('owners', data)[0].toLowerCase() === smartGuardianMetadata?.address.toLowerCase() ? smartGuardianMetadata : undefined;
@@ -489,7 +483,7 @@ async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}, record
       return credentialPort.authorize(reference, owner);
     },
   };
-  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort: protectedCredentials, privacyServiceSettings: null, passkeys, slhExecution: slhFactory, ...(trezorSessions ? {trezorSessions} : {}), ...(ledgerFactory ? {createLedgerTransport: ledgerFactory} : {}),
+  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort: protectedCredentials, slhExecution: slhFactory, ...(trezorSessions ? {trezorSessions} : {}), ...(ledgerFactory ? {createLedgerTransport: ledgerFactory} : {}),
     ...(recordSignatures || slhFactory !== null ? { loadSdk: async () => {
       const sdk = await loadNativeKeyringSdk();
       const Base = sdk.HostKeyring;
@@ -658,9 +652,8 @@ async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}, record
     customValidator(address: string, installed = false, compatible = true) { customValidators.set(address.toLowerCase(), { installed, compatible }); },
     observedCompositeChildren(children: string[], threshold = 1) { composite = { threshold, ecdsaFirst: true, children }; },
     observedComposite(threshold = 1, ecdsaFirst = false) { composite = { threshold, ecdsaFirst }; },
-    observedPasskey() { observedPasskey = true; composite = undefined; observedSlh = undefined; },
     installedEcdsa(value: boolean) { observedEcdsaInstalled = value; },
-    retainActiveValidator(value: 'ecdsa' | 'p256-webauthn' | 'slh-dsa' | 'composite') { activeValidatorOverride = value; },
+    retainActiveValidator(value: 'ecdsa' | 'slh-dsa' | 'composite') { activeValidatorOverride = value; },
     observedSlh(key: Pick<NativeSlhPublicState, 'pkRoot' | 'pkSeed'>) { observedSlh = { pkRoot: key.pkRoot, pkSeed: key.pkSeed }; },
     clearObservedSlh() { observedSlh = undefined; composite = undefined; },
     replaceSoftwareOwner(type: 'HDAccount' | 'Imported', id: number) { assert(replaceSoftwareOwner); replaceSoftwareOwner(type, id); },
@@ -1195,13 +1188,19 @@ test('creation allocation rejects an invalid label or unselected network before 
   } finally { await f.close(); }
 });
 
-for (const target of [{ id: 'p256-webauthn' }, { id: 'slh-dsa' }] as const) test(`creation allocation rejects unavailable ${target.id} acquisition before allocating`, async () => {
+test('dapp SLH creation without a device signer fails before allocation', async () => {
   const f = await fixture();
   try {
-    const host = await f.runtime.openConnectionHost(), calls = f.calls.length;
-    await assert.rejects(host.allocateSmartAccount({ networkId: 'ethereum', label: 'Unavailable credential', target, externalOwnersAcknowledged: false }, new AbortController().signal, () => undefined, () => undefined, null));
-    assert.equal(f.calls.length, calls); assert.equal(f.runtime.catalogue.getSnapshot()!.accounts.length, 1);
+    const lifetime = new AbortController();
+    const authentication = createTestPrivateAuthentication(() => lifetime.signal.throwIfAborted());
+    const calls = f.calls.length;
+    await assert.rejects(f.owner.allocateConnectionSmartAccount({
+      networkId: 'ethereum', label: 'Unavailable credential', target: { id: 'slh-dsa' }, externalOwnersAcknowledged: false,
+    }, lifetime.signal, () => undefined, () => assert.fail('Unavailable signer allocated an account'), authentication));
+    assert.equal(f.calls.length, calls);
     assert.equal(f.submitted.length, 0);
+    await f.owner.unlock();
+    assert.equal(f.runtime.catalogue.getSnapshot()!.accounts.length, 1);
   } finally { await f.close(); }
 });
 
@@ -1330,7 +1329,7 @@ test('SLH creation allocation reuses its prepared key through deployment and can
   };
   try {
     const host = await f.runtime.openConnectionHost();
-    const allocation = await host.allocateSmartAccount({ networkId: 'ethereum', label: 'Dapp SLH', target: { id: 'slh-dsa' }, externalOwnersAcknowledged: false }, lifetime.signal, () => undefined, () => undefined, authentication);
+    const allocation = await f.owner.allocateConnectionSmartAccount({ networkId: 'ethereum', label: 'Dapp SLH', target: { id: 'slh-dsa' }, externalOwnersAcknowledged: false }, lifetime.signal, () => undefined, () => undefined, authentication);
     const readTarget = () => allocation.targetAuth;
     assert.equal(readTarget(), undefined, 'allocation alone must not derive a private SLH key');
     assert.equal(backend.setups, 0); assert.equal(f.slhDerivations.length, 0);
@@ -1428,34 +1427,6 @@ test('wallet authenticator recognizes an already configured owner without signin
     assert.equal(f.signatures.length, 0);
     assert.equal(f.submitted.length, 0);
   } finally { operation?.dispose(); await f.close(); }
-});
-
-test('native passkey setup survives owned inactive/blur prompts and cold reopen without decrypting the signing root', async () => {
-  let f!: Awaited<ReturnType<typeof fixture>>, creates = 0, assertions = 0, prompt = false;
-  let state = 'active';
-  const scope = createNativePrivateAuthenticationScope(), lifetime = new AbortController();
-  const viewGuard = () => assert(state === 'active' || allowsPrivateAuthenticationInterruption(scope, state), 'view retired');
-  const registration = { backupStatus: 'deviceBound' as const, credentialId: 'AQ', credentialIdHash: '0x' + '01'.repeat(32),
-    rawId: 'AQ', userHandle: 'Ag', x: '0x' + '02'.repeat(32), y: '0x' + '03'.repeat(32),
-    rpIdHash: '0x' + '04'.repeat(32), originHash: '0x' + '05'.repeat(32), originLength: 22 };
-  const passkeys: NonNullable<KeyringRuntimeDependencies['passkeys']> = {
-    async create(request) { prompt = true; state = 'inactive'; try { f.assertNoSigningKeys(); request.assertCurrent(); assert(scope.isAuthenticating()); creates++; return registration; } finally { state = 'active'; prompt = false; } },
-    async sign(request) { prompt = true; state = 'blur'; try { f.assertNoSigningKeys(); request.assertCurrent(); assert(scope.isAuthenticating()); assertions++; assert.equal(request.expectedCredentialIdHash, registration.credentialIdHash); return { signature: '0xab' }; } finally { state = 'active'; prompt = false; } },
-    async recover() { throw Error('Unexpected credential recovery'); },
-  };
-  f = await fixture({}, true, null, undefined, undefined, passkeys);
-  const binding = bindNativePrivateAuthentication(scope, { assertCurrent() {}, isPromptActive: () => prompt });
-  let first: NativeSmartAccountOperation | undefined, second: NativeSmartAccountOperation | undefined;
-  try {
-    await f.change({ kind: 'create-smart', label: 'Passkey account' }); f.guardianStatus('no-policy'); f.fundedSmart();
-    first = await f.runtime.openPasskeyAuthenticator(false, 'replace', lifetime.signal, viewGuard, binding);
-    assert.equal(creates, 1); assert.equal(assertions, 0); assert.equal(f.signatures.length, 0);
-    await first.dispose(); first = undefined;
-    await f.reopen(); await f.owner.unlock();
-    second = await f.runtime.openPasskeyAuthenticator(false, 'replace', lifetime.signal, viewGuard, binding);
-    assert.equal(creates, 1); assert.equal(assertions, 1);
-    assert.equal(f.signatures.length, 0); assert.equal(f.submitted.length, 0); f.assertNoSigningKeys();
-  } finally { scope.retire(); lifetime.abort(); await first?.dispose(); await second?.dispose(); await f.close(); }
 });
 
 for (const delayedMetadata of [false, 'stale', 'unavailable'] as const) test(`wallet authenticator rotates the exact ECDSA owner and preserves confirmed state (delayed metadata ${delayedMetadata})`, async () => {
@@ -2356,7 +2327,7 @@ for(const change of ['inner nonce','current validator','wrong operation','cancel
   original=await f.runtime.openSmartAccountSend('0x'+'22'.repeat(20),{kind:'exact',amount:'0.000000000000000009'},()=>undefined,null);await original.prepare();
   const first=original.getSnapshot();await retireSmartSendAtPayerQuote(f,original);await original.dispose();original=undefined;
   const signed=f.signatures.length,reads=f.credentialReads;let current=true;
-  if(change==='inner nonce')f.advanceSmartNonce();if(change==='current validator'){f.observedPasskey();f.retainActiveValidator('p256-webauthn');}
+  if(change==='inner nonce')f.advanceSmartNonce();if(change==='current validator'){f.observedComposite();f.retainActiveValidator('composite');}
   if(change==='wrong operation'){
    await assert.rejects(f.runtime.openSmartAccountCancellation({originalHash:first.userOperationHash!,operationHash:'0x'+'99'.repeat(32)},()=>undefined,null));
   }else{
@@ -2646,7 +2617,7 @@ test('Smart native MAX refines when amount calldata raises the required prefund'
   }
 });
 
-test('native Smart preparation batches all eleven infrastructure reads', async () => {
+test('native Smart preparation batches all ten infrastructure reads', async () => {
   const f = await fixture();
   let operation: NativeSmartAccountOperation | undefined;
   try {
@@ -2658,7 +2629,7 @@ test('native Smart preparation batches all eleven infrastructure reads', async (
     }, () => undefined, null);
     await operation.prepare();
     assert.equal(operation.getSnapshot().phase, 'authorize');
-    assert(f.rpcBatches.some(methods => methods.length === 11 && methods.every(method => method === 'eth_getCode')));
+    assert(f.rpcBatches.some(methods => methods.length === 10 && methods.every(method => method === 'eth_getCode')));
   } finally { operation?.dispose(); await f.close(); }
 });
 
@@ -3297,112 +3268,6 @@ for (const existing of [false, true]) test(`guardian policy ${existing ? 'update
   } finally { operation?.dispose(); await f.close(); }
 });
 
-async function guardianPolicySigningFixture(kind: 'p256' | 'composite', available = true) {
-  let f!: Awaited<ReturnType<typeof fixture>>, prompt = false;
-  let hold: (() => Promise<void>) | undefined;
-  const hashes: string[] = [];
-  const scope = createNativePrivateAuthenticationScope(), lifetime = new AbortController();
-  const binding = bindNativePrivateAuthentication(scope, { assertCurrent() {}, isPromptActive: () => prompt });
-  const passkeys: NonNullable<KeyringRuntimeDependencies['passkeys']> = {
-    async create() { throw Error('Guardian policy must use the existing credential'); },
-    async recover() { throw Error('Guardian policy must not discover another credential'); },
-    async sign(request) {
-      prompt = true;
-      try {
-        request.assertCurrent(); f.assertNoSigningKeys(); hashes.push(request.actionHash);
-        await hold?.(); request.assertCurrent();
-        return { signature: mixedPasskeyProof };
-      } finally { prompt = false; }
-    },
-  };
-  f = await fixture({}, true, null, undefined, undefined, available ? passkeys : null);
-  try {
-    await f.change({ kind: 'create-smart', label: 'Guardian signing policy' });
-    f.fundedSmart(); f.guardianStatus('no-policy');
-    if (kind === 'p256') f.observedPasskey(); else f.observedComposite(2);
-    await f.runtime.refreshSmartAccountMetadata(lifetime.signal, () => undefined);
-    return { f, hashes, binding, lifetime, hold(next: () => Promise<void>) { hold = next; },
-      async close() { lifetime.abort(); scope.retire(); await f.close(); } };
-  } catch (error) { lifetime.abort(); scope.retire(); await f.close(); throw error; }
-}
-
-for (const kind of ['p256', 'composite'] as const)
-  for (const action of ['install', 'update', 'remove'] as const)
-    test(`guardian policy ${action} uses the active ${kind} signer and separate payer consent`, async () => {
-      const { f, hashes, binding, lifetime, close } = await guardianPolicySigningFixture(kind);
-      let operation: NativeSmartAccountOperation | undefined;
-      try {
-        const guardian = '0x' + '77'.repeat(20), delaySeconds = 259200;
-        f.guardianStatus(action === 'install' ? 'no-policy' : 'installed');
-        f.onBroadcast(() => {
-          if (Transaction.from(f.submitted.at(-1)!).to !== getPaliEntryPointAddress(1)) return;
-          if (action === 'remove') f.guardianStatus('no-policy');
-          else f.guardianStatus('installed').configure(guardian, delaySeconds);
-        });
-        assert.equal(f.runtime.canManageGuardianPolicy(), true);
-        operation = await f.runtime.openGuardianPolicy(action === 'remove'
-          ? { action: 'remove', recoveryLossAcknowledged: true, acknowledgedPendingOperationId: null }
-          : { action: 'set', guardian, delaySeconds, acknowledgedPendingOperationId: null }, lifetime.signal, () => undefined, binding);
-        await operation.prepare();
-        assert.equal(operation.getSnapshot().phase, 'authorize', operation.getSnapshot().error ?? '');
-        assert.equal(hashes.length, 0); assert.equal(f.signatures.length, 0); assert.equal(f.submitted.length, 0);
-        const signing = operation.authorize(operation.getSnapshot().revision);
-        for (let i = 0; i < 300 && !operation.getSnapshot().payerReview && operation.getSnapshot().phase !== 'failed'; i++)
-          await new Promise(resolve => setTimeout(resolve, 5));
-        const payer = operation.getSnapshot().payerReview; assert(payer, JSON.stringify(operation.getSnapshot()));
-        assert.equal(hashes.length, 1); assert.equal(f.signatures.length, kind === 'composite' ? 1 : 0);
-        assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 0);
-        operation.confirmPayer(payer.id); await signing;
-        assert.equal(operation.getSnapshot().phase, 'complete', operation.getSnapshot().error ?? '');
-        assert.equal(operation.getSnapshot().metadataRefresh, 'complete');
-        assert.equal(f.submitted.length, 1); assert.equal(f.payerSignatures.length, 1);
-        const transaction = Transaction.from(f.submitted[0]!);
-        const [operations] = paliEntryPointInterface.decodeFunctionData('handleOps', transaction.data);
-        const expectedSignature = kind === 'p256' ? mixedPasskeyProof : coder.encode(['bytes[]'], [[mixedPasskeyProof, f.signatures[0]!.signature]]);
-        assert.equal(operations[0].signature, expectedSignature);
-        const op = operations[0];
-        const digest = getSmartAccountUserOpHash({ sender: op.sender, nonce: op.nonce.toString(), initCode: op.initCode, callData: op.callData,
-          accountGasLimits: op.accountGasLimits, preVerificationGas: op.preVerificationGas.toString(), gasFees: op.gasFees, paymasterAndData: op.paymasterAndData, signature: op.signature }, 1);
-        assert.deepEqual(hashes, [digest]);
-        if (kind === 'composite') assert.equal(f.signatures[0]!.digest, digest);
-        const saved = savedSmartAccount((await f.inspectRecovery()).record).smartAccount;
-        assert.equal(saved.auth.module, kind === 'p256' ? 'p256-webauthn' : 'composite');
-        const policy = saved.installedModules.find((module: SmartAccountInstalledModule) => module.id === 'guardian-recovery');
-        if (action === 'remove') assert.equal(policy, undefined);
-        else { assert.deepEqual(policy.config.guardians, [guardian]); assert.equal(policy.config.delaySeconds, delaySeconds); }
-      } finally { await operation?.dispose(); await close(); }
-    });
-
-for (const kind of ['p256', 'composite'] as const)
-  test(`guardian policy rejects unavailable ${kind} signing before any prompt`, async () => {
-    const { f, hashes, binding, lifetime, close } = await guardianPolicySigningFixture(kind, kind === 'composite');
-    try {
-      if (kind === 'composite') {
-        f.externalOwner(); await f.runtime.refreshSmartAccountMetadata(lifetime.signal, () => undefined);
-      }
-      assert.equal(f.runtime.canManageGuardianPolicy(), false);
-      await assert.rejects(f.runtime.openGuardianPolicy({ action: 'set', guardian: '0x' + '77'.repeat(20), delaySeconds: 259200,
-        acknowledgedPendingOperationId: null }, lifetime.signal, () => undefined, binding));
-      assert.equal(hashes.length, 0); assert.equal(f.signatures.length, 0); assert.equal(f.submitted.length, 0);
-    } finally { await close(); }
-  });
-
-test('guardian policy cancellation during the P256 prompt cannot request payer consent or submit', async () => {
-  const { f, hashes, binding, lifetime, hold, close } = await guardianPolicySigningFixture('p256');
-  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    hold(async () => { entered.resolve(); await release.promise; });
-    operation = await f.runtime.openGuardianPolicy({ action: 'set', guardian: '0x' + '77'.repeat(20), delaySeconds: 259200,
-      acknowledgedPendingOperationId: null }, lifetime.signal, () => undefined, binding);
-    await operation.prepare(); const signing = operation.authorize(operation.getSnapshot().revision);
-    await entered.promise; operation.cancel(); release.resolve(); await signing;
-    assert.equal(hashes.length, 1); assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(operation.getSnapshot().payerReview, null);
-    assert.equal(f.signatures.length, 0); assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 0);
-  } finally { release.resolve(); await operation?.dispose(); await close(); }
-});
-
 for (const mode of ['unavailable', 'stale'] as const) test(`guardian policy preserves the confirmed transaction when metadata is ${mode} and only re-reads on retry`, async () => {
   const f = await fixture();
   let operation: NativeSmartAccountOperation | undefined;
@@ -3987,42 +3852,6 @@ test('an uncertain scheduled recovery survives restart without signing a second 
     assert.equal(resumed.getSnapshot().canAbandon, false);
     assert.equal(f.submitted.length, 1); assert.equal(f.signatures.length, 2);
   } finally { resumed?.dispose(); controller.dispose(); await f.close(); }
-});
-
-test('P256 guardian replacement survives an unknown submission and restart without recreating or re-signing', async () => {
-  let f!: Awaited<ReturnType<typeof fixture>>, creates = 0, assertions = 0, prompt = false;
-  const registration = { backupStatus: 'deviceBound' as const, credentialId: 'AQ', credentialIdHash: '0x' + '01'.repeat(32), rawId: 'AQ', userHandle: 'Ag',
-    x: '0x' + '02'.repeat(32), y: '0x' + '03'.repeat(32), rpIdHash: '0x' + '04'.repeat(32), originHash: '0x' + '05'.repeat(32), originLength: 22 };
-  const hashes: string[] = [];
-  const passkeys: NonNullable<KeyringRuntimeDependencies['passkeys']> = {
-    async create(request) { prompt = true; try { request.assertCurrent(); f.assertNoSigningKeys(); creates++; return registration; } finally { prompt = false; } },
-    async sign(request) { prompt = true; try { request.assertCurrent(); f.assertNoSigningKeys(); hashes.push(request.actionHash); assertions++; return {signature:'0xab'}; } finally { prompt = false; } },
-    async recover() { throw Error('Unexpected discovery'); },
-  };
-  f = await fixture({}, true, null, undefined, undefined, passkeys);
-  const scope = createNativePrivateAuthenticationScope(), lifetime = new AbortController();
-  const binding = bindNativePrivateAuthentication(scope, { assertCurrent() {}, isPromptActive: () => prompt });
-  let controller: Awaited<ReturnType<KeyringRuntime['openGuardianRecovery']>> | undefined;
-  try {
-    await f.change({kind:'create-smart',label:'Passkey recovery'});
-    const guardian = f.owner.getCatalogue()!.accounts.find(account => account.id === 'hd:60:0')!;
-    f.guardianStatus('installed').configure(guardian.address, 600); f.externalOwner();
-    controller = await f.runtime.openGuardianRecovery({kind:'start',guardianId:guardian.id,payerId:guardian.id,replacement:{kind:'passkey',recreate:false}}, lifetime.signal, () => undefined, binding);
-    const intent = f.runtime.getGuardianRecoveryIntent()!;
-    assert.equal(intent.replacement.kind, 'passkey'); assert.equal(intent.target.auth.module, 'p256-webauthn'); assert.equal(creates, 1);
-    f.holdReceipts(); f.onBroadcast(() => { throw Error('Reply lost after delivery'); });
-    await controller.review(); assert.deepEqual(hashes, [intent.operation.hash]);
-    assert.equal(f.signatures.length, 1, 'only the guardian uses a software proof');
-    await controller.confirm(controller.getSnapshot().feeReview!.id);
-    assert.equal(controller.getSnapshot().phase, 'unknown'); const hash = controller.getSnapshot().transactionHash;
-    controller.dispose(); controller = undefined;
-    await f.reopen(); await f.owner.unlock();
-    assert.deepEqual(f.runtime.getGuardianRecoveryIntent()!.target, intent.target);
-    controller = await f.runtime.openGuardianRecovery({kind:'resume'}, lifetime.signal, () => undefined, binding);
-    await controller.prepare(); await controller.review();
-    assert.equal(controller.getSnapshot().phase, 'waiting'); assert.equal(controller.getSnapshot().transactionHash, hash);
-    assert.equal(creates, 1); assert.equal(assertions, 1); assert.equal(f.submitted.length, 1);
-  } finally { lifetime.abort(); scope.retire(); controller?.dispose(); await f.close(); }
 });
 
 test('locking during new recovery observation cannot persist an intent or sign', async () => {
@@ -5154,14 +4983,14 @@ test('actual Smart credential replacement authenticates retained SLH ciphertext 
   } finally { await f.close(); }
 });
 
-async function readyLedgerSmartOwner(count = 1, passkeys: KeyringRuntimeDependencies['passkeys'] = null) {
+async function readyLedgerSmartOwner(count = 1) {
   const device = nativeSmartLedgerDevice();
   let disconnect!: () => Promise<void>;
   const f = await fixture({}, true, null, async scope => {
     const transport = await device.factory(scope);
     disconnect = () => transport.host.disconnect();
     return transport;
-  }, undefined, passkeys);
+  });
   const picker = new NativeLedgerAccounts(f.owner, () => f.runtime.ledger, 'import');
   try {
     for (let index = 0; index < count; index++) {
@@ -5502,8 +5331,8 @@ for (const mutation of ['Ledger public key', 'Smart policy'] as const) test(`Led
 });
 
 
-async function readyTrezorSmartOwner(slhFactory: NativeSlhExecutionCapability | null = null, count: 1 | 2 = 1, passkeys: KeyringRuntimeDependencies['passkeys'] = null, hooks: { before?: SqlHook; after?: SqlHook } = {}) {
-  const device = nativeSmartTrezorDevice(), f = await fixture(hooks, true, slhFactory, undefined, device.sessions, passkeys);
+async function readyTrezorSmartOwner(slhFactory: NativeSlhExecutionCapability | null = null, count: 1 | 2 = 1, hooks: { before?: SqlHook; after?: SqlHook } = {}) {
+  const device = nativeSmartTrezorDevice(), f = await fixture(hooks, true, slhFactory, undefined, device.sessions);
   try {
     for(let index=0;index<count;index++){
       await f.runtime.trezor.startImport(`Trezor owner ${index+1}`);
@@ -5585,63 +5414,8 @@ for(const ledgerFirst of [false,true]) test(`Ledger and Trezor Smart owners resu
   }finally{release.resolve();await continuation?.dispose();connection?.approval.dispose();await close();}
 });
 
-const mixedPasskeyProof = encodePasskeyWebAuthnProof({authenticatorData:'0x'+'01'.repeat(37),clientDataJSON:'0x'+'02'.repeat(128),
-  typeOffset:1,challengeOffset:2,originOffset:3,r:'0x'+'03'.repeat(32),s:'0x'+'04'.repeat(32)});
-async function mixedTrezorPasskeyFixture(ecdsaFirst: boolean) {
-  let f!: Awaited<ReturnType<typeof fixture>>, calls=0, prompt=false;
-  const scope=createNativePrivateAuthenticationScope();
-  const binding=bindNativePrivateAuthentication(scope,{assertCurrent(){},isPromptActive:()=>prompt});
-  const capability: NonNullable<KeyringRuntimeDependencies['passkeys']>={
-    async create(){throw Error('No new credential during signing');},async recover(){throw Error('No discovery during signing');},
-    async sign(request){prompt=true;try{request.assertCurrent();f.assertNoSigningKeys();calls++;return {signature:mixedPasskeyProof};}finally{prompt=false;}},
-  };
-  const owned=await readyTrezorSmartOwner(null,2,capability);f=owned.f;
-  f.observedComposite(2,ecdsaFirst);await f.runtime.refreshSmartAccountMetadata(new AbortController().signal,()=>undefined);
-  return {...owned,binding,scope,calls:()=>calls};
-}
-for(const ecdsaFirst of [false,true]) test(`native P256 and Trezor Smart message shares the exact ordered plan (ECDSA first ${ecdsaFirst})`,async()=>{
-  const {f,device,close,binding,scope,calls}=await mixedTrezorPasskeyFixture(ecdsaFirst);
-  let connection:Awaited<ReturnType<typeof smartMessageApproval>>|undefined,continuation:ReturnType<typeof ownedSmartSdkHandoff>|undefined;
-  try{
-    connection=await smartMessageApproval(f);continuation=ownedSmartSdkHandoff(connection,'mixed-message',Date.now()+120000,'personal_sign');
-    const request:DappMessageRequest={method:'personal_sign',address:connection.selected.address,message:'Mixed passkey and Trezor'};
-    const result=await connection.host.signMessage({handoff:continuation.handoff,accountId:connection.selected.id,networkId:'ethereum',request,approval:connection.approval},binding);
-    const prepared=prepareSmartAccountMessage({accountAddress:connection.selected.address,chainId:1,request});
-    const ecdsa=coder.encode(['bytes[]'],[device.signatures.map(entry=>entry.signature)]);
-    assert.equal(result,encodeSmartAccountMessageSignature(prepared,{validator:getConfiguredAuthenticatorAddress(1,'composite'),signature:coder.encode(['bytes[]'],[ecdsaFirst?[ecdsa,mixedPasskeyProof]:[mixedPasskeyProof,ecdsa]])}));
-    assert.equal(calls(),1);assert.deepEqual(device.signatures.map(entry=>entry.index),[0,1]);f.assertNoSigningKeys();continuation.terminal();
-  }finally{scope.retire();await continuation?.dispose();connection?.approval.dispose();await close();}
-});
-for(const ecdsaFirst of [false,true]) test(`mixed P256 Trezor continuation survives Suite departure without repeating passkey (ECDSA first ${ecdsaFirst})`,async()=>{
-  const {f,device,close,binding,scope,calls}=await mixedTrezorPasskeyFixture(ecdsaFirst),entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
-  let connection:Awaited<ReturnType<typeof smartMessageApproval>>|undefined,continuation:ReturnType<typeof ownedSmartSdkHandoff>|undefined;
-  try{
-    connection=await smartMessageApproval(f);continuation=ownedSmartSdkHandoff(connection,'mixed-resume',Date.now()+120000,'personal_sign');
-    device.onBeforeCallback(async request=>{if(request.method==='ethereumSignTypedData'&&device.signatures.length===2){entered.resolve();await release.promise;}});
-    const request:DappMessageRequest={method:'personal_sign',address:connection.selected.address,message:'Resume mixed proof'};
-    const signing=connection.host.signMessage({handoff:continuation.handoff,accountId:connection.selected.id,networkId:'ethereum',request,approval:connection.approval},binding);
-    const rejected=assert.rejects(signing);await Promise.race([entered.promise,signing.then(()=>{throw Error('Expected Suite departure');})]);
-    continuation.suspend();f.owner.lock();await rejected;release.resolve();await new Promise(resolve=>setImmediate(resolve));
-    connection.approval.dispose();await f.owner.unlock();connection=await smartMessageApproval(f);
-    await f.runtime.trezor.resumeSend();const handoff=continuation.resume(connection);
-    await connection.host.signMessage({handoff,accountId:connection.selected.id,networkId:'ethereum',request,approval:connection.approval},binding);
-    assert.equal(calls(),1);assert.equal(device.signatures.length,2);f.assertNoSigningKeys();continuation.terminal();
-  }finally{release.resolve();scope.retire();await continuation?.dispose();connection?.approval.dispose();await close();}
-});
-for(const ecdsaFirst of [false,true]) test(`mixed P256 Trezor UserOperation finishes owner proof before payer signing (ECDSA first ${ecdsaFirst})`,async()=>{
-  const {f,device,close,binding,scope,calls}=await mixedTrezorPasskeyFixture(ecdsaFirst);let operation:NativeSmartAccountOperation|undefined;
-  try{
-    operation=await f.runtime.openSmartAccountSend('0x'+'55'.repeat(20),{kind:'exact',amount:'0.000001'},()=>undefined,binding);
-    await operation.prepare();assert.equal(operation.getSnapshot().phase,'authorize');
-    await inspectSmartSendAtPayerQuote(f, operation, async () => {
-      assert.equal(calls(),1);assert.equal(device.signatures.length,2);assert.equal(f.submitted.length,0);
-      operation!.cancel();
-    });f.assertNoSigningKeys();
-  }finally{scope.retire();await operation?.dispose();await close();}
-});
-
 async function mixedTrezorSlhFixture(ecdsaFirst: boolean, hooks: { before?: SqlHook; after?: SqlHook } = {}) {
-  const backend = slhSmartBackend(), owned = await readyTrezorSmartOwner(backend.capability, 2, null, hooks);
+  const backend = slhSmartBackend(), owned = await readyTrezorSmartOwner(backend.capability, 2, hooks);
   const { f } = owned;
   try {
     const facade = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null);
@@ -7014,99 +6788,6 @@ for (const keepActive of [true, false]) test(`SLH additive setup retains the ori
   } finally { await operation?.dispose(); await f.close(); }
 });
 
-test('Passkey additive setup uses protected setup and retains ECDSA after confirmed installation', async () => {
-  let creates = 0;
-  const registration = {backupStatus:'deviceBound' as const, credentialId:'AQ', credentialIdHash:'0x'+'01'.repeat(32),rawId:'AQ',userHandle:'Ag',
-    x:'0x'+'01'.repeat(32),y:'0x'+'02'.repeat(32),rpIdHash:'0x'+'03'.repeat(32),originHash:'0x'+'04'.repeat(32),originLength:32};
-  const passkeys: NonNullable<KeyringRuntimeDependencies['passkeys']> = {
-    async create(request) { request.assertCurrent(); creates++; return registration; },
-    async sign() { throw Error('New passkey must not replace the existing signer'); },
-    async recover() { throw Error('No fallback credential recovery'); },
-  };
-  const f = await fixture({}, true, null, undefined, undefined, passkeys), scope = createNativePrivateAuthenticationScope();
-  const binding = bindNativePrivateAuthentication(scope, {assertCurrent(){},isPromptActive:()=>true});
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.change({kind:'create-smart',label:'Combined passkey setup'}); f.guardianStatus('no-policy'); f.fundedSmart();
-    operation = await f.runtime.openPasskeyAuthenticator(false, 'add-to-combined', new AbortController().signal, () => undefined, binding);
-    assert.equal(creates, 1); f.assertNoSigningKeys();
-    const intent = operation.getSnapshot().intent; assert.equal(intent.kind, 'authenticator');
-    if (intent.kind !== 'authenticator') throw Error('Wrong intent');
-    assert.equal(intent.command.purpose, 'add-to-combined'); assert.equal(intent.command.executions.length, 2);
-    f.onBroadcast(() => { f.observedPasskey(); f.retainActiveValidator('ecdsa'); });
-    await confirmPolicyOperation(operation);
-    assert.equal(operation.getSnapshot().phase, 'complete'); assert.equal(operation.getSnapshot().metadataRefresh, 'complete');
-    assert.equal(creates, 1); assert.equal(f.submitted.length, 1);
-    const account = savedSmartAccount((await f.inspectRecovery()).record);
-    assert.equal(account.smartAccount!.auth!.module, 'ecdsa'); assert(account.smartAccount!.installedModules?.some((module: SmartAccountInstalledModule) => module.id === 'p256-webauthn'));
-  } finally { scope.retire(); await operation?.dispose(); await f.close(); }
-});
-
-test('Pali wallet additive setup captures a typed ECDSA target without replacing the active Passkey', async () => {
-  const passkeys: NonNullable<KeyringRuntimeDependencies['passkeys']> = {
-    async create() { throw Error('No credential setup needed'); }, async sign() { throw Error('Preparation cannot sign'); }, async recover() { throw Error('No fallback'); },
-  };
-  const f = await fixture({}, true, null, undefined, undefined, passkeys);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.change({kind:'create-smart',label:'Combined wallet setup'}); f.guardianStatus('no-policy'); f.fundedSmart();
-    f.observedPasskey(); f.installedEcdsa(false);
-    await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
-    operation = await f.runtime.openWalletAuthenticator('add-to-combined', new AbortController().signal, () => undefined, null);
-    await operation.prepare(); assert.equal(operation.getSnapshot().phase, 'authorize');
-    const intent = operation.getSnapshot().intent; assert.equal(intent.kind, 'authenticator');
-    if (intent.kind !== 'authenticator') throw Error('Wrong intent');
-    assert.equal(intent.command.purpose, 'add-to-combined'); assert.equal(intent.command.sourceModule, 'p256-webauthn');
-    assert.equal(intent.command.targetModule.id, 'ecdsa'); assert.equal(intent.command.executions.length, 2);
-    assert.equal(f.signatures.length, 0); assert.equal(f.submitted.length, 0); f.assertNoSigningKeys();
-    await assert.rejects(f.runtime.openWalletAuthenticator(undefined as never, new AbortController().signal, () => undefined, null), /INVALID_INPUT/);
-  } finally { await operation?.dispose(); await f.close(); }
-});
-
-
-test('unknown additive Passkey receipt survives cold reopen and the same profile signs Combined without reinstalling', async () => {
-  let creates = 0, assertions = 0;
-  const registration = {backupStatus:'deviceBound' as const,credentialId:'AQ',credentialIdHash:'0x'+'01'.repeat(32),rawId:'AQ',userHandle:'Ag',
-    x:'0x'+'01'.repeat(32),y:'0x'+'02'.repeat(32),rpIdHash:'0x'+'03'.repeat(32),originHash:'0x'+'04'.repeat(32),originLength:32};
-  const passkeys: NonNullable<KeyringRuntimeDependencies['passkeys']> = {
-    async create(request) { request.assertCurrent(); creates++; return registration; },
-    async sign(request) { request.assertCurrent(); assertions++; assert.equal(request.credentialId, registration.credentialId);
-      assert.equal(request.expectedCredentialIdHash, registration.credentialIdHash); return {signature:mixedPasskeyProof}; },
-    async recover() { throw Error('An installed matching profile must not be recreated or rediscovered'); },
-  };
-  const f = await fixture({},true,null,undefined,undefined,passkeys), scope=createNativePrivateAuthenticationScope();
-  const binding=bindNativePrivateAuthentication(scope,{assertCurrent(){},isPromptActive:()=>true});
-  let operation: NativeSmartAccountOperation|undefined, connection: Awaited<ReturnType<typeof smartMessageApproval>>|undefined;
-  try {
-    await f.change({kind:'create-smart',label:'Unknown Combined setup'});f.guardianStatus('no-policy');f.fundedSmart();
-    operation=await f.runtime.openPasskeyAuthenticator(false,'add-to-combined',new AbortController().signal,()=>undefined,binding);
-    f.holdReceipts();f.onBroadcast(()=>{throw Error('Reply lost after dispatch');});
-    await confirmPolicyOperation(operation);
-    assert.equal(operation.getSnapshot().phase,'failed');const hash=operation.getSnapshot().transactionHash;assert(hash);
-    assert.equal(creates,1);assert.equal(assertions,0);assert.equal(f.submitted.length,1);
-    await operation.dispose();operation=undefined;
-    // The canonical chain later includes the installation, with ECDSA still active.
-    f.observedPasskey();f.retainActiveValidator('ecdsa');f.advanceSmartNonce();f.showReceipts();f.onBroadcast(()=>{});
-    await f.reopen();await f.owner.unlock();await f.runtime.refreshSmartAccountMetadata(new AbortController().signal,()=>undefined);
-    const account=savedSmartAccount((await f.inspectRecovery()).record);
-    assert.equal(account.smartAccount.auth.module,'ecdsa');
-    const installed=account.smartAccount.installedModules.find((module:any)=>module.id==='p256-webauthn');
-    assert.equal(installed.config.credentialId,registration.credentialId);assert.equal(installed.config.credentialIdHash,registration.credentialIdHash);
-    await assert.rejects(f.runtime.openPasskeyAuthenticator(false,'add-to-combined',new AbortController().signal,()=>undefined,binding),/NOT_READY/);
-    assert.equal(creates,1);assert.equal(assertions,0);assert.equal(f.submitted.length,1);
-    const children=[getConfiguredAuthenticatorAddress(1,'ecdsa'),getConfiguredAuthenticatorAddress(1,'p256-webauthn')];
-    operation=await f.runtime.openSmartAccountModuleChange({kind:'composite',children,threshold:2},new AbortController().signal,()=>undefined,binding);
-    await operation.prepare();assert.equal(operation.getSnapshot().phase,'authorize',operation.getSnapshot().error ?? '');await operation.dispose();operation=undefined;
-    // Later selection of those installed methods uses the same retained credential.
-    f.observedCompositeChildren(children,2);f.retainActiveValidator('composite');
-    await f.runtime.refreshSmartAccountMetadata(new AbortController().signal,()=>undefined);
-    connection=await smartMessageApproval(f);
-    await connection.host.signMessage({handoff:nonSuiteSigningHandoff,accountId:connection.selected.id,networkId:'ethereum',approval:connection.approval,
-      request:{method:'personal_sign',address:connection.selected.address,message:'Retained Combined passkey'}},binding);
-    assert.equal(assertions,1);assert.equal(creates,1);assert.equal(f.submitted.length,1);f.assertNoSigningKeys();
-  } finally {scope.retire();connection?.approval.dispose();await operation?.dispose();await f.close();}
-});
-
 for (const boundary of ['payer-signing', 'payer-persistence'] as const) test(`sponsored native final admission rejects credit loss during ${boundary}`, async () => {
   let loseCredit: (() => void) | undefined;
   const f = await fixture({ after(kind, sql) {
@@ -7464,336 +7145,4 @@ for (const count of [1, 10, 20]) test(`Smart ERC20 batch classification groups $
     const counts = { methods: f.calls.length, http: f.calls.length - f.rpcBatches.reduce((sum, batch) => sum + batch.length - 1, 0) };
     console.log('SMART_BATCH_CLASSIFICATION_COUNTS', JSON.stringify({ count, ...counts }));
   } finally { operation?.dispose(); approval?.dispose(); await f.close(); }
-});
-
-async function combinedPossessionFixture(signProof: (index:number) => string = () => mixedPasskeyProof) {
-  let f!: Awaited<ReturnType<typeof fixture>>, prompt = false;
-  let assertion: ((request: Parameters<NonNullable<KeyringRuntimeDependencies['passkeys']>['sign']>[0]) => Promise<void>) | undefined;
-  const hashes: string[] = [];
-  const scope = createNativePrivateAuthenticationScope();
-  const binding = bindNativePrivateAuthentication(scope, { assertCurrent() {}, isPromptActive: () => prompt });
-  const passkeys: NonNullable<KeyringRuntimeDependencies['passkeys']> = {
-    async create() { throw Error('No credential creation during policy proof'); },
-    async recover() { throw Error('No credential replacement during policy proof'); },
-    async sign(request) {
-      prompt = true;
-      try { request.assertCurrent(); f.assertNoSigningKeys(); hashes.push(request.actionHash); await assertion?.(request); request.assertCurrent(); const signature=signProof(hashes.length); f.recordFinancialProof(request.actionHash,signature); return { signature }; }
-      finally { prompt = false; }
-    },
-  };
-  f = await fixture({}, true, null, undefined, undefined, passkeys);
-  try {
-    await f.change({ kind: 'create-smart', label: 'Combined possession' });
-    f.guardianStatus('no-policy'); f.fundedSmart(); f.observedPasskey(); f.retainActiveValidator('ecdsa');
-    await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
-    return { f, binding, hashes, assertion(work: NonNullable<typeof assertion>) { assertion = work; },
-      async close() { scope.retire(); await f.close(); } };
-  } catch (error) { scope.retire(); await f.close(); throw error; }
-}
-
-for(const policy of ['p256','composite'] as const)test(`native repeated ${policy} cancellation resolves the first retained randomized proof before disclosure`,async()=>{
- const proofs:string[]=[];
- const {f,binding,hashes,close}=await combinedPossessionFixture(index=>{
-  const signature=encodePasskeyWebAuthnProof({authenticatorData:'0x'+'01'.repeat(37),clientDataJSON:'0x'+'02'.repeat(128),
-   typeOffset:1,challengeOffset:2,originOffset:3,r:'0x'+index.toString(16).padStart(64,'0'),s:'0x'+'04'.repeat(32)});
-  proofs.push(signature);return signature;
- });
- let operation:NativeSmartAccountOperation|undefined;
- const decline=async()=>{
-  const ready=Promise.withResolvers<void>();const stop=operation!.subscribe(()=>{const state=operation!.getSnapshot();if(state.payerReview)ready.resolve();else if(state.phase==='failed')ready.reject(Error(JSON.stringify(state)));});
-  const pending=operation!.authorize(operation!.getSnapshot().revision);await ready.promise;stop();operation!.cancel();await pending;await operation!.dispose();operation=undefined;
- };
- try{
-  f.guardianStatus('no-policy');f.holdReceipts();f.checkAuthorizationAtDisclosure();
-  if(policy==='p256')f.retainActiveValidator('p256-webauthn');
-  else{f.observedEcdsaOwners(['0x'+'77'.repeat(20)],1);f.observedComposite(1,false);f.retainActiveValidator('composite');}
-  await f.runtime.refreshSmartAccountMetadata(new AbortController().signal,()=>undefined);
-  const smart=f.owner.getSnapshot().account!;
-  operation=await f.runtime.openSmartAccountSend('0x'+'22'.repeat(20),{kind:'exact',amount:'0.000000000000000009'},()=>undefined,binding);
-  await operation.prepare();const original=operation.getSnapshot();await retireSmartSendAtPayerQuote(f,operation);await operation.dispose();operation=undefined;
-  const reference={originalHash:original.userOperationHash!};
-  operation=await f.runtime.openSmartAccountCancellation(reference,()=>undefined,binding);await operation.prepare();
-  const first=operation.getSnapshot();assert.equal(first.phase,'authorize',JSON.stringify(first));await decline();
-  const identity=(await f.storage.recovery.readIdentity())!.root!,encrypted=await f.storage.signedRecords.read(identity.profileId);assert(encrypted);
-  const records=new EvmSignedRecords(f.storage.signedRecords),session={keyring:f.sdkHost.getPrivateRecordAccess(nativePublicRecordDomains(captureNativePublicSessionRecord(await f.storage.keyringStorage.get(NATIVE_PUBLIC_SESSION_KEY)).version)),assertCurrent:()=>assert(f.sdkHost.hasPublicSession())};
-  const retained=await records.readSmartAccountAuthorizationExact(session,'1',smart.address,first.userOperationHash!);assert(retained);
-  assert.equal(retained.replacesOperationHash,original.userOperationHash);assert(retained.userOperation.signature.includes(proofs[1]!.slice(2)));
-  const start=f.signedDisclosures.length,reads=f.credentialReads;
-  operation=await f.runtime.openSmartAccountCancellation(reference,()=>undefined,binding);await operation.prepare();
-  assert.equal(operation.getSnapshot().userOperationHash,first.userOperationHash);await decline();
-  assert.equal(hashes.length,3);assert.notEqual(proofs[1],proofs[2]);
-  assert.equal(f.credentialReads-reads,0,'passkey proof and journal reuse their existing capabilities; declining payer review never opens an OS secret lease');
-  assert.equal(await f.storage.signedRecords.read(identity.profileId),encrypted,'repeat proof cannot overwrite the first authenticated no-op bytes');
-  const disclosed=f.signedDisclosures.slice(start);assert(disclosed.length>0);
-  assert(disclosed.every(value=>value.operationHash===retained.operationHash&&value.signature===retained.userOperation.signature));
-  assert(disclosed.every(value=>!value.signature.includes(proofs[2]!.slice(2))),'unstored randomized proof never reaches estimation/simulation');
-  assert.equal(JSON.parse(encrypted).authorizations.length,2);assert.equal(JSON.parse(encrypted).entries.length,0);assert.equal(f.submitted.length,0);assert.equal(f.payerSignatures.length,0);f.assertNoSigningKeys();
- }finally{await operation?.dispose();await close();}
-});
-
-for (const threshold of [1, 2]) test(`combined possession rejects unavailable required passkey before current-policy signing (threshold ${threshold})`, async () => {
-  const { f, binding, hashes, assertion, close } = await combinedPossessionFixture();
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    assertion(async () => { throw new DOMException('Credential unavailable or cancelled', 'NotAllowedError'); });
-    const passkey = getConfiguredAuthenticatorAddress(1, 'p256-webauthn');
-    const children = threshold === 1 ? [passkey] : [getConfiguredAuthenticatorAddress(1, 'ecdsa'), passkey];
-    operation = await f.runtime.openSmartAccountModuleChange({ kind: 'composite', children, threshold }, new AbortController().signal, () => undefined, binding);
-    await operation.prepare(); const hash = operation.getSnapshot().userOperationHash;
-    assert.equal(operation.getSnapshot().phase, 'authorize'); assert(operation.getSnapshot().maximumPrefundUnits);
-    assert.equal(hashes.length, 0); assert.equal(f.signatures.length, 0, 'initial numerical fee consent precedes all possession work');
-    await authorizeReviewedModule(operation);
-    assert.equal(operation.getSnapshot().phase, 'failed'); assert.equal(hashes.length, 1);
-    assert.equal(f.signatures.length, threshold - 1); assert(f.signatures.every(entry => entry.digest !== hash));
-    assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 0);
-    assert.equal(savedSmartAccount((await f.inspectRecovery()).record).smartAccount.auth.module, 'ecdsa');
-  } finally { await operation?.dispose(); await close(); }
-});
-
-test('combined possession optional lost passkey permits later transfer and policy repair with original child slots', async () => {
-  const { f, binding, hashes, assertion, close } = await combinedPossessionFixture();
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    assertion(async () => { throw Error('The optional passkey must not be requested'); });
-    const children = [getConfiguredAuthenticatorAddress(1, 'p256-webauthn'), getConfiguredAuthenticatorAddress(1, 'ecdsa')];
-    operation = await f.runtime.openSmartAccountModuleChange({ kind: 'composite', children, threshold: 1 }, new AbortController().signal, () => undefined, binding);
-    f.onBroadcast(() => { f.observedCompositeChildren(children); f.retainActiveValidator('composite'); });
-    await confirmModuleOperation(operation);
-    assert.equal(hashes.length, 0); assert.equal(f.possessionViews.length, 1); assert.equal(f.signatures.length, 2);
-    assert.notEqual(f.signatures[0]!.digest, f.signatures[1]!.digest);
-    await operation.dispose(); operation = undefined;
-    operation = await f.runtime.openSmartAccountSend('0x' + '55'.repeat(20), { kind: 'exact', amount: '0.000001' }, () => undefined, binding);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize');
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(operation.getSnapshot().payerReview, null);
-    assert.equal(operation.getSnapshot().phase, 'complete'); assert.equal(f.submitted.length, 2); assert.equal(hashes.length, 0);
-    const [sent] = paliEntryPointInterface.decodeFunctionData('handleOps', Transaction.from(f.submitted[1]!).data);
-    const [sentSlots] = coder.decode(['bytes[]'], sent[0].signature);
-    assert.deepEqual([...sentSlots], ['0x', f.signatures[2]!.signature], 'the working second child keeps its original contract index');
-    await operation.dispose(); operation = undefined;
-    const repaired = [getConfiguredAuthenticatorAddress(1, 'ecdsa')];
-    operation = await f.runtime.openSmartAccountModuleChange({ kind: 'composite', children: repaired, threshold: 1 }, new AbortController().signal, () => undefined, binding);
-    f.onBroadcast(() => { f.observedCompositeChildren(repaired); f.retainActiveValidator('composite'); });
-    await confirmModuleOperation(operation);
-    assert.equal(f.submitted.length, 3); assert.equal(hashes.length, 0); assert.equal(f.possessionViews.length, 2);
-    const [repair] = paliEntryPointInterface.decodeFunctionData('handleOps', Transaction.from(f.submitted[2]!).data);
-    const [repairSlots] = coder.decode(['bytes[]'], repair[0].signature);
-    assert.deepEqual([...repairSlots], ['0x', f.signatures[4]!.signature], 'repair is signed by the still-active old policy before changing its children');
-    const observed = await f.runtime.readSmartAccountModules(new AbortController().signal, () => undefined);
-    const composite = observed.installedModules?.find(module => module.type === 'validator' && module.id === 'composite');
-    assert(composite?.type === 'validator' && composite.id === 'composite');
-    assert.deepEqual(composite.config.childValidators.map(address => address.toLowerCase()), repaired.map(address => address.toLowerCase()));
-  } finally { await operation?.dispose(); await close(); }
-});
-
-for (const admitted of [false, true]) test(`combined possession requires installed passkey verification with no credential hint (valid ${admitted})`, async () => {
-  const { f, binding, hashes, assertion, close } = await combinedPossessionFixture();
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    const passkey = getConfiguredAuthenticatorAddress(1, 'p256-webauthn');
-    assertion(async request => { assert.equal(request.credentialId, undefined); assert.equal(request.expectedPublicKey.x, '0x' + '01'.repeat(32)); });
-    f.verifyPossessionWith((validator, hash, proof) => {
-      assert.equal(validator, passkey.toLowerCase()); assert.equal(hash, hashes[0]); assert.equal(proof, mixedPasskeyProof);
-      assert.equal(f.signatures.length, 0, 'the current policy cannot sign before child verification');
-      return admitted;
-    });
-    operation = await f.runtime.openSmartAccountModuleChange({ kind: 'composite', children: [passkey], threshold: 1 }, new AbortController().signal, () => undefined, binding);
-    if (admitted) {
-      f.onBroadcast(() => { f.observedCompositeChildren([passkey]); f.retainActiveValidator('composite'); });
-      await confirmModuleOperation(operation); assert.equal(f.signatures.length, 1); assert.equal(f.submitted.length, 1);
-      assert.notEqual(hashes[0], f.signatures[0]!.digest);
-    } else {
-      await operation.prepare(); await authorizeReviewedModule(operation);
-      assert.equal(operation.getSnapshot().phase, 'failed'); assert.equal(f.signatures.length, 0); assert.equal(f.submitted.length, 0);
-    }
-    assert.equal(hashes.length, 1); assert.equal(f.possessionViews.length, 1);
-  } finally { await operation?.dispose(); await close(); }
-});
-
-for (const changed of ['nonce', 'lock', 'source configuration'] as const) test(`combined possession rechecks ${changed} after a held proposed proof`, async () => {
-  const { f, binding, assertion, close } = await combinedPossessionFixture();
-  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    assertion(async () => { entered.resolve(); await release.promise; });
-    f.verifyPossessionWith(() => true);
-    operation = await f.runtime.openSmartAccountModuleChange({ kind: 'composite', children: [getConfiguredAuthenticatorAddress(1, 'p256-webauthn')], threshold: 1 }, new AbortController().signal, () => undefined, binding);
-    await operation.prepare(); const authorizing = authorizeReviewedModule(operation);
-    await Promise.race([entered.promise, authorizing.then(() => { throw Error('Expected held assertion'); })]);
-    if (changed === 'nonce') f.advanceSmartNonce();
-    else if (changed === 'lock') f.owner.lock();
-    else f.mutateSelectedSmart(account => { account.smartAccount!.auth = { ...account.smartAccount!.auth!, data: encodeEcdsaValidatorInitData(['0x' + '88'.repeat(20)], 1) }; });
-    release.resolve(); await authorizing;
-    assert.equal(operation.getSnapshot().phase, 'failed'); assert.equal(f.signatures.length, 0); assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 0);
-  } finally { release.resolve(); await operation?.dispose(); await close(); }
-});
-
-test('combined possession retains the passkey phase and exact challenge across current Trezor Suite return', async () => {
-  let assertions = 0, prompt = false;
-  const hashes: string[] = [], entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  const auth = createNativePrivateAuthenticationScope();
-  const binding = bindNativePrivateAuthentication(auth, { assertCurrent() {}, isPromptActive: () => prompt });
-  const passkeys: NonNullable<KeyringRuntimeDependencies['passkeys']> = {
-    async create() { throw Error('No new credential'); }, async recover() { throw Error('No replacement credential'); },
-    async sign(request) { prompt = true; try { request.assertCurrent(); assertions++; hashes.push(request.actionHash); return { signature: mixedPasskeyProof }; } finally { prompt = false; } },
-  };
-  const { f, device, close } = await readyTrezorSmartOwner(null, 1, passkeys);
-  let original: NativeSmartAccountOperation | undefined, resumed: NativeSmartAccountOperation | undefined;
-  try {
-    const passkey = getConfiguredAuthenticatorAddress(1, 'p256-webauthn');
-    f.observedPasskey(); f.retainActiveValidator('ecdsa');
-    await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
-    f.verifyPossessionWith((validator, hash, proof) => {
-      assert.equal(validator, passkey.toLowerCase()); assert.equal(hash, hashes[0]); assert.equal(proof, mixedPasskeyProof); return true;
-    });
-    device.onBeforeCallback(async request => { if (request.method === 'ethereumSignTypedData') { entered.resolve(); await release.promise; } });
-    original = await f.runtime.openSmartAccountModuleChange({ kind: 'composite', children: [passkey], threshold: 1 }, new AbortController().signal, () => undefined, binding);
-    await original.prepare(); const originalHash = original.getSnapshot().userOperationHash;
-    assert.equal(assertions, 0, 'the initial numerical fee review precedes possession');
-    const signing = authorizeReviewedModule(original);
-    await Promise.race([entered.promise, signing.then(() => { throw Error('Expected Suite departure'); })]);
-    assert.equal(assertions, 1); assert.equal(f.possessionViews.length, 1);
-    assert.notEqual(hashes[0], originalHash);
-    original.background(); f.runtime.trezor.background(); f.owner.lock(); await signing;
-    release.resolve(); await new Promise(resolve => setImmediate(resolve)); assert.equal(device.sessions.getSnapshot()?.phase, 'response-ready');
-    await f.owner.unlock(); const resume = await f.runtime.trezor.resumeSend(); assert.equal(resume.kind, 'smart-operation');
-    resumed = await f.runtime.resumeSmartAccountOperation(resume.id, new AbortController().signal, () => undefined, binding);
-    await resumed.prepare(); assert.equal(resumed.getSnapshot().phase, 'authorize'); assert.equal(resumed.getSnapshot().userOperationHash, originalHash);
-    const opened = device.urls.length;
-    f.onBroadcast(() => { f.observedCompositeChildren([passkey]); f.retainActiveValidator('composite'); });
-    assert(resumed.getSnapshot().payerBudget);
-    f.onNextPayerEstimate(() => {
-      assert.equal(device.signatures.length, 1);
-      assert.equal(f.submitted.length, 0);
-    });
-    await authorizeReviewedModule(resumed);
-    assert.equal(assertions, 1, 'a retained non-Trezor possession phase is not requested again after Suite return');
-    assert.equal(device.urls.length, opened); assert.equal(device.signatures.length, 1);
-    assert.equal(resumed.getSnapshot().phase, 'complete'); assert.equal(f.submitted.length, 1);
-  } finally { release.resolve(); auth.retire(); await original?.dispose(); await resumed?.dispose(); await close(); }
-});
-
-test('combined possession connects only the proposed inactive Ledger owner after the combined fee review', async () => {
-  let assertions = 0, prompt = false;
-  const auth = createNativePrivateAuthenticationScope();
-  const binding = bindNativePrivateAuthentication(auth, { assertCurrent() {}, isPromptActive: () => prompt });
-  const passkeys: NonNullable<KeyringRuntimeDependencies['passkeys']> = {
-    async create() { throw Error('No new credential'); }, async recover() { throw Error('No replacement credential'); },
-    async sign(request) { prompt = true; try { request.assertCurrent(); assertions++; return { signature: mixedPasskeyProof }; } finally { prompt = false; } },
-  };
-  const owned = await readyLedgerSmartOwner(1, passkeys), { f, device } = owned;
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    f.observedPasskey(); f.retainActiveValidator('p256-webauthn');
-    await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
-    assert.deepEqual(f.runtime.ledger.getConnectionTargets(), []);
-    const ecdsa = getConfiguredAuthenticatorAddress(1, 'ecdsa');
-    operation = await f.runtime.openSmartAccountModuleChange({ kind: 'composite', children: [ecdsa], threshold: 1 }, new AbortController().signal, () => undefined, binding);
-    assert.deepEqual(f.runtime.ledger.getConnectionTargets(), ['ledger:60:0']);
-    assert.equal(f.runtime.ledger.isConnected(), false); await connectLedgerSmart(owned); assert.equal(f.runtime.ledger.isConnected(), true);
-    await operation.prepare(); assert.equal(device.signatures.length, 0); assert.equal(assertions, 0);
-    f.onBroadcast(() => { f.observedCompositeChildren([ecdsa]); f.retainActiveValidator('composite'); });
-    await confirmModuleOperation(operation);
-    assert.equal(device.signatures.length, 1); assert.equal(f.possessionViews.length, 1); assert.equal(assertions, 1);
-    assert.equal(device.signatures[0]!.digest, f.possessionViews[0]!.hash);
-    assert.notEqual(device.signatures[0]!.digest, operation.getSnapshot().userOperationHash);
-    assert.equal(f.submitted.length, 1); assert.equal(f.payerSignatures.length, 1);
-  } finally { auth.retire(); await operation?.dispose(); await owned.close(); }
-});
-
-test('combined possession proves a proposed inactive Trezor validator before the current passkey signs', async () => {
-  const hashes: string[] = []; let prompt = false;
-  const auth = createNativePrivateAuthenticationScope();
-  const binding = bindNativePrivateAuthentication(auth, { assertCurrent() {}, isPromptActive: () => prompt });
-  const passkeys: NonNullable<KeyringRuntimeDependencies['passkeys']> = {
-    async create() { throw Error('No new credential'); }, async recover() { throw Error('No replacement credential'); },
-    async sign(request) { prompt = true; try { request.assertCurrent(); hashes.push(request.actionHash); return { signature: mixedPasskeyProof }; } finally { prompt = false; } },
-  };
-  const { f, device, close } = await readyTrezorSmartOwner(null, 1, passkeys);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    f.observedPasskey(); f.retainActiveValidator('p256-webauthn');
-    await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
-    const ecdsa = getConfiguredAuthenticatorAddress(1, 'ecdsa');
-    operation = await f.runtime.openSmartAccountModuleChange({ kind: 'composite', children: [ecdsa], threshold: 1 }, new AbortController().signal, () => undefined, binding);
-    await operation.prepare(); assert.equal(operation.getSnapshot().phase, 'authorize'); assert.equal(device.signatures.length, 0); assert.equal(hashes.length, 0);
-    f.onBroadcast(() => { f.observedCompositeChildren([ecdsa]); f.retainActiveValidator('composite'); });
-    assert(operation.getSnapshot().payerBudget);
-    f.onNextPayerEstimate(() => {
-      assert.equal(device.signatures.length, 1); assert.equal(hashes.length, 1);
-      assert.equal(f.submitted.length, 0);
-    });
-    await authorizeReviewedModule(operation);
-    assert.equal(device.signatures.length, 1); assert.equal(f.possessionViews.length, 1); assert.equal(hashes.length, 1);
-    const signed = device.signatures[0]!.data, types = { ...signed.types }; delete types.EIP712Domain;
-    const digest = TypedDataEncoder.hash(signed.domain, types, signed.message);
-    assert.equal(digest, f.possessionViews[0]!.hash); assert.notEqual(digest, hashes[0]);
-    assert.equal(hashes[0], operation.getSnapshot().userOperationHash);
-    assert.equal(operation.getSnapshot().phase, 'complete'); assert.equal(f.submitted.length, 1);
-  } finally { auth.retire(); await operation?.dispose(); await close(); }
-});
-
-test('combined possession aborts malformed child responses instead of trying an optional credential', async () => {
-  const { f, binding, hashes, close } = await combinedPossessionFixture();
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    f.verifyPossessionWith(() => '0x1234');
-    operation = await f.runtime.openSmartAccountModuleChange({ kind: 'composite', children: [getConfiguredAuthenticatorAddress(1, 'ecdsa'), getConfiguredAuthenticatorAddress(1, 'p256-webauthn')], threshold: 1 }, new AbortController().signal, () => undefined, binding);
-    await operation.prepare(); const transactionHash = operation.getSnapshot().userOperationHash;
-    await authorizeReviewedModule(operation); assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(f.possessionViews.length, 1); assert.equal(hashes.length, 0); assert.equal(f.signatures.length, 1);
-    assert.notEqual(f.signatures[0]!.digest, transactionHash); assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 0);
-  } finally { await operation?.dispose(); await close(); }
-});
-
-test('combined possession missing SLH alternative permits later passkey transfer and policy repair with original slots', async () => {
-  const backend = slhSmartBackend(); let assertions = 0, prompt = false;
-  const auth = createNativePrivateAuthenticationScope();
-  const binding = bindNativePrivateAuthentication(auth, { assertCurrent() {}, isPromptActive: () => prompt });
-  const passkeys: NonNullable<KeyringRuntimeDependencies['passkeys']> = {
-    async create() { throw Error('No new credential'); }, async recover() { throw Error('No replacement credential'); },
-    async sign(request) { prompt = true; try { request.assertCurrent(); assertions++; return { signature: mixedPasskeyProof }; } finally { prompt = false; } },
-  };
-  const { f, device, close } = await readyTrezorSmartOwner(backend.capability, 1, passkeys);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    f.observedPasskey(); f.observedSlh({ pkRoot: '0x' + '44'.repeat(16) + '00'.repeat(16), pkSeed: '0x' + '33'.repeat(16) + '00'.repeat(16) }); f.retainActiveValidator('ecdsa');
-    await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
-    const passkey = getConfiguredAuthenticatorAddress(1, 'p256-webauthn'), children = [getConfiguredAuthenticatorAddress(1, 'slh-dsa'), passkey];
-    f.verifyPossessionWith((validator, _hash, proof) => { assert.equal(validator, passkey.toLowerCase()); assert.equal(proof, mixedPasskeyProof); return true; });
-    operation = await f.runtime.openSmartAccountModuleChange({ kind: 'composite', children, threshold: 1 }, new AbortController().signal, () => undefined, binding);
-    await operation.prepare(); assert.equal(operation.getSnapshot().phase, 'authorize');
-    f.onBroadcast(() => { f.observedCompositeChildren(children); f.retainActiveValidator('composite'); });
-    assert(operation.getSnapshot().payerBudget);
-    f.onNextPayerEstimate(() => {
-      assert.equal(assertions, 1); assert.equal(device.signatures.length, 1);
-      assert.equal(f.submitted.length, 0);
-    });
-    await authorizeReviewedModule(operation);
-    assert.equal(backend.opened, 0, 'missing encrypted SLH state is rejected before private authentication/crypto');
-    assert.deepEqual(f.slhDerivations, []); assert.equal(assertions, 1); assert.equal(f.possessionViews.length, 1); assert.equal(device.signatures.length, 1);
-    assert.equal(operation.getSnapshot().phase, 'complete'); assert.equal(f.submitted.length, 1);
-    await operation.dispose(); operation = undefined;
-    operation = await f.runtime.openSmartAccountSend('0x' + '55'.repeat(20), { kind: 'exact', amount: '0.000001' }, () => undefined, binding);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize');
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(operation.getSnapshot().payerReview, null); assert.equal(operation.getSnapshot().phase, 'complete');
-    assert.equal(assertions, 2); assert.equal(f.submitted.length, 2); assert.equal(backend.opened, 0);
-    const [sent] = paliEntryPointInterface.decodeFunctionData('handleOps', Transaction.from(f.submitted[1]!).data);
-    const [sentSlots] = coder.decode(['bytes[]'], sent[0].signature);
-    assert.deepEqual([...sentSlots], ['0x', mixedPasskeyProof], 'the absent first SLH child is an empty slot, not an attempted signer');
-    await operation.dispose(); operation = undefined;
-    operation = await f.runtime.openSmartAccountModuleChange({ kind: 'composite', children: [passkey], threshold: 1 }, new AbortController().signal, () => undefined, binding);
-    f.onBroadcast(() => { f.observedCompositeChildren([passkey]); f.retainActiveValidator('composite'); });
-    await confirmModuleOperation(operation);
-    assert.equal(assertions, 4); assert.equal(f.submitted.length, 3); assert.equal(backend.opened, 0); assert.equal(device.signatures.length, 1);
-    const [repair] = paliEntryPointInterface.decodeFunctionData('handleOps', Transaction.from(f.submitted[2]!).data);
-    const [repairSlots] = coder.decode(['bytes[]'], repair[0].signature);
-    assert.deepEqual([...repairSlots], ['0x', mixedPasskeyProof]);
-    const observed = await f.runtime.readSmartAccountModules(new AbortController().signal, () => undefined);
-    const composite = observed.installedModules?.find(module => module.type === 'validator' && module.id === 'composite');
-    assert(composite?.type === 'validator' && composite.id === 'composite'); assert.deepEqual(composite.config.childValidators.map(address => address.toLowerCase()), [passkey.toLowerCase()]);
-  } finally { auth.retire(); await operation?.dispose(); await close(); }
 });

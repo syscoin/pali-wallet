@@ -13,7 +13,6 @@ import {
   paliCompositeValidatorInterface,
   paliEcdsaValidatorInterface,
   paliEntryPointInterface,
-  paliP256WebAuthnValidatorInterface,
   paliSmartAccountFactoryInterface,
   paliSmartAccountInterface,
   paliSlhDsaValidatorInterface,
@@ -456,11 +455,6 @@ const hubHydrationReply = (
     );
   const zero = '0x' + '00'.repeat(32);
   for (const [id, iface, reads] of [
-    [
-      'p256WebAuthnValidator',
-      paliP256WebAuthnValidatorInterface,
-      [['authData', [[zero, zero, zero, zero, 0]]]],
-    ],
     [
       'ecdsaValidator',
       paliEcdsaValidatorInterface,

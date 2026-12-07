@@ -14,9 +14,9 @@ La interfaz estándar de proveedor JavaScript usada por billeteras Ethereum medi
 
 Un estándar de descubrimiento multi-wallet que permite a las dapps descubrir proveedores sin depender solo de `window.ethereum`.
 
-## Cuenta inteligente passkey
+## Cuentas inteligentes
 
-Una cuenta inteligente EVM controlada por una credencial WebAuthn en vez de una clave privada EOA normal.
+Las cuentas inteligentes usan ECDSA, SLH-DSA o una combinación de validadores instalados con un umbral de aprobación.
 
 ## PSBT
 
@@ -24,7 +24,7 @@ Partially Signed Bitcoin Transaction. Un formato común para coordinar la firma 
 
 ## Servicio sponsor
 
-Un servicio operado por una institución que puede proporcionar sponsorship de gas, soporte de relay o coautorización requerida para ejecución de cuentas inteligentes passkey.
+Un servicio operado por una institución que puede proporcionar sponsorship de gas, soporte de relay o coautorización requerida para ejecución de cuentas inteligentes.
 
 ## SPT
 
@@ -40,4 +40,4 @@ El estándar de navegador detrás de las passkeys. Permite a los usuarios aproba
 
 ## SLH-DSA
 
-El firmante local usa **SLH-DSA-SHA2-128-24**, un perfil experimental de firmas limitadas propuesto en el borrador inicial [NIST SP 800-230](https://csrc.nist.gov/pubs/sp/800/230/ipd). No es un conjunto de parámetros de uso general aprobado en FIPS 205. En redes configuradas, Pali admite ECDSA, passkeys P-256 WebAuthn, SLH-DSA y validadores compuestos; deben estar desplegados los módulos compatibles y disponibles las claves o credenciales locales necesarias.
+El firmante local usa **SLH-DSA-SHA2-128-24**, un perfil experimental de firmas limitadas propuesto en el borrador inicial [NIST SP 800-230](https://csrc.nist.gov/pubs/sp/800/230/ipd). No es un conjunto de parámetros de uso general aprobado en FIPS 205.

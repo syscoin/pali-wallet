@@ -38,9 +38,6 @@ jest.mock('react-i18next', () => ({
         ? `Type ${values?.word} to confirm.`
         : key === 'start.eraseWarning'
         ? jest.requireActual('../../assets/locales/en.json').start.eraseWarning
-        : key === 'forgetWalletPage.privateNotesBackupWarning'
-        ? jest.requireActual('../../assets/locales/en.json').forgetWalletPage
-            .privateNotesBackupWarning
         : key,
   }),
 }));
@@ -137,12 +134,7 @@ it('opens only a non-destructive warning, focuses Cancel and keeps admission out
   expect(screen.getByRole('dialog')).toHaveAccessibleName('start.eraseConfirm');
   expect(
     screen.getByText(
-      /Erases all locally saved accounts, imported keys, private notes and settings\./
-    )
-  ).toBeVisible();
-  expect(
-    screen.getByText(
-      /Back up any private notes separately; your recovery phrase cannot restore them\./
+      /Erases all locally saved accounts, imported keys and settings\./
     )
   ).toBeVisible();
   expect(

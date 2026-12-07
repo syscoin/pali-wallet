@@ -38,6 +38,7 @@ import {
   type Entry,
   type Summary,
 } from './utxoSignedBundle.ts';
+import type { UnconfirmedUtxoActivity } from '../shared/utxoSubmissionActivity.ts';
 import type { IEncryptedPrivateRecord } from '@sidhujag/sysweb3-keyring';
 import type { Transaction } from 'bitcoinjs-lib';
 
@@ -1166,15 +1167,17 @@ export class UtxoSignedRecords {
     const { entries } = await this.load(session);
     const points = new Set<string>();
     const submitted = new Set<string>();
+    const pending: { outpoints: readonly string[]; txid: string }[] = [];
     for (const entry of unresolvedEntries(entries)) {
       if (entry.chain !== chain) continue;
       // An exact POST acknowledgment or raw network observation can set
       // submitted. Locally signed bytes alone only protect the outpoint.
-      const acknowledged =
-        entry.owner === identity && entry.phase === 'submitted';
+      const owned = entry.owner === identity;
+      if (owned && entry.phase === 'pending')
+        pending.push({ txid: entry.txid, outpoints: entry.outpoints });
       for (const point of entry.outpoints) {
         points.add(point);
-        if (acknowledged) submitted.add(point);
+        if (owned && entry.phase === 'submitted') submitted.add(point);
       }
     }
     return {
@@ -1182,8 +1185,41 @@ export class UtxoSignedRecords {
         txid: point.slice(0, 64),
         vout: Number(point.slice(65)),
       })),
+      pending,
       submitted,
     };
+  }
+
+  /** Match funding exclusions even after the account switches Blockbook endpoints. */
+  async unconfirmedActivity(
+    session: UtxoRecordSession,
+    owner: UtxoRecordOwner
+  ): Promise<UnconfirmedUtxoActivity[]> {
+    const identity = ownerId(owner);
+    // Admission removes ordinary transfers which failed before dispatch.
+    const { entries, version } = await this.exclusive(() =>
+      this.readBundle(session)
+    );
+    if (version !== 2) return [];
+    const rows: UnconfirmedUtxoActivity[] = [];
+    for (const entry of unresolvedEntries(entries)) {
+      if (entry.owner !== identity) continue;
+      const record = await this.readEntry(session, entry);
+      if (record.operation !== 'wallet') continue;
+      rows.push({
+        txid: entry.txid,
+        feeSatoshis: record.feeSatoshis,
+        ...(record.replacementKind &&
+          record.replacementOf && {
+            replacement: {
+              kind: record.replacementKind,
+              originalTxid: record.replacementOf,
+            },
+          }),
+      });
+    }
+    guard(session);
+    return rows.reverse();
   }
 
   async list(

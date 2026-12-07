@@ -969,12 +969,12 @@ export const SendTransaction = () => {
       }
     }
 
-    const canUsePasskeyGasPayer =
+    const canUseSmartAccountGasPayer =
       activeAccount?.isSmartAccount && requestedValue.isZero();
 
     if (
       activeAccount &&
-      (genericFeeView || balance > 0 || canUsePasskeyGasPayer)
+      (genericFeeView || balance > 0 || canUseSmartAccountGasPayer)
     ) {
       // Use the same bytes already shown in Data/Hex and used for the fee
       // quote. NFT approvals and unedited transactions retain their input.
@@ -986,10 +986,10 @@ export const SendTransaction = () => {
       let submissionRequested = false;
       try {
         let response;
-        const isPasskeyAccount = Boolean(
+        const isSmartAccount = Boolean(
           activeAccount.isSmartAccount && activeAccount.smartAccount
         );
-        if (isPasskeyAccount) {
+        if (isSmartAccount) {
           const approvedQuoteKey = smartAccountQuoteKey;
           const assertApprovedQuoteCurrent = () => {
             if (
@@ -1009,7 +1009,7 @@ export const SendTransaction = () => {
             return;
           }
 
-          const passkeyTxValue = txToSend.value
+          const smartAccountTxValue = txToSend.value
             ? safeBigNumber(
                 txToSend.value,
                 '0x0',
@@ -1047,7 +1047,7 @@ export const SendTransaction = () => {
             executions: [
               {
                 target: candidateTo,
-                value: passkeyTxValue,
+                value: smartAccountTxValue,
                 data: validateTransactionDataValue(txToSend.data),
               },
             ],
@@ -2474,11 +2474,7 @@ export const SendTransaction = () => {
 
           {/* Fixed button container at bottom */}
           <ToastActionFooter className="fixed bottom-0 left-0 right-0 bg-bkg-3 border-t border-brand-gray300 px-4 py-3 shadow-lg z-50">
-            <DeviceWaitingBanner
-              account={activeAccount}
-              show={loading}
-              waitingForPasskey={signingAuthenticator === 'p256-webauthn'}
-            />
+            <DeviceWaitingBanner account={activeAccount} show={loading} />
             <PqSigningOverlay
               expectedSeconds={90}
               show={signingAuthenticator === 'slh-dsa'}

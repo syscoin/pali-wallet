@@ -83,9 +83,9 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
   const module = { exports: {} as any };
   runInNewContext(code, { module, exports: module.exports, Error, require(name: string) { const walletUi = walletUiFixture(name, imports); if (walletUi) return walletUi; assert(Object.hasOwn(imports, name), name); return imports[name]; } });
   const requests: any[] = []; let cancels = 0, confirmations = 0, networkChanges = 0, gate: Promise<void> | undefined, release: (() => void) | undefined;
-  let confirmationFailure: Error | undefined, confirmationGate: Promise<void> | undefined, signatures = 0;
+  let preparationFailure: Error | undefined, confirmationFailure: Error | undefined, confirmationGate: Promise<void> | undefined, signatures = 0;
   const authorized: { review: NativeUtxoReview; credential: NativeOperationCredential }[] = [];
-  const openedTransactions: string[] = [];
+  const openedTransactions: (string | undefined)[] = [];
   const networkDrafts: unknown[] = [];
   const reviews: NativeUtxoReview[] = [];
   let fundingProgress: ((completed: number, total: number) => void) | undefined;
@@ -96,6 +96,7 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
       fundingProgress = onFundingProgress;
       requests.push(structuredClone(input));
       if (gate) await gate; // Deliberately deliver a late result after cancellation.
+      if (preparationFailure) throw preparationFailure;
       const view = { transactionOptions: { rbf: input.rbf, ...(input.asset ? { zdag: !input.rbf } : {}) }, feeSatoshis: '100',
         outputs: [{ address: input.recipient, amountSatoshis: input.asset ? '294' : parseDecimalAmount(input.max ? availableAmount! : input.amount, network.decimals).toString(),
           ...(input.asset ? { asset: { assetGuid: input.asset.assetGuid, rawAmount: parseDecimalAmount(input.amount, input.asset.decimals).toString() } } : {}) }],
@@ -118,12 +119,12 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
   let opens = 0;
   const open = async () => { opens++; return service; };
   const render = () => { cursor = 0; const tree = module.exports.NativeUtxoSendScreen({ accountLabel: 'Account', asset,
-    initialDraft, replacement, maximumAmount: maximum, availableAmount, network, open, onChangeNetwork(draft: unknown) { networkDrafts.push(draft); networkChanges++; }, onViewTransaction(txid: string) { openedTransactions.push(txid); }, onBack(submitted?: boolean) { backs++; backSubmissions.push(submitted); } }) as Element;
+    initialDraft, replacement, maximumAmount: maximum, availableAmount, network, open, onChangeNetwork(draft: unknown) { networkDrafts.push(draft); networkChanges++; }, onViewActivity(txid?: string) { openedTransactions.push(txid); }, onBack(submitted?: boolean) { backs++; backSubmissions.push(submitted); } }) as Element;
     effects.splice(0).forEach((run) => run()); return tree; };
   const press = (title: string) => { const button = all(render()).find((node) => node.type === 'Button' && node.props.title === title); assert(button, title); button.props.onPress(); };
   const edit = (label: string, value: string) => { const input = all(render()).find((node) => node.type === 'Input' && node.props.accessibilityLabel === label); assert(input, label); input.props.onChangeText(value); };
   const review = () => { const screen = all(render()).find((node) => node.type === 'Screen')!; screen.props.footer.props.onPress(); };
-  return { render, privacy(hidden: boolean) { privacyHidden = hidden; }, press, edit, review, requests, reviews, authorized, openedTransactions, networkDrafts, counts: () => ({ cancels, confirmations, networkChanges }),
+  return { render, failPreparation(failure: Error) { preparationFailure = failure; }, privacy(hidden: boolean) { privacyHidden = hidden; }, press, edit, review, requests, reviews, authorized, openedTransactions, networkDrafts, counts: () => ({ cancels, confirmations, networkChanges }),
     progress(completed: number, total: number) { assert(fundingProgress); fundingProgress(completed, total); },
     hardware() { assert(hardware); return hardware(); }, backs: () => backs, backSubmissions,
     opens: () => opens,
@@ -152,6 +153,22 @@ for (const failure of ['DEVICE_UNLOCK_UNAVAILABLE', 'CANCELLED']) test(`${failur
     assert.deepEqual(f.authorized.map(value => value.credential.method), ['device', 'device']);
     assert.strictEqual(f.authorized[0]?.review, reviewed); assert.strictEqual(f.authorized[1]?.review, reviewed);
     assert.equal(f.signatures(), 1);
+  } finally { f.close(); }
+});
+
+for (const txid of ['ab'.repeat(32), undefined]) test(`MAX opens Activity for uncertain funds with ${txid ? 'one prior transaction' : 'multiple prior transactions'}`, async () => {
+  const f = fixture();
+  try {
+    f.render(); await tick();
+    f.edit('Recipient address', 'bc1qfixture'); f.press('MAX');
+    f.failPreparation(Object.assign(new Error(), { code: utxoSendErrors.UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED, txid }));
+    f.review(); await tick();
+    const shown = all(f.render());
+    assert(shown.some(node => node.type === 'Notice' && node.props.title === nativeTranslationFixture.nativeI18n.t('send.utxoPreviousSubmissionUnconfirmed')));
+    if (txid) assert(shown.some(node => node.type === 'Text' && node.props.selectable && node.children.includes(txid)));
+    f.press('Activity');
+    assert.deepEqual(f.openedTransactions, [txid]);
+    assert.equal(f.signatures(), 0); assert.equal(f.counts().confirmations, 0);
   } finally { f.close(); }
 });
 

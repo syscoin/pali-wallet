@@ -173,8 +173,7 @@ export function captureCompositePolicyChange(
     children: addresses,
     threshold,
     compositeValidatorAddress: target,
-    isAlgorithmAvailable: (module) =>
-      ['ecdsa', 'p256-webauthn', 'slh-dsa'].includes(module.id),
+    isAlgorithmAvailable: (module) => ['ecdsa', 'slh-dsa'].includes(module.id),
   });
   // Adding a method installs it, then reactivates the identical combined policy.
   // Both calls remain bound to the possession challenge and the transaction approval.
@@ -349,8 +348,7 @@ export async function verifyCompositePolicyPossession(
     )
       return invalid();
     if (signature === '0x') continue;
-    if (!['ecdsa', 'p256-webauthn', 'slh-dsa'].includes(child.id))
-      return invalid();
+    if (!['ecdsa', 'slh-dsa'].includes(child.id)) return invalid();
     input.assertCurrent();
     const valid = await input.verifyChild(child, signature);
     input.assertCurrent();

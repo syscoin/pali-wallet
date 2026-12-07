@@ -1,6 +1,5 @@
 import { AddressZero, getAddress, isHexString } from '../../../../source/utils/ethersV6Compat.ts';
 import { encodeCompositeValidatorInitData, encodeEcdsaValidatorInitData, encodeSLHDSAValidatorInitData, getSmartAccountAuthHash, type SmartAccountExecution } from '../../../../source/utils/smartAccount/account.ts';
-import { encodeP256WebAuthnAuthData } from '../../../../source/utils/passkey/account.ts';
 import { getAvailablePaliModules } from '../../../../source/utils/smartAccount/capabilities.ts';
 import { getPaliModuleAddress } from '../../../../source/utils/smartAccount/contracts.ts';
 import { buildCompositeValidatorExecutions, buildCustomValidatorInstallExecutions, buildValidatorUninstallExecutions, canRemoveValidatorModule, type ValidatorModuleRemovalPolicy } from '../../../../source/utils/smartAccount/moduleCommands.ts';
@@ -92,7 +91,6 @@ function constructorData(module: SmartAccountValidatorModule): string {
     if (!owners.length || new Set(owners).size !== owners.length || !Number.isSafeInteger(threshold) || threshold < 1 || threshold > owners.length) throw changed();
     return encodeEcdsaValidatorInitData(owners, threshold);
   }
-  if (module.id === 'p256-webauthn') return encodeP256WebAuthnAuthData(module.config.publicKey);
   if (module.id === 'slh-dsa') return encodeSLHDSAValidatorInitData(module.config);
   if (module.id === 'composite') {
     const children = module.config.childValidators.map(address), threshold = module.config.threshold;

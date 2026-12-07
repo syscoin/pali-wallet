@@ -13,7 +13,7 @@ import { NativeCustodyAuthority } from '../../src/custody/authority';
 import { NativeConnectionsController } from '../../src/connections/controller';
 import { SeedBackupFlow } from '../../src/custody/seedBackup';
 import { HdKeyExportFlow, type NativeHdKeyExportRuntime } from '../../src/custody/hdKeyExport';
-import { bindNativePrivateAuthentication, bindNativePrivateAuthenticationChild, withNativePrivateAuthentication, type NativePrivateAuthentication, type NativePrivateAuthenticationScope } from '../../src/custody/privateAuthentication';
+import { bindNativePrivateAuthentication, withNativePrivateAuthentication, type NativePrivateAuthentication, type NativePrivateAuthenticationScope } from '../../src/custody/privateAuthentication';
 import { KeyringRuntimeError, type KeyringRuntime } from '../../src/custody/keyringRuntime';
 import { NativeTransfers, type NativeTransferRuntime, type NativeTransferView } from '../../src/custody/transfers';
 import type { PortfolioAssets } from '../../src/portfolio/accountPortfolio';
@@ -34,7 +34,6 @@ import { getNativeNetwork, NATIVE_NETWORKS } from '../../src/custody/networkCont
 import { ADDRESS, SECOND, audit, events, unlockGate, closeGate, signGate, keyReadGate, activityResetGate, PUBLIC_TEST_KEY, keyFailure, importGate, importFailure } from './state';
 import { recoveryAudit, recoveryGate } from './recoveryState';
 import type { RecoveryInventory } from '../../src/custody/recoveryInventory';
-import type { NativeNoteInventory, NativeSavedNote } from '../../src/custody/noteBackupRuntime';
 import { createWalletRemovalFixture, fixtureWalletPresent, recreateFixtureWallet, removalFixtureEnabled } from './walletRemovalFixture';
 import { sysxSendFixture } from './sysxSendFixture';
 import { BITCOIN_BIP84_ADDRESS, BITCOIN_BIP84_KEY, BITCOIN_WIF_ADDRESS, BITCOIN_WIF_KEY } from './utxoImportVectors';
@@ -43,74 +42,6 @@ const idleTrezorSnapshot = Object.freeze({
   phase: 'idle' as const, operation: null, networkLabel: '', accountLabel: '', address: null, signer: null, error: null,
 });
 
-const noteFixtureEnabled = new URLSearchParams(window.location.search).has('private-note-fixture');
-const recorded = Date.UTC(2024, 5, 15);
-const noteResults = {
-  empty: [],
-  saved: [
-    { amount: '1', createdAt: recorded, reconciliation: 'restored-note' },
-    { amount: '10', createdAt: recorded, reconciliation: 'withdrawal-history' },
-    { amount: '0.1', createdAt: recorded },
-  ],
-  twins: Array.from({ length: 2 }, () => ({ amount: '1', createdAt: recorded })),
-  paged: Array.from({ length: 21 }, () => ({ amount: '1', createdAt: recorded })),
-  stale: [{ amount: '100', createdAt: recorded }],
-} satisfies Record<string, readonly NativeSavedNote[]>;
-type NoteResult = keyof typeof noteResults | 'error';
-let nextNoteRead: { result: NoteResult; held: boolean } = { result: 'empty', held: false };
-let releaseNoteRead: (() => void) | undefined;
-let noteReads = 0, noteSettled = 0, noteRevoked = 0, fixtureRpcCalls = 0;
-let holdReveal = false, releaseReveal: (() => void) | undefined;
-const revealAttempts: number[] = [];
-let revealSettled = 0, revealRevoked = 0;
-export const noteInventoryFixture = {
-  next(result: NoteResult, held = false) { nextNoteRead = { result, held }; },
-  release() { const release = releaseNoteRead; releaseNoteRead = undefined; release?.(); },
-  audit() { return { reads: noteReads, settled: noteSettled, revoked: noteRevoked }; },
-  holdReveal() { holdReveal = true; },
-  releaseReveal() { const release = releaseReveal; releaseReveal = undefined; release?.(); },
-  revealAudit() { return { attempts: [...revealAttempts], settled: revealSettled, revoked: revealRevoked }; },
-  rpcCalls() { return fixtureRpcCalls; },
-  lockAuthority() {
-    if (!latestAuthority) throw Error('No opened native authority');
-    latestAuthority.lock();
-  },
-};
-async function readFixtureNoteInventory(check: () => void,
-  authenticate: (scope: NativePrivateAuthenticationScope, guard: () => void) => Promise<void>): Promise<NativeNoteInventory> {
-  check();
-  const { result, held } = nextNoteRead;
-  nextNoteRead = { result: 'empty', held: false };
-  noteReads++;
-  if (held) await new Promise<void>((resolve) => { releaseNoteRead = resolve; });
-  // Deliberately finish after a refused guard to also exercise the screen's
-  // final ownership check, independently of the production runtime.
-  try { check(); } catch { noteRevoked++; }
-  noteSettled++;
-  if (result === 'error') throw Error('Synthetic private storage diagnostic');
-  const notes = Object.freeze(noteResults[result].map((note) => Object.freeze({ ...note })));
-  return Object.freeze<NativeNoteInventory>({
-    notes,
-    async revealNote(note, checkAttempt, authentication) {
-      check();
-      checkAttempt();
-      const index = notes.indexOf(note);
-      if (index < 0) throw Error('Unexpected fixture selection');
-      revealAttempts.push(index + 1);
-      await authenticate(authentication, checkAttempt);
-      if (holdReveal) {
-        holdReveal = false;
-        await new Promise<void>((resolve) => { releaseReveal = resolve; });
-      }
-      // Let a stale synthetic result cross the fake adapter to independently
-      // check publication by the real screen after a refused ownership guard.
-      try { check(); checkAttempt(); } catch { revealRevoked++; }
-      revealSettled++;
-      const bytes = (index + 1).toString(16).padStart(2, '0').repeat(62);
-      return `tornado-eth-${note.amount}-1-0x${bytes}`;
-    },
-  });
-}
 
 const wifFixtureEnabled = new URLSearchParams(window.location.search).has('wif-fixture');
 const visualReviewEnabled = new URLSearchParams(window.location.search).get('visual-review') === '1';
@@ -601,22 +532,8 @@ export function createNativeWalletControllers() {
     }, transfers: transferView, tokens: tokens.view, activity, utxoActivity, accounts, backup,
     ...(publicSendFixture ? { readPortfolioAssets } : {}),
     ...(removalFixtureEnabled ? { removal: createWalletRemovalFixture(authority, { getSnapshot: () => sessionUnlocked ? catalogue : null }) } : {}),
-    ...(noteFixtureEnabled ? {
-      readNoteInventory: (check: () => void, scope: NativePrivateAuthenticationScope) => {
-        const parent = bindNativePrivateAuthentication(scope, { assertCurrent: () => { if (!sessionUnlocked) throw refused('CANCELLED'); }, isPromptActive: owner => authentication?.isActive(owner) === true });
-        return readFixtureNoteInventory(check, (child, guard) => requestFixtureCredential(
-          bindNativePrivateAuthenticationChild(parent, child), new AbortController().signal, guard, 'secret-read'));
-      },
-      async openNoteCapacity(check: () => void) {
-        check();
-        return {
-          async getCapacity() { check(); return { capacity: 128 as const, noteCount: 0, bundleLimitBytes: 4 * 1024 * 1024, storedBytes: 0 }; },
-          async setCapacity() { throw Error('Fixture does not change note capacity'); },
-        };
-      },
-    } : {}),
     async readRecoveryInventory(): Promise<RecoveryInventory> {
-      return { status: 'needs-matching-phrase-verification', reason: null, backup: backupConfirmed ? 'confirmed' : 'unconfirmed', privateNotes: 'not-supported',
+      return { status: 'needs-matching-phrase-verification', reason: null, backup: backupConfirmed ? 'confirmed' : 'unconfirmed',
         counts: { hdAccounts: catalogue.accounts.filter((a) => a.type === 'HDAccount').length, importedKeys: importedKeys.size, retainedSignedTransactions: 0, tokenEntries: 0, historySummaries: 0, cachedTransactions: 0, activityPreferences: 0 } };
     },
     ...(sysxSendFixture.enabled ? { async openUtxoSend(check: () => void) { audit.utxoOpens++; return sysxSendFixture.open(check); } } : {}),
@@ -659,7 +576,6 @@ export function createNativeRecoveryCoordinator(controllers: ReturnType<typeof c
   };
 }
 export const fixtureFetch: typeof fetch = async (_url, init) => {
-  fixtureRpcCalls++;
   const request = JSON.parse(String(init?.body));
   if (Array.isArray(request)) return Response.json(await Promise.all(request.map(async row => (await fixtureFetch(_url, { ...init, body: JSON.stringify(row) })).json())));
   let result: unknown;

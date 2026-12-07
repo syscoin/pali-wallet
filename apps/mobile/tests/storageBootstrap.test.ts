@@ -7,7 +7,6 @@ import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { createNoteBackupCodec } from '../../../source/wallet/noteBackup.ts';
 import { createKeyringRuntimeFactory, type KeyringRuntime } from '../src/custody/keyringRuntime.ts';
 import { NativeCustodyAuthority } from '../src/custody/authority.ts';
 import { openWalletStorage } from '../src/storage/coordinator.ts';
@@ -22,7 +21,6 @@ import {
   validPair,
 } from './storageHelpers.ts';
 
-const credentialPort = createTestCredentialPort();
 
 async function setup(hooks?: Parameters<typeof nodeConnection>[1]) {
   const directory = await mkdtemp(path.join(tmpdir(), 'pali-bootstrap-test-'));
@@ -223,56 +221,6 @@ test('the pair port rejects partial, malformed and over-limit SQL records withou
 });
 
 
-test('the native storage coordinator exposes note backup to the real keyring across a cold reopen', async () => {
-  const f = await setup();
-  const phrase = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
-  const backupPassword = 'Public fixture backup password 2!';
-  const note = { note: `tornado-eth-1-1-0x${'01'.repeat(62)}`, createdAt: 10 };
-  const current = () => undefined;
-  const codec = createNoteBackupCodec({ crypto: globalThis.crypto, assertCurrent: current });
-  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null,
-    ensureCryptoReady: async () => undefined,
-    openStorage: () => openWalletStorage(f.ports),
-  });
-  let runtime: KeyringRuntime | undefined;
-  let file: Uint8Array | undefined;
-  let exported: Uint8Array | undefined;
-  try {
-    runtime = await factory.open() as KeyringRuntime;
-    await runtime.session.importWallet(phrase);
-    assert.ok(runtime.openNoteBackup, 'The coordinator must pass the note store to its keyring owner');
-    const restore = await runtime.openNoteBackup(current, createTestPrivateAuthentication(current));
-    file = await codec.encrypt({ format: 'pali-private-notes', version: 1, createdAt: 20, notes: [note] }, backupPassword);
-    const id = restore.begin();
-    assert.equal((await restore.prepareImport(id, file, backupPassword)).added, 1);
-    assert.equal((await restore.commitImport(id)).confirmed, true);
-    assert.ok(runtime.openNoteCapacity);
-    const capacity = await runtime.openNoteCapacity(current, createTestPrivateAuthentication(current));
-    const initial = await capacity.getCapacity();
-    assert.equal(initial.capacity, 128);
-    assert.equal(initial.noteCount, 1);
-    const updated = await capacity.setCapacity(256);
-    assert.equal(updated.capacity, 256);
-    assert.equal(updated.noteCount, 1);
-    assert.equal(updated.bundleLimitBytes, 8 * 1024 * 1024);
-    await runtime.storage.close();
-    assert.equal(f.held, false);
-    runtime = await factory.open() as KeyringRuntime;
-    assert.deepEqual(await runtime.session.unlock(), { authenticated: true });
-    assert.ok(runtime.openNoteCapacity);
-    const reopened = await (await runtime.openNoteCapacity(current, createTestPrivateAuthentication(current))).getCapacity();
-    assert.deepEqual(reopened, updated);
-    assert.ok(runtime.openNoteBackup);
-    const backup = await runtime.openNoteBackup(current, createTestPrivateAuthentication(current));
-    const result = await backup.exportEncrypted(backup.begin(), backupPassword);
-    exported = result.bytes;
-    assert.deepEqual((await codec.decrypt(exported, backupPassword)).notes, [{ ...note, reconciliationRequired: true }]);
-  } finally {
-    file?.fill(0);
-    exported?.fill(0);
-    try { await runtime?.storage.close(); } finally { await f.cleanup(); }
-  }
-});
 
 test('the native storage coordinator exposes Sentry on Syscoin and retires its scopes on lock and close', async () => {
   const f = await setup();
@@ -280,7 +228,7 @@ test('the native storage coordinator exposes Sentry on Syscoin and retires its s
   let secretReads = 0;
   const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false,
     credentialPort: { ...credential, withSecret: (...args) => { secretReads++; return credential.withSecret(...args); } },
-    privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null,
+    slhExecution: null, readEvmRetirement: null,
     ensureCryptoReady: async () => undefined,
     openStorage: () => openWalletStorage(f.ports),
     deriveSentryPublicKey: async () => { throw Error('Public Sentry reads must not derive a private key'); },
@@ -814,7 +762,7 @@ for (const interruption of ['before native stage', 'after native stage'] as cons
       async remove() { throw Error('Synthetic process cannot finish cleanup'); },
     };
     const factory = (port: typeof credential) => createKeyringRuntimeFactory({ credentialPort: port, isAuthenticationActive: () => false,
-      privacyServiceSettings: null, passkeys: null, slhExecution: null, readEvmRetirement: null,
+      slhExecution: null, readEvmRetirement: null,
       ensureCryptoReady: async () => undefined,
       async openStorage() { return storage = await openWalletStorage(f.ports); },
     });

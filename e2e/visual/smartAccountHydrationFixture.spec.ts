@@ -3,7 +3,6 @@ import { expect, test, type BrowserContext } from '@playwright/test';
 import {
   paliEcdsaValidatorInterface,
   paliGuardianRecoveryModuleInterface,
-  paliP256WebAuthnValidatorInterface,
   paliSlhDsaValidatorInterface,
   paliCompositeValidatorInterface,
   paliSmartAccountInterface,
@@ -228,7 +227,6 @@ test('encodes absent validator metadata rather than inventing extra installed au
   const fixture = createSmartAccountHydrationFixture();
   fixture.state.deployed = true;
   for (const [id, iface, fn] of [
-    ['p256WebAuthnValidator', paliP256WebAuthnValidatorInterface, 'authData'],
     ['slhDsaValidator', paliSlhDsaValidatorInterface, 'authData'],
     ['compositeValidator', paliCompositeValidatorInterface, 'childValidators'],
   ] as const) {

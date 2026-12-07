@@ -321,7 +321,7 @@ const DAPP_HTML = `<!DOCTYPE html>
     try {
       const result = await window.ethereum.request({
         method: 'wallet_prepareSmartAccount',
-        params: [{ label: 'Demo Passkey Account' }],
+        params: [{ label: 'Demo Smart Account' }],
       });
       report('smart-account', JSON.stringify(result));
     } catch (e) { report('smart-account-error', e && e.message); }

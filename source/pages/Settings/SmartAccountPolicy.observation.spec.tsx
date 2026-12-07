@@ -9,14 +9,11 @@ import {
   within,
 } from '@testing-library/react';
 import React from 'react';
-import { acknowledgedGuardianRecoveryClaim } from 'tests/fixtures/guardianRecoveryClaim';
-
 import {
-  createPasskeyCredential,
-  signP256WebAuthnActionHash,
-  setActivePasskeyRecord,
-  toP256WebAuthnRecoveryTarget,
-} from 'utils/passkey';
+  acknowledgedGuardianRecoveryClaim,
+  guardianRecoveryFixture,
+} from 'tests/fixtures/guardianRecoveryClaim';
+
 import { encodeEcdsaValidatorInitData } from 'utils/smartAccount/account';
 import { getPaliModuleAddress } from 'utils/smartAccount/contracts';
 import {
@@ -130,12 +127,6 @@ jest.mock('react-i18next', () => ({
 jest.mock('utils/navigationState', () => ({
   ...jest.requireActual('utils/navigationState'),
   getWalletNavigationScope: () => mockScope,
-}));
-jest.mock('utils/passkey', () => ({
-  ...jest.requireActual('utils/passkey'),
-  createPasskeyCredential: jest.fn(),
-  signP256WebAuthnActionHash: jest.fn(),
-  setActivePasskeyRecord: jest.fn(() => true),
 }));
 
 const ACCOUNT = `0x${'11'.repeat(20)}`;
@@ -478,61 +469,60 @@ test.each([
   'guardians',
   'zero guardian',
   'invalid delay',
-])(
-  'Start rejects a fresh %s observation before approval or passkey creation',
-  async (kind) => {
-    render(<SmartAccountPolicy />);
-    await screen.findByText(connected);
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'settings.smartAccountGuardianRecoveryShowOptions',
-      })
+])('Start rejects a fresh %s observation before approval', async (kind) => {
+  render(<SmartAccountPolicy />);
+  await screen.findByText(connected);
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'settings.smartAccountGuardianRecoveryShowOptions',
+    })
+  );
+  fireEvent.change(
+    screen.getByPlaceholderText('settings.recoveryAuthenticatorEcdsaOwner'),
+    { target: { value: OWNER } }
+  );
+  const next = observation();
+  if (kind === 'pending') next.active = next.pending = pending() as any;
+  if (kind === 'active without pending') next.active = pending() as any;
+  if (kind === 'account') next.account = OWNER;
+  if (kind === 'chain') next.chainId = 1;
+  if (kind === 'module') next.moduleAddress = OWNER;
+  if (kind === 'uninstalled') next.exists = false;
+  if (kind === 'threshold') next.threshold = 2;
+  if (kind === 'guardians') next.guardians = [OWNER, ACCOUNT];
+  if (kind === 'zero guardian')
+    next.guardians = ['0x0000000000000000000000000000000000000000'];
+  if (kind === 'invalid delay') next.delay = 'NaN';
+  mockRead = async () => {
+    if (kind === 'failed') throw new Error('offline');
+    return next;
+  };
+  mockEmitter.mockClear();
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'settings.smartAccountGuardianRecoveryStart',
+    })
+  );
+  await waitFor(() => expect(mockAlert.error).toHaveBeenCalled());
+  expect(statusCalls()).toHaveLength(1);
+  expect(
+    mockEmitter.mock.calls.some(
+      (call) => call[0][1] === 'getWalletSessionGeneration'
+    )
+  ).toBe(false);
+  expect(
+    mockEmitter.mock.calls.some((call) =>
+      /^(prepare|submit|sign)/.test(call[0][1])
+    )
+  ).toBe(false);
+  expect(localStorage.getItem(STORAGE)).toBeNull();
+  if (kind === 'pending') expect(screen.getByText(external)).not.toBeNull();
+  else if (kind === 'active without pending')
+    expect(mockAlert.error).toHaveBeenCalledWith(
+      'settings.smartAccountGuardianRecoveryAlreadyStarted'
     );
-    const next = observation();
-    if (kind === 'pending') next.active = next.pending = pending() as any;
-    if (kind === 'active without pending') next.active = pending() as any;
-    if (kind === 'account') next.account = OWNER;
-    if (kind === 'chain') next.chainId = 1;
-    if (kind === 'module') next.moduleAddress = OWNER;
-    if (kind === 'uninstalled') next.exists = false;
-    if (kind === 'threshold') next.threshold = 2;
-    if (kind === 'guardians') next.guardians = [OWNER, ACCOUNT];
-    if (kind === 'zero guardian')
-      next.guardians = ['0x0000000000000000000000000000000000000000'];
-    if (kind === 'invalid delay') next.delay = 'NaN';
-    mockRead = async () => {
-      if (kind === 'failed') throw new Error('offline');
-      return next;
-    };
-    mockEmitter.mockClear();
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'settings.smartAccountGuardianRecoveryStart',
-      })
-    );
-    await waitFor(() => expect(mockAlert.error).toHaveBeenCalled());
-    expect(statusCalls()).toHaveLength(1);
-    expect(
-      mockEmitter.mock.calls.some(
-        (call) => call[0][1] === 'getWalletSessionGeneration'
-      )
-    ).toBe(false);
-    expect(
-      mockEmitter.mock.calls.some((call) =>
-        /^(prepare|submit|sign)/.test(call[0][1])
-      )
-    ).toBe(false);
-    expect(createPasskeyCredential).not.toHaveBeenCalled();
-    expect(signP256WebAuthnActionHash).not.toHaveBeenCalled();
-    expect(localStorage.getItem(STORAGE)).toBeNull();
-    if (kind === 'pending') expect(screen.getByText(external)).not.toBeNull();
-    else if (kind === 'active without pending')
-      expect(mockAlert.error).toHaveBeenCalledWith(
-        'settings.smartAccountGuardianRecoveryAlreadyStarted'
-      );
-    else expect(screen.getByText(unavailable)).not.toBeNull();
-  }
-);
+  else expect(screen.getByText(unavailable)).not.toBeNull();
+});
 
 test('Start uses the freshly read guardian and delay instead of the displayed policy', async () => {
   render(<SmartAccountPolicy />);
@@ -541,9 +531,6 @@ test('Start uses the freshly read guardian and delay instead of the displayed po
     screen.getByRole('button', {
       name: 'settings.smartAccountGuardianRecoveryShowOptions',
     })
-  );
-  fireEvent.click(
-    screen.getByRole('button', { name: /settings.ecdsaAuthenticator/ })
   );
   fireEvent.change(
     screen.getByPlaceholderText('settings.recoveryAuthenticatorEcdsaOwner'),
@@ -611,7 +598,6 @@ test('Start uses the freshly read guardian and delay instead of the displayed po
   expect(saved.readyAt).toBeLessThanOrEqual(
     Math.floor(Date.now() / 1000) + 7200
   );
-  expect(createPasskeyCredential).not.toHaveBeenCalled();
 });
 
 test('Start ignores a fresh observation if the account changes while it is in flight', async () => {
@@ -621,6 +607,10 @@ test('Start ignores a fresh observation if the account changes while it is in fl
     screen.getByRole('button', {
       name: 'settings.smartAccountGuardianRecoveryShowOptions',
     })
+  );
+  fireEvent.change(
+    screen.getByPlaceholderText('settings.recoveryAuthenticatorEcdsaOwner'),
+    { target: { value: OWNER } }
   );
   let release!: (value: any) => void;
   mockRead = () => new Promise((resolve) => (release = resolve));
@@ -641,8 +631,6 @@ test('Start ignores a fresh observation if the account changes while it is in fl
       (call) => call[0][1] === 'getWalletSessionGeneration'
     )
   ).toBe(false);
-  expect(createPasskeyCredential).not.toHaveBeenCalled();
-  expect(signP256WebAuthnActionHash).not.toHaveBeenCalled();
   expect(localStorage.getItem(STORAGE)).toBeNull();
 });
 
@@ -773,9 +761,6 @@ const showStart = async () => {
       name: 'settings.smartAccountGuardianRecoveryShowOptions',
     })
   );
-  fireEvent.click(
-    screen.getByRole('button', { name: /settings.ecdsaAuthenticator/ })
-  );
   fireEvent.change(
     screen.getByPlaceholderText('settings.recoveryAuthenticatorEcdsaOwner'),
     { target: { value: OWNER } }
@@ -874,7 +859,6 @@ test.each(['lost reply', 'popup closes'])(
           call[0][1] === 'submitPreparedSmartAccountGuardianStartRecovery'
       )
     ).toHaveLength(1);
-    expect(createPasskeyCredential).not.toHaveBeenCalled();
     expect(localStorage.getItem(STORAGE)).toBeNull();
   }
 );
@@ -924,7 +908,6 @@ test('safe unsent retry reuses the exact canonical intent and ignores operation 
     })
   );
   expect(JSON.parse(localStorage.getItem(STORAGE)!)).toMatchObject(saved);
-  expect(createPasskeyCredential).not.toHaveBeenCalled();
 });
 
 test('a retained unknown scheduling attempt cannot authorize a second send or finalize', async () => {
@@ -1013,82 +996,6 @@ test('failed intent persistence prevents scheduling transport', async () => {
       (call) => call[0][1] === 'submitPreparedSmartAccountGuardianStartRecovery'
     )
   ).toBe(false);
-});
-
-test('retrying the saved passkey requires possession and retains the intent when that proof fails', async () => {
-  const publicKey = {
-    originHash: OP,
-    originLength: 16,
-    rpIdHash: OP,
-    x: `0x${'55'.repeat(32)}`,
-    y: `0x${'66'.repeat(32)}`,
-  };
-  const target = toP256WebAuthnRecoveryTarget({
-    validator: getPaliModuleAddress(57057, 'p256-webauthn'),
-    ...publicKey,
-  });
-  const intent = captureGuardianRecoveryIntent({
-    operation: buildSmartAccountGuardianRecoveryOperation({
-      account: ACCOUNT,
-      chainId: 57057,
-      policyEpoch: '7',
-      recoveryModule: MODULE,
-      salt: OP,
-      target,
-    }),
-    target,
-  });
-  const saved = {
-    kind: 'p256-webauthn',
-    guardian: OWNER,
-    guardianApproval: 'ecdsa',
-    authenticator: {
-      id: 'p256-webauthn',
-      config: {
-        publicKey,
-        credentialId: 'stored-passkey',
-        credentialIdHash: OP,
-      },
-    },
-    credentialId: 'stored-passkey',
-    credentialIdHash: OP,
-    recoveryTarget: intent.target,
-    recoveryOperation: { ...intent.operation, readyAt: TIME + 600 },
-  };
-  localStorage.setItem(STORAGE, JSON.stringify(saved));
-  mockResponse = {
-    ...observation(),
-    knownOperation: {
-      ...pending(getGuardianRecoveryOperationId(intent.operation)),
-      status: 'unknown',
-    },
-    recoveryTransactionHash: null,
-  };
-  (signP256WebAuthnActionHash as jest.Mock).mockRejectedValueOnce(
-    new Error('Credential unavailable')
-  );
-  render(<SmartAccountPolicy />);
-  await showSaved();
-  const start = screen.getByRole('button', {
-    name: 'settings.smartAccountGuardianRecoveryStart',
-  });
-  await waitFor(() =>
-    expect((start as HTMLButtonElement).disabled).toBe(false)
-  );
-  fireEvent.click(start);
-  await waitFor(() => expect(signP256WebAuthnActionHash).toHaveBeenCalled());
-  expect(signP256WebAuthnActionHash).toHaveBeenCalledWith(
-    expect.objectContaining({
-      actionHash: intent.operation.hash,
-      credentialId: 'stored-passkey',
-      expectedPublicKey: publicKey,
-    })
-  );
-  expect(createPasskeyCredential).not.toHaveBeenCalled();
-  expect(
-    mockEmitter.mock.calls.some((call) => /^(prepare|submit)/.test(call[0][1]))
-  ).toBe(false);
-  expect(localStorage.getItem(STORAGE)).toBe(JSON.stringify(saved));
 });
 
 test('an unsent claim from an older policy epoch can be retired on reopen without losing its replacement', async () => {
@@ -1189,9 +1096,6 @@ test('two Settings views cannot replace the intent whose scheduling transaction 
         name: 'settings.smartAccountGuardianRecoveryShowOptions',
       })
     );
-    fireEvent.click(
-      q.getByRole('button', { name: /settings.ecdsaAuthenticator/ })
-    );
     fireEvent.change(
       q.getByPlaceholderText('settings.recoveryAuthenticatorEcdsaOwner'),
       { target: { value: OWNER } }
@@ -1221,54 +1125,15 @@ test('two Settings views cannot replace the intent whose scheduling transaction 
   expect(localStorage.getItem(STORAGE)).toBeNull();
 });
 
-const executedPasskeyClaim = () => {
-  const publicKey = {
-    originHash: OP,
-    originLength: 16,
-    rpIdHash: OP,
-    x: `0x${'55'.repeat(32)}`,
-    y: `0x${'66'.repeat(32)}`,
-  };
-  const target = toP256WebAuthnRecoveryTarget({
-    validator: getPaliModuleAddress(57057, 'p256-webauthn'),
-    ...publicKey,
-  });
-  const replacement = {
-    kind: 'p256-webauthn' as const,
-    credentialId: 'saved-recovery-passkey',
-    credentialIdHash: OP,
-    authenticator: {
-      id: 'p256-webauthn' as const,
-      config: {
-        credentialId: 'saved-recovery-passkey',
-        credentialIdHash: OP,
-        passkeyName: 'Replacement',
-        publicKey,
-      },
-    },
-  };
-  return captureGuardianRecoveryClaim({
-    intent: {
-      operation: buildSmartAccountGuardianRecoveryOperation({
-        account: ACCOUNT,
-        chainId: 57057,
-        policyEpoch: '7',
-        recoveryModule: MODULE,
-        salt: OP,
-        target,
-      }),
-      target,
-    },
-    guardian: { kind: 'ecdsa', guardian: OWNER },
-    replacement,
-    readyAt: TIME + 600,
-  });
+const executedClaim = () => {
+  const { claim } = guardianRecoveryFixture(ACCOUNT, OWNER, 57057, OP);
+  return captureGuardianRecoveryClaim({ ...claim, readyAt: TIME + 600 });
 };
 
 test.each(['replacement active', 'owner changed after execution'])(
   'lost finalize reply reopens an explicit local Finish action with %s',
   async (mode) => {
-    const claim = executedPasskeyClaim(),
+    const claim = executedClaim(),
       id = getGuardianRecoveryOperationId(claim.intent.operation);
     mockVault.accounts.SmartAccount[1].smartAccount = mockMetadata = {
       ...mockMetadata,
@@ -1323,11 +1188,12 @@ test.each(['replacement active', 'owner changed after execution'])(
         ...mockMetadata,
         auth: claim.intent.target.auth,
         installedModules: [
-          ...mockMetadata.installedModules,
+          ...mockMetadata.installedModules.filter((m: any) => m.id !== 'ecdsa'),
           {
-            id: 'p256-webauthn',
+            ...claim.replacement.authenticator,
             type: 'validator',
             address: claim.intent.target.auth.validator,
+            data: claim.intent.target.auth.data,
           },
         ],
       };
@@ -1357,13 +1223,6 @@ test.each(['replacement active', 'owner changed after execution'])(
       )![1][0];
       expect(retire.expectedContext).toEqual(reconcile.expectedContext);
       expect(retire.expectedContext.sessionGeneration).toBe(7);
-      expect(setActivePasskeyRecord).toHaveBeenCalledWith(
-        ACCOUNT,
-        expect.objectContaining({
-          credentialId: claim.replacement.credentialId,
-          credentialIdHash: claim.replacement.credentialIdHash,
-        })
-      );
       expect(
         mockVault.accounts.SmartAccount[1].smartAccount.guardianRecoveryClaim
       ).toBeUndefined();
@@ -1373,7 +1232,6 @@ test.each(['replacement active', 'owner changed after execution'])(
       ).toEqual(claim.replacement);
     } else {
       await waitFor(() => expect(mockAlert.error).toHaveBeenCalled());
-      expect(setActivePasskeyRecord).not.toHaveBeenCalled();
       expect(
         mockEmitter.mock.calls.some(
           (call) => call[0][1] === 'retireSmartAccountGuardianRecovery'
@@ -1393,7 +1251,6 @@ test.each(['replacement active', 'owner changed after execution'])(
         claim.replacement
       );
       expect(mockMetadata.auth).toEqual(currentIdentity);
-      expect(setActivePasskeyRecord).not.toHaveBeenCalled();
       const clear = mockEmitter.mock.calls.find(
         (call) => call[0][1] === 'retireSmartAccountGuardianRecovery'
       )![1][0];
@@ -1422,13 +1279,11 @@ test.each(['replacement active', 'owner changed after execution'])(
         (call) => call[0][1] === 'reconcileSmartAccountGuardianRecovery'
       )
     ).toHaveLength(1);
-    expect(createPasskeyCredential).not.toHaveBeenCalled();
-    expect(signP256WebAuthnActionHash).not.toHaveBeenCalled();
   }
 );
 
 const showCompletedTracking = async (retainedHash: string | null = null) => {
-  const claim = executedPasskeyClaim();
+  const claim = executedClaim();
   mockVault.accounts.SmartAccount[1].smartAccount = mockMetadata = {
     ...mockMetadata,
     guardianRecoveryClaim: claim,
@@ -1490,9 +1345,6 @@ test.each([
       )
     ).toBe(false);
     expect(mockMetadata.guardianRecoveryClaim).toEqual(claim);
-    expect(setActivePasskeyRecord).not.toHaveBeenCalled();
-    expect(createPasskeyCredential).not.toHaveBeenCalled();
-    expect(signP256WebAuthnActionHash).not.toHaveBeenCalled();
     view.unmount();
   }
 );
@@ -1506,8 +1358,6 @@ test('verified execution can clear tracking while duplicate signed bytes remain 
   );
   expect(JSON.stringify(mockMetadata.guardianRecoveryReplacement)).toBe(before);
   expect(mockResponse.recoveryTransactionHash).toBe(OP);
-  expect(setActivePasskeyRecord).not.toHaveBeenCalled();
-  expect(signP256WebAuthnActionHash).not.toHaveBeenCalled();
   view.unmount();
 });
 
@@ -1544,7 +1394,6 @@ test.each(['session', 'account', 'network'])(
     expect(
       mockVault.accounts.SmartAccount[1].smartAccount.guardianRecoveryClaim
     ).toEqual(claim);
-    expect(setActivePasskeyRecord).not.toHaveBeenCalled();
     view.unmount();
   }
 );
@@ -1609,9 +1458,6 @@ test.each(['acknowledged', 'rejected', 'session changed'])(
       expect(mockAlert.success).not.toHaveBeenCalled();
     }
     expect(mockMetadata.auth).toEqual(currentIdentity);
-    expect(setActivePasskeyRecord).not.toHaveBeenCalled();
-    expect(createPasskeyCredential).not.toHaveBeenCalled();
-    expect(signP256WebAuthnActionHash).not.toHaveBeenCalled();
     expect(
       mockEmitter.mock.calls.some(([path]) =>
         /^(submit|finalize)/.test(path[1])

@@ -18,8 +18,11 @@ import {
   captureNativeSentryInput,
   readNativeSentryMessage,
   NATIVE_SENTRY_MESSAGE_LIMIT,
-} from '../../../source/scripts/privacyProver/nativeSentryProtocol.ts';
-import type { SentryCryptoJob } from '../../../source/wallet/sentryCryptoJobs.ts';
+} from '../../../source/scripts/sentryCrypto/nativeSentryProtocol.ts';
+import type {
+  SentryCryptoJob,
+  SentryCryptoResult,
+} from '../../../source/wallet/sentryCryptoJobs.ts';
 
 const ID = '00000000-0000-4000-8000-000000000001';
 const SECRET = '37'.repeat(48) + 'df7468cb62f0ff4e6ec27cbe18019216';

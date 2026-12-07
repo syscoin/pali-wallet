@@ -11,13 +11,6 @@ jest.mock('react-i18next', () => ({
 it.each([
   [{ isLedgerWallet: true }, 'transactions.confirmOnDevice'],
   [{ isTrezorWallet: true }, 'transactions.confirmOnDevice'],
-  [
-    {
-      isSmartAccount: true,
-      smartAccount: { auth: { scheme: 'p256-webauthn' } },
-    },
-    'transactions.useYourPasskey',
-  ],
 ])(
   'announces the requested out-of-app confirmation for %j',
   (account, title) => {
@@ -25,13 +18,7 @@ it.each([
       <DeviceWaitingBanner account={account} show={false} />
     );
     expect(screen.queryByRole('status')).toBeNull();
-    rerender(
-      <DeviceWaitingBanner
-        account={account}
-        show
-        waitingForPasskey={title === 'transactions.useYourPasskey'}
-      />
-    );
+    rerender(<DeviceWaitingBanner account={account} show />);
     const status = screen.getByRole('status');
     expect(status.textContent).toContain(title);
     expect(status.getAttribute('aria-live')).toBe('polite');
@@ -41,7 +28,10 @@ it.each([
   }
 );
 
-it('does not add device instructions for a regular key account', () => {
-  render(<DeviceWaitingBanner account={{ isSmartAccount: false }} show />);
-  expect(screen.queryByRole('status')).toBeNull();
-});
+it.each([true, false])(
+  'omits device instructions for software signers (smart account: %s)',
+  (isSmartAccount) => {
+    render(<DeviceWaitingBanner account={{ isSmartAccount }} show />);
+    expect(screen.queryByRole('status')).toBeNull();
+  }
+);

@@ -28,7 +28,7 @@ Each sensitive operation binds to the wallet profile, account ID and account typ
 
 The authority invalidates outstanding authorization on lock, relevant account/network change, profile replacement, signer disconnect, expired review, failed migration, or changed request payload. It may preserve a nonsecret draft, but continuing always produces a new review of the current context. Network and account controls stay visibly separate.
 
-**Storage rules.** Persist an encrypted candidate and required recovery metadata before publishing a successful mutation. A failed or ambiguous storage acknowledgement is reconciled by reading durable state; it is not permission to overwrite or delete. Small native protected credentials and a large encrypted transactional vault have different storage roles. Multi-megabyte private-note state does not go into one SecureStore value. OS restore, reinstall, key invalidation, backup exclusions, and old schema migration are part of the format design.
+**Storage rules.** Persist an encrypted candidate and required recovery metadata before publishing a successful mutation. A failed or ambiguous storage acknowledgement is reconciled by reading durable state; it is not permission to overwrite or delete. Small native protected credentials and a large encrypted transactional vault have different storage roles. OS restore, reinstall, key invalidation, backup exclusions, and old schema migration are part of the format design.
 
 **Source anchors:** [controller generations](../../../source/scripts/Background/controllers/MainController.ts), [startup/recovery](../../../source/scripts/Background/handlers/handleMasterControllerInstance.ts), [presence check](../../../source/scripts/Background/utils/readWalletPresence.ts), [commit-before-publication](../../../source/state/store.ts), [storage adapter](../../../source/utils/storageAPI.ts).
 
@@ -64,7 +64,7 @@ Biometric cancellation returns to locked. Credential invalidation offers passwor
 
 If the app is interrupted before durable creation, discard transient password/phrase material and restart safely. If the vault is already durable but backup verification is incomplete, reopen locked with a backup reminder. The user must be able to reveal that existing wallet's phrase after fresh authentication; never replace it with a newly generated phrase.
 
-**Safety copy at the relevant point:** “Pali support will never ask for these words.” Avoid claims that a seed restores imported keys, passkeys or private notes.
+**Safety copy at the relevant point:** “Pali support will never ask for these words.” Avoid claims that a seed restores imported keys or passkeys.
 
 ## 4. Restore, import and local access recovery
 
@@ -96,20 +96,17 @@ Separate the following entries in Security and recovery. Each gives its scope be
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Recovery phrase           | Seed-derived accounts only. Fresh password authorization before revealing; numbered phrase and verification state.                                                                                                                          |
 | Imported private key      | That imported account only. Identify the exact account/network before fresh password authorization.                                                                                                                                         |
-| Private note backup       | One raw note at a time: select the note, confirm the password, display its read-only raw text, then Hide. The current dialog provides no Copy, Download or Share action. A note is bearer recovery material independent of the wallet seed. |
 | Hardware/passkey recovery | Link to the credential's own recovery model. Never imply the Pali phrase regenerates a hardware seed or an OS-synced passkey.                                                                                                               |
 
 Sensitive reveal or supported export authorization is purpose-bound, short-lived and consumed once. Unlocking the app earlier is not sufficient. Secret content is absent from public snapshots, logs, telemetry, deep links, toasts and error messages. Screen readers can intentionally read the dedicated secret surface; decorative elements and hidden background screens cannot reveal it.
-
-**Backup boundaries.** Internal encrypted vault records and shards are distinct from the shared encrypted whole-note backup file. Export and restore use separate wallet and file passwords, explicit file selection, and the protected note vault. An uncertain restore requires a fresh read; the app does not repeat the write. The individual backup reveals one selected raw note after fresh password confirmation and provides no Copy, Download or Share action. Neither a copied secret nor a saved-file acknowledgement proves a readable backup.
 
 ### Remove from this phone
 
 **Target path:** Account/wallet settings -> choose exact scope -> show consequences and backup inventory -> fresh authorization -> final destructive confirmation -> committed deletion -> Welcome or remaining account.
 
-Removing one watch-only entry, removing one imported account and forgetting the entire wallet are different actions. The final sheet names the affected profile and lists recoverability consequences. For the full wallet, include all associated SLIP-44 vaults, imported keys, private notes, local passkey records, cached proofs and pending operation records in the deletion inventory. State external effects that removal cannot perform: it cannot reverse a transfer, revoke on-chain permissions, delete an external passkey, or erase copies the user has made outside the app.
+Removing one watch-only entry, removing one imported account and forgetting the entire wallet are different actions. The final sheet names the affected profile and lists recoverability consequences. For the full wallet, include all associated SLIP-44 vaults, imported keys, local unlock credentials and pending operation records in the deletion inventory. State external effects that removal cannot perform: it cannot reverse a transfer, revoke on-chain permissions, delete an external passkey, or erase copies the user has made outside the app.
 
-A zero or unavailable balance is not evidence that removal is safe. Present incomplete backup and unresolved-operation warnings without inventing a “no funds remain” guarantee. Private-note loss must not be buried under seed-only wording. Keep authentication separate from the final “Remove wallet from this phone” action. After confirmation, invalidate sessions before deleting; complete/reconcile the durable deletion before showing a clean installation. A failed delete says “Removal could not be completed” and preserves a retry path instead of leaving mixed records that appear empty.
+A zero or unavailable balance is not evidence that removal is safe. Present incomplete backup and unresolved-operation warnings without inventing a “no funds remain” guarantee. Keep authentication separate from the final “Remove wallet from this phone” action. After confirmation, invalidate sessions before deleting; complete/reconcile the durable deletion before showing a clean installation. A failed delete says “Removal could not be completed” and preserves a retry path instead of leaving mixed records that appear empty.
 
 ## 6. Transfers: prepare, review, authorize, reconcile
 
@@ -163,9 +160,7 @@ For a known-not-broadcast failure: “Nothing was sent. Review again to retry.�
 
 Replacement/cancellation flows get their own review of the authenticated original transaction, replacement fields and fee bounds. They cannot silently become a second independent payment. EOA `wallet_sendCalls` runs sequentially; show which calls were submitted and which were not. Only claim atomicity for a supported smart-account batch after checking that account's active-chain capability.
 
-**Source anchors:** [send preparation lifetime](../../../source/pages/Send/useSendDraftWriter.ts), [EVM send](../../../source/pages/Send/SendEth.tsx), [UTXO send](../../../source/pages/Send/SendSys.tsx), [review and confirmation](../../../source/pages/Send/SendTransaction.tsx), [approval submission boundary](../../../source/scripts/Background/handlers/approvalSubmission.ts), [private withdrawal's explicit unknown outcome](../../../source/scripts/Background/controllers/privacyWithdrawals.ts), [bundle identity and status](../../../source/scripts/Background/controllers/message-handler/sendCallsBundles.ts).
-
-The private-withdrawal implementation is a useful source for uncertainty handling. Its presence does not establish that all current extension send paths already implement the generalized target state machine above.
+**Source anchors:** [send preparation lifetime](../../../source/pages/Send/useSendDraftWriter.ts), [EVM send](../../../source/pages/Send/SendEth.tsx), [UTXO send](../../../source/pages/Send/SendSys.tsx), [review and confirmation](../../../source/pages/Send/SendTransaction.tsx), [approval submission boundary](../../../source/scripts/Background/handlers/approvalSubmission.ts), [bundle identity and status](../../../source/scripts/Background/controllers/message-handler/sendCallsBundles.ts).
 
 ## 7. External requests and connected apps
 
@@ -195,13 +190,13 @@ Pali receives only the required public account data. Recovery words and device P
 
 **Source anchor:** [hardware account import](../../../source/pages/Settings/ConnectHardwareWallet.tsx).
 
-### Passkeys
+### Local passkey unlock
 
-Passkey setup, smart-account creation and biometric unlock are different concepts. Present the selected credential provider, user verification, device-bound/synced/unknown backup status, and recovery consequences truthfully. Never say that an app's recovery phrase restores a passkey, or that an OS passkey is guaranteed available on another phone.
+The extension can enroll a passkey to unlock that installation. Its password and recovery phrase remain available. A provider may sync the passkey. The encrypted unlock data stays in the installation. Mobile uses its PIN and optional native biometrics.
 
-Native assertions must preserve the existing challenge, credential, public key, RP-ID hash and origin binding. Associated-domain and native-origin semantics require an explicit compatible validator design; removing browser checks is not a port. A credential prompt that returns after lock/profile/network change is discarded. Enrollment is not complete until the intended on-chain validator/account and durable local reference are confirmed. Cancellation leaves the previous signer intact.
+The browser requires user verification. Pali checks the challenge, credential, public key, RP ID and origin before using the response. Enrollment commits only after the local wallet authorizes it. A cancelled or stale ceremony cannot enable unlock.
 
-**Source anchors:** [WebAuthn client-data validation](../../../source/utils/passkey/validation.ts), [credential/public-key/RP binding](../../../source/utils/passkey/authenticator.ts), [browser authenticator implementation](../../../source/utils/passkey/webauthn.ts).
+See the [browser unlock ceremony](../../../source/utils/passkey/localUnlockCeremony.ts) and [local enrollment controller](../../../source/wallet/localPasskeyController.ts).
 
 ### Smart accounts, governance and advanced signers
 
@@ -217,46 +212,20 @@ SLH-DSA setup/signing needs native isolated compute, pinned assets, progress, re
 
 **Source anchors:** [single-guardian setup/recovery UI](../../../source/pages/Settings/SmartAccountPolicy.tsx), [composite signing dialog](../../../source/pages/SmartAccount/CompositeApprovalDialog.tsx), [composite signing tests](../../../source/pages/SmartAccount/CompositeApprovalDialog.spec.tsx), [smart-account controllers](../../../source/scripts/Background/controllers/smartAccount), [Sentry settings](../../../source/pages/Settings/SentryKeys.tsx), [SLH-DSA parameters/limits](../../../source/utils/slhDsa/constants.ts), [offscreen execution boundary](../../../source/utils/slhDsa/offscreenClient.ts).
 
-## 9. Private notes and proving
-
-Private notes are bearer secrets independent of seed-derived account keys. A phone reset, account deletion, seed restore or capacity change must not silently discard them. Showing a note in Activity is not a backup.
-
-| Journey           | Target states and durable boundary                                                                                                                                                                           | Interruption / essential copy                                                                                                                                                                                                                    |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Deposit           | Select supported pool/account -> prepare and durably retain the note -> review deposit -> Back up note (password-gated reveal) -> acknowledge backup requirement -> authorize -> submit -> reconcile funding | The acknowledgement states that the user understands the backup requirement; it is not proof of a completed backup. After uncertain broadcast, retain the same note and check funding state; never generate a replacement as an automatic retry. |
-| Import note       | Enter one raw note string -> local parse -> identify pool/commitment -> verify public status -> store internally encrypted -> display current status                                                         | This input accepts the raw note, not an encrypted vault/bundle file. Pending verification is distinct from invalid/not found. Duplicate imports return the existing note. A successful save is retained even if its public status changes.       |
-| Withdraw          | Choose funded/eligible note -> recipient/relayer/fee review -> local proof -> final current-context authorization -> durable reservation -> submit -> reconcile                                              | “Proof complete” does not mean “withdrawal sent.” Unknown outcome keeps the reservation; no duplicate withdrawal retry.                                                                                                                          |
-| Reveal for backup | Choose one note -> show backup warning -> Confirm password -> read-only raw Private note -> Hide                                                                                                             | No app-provided Copy, Download or Share action. Hide, background, lock, context change or selecting another note removes plaintext; a delayed reveal result is discarded. Reopening requires a fresh password confirmation.                      |
-| Capacity/cleanup  | Show count, supported capacity and storage budget -> validate eligibility -> explicit confirmation -> durable change                                                                                         | Never reduce below stored count. Only explicitly eligible completed notes can be cleared. Seed backup does not make note deletion reversible.                                                                                                    |
-
-The shared engine uses one canonical, sharded internal note format for every saved inventory, including empty and small vaults. Its explicit format discriminator separates it from unsupported pre-release note layouts; those records are preserved and rejected, never silently converted or overwritten. This consolidation does not change released wallet credential formats, key derivation or the possibility of multiple retained key profiles.
-
-The current source supports note capacities 128/256/512 and corresponding **internal encrypted-storage** bundle budgets 4/8/16 MiB. These are persistence/retention compatibility obligations, not user-facing export sizes or an encrypted file-import contract. They do not prove that all target phones can process the maximum efficiently. If a phone cannot prove with a large vault, retain its records and preserve the supported individual-note reveal/import route; disable only the unavailable operation. Do not truncate records to fit storage.
-
-Source-aligned note backup copy is: “Save a private backup of this note. Generated notes cannot be restored from your recovery phrase.” The warning beneath the revealed note is: “Anyone with this note can withdraw. Keep your backup private.” Deposit acknowledgement is: “I understand that I need the note backup to withdraw.” Do not replace that acknowledgement with “Backup verified.”
-
-The mobile Saved notes detail opens an individual backup for that exact local note. Fresh wallet-password confirmation uses the shared private vault and wallet authentication throttle. The note is visible for 30 seconds on the protected screen. Hide, Back, loss of foreground and wallet lock retire the presentation and any pending reveal. The app provides no copy, download or share action here.
-
-Proof state is Prepared/Queued/Proving/Proof ready/Cancelled/Failed, followed by a separate submission state. Only public progress and safe status cross into UI state; witness inputs stay in the authority/compute boundary. Recheck artifact hashes and sizes, including cached artifacts, and preserve the source's job identity and deadline checks. Show meaningful progress and a Cancel action while explaining whether cancellation is still possible. Process death before submission restarts proof preparation from the retained encrypted note; it never reports a withdrawal failure merely because compute was interrupted.
-
-Privacy service, Ethereum RPC and relayer are separate endpoints and trust relationships. Disclose the endpoint that receives a request at the moment it matters. Changing one is not described as changing all of them. Never promise network-level anonymity solely because a proof is zero knowledge.
-
-**Source anchors:** [password-gated raw-note dialog](../../../source/pages/Privacy/PrivateNoteBackupDialog.tsx), [no copy/download and interruption tests](../../../source/pages/Privacy/PrivateNoteBackupDialog.spec.tsx), [raw-note import UI](../../../source/pages/Privacy/PrivateNotes.tsx), [deposit backup acknowledgement](../../../source/pages/Privacy/PrivateDeposit.tsx), [private-vault retention/import/reveal](../../../source/scripts/Background/controllers/privateVault.ts), [withdrawal reservations/outcomes](../../../source/scripts/Background/controllers/privacyWithdrawals.ts), [proof execution](../../../source/utils/privacy/prover.ts), [artifact verification](../../../source/utils/privacy/proverArtifacts.ts), [privacy pages](../../../source/pages/Privacy).
-
-## 10. Data and platform boundaries
+## 9. Data and platform boundaries
 
 | Data or operation                                       | Target owner and treatment                                                                                                                                                                         |
 | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Passwords, seed words, imported keys, decrypted notes   | Short-lived authority/secret surface only; no public snapshots, navigation persistence, telemetry or logs. Native cleanup is best-effort and must not be marketed as provable JS memory erasure.   |
+| Passwords, seed words, imported keys   | Short-lived authority/secret surface only; no public snapshots, navigation persistence, telemetry or logs. Native cleanup is best-effort and must not be marketed as provable JS memory erasure.   |
 | Native unlock credential / wrapping material            | Platform-protected access with explicit invalidation and backup policy; not a multi-MiB vault or a replacement for independent recovery.                                                           |
-| Encrypted vault, notes, journals and signer usage state | Versioned transactional file/database; durable commit/recovery, bounded decoding/migration and no silent truncation.                                                                               |
+| Encrypted vault, journals and signer usage state | Versioned transactional file/database; durable commit/recovery, bounded decoding/migration and no silent truncation.                                                                               |
 | Public accounts, balances and transaction status        | Public projections, still privacy-sensitive. Separate real state from fixture data; explicit provider disclosure; cache scope includes endpoint and session context.                               |
-| Supported secret-copy actions and clipboard             | Explicit user action; no automatic clipboard reads. Explain external retention. Private-note backup has no app-provided copy/download/share action. Do not erase unrelated user clipboard content. |
+| Supported secret-copy actions and clipboard             | Explicit user action; no automatic clipboard reads. Explain external retention. Do not erase unrelated user clipboard content. |
 | OS lifecycle, camera, sharing, hardware transport       | Narrow native adapters. Request a permission only in the relevant feature; deny/cancel returns to a useful safe state.                                                                             |
 | Untrusted metadata and dapp content                     | Bounded parse/render, no executable HTML or shared privileged web context, no arbitrary native method bridge.                                                                                      |
 | Analytics/crash reporting                               | No new default SDK or secret-bearing reports. Any future data collection requires a separate product/privacy decision and data inventory.                                                          |
 
-## 11. Acceptance and release evidence
+## 10. Acceptance and release evidence
 
 Feature equivalence means implemented behavior and retained data for the source capability inventory, not matching the number of screenshots. A limitation can be staged explicitly while building; it cannot be labelled complete parity.
 
@@ -265,12 +234,11 @@ Required evidence before enabling each custody capability:
 1. **Shared logic:** existing relevant extension invariants and vectors run against the extracted implementation. No new UI-side signing authority or weakened crypto fallback; exact source/dependency pins recorded.
 2. **Storage:** atomic creation, all-or-nothing migration/recovery, failed read, partial record, rejected write/delete, successful-but-lost acknowledgement, process kill between journal phases, concurrent account operations and capacity limits. Existing records survive every failed attempt.
 3. **Lifecycle:** background/foreground, OS kill/relaunch, device lock, interrupted biometric prompt, stale authorization callback, clock/deadline change and A -> B -> A account/network races. No late completion reveals secrets or unlocks another context.
-4. **Recovery:** correct/wrong phrase against an existing vault, imported-key distinction, backup verification, secret-view cancellation, supported recovery/private-key/raw-note formats, note/passkey exclusions and complete removal inventory.
+4. **Recovery:** correct/wrong phrase against an existing vault, imported-key distinction, backup verification, secret-view cancellation, supported recovery and private-key formats, passkey recovery and complete removal inventory.
 5. **Transfers:** native/token/NFT, EVM and UTXO independently; all review fields, exact precision, changed fees/nonce/UTXO, insufficient/unknown balance, rejected device, rejected signature, known-not-broadcast and unknown broadcast with restart reconciliation. No automatic duplicate send.
 6. **External requests:** transport identity spoofing, malicious metadata, payload limits, replay/duplicate IDs, queue expiry, disconnected peers, changing grants, unsupported methods, and stale results. Approval applies to exactly the reviewed request.
-7. **Hardware/passkeys:** real supported devices on each OS/transport and current firmware; receive address verification, transaction confirmation, rejected/mismatched device, pairing/attestation failures, credential deletion/sync/invalidation, RP/origin mismatch and native associated-domain behavior.
-8. **Private operations:** note import/duplicate/funding/spent states, maximum vault retention, pinned/corrupt proof artifact, low-memory compute, cancellation at every phase, interrupted deposit/withdrawal, password-gated raw-note reveal with no app copy/download action, and recovery by importing the separately backed-up raw note.
-9. **Accessibility and privacy:** VoiceOver/TalkBack, large text, keyboard overlap, landscape/tablet, touch targets, modal focus, screen-capture/task-switcher behavior and intentional secret reading on real devices. The interface must not claim guarantees unsupported by that platform.
-10. **Performance and network:** lowest supported hardware, cold unlock/KDF latency, storage size, proof memory, long lists, actual HTTP/RPC operation counts, offline/slow endpoints and battery impact. Device measurements, not desktop timings, set budgets.
+7. **Hardware/passkeys:** real supported devices on each OS/transport and current firmware; receive address verification, transaction confirmation, rejected/mismatched device, pairing/attestation failures, extension passkey deletion, sync, invalidation and RP/origin mismatch, and native biometric invalidation.
+8. **Accessibility and privacy:** VoiceOver/TalkBack, large text, keyboard overlap, landscape/tablet, touch targets, modal focus, screen-capture/task-switcher behavior and intentional secret reading on real devices. The interface must not claim guarantees unsupported by that platform.
+9. **Performance and network:** lowest supported hardware, cold unlock/KDF latency, storage size, long lists, actual HTTP/RPC operation counts, offline/slow endpoints and battery impact. Device measurements, not desktop timings, set budgets.
 
 Retain a per-capability evidence record: exact code/dependency/firmware versions, device/OS/transport, scenario, observed result and unresolved limitations. Security review and store release approval are separate from a passing simulator or browser run. No mainnet qualification, new hardware compatibility or production safety conclusion is implied by this design document.

@@ -19,11 +19,8 @@ import { createStorageQualificationDiagnostic } from './storage-diagnostics.ts';
 import { httpBuild, type HttpLaunch } from './http-contract.ts';
 import { withWalletConnectQualificationScope } from './walletconnect-scope.ts';
 import type { WalletConnectQualificationDiagnostic } from './walletconnect-native.ts';
-import { makePublicPoolFailure, PUBLIC_POOL_FAILURE_FILE, publicPoolBuild, type PublicPoolLaunch } from './public-pool-contract.ts';
-import { parsePrivateProofReport, privateProofReportName } from './private-proof-contract.ts';
-import { createPrivateProofDiagnostic, PRIVATE_PROOF_CHECK } from './private-proof-diagnostics.ts';
 import { createSentryIsolatedDiagnostic } from './sentry-isolated-diagnostics.ts';
-import { SENTRY_ISOLATED_CHECK } from './native-sentry-isolated.ts';
+import { qualifyNativeSentryIsolated, requiresIsolatedSentry, SENTRY_ISOLATED_CHECK } from './native-sentry-isolated.ts';
 
 import type { NativeCustodyAuthority } from '../src/custody/authority.ts';
 import type { KeyringRuntime } from '../src/custody/keyringRuntime.ts';
@@ -62,8 +59,6 @@ type LaunchParameters = {
   physical?: never;
   wordCount?: 12 | 24;
   http?: HttpLaunch;
-  publicPool?: PublicPoolLaunch;
-  privateProof?: Readonly<{ token: string }>;
 } | PhysicalLaunch;
 const expect = (value: unknown) => {
   if (!value) throw Error('QUALIFICATION_ASSERTION_FAILED');
@@ -118,12 +113,10 @@ function QualificationApp() {
   const [status, setStatus] = useState('Waiting for qualification command');
   useEffect(() => {
     let started = false;
-    let privateProofLifetime: AbortController | undefined;
     const qualificationLifetime = new AbortController();
     const run = async () => {
       if (started) return;
       started = true;
-      const publicPoolConfiguration = Constants.expoConfig?.extra?.paliPublicPoolQualification;
       const fullSlhConfiguration = Constants.expoConfig?.extra?.paliFullSlhQualification;
       const checks: Check[] = [];
       let stage = 'parameters';
@@ -143,7 +136,6 @@ function QualificationApp() {
       let fullCryptoCase: CryptoFullCase | undefined;
       let qualificationLoadDiagnostic: CryptoLoadDiagnostic | undefined;
       const storageDiagnostic = createStorageQualificationDiagnostic();
-      const privateProofDiagnostic = createPrivateProofDiagnostic();
       const sentryIsolatedDiagnostic = createSentryIsolatedDiagnostic(Date.now);
       const mnemonicEntropy: Uint8Array[] = [];
       let observingGeneration = false;
@@ -175,8 +167,8 @@ function QualificationApp() {
           ? requestedWordCount ?? DEFAULT_GENERATED_PHRASE_WORD_COUNT
           : PUBLIC_PHRASE.split(' ').length;
         if ((parameters.physical?.scenario === 'full_slh') !== (parameters.physical !== undefined && fullSlhConfiguration !== undefined) ||
-          fullSlhConfiguration !== undefined && ((parameters.physical ? parameters.scenario !== 'full_slh' : parameters.scenario !== 'import' || parameters.http || parameters.publicPool || parameters.privateProof) ||
-          Constants.expoConfig?.extra?.paliPrivateProofQualification !== undefined || publicPoolConfiguration !== undefined || Constants.expoConfig?.extra?.paliHttpQualification !== undefined))
+          fullSlhConfiguration !== undefined && ((parameters.physical ? parameters.scenario !== 'full_slh' : parameters.scenario !== 'import' || parameters.http) ||
+          Constants.expoConfig?.extra?.paliHttpQualification !== undefined))
           throw Error('FULL_SLH_QUALIFICATION_BUILD_INVALID');
         const { getWalletConnectWebSocket } = await import('../src/platform/walletConnectRuntime.native');
         const NativeWebSocket = await getWalletConnectWebSocket();
@@ -192,58 +184,6 @@ function QualificationApp() {
           forbiddenTransport as unknown as typeof XMLHttpRequest;
         globalThis.WebSocket =
           forbiddenTransport as unknown as typeof WebSocket;
-        const privateProofConfiguration = Constants.expoConfig?.extra?.paliPrivateProofQualification;
-        if (privateProofConfiguration !== undefined || (!parameters.physical && parameters.privateProof)) {
-          if (parameters.physical || parameters.http || parameters.publicPool || !parameters.privateProof ||
-              parameters.phase !== 'create' || parameters.scenario !== 'import' || publicPoolConfiguration !== undefined ||
-              !['ios', 'android'].includes(Platform.OS) || !FileSystem.documentDirectory)
-            throw Error('PRIVATE_PROOF_QUALIFICATION_BUILD_INVALID');
-          const build = httpBuild(privateProofConfiguration);
-          const token = parameters.privateProof.token;
-          const installedVersion = require('@sidhujag/sysweb3-keyring/package.json').version;
-          const { paliQualificationSdkVersion, paliQualificationSdkIdentity } = Constants.expoConfig?.extra ?? {};
-          expect(typeof installedVersion === 'string' && installedVersion === paliQualificationSdkVersion &&
-            typeof paliQualificationSdkIdentity === 'string');
-          const destination = `${FileSystem.documentDirectory}${privateProofReportName(token)}`;
-          expect(!(await FileSystem.getInfoAsync(destination)).exists && !(await FileSystem.getInfoAsync(`${destination}.tmp`)).exists);
-          stage = 'private proof host';
-          const owner = new AbortController();
-          privateProofLifetime = owner;
-          const appState = AppState.addEventListener('change', (state) => { if (state !== 'active') owner.abort(); });
-          const blur = Platform.OS === 'android' ? AppState.addEventListener('blur', () => owner.abort()) : undefined;
-          const assertCurrent = () => {
-            if (owner.signal.aborted || AppState.currentState !== 'active') throw Error('PRIVATE_PROOF_QUALIFICATION_INACTIVE');
-          };
-          try {
-            assertCurrent();
-            await ensureNativeCryptoReady();
-            const { createNativeSentryCryptoExecutor } = await import('../src/crypto/sentryCrypto.native');
-            const { qualifyNativeSentryIsolated } = await import('./native-sentry-isolated.ts');
-            await check(SENTRY_ISOLATED_CHECK, () => qualifyNativeSentryIsolated(owner.signal, createNativeSentryCryptoExecutor(), sentryIsolatedDiagnostic.observe));
-            stage = PRIVATE_PROOF_CHECK;
-            privateProofDiagnostic.observe('proof-before-cancel', 'start');
-            assertCurrent();
-            const { qualifyNativePrivateProof } = await import('./native-private-proof.ts');
-            const result = await qualifyNativePrivateProof({ assertCurrent, signal: owner.signal, onDiagnostic: privateProofDiagnostic.observe });
-            assertCurrent();
-            expect(networkCalls === 0);
-            const expected = { ...build, token, sdkVersion: paliQualificationSdkIdentity, sdkPackageVersion: installedVersion,
-              platform: Platform.OS as 'ios' | 'android' };
-            const text = JSON.stringify({
-              ...build, token, sdkVersion: paliQualificationSdkIdentity, sdkPackageVersion: installedVersion,
-              kind: 'native-private-proof', status: 'passed', platform: Platform.OS, sessionId: Constants.sessionId,
-              jsNetworkCalls: networkCalls, nativeNetworkObservation: 'unmeasured', sentryQualified: true, result,
-            });
-            privateProofDiagnostic.observe('proof-after-cancel', 'report-check');
-            parsePrivateProofReport(text, expected);
-            privateProofDiagnostic.observe('proof-after-cancel', 'report-write');
-            await FileSystem.writeAsStringAsync(`${destination}.tmp`, text);
-            assertCurrent();
-            await FileSystem.moveAsync({ from: `${destination}.tmp`, to: destination });
-            setStatus('Native public proof vector passed');
-          } finally { owner.abort(); appState.remove(); blur?.remove(); }
-          return;
-        }
         if (parameters.phase === 'reset') {
           // Deliberate host-requested cleanup in this fixed fixture's private
           // Keychain group. The production entry never imports this module.
@@ -340,7 +280,7 @@ function QualificationApp() {
         });
         // The observer delegates every request to the qualified native CSPRNG.
         // Noble captures the global crypto object during module evaluation.
-        // Install before loading ethers through the public Merkle check or SDK.
+        // Install before loading ethers through the SDK.
         const observedCrypto: Crypto = Object.freeze({
           subtle: nativeCrypto.subtle,
           getRandomValues<T extends ArrayBufferView>(array: T): T {
@@ -367,11 +307,8 @@ function QualificationApp() {
           enumerable: true,
           writable: false,
         });
-        await check('native public Merkle and HMAC vectors', async () => {
-          const { createNativePublicMerkleExecutor } = await import('../src/crypto/native');
-          const { qualifyNativePublicMerkle } = await import('../src/crypto/qualificationPublicMerkle.ts');
+        await check('native HMAC vectors', async () => {
           const { qualifyWalletHmac } = await import('../src/crypto/qualificationHmac.ts');
-          await qualifyNativePublicMerkle(createNativePublicMerkleExecutor());
           await qualifyWalletHmac(nativeCrypto);
         });
         await check('native SLH leaf setup vector', async () => {
@@ -388,44 +325,20 @@ function QualificationApp() {
         await check(SENTRY_SHAKE_CHECK, () => qualifyNativeSentryShake(qualificationLifetime.signal, sentryDerive));
         const { qualifyNativeSentryApprovals, SENTRY_APPROVAL_CHECK } = await import('./native-sentry-approvals.ts');
         const { createNativeSentryCryptoExecutor } = await import('../src/crypto/sentryCrypto.native');
+        const executeSentry = createNativeSentryCryptoExecutor();
         await check(SENTRY_APPROVAL_CHECK, () => qualifyNativeSentryApprovals(qualificationLifetime.signal,
-          createNativeSentryCryptoExecutor()));
+          executeSentry));
+        if (requiresIsolatedSentry(parameters.phase, parameters.scenario)) {
+          await check(SENTRY_ISOLATED_CHECK, () => qualifyNativeSentryIsolated(
+            qualificationLifetime.signal, executeSentry, sentryIsolatedDiagnostic.observe
+          ));
+        }
         stage = QUALIFICATION_SDK_IDENTITY_STAGE;
         const { paliQuickCryptoSentryIdentity, paliQualificationSdkVersion, paliQualificationSdkIdentity } = Constants.expoConfig?.extra ?? {};
         expect(typeof paliQuickCryptoSentryIdentity === 'string' && paliQuickCryptoSentryIdentity.length > 0);
         assertQualificationSdkIdentity(paliQualificationSdkIdentity, paliQualificationSdkVersion,
           paliQuickCryptoSentryIdentity);
         verifiedQuickCryptoIdentity = paliQuickCryptoSentryIdentity;
-        if (publicPoolConfiguration !== undefined || (!parameters.physical && parameters.publicPool)) {
-          stage = 'public pool configuration';
-          if (parameters.physical || parameters.http || !parameters.publicPool || !['ios', 'android'].includes(Platform.OS) ||
-              !FileSystem.documentDirectory) throw Error('PUBLIC_POOL_QUALIFICATION_BUILD_INVALID');
-          const launch = parameters.publicPool;
-          const { build, caSha256 } = publicPoolBuild(publicPoolConfiguration);
-          await check('public pool snapshot, Merkle and anchors', async () => {
-            const [{ createNativePublicSnapshotTransport }, { createNativePublicMerkleExecutor }, { qualifyNativePublicPool }] = await Promise.all([
-              import('../src/privacy/publicSnapshotNative.native.ts'), import('../src/crypto/native'), import('./public-pool-native.ts'),
-            ]);
-            const owner = new AbortController();
-            const appState = AppState.addEventListener('change', (state) => { if (state !== 'active') owner.abort(); });
-            const blur = Platform.OS === 'android' ? AppState.addEventListener('blur', () => owner.abort()) : undefined;
-            try {
-              if (AppState.currentState !== 'active') throw Error('PUBLIC_POOL_QUALIFICATION_INACTIVE');
-              const result = await qualifyNativePublicPool({ launch, transport: createNativePublicSnapshotTransport(),
-                executeMerkleBatch: createNativePublicMerkleExecutor(), lifetime: owner.signal });
-              expect(!owner.signal.aborted && AppState.currentState === 'active' && networkCalls === 0);
-              stage = 'public pool report';
-              const destination = `${FileSystem.documentDirectory}pali-native-public-pool-${launch.token}.json`;
-              await FileSystem.writeAsStringAsync(`${destination}.tmp`, JSON.stringify({ ...build, caSha256,
-                kind: 'native-public-pool', status: 'passed', platform: Platform.OS, sessionId: Constants.sessionId,
-                token: launch.token, networkCalls, result }));
-              expect(!owner.signal.aborted && AppState.currentState === 'active');
-              await FileSystem.moveAsync({ from: `${destination}.tmp`, to: destination });
-            } finally { appState.remove(); blur?.remove(); owner.abort(); }
-          });
-          setStatus('Offline public pool verification passed');
-          return;
-        }
         const httpConfiguration = Constants.expoConfig?.extra?.paliHttpQualification;
         if (httpConfiguration !== undefined || (!parameters.physical && parameters.http)) {
           if (parameters.physical || !parameters.http || !['ios', 'android'].includes(Platform.OS))
@@ -434,7 +347,6 @@ function QualificationApp() {
           // Run before protected-storage admission, in a separate report: an
           // iOS Simulator storage refusal must never become custody success.
           stage = 'native HTTP transport';
-          const { createNativePublicSnapshotTransport } = await import('../src/privacy/publicSnapshotNative.native.ts');
           const [{ walletFetch }, { fetch: cookieFetch }, { qualifyNativeHttp, HttpQualificationError }, { qualifyNativePost, PostQualificationError }] = await Promise.all([
             import('../src/platform/http'), import('expo/fetch'), import('./http-native.ts'), import('./post-native.ts'),
           ]);
@@ -443,7 +355,6 @@ function QualificationApp() {
           try {
             const evidence = await qualifyNativeHttp({ launch: parameters.http, build,
               walletFetch, cookieFetch: cookieFetch as typeof walletFetch,
-              snapshotTransport: createNativePublicSnapshotTransport(),
               phase: parameters.phase, scenario: parameters.scenario, platform: Platform.OS as 'ios' | 'android',
               sessionId: Constants.sessionId, networkCalls: () => networkCalls });
             await FileSystem.writeAsStringAsync(`${destination}.tmp`, JSON.stringify(evidence));
@@ -495,7 +406,7 @@ function QualificationApp() {
               const diagnostic = { ...build, kind: isPost ? 'native-post-diagnostic' : 'native-http-diagnostic', status: 'failed', diagnosticOnly: true,
                 failedCase: error.failedCase, token: parameters.http.token, phase: parameters.phase,
                 scenario: parameters.scenario, platform: Platform.OS, sessionId: Constants.sessionId,
-                failureDetail: error.failureDetail };
+                failureDetail: isPost ? error.failureDetail : null };
               await FileSystem.writeAsStringAsync(`${failedDestination}.tmp`, JSON.stringify(diagnostic))
                 .then(() => FileSystem.moveAsync({ from: `${failedDestination}.tmp`, to: failedDestination })).catch(() => undefined);
             }
@@ -521,7 +432,7 @@ function QualificationApp() {
         const SecureStore = await import('expo-secure-store');
         const options = { keychainService: 'org.pali.qualification.fixture-only.v1', keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY, requireAuthentication: false };
         const qualificationCredentials = createQualificationCredentialPort({ get: name => SecureStore.getItemAsync(name, options), set: (name, value) => SecureStore.setItemAsync(name, value, options), remove: name => SecureStore.deleteItemAsync(name, options) }, Constants.expoConfig?.ios?.bundleIdentifier, Constants.expoConfig?.android?.package);
-        const factory = createKeyringRuntimeFactory({ credentialPort: qualificationCredentials, isAuthenticationActive: () => false, privacyServiceSettings: null, passkeys: null, slhExecution: qualificationSlhExecution, readEvmRetirement: null,
+        const factory = createKeyringRuntimeFactory({ credentialPort: qualificationCredentials, isAuthenticationActive: () => false, slhExecution: qualificationSlhExecution, readEvmRetirement: null,
           ensureCryptoReady: async () => {
             await ensureNativeCryptoReady();
           },
@@ -830,22 +741,12 @@ function QualificationApp() {
         await writeReport(parameters.phase, report);
         setStatus('QUALIFICATION PASSED');
       } catch (error) {
-        if (stage === PRIVATE_PROOF_CHECK) privateProofDiagnostic.capture(error);
         if (stage === SENTRY_ISOLATED_CHECK) sentryIsolatedDiagnostic.capture(error);
         observingGeneration = false;
         mnemonicEntropy.forEach((bytes) => bytes.fill(0));
         mnemonicEntropy.length = 0;
         backup?.dispose();
         await authority?.dispose().catch(() => undefined);
-        if (publicPoolConfiguration !== undefined && FileSystem.documentDirectory) {
-          try {
-            const destination = `${FileSystem.documentDirectory}${PUBLIC_POOL_FAILURE_FILE}`;
-            await FileSystem.writeAsStringAsync(`${destination}.tmp`, JSON.stringify(makePublicPoolFailure(stage, error)));
-            await FileSystem.moveAsync({ from: `${destination}.tmp`, to: destination });
-            setStatus('QUALIFICATION FAILED');
-            return;
-          } catch { /* Preserve the existing failure marker if the dedicated receipt could not be written. */ }
-        }
         const report = {
           ...(parameters?.physical ? physicalReportFields(parameters) : {}),
           version: 1,
@@ -861,7 +762,6 @@ function QualificationApp() {
           ...(fullSlhDiagnostic && !fullSlh ? { fullSlhDiagnostic } : {}),
           ...(fullSlh ? { fullSlh } : {}),
           ...(fullSlhResources ? { fullSlhResources } : {}),
-          ...(privateProofDiagnostic.report() ? { privateProofDiagnostic: privateProofDiagnostic.report() } : {}),
           ...(sentryIsolatedDiagnostic.report() ? { sentryIsolatedDiagnostic: sentryIsolatedDiagnostic.report() } : {}),
           ...(verifiedQuickCryptoIdentity ? { quickCryptoIdentity: verifiedQuickCryptoIdentity } : {}),
           ...(walletConnectDiagnostic ? { walletConnectDiagnostic } : {}),
@@ -876,7 +776,7 @@ function QualificationApp() {
       }
     };
     void run();
-    return () => { qualificationLifetime.abort(); privateProofLifetime?.abort(); };
+    return () => qualificationLifetime.abort();
   }, []);
   return (
     <View

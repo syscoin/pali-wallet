@@ -4,7 +4,7 @@ title: Create and recover smart accounts
 
 `wallet_prepareSmartAccount` creates a Pali smart account for dapp onboarding. Pali derives the account, deploys it through the configured factory, installs the requested validator when needed, connects the account to the requesting dapp, and writes durable account metadata into local wallet state.
 
-The local wallet state represents smart accounts Pali can operate. A smart account can use an ECDSA, passkey, SLH-DSA or composite validator. A separately installed guardian recovery executor can replace a validator after the configured delay.
+The local wallet state represents smart accounts Pali can operate. A smart account can use an ECDSA, SLH-DSA or composite validator. A separately installed guardian recovery executor can replace a validator after the configured delay.
 
 ## Smart account and factory structure
 
@@ -12,7 +12,7 @@ The smart-account system has these pieces:
 
 - **Factory:** computes deterministic addresses and deploys accounts with initial module data.
 - **Smart account:** executes calls, tracks installed modules, and asks validator modules to approve signatures.
-- **Validators:** authorize actions. On configured networks, Pali supports ECDSA, P-256 WebAuthn passkey, SLH-DSA and composite validators when compatible modules are deployed and the needed local keys or credentials are available.
+- **Validators:** authorize actions. On configured networks, Pali supports ECDSA, SLH-DSA and composite validators when compatible modules are deployed and the needed local keys or credentials are available.
 - **Executors:** add account features. Pali uses guardian recovery as an executor module.
 
 The factory account parameters include:
@@ -20,26 +20,21 @@ The factory account parameters include:
 | Parameter | Meaning |
 | --- | --- |
 | `salt` | Deterministic deployment salt derived by Pali from wallet anchor, account index, chain, and account version. |
-| `initialValidator` | Choose one of the factory’s configured ECDSA, P-256 WebAuthn or SLH-DSA modules. When supplying a list of initial validators, any order is allowed and the last one becomes active. Pali’s `wallet_prepareSmartAccount` flow starts with wallet-owned ECDSA. |
+| `initialValidator` | Choose one of the factory’s configured ECDSA or SLH-DSA modules. When supplying a list of initial validators, any order is allowed and the last one becomes active. Pali’s `wallet_prepareSmartAccount` flow starts with wallet-owned ECDSA. |
 | `initData` | Encoded validator initialization data. |
 
-After deployment, Pali can install the requested validator and remove the bootstrap validator in one smart-account batch. That is why a dapp can request a passkey-controlled account while Pali still keeps the first deployment path deterministic.
+After deployment, Pali can install the requested validator and remove the bootstrap validator in one smart-account batch.
 
-## Create a passkey-controlled account
+## Create an account with the default signer
 
 ```js
-const smartAccount = await window.ethereum.request({
+await window.ethereum.request({
   method: 'wallet_prepareSmartAccount',
-  params: [
-    {
-      label: 'Pali Passkey',
-      authenticator: { id: 'p256-webauthn' },
-    },
-  ],
+  params: [{ label: 'Trading account' }],
 });
 ```
 
-If the dapp omits `authenticator`, Pali uses the passkey path by default. Use an id-only request such as `{ id: 'p256-webauthn' }` and let Pali select or create the wallet-controlled credential. External ECDSA owners still use the explicit acknowledgement flow below.
+Pali uses the wallet’s ECDSA owner when the dapp omits `authenticator`. An explicit unsupported authenticator is rejected before approval.
 
 ## Create an ECDSA smart account
 
@@ -93,18 +88,6 @@ The smart account address is derived from the factory, account implementation, b
 If the browser profile, extension storage, or local smart-account metadata is lost, recovery depends on the account's current modules:
 
 - Deterministic Pali-created accounts can be reconstructed from wallet anchor, chain, account index, and factory configuration.
-- Passkey validators still require the relevant WebAuthn credential to authorize future actions.
 - Guardian recovery can replace the active validator after the configured delay if the original approval method is unavailable.
 
 Pali recovery is self-custodial. It is not a server backdoor and it cannot bypass the account's installed modules.
-
-## RP ID and credential name
-
-<figure>
-  <a className="pali-media-link" href="/img/screens/browser-passkey-assert.png" target="_blank" rel="noreferrer">
-  <img src="/img/screens/browser-passkey-assert.png" alt="Browser or operating system passkey assertion prompt" />
-</a>
-  <figcaption>Recovery and execution require a WebAuthn assertion from the relevant passkey credential.</figcaption>
-</figure>
-
-The browser controls the effective RP ID for extension-origin WebAuthn unless an RP ID is provided by the wallet path. Pali uses the requested account label as the WebAuthn credential name and display name.

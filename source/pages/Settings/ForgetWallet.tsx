@@ -151,23 +151,15 @@ const ForgetWalletView = () => {
                   <p className="text-white text-sm font-normal text-left">
                     {t('forgetWalletPage.saveProperly')}
                   </p>
-                  <p className="text-warning-info text-sm font-normal text-left">
-                    {t('forgetWalletPage.privateNotesBackupWarning')}
-                  </p>
                 </div>
               </Card>
             </>
           )}
           {!hasAccountFunds && (
             <Card type="info">
-              <div className="flex flex-col items-start justify-start gap-1">
-                <p className="text-warning-info text-sm font-normal text-left">
-                  {t('start.eraseFundsWarning')}
-                </p>
-                <p className="text-warning-info text-sm font-normal text-left">
-                  {t('forgetWalletPage.privateNotesBackupWarning')}
-                </p>
-              </div>
+              <p className="text-warning-info text-sm font-normal text-left">
+                {t('start.eraseFundsWarning')}
+              </p>
             </Card>
           )}
         </Form>

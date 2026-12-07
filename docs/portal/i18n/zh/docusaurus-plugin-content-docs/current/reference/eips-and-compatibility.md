@@ -2,7 +2,7 @@
 title: EIP 和兼容性
 ---
 
-Pali 旨在支持真实 dapp 使用的钱包标准，同时增加 UTXO 和 Passkey 能力。
+Pali 旨在支持真实 dapp 使用的钱包标准，同时增加 UTXO 和智能账户功能。
 
 ## EVM 钱包标准
 

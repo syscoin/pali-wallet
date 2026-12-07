@@ -48,33 +48,6 @@ void import(
 void import(
   /* webpackChunkName: "wallet-recovery" */ './controllers/walletRecovery'
 ).catch(() => undefined);
-// Register packaged note-custody code while classic-worker imports are still
-// permitted. This initializes no wallet session and reads no private records.
-void import(
-  /* webpackChunkName: "private-vault" */ './controllers/privateVault'
-).catch(() => undefined);
-// Discover the file adapter before MV3 installation seals importScripts URLs.
-// Module evaluation does not instantiate its service, authenticate, or read notes.
-void import(
-  /* webpackChunkName: "note-backup" */ './controllers/noteBackup'
-).catch(() => undefined);
-// MV3 classic workers reject previously unseen script URLs after install.
-// Register optional privacy modules now, without starting a sync, proof or send.
-void import(
-  /* webpackChunkName: "privacy-transactions" */ '../../wallet/privacyTransactions'
-).catch(() => undefined);
-void import(
-  /* webpackChunkName: "privacy-withdrawals" */ '../../wallet/privacyWithdrawals'
-).catch(() => undefined);
-void import(
-  /* webpackChunkName: "privacy-relayers" */ 'utils/privacy/relayers'
-).catch(() => undefined);
-void import(
-  /* webpackChunkName: "privacy-withdrawal" */ 'utils/privacy/withdrawal'
-).catch(() => undefined);
-void import(
-  /* webpackChunkName: "privacy-prover" */ 'utils/privacy/prover'
-).catch(() => undefined);
 // Register Smart instruction observation and retirement before classic MV3
 // workers seal importScripts. Evaluation neither opens records nor queries RPC.
 void import(

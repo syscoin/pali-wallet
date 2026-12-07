@@ -49,4 +49,4 @@ Use contas UTXO para fluxos de transação Syscoin UTXO e no estilo Bitcoin. Dap
 
 ## Contas inteligentes
 
-Contas inteligentes são contas de contrato controladas por módulos. A Pali pode criar contas controladas por um validador de passkey, um validador ECDSA da carteira ou uma política de gestão compartilhada. Elas são úteis para a integração com dapps, ações em lote e recuperação por guardiões. Algumas contas inteligentes são contrafactuais até sua primeira transação de implantação.
+Contas inteligentes são contas de contrato controladas por módulos. A Pali pode criar contas controladas por um validador ECDSA da carteira ou uma política de gestão compartilhada. Elas são úteis para a integração com dapps, ações em lote e recuperação por guardiões. Algumas contas inteligentes são contrafactuais até sua primeira transação de implantação.

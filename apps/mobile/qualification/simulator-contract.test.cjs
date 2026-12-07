@@ -5,7 +5,7 @@ const { Buffer } = require('node:buffer');
 const path = require('node:path');
 const test = require('node:test');
 const { expectedQuickCryptoIdentity } = require('./report-validation.cjs');
-const { SENTRY_APPROVAL_CHECK } = require('./native-sentry-approvals.ts');
+const { SENTRY_ISOLATED_CHECK } = require('./native-sentry-isolated.ts');
 const {
   qualificationMode, assertSimulatorRefusal, assertSimulatorTarget, selectSimulatorTarget,
   REFUSAL_STAGES, CHECKS, TIMED_CRYPTO_CASES,
@@ -42,7 +42,7 @@ test('limited mode is explicit and restricted to the pinned iOS Simulator target
 });
 
 test('only complete native crypto plus a classified strict protection refusal qualifies as limited evidence', () => {
-  assert.equal(TIMED_CRYPTO_CASES.length, 29);
+  assert.equal(TIMED_CRYPTO_CASES.length, 27);
   for (const stage of REFUSAL_STAGES) assert.doesNotThrow(() => assertSimulatorRefusal(refusal(stage), '26.5', expectedQuickCryptoIdentity));
   const changes = [
     (r) => { delete r.quickCryptoIdentity; },
@@ -93,23 +93,23 @@ test('only complete native crypto plus a classified strict protection refusal qu
   }
 });
 
-test('Sentry signing remains a required eighth ordered check before Simulator refusal', () => {
+test('isolated Sentry signing is a required ordered check before Simulator refusal', () => {
   const current = refusal();
   current.checks = [
-    ...current.checks.filter(({ name }) => name !== SENTRY_APPROVAL_CHECK),
-    { name: SENTRY_APPROVAL_CHECK, durationMs: 1 },
+    ...current.checks.filter(({ name }) => name !== SENTRY_ISOLATED_CHECK),
+    { name: SENTRY_ISOLATED_CHECK, durationMs: 1 },
   ];
-  assert.equal(current.checks.length, 8);
+  assert.equal(current.checks.length, 9);
   assert.doesNotThrow(() => assertSimulatorRefusal(current, '26.5', expectedQuickCryptoIdentity));
-  assert.equal(CHECKS.length, 8);
-  assert.equal(CHECKS.at(-1), SENTRY_APPROVAL_CHECK);
+  assert.equal(CHECKS.length, 9);
+  assert.equal(CHECKS.at(-1), SENTRY_ISOLATED_CHECK);
   const invalid = [];
-  // The old seven-check report and every other missing step stay insufficient.
+  // Every completed check is required for the limited simulator result.
   for (let index = 0; index < current.checks.length; index++) {
     const missing = structuredClone(current); missing.checks.splice(index, 1); invalid.push(missing);
   }
   const reordered = structuredClone(current);
-  [reordered.checks[6], reordered.checks[7]] = [reordered.checks[7], reordered.checks[6]];
+  [reordered.checks[8], reordered.checks[7]] = [reordered.checks[7], reordered.checks[8]];
   invalid.push(reordered);
   const duplicate = structuredClone(current); duplicate.checks.push(duplicate.checks[7]); invalid.push(duplicate);
   const renamed = structuredClone(current); renamed.checks[7].name = 'import-only Sentry evidence'; invalid.push(renamed);
@@ -119,7 +119,7 @@ test('Sentry signing remains a required eighth ordered check before Simulator re
     assert.throws(() => assertSimulatorRefusal(report, '26.5', expectedQuickCryptoIdentity), /Unexpected iOS Simulator refusal/);
 });
 
-async function runFixture({ limited = true, report = refusal(), target = 'iphonesimulator', mixedOutput = false, http = false, httpFailure = false, cleanupFailure = false, diagnosticFailure = false } = {}) {
+async function runFixture({ limited = true, report = refusal(), target = 'iphonesimulator', mixedOutput = false, http = false, httpFailure = false, cleanupFailure = false, diagnosticFailure = false, env = {}, deviceName } = {}) {
   const source = readFileSync(require.resolve('./run-native.cjs'), 'utf8');
   const writes = [], calls = [];
   const original = JSON.stringify(report, null, 3) + '\n';
@@ -135,7 +135,8 @@ async function runFixture({ limited = true, report = refusal(), target = 'iphone
     if (args.includes('devicetypes')) return ok(JSON.stringify({ devicetypes: [{ identifier: 'com.apple.CoreSimulator.SimDeviceType.iPhone-17' }] }));
     if (args.includes('create')) return ok('11111111-2222-3333-4444-555555555555');
     if (args.includes('devices')) return ok(JSON.stringify({ devices: { 'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [
-      { udid: '11111111-2222-3333-4444-555555555555', isAvailable: true, state: 'Booted' },
+      { udid: '11111111-2222-3333-4444-555555555555', isAvailable: true, state: 'Booted',
+        name: deviceName, deviceTypeIdentifier: 'com.apple.CoreSimulator.SimDeviceType.iPhone-17' },
     ] } }));
     if (args.includes('launchctl')) return ok('12\t0\tcom.apple.SpringBoard\n');
     if (args.includes('get_app_container')) return ok('/public-container');
@@ -143,7 +144,7 @@ async function runFixture({ limited = true, report = refusal(), target = 'iphone
   };
   const fakeProcess = { env: { CI: 'true', PALI_NATIVE_QUALIFICATION: '1', QUALIFICATION_ARTIFACTS: '/public-output',
     ...(http ? { PALI_NATIVE_HTTP_QUALIFICATION: '1' } : {}),
-    GITHUB_SHA: 'a'.repeat(40), ImageVersion: 'public-image' },
+    GITHUB_SHA: 'a'.repeat(40), ImageVersion: 'public-image', ...env },
   argv: ['node', 'runner', 'ios', '/public-app', ...(limited ? ['--ios-simulator-contract'] : [])], exitCode: 0 };
   await runInNewContext(source, {
     require(name) {
@@ -208,6 +209,24 @@ test('real limited runner preserves the failed report and writes only a separate
   assert(!fixture.writes.some((write) => write.file.endsWith('/ios-failure.json')));
   assert.equal(fixture.calls.filter((call) => call.args.includes('launch')).length, 1);
   assert(fixture.calls.some((call) => call.args.includes('delete')));
+});
+
+test('hosted import uses only the freshly created device and never boots it a second time', async () => {
+  const id = '11111111-2222-3333-4444-555555555555';
+  const env = { PALI_CI_IMPORT_DEVICE: id, PALI_RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_ACTIONS: 'true',
+    GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '4' };
+  const deviceName = 'PaliQualification-import-123-4';
+  const valid = await runFixture({ env, deviceName });
+  assert.equal(valid.fakeProcess.exitCode, 0);
+  assert.deepEqual(Array.from(valid.calls.find(({ args }) => args[1] === 'bootstatus').args), ['simctl', 'bootstatus', id]);
+  assert(valid.calls.some(({ args }) => args[1] === 'launch' && args[2] === id));
+  assert(!valid.calls.some(({ args }) => ['create', 'boot', 'shutdown', 'delete'].includes(args[1])));
+  for (const options of [{ env, deviceName: 'My iPhone' }, { env: { ...env, PALI_CI_IMPORT_DEVICE: 'booted' }, deviceName },
+    { env: { ...env, PALI_RUNNER_ENVIRONMENT: 'self-hosted' }, deviceName }, { env, deviceName, limited: false }]) {
+    const refused = await runFixture(options);
+    assert.equal(refused.fakeProcess.exitCode, 1);
+    assert(!refused.calls.some(({ args }) => ['create', 'boot', 'bootstatus', 'install', 'io', 'launch', 'shutdown', 'delete'].includes(args[1])));
+  }
 });
 
 test('default full runner rejects the identical storage refusal and retains its failed evidence', async () => {

@@ -97,6 +97,23 @@ async function addWatchAccount(f: ReturnType<typeof fixture>) {
   return { saved, watches, registry, id };
 }
 
+test('reopens a watch Bitcoin endpoint override with the current explorer and preserves separate custom registrations', async () => {
+  const f = fixture(), previousExplorer = 'https://btc1.trezor.io/';
+  const watch = { ...utxoRegistrationData(bitcoin), endpoint: alternativeBitcoin, explorer: previousExplorer };
+  const ltcNetwork = { id: 'utxo:custom:0123456789abcdef0123456789abcdef', chainId: 2, slip44: 2,
+    backendChain: 'main', endpoint: first, explorer: previousExplorer, name: 'My Litecoin' };
+  f.raw.set(WATCH_UTXO_NETWORKS_KEY, JSON.stringify([watch, ltcNetwork]));
+  const snapshot = await f.storage.records.load();
+  const reopened = getUtxoNetwork('bitcoin', snapshot.utxoNetworks);
+  assert.equal(reopened.endpoint, alternativeBitcoin);
+  assert.equal(reopened.explorer, bitcoin.explorer);
+  assert.equal(getUtxoNetwork(ltcNetwork.id, snapshot.utxoNetworks).explorer, previousExplorer);
+  await f.storage.records.compareAndSet(snapshot, snapshot.records);
+  assert.deepEqual(f.calls, []);
+  f.raw.set(WATCH_UTXO_NETWORKS_KEY, JSON.stringify([{ ...watch, explorer: 'https://untrusted.invalid' }]));
+  await assert.rejects(f.storage.records.load());
+});
+
 test('monitoring enrollment refuses a retired saved custom UTXO registration before returning its old endpoint', async () => {
   const f = fixture(), { saved, id, registry } = await addWatchAccount(f);
   const owner = await f.open(); owner.unlock();

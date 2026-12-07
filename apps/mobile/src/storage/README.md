@@ -56,7 +56,7 @@ iOS/Android behavior. Those require device qualification of the final binary.
 ## Recovery inventory reads
 
 The internal `OpenWalletStorage.recovery` read methods take one bounded, coherent snapshot
-of all record, metadata, note and signed-bundle rows. It does not mutate, decrypt or authorize
+of all record, metadata and signed-bundle rows. It does not mutate, decrypt or authorize
 anything. `readIdentity` distinguishes a stable data binding from the current
 encrypted-pair digest; new wallets persist their authenticated root/profile with the initial pair and
 full account map in the same transaction. Identity metadata must match the exact
@@ -78,7 +78,7 @@ software SDK in an isolated staging host. Its opaque one-use proof can prepare a
 atomic pair/account-map/identity/backup/auth replacement. Shared recovery
 rewraps the complete SDK account records under the new password, preserving IDs,
 metadata and typed aliases. Existing seed-profile imported recovery copies,
-recognized note ciphertext, signed bundles and unrelated saved records retain
+signed bundles and unrelated saved records retain
 their exact bytes; missing required copies fail before pair replacement. The old authority and storage lease must drain first. Ambiguous commits
 are closed and read back, never compensated by deleting data or replaying a reset.
 The native runtime authenticates root/profile and current pair before using a stable
@@ -105,7 +105,7 @@ snapshot bytes and its own write generation, including when intervening writes
 restore identical bytes.
 
 One `BEGIN IMMEDIATE` transaction clears all wallet-owned records, backup,
-authentication and identity metadata, encrypted private notes and retained
+authentication and identity metadata and retained
 signed outcomes. It preserves the installation row. The transaction enables
 and verifies SQLite `secure_delete` for the deletion and verifies the empty
 scope before COMMIT. Only acknowledged COMMIT and exact empty readback return

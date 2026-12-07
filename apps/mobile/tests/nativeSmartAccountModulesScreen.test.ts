@@ -31,17 +31,17 @@ function metadata(): ISmartAccountMetadata {
     ] };
 }
 const ui = { ...Object.fromEntries(['Button', 'Card', 'Header', 'Icon', 'Notice', 'Screen', 'Text'].map(name => [name, name])), colors: {} };
-function fixture(passkeys = false, observed = metadata()) {
-  let returned = 0, reads = 0, opens = 0, disposed = 0, failPasskey = false;
-  const passkeyRequests: boolean[] = []; const passkeyPurposes: string[] = []; const walletRequests: string[] = [];
+function fixture(observed = metadata()) {
+  let returned = 0, reads = 0, opens = 0, disposed = 0;
+  const walletRequests: string[] = [];
   let readWait: Promise<void> = Promise.resolve(), openWait: Promise<void> = Promise.resolve();
   const drafts: any[] = [], preflights: string[] = [], events = new Map<string, (...args: any[]) => void>();
   const native = { AppState: { currentState: 'active', addEventListener(event: string, callback: (...args: any[]) => void) { events.set(event, callback); return { remove() { events.delete(event); } }; } },
     BackHandler: { addEventListener(_event: string, callback: () => boolean) { events.set('back', callback); return { remove() { events.delete('back'); } }; } }, Platform: { OS: 'android' }, StyleSheet: { create: (value: unknown) => value }, View: 'View', Switch: 'Switch', ActivityIndicator: 'ActivityIndicator' };
   const operation = { async dispose() { disposed++; } };
   let authentication!: privateAuthentication.NativePrivateAuthenticationScope, guard!: () => void;
-  const manager = { accountAddress: ownerAddress, networkName: 'Ethereum', passkeysAvailable: passkeys,
-    async openPasskey(recreate: boolean, purpose: string, signal: AbortSignal, guard: () => void) { guard(); assert(!signal.aborted); passkeyRequests.push(recreate); passkeyPurposes.push(purpose); if (failPasskey && !recreate) throw Object.assign(Error('Unavailable'), {code:'PASSKEY_POSSESSION_FAILED'}); await openWait; return operation; }, async read() { reads++; await readWait; return observed; },
+  const manager = { accountAddress: ownerAddress, networkName: 'Ethereum',
+    async read() { reads++; await readWait; return observed; },
     async openWalletAuthenticator(signal: AbortSignal, guard: () => void) { guard(); assert(!signal.aborted); walletRequests.push('add-to-combined'); await openWait; return operation; },
     async preflightCustom(address: string) { preflights.push(address); return { ok: true, failures: [], compositeCompatible: true }; },
     async openChange(draft: any, signal: AbortSignal, guard: () => void) { assert.equal(signal.aborted, false); guard(); drafts.push(draft); await openWait; return operation; } };
@@ -59,7 +59,7 @@ function fixture(passkeys = false, observed = metadata()) {
   const button = (title: string) => { const value = render().find(element => element.type === 'Button' && element.props.title === title); assert(value, `Missing button ${title}`); return value; };
   const edit = (label: string, value: string) => { const field = render().find(element => element.type === 'Input' && element.props.label === label); assert(field); field.props.onChange(value); };
   const switchValue = (label: string, value: boolean) => { const field = render().find(element => element.type === 'Switch' && element.props.accessibilityLabel === label); assert(field); field.props.onValueChange(value); };
-  return { render, button, edit, switchValue, drafts, preflights, operation, passkeyRequests, passkeyPurposes, walletRequests, failPasskey() { failPasskey = true; }, close: screen.close,
+  return { render, button, edit, switchValue, drafts, preflights, operation, walletRequests, close: screen.close,
     get authentication() { return authentication; }, guard: () => guard(),
     event(state: string) { native.AppState.currentState = state; events.get('change')?.(state); },
     get returned() { return returned; }, get disposed() { return disposed; }, get opens() { return opens; }, get reads() { return reads; },
@@ -88,20 +88,6 @@ test('Modules lists only observed validators and protects active and composite-r
     assert(uninstalls.every(element => element.props.icon === 'trash'));
     uninstalls[1]!.props.onPress(); await tick();
     assert.deepEqual(JSON.parse(JSON.stringify(f.drafts)), [{ kind: 'uninstall', address: spareAddress }]);
-    assert.equal(f.render()[0]!.type, 'Operation');
-  } finally { f.close(); }
-});
-
-test('Passkey setup opens the normal operation review and never silently recreates a credential', async () => {
-  const f = fixture(true); f.render(); await tick();
-  try {
-    assert.equal(f.button(t('settings.passkeyAuthenticator')).props.icon, 'fingerprint');
-    f.failPasskey(); f.button(t('settings.passkeyAuthenticator')).props.onPress(); await tick();
-    assert.deepEqual(f.passkeyRequests, [false]);
-    assert(contents(f.render()).includes(t('settings.smartAccountPasskeyRecreateConfirmTitle')) ||
-      f.render().some(element => element.type === 'Notice' && element.props.title === t('settings.smartAccountPasskeyRecreateConfirmTitle')));
-    f.button(t('settings.smartAccountPasskeyRecreateConfirmButton')).props.onPress(); await tick();
-    assert.deepEqual(f.passkeyRequests, [false, true]);
     assert.equal(f.render()[0]!.type, 'Operation');
   } finally { f.close(); }
 });
@@ -145,7 +131,7 @@ test('composite editor restores installed choices and threshold and admits only 
 test('the active combined policy opens review only for a change', async () => {
   const source = metadata();
   source.auth = { validator: compositeAddress, module: 'composite', data: '0x' };
-  const f = fixture(false, source); f.render(); await tick();
+  const f = fixture(source); f.render(); await tick();
   try {
     f.button(t('settings.compositeAuthenticator')).props.onPress();
     const button = () => f.button(t('smartAccountHub.compositeSavePolicy'));
@@ -379,23 +365,9 @@ test('shared module content preserves acknowledgement only for its own prompt an
   } finally { held.resolve(); await proof.catch(() => undefined); authentication.retire(); f.close(); }
 });
 
-
-test('Add Passkey to Combined preserves its explicit purpose through possession failure and recreation', async () => {
-  const f = fixture(true); f.render(); await tick();
-  try {
-    const button = f.button(t('settings.addPasskeyToCombinedApprovals')); assert.equal(button.props.icon, 'fingerprint');
-    f.failPasskey(); button.props.onPress(); await tick();
-    assert.deepEqual(f.passkeyPurposes, ['add-to-combined']);
-    f.button(t('settings.smartAccountPasskeyRecreateConfirmButton')).props.onPress(); await tick();
-    assert.deepEqual(f.passkeyRequests, [false, true]);
-    assert.deepEqual(f.passkeyPurposes, ['add-to-combined', 'add-to-combined']);
-    assert.equal(f.render()[0]!.type, 'Operation');
-  } finally { f.close(); }
-});
-
 test('Add Pali to Combined enters one owned operation and disappears once ECDSA is installed', async () => {
   const observed = metadata(); observed.installedModules = observed.installedModules!.filter(module => module.id !== 'ecdsa');
-  const f = fixture(false, observed); f.render(); await tick();
+  const f = fixture(observed); f.render(); await tick();
   try {
     const button = f.button(t('settings.addWalletToCombinedApprovals')); assert.equal(button.props.icon, 'wallet');
     button.props.onPress(); button.props.onPress(); await tick();

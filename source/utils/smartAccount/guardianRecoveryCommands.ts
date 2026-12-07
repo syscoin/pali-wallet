@@ -38,9 +38,7 @@ export function captureGuardianRecoveryTarget(
   const validator = ownValue(auth, 'validator');
   const data = ownValue(auth, 'data');
   if (
-    !['ecdsa', 'p256-webauthn', 'composite', 'slh-dsa'].includes(
-      module as string
-    ) ||
+    !['ecdsa', 'composite', 'slh-dsa'].includes(module as string) ||
     typeof validator !== 'string' ||
     typeof data !== 'string' ||
     !/^0x(?:[0-9a-f]{2})*$/i.test(data)

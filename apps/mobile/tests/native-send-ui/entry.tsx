@@ -7,11 +7,7 @@ import { NativeSmartBatchFixture } from './nativeSmartBatchFixture';
 import { NativeSentryNodesFixture } from './nativeSentryNodesFixture';
 import { NativeDappConsentFixture } from './nativeDappConsentFixture';
 import { NativeSentryFixture } from './nativeSentryFixture';
-import { NativeNoteAuthFixture } from './nativeNoteAuthFixture';
 import { NativeSmartCurrencyFixture } from './nativeSmartCurrencyFixture';
-import { NativeNoteImportFixture } from './nativeNoteImportFixture';
-import { NativePrivateDepositFixture, NativeNoteStatusFixture } from './nativePrivateDepositFixture';
-import { NativePrivateWithdrawalFixture } from './nativePrivateWithdrawalFixture';
 import { NativeSmartDappFixture } from './nativeSmartDappFixture';
 import { UTXO_NETWORKS } from '../../src/core/utxoNetworks.ts';
 // Isolated browser fixture: the production app never imports this entrypoint.
@@ -438,8 +434,6 @@ function Fixture() {
               { label: 'Transaction ID', value: viewedTransaction },
             ]} />
         </Screen>
-      ) : route.has('note-auth-leaf') ? (
-        <NativeNoteAuthFixture />
       ) : route.has('smart-modules') ? (
         <NativeSmartManagementFixture kind="modules" />
       ) : route.has('smart-authenticator') ? (
@@ -466,14 +460,6 @@ function Fixture() {
         <NativeSentryFixture />
       ) : new URLSearchParams(window.location.search).has('smart-dapp') ? (
         <NativeSmartDappFixture />
-      ) : new URLSearchParams(window.location.search).has('note-import') ? (
-        <NativeNoteImportFixture />
-      ) : new URLSearchParams(window.location.search).has('private-withdrawal') ? (
-        <NativePrivateWithdrawalFixture />
-      ) : new URLSearchParams(window.location.search).has('private-deposit') ? (
-        <NativePrivateDepositFixture />
-      ) : new URLSearchParams(window.location.search).has('note-status') ? (
-        <NativeNoteStatusFixture />
       ) : new URLSearchParams(window.location.search).has('smart-currency') ? (
         <NativeSmartCurrencyFixture />
       ) : new URLSearchParams(window.location.search).has('smart-deployment') ? (

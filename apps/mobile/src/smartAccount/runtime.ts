@@ -104,7 +104,6 @@ export type NativeSmartOperationPorts = Readonly<{
   signingOwners: readonly NativeSmartAccountSigningOwner[];
   slhDsaKeyIds?: readonly string[];
   assertOwnerCurrent(owner: NativeSmartAccountSigningOwner): void;
-  p256WebAuthn: ((metadata: ISmartAccountMetadata, intent: SmartAccountOwnerSigningIntent, assertCurrent: () => void, signal: AbortSignal) => NonNullable<SmartAccountAuthenticatorPorts['p256WebAuthn']>) | null;
   slhDsa: ((metadata: ISmartAccountMetadata, intent: SmartAccountOwnerSigningIntent, assertCurrent: () => void, signal: AbortSignal) => NonNullable<SmartAccountAuthenticatorPorts['slhDsa']>) | null;
   checkAddress(address: string): Promise<IBlacklistCheckResult>;
   /** One reviewed aggregate owner proof. Payer signing remains separately owned. */
@@ -154,8 +153,6 @@ export type NativeSmartOperationPorts = Readonly<{
 export function createNativeSmartOperation(
   ports: NativeSmartOperationPorts
 ): NativeSmartAccountOperation {
-  if (!Object.hasOwn(ports, 'p256WebAuthn') || (ports.p256WebAuthn !== null && typeof ports.p256WebAuthn !== 'function'))
-    throw new TypeError('Explicit native passkey signing capability is required');
   if (!Object.hasOwn(ports, 'slhDsa') || (ports.slhDsa !== null && typeof ports.slhDsa !== 'function'))
     throw new TypeError('Explicit native SLH signing capability is required');
   if (typeof ports.retainAuthorization !== 'function')
@@ -409,8 +406,7 @@ export function createNativeSmartOperation(
         }
         const authenticator = assertNativeSmartAccountAuthenticator(metadata);
         if (!['ecdsa', 'composite'].includes(authenticator.module) &&
-            !(authenticator.module === 'slh-dsa' && ports.slhDsa !== null) &&
-            !(authenticator.module === 'p256-webauthn' && ports.p256WebAuthn !== null))
+            !(authenticator.module === 'slh-dsa' && ports.slhDsa !== null))
           throw new Error(
             'This authenticator is not available for native transfers'
           );
@@ -563,13 +559,12 @@ export function createNativeSmartOperation(
           const proofs = new Map<string,{signature:string;valid:boolean}>();
           await collectCompositePolicyPossession({proposal,assertCurrent:proofCurrent,
             async sign(child) {
-              if (!child.data || !['ecdsa','p256-webauthn','slh-dsa'].includes(child.id)) return null;
+              if (!child.data || !['ecdsa','slh-dsa'].includes(child.id)) return null;
               const childMetadata: ISmartAccountMetadata = {...proposal.smartAccount,
                 auth:{module:child.id,validator:child.address,data:child.data}};
-              if(!getSmartAccountSigningPlan(childMetadata,{ecdsa:ports.signingOwners,p256WebAuthn:ports.p256WebAuthn!==null,slhDsa:ports.slhDsa!==null, ...(ports.slhDsaKeyIds === undefined ? {} : {slhDsaKeyIds:ports.slhDsaKeyIds})}))return null;
+              if(!getSmartAccountSigningPlan(childMetadata,{ecdsa:ports.signingOwners,slhDsa:ports.slhDsa!==null, ...(ports.slhDsaKeyIds === undefined ? {} : {slhDsaKeyIds:ports.slhDsaKeyIds})}))return null;
               const result = await signNativeSmartAccountActionHash({metadata:childMetadata, actionHash:challenge.intent.actionHash,
                 accountId:account.id,allowReservedSLHDSASignature:false,
-                p256WebAuthn:ports.p256WebAuthn===null?null:ports.p256WebAuthn(childMetadata,challenge.intent,proofCurrent,signal),
                 slhDsa:ports.slhDsa===null?null:ports.slhDsa(childMetadata,challenge.intent,proofCurrent,signal),
                 localOwners:ports.signingOwners,assertCurrent:proofCurrent,assertOwnerCurrent:ports.assertOwnerCurrent,
                 signOwner:(address,digest,owner,guard)=>ports.signOwner(address,digest,{id:owner.id,type:owner.type as SmartAccountGasPayer['type']},guard,challenge.intent,signal,childMetadata)});
@@ -608,7 +603,6 @@ export function createNativeSmartOperation(
         actionHash: prepared.actionHash,
         accountId: account.id,
         allowReservedSLHDSASignature: canUseReservedSLHDSASignature({ accountAddress: account.address, executions: prepared.executions, smartAccount: metadata }),
-        p256WebAuthn: ports.p256WebAuthn === null ? null : ports.p256WebAuthn(metadata, signingIntent, assertCurrent, signal),
         slhDsa: ports.slhDsa === null ? null : ports.slhDsa(metadata, signingIntent, assertCurrent, signal),
         localOwners: ports.signingOwners,
         assertCurrent:proofCurrent,

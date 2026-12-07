@@ -13,7 +13,7 @@ Ejemplos:
 - dapps de Rollux y Syscoin NEVM
 - interacciones ERC-20, ERC-721 y ERC-1155
 - firma de datos tipados EIP-712
-- creación y ejecución de cuentas inteligentes passkey
+- Crear una cuenta inteligente
 
 ## Modo UTXO
 

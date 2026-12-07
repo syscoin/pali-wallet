@@ -65,7 +65,7 @@ function fixture() {
   `);
   const body = `
     const fs = require('node:fs'), { spawn } = require('node:child_process');
-    const phase = process.argv[2] === '--app' ? 'assets' : process.argv[2];
+    const phase = process.argv[2] ?? 'assets';
     fs.appendFileSync(${JSON.stringify(join(temporary, 'phases'))}, phase + '\\n');
     if (phase === process.env.PALI_TEST_PHASE) {
       const leaf = spawn(process.execPath, [${JSON.stringify(leaf)}], { stdio: 'inherit' });
@@ -82,7 +82,7 @@ function fixture() {
       }
     }
   `;
-  writeFileSync(join(temporary, 'scripts/prepare-native-private-prover.cjs'), body);
+  writeFileSync(join(temporary, 'scripts/build-native-sentry-crypto.cjs'), body);
   writeFileSync(join(root, 'node_modules/expo/bin/cli'), body);
   const start = (phase: string, abandon = '') => {
     const child = spawn(process.execPath, [runner, 'ios'], { cwd: root,

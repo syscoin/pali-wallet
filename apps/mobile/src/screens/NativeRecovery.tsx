@@ -184,7 +184,6 @@ function Inventory({ inventory }: { inventory: RecoveryInventory }) {
     <Card style={s.inventory}>{rows.map(([label, value]) => <View key={label} style={s.inventoryRow}><Text style={s.inventoryLabel}>{label}</Text><Text style={s.count}>{value}</Text></View>)}</Card>
     <Text style={s.caption}>{t('mobile.recoveryDevices.recovery.backupStatus', { status: t(inventory.backup === 'confirmed' ? 'mobile.recoveryDevices.common.confirmed' : inventory.backup === 'unconfirmed' ? 'mobile.recoveryDevices.recovery.notConfirmed' : 'mobile.recoveryDevices.common.unknown') })}</Text>
     <Notice title={t('mobile.recoveryDevices.recovery.importedKeysStillNeedSeparateBackups')} body={t('mobile.recoveryDevices.recovery.importedKeysSavedOnThisPhoneWill')} tone="amber" />
-    <Text style={s.caption}>{inventory.privateNotes === 'requires-matching-phrase-verification' ? t('mobile.recoveryDevices.recovery.savedPrivateNotesWillBeVerifiedAnd') : t('mobile.recoveryDevices.recovery.noPrivateNotesAreSavedOnThis')}</Text>
   </>;
 }
 

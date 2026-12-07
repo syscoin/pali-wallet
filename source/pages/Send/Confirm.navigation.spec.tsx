@@ -1572,53 +1572,46 @@ it.each(['network', 'fee'])(
   }
 );
 
-it.each(['ecdsa', 'p256-webauthn'])(
-  'shows only the signer currently requested for an SLH-DSA + %s send',
-  async (secondSigner) => {
-    prepareSmartAccountConfirmation();
-    mockState.vault.accounts.HDAccount[0].smartAccount.auth = {
-      module: 'composite',
-    };
-    let finish!: () => void;
-    const submit = signAndSubmitSmartAccountExecutions as jest.Mock;
-    submit.mockImplementation(async () => {
-      await new Promise<void>((resolve) => {
-        finish = resolve;
-      });
-      return { hash: 'synthetic-sa-hash' };
+it('shows SLH progress only while an SLH-DSA + ECDSA send requests that signer', async () => {
+  prepareSmartAccountConfirmation();
+  mockState.vault.accounts.HDAccount[0].smartAccount.auth = {
+    module: 'composite',
+  };
+  let finish!: () => void;
+  const submit = signAndSubmitSmartAccountExecutions as jest.Mock;
+  submit.mockImplementation(async () => {
+    await new Promise<void>((resolve) => {
+      finish = resolve;
     });
-    render(<SendConfirm />);
-    const confirm = screen.getByRole('button', { name: 'buttons.confirm' });
-    await waitFor(() => expect(confirm).toBeEnabled());
-    fireEvent.click(confirm);
-    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
-    const {
-      onAuthenticatorSigningStarted: start,
-      onAuthenticatorSigningResolved: end,
-    } = submit.mock.calls[0][0];
-    const passkey = 'transactions.useYourPasskey';
-    const slh = 'settings.slhDsaSigningInProgress';
+    return { hash: 'synthetic-sa-hash' };
+  });
+  render(<SendConfirm />);
+  const confirm = screen.getByRole('button', { name: 'buttons.confirm' });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+  const {
+    onAuthenticatorSigningStarted: start,
+    onAuthenticatorSigningResolved: end,
+  } = submit.mock.calls[0][0];
+  const passkey = 'transactions.useYourPasskey';
+  const slh = 'settings.slhDsaSigningInProgress';
 
-    act(() => start('composite'));
-    expect(screen.queryByText(passkey)).toBeNull();
-    act(() => start('slh-dsa'));
-    expect(screen.getByText(slh)).toBeInTheDocument();
-    expect(screen.queryByText(passkey)).toBeNull();
-    act(() => end('slh-dsa'));
-    act(() => start(secondSigner));
-    expect(screen.queryByText(slh)).toBeNull();
-    if (secondSigner === 'p256-webauthn') {
-      expect(screen.getByText(passkey)).toBeInTheDocument();
-    } else {
-      expect(screen.queryByText(passkey)).toBeNull();
-    }
-    act(() => end(secondSigner));
-    expect(screen.queryByText(passkey)).toBeNull();
-    await act(async () => {
-      finish();
-    });
-  }
-);
+  act(() => start('composite'));
+  expect(screen.queryByText(passkey)).toBeNull();
+  act(() => start('slh-dsa'));
+  expect(screen.getByText(slh)).toBeInTheDocument();
+  expect(screen.queryByText(passkey)).toBeNull();
+  act(() => end('slh-dsa'));
+  act(() => start('ecdsa'));
+  expect(screen.queryByText(slh)).toBeNull();
+  expect(screen.queryByText(passkey)).toBeNull();
+  act(() => end('ecdsa'));
+  expect(screen.queryByText(passkey)).toBeNull();
+  await act(async () => {
+    finish();
+  });
+});
 
 it('rechecks the approved native-SA fee selection immediately before publication after authenticator preparation', async () => {
   prepareSmartAccountConfirmation();
@@ -2203,29 +2196,35 @@ it.each(['isLoading', 'connectionUnavailable'] as const)(
   }
 );
 
-it('opens Activity with a rate-limit alert after an explicit UTXO submission 429', async () => {
-  mockControllerEmitter.mockImplementation(async ([, method]: string[]) => {
-    if (method === 'signSendAndSaveTransaction')
-      throw Object.assign(new Error('Blockbook rate limited the submission.'), {
-        code: 'UTXO_SUBMISSION_RATE_LIMITED',
-        transactionNotBroadcast: false,
-        txid: 'ab'.repeat(32),
-      });
-    return { nativeBalance: '100' };
-  });
-  render(<SendConfirm />);
-  fireEvent.click(screen.getByRole('button', { name: 'buttons.confirm' }));
-  await waitFor(() =>
-    expect(mockAlert.error).toHaveBeenCalledWith(
-      `transactions.replay.rateLimited\nsend.transactionId: ${'ab'.repeat(32)}`,
-      expect.objectContaining({ closeOnClick: false, pauseOnHover: true })
-    )
-  );
-  expect(mockNavigate).toHaveBeenLastCalledWith('/home?tab=activity', {
-    replace: true,
-  });
-  expect(mockAlert.error).toHaveBeenCalledTimes(1);
-});
+it.each([
+  ['UTXO_SUBMISSION_RATE_LIMITED', 'transactions.replay.rateLimited'],
+  ['UTXO_SUBMISSION_UNKNOWN', 'transactions.replay.unknown'],
+])(
+  'opens Activity with the original transaction ID for %s',
+  async (code, message) => {
+    mockControllerEmitter.mockImplementation(async ([, method]: string[]) => {
+      if (method === 'signSendAndSaveTransaction')
+        throw Object.assign(new Error(code), {
+          code,
+          transactionNotBroadcast: false,
+          txid: 'ab'.repeat(32),
+        });
+      return { nativeBalance: '100' };
+    });
+    render(<SendConfirm />);
+    fireEvent.click(screen.getByRole('button', { name: 'buttons.confirm' }));
+    await waitFor(() =>
+      expect(mockAlert.error).toHaveBeenCalledWith(
+        `${message}\nsend.transactionId: ${'ab'.repeat(32)}`,
+        expect.objectContaining({ closeOnClick: false, pauseOnHover: true })
+      )
+    );
+    expect(mockNavigate).toHaveBeenLastCalledWith('/home?tab=activity', {
+      replace: true,
+    });
+    expect(mockAlert.error).toHaveBeenCalledTimes(1);
+  }
+);
 
 it('an ambiguous attempt opens Activity without restoring its draft after trust recovers', async () => {
   mockLocation.state.returnContext.returnContext = {

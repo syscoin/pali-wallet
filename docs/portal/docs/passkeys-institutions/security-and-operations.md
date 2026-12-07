@@ -6,18 +6,18 @@ Pali smart accounts should be treated like production account infrastructure, no
 
 ## Network and module dependency
 
-Do not assume a Pali smart account can be created on an EVM chain before the Pali infrastructure exists there. The chain must have the Pali factory and modules available at the addresses Pali uses, either from a known deployment or from Pali's in-wallet Smart account setup flow. If the active network exposes the canonical CREATE2 deployer, Pali can deploy the missing setup from Settings > Advanced. Passkey validators also require P-256 WebAuthn verification support, which many modern EVM environments provide through a P-256/passkey precompile.
+Do not assume a Pali smart account can be created on an EVM chain before the Pali infrastructure exists there. The chain must have the Pali factory and modules available at the addresses Pali uses, either from a known deployment or from Pali's in-wallet Smart account setup flow. If the active network exposes the canonical CREATE2 deployer, Pali can deploy the missing setup from Settings > Advanced.
 
 Today, Pali's configured test deployment is `zkTanenbaum` (`57057`). Treat zkSYS production as the production deployment target once the factory and modules are configured. Other compatible EVM chains can be enabled from the wallet when canonical CREATE2 support is present.
 
 ## Operational checklist
 
-- Decide which validator should control the account: passkey, wallet-owned ECDSA, composite, or a later guardian recovery path.
+- Decide which validator should control the account: wallet-owned ECDSA, SLH-DSA or a combined policy.
 - Treat external ECDSA owners as high-risk. If an address is not a local Pali account, users must understand that it can approve future account actions.
 - Decide whether guardian recovery is enabled, who the guardians are, what threshold is required, and how long the recovery delay should be.
 - Keep the gas payer account funded for deployment and smart-account executions.
 - Monitor failed deployments, failed module installs, expired recovery schedules, and repeated recovery attempts.
-- Provide a user support path for lost passkeys, lost wallet state, and failed guardian recovery.
+- Provide a user support path for unavailable signing keys, lost wallet state, and failed guardian recovery.
 
 ## Creation, funding, and deployment
 
@@ -31,7 +31,6 @@ The factory can compute the account address before deployment. This is useful fo
 
 Validators are the account's authorization boundary:
 
-- A P-256 WebAuthn validator means the passkey proof authorizes actions.
 - An ECDSA validator means the configured owner addresses authorize actions.
 - A composite validator combines locally signable builtin child validators under a threshold: 1-of-N, t-of-N, or N-of-N. This Pali version does not support nested composites or collecting external or cross-device approvals.
 
@@ -76,27 +75,12 @@ ten-minute option is restricted to known testnets. Existing policies are not
 changed automatically; the deployed contract's actual configuration remains
 authoritative.
 
-## Credential backup status
-
-Pali may surface WebAuthn credential backup status when the browser and authenticator expose it. Treat this as operational signal, not as an on-chain security rule.
-
-Backup status can indicate whether a credential appears device-bound, backup-eligible, or currently backed up/synced by the platform passkey provider. A synced passkey can improve convenience and device-loss recovery because the user may restore the credential through their Apple, Google, Microsoft, or other platform account. The tradeoff is that the effective security boundary now includes that platform account, its recovery process, and any devices where the passkey is synced.
-
-| Credential status | Institution policy implication | User experience | Risk boundary |
-| --- | --- | --- | --- |
-| Backed up or synced | Accept when account recovery and onboarding convenience matter more than strict device isolation. | Best device-replacement and multi-device experience. Often the platform default for consumer passkeys. | Trust extends to the platform account, platform recovery flow, and synced devices. |
-| Backup eligible | Decide whether eligibility alone is acceptable, because the credential may become synced later. | Flexible, but users may not understand whether sync is active. | Requires clear user guidance and periodic status review if the account value changes. |
-| Device-bound or not backed up | Prefer for high-value, treasury, admin, or cold-style accounts. | More friction and more support burden if the device is lost. | Stronger isolation to a specific authenticator or hardware key. |
-| Unknown or unavailable | Avoid for high-assurance policy decisions unless you have out-of-band authenticator controls. | User may proceed, but the institution cannot confidently classify the credential. | Ambiguous; do not treat as proof of cloud backup or proof of device-bound isolation. |
-
-For higher-assurance institutional accounts, decide and document whether synced passkeys are acceptable. Synced passkeys are still secure for common wallet and dapp use because Pali and the dapp never receive the passkey private key, WebAuthn remains origin-bound, and the platform authenticator still performs user verification. They are simply not the right default for cold storage, treasury controls, or large long-term balances unless the institution explicitly accepts the platform-account recovery boundary.
-
 ## User communication
 
 Use clear language in dapp copy and user support material. A good explanation tells the user:
 
 - who can currently authorize the account
-- whether a passkey, ECDSA owner, or composite policy is being installed
+- whether an ECDSA owner, SLH-DSA signer or composite policy is being installed
 - whether any owner address is external to Pali
 - whether guardian recovery is enabled and how long recovery takes
 - who pays gas for deployment and account actions
@@ -109,7 +93,6 @@ Wallet labels and explanatory text are disclosure fields. Enforcement is through
 
 Pali stores these smart-account concepts:
 
-- The passkey credential profile is lightweight local state for WebAuthn credentials: credential id, credential hash, public key, backup status, and display name.
 - Smart-account metadata belongs to each account: address, chain id, factory, deployment salt, descriptor, active validator, available modules, installed modules, and deployment status.
 
 The credential profile can exist before an account is created. A local smart account represents a Pali-managed account record that can be deployed, operated, and recovered according to its modules.

@@ -12,7 +12,7 @@ La dapp de prueba de Syscoin está alojada en:
 https://syscoin-test-dapp.vercel.app/
 ```
 
-Incluye flujos passkey de Pali, `wallet_prepareSmartAccount`, `wallet_sendCalls`, generación de lotes de allowance ERC-20 y solicitudes comunes de billetera.
+Incluye `wallet_prepareSmartAccount`, `wallet_sendCalls`, generación de lotes de allowance ERC-20 y solicitudes comunes de billetera.
 
 ## Dapp de prueba local
 
@@ -36,11 +36,11 @@ yarn dev:chrome
 
 Luego carga `build/chrome` mediante la página de desarrollo de extensiones del navegador.
 
-## Checklist de pruebas passkey
+## Pruebas de cuentas inteligentes
 
 1. Conecta Pali mediante el selector de proveedor predeterminado.
-2. Crea o recupera una cuenta passkey con sponsorship deshabilitado.
-3. Financia o despliega la cuenta passkey si tu prueba lo requiere.
+2. Crea una cuenta inteligente o recupera una existente.
+3. Despliega y financia la cuenta si la prueba lo requiere.
 4. Construye un approve ERC-20 más un lote `transferFrom`.
 5. Envía el lote con `wallet_sendCalls`.
-6. Confirma que la billetera muestra calldata decodificada y una sola aprobación WebAuthn para el lote passkey.
+6. Revisa las llamadas decodificadas y confirma el lote completo una vez en Pali.

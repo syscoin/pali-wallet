@@ -546,6 +546,31 @@ it.each([
     expect(
       await c.records.readExact(c.session, owner, transaction.txid)
     ).toEqual(unsignedRecord(transaction));
+    const reopened = new UtxoSignedRecords(c.storage, c.storage);
+    expect(
+      (await reopened.fundingExclusions(c.session, owner)).pending
+    ).toEqual([{ txid: transaction.txid, outpoints: transaction.outpoints }]);
+    const otherAccount = { ...owner, account: { ...owner.account, id: 1 } };
+    expect(
+      (await reopened.fundingExclusions(c.session, otherAccount)).pending
+    ).toEqual([]);
+    expect(await reopened.unconfirmedActivity(c.session, owner)).toEqual([
+      { txid: transaction.txid, feeSatoshis: transaction.feeSatoshis },
+    ]);
+    expect(await reopened.unconfirmedActivity(c.session, otherAccount)).toEqual(
+      []
+    );
+    expect(
+      await reopened.unconfirmedActivity(c.session, {
+        ...owner,
+        genesisHash: 'f'.repeat(64),
+      })
+    ).toEqual([]);
+    await reopened.clearScope(c.session, owner);
+    expect(await reopened.unconfirmedActivity(c.session, owner)).toEqual([]);
+    expect(
+      (await reopened.fundingExclusions(c.session, owner)).outpoints
+    ).toEqual([]);
   }
 );
 
@@ -567,6 +592,7 @@ it('retains a trusted acknowledgment for the same owner after reopening', async 
   const outpoints = [{ txid: transaction.outpoints[0].slice(0, 64), vout: 0 }];
   expect(await reopened.fundingExclusions(c.session, owner)).toEqual({
     outpoints,
+    pending: [],
     submitted: new Set(transaction.outpoints),
   });
   expect(
@@ -574,7 +600,7 @@ it('retains a trusted acknowledgment for the same owner after reopening', async 
       ...owner,
       account: { ...owner.account, id: owner.account.id + 1 },
     })
-  ).toEqual({ outpoints, submitted: new Set() });
+  ).toEqual({ outpoints, pending: [], submitted: new Set() });
 });
 
 it('never POSTs when authority is revoked before the durable commit', async () => {
@@ -645,6 +671,7 @@ it('releases only a fresh reservation when the dispatch closes without POST', as
   expect(
     (await c.records.fundingExclusions(c.session, owner)).outpoints
   ).toEqual([]);
+  expect(await c.records.unconfirmedActivity(c.session, owner)).toEqual([]);
   const replacement = record(0xfffffffc);
   await expect(
     c.records.persist(c.session, replacement)
@@ -760,6 +787,7 @@ it('retains unknown transaction metadata, fences ordinary overlap and permits se
   );
   expect(await reopened.fundingExclusions(c.session, owner)).toEqual({
     outpoints: [{ txid: transaction.outpoints[0].slice(0, 64), vout: 0 }],
+    pending: [{ txid: transaction.txid, outpoints: transaction.outpoints }],
     submitted: new Set(),
   });
   await expect(reopened.persist(c.session, replacement)).rejects.toThrow(
@@ -1172,7 +1200,7 @@ it('reads a saved transfer only from its authenticated original route and never 
   ]);
   expect(
     await c.records.fundingExclusions(c.session, c.transaction.owner)
-  ).toEqual({ outpoints: [], submitted: new Set() });
+  ).toEqual({ outpoints: [], pending: [], submitted: new Set() });
 });
 
 it('projects only the canonical exact-byte winner onto its authenticated replacement ancestors', async () => {

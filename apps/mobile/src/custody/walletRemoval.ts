@@ -269,7 +269,7 @@ export class NativeWalletRemoval {
       } finally { await reopened.close(); }
       if (actual.state.presence === 'empty' && actual.state.backup === 'unconfirmed' && !actual.identity &&
           actual.metadata.length === 1 && actual.metadata[0]?.key === 'installation' && actual.metadata[0].value === authorized.installation &&
-          !actual.records.length && !actual.notes.length && !actual.signedRecords.length) {
+          !actual.records.length && !actual.signedRecords.length) {
         this.verified = true;
         return 'wallet-records-removed';
       }

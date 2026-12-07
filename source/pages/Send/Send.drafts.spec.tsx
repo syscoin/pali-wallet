@@ -33,6 +33,7 @@ const fundingQuoteOptions = expect.objectContaining({
 });
 const mockAlert = { info: jest.fn(), error: jest.fn(), success: jest.fn() };
 const mockStatus = {
+  resumeCheck: undefined as Promise<boolean> | undefined,
   isUnlocked: true,
   isLoading: false,
   connectionUnavailable: false,
@@ -298,6 +299,7 @@ describe('send forms across wallet navigation', () => {
     mockAmountValidationErrors.length = 0;
     jest.clearAllMocks();
     Object.assign(mockStatus, {
+      resumeCheck: undefined,
       isUnlocked: true,
       isLoading: false,
       connectionUnavailable: false,
@@ -2122,6 +2124,83 @@ describe('send forms across wallet navigation', () => {
         }),
         expect.any(Object)
       );
+    }
+  );
+
+  it.each(['during resume', 'after resume', 'failed resume'] as const)(
+    'keeps one MAX quote bound to the unlocked form when it completes %s',
+    async (timing) => {
+      mockState.vault.isBitcoinBased = true;
+      mockState.vault.activeNetwork.kind = INetworkType.Syscoin;
+      mockLocation = {
+        ...mockLocation,
+        pathname: '/send/sys',
+        state: {
+          walletScope: getWalletNavigationScope(),
+          formValues: { receiver: 'recipient-a', fee: 0.0000001 },
+        },
+      };
+      let finishQuote!: (value: unknown) => void;
+      const quote = new Promise((resolve) => {
+        finishQuote = resolve;
+      });
+      mockEmitter.mockImplementation(([, method]: string[]) =>
+        method === 'getEstimateSysTransactionFee' ? quote : Promise.resolve()
+      );
+      const view = render(<SendSys />);
+      fireEvent.click(screen.getByText('send.max'));
+      let submitted!: Promise<void>;
+      act(() => {
+        submitted = mockSubmitForm();
+      });
+      const requests = mockEmitter.mock.calls.filter(
+        ([path]) => path[1] === 'getEstimateSysTransactionFee'
+      );
+      expect(requests).toHaveLength(1);
+      const signal = requests[0][4].signal as AbortSignal;
+      let finishResume!: (value: boolean) => void;
+      mockStatus.resumeCheck = new Promise((resolve) => {
+        finishResume = resolve;
+      });
+      mockStatus.connectionUnavailable = true;
+      view.rerender(<SendSys />);
+      expect(signal.aborted).toBe(false);
+
+      const result = {
+        psbt: 'original-unsigned-max-quote',
+        fee: 0.00000226,
+        grossAmount: '10',
+        recipientAmount: '9.99999774',
+      };
+      if (timing === 'during resume') {
+        await act(async () => {
+          finishQuote(result);
+        });
+        expect(navigateWithContext).not.toHaveBeenCalled();
+      }
+      await act(async () => {
+        mockStatus.resumeCheck = undefined;
+        mockStatus.connectionUnavailable = timing === 'failed resume';
+        finishResume(true); // The poll retains the last known unlock state on failure.
+        view.rerender(<SendSys />);
+      });
+      if (timing === 'failed resume') expect(signal.aborted).toBe(true);
+      await act(async () => {
+        finishQuote(result);
+        await submitted;
+      });
+      if (timing === 'failed resume') {
+        expect(navigateWithContext).not.toHaveBeenCalled();
+      } else {
+        expect(navigateWithContext).toHaveBeenCalledWith(
+          mockNavigate,
+          '/send/confirm',
+          expect.objectContaining({
+            tx: expect.objectContaining({ psbt: result.psbt }),
+          }),
+          expect.any(Object)
+        );
+      }
     }
   );
 

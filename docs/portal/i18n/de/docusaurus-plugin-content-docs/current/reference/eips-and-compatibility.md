@@ -2,7 +2,7 @@
 title: EIPs und Kompatibilität
 ---
 
-Pali zielt darauf ab, die Wallet-Standards zu unterstützen, die reale dapps verwenden, und ergänzt UTXO- und Passkey-Fähigkeiten.
+Pali zielt darauf ab, die Wallet-Standards zu unterstützen, die reale dapps verwenden, und ergänzt Funktionen für UTXO und Smart Accounts.
 
 ## EVM-Wallet-Standards
 

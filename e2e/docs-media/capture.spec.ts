@@ -1,10 +1,4 @@
-import {
-  type CDPSession,
-  type Locator,
-  type Page,
-  expect,
-  test,
-} from '@playwright/test';
+import { type Locator, type Page, expect, test } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
 
@@ -24,12 +18,6 @@ import { predictAndFundSmartAccounts } from './fundSmartAccounts';
 //   out/video/<name>.webm popup screen recordings (converted to mp4 later)
 //   out/report.json       per-capture status for triage
 //
-// Smart-account note: addresses derive deterministically from the seed and
-// account index, and earlier QA loops have deployed (and validator-rotated)
-// the low indices on-chain. Flows that must sign with a fresh passkey first
-// advance the index with throwaway in-app smart accounts until the next
-// derived address has no code on-chain.
-
 const OUT_DIR = path.join(__dirname, 'out');
 const RAW_DIR = path.join(OUT_DIR, 'raw');
 const VIDEO_DIR = path.join(OUT_DIR, 'video');
@@ -76,18 +64,9 @@ const settle = async (page: Page, ms = 1200) => {
 
 test('docs media capture', async () => {
   ensureDirs();
-  // Smart accounts pay their own deployment/userOp gas, so pre-fund the
-  // deterministic addresses this run will mint (index 0 = in-app account,
-  // 1+ = dapp onboarding attempts and retries).
-  // Earlier QA runs deployed-and-burned the low indices, so the onboarding
-  // walk has to clear ~27 of them before reaching a fresh one. Fund a wide
-  // range so the first fresh index is always pre-funded for its deploy gas.
-  // Pali gates the deploy behind balance >= gasUnitsReserve * maxFeePerGas
-  // (~2M units for a composite deploy); testnet fees spike past 100 gwei, so
-  // fresh indices need a healthy reserve or every attempt dies with
-  // "Insufficient funds to cover gas fees" (run7 failure mode).
+  // The in-app and dapp accounts use indices 0 and 1 for their testnet transactions.
   const funded = await predictAndFundSmartAccounts({
-    indexCount: 40,
+    indexCount: 2,
     minBalance: parseEther('0.5'),
     topUp: parseEther('1'),
   });
@@ -103,10 +82,6 @@ test('docs media capture', async () => {
   // Popup webm paths are only final after the context closes; remember the
   // source path per published name and copy at the very end.
   const videoSources: Array<{ name: string; source: string }> = [];
-  // WebAuthn credentials created in one popup must be re-seeded into the
-  // virtual authenticator of every later popup (each page gets its own).
-  let passkeyCredentials: any[] = [];
-
   const capture = async (name: string, fn: () => Promise<void>) => {
     try {
       await fn();
@@ -336,64 +311,6 @@ test('docs media capture', async () => {
       }
     });
 
-  // Auto-approve WebAuthn so passkey flows run headless: a CTAP2 "internal"
-  // authenticator with automatic presence simulation behaves like Touch ID
-  // that instantly approves. Re-seeds previously created credentials.
-  const armVirtualAuthenticator = async (
-    popup: Page
-  ): Promise<{ authenticatorId: string; cdp: CDPSession }> => {
-    const cdp = await wallet.context.newCDPSession(popup);
-    await cdp.send('WebAuthn.enable');
-    const { authenticatorId } = (await cdp.send(
-      'WebAuthn.addVirtualAuthenticator',
-      {
-        options: {
-          automaticPresenceSimulation: true,
-          hasResidentKey: true,
-          hasUserVerification: true,
-          isUserVerified: true,
-          protocol: 'ctap2',
-          transport: 'internal',
-        },
-      }
-    )) as { authenticatorId: string };
-    let seeded = 0;
-    for (const credential of passkeyCredentials) {
-      try {
-        // Seed exactly as harvested: Chrome records extension-page passkeys
-        // with rpId "chrome-extension://<id>" (the full origin), and any
-        // override (e.g. the bare extension id) leaves the credential
-        // visible in the authenticator but unmatched at assertion time,
-        // which surfaces as NotAllowedError when signing.
-        await cdp.send('WebAuthn.addCredential', {
-          authenticatorId,
-          credential,
-        });
-        seeded += 1;
-      } catch (error) {
-        console.log(
-          `[docs-media] addCredential failed: ${(error as Error).message}`
-        );
-      }
-    }
-    if (passkeyCredentials.length > 0) {
-      console.log(
-        `[docs-media] authenticator armed, re-seeded ${seeded}/${passkeyCredentials.length} passkey credential(s)`
-      );
-    }
-    return { authenticatorId, cdp };
-  };
-
-  const harvestCredentials = async (
-    cdp: CDPSession,
-    authenticatorId: string
-  ) => {
-    const { credentials } = (await cdp.send('WebAuthn.getCredentials', {
-      authenticatorId,
-    })) as { credentials: any[] };
-    if (credentials.length > 0) passkeyCredentials = credentials;
-  };
-
   const dismissCreatedModal = async () => {
     const okButton = wallet.page.getByRole('button', { name: /^ok$/i }).first();
     await expect(okButton).toBeVisible({
@@ -532,177 +449,58 @@ test('docs media capture', async () => {
       });
     });
 
-    // ---- Smart-account onboarding video (dapp-requested, passkey) ---------
-
-    // Smart-account addresses derive deterministically from seed + index and
-    // earlier QA loops have deployed and validator-rotated the low indices
-    // on-chain (their passkeys are gone). On an index collision the popup
-    // fails with a passkey mismatch; burn the index with a throwaway in-app
-    // smart account and retry on the next one.
-    let passkeyAccountReady = false;
+    // ---- Smart-account onboarding (wallet-owned ECDSA) --------------------
+    let smartAccountReady = false;
     await capture('smart-account-dapp-onboarding', async () => {
-      // Each attempt films on its own dapp page so the recording opens on the
-      // dapp (button -> popup -> success), telling the whole story rather than
-      // starting mid-popup. Only the successful attempt's video is published.
-      const attemptPrepare = async (
-        takeShot: boolean
-      ): Promise<{
-        dapp?: Page;
-        detail?: string;
-        marks?: Record<string, number>;
-        ok: boolean;
-        popupVideo?: ReturnType<Page['video']>;
-        retryable?: boolean;
-      }> => {
-        const { openedAt, page: dapp, readyMs } = await openVideoDappPage();
-        const marks: Record<string, number> = { open: 0, ready: readyMs };
-        const out = dapp.locator('#out');
-        const button = dapp.locator('#smart-account');
-        await expect(button).toBeVisible({ timeout: 15_000 });
-
+      await wallet.page.goto('about:blank');
+      const { openedAt, page: dapp, readyMs } = await openVideoDappPage();
+      const marks: Record<string, number> = { open: 0, ready: readyMs };
+      try {
         const popupPromise = waitForPopup();
         marks.click = Date.now() - openedAt;
-        await animateCursorClick(dapp, button);
+        await animateCursorClick(dapp, dapp.locator('#smart-account'));
         const popup = await popupPromise;
         const popupVideo = popup.video();
-        // Popup recording starts at popup creation; track events in its own
-        // timeline so compose can cut the static pre-confirm wait.
         const popupStart = Date.now();
-        const { authenticatorId, cdp } = await armVirtualAuthenticator(popup);
         await settle(popup, 2000);
         marks.popup = Date.now() - openedAt;
-        if (takeShot) {
-          await shot(popup, 'smart-account-prepare-popup');
-          const detailsToggle = popup.getByText(/show details/i).first();
-          if (
-            await detailsToggle.isVisible({ timeout: 3000 }).catch(() => false)
-          ) {
-            await detailsToggle.click();
-            await popup.waitForTimeout(700);
-            await shot(popup, 'smart-account-prepare-details');
-            await detailsToggle.click().catch(() => undefined);
-            await popup.waitForTimeout(400);
-          }
-        }
-        // Expand the request detail, then scroll the popup so the reviewer can
-        // actually read it on camera before the button is pressed. The scroll
-        // runs even without a toggle: the prepare screen always has content
-        // (site, network, sign-in method) below the fold worth showing.
-        const detailsToggle = popup.getByText(/show details/i).first();
-        if (
-          await detailsToggle.isVisible({ timeout: 3000 }).catch(() => false)
-        ) {
-          await animateCursorClick(popup, detailsToggle);
-          await popup.waitForTimeout(900);
-        }
+        await shot(popup, 'smart-account-prepare-popup');
+        await animateCursorClick(
+          popup,
+          popup.getByRole('button', { name: /show details/i })
+        );
+        await popup.getByRole('button', { name: /hide details/i }).waitFor();
+        await shot(popup, 'smart-account-prepare-details');
         await smoothScrollShowcase(popup, 1400);
         marks.pDetailsDone = Date.now() - popupStart;
-
-        const confirmButton = popup
-          .getByRole('button', { name: /^confirm$/i })
-          .first();
-        await expect(confirmButton).toBeEnabled({ timeout: 30_000 });
         marks.confirm = Date.now() - openedAt;
         marks.pConfirm = Date.now() - popupStart;
-        await animateCursorClick(popup, confirmButton);
-
-        // The popup performs the full validator setup (passkey + on-chain
-        // module install) and closes when done; errors render in an inline
-        // card that can sit behind the fixed footer, so read the DOM text.
-        const deadline = Date.now() + E2E_CONFIG.slowActionTimeoutMs;
-        let failure = '';
-        for (;;) {
-          if (Date.now() > deadline) {
-            failure = 'timed out waiting for prepareSmartAccount to settle';
-            break;
-          }
-          const outText = (await out.textContent().catch(() => '')) || '';
-          if (/smart-account:/.test(outText)) break;
-          if (/smart-account-error:/.test(outText)) {
-            failure = outText;
-            break;
-          }
-          if (!popup.isClosed()) {
-            await harvestCredentials(cdp, authenticatorId).catch(
-              () => undefined
-            );
-            const bodyText = await popup
-              .evaluate(() => document.body.innerText)
-              .catch(() => '');
-            const errorLine = bodyText
-              .split('\n')
-              .find((line) =>
-                /does not match|insufficient|failed|cancelled/i.test(line)
-              );
-            if (errorLine) {
-              failure = `popup error: ${errorLine}`;
-              break;
-            }
-          }
-          await dapp.waitForTimeout(800);
-        }
-
-        if (failure) {
-          await cancelPopup(popup);
-          await dapp.close().catch(() => undefined);
-          return {
-            detail: failure,
-            ok: false,
-            retryable: /does not match|insufficient/i.test(failure),
-          };
-        }
-
-        // Popup closed itself on success; the dapp's green success line is now
-        // showing. Hold on it so the final stitched segment lands cleanly.
-        if (!popup.isClosed()) await popup.close().catch(() => undefined);
-        await dapp.bringToFront().catch(() => undefined);
-        await out
-          .filter({ hasText: /smart-account:/ })
-          .waitFor({ state: 'visible', timeout: 15_000 })
-          .catch(() => undefined);
+        await animateCursorClick(
+          popup,
+          popup.getByRole('button', { name: /^confirm$/i })
+        );
+        await expect(dapp.locator('#out')).toContainText(/smart-account:/, {
+          timeout: E2E_CONFIG.slowActionTimeoutMs,
+        });
+        smartAccountReady = true;
         marks.success = Date.now() - openedAt;
         await dapp.waitForTimeout(2600);
         marks.end = Date.now() - openedAt;
-        return { dapp, marks, ok: true, popupVideo };
-      };
-
-      await wallet.page.goto('about:blank');
-      let lastDetail = '';
-      // The retry must walk past every index a prior QA run deployed before it
-      // reaches a fresh one, so the cap has to exceed that deployed count
-      // (kept in step with the pre-funded index range above).
-      for (let attempt = 0; attempt < 38; attempt++) {
-        const result = await attemptPrepare(attempt === 0);
-        if (result.ok && result.dapp) {
-          // Stitch dapp lead-in + popup signing + dapp success in compose.
-          await trackPopupVideo(
-            result.dapp,
-            'smart-account-dapp-onboarding__dapp'
-          );
-          await trackVideoObject(
-            result.popupVideo,
-            'smart-account-dapp-onboarding__popup'
-          );
-          if (result.marks) {
-            videoMarks['smart-account-dapp-onboarding'] = {
-              ...result.marks,
-              stitch: 1,
-            };
-          }
-          await result.dapp.close().catch(() => undefined);
-          passkeyAccountReady = true;
-          return;
-        }
-        lastDetail = result.detail || 'unknown failure';
-        if (!result.retryable) break;
+        await trackPopupVideo(dapp, 'smart-account-dapp-onboarding__dapp');
+        await trackVideoObject(
+          popupVideo,
+          'smart-account-dapp-onboarding__popup'
+        );
+        videoMarks['smart-account-dapp-onboarding'] = { ...marks, stitch: 1 };
+      } finally {
+        await dapp.close();
       }
-      throw new Error(lastDetail);
     });
 
     // ---- wallet_sendCalls batch (review shot + video) ----------------------
 
     await capture('send-calls-smart-account-batch', async () => {
-      if (!passkeyAccountReady) {
+      if (!smartAccountReady) {
         // Fall back to the newest in-app smart account (fresh index, ECDSA
         // bootstrap): register it on-chain via the policy page, then point
         // the dapp permission at it.
@@ -742,7 +540,6 @@ test('docs media capture', async () => {
       const popup = await popupPromise;
       const popupVideo = popup.video();
       const popupStart = Date.now();
-      await armVirtualAuthenticator(popup);
       await settle(popup, 2500);
       marks.popup = Date.now() - openedAt;
       await shot(popup, 'send-calls-smart-account-batch');
@@ -825,7 +622,7 @@ test('docs media capture', async () => {
     await capture('settings-smart-account-policy', async () => {
       await wallet.gotoRoute('#/settings/manage-accounts');
       const smartAccountRow = wallet.page
-        .locator('li', { hasText: /Demo Passkey Account|Smart Account/ })
+        .locator('li', { hasText: /Smart Account/ })
         .last();
       await expect(smartAccountRow).toBeVisible({ timeout: 30_000 });
       await smartAccountRow.locator('button').first().click();

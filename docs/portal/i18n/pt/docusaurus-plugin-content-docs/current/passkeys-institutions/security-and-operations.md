@@ -6,11 +6,11 @@ Smart accounts da Pali devem ser tratadas como infraestrutura de conta. O contra
 
 ## Dependências
 
-A chain deve ter a factory e os módulos da Pali configurados. Validadores passkey também exigem verificação P-256 WebAuthn.
+A chain deve ter a factory e os módulos da Pali configurados.
 
 ## Checklist operacional
 
-- Decida qual validador controla a conta: passkey, ECDSA, composite ou recovery.
+- As contas inteligentes usam ECDSA, SLH-DSA ou uma combinação de validadores instalados com um limiar de aprovação.
 - Trate owners ECDSA externos como alto risco.
 - Defina guardiões, threshold e atraso de recuperação.
 - Mantenha financiada a conta que paga gas.

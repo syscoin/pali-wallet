@@ -166,7 +166,6 @@ const names = {
   ecdsaValidator: 'ecdsa-validator',
   factory: 'factory',
   guardianRecoveryModule: 'guardian-recovery-module',
-  p256WebAuthnValidator: 'p256-webauthn-validator',
   slhDsaValidator: 'slh-dsa-validator',
   slhDsaVerifier: 'slh-dsa-verifier',
 };
@@ -183,10 +182,6 @@ const generated = {
   guardianRecoveryModule: artifactBytecode(
     'PaliGuardianRecoveryModule',
     'PaliGuardianRecoveryModule'
-  ),
-  p256WebAuthnValidator: artifactBytecode(
-    'PaliP256WebAuthnValidatorModule',
-    'PaliP256WebAuthnValidatorModule'
   ),
   slhDsaValidator: artifactBytecode(
     'PaliSLHDSAValidatorModule',
@@ -211,7 +206,6 @@ const addresses = {
 };
 for (const id of [
   'ecdsaValidator',
-  'p256WebAuthnValidator',
   'slhDsaVerifier',
   'compositeValidator',
   'guardianRecoveryModule',
@@ -236,7 +230,6 @@ generated.factory = appendAddresses(
   addresses.accountImplementation,
   entryPoint,
   addresses.ecdsaValidator,
-  addresses.p256WebAuthnValidator,
   addresses.slhDsaValidator
 );
 addresses.factory = create2(deployer, salt(names.factory), generated.factory);

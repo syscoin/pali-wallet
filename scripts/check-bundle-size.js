@@ -15,45 +15,8 @@ const budget = {
   contentScript: 16000,
   // The isolated device page loads only when a Ledger operation is requested.
   ledgerHost: 3100000,
-  // Retain the shared-favicon and unused NFT-placeholder copy savings.
-  // Keep a rounded, small-buffer ceiling below its package allowance;
-  // CI measures the actual shipped artifact. Startup budgets stay unchanged.
-  // Explicit privacy-transaction allowance: packaged circuit metadata, local
-  // prover/WASM, license notices, and the deposit/withdrawal UI. Shared helpers
-  // retain the deduplication savings; startup caps remain unchanged. The
-  // measured unpacked production ZIP is about 9.331 MB, with a small buffer.
-  // Encrypted whole-note files add 35,425 measured packaged bytes for the
-  // codec, bounded orchestration and registered extension adapter. Allow 40 KB for
-  // that reviewed feature; app/external/background startup caps stay unchanged.
-  // The lazy export/restore dialog and its nine translated catalogs add about
-  // 39 KB more. Allow another 40 KB of packaged files; startup caps remain fixed.
-  // Finalized failed-withdrawal recovery adds about 22 KB for receipt/root
-  // verification, retained history, consent UI and translations. Allow 30 KB
-  // for that feature only; all startup ceilings above remain unchanged.
-  // Connect 10 plus the reviewed lifecycle adapter adds under 200 KB after
-  // removing the legacy UTXO helper graph. Startup caps remain unchanged.
-  // DMK's isolated ESM host adds device/signing code. After byte-identical BN
-  // deduplication and page-only translations, the composed package is 12.05 MB.
-  // Keep normal wallet startup caps fixed and allow 12.15 MB for this feature.
-  // Provider-owned write cancellation and bounded response decoding add about
-  // 2 KB to the package. Allow 5 KB for this shared transport protection.
-  // Bounded public-read coalescing and response splitting add about 2 KB.
-  // Allow 5 KB for these transport changes; all startup caps stay fixed.
-  // Endpoint identity leases, canonical history repair and public RPC envelope
-  // checks add 5,978 measured bytes. Reserve 10 KB for these checked fixes.
-  // Retained replacement admission, retired read ownership and bounded CCIP
-  // add 6,974 bytes at e7555588 / SDK 5a3d3563. Reserve 10 KB for these fixes.
-  // Execution bounds, Smart precision, coherent history and UTXO ownership
-  // add 12,919 bytes at round 11. Reserve 15 KB after removing the UI import
-  // that pulled 93,768 unnecessary bytes into the package.
-  // Owned guardian observations, replay admission and legacy normalization
-  // add 2,823 measured bytes to the preceding candidate. Reserve 5 KB for
-  // these fixes while preserving all startup and RPC ceilings.
-  // Exact signed Smart simulation and final replay admission add about 2 KB
-  // to the 12.20 MB package. Reserve 10 KB; startup and RPC caps stay fixed.
-  // Bounded artwork/Blockbook responses and retained activity/disclosure fixes
-  // add 7,288 bytes at b36a1116b: 12,217,155 total. Startup/RPC caps stay fixed.
-  package: 12220000,
+  // Measured production package is 11.16 MB after removing private pools.
+  package: 11250000,
 };
 const allFiles = (root) =>
   fs.readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
@@ -78,14 +41,6 @@ const scripts = {
     ...[
       'js/trezor-connect.bundle.js',
       'js/wallet-recovery.bundle.js',
-      'js/private-vault.bundle.js',
-      'js/note-backup.bundle.js',
-      'js/privacy-transactions.bundle.js',
-      'js/privacy-withdrawals.bundle.js',
-      'js/privacy-relayers.bundle.js',
-      'js/privacy-withdrawal.bundle.js',
-      'js/privacy-prover.bundle.js',
-      'js/privacy-background-shared.bundle.js',
       'js/smart-account.bundle.js',
       'js/sentry-controller.bundle.js',
       'js/sentry-sdk.bundle.js',

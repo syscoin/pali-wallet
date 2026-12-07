@@ -7,8 +7,6 @@ import { NativeInfrastructure as NativeInfrastructureScreen } from './NativeInfr
 import { PALI_RECOVERY_ALERTS_URL } from '../../../../source/shared/smartAccountLinks.ts';
 import { DEFAULT_GENERATED_PHRASE_WORD_COUNT, GENERATED_PHRASE_WORD_COUNTS, type GeneratedPhraseWordCount } from '../../../../source/shared/recoveryPhrase';
 import { getNativeGuardianRecoveryChoices } from '../smartAccount/guardianRecovery';
-import { NativeNoteMaintenance } from './NativeNoteMaintenance';
-import { NativePrivacyControls } from './NativePrivacyControls';
 import { NativeEncryptionReviewScreen } from './NativeEncryptionReview';
 import { NativeSlhDsaManagementScreen } from './NativeSlhDsaManagement';
 import { NativeSmartAccountModulesScreen } from './NativeSmartAccountModules';
@@ -41,13 +39,6 @@ import { NativeControllerLifecycle } from '../custody/nativeControllerLifecycle'
 import { NativeRecoveryFlow, type RecoveryOutcome } from '../custody/recoveryFlow';
 import { recoveryOutcomeText } from './recoveryCopy';
 import { NativeRecovery } from './NativeRecovery';
-import { NativeNoteRestore, NoteRestoreUnconfirmedNotice } from './NativeNoteRestore';
-import { NativeNoteCapacity } from './NativeNoteCapacity';
-import { NativeNoteExport, NativeNoteFilesMenu } from './NativeNoteExport';
-import { NativeNoteInventory } from './NativeNoteInventory';
-import { NativeNoteImport } from './NativeNoteImport';
-import { NativePrivateDeposit, type NativePrivateDepositTask } from './NativePrivateDeposit';
-import { useNativeNoteBackup } from './useNativeNoteBackup';
 import { ensurePrivacyShield } from '../platform/privacyShield.native';
 import type { CustodySnapshot } from '../custody/types';
 import type { SeedBackupPresentation } from '../custody/seedBackup';
@@ -75,7 +66,6 @@ import { BackupIntroduction } from './BackupIntroduction';
 import type { NativeImportView } from '../custody/importedAccounts';
 import { sptBalanceTotalUnits, supportsSptUtxoChain } from '../../../../source/shared/sptInventory';
 import { formatBaseUnits } from '../core/amounts';
-import { PRIVACY_CHAIN_ID } from '../../../../source/utils/privacy/registry';
 import { NativeCustodyFeedback } from './NativeCustodyFeedback';
 import { NativeNetworks } from './NativeNetworks';
 import { createNativeNetworkView, type NativeNetworkView } from '../custody/networkView';
@@ -128,7 +118,7 @@ type NetworkReturn = Readonly<{ local: Controllers; origin: RootOrigin; sourceRe
 )>;
 type AccountNavigation = Readonly<{ local: Controllers; origin: RootOrigin; choice: NotificationChoice; sourceRevision: number; sourceCatalogueRevision: number }>;
 type RemovalScope = { local: Controllers; authority: CustodySnapshot; epoch: number; phase: 'reviewing' | 'working' | 'settled'; outcome?: RemovalScreenOutcome };
-type Stage = 'choose' | 'create' | 'import' | 'import-security' | 'backup-intro' | 'backup-auth' | 'words' | 'backup-complete' | 'backup-verify' | 'send' | 'accounts' | 'manage-hd' | 'networks' | 'security' | 'remove-wallet' | 'import-key' | 'recovery' | 'auto-lock' | 'private-notes' | 'note-inventory' | 'note-import' | 'note-deposit' | 'note-capacity' | 'note-maintenance' | 'privacy-settings' | 'restore-notes' | 'backup-notes' | 'connections' | 'ledger' | 'trezor' | 'smart-deploy' | 'smart-resume' | 'smart-authenticator' | 'slh-dsa' | 'smart-modules' | 'sentry-keys' | 'smart-infrastructure';
+type Stage = 'choose' | 'create' | 'import' | 'import-security' | 'backup-intro' | 'backup-auth' | 'words' | 'backup-complete' | 'backup-verify' | 'send' | 'accounts' | 'manage-hd' | 'networks' | 'security' | 'remove-wallet' | 'import-key' | 'recovery' | 'auto-lock' | 'connections' | 'ledger' | 'trezor' | 'smart-deploy' | 'smart-resume' | 'smart-authenticator' | 'slh-dsa' | 'smart-modules' | 'sentry-keys' | 'smart-infrastructure';
 const INITIAL: CustodySnapshot = { phase: 'opening', revision: 0, presence: 'unknown', backup: 'unknown', account: null, error: null };
 const noBalanceSubscribe = () => () => undefined;
 const noBalanceSnapshot = () => null;
@@ -245,15 +235,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   const [tokenView, setTokenView] = useState<Controllers['tokens'] | null>(null);
   const [keyExportView, setKeyExportView] = useState<Controllers['keyExport'] | null>(null);
   const [saveIdle, setSaveIdle] = useState<IdlePreferenceSave | null>(null);
-  const [openNoteMaintenance, setOpenNoteMaintenance] = useState<Controllers['openNoteMaintenance'] | null>(null);
-  const [openPrivacyControls, setOpenPrivacyControls] = useState<Controllers['openPrivacyControls'] | null>(null);
-  const [openNoteCapacity, setOpenNoteCapacity] = useState<Controllers['openNoteCapacity'] | null>(null);
-  const [readNoteInventory, setReadNoteInventory] = useState<Controllers['readNoteInventory'] | null>(null);
-  const [openNoteImport, setOpenNoteImport] = useState<Controllers['openNoteImport'] | null>(null);
-  const [openPrivateDeposit, setOpenPrivateDeposit] = useState<Controllers['openPrivateDeposit'] | null>(null);
-  const [depositTask, setDepositTask] = useState<NativePrivateDepositTask | null>(null);
-  const depositBackupReturn = useRef<{ owner: Controllers; identity: string; task: NativePrivateDepositTask } | null>(null);
-  const [depositBackupRoute, setDepositBackupRoute] = useState<{ owner: Controllers; identity: string; task: NativePrivateDepositTask } | null>(null);
   const [transactionActivity, setTransactionActivity] = useState<{ context: string; hash: string } | null>(null);
   const [activityView, setActivityView] = useState<Controllers['activity'] | null>(null);
   const [accountActivity, setAccountActivity] = useState<AccountActivityController | null>(null);
@@ -334,7 +315,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     requestedSetup.current = undefined;
     setStage(target);
   }, [snapshot.phase, snapshot.presence, stage]);
-  const closePrivateLeaf = useCallback(() => setStage('private-notes'), []);
   const [authenticationStatus, setAuthenticationStatus] = useState<'ready' | 'missing' | 'unsupported' | null>(null);
   const [credentialPresent, setCredentialPresent] = useState<boolean | null>(null);
   const [creationWordCount, setCreationWordCount] = useState<GeneratedPhraseWordCount>(DEFAULT_GENERATED_PHRASE_WORD_COUNT);
@@ -361,12 +341,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     notificationGuardListener.current?.();
   }, []);
   const rootOrigin = useRef<RootOrigin | null>(null);
-  const noteRestore = useNativeNoteBackup(() => {
-    const local = controllersRef.current;
-    return mounted.current && local && !recoveryRef.current &&
-      nativeLifecycle.current(screenToken.current) === local && !nativeLifecycle.hasRecovery(screenToken.current) ? local : null;
-  }, mode => setStage(mode === 'restore' ? 'restore-notes' : 'backup-notes'));
-  const { cancel: cancelNoteRestore, lock: lockNoteRestore } = noteRestore;
 
   const clearSecrets = useCallback(() => {
     backupCopyOwner.current = null;
@@ -377,7 +351,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   const [notificationReturn, setNotificationReturn] = useState<NotificationReturn | null>(null);
   const permissionReturnContext = useRef<() => NotificationReturnContext | null>(() => null);
   const cancelNotificationReturn = useCallback(() => { permissionReturn.discard(); setNotificationReturn(null); }, [permissionReturn]);
-  const revoke = useCallback((background = false, preserveBackupOutcome = background) => {
+  const revoke = useCallback((background = false) => {
     // The AppState owner records exact Suite suspension before authority.lock
     // synchronously revalidates and removes the old request consent.
     const local = controllersRef.current;
@@ -399,7 +373,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     removal?.local.removal.cancel();
     const retainRemoval = removal && removal.phase !== 'reviewing';
     if (removal && !retainRemoval) { removalRef.current = null; setRemovalScope(null); }
-    lockNoteRestore(preserveBackupOutcome);
     rootOrigin.current = null;
     accountNavigation.current = null; setPortfolioSend(null); setPortfolioDetail(null);
     networkReturnOwner.current = null; setNetworkReturn(null); setReceiveContinuation(undefined);
@@ -410,17 +383,17 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     setRecoveryActivity(null); setResumeGuardianScope(null); setTransactionActivity(null);
     controllersRef.current?.keyExport.cancel(); controllersRef.current?.backup.cancel(); controllersRef.current?.authority.lock();
     Keyboard.dismiss(); clearSecrets(); setSendDraft(null); setSmartResumeId(null); setInfrastructureResumeId(null); setInfrastructureReviewNext(false); if (!recoveryRef.current && !retainRemoval) setStage('choose'); setError('');
-  }, [clearSecrets, lockNoteRestore, controllersRef, permissionReturn]);
-  const lockWallet = useCallback((reason?: 'idle') => {
+  }, [clearSecrets, controllersRef, permissionReturn]);
+  const lockWallet = useCallback(() => {
     // Deliberate and idle locks survive reopening; background retirement does not.
-    try { void publicViewLock.lock().catch(() => undefined); } finally { revoke(false, reason === 'idle'); }
+    try { void publicViewLock.lock().catch(() => undefined); } finally { revoke(); }
   }, [revoke]);
-  const lockIdleWallet = useCallback(() => lockWallet('idle'), [lockWallet]);
+
   useLayoutEffect(() => {
-    if (!pausedIdle.current && !updateSession.current && mounted.current && AppState.currentState === 'active' && securityPreferences.getSnapshot().status === 'ready') custodyIdle.begin(screenToken.current, lockIdleWallet);
+    if (!pausedIdle.current && !updateSession.current && mounted.current && AppState.currentState === 'active' && securityPreferences.getSnapshot().status === 'ready') custodyIdle.begin(screenToken.current, lockWallet);
   });
-  useLayoutEffect(() => { const owner = screenToken.current; if (!pausedIdle.current) custodyIdle.begin(owner, lockIdleWallet); return () => custodyIdle.stop(owner); }, [lockIdleWallet]);
-  const exit = useCallback(() => { abandonedEmptySetup.current = false; cancelNoteRestore(); revoke(); onExit(); }, [cancelNoteRestore, onExit, revoke]);
+  useLayoutEffect(() => { const owner = screenToken.current; if (!pausedIdle.current) custodyIdle.begin(owner, lockWallet); return () => custodyIdle.stop(owner); }, [lockWallet]);
+  const exit = useCallback(() => { abandonedEmptySetup.current = false; revoke(); onExit(); }, [onExit, revoke]);
   useLayoutEffect(() => {
     finishAbandonedSetup.current = () => {
       if (!abandonedEmptySetup.current) return false;
@@ -516,7 +489,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     recovery: guardianRecoveryController ? {
       chainId: Number(getNativeNetwork(snapshot.account.network, catalogue?.networks).chainId),
       currency: getNativeNetwork(snapshot.account.network, catalogue?.networks).symbol,
-      ...getNativeGuardianRecoveryChoices(catalogue?.accounts ?? [], Number(getNativeNetwork(snapshot.account.network, catalogue?.networks).chainId), guardianRecoveryController.supportsPasskeys()),
+      ...getNativeGuardianRecoveryChoices(catalogue?.accounts ?? [], Number(getNativeNetwork(snapshot.account.network, catalogue?.networks).chainId)),
       openRecoveryAlerts: async () => {
         if (!mounted.current || epoch.current !== guardianEpoch || AppState.currentState !== 'active' || readyContext()?.context !== guardianContext)
           throw new Error('CANCELLED');
@@ -563,9 +536,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       send.cancel();
     }
   }, [openUtxoSend]);
-  const canDeposit = !!openPrivateDeposit && !!snapshot.account && !utxo &&
-    (selectedAccountType === 'HDAccount' || selectedAccountType === 'Imported') &&
-    Number(getNativeNetwork(snapshot.account.network, catalogue?.networks).chainId) === PRIVACY_CHAIN_ID;
   const shellIdentity = stage === 'choose' && snapshot.phase === 'ready' && snapshot.account && catalogue
     ? `${catalogue.active.accountId}:${snapshot.account.network}` : null;
   const onShellNavigation = useCallback((explicit: boolean) => {
@@ -1065,7 +1035,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     shell.immersive, connectionView, connectionSnapshot, signingReview, scanIntentExpiresAt, readyContext, shell.tab]);
   const clearStage = () => {
     networkReturnOwner.current = null; setNetworkReturn(null); setReceiveContinuation(undefined);
-    depositBackupReturn.current = null; setDepositBackupRoute(null); setDepositTask(null);
     rootOrigin.current = null;
     if (stage === 'smart-infrastructure' || stage === 'smart-deploy' || stage === 'smart-resume' || stage === 'smart-authenticator' || stage === 'slh-dsa' || stage === 'smart-modules' || stage === 'send' && selectedAccountType === 'SmartAccount') setCatalogue(controllersRef.current?.authority.getCatalogue() ?? null);
     const local = controllersRef.current;
@@ -1136,8 +1105,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   const clearOwnerView = useCallback(() => {
     guardianActivityHandoff.current = null;
     networkReturnOwner.current = null; setNetworkReturn(null); setReceiveContinuation(undefined);
-    depositBackupReturn.current = null; setDepositBackupRoute(null); setDepositTask(null);
-    cancelNoteRestore();
     detachSubscriptions.current(); detachSubscriptions.current = () => undefined;
     controllersRef.current = null;
     accountNavigation.current = null; setPortfolioSend(null); setPortfolioDetail(null);
@@ -1152,9 +1119,9 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     setCanSignSmart(false); setCanManageSlh(false); setOpenSlhDsaManagement(null); setCanManageModules(false); setOpenSmartAccountModules(null); setOpenSmartInfrastructure(null);
     setCanUseWalletAuthenticator(false); setOpenWalletAuthenticator(null); setSmartResumeId(null); setInfrastructureResumeId(null); setInfrastructureReviewNext(false);
     setPublicSource(null); setBalanceReader(null); setRecipientResolver(undefined); setReadGuardianRecovery(null); setOpenGuardianPolicy(null); setInspectGuardianRemoval(null); setGuardianRecoveryController(null); setRecoveryActivity(null); setResumeGuardianScope(null); setAccountView(null); setTrezorView(null); setLedgerView(null); setLedgerConnection(null); setConnectionView(null); setConnectionSnapshot(null); setSigningReview(null); setNetworkView(null);
-    setOpenNoteCapacity(null); setReadNoteInventory(null); setOpenPrivateDeposit(null); setTransactionActivity(null); setSaveIdle(null); setCatalogue(null); setTransferView(null); setOpenUtxoSend(null); setOpenSmartDeployment(null); setOpenSmartSend(null); setOpenSmartCancellation(null); setTokenView(null); setKeyExportView(null); setActivityView(null); setUtxoActivityView(null);
+    setTransactionActivity(null); setSaveIdle(null); setCatalogue(null); setTransferView(null); setOpenUtxoSend(null); setOpenSmartDeployment(null); setOpenSmartSend(null); setOpenSmartCancellation(null); setTokenView(null); setKeyExportView(null); setActivityView(null); setUtxoActivityView(null);
     bridge.current?.onNativeCatalogue(null);
-  }, [cancelNoteRestore, controllersRef]);
+  }, [controllersRef]);
   const attach = useCallback((local: Controllers) => {
     detachSubscriptions.current(); controllersRef.current = local;
     setCanRemoveWallet(!!local.removal);
@@ -1254,7 +1221,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       setOpenSmartCancellation(() => local.openSmartAccountCancellation);
       setAccountActivity(allActivity);
       setGuardianRecoveryController({
-        supportsPasskeys: () => local.guardianRecovery.supportsPasskeys(),
         hasIntent: () => local.guardianRecovery.hasIntent(),
         open: async (draft, signal, assertView, authentication) => {
           if (AppState.currentState !== 'active') throw new Error('CANCELLED');
@@ -1300,10 +1266,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
         setSendDraft(null);
         setStage((current) => current === 'send' ? 'choose' : current);
       }
-      if (origin?.stage === 'private-notes' && origin.context !== custodyContext(state, nextCatalogue)?.context) {
-        rootOrigin.current = null;
-        setStage((current) => current === 'note-deposit' || current === 'note-maintenance' || current === 'privacy-settings' ? 'choose' : current);
-      }
       if (nextCatalogue) selectedNative.current?.(nextCatalogue.active.accountId);
       setAccountView(local.authority.supportsAccountManagement() ? local.accounts : null);
       setLedgerView(local.ledger); setLedgerConnection(local.ledgerConnection); setTrezorView(local.trezor);
@@ -1313,18 +1275,11 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       }
       if (['locked', 'unavailable', 'disposed'].includes(state.phase)) {
         rootOrigin.current = null;
-        setStage((current) => current === 'note-inventory' || current === 'note-import' || current === 'note-deposit' || current === 'note-maintenance' || current === 'privacy-settings' ? 'choose' : current);
       }
       if (!['ready', 'authenticating'].includes(state.phase)) clearSecrets();
       notificationGuardListener.current?.();
     };
     setSaveIdle(() => local.saveIdlePreference);
-    setOpenNoteCapacity(() => local.openNoteCapacity ?? null);
-    setOpenNoteMaintenance(() => local.openNoteMaintenance ?? null);
-    setOpenPrivacyControls(() => local.openPrivacyControls ?? null);
-    setReadNoteInventory(() => local.readNoteInventory ?? null);
-    setOpenNoteImport(() => local.openNoteImport ?? null);
-    setOpenPrivateDeposit(() => local.openPrivateDeposit ?? null);
     const unsubscribe = local.authority.subscribe(update);
     update(local.authority.getSnapshot());
     const updateMessage = () => {
@@ -1408,7 +1363,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       }
       // Full-screen leaf flows own their Back behavior regardless of listener order.
       if (snapshot.phase === 'ready' && (stage === 'choose' || stage === 'connections') && (signingReview || connectionSnapshot?.accountChangeReview || connectionSnapshot?.preparationReview || connectionSnapshot?.controlReview || connectionSnapshot?.sentryReview || connectionSnapshot?.psbtReview)) return false;
-      if ((stage === 'private-notes' || stage === 'connections') && snapshot.phase === 'ready') {
+      if (stage === 'connections' && snapshot.phase === 'ready') {
         if (stage === 'connections') {
           scanFinished();
           if (incomingPairing) onPairingHandled?.(incomingPairing.id);
@@ -1416,7 +1371,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
         closeStage(); return true;
       }
       if ((stage === 'smart-infrastructure' || stage === 'smart-authenticator' || stage === 'slh-dsa' || stage === 'smart-modules' || stage === 'smart-deploy' || stage === 'smart-resume' || stage === 'send' && canSendSmart) && snapshot.phase === 'ready') return false;
-      if (sentryRoute || stage === 'recovery' || stage === 'remove-wallet' || stage === 'auto-lock' || (stage === 'restore-notes' || stage === 'backup-notes' || stage === 'note-capacity' || stage === 'note-maintenance' || stage === 'privacy-settings' || stage === 'note-inventory' || stage === 'note-import' || stage === 'note-deposit') && snapshot.phase === 'ready' ||
+      if (sentryRoute || stage === 'recovery' || stage === 'remove-wallet' || stage === 'auto-lock' ||
           stage === 'accounts' && accounts && snapshot.phase !== 'authenticating' ||
           stage === 'trezor' && trezorView && ['ready', 'authenticating'].includes(snapshot.phase) ||
           stage === 'ledger' && ledgerView && ['ready', 'authenticating'].includes(snapshot.phase) ||
@@ -1455,9 +1410,9 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     const resume = () => {
       if (updateSession.current || storageResetOwner.current || publicViewLock.getSnapshot().phase !== 'unlocked' || !mounted.current || AppState.currentState !== 'active') return;
       const restoreIdle = pausedIdle.current; pausedIdle.current = null;
-      if (restoreIdle && !restoreIdle()) { lockIdleWallet(); return; }
+      if (restoreIdle && !restoreIdle()) { lockWallet(); return; }
       if (finishAbandonedSetup.current()) return;
-      custodyIdle.begin(screenToken.current, lockIdleWallet);
+      custodyIdle.begin(screenToken.current, lockWallet);
       const local = controllersRef.current;
       // The removal layout effect owns retirement and fresh installation.
       // Resuming this bundle can race that effect and revive retired producers.
@@ -1505,7 +1460,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       lifecycle.remove(); blur?.remove(); focus.remove(); pausedIdle.current = null; custodyIdle.stop(ownedToken);
       void nativeLifecycle.release(ownedToken).catch(() => undefined);
     };
-  }, [install, revoke, lockIdleWallet, clearSecrets, controllersRef]);
+  }, [install, revoke, lockWallet, clearSecrets, controllersRef]);
 
   const openRemoval = () => {
     const local = controllersRef.current, authority = local?.authority.getSnapshot();
@@ -1567,7 +1522,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     if (!local || recoveryRef.current || submitting.current || !protectedScreen || AppState.currentState !== 'active' ||
         !['ready', 'locked'].includes(local.authority.getSnapshot().phase) || nativeLifecycle.current(screenToken.current) !== local) return;
     onExplicitNavigation?.();
-    cancelNoteRestore();
     rootOrigin.current = null; requestedAccount.current = undefined; feedbackRequest.current++;
     clearSecrets(); setError(''); setSendDraft(null); const captured = ++epoch.current;
     let flow!: NativeRecoveryFlow, recoveryStarted = false;
@@ -1639,7 +1593,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       await local.accounts.execute({ kind: 'select', id: requested }, authority.getSnapshot().revision, current.revision);
     }
     if (!currentOwner()) return;
-    if (authority.getSnapshot().phase === 'ready' && noteRestore.resume()) return;
     if (authority.getSnapshot().phase === 'ready')
       setStage('choose');
     if (authority.getSnapshot().phase === 'ready' && AppState.currentState === 'active') permissionReturn.resume(permissionReturnContext.current());
@@ -1719,7 +1672,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     bridge.current?.onSelectWatch(selection);
   };
   const recoveryNotice = recoveryOutcome && <Notice title={recoveryOutcome.kind === 'success' ? t("mobile.walletViews.walletRestored") : recoveryOutcome.kind === 'uncertain' ? t("mobile.walletViews.checkYourWallet") : t("mobile.walletViews.recoveryUpdate")} body={recoveryOutcomeText(recoveryOutcome, t) + (recoveryOutcome.cleanupFailed ? " " + t("mobile.walletViews.theWalletCouldNotBeReopenedCloseAndReopenPaliToUnlock") : '')} tone={recoveryOutcome.kind === 'success' ? undefined : 'amber'} />;
-  const restoreNotice = noteRestore.step.phase === 'unconfirmed' && <Notice title={t("mobile.noteFlows.restore.restoreCouldNotBeConfirmed")} body={t("mobile.walletViews.openThisBackupAgainAfterUnlockingToSeeWhichNotesAreAlreadySaved")} tone="amber" />;
   const smartMetadataScope = !updatePhase && !locked && stage === 'choose' && shell.tab === 'wallet' && snapshot.phase === 'ready' &&
     selectedCatalogueAccount?.smartAccount && !signingReview && !connectionSnapshot?.accountChangeReview && !connectionSnapshot?.preparationReview &&
     !connectionSnapshot?.psbtReview && !connectionSnapshot?.sentryReview && !connectionSnapshot?.controlReview && !connectionSnapshot?.callsStatus
@@ -1836,7 +1788,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       {snapshot.error && <NativeCustodyFeedback error={snapshot.error} />}
       {viewLock.phase === 'unavailable' && <Notice title={t('mobile.viewLock.unavailableTitle')} body={t('mobile.viewLock.unavailableBody')} tone="amber" />}
       {error ? <Notice title={t("mobile.walletViews.walletCouldNotBeOpened")} body={error} tone="amber" /> : <Text style={styles.muted}>{viewLocked ? t('mobile.viewLock.hint') : t("mobile.walletViews.yourSavedWalletIsPreserved")}</Text>}
-      {recoveryNotice}{restoreNotice}<LockedWalletUpdate disabled={busy} onOpen={openWalletUpdate} />
+      {recoveryNotice}<LockedWalletUpdate disabled={busy} onOpen={openWalletUpdate} />
     </Screen>
   </SafeAreaView>;
   if (snapshot.phase === 'empty' && (stage === 'import' || stage === 'import-security' && !phrase))
@@ -2033,83 +1985,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   if (sentryRoute && sentry) return <NativeSentryHub key={sentryScope!.context}
     networkLabel={utxo!.name} openKeys={sentry.openKeys} openNodes={sentry.openNodes} onBack={closeStage} />;
   if (stage === 'auto-lock' && snapshot.phase === 'ready' && saveIdle) return <AutoLockSettings mode="custody" save={saveIdle} onBack={closeStage} />;
-  if (stage === 'private-notes' && snapshot.phase === 'ready') return <NativeNoteFilesMenu onBack={closeStage}
-    onDeposit={canDeposit ? () => {
-      if (AppState.currentState === 'active' && readyContext()) { depositBackupReturn.current = null; setDepositBackupRoute(null); setDepositTask(null); setStage('note-deposit'); }
-    } : undefined}
-    onExport={() => { if (noteRestore.begin('export')) { depositBackupReturn.current = null; setDepositBackupRoute(null); setDepositTask(null); setStage('backup-notes'); } }}
-    onRestore={() => { if (noteRestore.begin('restore')) { depositBackupReturn.current = null; setDepositBackupRoute(null); setDepositTask(null); setStage('restore-notes'); } }}
-    onImport={openNoteImport ? () => {
-      if (AppState.currentState === 'active' && readyContext()) setStage('note-import');
-    } : undefined}
-    onInventory={readNoteInventory ? () => {
-      if (AppState.currentState === 'active' && readyContext()) setStage('note-inventory');
-    } : undefined}
-    onMaintenance={openNoteMaintenance && catalogue?.networks.find(network => network.id === catalogue.active.networkId)?.chainId === String(PRIVACY_CHAIN_ID) ? () => {
-      if (AppState.currentState === 'active' && readyContext()) setStage('note-maintenance');
-    } : undefined}
-    onPrivacySettings={openPrivacyControls && catalogue?.networks.find(network => network.id === catalogue.active.networkId)?.chainId === String(PRIVACY_CHAIN_ID) ? () => {
-      if (AppState.currentState === 'active' && readyContext()) setStage('privacy-settings');
-    } : undefined}
-    onCapacity={openNoteCapacity ? () => {
-      if (AppState.currentState === 'active' && readyContext()) setStage('note-capacity');
-    } : undefined} />;
-  if (stage === 'note-inventory' && snapshot.phase === 'ready' && protectedScreen && readNoteInventory) return <NativeNoteInventory
-    key={snapshot.revision} readInventory={readNoteInventory} onBack={() => setStage('private-notes')} onLock={lockWallet}
-    onExport={() => { if (noteRestore.begin('export')) { depositBackupReturn.current = null; setDepositBackupRoute(null); setDepositTask(null); setStage('backup-notes'); } }} />;
-  if (stage === 'note-import' && snapshot.phase === 'ready' && protectedScreen && openNoteImport) return <NativeNoteImport
-    key={snapshot.revision} openImport={openNoteImport} onBack={() => setStage('private-notes')} />;
-  if (stage === 'note-deposit' && snapshot.phase === 'ready' && protectedScreen && canDeposit && openPrivateDeposit) return <NativePrivateDeposit
-    key={snapshot.revision} open={openPrivateDeposit} initialTask={depositTask ?? undefined}
-    onBack={() => { depositBackupReturn.current = null; setDepositBackupRoute(null); setDepositTask(null); setStage('private-notes'); }}
-    onBackup={task => {
-      const owner = controllersRef.current, current = readyContext();
-      if (!owner || !current || current.context !== guardianContext || AppState.currentState !== 'active') return;
-      if (noteRestore.begin('export')) {
-        depositBackupReturn.current = task ? { owner, identity: current.identity, task: Object.freeze({ poolId: task.poolId, noteId: task.noteId }) } : null;
-        setDepositBackupRoute(depositBackupReturn.current);
-        setDepositTask(null); setStage('backup-notes');
-      }
-    }}
-    onActivity={activityView ? (hash) => {
-      const current = readyContext();
-      if (!current || current.context !== guardianContext || AppState.currentState !== 'active' || !/^0x[0-9a-f]{64}$/i.test(hash)) return;
-      setTransactionActivity({ context: current.context, hash });
-      depositBackupReturn.current = null; setDepositBackupRoute(null); setDepositTask(null);
-      rootOrigin.current = null;
-      setStage('choose');
-      shell.restoreRoot('activity', current.identity);
-    } : undefined} />;
-  if (stage === 'note-maintenance' && snapshot.phase === 'ready' && protectedScreen && openNoteMaintenance) return <NativeNoteMaintenance
-    key={snapshot.revision} open={openNoteMaintenance} onBack={closePrivateLeaf} />;
-  if (stage === 'privacy-settings' && snapshot.phase === 'ready' && protectedScreen && openPrivacyControls) return <NativePrivacyControls
-    key={snapshot.revision} open={openPrivacyControls} onBack={closePrivateLeaf} />;
-  if (stage === 'note-capacity' && snapshot.phase === 'ready' && openNoteCapacity) return <NativeNoteCapacity
-    key={snapshot.revision} openCapacity={openNoteCapacity} onBack={() => setStage('private-notes')} />;
-  if (stage === 'restore-notes' && snapshot.phase === 'ready') return <NativeNoteRestore
-    step={noteRestore.step} busy={noteRestore.busy} error={noteRestore.error}
-    onChoose={noteRestore.choose} onOpen={noteRestore.open} onRestore={noteRestore.restore}
-    onBack={() => { if (noteRestore.leaveRestore()) setStage('private-notes'); }} />;
-  if (stage === 'backup-notes' && snapshot.phase === 'ready') {
-    const returning = depositBackupRoute;
-    const canContinue = !!returning && returning.identity === custodyContext(snapshot, catalogue)?.identity;
-    return <NativeNoteExport
-      step={noteRestore.exportStep} busy={noteRestore.busy} error={noteRestore.error}
-      doneLabel={canContinue ? t("mobile.walletViews.continueDeposit") : undefined}
-      onChoose={noteRestore.choose} onSave={noteRestore.saveExport} onShowVerify={noteRestore.showVerify} onVerify={noteRestore.verifyExport}
-      onBack={() => {
-        if (AppState.currentState !== 'active' || depositBackupReturn.current !== returning) return;
-        const current = readyContext();
-        if (returning && (!current || returning.owner !== controllersRef.current || returning.identity !== current.identity)) {
-          depositBackupReturn.current = null; setDepositBackupRoute(null); setDepositTask(null); return;
-        }
-        if (!noteRestore.leaveExport()) return;
-        depositBackupReturn.current = null; setDepositBackupRoute(null);
-        if (returning && current) {
-          setDepositTask(returning.task); setStage('note-deposit');
-        } else { setDepositTask(null); setStage('private-notes'); }
-      }} />;
-  }
   if (stage === 'security' && snapshot.phase === 'ready' && catalogue && snapshot.account && keyExportView) {
     const selected = catalogue.accounts.find((account) => account.id === catalogue.active.accountId)!;
     const extended = selected.type === 'HDAccount' || selected.utxoExtended;
@@ -2142,10 +2017,9 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
         };
       }} />;
   }
-  const restoreUnconfirmed = stage === 'restore-notes' && noteRestore.step.phase === 'unconfirmed';
   let body: React.ReactNode;
   let footer: React.ReactNode;
-  if (unavailable) body = restoreUnconfirmed ? <NoteRestoreUnconfirmedNotice reopen /> :
+  if (unavailable) body =
     <Notice title={t("mobile.walletViews.walletUnavailable")} body={t("mobile.walletViews.yourSavedWalletHasBeenPreservedCloseAndReopenPaliToTryAgain")} tone="amber" />;
   else if (!protectedScreen || snapshot.phase === 'opening') body = <View style={s.center}><ActivityIndicator color={colors.pink} /><Text style={styles.muted}>{t("mobile.walletViews.openingYourWalletSecurely")}</Text></View>;
   else if (snapshot.phase === 'authenticating') body = <View style={s.center}><ActivityIndicator color={colors.pink} /><Text style={styles.muted}>{t("mobile.walletViews.unlockingYourWalletSecurely")}</Text></View>;
@@ -2160,7 +2034,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     </>;
   }
   else if (stage === 'backup-complete' && snapshot.phase === 'ready') {
-    footer = <Button title={t('privacy.deposit.done')} disabled={busy} onPress={closeBackup} />;
+    footer = <Button title={t('mobile.common.done')} disabled={busy} onPress={closeBackup} />;
     body = <View style={s.backupComplete}>
       <View style={s.backupCompleteIcon} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         <Icon name="check" size={40} color={colors.bg} />
@@ -2211,10 +2085,10 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       initialReplacementFeeChoice={sendDraft?.resume?.kind === 'utxo-replacement' ? sendDraft.resume.feeChoice : undefined}
       availableAmount={sendTarget.kind === 'spt' ? sendTarget.maximumAmount : sendTarget.kind === 'utxo' && sendTarget.asset ? undefined : sendAvailable}
       onChangeNetwork={networkView && !utxo && (!accountPortfolio || accountPortfolio.getSnapshot().filter === 'all') ? openSendNetwork : undefined}
-      onViewTransaction={utxoActivityView ? hash => {
+      onViewActivity={utxoActivityView ? hash => {
         const context = readyContext();
-        if (!context || context.context !== guardianContext || AppState.currentState !== 'active' || !/^[0-9a-f]{64}$/i.test(hash)) return;
-        setTransactionActivity({ context: context.context, hash }); rootOrigin.current = null; setStage('choose'); shell.restoreRoot('activity', context.identity);
+        if (!context || context.context !== guardianContext || AppState.currentState !== 'active' || (hash !== undefined && !/^[0-9a-f]{64}$/i.test(hash))) return;
+        setTransactionActivity(hash ? { context: context.context, hash } : null); rootOrigin.current = null; setStage('choose'); shell.restoreRoot('activity', context.identity);
       } : undefined}
       asset={sendTarget.kind === 'spt' || sendTarget.kind === 'utxo' ? sendTarget.asset : undefined} maximumAmount={sendTarget.kind === 'spt' ? sendTarget.maximumAmount : undefined} accountLabel={accountLabel} onBack={submitted => {
         if (submitted && sendTarget.kind === 'utxo-replacement') {
@@ -2279,7 +2153,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       initialScan={scanIntentExpiresAt !== null} onScanStarted={scanStarted} onScanFinished={scanFinished}
       networkLabel={utxo?.name ?? getNativeNetwork(snapshot.account!.network, catalogue?.networks).name} watchOnly={false}
       onAccounts={onAccounts} onNetworks={networkView ? () => openStage('networks') : undefined}
-      onPrivateNotes={() => openStage('private-notes')}
       onSentryKeys={sentryAvailable ? () => openStage('sentry-keys') : undefined}
       onBack={() => shell.select('wallet')} navigation={shell.navigation} />;
     else content = <RealSettings navigation={shell.navigation} notifications={notificationSettings} notificationReturn={notificationReturn} accountLabel={accountLabel} watchOnly={false} onSecurity={() => openStage('security')} backupRequired={snapshot.backup !== 'confirmed'} onBackup={() => openStage('backup-intro')} onConnections={connectionView ? () => openStage('connections') : undefined}
@@ -2318,7 +2191,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
         ? <View style={s.unlockBrand}><PaliMark size={36} /><Text style={s.unlockBrandName}>Pali</Text></View>
         : stage === 'backup-complete' ? null : <Header title={title} onBack={['backup-intro', 'backup-auth', 'words', 'backup-verify'].includes(stage) ? closeBackup : exit} subtitle={typeof __DEV__ !== 'undefined' && __DEV__ ? t("mobile.common.development") : undefined} />}
         {recoveryNotice}
-        {restoreNotice}
         {snapshot.error && !duplicateAuthenticationError && <NativeCustodyFeedback error={snapshot.error} />}
         {!!error && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={s.error}>{error}</Text>}
         {body}
@@ -2326,7 +2198,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       </Screen>
     </KeyboardAvoidingView>
   </SafeAreaView>;
-  if (!unavailable || restoreUnconfirmed) return walletScreen;
+  if (!unavailable) return walletScreen;
   return <>
     <OrphanedStorageRecovery onBack={exit} onAvailability={setOrphanedStorage} onResetOwner={setStorageResetOwner} captureOwner={() => {
       const captured = epoch.current, token = screenToken.current;

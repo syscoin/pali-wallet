@@ -6,7 +6,7 @@ Paliスマートアカウントはアカウント基盤として扱う必要が�
 
 ## チェックリスト
 
-- アカウントを制御するvalidatorを決める: passkey、ECDSA、composite、またはrecovery。
+- スマートアカウントは ECDSA、SLH-DSA、またはインストール済みのバリデータを組み合わせたしきい値方式で承認します。
 - 外部ECDSA ownersは高リスクとして扱う。
 - guardians、threshold、recovery delayを定義する。
 - gas payerに資金を入れておく。

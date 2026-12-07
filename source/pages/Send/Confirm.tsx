@@ -97,7 +97,7 @@ import { smartAccountPendingReviewKey } from 'utils/smartAccountErrors';
 import { sanitizeErrorMessage } from 'utils/syscoinErrorSanitizer';
 import { getTokenTypeBadgeColor } from 'utils/tokens';
 import {
-  utxoRateLimitMessage,
+  utxoMessageWithTxid,
   utxoTxidToast,
 } from 'utils/utxoRateLimitFeedback';
 
@@ -1456,7 +1456,7 @@ export const SendConfirm = () => {
         }
       };
 
-      const assertPasskeyTokenRecipientAllowed = async () => {
+      const assertSmartAccountTokenRecipientAllowed = async () => {
         const blacklistResult = (await submitEmitter(
           ['wallet', 'checkAddressBlacklist'],
           [destinationTo]
@@ -1752,7 +1752,7 @@ export const SendConfirm = () => {
         case TransactionType.ERC1155:
           if (activeAccount.isSmartAccount && activeAccount.smartAccount) {
             try {
-              await assertPasskeyTokenRecipientAllowed();
+              await assertSmartAccountTokenRecipientAllowed();
               const data = smartAccountQuote.executions[0].data;
               await submitSmartAccountExecution(
                 basicTxValues.token.contractAddress,
@@ -1774,7 +1774,11 @@ export const SendConfirm = () => {
               );
 
               if (!wasHandledSpecifically) {
-                logError('error send passkey token', 'Transaction', error);
+                logError(
+                  'error sending smart account token',
+                  'Transaction',
+                  error
+                );
                 alert.error(t('send.cantCompleteTxs'));
               }
 
@@ -2324,9 +2328,12 @@ export const SendConfirm = () => {
 
   const rateLimited =
     submission.unknownMessage === 'transactions.replay.rateLimited';
-  const unknownMessage = rateLimited
-    ? utxoRateLimitMessage(t, submission.unknownTxid)
-    : t(submission.unknownMessage);
+  const unknownMessage = utxoMessageWithTxid(
+    t,
+    t(submission.unknownMessage),
+    submission.unknownTxid
+  );
+  const showTxidToast = rateLimited || Boolean(submission.unknownTxid);
   const reportedSubmission = useRef<string>();
   useEffect(() => {
     if (confirmed || !submission.ownsRoute()) return;
@@ -2334,7 +2341,7 @@ export const SendConfirm = () => {
       if (reportedSubmission.current === submission.reviewScope) return;
       reportedSubmission.current = submission.reviewScope;
       navigateAfterConfirmation('/home?tab=activity', { replace: true });
-      if (rateLimited) alert.error(unknownMessage, utxoTxidToast);
+      if (showTxidToast) alert.error(unknownMessage, utxoTxidToast);
       else alert.error(unknownMessage);
       return;
     }
@@ -2353,7 +2360,7 @@ export const SendConfirm = () => {
     submission.returnContext,
     submission.reviewScope,
     submission.unknown,
-    rateLimited,
+    showTxidToast,
     unknownMessage,
   ]);
 
@@ -3130,11 +3137,7 @@ export const SendConfirm = () => {
               </button>
             </div>
           )}
-          <DeviceWaitingBanner
-            account={activeAccount}
-            show={loading}
-            waitingForPasskey={signingAuthenticator === 'p256-webauthn'}
-          />
+          <DeviceWaitingBanner account={activeAccount} show={loading} />
           {isPaymentSigner && isBitcoinBased && (
             <p className="text-center text-sm text-content-secondary">
               {t('settings.p2mrSigningConsent')}

@@ -35,10 +35,10 @@ Diese Seite dokumentiert Verhalten, das dapps berücksichtigen sollten.
 
 `eth_subscribe` und `eth_unsubscribe` werden nicht unterstützt. Verwenden Sie einen dedizierten WebSocket-RPC-Provider für Echtzeit-Chain-Subscriptions.
 
-## Passkeys
+## Smart Accounts
 
-- Passkey-Smart-Account-Unterstützung hängt davon ab, dass die Pali Factory und Module auf der aktiven Chain vorhanden sind. Auf kompatiblen EVM-Chains mit kanonischem CREATE2-Support kann Pali diese Einrichtung über Settings > Advanced > **Smart account setup** deployen.
-- Contract-Deployment-Calls werden über Passkey-`wallet_sendCalls` nicht unterstützt.
+- Das Netzwerk muss die erwartete Factory und die benötigten Module unterstützen.
+- `wallet_sendCalls` unterstützt keine Contract-Deployments.
 - `policyText` ist Wallet-Metadatum und Anzeigetext, kein on-chain Enforcement.
 - Der erforderliche Sponsor-Modus hängt von Sponsor-Service-Verfügbarkeit und Proof-Validierung ab.
 

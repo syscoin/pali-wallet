@@ -111,6 +111,36 @@ test('a dapp can switch back to its connected smart account before approval', as
     await dapp.goto(server.url);
     await dapp.waitForFunction(() => Boolean((window as any).pali?.request));
     await wallet.step(
+      'reject an unsupported authenticator without a popup or a new account',
+      async () => {
+        const accountIds = () =>
+          page.evaluate(async () => {
+            const { vault } = await chrome.runtime.sendMessage({
+              type: 'getCurrentState',
+            });
+            return Object.keys(vault.accounts.SmartAccount);
+          });
+        const before = await accountIds();
+        const opened: Page[] = [];
+        const onPage = (popup: Page) => opened.push(popup);
+        wallet!.context.on('page', onPage);
+        try {
+          const id = await startRequest(dapp, 'wallet_prepareSmartAccount', [
+            { initialAuthenticator: { id: 'p256-webauthn' } },
+          ]);
+          const result = await settle(dapp, id, 10_000);
+          expect(result.error).toMatchObject({
+            code: -32602,
+            message: expect.stringContaining('Supported authenticators'),
+          });
+          expect(await accountIds()).toEqual(before);
+          expect(opened).toEqual([]);
+        } finally {
+          wallet!.context.off('page', onPage);
+        }
+      }
+    );
+    await wallet.step(
       'connect the inert local dapp to the created account',
       async () => {
         const id = await startRequest(dapp, 'eth_requestAccounts');

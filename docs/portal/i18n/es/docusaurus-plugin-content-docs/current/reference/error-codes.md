@@ -50,4 +50,4 @@ Pali usa errores JSON-RPC, EIP-1193, EIP-1474 y específicos de la billetera. La
 - Trata `4001` como una cancelación normal del usuario.
 - Trata `4101` como una señal para guiar al usuario a la familia de red correcta.
 - No reintentes solicitudes bloqueantes en un bucle cerrado. Pali protege a los usuarios del spam de popups.
-- Muestra texto accionable para fallos de sponsor passkey, especialmente en modo sponsor requerido.
+- Muestra texto accionable para fallos de sponsor, especialmente en modo sponsor requerido.

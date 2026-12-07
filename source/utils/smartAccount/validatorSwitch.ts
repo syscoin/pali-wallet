@@ -1,5 +1,4 @@
 import { AddressZero, getAddress } from '../ethersV6Compat.ts';
-import { encodeP256WebAuthnAuthData } from '../passkey/account.ts';
 
 import {
   buildSmartAccountValidatorSwitchPlan,
@@ -56,8 +55,6 @@ function configData(module: Immutable<SmartAccountValidatorModule>): string {
         [...module.config.owners],
         module.config.threshold
       );
-    case 'p256-webauthn':
-      return encodeP256WebAuthnAuthData(module.config.publicKey);
     case 'slh-dsa':
       return encodeSLHDSAValidatorInitData(module.config);
     case 'composite':

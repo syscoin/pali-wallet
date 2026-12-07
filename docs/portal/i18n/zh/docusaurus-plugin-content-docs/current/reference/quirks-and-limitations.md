@@ -35,10 +35,10 @@ title: 特性差异和限制
 
 不支持 `eth_subscribe` 和 `eth_unsubscribe`。请使用专用 WebSocket RPC provider 进行实时链订阅。
 
-## Passkey
+## 智能账户
 
-- Passkey 智能账户支持要求活跃链上存在 Pali factory 和模块。在支持 canonical CREATE2 的兼容 EVM 链上，Pali 可以通过 Settings > Advanced > **Smart account setup** 部署该设置。
-- 通过 Passkey `wallet_sendCalls` 不支持合约部署调用。
+- 网络必须支持账户所需的工厂和模块。
+- `wallet_sendCalls` 不支持部署合约。
 - `policyText` 是钱包元数据和显示文本，不是链上执行。
 - 当前智能账户执行使用 wallet-paid gas，除非未来 capability 明确报告 sponsorship。
 

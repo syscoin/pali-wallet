@@ -109,7 +109,7 @@ test('stops a camera whose permission resolves after the scanner closes', async 
       grant = resolve;
     })
   );
-  render(<SecretQrImport kind="privateNote" onScan={onScan} />);
+  render(<SecretQrImport kind="recoveryPhrase" onScan={onScan} />);
   fireEvent.click(screen.getByRole('button', { name: 'secretQr.scan' }));
   await waitFor(() => expect(getUserMedia).toHaveBeenCalled());
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));

@@ -18,4 +18,4 @@ If you are migrating from an older Pali version, the safest path is to import yo
 
 ## Smart accounts after migration
 
-Pali smart accounts are newer than the old docs. If you used a passkey-controlled smart account and local metadata is missing, use the smart-account recovery flow in Settings. Recovery requires the relevant authenticator or guardian recovery path.
+Pali smart accounts are newer than the old docs. If you used a Smart Account and local metadata is missing, use the smart-account recovery flow in Settings. Recovery requires the relevant authenticator or guardian recovery path.

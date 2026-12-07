@@ -39,7 +39,12 @@ jest.mock('react-i18next', () => ({
 const address = (value: number) => `0x${value.toString(16).padStart(40, '0')}`;
 const candidates = [
   { id: 'ecdsa', address: address(1), type: 'validator', config: {} },
-  { id: 'p256-webauthn', address: address(2), type: 'validator', config: {} },
+  {
+    id: 'custom',
+    address: address(2),
+    type: 'validator',
+    config: { name: 'My validator' },
+  },
   { id: 'slh-dsa', address: address(3), type: 'validator', config: {} },
 ] as SmartAccountValidatorModule[];
 
@@ -65,7 +70,7 @@ afterAll(() => {
 
 const mount = (
   initial: ICompositeApprovalValue = {
-    children: [address(1), address(2)],
+    children: [address(1), address(3)],
     threshold: 1,
   },
   options: { candidates?: SmartAccountValidatorModule[]; saving?: boolean } = {}
@@ -141,6 +146,8 @@ it('offers only integer thresholds and explains any-one, intermediate and all-re
   ).toBeTruthy();
   await user.selectOptions(threshold(), '3');
   expect(screen.getByText('All 3 selected methods must approve.')).toBeTruthy();
+  expect(saveButton().disabled).toBe(true);
+  await user.selectOptions(threshold(), '2');
   expect(saveButton().disabled).toBe(false);
   expect(onSave).not.toHaveBeenCalled();
   await user.tab();
@@ -215,7 +222,7 @@ it('exposes title, descriptions, keyboard focus and trapped Tab navigation with 
   const boxes = screen.getAllByRole('checkbox');
   expect(boxes).toHaveLength(3);
   expect(screen.getByRole('checkbox', { name: 'Pali' })).toBe(boxes[0]);
-  expect(screen.getByRole('checkbox', { name: 'Passkey' })).toBe(boxes[1]);
+  expect(screen.getByRole('checkbox', { name: 'My validator' })).toBe(boxes[1]);
   expect(screen.getByRole('checkbox', { name: 'Post-quantum SLH-DSA' })).toBe(
     boxes[2]
   );

@@ -27,19 +27,17 @@ const ecdsa: SmartAccountValidatorModule = {
   data: '0x12',
   config: { owners: [address(80)], threshold: 1 },
 };
-const passkey: SmartAccountValidatorModule = {
+const slh: SmartAccountValidatorModule = {
   type: 'validator',
-  id: 'p256-webauthn',
+  id: 'slh-dsa',
   address: address(2),
   data: '0x34',
   config: {
-    publicKey: {
-      x: '0x' + '11'.repeat(32),
-      y: '0x' + '22'.repeat(32),
-      rpIdHash: '0x' + '33'.repeat(32),
-      originHash: '0x' + '44'.repeat(32),
-      originLength: 20,
-    },
+    keyId: 'test-slh-key',
+    parameterSet: 'SLH-DSA-SHA2-128-24' as const,
+    pkRoot: '0x' + '33'.repeat(32),
+    pkSeed: '0x' + '44'.repeat(32),
+    signatureLimit: 100,
   },
 };
 const metadata = () =>
@@ -47,12 +45,9 @@ const metadata = () =>
     chainId: 1,
     isDeployed: true,
     auth: { module: 'ecdsa', validator: ecdsa.address, data: '0x12' },
-    installedModules: [ecdsa, passkey],
+    installedModules: [ecdsa, slh],
   } as ISmartAccountMetadata);
-const proposal = (
-  threshold = 1,
-  children = [passkey.address, ecdsa.address]
-) => {
+const proposal = (threshold = 1, children = [slh.address, ecdsa.address]) => {
   const value = metadata();
   const executions = buildCompositeValidatorExecutions({
     accountAddress: account,
@@ -71,12 +66,12 @@ const proposal = (
 const noop = () => undefined;
 
 describe('combined policy possession', () => {
-  it('binds both calls when adding a passkey and retaining the active combined policy', () => {
+  it('binds both calls when adding an SLH validator and retaining the active combined policy', () => {
     const current = proposal(1, [ecdsa.address]).smartAccount;
     const observed = {
       ...current,
       installedModules: current.installedModules!.filter(
-        (module) => module.address !== passkey.address
+        (module) => module.address !== slh.address
       ),
     };
     const active = observed.auth!;
@@ -84,8 +79,8 @@ describe('combined policy possession', () => {
       accountAddress: account,
       activeValidatorAddress: active.validator,
       activeValidatorData: active.data,
-      customValidatorAddress: passkey.address,
-      customInitData: passkey.data!,
+      customValidatorAddress: slh.address,
+      customInitData: slh.data!,
     };
     const executions = buildCustomValidatorInstallExecutions(input);
     const capture = (calls: typeof executions) =>
@@ -134,7 +129,7 @@ describe('combined policy possession', () => {
         buildCustomValidatorInstallExecutions({
           ...input,
           activeValidatorData: encodeCompositeValidatorInitData(
-            [passkey.address],
+            [slh.address],
             1
           ),
         })
@@ -148,7 +143,7 @@ describe('combined policy possession', () => {
   it('recognizes actual canonical calls and freezes the exact proposed child order/configurations', () => {
     const value = proposal();
     expect(value.children.map((child) => child.address)).toEqual([
-      passkey.address,
+      slh.address,
       ecdsa.address,
     ]);
     expect(value.smartAccount.auth!.module).toBe('composite');
@@ -200,7 +195,7 @@ describe('combined policy possession', () => {
       { expiresAt: expiresAt + 1 },
       { nonce: '0x' + '66'.repeat(32) },
       { proposal: proposal(2) },
-      { proposal: proposal(1, [ecdsa.address, passkey.address]) },
+      { proposal: proposal(1, [ecdsa.address, slh.address]) },
     ])
       expect(
         createCompositePolicyPossession({ ...args, ...change }).intent
@@ -261,7 +256,7 @@ describe('combined policy possession', () => {
       ).rejects.toThrow();
     expect(verifyChild).not.toHaveBeenCalled();
   });
-  it('proves a sufficient ECDSA alternative without prompting the optional unavailable passkey, preserving policy slots', async () => {
+  it('proves a sufficient ECDSA alternative without prompting the optional unavailable SLH key, preserving policy slots', async () => {
     const value = proposal(),
       sign = jest.fn(async () => '0x1234'),
       verify = jest.fn(async (signatures: readonly string[]) => {
@@ -285,8 +280,7 @@ describe('combined policy possession', () => {
     const value = proposal(),
       sign = jest.fn(async () => '0x1234'),
       verify = jest.fn(async (signatures: readonly string[]) => {
-        const verifiedChildren =
-          signatures[0] !== '0x' ? [passkey.address] : [];
+        const verifiedChildren = signatures[0] !== '0x' ? [slh.address] : [];
         return {
           verifiedChildren,
           threshold: 1,
@@ -302,61 +296,43 @@ describe('combined policy possession', () => {
     expect(sign).toHaveBeenCalledTimes(2);
     expect(verify).toHaveBeenCalledTimes(2);
   });
-  it.each(['ecdsa', 'slh-dsa'] as const)(
-    'skips a genuinely unavailable optional %s child and proves a later passkey',
-    async (kind) => {
-      const value = metadata();
-      const unavailable: SmartAccountValidatorModule =
-        kind === 'ecdsa'
-          ? ecdsa
-          : {
-              type: 'validator',
-              id: 'slh-dsa',
-              address: address(3),
-              data: '0xab',
-              config: {
-                keyId: 'local-state-missing',
-                parameterSet: 'SLH-DSA-SHA2-128-24',
-                pkRoot: '0x' + '11'.repeat(32),
-                pkSeed: '0x' + '22'.repeat(32),
-                signatureLimit: 8,
-              },
-            };
-      value.installedModules = [unavailable, passkey];
-      const executions = buildCompositeValidatorExecutions({
-        accountAddress: account,
-        metadata: value,
-        children: [unavailable.address, passkey.address],
-        threshold: 1,
-        compositeValidatorAddress: getPaliModuleAddress(1, 'composite'),
-        isAlgorithmAvailable: () => true,
-      });
-      const captured = captureCompositePolicyChange({
-        accountAddress: account,
-        metadata: value,
-        executions,
-      })!;
-      const sign = jest.fn(async (child: SmartAccountValidatorModule) =>
-        child.id === kind ? null : '0x1234'
-      );
-      await collectCompositePolicyPossession({
-        proposal: captured,
-        assertCurrent: noop,
-        sign,
-        verify: async (signatures) => {
-          expect(signatures).toEqual(['0x', '0x1234']);
-          return {
-            verifiedChildren: [passkey.address],
-            threshold: 1,
-            satisfied: true,
-          };
-        },
-      });
-      expect(sign).toHaveBeenCalledTimes(2);
-    }
-  );
-  it('cannot activate a passkey-only policy after its unavailable credential fails', async () => {
-    const value = proposal(1, [passkey.address]),
+  it('proves the SLH alternative when the optional ECDSA owner is unavailable', async () => {
+    const value = metadata();
+    const unavailable = ecdsa;
+    value.installedModules = [unavailable, slh];
+    const executions = buildCompositeValidatorExecutions({
+      accountAddress: account,
+      metadata: value,
+      children: [unavailable.address, slh.address],
+      threshold: 1,
+      compositeValidatorAddress: getPaliModuleAddress(1, 'composite'),
+      isAlgorithmAvailable: () => true,
+    });
+    const captured = captureCompositePolicyChange({
+      accountAddress: account,
+      metadata: value,
+      executions,
+    })!;
+    const sign = jest.fn(async (child: SmartAccountValidatorModule) =>
+      child.id === 'ecdsa' ? null : '0x1234'
+    );
+    await collectCompositePolicyPossession({
+      proposal: captured,
+      assertCurrent: noop,
+      sign,
+      verify: async (signatures) => {
+        expect(signatures).toEqual(['0x', '0x1234']);
+        return {
+          verifiedChildren: [slh.address],
+          threshold: 1,
+          satisfied: true,
+        };
+      },
+    });
+    expect(sign).toHaveBeenCalledTimes(2);
+  });
+  it('cannot activate a SLH-only policy after its unavailable credential fails', async () => {
+    const value = proposal(1, [slh.address]),
       verify = jest.fn(),
       submit = jest.fn();
     const work = async () => {
@@ -378,7 +354,7 @@ describe('combined policy possession', () => {
     const value = proposal(2),
       submit = jest.fn(),
       sign = jest.fn(async (child: SmartAccountValidatorModule) => {
-        if (child.id === 'p256-webauthn') throw Error('User cancelled');
+        if (child.id === 'slh-dsa') throw Error('User cancelled');
         return '0x1234';
       });
     const work = async () => {

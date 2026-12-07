@@ -6,7 +6,6 @@ import * as sptInventory from '../../../source/shared/sptInventory.ts';
 import { assertSynchronousEvmFeeGuard } from '../../../source/shared/evmFeeGuard.ts';
 import * as credentialPlatform from '../src/platform/credentialPort.ts';
 import { createTestCredentialPort } from './fixtures/credential.ts';
-import { createNativePrivacyServiceSettings } from '../src/platform/privacyServiceSettings.native.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -30,7 +29,6 @@ import { exactUtxoResponseFetch } from '../src/core/utxoReadSession.ts';
 import { NativeTransfers } from '../src/custody/transfers.ts';
 import { CustodyOperationError } from '../src/custody/authority.ts';
 import * as privateAuthentication from '../src/custody/privateAuthentication.ts';
-import * as unavailableNativePasskeys from '../src/platform/nativePasskeys.ts';
 import type { CustodySnapshot } from '../src/custody/types.ts';
 import { createNativeNetworkView } from '../src/custody/networkView.ts';
 import { createNativeDappControlHost } from '../src/custody/dappControl.ts';
@@ -347,13 +345,11 @@ test('native factory explicitly wires one owned transport to all network consume
   };
   const unexpectedFeature = () => assert.fail('unexpected feature operation in HTTP factory fixture');
   const factory = evaluate('../src/platform/nativeFactory.native.ts', {
-    './nativePasskeys': unavailableNativePasskeys,
     '../notifications/service': { nativeActivityNotifications: { replaceAccountTypes: unexpectedFeature, disableOwner: unexpectedFeature } },
     '../notifications/choices': { nativeNotificationChoices: unexpectedFeature },
     '../custody/accountIdentity': { parseNativeAccountId: unexpectedFeature },
     '../custody/privateAuthentication.ts': privateAuthentication,
     '../portfolio/scopedPortfolioAssets.ts': { createScopedPortfolioAssetReader: unexpectedFeature },
-    './privacyServiceSettings.native': { createNativePrivacyServiceSettings },
     '../../../../source/shared/evmFeeGuard': { assertSynchronousEvmFeeGuard },
     'react-native': { AppState: { currentState: 'active' }, Linking: { openURL: unexpectedFeature } },
     '../crypto/sentryCrypto.native': {

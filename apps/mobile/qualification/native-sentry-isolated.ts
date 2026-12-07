@@ -10,6 +10,9 @@ import type {
 
 export const SENTRY_ISOLATED_CHECK =
   'native isolated Sentry SHAKE service and owner authorization vectors';
+export const requiresIsolatedSentry = (phase: string, scenario: string) =>
+  phase === 'create' && (scenario === 'import' || scenario === 'full_slh');
+
 const SECRET = '37'.repeat(48) + 'df7468cb62f0ff4e6ec27cbe18019216';
 const OWNER_SECRET = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f89fd81fdbb5b94129b14761bdc6bf682';
 const OWNER_PUBLIC = '202122232425262728292a2b2c2d2e2f89fd81fdbb5b94129b14761bdc6bf682';

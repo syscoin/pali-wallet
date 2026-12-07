@@ -403,13 +403,9 @@ test('synthetic smart-account creation error and recovery controls fit short win
           exact: true,
         })
       ).toBeVisible();
-      const ecdsa = buttons
-        .filter({
-          hasText: copy.settings.ecdsaAuthenticator,
-        })
-        .first();
-      await ecdsa.click();
-      const input = page.locator('input').first();
+      const input = page.getByPlaceholder(
+        copy.settings.recoveryAuthenticatorEcdsaOwner
+      );
       await input.fill('invalid-synthetic-address');
       const invalid = page.getByText(copy.settings.invalidAddress, {
         exact: true,

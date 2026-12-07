@@ -28,7 +28,7 @@ import type {
 } from '../custody/sentryKeyManagement';
 import { Button, Card, colors, Header, Row, Screen, styles, Text } from '../ui';
 import { IdlePressable, IdleTextInput } from './IdleActivityBoundary';
-import { NoteBackupPasswordField } from './NoteBackupPasswordField';
+import { BackupPasswordField } from './BackupPasswordField';
 const t = nativeI18n.t.bind(nativeI18n);
 
 type Role = SentryKeySummary['role'];
@@ -693,7 +693,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
                       }}
                     />
                   </View>
-                  <NoteBackupPasswordField
+                  <BackupPasswordField
                     label={t("mobile.sentryViews.privateKey")}
                     value={privateKey}
                     onChange={(value) => {

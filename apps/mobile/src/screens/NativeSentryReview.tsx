@@ -75,7 +75,7 @@ export function NativeSentryReview({ review, controller }: { review: Review; con
   return <SafeAreaView edges={['top', 'bottom']} style={s.root}>
     <KeyboardAvoidingView style={s.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <Screen key={review.id} gap={14} footer={<>
-      <Button title={review.busy || submitting ? t("mobile.noteFlows.reveal.authorizing") : title} disabled={blocked} onPress={() => void approve()} />
+      <Button title={review.busy || submitting ? t("mobile.security.confirming") : title} disabled={blocked} onPress={() => void approve()} />
       <Button title={t(review.handedOff ? "buttons.close" : "buttons.reject")} variant="secondary" onPress={reject} />
     </>}>
     <Header title={title} onBack={reject} />

@@ -43,7 +43,6 @@
       ],
       "./plugins/withMobileSafety.cjs",
       "./plugins/withAndroidTextMetrics.cjs",
-      "./plugins/withNativePasskeys.cjs",
       [
         "expo-sqlite",
         {

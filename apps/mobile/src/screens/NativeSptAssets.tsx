@@ -68,7 +68,7 @@ export function NativeSptAssets({ holdings, chainId, loading, onSend, onReceive,
         onPress={() => { onNavigation?.(); setSelected({ assetGuid: item.assetGuid, symbol: item.symbol }); }} last={index === rows.length - 1} />)}</Card>
       {!rows.length && <Text style={s.muted}>{t('mobile.activityViews.nativeSptAssets.noMatchingTokens')}</Text>}
       {lastPage > 0 && <View style={s.pages}>
-        <Button title={t('mobile.noteFlows.inventory.previous')} variant="secondary" size="compact" disabled={currentPage === 0} onPress={() => setPage(currentPage - 1)} />
+        <Button title={t('mobile.common.previous')} variant="secondary" size="compact" disabled={currentPage === 0} onPress={() => setPage(currentPage - 1)} />
         <Text style={s.muted}>{(currentPage + 1).toLocaleString(nativeI18n.resolvedLanguage)} / {(lastPage + 1).toLocaleString(nativeI18n.resolvedLanguage)}</Text>
         <Button title={t('buttons.next')} variant="secondary" size="compact" disabled={currentPage === lastPage} onPress={() => setPage(currentPage + 1)} />
       </View>}

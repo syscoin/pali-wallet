@@ -17,7 +17,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { isAssetAmountEqualToBalance, toEightDecimalBuilderAmount } from '../../../../source/utils/syscoinAssetAmount';
-import { UTXO_FUNDING_UNAVAILABLE, UTXO_REVIEW_FUNDING_CHANGED, utxoAdmissionNotice } from '../../../../source/shared/utxoSendErrors';
+import { UTXO_FUNDING_UNAVAILABLE, UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED, UTXO_REVIEW_FUNDING_CHANGED, utxoAdmissionNotice } from '../../../../source/shared/utxoSendErrors';
 import { MIN_FUNDING_PROGRESS_PARENTS, type UtxoFundingProgress } from '../../../../source/shared/utxoFundingProgress';
 import { snapshotUtxoRbf } from '../../../../source/shared/utxoTransactionOptions';
 
@@ -96,6 +96,7 @@ function describe(error: unknown): string {
     return t('mobile.sendAssetViews.utxo.thisReviewIsNoLongerAvailableOpenANewReview');
   if (code === 'UTXO_OPTIONS_CHANGED') return t('mobile.sendAssetViews.utxo.transactionOptionsChangedReviewANewQuote');
   if (error && typeof error === 'object' && 'code' in error) {
+    if (error.code === 'UTXO_NETWORK_CATCHING_UP') return t('send.networkCatchingUp');
     if (error.code === 'UTXO_SIGNED_OUTPOINT_PENDING')
       return t('mobile.sendAssetViews.utxo.aSavedTransferUsesTheseFundsCheckItsStatusBefore');
     if (error.code === 'UTXO_POSSIBLE_SENTRY_COLLATERAL')
@@ -117,7 +118,7 @@ export function NativeUtxoSendScreen({
   availableAmount,
   onChangeNetwork,
   draftNotice,
-  onViewTransaction,
+  onViewActivity,
   replacement,
   initialReplacementFeeChoice,
 }: {
@@ -128,7 +129,7 @@ export function NativeUtxoSendScreen({
   availableAmount?: string;
   onChangeNetwork?(draft: Extract<NativeUnsignedSendDraft, { kind: 'utxo' }>): void;
   draftNotice?: string;
-  onViewTransaction?(txid: string): void;
+  onViewActivity?(txid?: string): void;
   replacement?: NativeUtxoReplacement;
   initialReplacementFeeChoice?: UtxoFeeChoice;
   beforeClose?(): Promise<void>;
@@ -164,7 +165,7 @@ export function NativeUtxoSendScreen({
   const busy = phase !== null || closingHardware;
   const [review, setReview] = useState<NativeUtxoReview | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<string | { previousTxid?: string }>('');
   const currentReview = useRef<NativeUtxoReview | null>(null);
   useLayoutEffect(() => {
     currentReview.current = review;
@@ -281,6 +282,10 @@ export function NativeUtxoSendScreen({
           setOutcome({ phase: 'unknown', rateLimited: cause.code === 'UTXO_SUBMISSION_RATE_LIMITED', txid: cause.txid, ...(summary ? { summary } : {}) });
           return;
         }
+        if (operation === 'preparing' && cause?.code === UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED) {
+          setError({ previousTxid: typeof cause.txid === 'string' && /^[0-9a-f]{64}$/.test(cause.txid) ? cause.txid : undefined });
+          return;
+        }
         const code = cause instanceof Error ? cause.message : '';
         setError(replacement && (code === 'NOT_READY' || code === 'CANCELLED')
           ? t(code === 'NOT_READY' ? 'transactions.utxoReplacement.unavailable' : 'transactions.utxoReplacement.reviewExpired')
@@ -389,17 +394,17 @@ export function NativeUtxoSendScreen({
   );
   const footer = outcome ? (
     <View style={s.card}>
-      {onViewTransaction && <Button title={t(outcome.rateLimited ? 'buttons.activity' : 'mobile.sendAssetViews.evm.viewTransaction')} disabled={busy} onPress={() => {
+      {onViewActivity && <Button title={t(outcome.rateLimited ? 'buttons.activity' : 'mobile.sendAssetViews.evm.viewTransaction')} disabled={busy} onPress={() => {
         if (!screenActive.current || inFlight.current || currentOutcome.current !== outcome || currentNetwork.current.network !== network) return;
-        onViewTransaction(outcome.txid);
+        onViewActivity(outcome.txid);
       }} />}
-      <Button title={t('privacy.deposit.done')} variant={onViewTransaction ? 'secondary' : 'primary'} onPress={close} />
+      <Button title={t('mobile.common.done')} variant={onViewActivity ? 'secondary' : 'primary'} onPress={close} />
     </View>
   ) : review ? confirm : (
     <Button
       title={phase === 'opening' ? t('buttons.loading') : phase === 'preparing'
         ? fundingProgress ? t('send.verifyingFundsProgress', fundingProgress)
-          : t(max && !asset ? 'send.verifyingBalance' : 'privacy.deposit.preparing')
+          : t(max && !asset ? 'send.verifyingBalance' : 'mobile.common.preparingReview')
         : t('mobile.smartSendViews.reviewTransfer')}
       busy={busy}
       singleLine
@@ -458,10 +463,17 @@ export function NativeUtxoSendScreen({
             subtitle={subtitle}
             onBack={close}
           />
-          {!!error && (
-            <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.errorText}>
-              {error}
-            </Text>
+          {typeof error === 'object' ? (
+            <View style={s.card} accessibilityLiveRegion="polite">
+              <Notice compact tone="amber" title={t('send.utxoPreviousSubmissionUnconfirmed')} />
+              {error.previousTxid && <Text selectable style={s.address}>{t('send.transactionId')}: {error.previousTxid}</Text>}
+              {onViewActivity && <Button title={t('buttons.activity')} variant="secondary" disabled={busy} onPress={() => {
+                if (!screenActive.current || inFlight.current || currentNetwork.current.network !== network || currentNetwork.current.open !== open) return;
+                leave(() => onViewActivity(error.previousTxid));
+              }} />}
+            </View>
+          ) : !!error && (
+            <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.errorText}>{error}</Text>
           )}
           {ledgerConnection && !ledgerReady && review && !outcome && <Button
             title={t('mobile.accounts.connectLedger')} disabled={busy}
@@ -482,7 +494,7 @@ export function NativeUtxoSendScreen({
                 body={outcome.rateLimited ? t('transactions.replay.rateLimited') : outcome.phase === 'unknown'
                   ? t(replacement ? 'transactions.utxoReplacement.unknown' : 'mobile.sendAssetViews.evm.thisTransactionMayAlreadyHaveBeenSentCheckActivityBefore')
                   : replacement?.mode === 'cancel' ? t('transactions.transactionCancelSubmitted')
-                  : onViewTransaction ? t('mobile.sendAssetViews.evm.viewThisTransactionInActivityToTrackConfirmation') : undefined}
+                  : onViewActivity ? t('mobile.sendAssetViews.evm.viewThisTransactionInActivityToTrackConfirmation') : undefined}
                 tone={outcome.phase === 'unknown' ? 'amber' : undefined}
               />
               <Card>

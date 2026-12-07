@@ -8,7 +8,6 @@ import {
 } from './account';
 import {
   buildECDSAAuthenticator,
-  buildP256WebAuthnAuthenticator,
   buildSLHDSAAuthenticator,
 } from './authenticators';
 import type { SmartAccountAuthenticatorBuildResult } from './authenticators';
@@ -107,29 +106,10 @@ it.each([false, true])(
   'activates the target before uninstalling the old validator (installed %s)',
   (installed) => {
     const value = metadata();
-    const oldAddress = getAddress(
-      getConfiguredAuthenticatorAddress(1, 'p256-webauthn')
-    );
-    value.auth = {
-      module: 'p256-webauthn',
-      validator: oldAddress,
-      data: '0x1234',
-    };
-    const old = {
-      type: 'validator' as const,
-      id: 'p256-webauthn' as const,
-      address: oldAddress,
-      data: '0x1234',
-      config: {
-        publicKey: {
-          x: '0x1',
-          y: '0x2',
-          originHash: '0x3',
-          rpIdHash: '0x4',
-          originLength: 1,
-        },
-      },
-    };
+    const prior = slhTarget();
+    const oldAddress = getAddress(prior.auth.validator);
+    value.auth = prior.auth;
+    const old = prior.metadata.installedModules![0]!;
     value.installedModules = [
       ...(installed ? value.installedModules! : []),
       old,
@@ -264,64 +244,47 @@ it('captures all public target config and execution bytes before caller mutation
   ).toThrow();
 });
 
-it.each(['p256-webauthn', 'composite'] as const)(
-  'preserves %s public targets and exact no-op confirmation',
-  (id) => {
-    const target =
-      id === 'p256-webauthn'
-        ? buildP256WebAuthnAuthenticator({
-            chainId: 1,
-            config: {
-              publicKey: {
-                x: `0x${'11'.repeat(32)}`,
-                y: `0x${'22'.repeat(32)}`,
-                originHash: `0x${'33'.repeat(32)}`,
-                rpIdHash: `0x${'44'.repeat(32)}`,
-                originLength: 52,
-              },
-            },
-          })
-        : (() => {
-            const address = getConfiguredAuthenticatorAddress(1, 'composite');
-            const config = {
-              childValidators: [validator, slhTarget().auth.validator],
-              threshold: 2,
-            };
-            const data = encodeCompositeValidatorInitData(
-              config.childValidators,
-              config.threshold
-            );
-            return {
-              auth: { module: 'composite' as const, validator: address, data },
-              metadata: {
-                installedModules: [
-                  {
-                    address,
-                    config,
-                    data,
-                    id: 'composite' as const,
-                    type: 'validator' as const,
-                  },
-                ],
-              },
-            };
-          })();
-    const current = applied(target);
-    const command = buildSmartAccountValidatorSwitch({
-      accountAddress,
-      chainId: 1,
-      metadata: current,
-      target,
-    });
-    expect(command.executions).toEqual([]);
-    assertSmartAccountValidatorSwitchApplied(command, current);
-    const wrong = applied(target);
-    wrong.installedModules = [{ ...wrong.installedModules![0]!, data: '0x' }];
-    expect(() =>
-      assertSmartAccountValidatorSwitchApplied(command, wrong)
-    ).toThrow();
-  }
-);
+it('preserves composite public targets and exact no-op confirmation', () => {
+  const target = (() => {
+    const address = getConfiguredAuthenticatorAddress(1, 'composite');
+    const config = {
+      childValidators: [validator, slhTarget().auth.validator],
+      threshold: 2,
+    };
+    const data = encodeCompositeValidatorInitData(
+      config.childValidators,
+      config.threshold
+    );
+    return {
+      auth: { module: 'composite' as const, validator: address, data },
+      metadata: {
+        installedModules: [
+          {
+            address,
+            config,
+            data,
+            id: 'composite' as const,
+            type: 'validator' as const,
+          },
+        ],
+      },
+    };
+  })();
+  const current = applied(target);
+  const command = buildSmartAccountValidatorSwitch({
+    accountAddress,
+    chainId: 1,
+    metadata: current,
+    target,
+  });
+  expect(command.executions).toEqual([]);
+  assertSmartAccountValidatorSwitchApplied(command, current);
+  const wrong = applied(target);
+  wrong.installedModules = [{ ...wrong.installedModules![0]!, data: '0x' }];
+  expect(() =>
+    assertSmartAccountValidatorSwitchApplied(command, wrong)
+  ).toThrow();
+});
 
 it('requires target module identity, config and init bytes to agree', () => {
   const target = buildECDSAAuthenticator({
@@ -380,7 +343,7 @@ it('requires target module identity, config and init bytes to agree', () => {
   ).toThrow();
 });
 
-it.each(['ecdsa', 'p256-webauthn', 'slh-dsa', 'composite'] as const)(
+it.each(['ecdsa', 'slh-dsa', 'composite'] as const)(
   'binds the %s builtin target to the configured chain address',
   (id) => {
     const targetFor = (
@@ -392,19 +355,6 @@ it.each(['ecdsa', 'p256-webauthn', 'slh-dsa', 'composite'] as const)(
           config: { owners: [ownerAddress], threshold: 1 },
         });
       if (id === 'slh-dsa') return slhTarget(chainId);
-      if (id === 'p256-webauthn')
-        return buildP256WebAuthnAuthenticator({
-          chainId,
-          config: {
-            publicKey: {
-              x: `0x${'11'.repeat(32)}`,
-              y: `0x${'22'.repeat(32)}`,
-              originHash: `0x${'33'.repeat(32)}`,
-              rpIdHash: `0x${'44'.repeat(32)}`,
-              originLength: 52,
-            },
-          },
-        });
       const address = getConfiguredAuthenticatorAddress(chainId, id);
       const config = {
         childValidators: [validator, slhTarget(chainId).auth.validator],

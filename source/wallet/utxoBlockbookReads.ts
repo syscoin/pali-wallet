@@ -40,11 +40,11 @@ function fundingError(
   });
 }
 
-function parseFundingOutpoints(body: string): Set<string> {
+function parseFundingOutpoints(body: string): Map<string, unknown> {
   const payload = JSON.parse(body);
   const rows: unknown = Array.isArray(payload) ? payload : payload?.utxos;
   if (!Array.isArray(rows)) throw new Error('Invalid funding response');
-  const outpoints = new Set<string>();
+  const outpoints = new Map<string, unknown>();
   for (const row of rows) {
     const { txid, txId, vout } = row ?? {};
     const hash = txid ?? txId;
@@ -61,7 +61,15 @@ function parseFundingOutpoints(body: string): Set<string> {
       vout > 0xffffffff
     )
       throw new Error('Invalid funding response');
-    outpoints.add(`${hash.toLowerCase()}:${vout}`);
+    const point = `${hash.toLowerCase()}:${vout}`;
+    // A duplicate or asset carrier cannot explain native funds on a retry.
+    outpoints.set(
+      point,
+      !outpoints.has(point) &&
+        (row.assetInfo === undefined || row.assetInfo === null)
+        ? row.value
+        : undefined
+    );
   }
   return outpoints;
 }
@@ -226,8 +234,20 @@ export function createOwnedUtxoBlockbookRead(
     return rules.preparationActive;
   }
 
+  let quotedFunding: ReadonlyMap<string, unknown> | undefined;
   return Object.freeze({
     signal,
+    quotedNativeValue(point: string): bigint {
+      const value = quotedFunding?.get(point);
+      if (typeof value === 'number')
+        return Number.isSafeInteger(value) && value > 0
+          ? BigInt(value)
+          : BigInt(0);
+      if (typeof value !== 'string' || !/^[0-9]{1,20}$/.test(value))
+        return BigInt(0);
+      const sats = BigInt(value);
+      return sats <= BigInt('0xffffffffffffffff') ? sats : BigInt(0);
+    },
     assertCurrent: check,
     getP2MRPaymentActive,
     async assertP2MRPaymentActive(genesisHash: string) {
@@ -268,8 +288,10 @@ export function createOwnedUtxoBlockbookRead(
         throw new Error('Invalid owned Blockbook route');
 
       if (wallet && path.startsWith('/api/v2/utxo/')) {
-        const { body } = await readFunding(url);
+        quotedFunding = undefined;
+        const { body, outpoints } = await readFunding(url);
         check();
+        quotedFunding = outpoints;
         return new Response(body);
       }
 

@@ -20,9 +20,3 @@ android {
     }
   }
 }
-
-dependencies {
-  // Use the same OkHttp and Okio API dependencies exported by the app's ReactAndroid pin.
-  implementation 'com.facebook.react:react-android'
-  testImplementation 'junit:junit:4.13.2'
-}

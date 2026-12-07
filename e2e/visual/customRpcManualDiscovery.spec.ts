@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 
 import en from '../../source/assets/locales/en.json';
+import { getBitcoinMainnetNetwork } from '../../source/utils/defaultNetworks';
 import { blockbookRegistrationProof } from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import {
@@ -230,11 +231,11 @@ for (const scenario of scenarios) {
               chainId: 0,
               currency: 'btc',
               default: false,
-              explorer: 'https://btc1.trezor.io/',
+              explorer: getBitcoinMainnetNetwork().explorer,
               kind: 'syscoin',
               label: 'Bitcoin',
               slip44: 0,
-              url: 'https://btc1.trezor.io/',
+              url: getBitcoinMainnetNetwork().url,
               utxoBackendChain: 'main',
             });
             expect(onboarded.stored).toEqual(onboarded.live);

@@ -13,7 +13,7 @@ Beispiele:
 - Rollux- und Syscoin NEVM-dapps
 - ERC-20-, ERC-721- und ERC-1155-Interaktionen
 - EIP-712 typed data-Signatur
-- Erstellung und Ausführung von Passkey Smart Accounts
+- Smart Account erstellen
 
 ## UTXO-Modus
 

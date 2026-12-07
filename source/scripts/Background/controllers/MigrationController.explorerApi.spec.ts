@@ -1,13 +1,29 @@
+import vaultCache from 'state/vaultCache';
 import { INetwork, INetworkType } from 'types/network';
 import { CHAIN_IDS, PALI_NETWORKS_STATE } from 'utils/constants';
 import { chromeStorage } from 'utils/storageAPI';
 
 import MigrationController from './MigrationController';
 
-jest.mock('utils/storageAPI', () => ({
-  chromeStorage: { getItem: jest.fn(), setItem: jest.fn() },
+jest.mock('state/vaultCache', () => ({
+  __esModule: true,
+  default: { clearSlip44FromCache: jest.fn() },
 }));
 
+jest.mock('utils/storageAPI', () => ({
+  chromeStorage: {
+    getItem: jest.fn(),
+    setItem: jest.fn(),
+    setItems: jest.fn(),
+  },
+}));
+
+const RETIRED_BITCOIN = 'https://btc1.trezor.io/';
+const previousBitcoin = () => ({
+  ...PALI_NETWORKS_STATE.syscoin[0],
+  url: RETIRED_BITCOIN,
+  explorer: RETIRED_BITCOIN,
+});
 const LEGACY_API = 'https://eth.blockscout.com/api';
 const ROUTESCAN_API =
   'https://api.routescan.io/v2/network/mainnet/evm/1/etherscan/api';
@@ -34,6 +50,7 @@ describe('built-in explorer API upgrade', () => {
     persisted = new Map([
       ['4.0.0', 'migrated'],
       ['4.0.12', 'migrated'],
+      ['5.0.0', 'migrated'],
     ]);
     jest
       .mocked(chromeStorage.getItem)
@@ -45,9 +62,137 @@ describe('built-in explorer API upgrade', () => {
       .mockImplementation(async (key, value) => {
         persisted.set(key, clone(value));
       });
+    jest.mocked(chromeStorage.setItems).mockImplementation(async (items) => {
+      for (const [key, value] of Object.entries(items))
+        persisted.set(key, clone(value));
+    });
   });
 
   afterEach(() => jest.restoreAllMocks());
+
+  it.each([0, 57])(
+    'moves the installed Bitcoin endpoint once with slip44 %i active and keeps pending submissions bound',
+    async (activeSlip44) => {
+      persisted.set('4.0.72', 'migrated');
+      persisted.delete('5.0.0');
+      const stock = PALI_NETWORKS_STATE.syscoin[0];
+      const previous = previousBitcoin();
+      const state = {
+        vaultGlobal: {
+          activeSlip44,
+          networks: { syscoin: { 0: clone(previous) } },
+          networkTarget: clone(previous),
+        },
+      };
+      const group = {
+        activeNetwork: clone(previous),
+        accounts: { HDAccount: { 0: { label: 'Saved' } } },
+      };
+      persisted.set('state-vault-0', clone(group));
+      const pending = { url: previous.url + 'api/v2/sendtx/' };
+      persisted.set('pali.utxo.signed.records', pending);
+
+      await MigrationController(state);
+
+      expect(state.vaultGlobal.networks.syscoin[0]).toEqual(stock);
+      expect(state.vaultGlobal.networkTarget).toEqual(stock);
+      expect(persisted.get('state-vault-0')).toEqual({
+        ...group,
+        activeNetwork: stock,
+      });
+      expect(persisted.get('state')).toEqual(state);
+      expect(chromeStorage.setItems).toHaveBeenCalledTimes(1);
+      expect(
+        Object.keys(jest.mocked(chromeStorage.setItems).mock.calls[0][0]).sort()
+      ).toEqual(['state', 'state-vault-0']);
+      expect(persisted.get('pali.utxo.signed.records')).toBe(pending);
+      expect(vaultCache.clearSlip44FromCache).toHaveBeenCalledWith(0);
+      expect(persisted.get('5.0.0')).toBe('migrated');
+
+      state.vaultGlobal.networks.syscoin[0] = previous;
+      await MigrationController(state);
+      expect(state.vaultGlobal.networks.syscoin[0]).toEqual(previous);
+      expect(chromeStorage.setItems).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('keeps the current network and retries at startup after a failed Bitcoin storage write', async () => {
+    persisted.set('4.0.72', 'migrated');
+    persisted.delete('5.0.0');
+    const previous = previousBitcoin();
+    const state = {
+      vaultGlobal: { networks: { syscoin: { 0: clone(previous) } } },
+    };
+    persisted.set('state-vault-0', { activeNetwork: clone(previous) });
+    jest
+      .mocked(chromeStorage.setItems)
+      .mockRejectedValueOnce(new Error('Storage unavailable'));
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    await MigrationController(state);
+    expect(state.vaultGlobal.networks.syscoin[0]).toEqual(previous);
+    expect(persisted.has('5.0.0')).toBe(false);
+    expect(vaultCache.clearSlip44FromCache).not.toHaveBeenCalled();
+    await MigrationController(state);
+    expect(state.vaultGlobal.networks.syscoin[0]).toEqual(
+      PALI_NETWORKS_STATE.syscoin[0]
+    );
+    expect(persisted.get('5.0.0')).toBe('migrated');
+  });
+
+  it.each([
+    { label: 'Custom Bitcoin' },
+    { slip44: 1 },
+    { utxoBackendChain: 'test' },
+    { kind: INetworkType.Ethereum },
+  ])(
+    'keeps a customized or different-chain registration %p, including its stale active copy',
+    async (override) => {
+      persisted.set('4.0.72', 'migrated');
+      persisted.delete('5.0.0');
+      const previous = previousBitcoin();
+      const registered = { ...previous, ...override };
+      const state = {
+        vaultGlobal: {
+          activeSlip44: 0,
+          networks: { syscoin: { 0: clone(registered) } },
+        },
+      };
+      persisted.set('state-vault-0', { activeNetwork: previous });
+
+      await MigrationController(state);
+
+      expect(state.vaultGlobal.networks.syscoin[0]).toEqual(registered);
+      expect(persisted.get('state-vault-0')).toEqual({
+        activeNetwork: previous,
+      });
+      expect(chromeStorage.setItems).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['url', 'explorer'] as const)(
+    'keeps an edited Bitcoin %s and updates the remaining stock field',
+    async (field) => {
+      persisted.set('4.0.72', 'migrated');
+      persisted.delete('5.0.0');
+      const previous = previousBitcoin();
+      const registered = {
+        ...previous,
+        [field]: 'https://blockbook.btc.zelcore.io/',
+      };
+      const state = {
+        vaultGlobal: { networks: { syscoin: { 0: registered } } },
+      };
+      // The active group's snapshot can precede the network settings edit.
+      persisted.set('state-vault-0', { activeNetwork: previous });
+      await MigrationController(state);
+      const expected = {
+        ...PALI_NETWORKS_STATE.syscoin[0],
+        [field]: registered[field],
+      };
+      expect(state.vaultGlobal.networks.syscoin[0]).toEqual(expected);
+      expect(persisted.get('state-vault-0').activeNetwork).toEqual(expected);
+    }
+  );
 
   it('updates every saved built-in Ethereum copy and preserves all other wallet data', async () => {
     const network = builtInEthereum();

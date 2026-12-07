@@ -60,7 +60,7 @@ it('keeps interactive authenticators outside local ECDSA capability', () => {
     getSmartAccountLocalEcdsaOwners(
       {
         ...metadata,
-        auth: { ...metadata.auth, module: 'p256-webauthn' },
+        auth: { ...metadata.auth, module: 'slh-dsa' },
       } as ISmartAccountMetadata,
       owner
     )

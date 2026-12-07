@@ -81,7 +81,7 @@ function request(
     assertBeforeAuthentication: jest.fn(async () => undefined),
     ports: {
       ecdsa: { localOwners: inventory, signActionHash },
-      p256WebAuthn: null,
+
       slhDsa: null,
     },
   };
@@ -168,7 +168,7 @@ it('counts each canonical owner address once and keeps the first alias without f
   expect(
     canSignSmartAccountActionHash(missing.smartAccount, {
       ecdsa: missing.ports.ecdsa.localOwners,
-      p256WebAuthn: false,
+
       slhDsa: false,
     })
   ).toBe(false);

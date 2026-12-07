@@ -35,10 +35,10 @@ Esta página documenta comportamiento que las dapps deben tener en cuenta.
 
 `eth_subscribe` y `eth_unsubscribe` no están admitidos. Usa un proveedor RPC WebSocket dedicado para suscripciones de cadena en tiempo real.
 
-## Passkeys
+## Cuentas inteligentes
 
-- El soporte de cuenta inteligente passkey depende de la configuración de fábrica para la cadena activa.
-- Las llamadas de despliegue de contrato no están admitidas mediante passkey `wallet_sendCalls`.
+- La red debe admitir la fábrica y los módulos que necesita la cuenta.
+- `wallet_sendCalls` no admite el despliegue de contratos.
 - `policyText` es metadato de billetera y texto mostrado, no aplicación on-chain.
 - El modo sponsor requerido depende de disponibilidad del servicio sponsor y validación de prueba.
 

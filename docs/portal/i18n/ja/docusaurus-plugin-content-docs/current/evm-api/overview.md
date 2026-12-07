@@ -15,7 +15,7 @@ PaliのEVMプロバイダーは`window.ethereum`を通じて公開され、標�
 | 権限 | `wallet_requestPermissions`, `wallet_getPermissions`, `wallet_revokePermissions` |
 | アセット | `wallet_watchAsset` |
 | バッチ | `wallet_sendCalls`, `wallet_getCapabilities` |
-| Passkeys | `wallet_prepareSmartAccount` |
+| スマートアカウント | `wallet_prepareSmartAccount` |
 
 ## プロバイダーリクエストの形
 

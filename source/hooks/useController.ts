@@ -13,11 +13,12 @@ import {
 } from './controllerStatus';
 
 export const useController = () => {
-  const { isUnlocked, isLoading, connectionUnavailable } = useSyncExternalStore(
-    subscribeControllerStatus,
-    getControllerStatus,
-    getControllerStatus
-  );
+  const { isUnlocked, isLoading, connectionUnavailable, resumeCheck } =
+    useSyncExternalStore(
+      subscribeControllerStatus,
+      getControllerStatus,
+      getControllerStatus
+    );
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -87,6 +88,7 @@ export const useController = () => {
   return {
     controllerEmitter,
     connectionUnavailable,
+    resumeCheck,
     isUnlocked,
     isLoading,
     handleWalletLockedError,
