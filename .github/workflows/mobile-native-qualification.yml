@@ -91,9 +91,7 @@ env:
 jobs:
   ios:
     name: ${{ inputs.full_slh && 'iOS full SLH fixture protected-storage refusal (no durability claim)' || 'iOS Simulator HTTP, crypto and protected-storage refusal' }}
-    # The hosted Sentry signing check needs the 14 GB simulator runner.
-    # Keep the separately dispatched full SLH profile on ARM.
-    runs-on: ${{ inputs.full_slh && 'macos-26' || 'macos-26-intel' }}
+    runs-on: macos-26
     timeout-minutes: 90
     defaults:
       run:
