@@ -114,3 +114,55 @@ test('ordinary oversized calldata and unbounded fee are rejected before requesti
     /integer amount/
   );
 });
+
+test('stored approval checks both standard and compact sealed receipts', async () => {
+  const expected = {
+    guestSha256: manifest.guestSha256,
+    sender,
+    recipient: sealed.to,
+    rotation: 0,
+    feeLimit: '13056',
+    successor: snapshot.installedCommitment,
+  };
+  for (const large of [false, true]) {
+    let compact = 0;
+    const p = paired((method, params) => {
+      if (method === 'zks_getPrivatePaymentProfile') return profile;
+      if (method === 'zks_getPrivatePaymentAccount') return snapshot;
+      assert.deepEqual(params, [id]);
+      if (method === 'eth_getTransactionReceipt')
+        return large
+          ? { ...sealed, logs: [{ data: '0x' + '65'.repeat(39000) }] }
+          : sealed;
+      assert.equal(method, 'zks_getPrivatePaymentReceipt');
+      compact++;
+      return sealed;
+    });
+    assert.equal((await p.lookupStatus(id, expected)).sealed, true);
+    assert.equal(compact, large ? 1 : 0);
+    for (const wrong of [
+      { guestSha256: word('fc') },
+      { successor: word('21') },
+      { feeLimit: '13055' },
+      { recipient: sender },
+    ]) {
+      await assert.rejects(p.lookup(id, { ...expected, ...wrong }), /differs/);
+    }
+  }
+});
+test('ordinary wallet accepts a valid EIP-55 recipient and rejects an incorrect checksum locally', async () => {
+  let requests = 0;
+  const p = paired(() => {
+    requests++;
+    throw Error('Reached the pinned node');
+  });
+  const checksummed = '0x5Aeda56215b167893e80B4fE645BA6d5Bab767DE';
+  await assert.rejects(p.review(checksummed, '0', '0x', '1'), /checksum/);
+  assert.equal(requests, 0);
+  const { getAddress } = await import('ethers');
+  await assert.rejects(
+    p.review(getAddress(checksummed.toLowerCase()), '0', '0x', '1'),
+    /Reached the pinned node/
+  );
+  assert.equal(requests, 1);
+});

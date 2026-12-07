@@ -1,3 +1,5 @@
+import { getAddress, toQuantity } from 'ethers';
+
 import { boundedStreamResponseText } from '../shared/boundedHttp.ts';
 
 import {
@@ -12,6 +14,14 @@ const marker =
   '0x758b3df79f0fdb1b63c5f8c924843ff083a27571457689eea1633e4e2d93f9f3';
 const word = /^0x[0-9a-f]{64}$/;
 const address = /^0x[0-9a-f]{40}$/;
+export type OrdinaryApproval = {
+  feeLimit: string;
+  guestSha256: string;
+  recipient: string;
+  rotation: number;
+  sender: string;
+  successor: string;
+};
 type OrdinaryReceipt =
   | { id: string; pending: true }
   | {
@@ -155,8 +165,25 @@ export function pairOrdinaryProfile(
       installed: s.installedCommitment as string | null,
     };
   }
-  async function receipt(id: string) {
-    const r = await rpc('eth_getTransactionReceipt', [id]);
+  async function receipt(id: string, expected?: OrdinaryApproval) {
+    if (expected) {
+      check(
+        expected.guestSha256 === pins.guestSha256 &&
+          expected.sender === account.sender &&
+          address.test(expected.recipient) &&
+          word.test(expected.successor) &&
+          Number.isSafeInteger(expected.rotation) &&
+          expected.rotation >= 0,
+        'Approved guest or sender differs from the saved payment.'
+      );
+    }
+    let r;
+    try {
+      r = await rpc('eth_getTransactionReceipt', [id]);
+    } catch {
+      // Event logs can exceed the mobile response budget. The compact endpoint reads the same sealed receipt.
+      r = await rpc('zks_getPrivatePaymentReceipt', [id]);
+    }
     if (r === null) return null;
     check(
       r?.transactionHash === id &&
@@ -172,24 +199,49 @@ export function pairOrdinaryProfile(
     quantity(r.blockNumber);
     const fee = quantity(r.gasUsed) * quantity(r.effectiveGasPrice);
     const after = await snapshot(r.blockNumber, r.blockHash);
-    return { r, fee, after };
+    if (expected) {
+      const next = expected.rotation + 1;
+      check(
+        r.to === expected.recipient &&
+          fee <= inputAmount(expected.feeLimit) &&
+          after.nonce >= next &&
+          (after.nonce > next || after.installed === expected.successor),
+        'Receipt differs from the approved call.'
+      );
+    }
+    return { r, fee };
+  }
+  async function lookupStatus(id: string, expected?: OrdinaryApproval) {
+    check(word.test(id), 'Invalid signed transaction ID.');
+    await head();
+    const stored = await receipt(id, expected);
+    if (!stored)
+      return {
+        sealed: false,
+        text: 'The ordinary node has no sealed receipt for this transaction.',
+      };
+    const { r, fee } = stored;
+    const report =
+      'Sealed at block ' +
+      quantity(r.blockNumber) +
+      ' · Action ' +
+      (r.status === '0x1' ? 'succeeded' : 'reverted') +
+      ' · Fee ' +
+      fee +
+      ' · Block ' +
+      r.blockHash;
+    return {
+      sealed: true,
+      text: expected
+        ? report
+        : report + ' · Earlier record contains only the signed ID.',
+    };
   }
   return {
     genesis,
-    async lookup(id: string) {
-      check(word.test(id), 'Invalid signed transaction ID.');
-      await head();
-      const stored = await receipt(id);
-      return stored
-        ? 'Sealed at block ' +
-            quantity(stored.r.blockNumber) +
-            ' · Action ' +
-            (stored.r.status === '0x1' ? 'succeeded' : 'reverted') +
-            ' · Fee ' +
-            stored.fee +
-            ' · Block ' +
-            stored.r.blockHash
-        : 'The ordinary node has no sealed receipt for this transaction.';
+    lookupStatus,
+    async lookup(id: string, expected?: OrdinaryApproval) {
+      return (await lookupStatus(id, expected)).text;
     },
     async review(
       recipient: string,
@@ -197,6 +249,11 @@ export function pairOrdinaryProfile(
       calldata: string,
       cap: string
     ) {
+      check(
+        /^0x[0-9a-fA-F]{40}$/.test(recipient),
+        'Invalid native call recipient.'
+      );
+      recipient = getAddress(recipient).toLowerCase();
       check(
         address.test(recipient) && !/^0x0{36}/.test(recipient),
         'Invalid native call recipient.'
@@ -226,12 +283,39 @@ export function pairOrdinaryProfile(
         verifyStateGas: BigInt(183600),
         sendExecutionGas: BigInt(120000),
       };
-      const checkFee = (base: string, gasLimit: bigint) => {
-        const unitCap = maxFee / gasLimit;
+      const quotes = new Map<string, boolean>();
+      const checkFee = async (
+        at: Awaited<ReturnType<typeof head>>,
+        limits: bigint[]
+      ) => {
+        const base = quantity(at.baseFeePerGas);
+        const eligible = limits.filter(
+          (limit) => maxFee / limit >= base && maxFee / limit >= tx.tip
+        );
         check(
-          unitCap >= quantity(base) && unitCap >= tx.tip,
+          eligible.length,
           'Maximum total fee is too low for the current block.'
         );
+        for (const limit of eligible) {
+          const key = at.blockHash + '/' + limit;
+          if (!quotes.has(key)) {
+            const budget = await rpc('zks_checkPrivatePaymentBudget', [
+              at.blockNumber,
+              toQuantity(limit),
+              toQuantity(maxFee),
+              toQuantity(tx.tip),
+              toQuantity((calldata.length - 2) / 2),
+            ]);
+            check(
+              budget?.blockHash === at.blockHash &&
+                typeof budget.ok === 'boolean',
+              'Unexpected block for payment resource quote.'
+            );
+            quotes.set(key, budget.ok);
+          }
+          if (quotes.get(key)) return;
+        }
+        throw Error('The current fee schedule cannot admit this call.');
       };
       const authorization = await preparePrivateOwnerSignature(
         host,
@@ -239,10 +323,11 @@ export function pairOrdinaryProfile(
         before.nonce,
         before.installed,
         tx,
-        (limit) => checkFee(parent.baseFeePerGas, limit)
+        (limit) => checkFee(parent, limit)
       );
-      checkFee(parent.baseFeePerGas, authorization.gasLimit);
+      await checkFee(parent, [authorization.gasLimit]);
       const summary = {
+        guestSha256: pins.guestSha256 as string,
         sender: account.sender,
         recipient,
         amount,
@@ -263,7 +348,7 @@ export function pairOrdinaryProfile(
           onSigned?: (id: string) => Promise<void>
         ): Promise<OrdinaryReceipt> {
           const latest = await head();
-          checkFee(latest.baseFeePerGas, authorization.gasLimit);
+          await checkFee(latest, [authorization.gasLimit]);
           // Unrelated blocks can seal while the user reviews the signed call.
           const current = await snapshot(latest.blockNumber, latest.blockHash);
           check(
@@ -280,17 +365,9 @@ export function pairOrdinaryProfile(
             id === signed.id,
             'Ordinary node returned a different transaction ID.'
           );
-          const stored = await receipt(id);
+          const stored = await receipt(id, summary);
           if (!stored) return { pending: true as const, id: signed.id };
-          const { r, fee, after } = stored;
-          check(
-            r.to === recipient &&
-              fee <= maxFee &&
-              after.nonce >= before.nonce + 1 &&
-              (after.nonce > before.nonce + 1 ||
-                after.installed === authorization.successor),
-            'Receipt differs from the approved call.'
-          );
+          const { r, fee } = stored;
           return {
             id: signed.id,
             success: r.status === '0x1',

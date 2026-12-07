@@ -243,7 +243,7 @@ export async function preparePrivateOwnerSignature(
   nonce: number,
   installed: string | null,
   payment: OwnerPayment,
-  checkMinimumFee?: (gasLimit: bigint) => void
+  checkFeeOptions?: (gasLimits: bigint[]) => Promise<void>
 ) {
   host.current();
   const current = await account.owner(nonce),
@@ -271,7 +271,10 @@ export async function preparePrivateOwnerSignature(
   const gasFor = (signatureLength: number) =>
     ordinaryPaymentGasLimit(tx, key, 48 + signatureLength);
   // Reject an impossible cap before consuming a one-shot leaf for the review.
-  if (checkMinimumFee) checkMinimumFee(gasFor(548));
+  if (checkFeeOptions) {
+    const options = 'sign' in current ? [5777] : [548, 564, 580, 5777];
+    await checkFeeOptions(options.map(gasFor));
+  }
   const reserved = await account.reserve(
     nonce,
     current.publicKey,
