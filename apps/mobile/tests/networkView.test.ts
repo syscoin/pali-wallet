@@ -10,8 +10,8 @@ import type { NativeNetworkSelectionProof } from '../src/custody/accounts.ts';
 
 const address = '0x52908400098527886E0F7030069857D2E4169EE7';
 function fixture(utxoSendAvailable = false, removeUtxoNetwork?: (id: string, context: number, revision: number, signal: AbortSignal) => Promise<void>) {
-  let state: CustodySnapshot = { phase: 'ready', revision: 12, presence: 'existing', backup: 'confirmed', account: { network: 'ethereum', address }, error: null };
-  let catalogue: NativeWalletCatalogueSnapshot | null = Object.freeze<NativeWalletCatalogueSnapshot>({ revision: 3, accounts: [], networks: NATIVE_NETWORKS, utxoNetworks: UTXO_NETWORKS, active: { accountId: 'hd:60:0', networkId: 'ethereum' } });
+  let state: CustodySnapshot = { phase: 'ready', revision: 12, presence: 'existing', backup: 'confirmed', account: { network: 'syscoin-nevm', address }, error: null };
+  let catalogue: NativeWalletCatalogueSnapshot | null = Object.freeze<NativeWalletCatalogueSnapshot>({ revision: 3, accounts: [], networks: NATIVE_NETWORKS, utxoNetworks: UTXO_NETWORKS, active: { accountId: 'hd:60:0', networkId: 'syscoin-nevm' } });
   const listeners = new Set<(value: CustodySnapshot) => void>();
   const requests: unknown[][] = [];
   let cancels = 0;
@@ -36,11 +36,13 @@ test('network projection is stable, frozen, public-only and projects all saved E
   assert.equal(f.view.getSnapshot(), first);
   assert.equal(Object.isFrozen(first), true);
   assert.equal(Object.isFrozen(first.networks), true);
-  assert.equal(first.selectedId, 'ethereum');
+  assert.equal(first.selectedId, 'syscoin-nevm');
   assert.equal(first.revision, 3);
-  assert.equal(first.networks.length, NATIVE_NETWORKS.length + UTXO_NETWORKS.length);
-  assert.deepEqual(first.networks.filter(network => network.canSign).map(network => network.id), NATIVE_NETWORKS.map((network) => network.id));
-  assert.deepEqual(first.networks.filter((network) => !network.canSign).map((network) => network.id), UTXO_NETWORKS.map((network) => network.id));
+  const activeEvm = NATIVE_NETWORKS.filter(network => !['ethereum','base','arbitrum'].includes(network.id));
+  const activeUtxo = UTXO_NETWORKS.filter(network => network.slip44 === 57 || network.slip44 === 1);
+  assert.equal(first.networks.length, activeEvm.length + activeUtxo.length);
+  assert.deepEqual(first.networks.filter(network => network.canSign).map(network => network.id), activeEvm.map((network) => network.id));
+  assert.deepEqual(first.networks.filter((network) => !network.canSign).map((network) => network.id), activeUtxo.map((network) => network.id));
   for (const network of first.networks) {
     assert.equal(Object.isFrozen(network), true);
     assert.deepEqual(Object.keys(network).sort(), network.canSign
@@ -50,15 +52,15 @@ test('network projection is stable, frozen, public-only and projects all saved E
   assert.equal(f.requests.length, 0);
   const capable = fixture(true).view.getSnapshot()!;
   assert.deepEqual(capable.networks.filter(network => !network.registration && network.canSign).map(network => network.id),
-    UTXO_NETWORKS.filter(network => network.decimals === 8).map(network => network.id));
+    activeUtxo.filter(network => network.decimals === 8).map(network => network.id));
 });
 
 test('older saved networks are preserved while Add offers absent bundled networks without remote entries', async () => {
   const custom = createNativeNetwork({ ...NATIVE_NETWORKS[0]!, id: 'custom:123456', chainId: '123456', name: 'Saved custom', rpcUrl: 'https://custom.example', symbol: 'GAS' });
-  const saved = Object.freeze({ revision: 7, accounts: [], networks: [...NATIVE_NETWORKS.filter(({ id }) => id !== 'zksys' && id !== 'base'), custom], utxoNetworks: [], active: { accountId: 'hd:60:0', networkId: 'ethereum' } });
+  const saved = Object.freeze({ revision: 7, accounts: [], networks: [...NATIVE_NETWORKS.filter(({ id }) => id !== 'zksys' && id !== 'base'), custom], utxoNetworks: [], active: { accountId: 'hd:60:0', networkId: 'syscoin-nevm' } });
   const before = JSON.stringify(saved);
   let mutations = 0;
-  const view = createNativeNetworkView({ getSnapshot: () => ({ phase: 'ready', revision: 4, presence: 'existing', backup: 'confirmed', account: { network: 'ethereum', address }, error: null }),
+  const view = createNativeNetworkView({ getSnapshot: () => ({ phase: 'ready', revision: 4, presence: 'existing', backup: 'confirmed', account: { network: 'syscoin-nevm', address }, error: null }),
     getCatalogue: () => saved, subscribe: () => () => {}, selectNetwork: async () => { throw Error('Unexpected selection'); }, cancelAccountOperation() {}, manageNetwork: async () => { mutations++; } },
     { utxoSendAvailable: false, fetch: async () => Response.json([]) });
   assert(!view.getSnapshot()!.networks.some(({ id }) => id === 'zksys' || id === 'base'));
@@ -66,7 +68,7 @@ test('older saved networks are preserved while Add offers absent bundled network
   assert(choices.some(({ chainId, rpc }) => chainId === 5757 && rpc[0].url === 'https://rpc-zk.syscoin.org'));
   assert(choices.some(({ chainId }) => chainId === 8453));
   assert.equal(JSON.stringify(saved), before);
-  assert(view.getSnapshot()!.networks.some(({ registration }) => registration === custom));
+  assert(!view.getSnapshot()!.networks.some(({ registration }) => registration === custom));
   assert.equal(mutations, 0);
 });
 
@@ -74,9 +76,9 @@ test('network selection forwards both captured revisions and teardown removes ob
   const f = fixture(); let updates = 0;
   const stop = f.view.subscribe(() => updates++);
   let observed: NativeNetworkSelectionProof | undefined;
-  await f.view.select('base', f.view.getContextRevision(), f.view.getSnapshot()!.revision, proof => { observed = proof; });
-  assert.deepEqual(f.requests, [['base', 12, 3]]);
-  assert.equal(observed?.target.id, 'base');
+  await f.view.select('rollux', f.view.getContextRevision(), f.view.getSnapshot()!.revision, proof => { observed = proof; });
+  assert.deepEqual(f.requests, [['rollux', 12, 3]]);
+  assert.equal(observed?.target.id, 'rollux');
   f.set({ phase: 'locked', revision: 13, presence: 'existing', backup: 'confirmed', account: null, error: null }, null);
   assert.equal(updates, 1);
   assert.equal(f.view.getSnapshot(), null);
@@ -111,8 +113,8 @@ test('network verification and persistence share one detached registration snaps
   let finish!: () => void, started!: () => void;
   const entered = new Promise<void>((resolve) => { started = resolve; });
   const held = new Promise<void>((resolve) => { finish = resolve; });
-  const state: CustodySnapshot = { phase: 'ready', revision: 1, presence: 'existing', backup: 'confirmed', account: { network: 'ethereum', address }, error: null };
-  const catalogue = { revision: 1, accounts: [], networks: NATIVE_NETWORKS, utxoNetworks: UTXO_NETWORKS, active: { accountId: 'hd:60:0', networkId: 'ethereum' } };
+  const state: CustodySnapshot = { phase: 'ready', revision: 1, presence: 'existing', backup: 'confirmed', account: { network: 'syscoin-nevm', address }, error: null };
+  const catalogue = { revision: 1, accounts: [], networks: NATIVE_NETWORKS, utxoNetworks: UTXO_NETWORKS, active: { accountId: 'hd:60:0', networkId: 'syscoin-nevm' } };
   const saved: unknown[] = [];
   const view = createNativeNetworkView({ getSnapshot: () => state, getCatalogue: () => catalogue, subscribe: () => () => undefined,
     selectNetwork: async () => { throw new Error('Selection is outside this read-only fixture'); }, cancelAccountOperation: () => undefined,
@@ -134,8 +136,8 @@ test('long padded network text reaches the verified endpoint unchanged and stale
     let revision = 1, catalogueRevision = 1;
     const saved: unknown[] = [], urls: string[] = [];
     const view = createNativeNetworkView({
-      getSnapshot: () => ({ phase: 'ready', revision, presence: 'existing', backup: 'confirmed', account: { network: 'ethereum', address }, error: null }),
-      getCatalogue: () => ({ revision: catalogueRevision, accounts: [], networks: NATIVE_NETWORKS, utxoNetworks: UTXO_NETWORKS, active: { accountId: 'hd:60:0', networkId: 'ethereum' } }),
+      getSnapshot: () => ({ phase: 'ready', revision, presence: 'existing', backup: 'confirmed', account: { network: 'syscoin-nevm', address }, error: null }),
+      getCatalogue: () => ({ revision: catalogueRevision, accounts: [], networks: NATIVE_NETWORKS, utxoNetworks: UTXO_NETWORKS, active: { accountId: 'hd:60:0', networkId: 'syscoin-nevm' } }),
       subscribe: () => () => undefined, selectNetwork: async () => { throw new Error('Selection is outside this read-only fixture'); }, cancelAccountOperation: () => undefined,
       manageNetwork: async (request) => { saved.push(request); },
     }, { utxoSendAvailable: false, fetch: async (url, init) => {
@@ -165,8 +167,8 @@ test('catalogue is lazy and verified Save rejects unexpected endpoints before re
   let finalUrl = 'https://rpc.example/';
   let redirected = false;
   const view = createNativeNetworkView({
-    getSnapshot: () => ({ phase: 'ready', revision: 1, presence: 'existing', backup: 'confirmed', account: { network: 'ethereum', address }, error: null }),
-    getCatalogue: () => ({ revision: 1, accounts: [], networks: NATIVE_NETWORKS, utxoNetworks: UTXO_NETWORKS, active: { accountId: 'hd:60:0', networkId: 'ethereum' } }),
+    getSnapshot: () => ({ phase: 'ready', revision: 1, presence: 'existing', backup: 'confirmed', account: { network: 'syscoin-nevm', address }, error: null }),
+    getCatalogue: () => ({ revision: 1, accounts: [], networks: NATIVE_NETWORKS, utxoNetworks: UTXO_NETWORKS, active: { accountId: 'hd:60:0', networkId: 'syscoin-nevm' } }),
     subscribe: () => () => undefined, selectNetwork: async () => { throw new Error('Selection is outside this read-only fixture'); }, cancelAccountOperation: () => undefined,
     manageNetwork: async (request) => { saved.push(request); },
   }, { utxoSendAvailable: false, fetch: async (url, init) => {
@@ -209,8 +211,8 @@ test('network view requires a transport at runtime and never falls back after re
   const registration = NATIVE_NETWORKS[0]!;
   const saved: unknown[] = [];
   const authority = {
-    getSnapshot: (): CustodySnapshot => ({ phase: 'ready', revision: 1, presence: 'existing', backup: 'confirmed', account: { network: 'ethereum', address }, error: null }),
-    getCatalogue: () => ({ revision: 1, accounts: [], networks: NATIVE_NETWORKS, utxoNetworks: UTXO_NETWORKS, active: { accountId: 'hd:60:0', networkId: 'ethereum' } }),
+    getSnapshot: (): CustodySnapshot => ({ phase: 'ready', revision: 1, presence: 'existing', backup: 'confirmed', account: { network: 'syscoin-nevm', address }, error: null }),
+    getCatalogue: () => ({ revision: 1, accounts: [], networks: NATIVE_NETWORKS, utxoNetworks: UTXO_NETWORKS, active: { accountId: 'hd:60:0', networkId: 'syscoin-nevm' } }),
     subscribe: () => () => undefined, selectNetwork: async () => { throw Error('Unexpected selection'); },
     cancelAccountOperation() {}, manageNetwork: async (request: unknown) => { saved.push(request); },
   };

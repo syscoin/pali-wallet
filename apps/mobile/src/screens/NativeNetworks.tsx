@@ -72,7 +72,7 @@ function NetworkSuggestions({ query, onQuery, load, networks, busy, onChoose }: 
   }, [attempt, load, searching]);
   const candidates = useMemo(() => {
     const saved = new Set(networks.map((network) => network.registration?.chainId));
-    return withBundledNativeNetworkSuggestions(result.status === 'ready' ? result.chains : [])
+    return withBundledNativeNetworkSuggestions(result.status === 'ready' ? result.chains : [], true)
       .filter((chain) => !saved.has(String(chain.chainId)));
   }, [networks, result]);
   const matches = useMemo(() => rankChainSuggestions(candidates, query), [candidates, query]);
