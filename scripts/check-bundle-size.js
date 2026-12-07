@@ -53,7 +53,9 @@ const budget = {
   // to the 12.20 MB package. Reserve 10 KB; startup and RPC caps stay fixed.
   // Bounded artwork/Blockbook responses and retained activity/disclosure fixes
   // add 7,288 bytes at b36a1116b: 12,217,155 total. Startup/RPC caps stay fixed.
-  package: 12220000,
+  // The additional SHAKE WASM and loader occupy 42,727 bytes. With suite
+  // selection and key isolation, the production package measures 12,265,682.
+  package: 12270000,
 };
 const allFiles = (root) =>
   fs.readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
