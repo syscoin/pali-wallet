@@ -58,13 +58,15 @@ test('special report paths cannot block collection or follow a link outside the 
     const child = spawnSync(process.execPath, ['--import', require.resolve('../scripts/register-shared-test-dependencies.mjs'), '-e', `
       const assert = require('node:assert/strict');
       const { captureIosLaunchReports } = require(${JSON.stringify(require.resolve('./ios-launch-reports.cjs'))});
+      const started = performance.now();
       let count = 0;
       captureIosLaunchReports(require('node:fs'), process.argv[1], 'import', (value) => {
         count++;
         assert.deepEqual(value.reports.map(({ availability }) => availability), ['unavailable', 'unavailable']);
       });
       assert.equal(count, 1);
-    `, container], { timeout: 2000, encoding: 'utf8' });
+      assert(performance.now() - started < 2000, 'diagnostic reads took too long');
+    `, container], { timeout: 30_000, encoding: 'utf8' });
     assert.equal(child.error, undefined, 'diagnostics must not wait for a FIFO writer');
     assert.equal(child.status, 0, child.stderr);
   } finally { fs.rmSync(container, { recursive: true, force: true }); }
