@@ -13,7 +13,7 @@ export function createNativeSentryCryptoExecutor(): RunSentryCrypto {
   }, async (job, assertCurrent) => {
     await ensureNativeCryptoReady();
     assertCurrent();
-    const { runNativeSentryCrypto } = await import('../../modules/pali-private-prover');
+    const { runNativeSentryCrypto } = await import('../../modules/pali-sentry-crypto');
     assertCurrent();
     return runNativeSentryCrypto(job, assertCurrent);
   });

@@ -147,7 +147,15 @@ afterEach(() => jest.restoreAllMocks());
 describe.each(['authenticator', 'initialAuthenticator', 'policy'])(
   'smart-account creation %s validation',
   (field) => {
-    it.each(['future-validator', 'SLH-DSA', undefined, 0, true, {}])(
+    it.each([
+      'p256-webauthn',
+      'future-validator',
+      'SLH-DSA',
+      undefined,
+      0,
+      true,
+      {},
+    ])(
       'rejects unsupported or missing id %p before allocating a default account',
       async (id) => {
         const authenticator = id === undefined ? {} : { id };
@@ -209,21 +217,24 @@ describe.each(['authenticator', 'initialAuthenticator', 'policy'])(
   }
 );
 
-it('permits an explicitly requested default ECDSA account', async () => {
-  mockRequest = { authenticator: { id: 'ecdsa' } };
-  render(<PrepareSmartAccount />);
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'buttons.confirm' }));
-  });
+it.each([{}, { authenticator: { id: 'ecdsa' } }])(
+  'prepares a wallet-owned ECDSA account for %j',
+  async (request) => {
+    mockRequest = request;
+    render(<PrepareSmartAccount />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'buttons.confirm' }));
+    });
 
-  expect(mockEmitter.mock.calls.map(([[, method]]) => method)).toEqual([
-    'createSmartAccount',
-    'setAccount',
-    'connect',
-  ]);
-  expect(window.close).toHaveBeenCalledTimes(1);
-  expect(dispatchBackgroundEvent).toHaveBeenCalledTimes(1);
-});
+    expect(mockEmitter.mock.calls.map(([[, method]]) => method)).toEqual([
+      'createSmartAccount',
+      'setAccount',
+      'connect',
+    ]);
+    expect(window.close).toHaveBeenCalledTimes(1);
+    expect(dispatchBackgroundEvent).toHaveBeenCalledTimes(1);
+  }
+);
 
 describe.each(['authenticator', 'initialAuthenticator', 'policy'])(
   'smart-account creation %s ECDSA threshold policy',

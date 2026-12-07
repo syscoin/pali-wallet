@@ -16,6 +16,6 @@ Si vous migrez depuis une ancienne version de Pali, le chemin le plus sûr consi
 8. Définissez un nouveau mot de passe de portefeuille.
 9. Vérifiez vos comptes et réseaux attendus.
 
-## Comptes passkey après migration
+## Comptes intelligents
 
-Les comptes intelligents passkey sont plus récents que les anciens docs. Si vous avez utilisé des comptes passkey et que les métadonnées locales manquent, utilisez le flux de récupération passkey dans Settings. La récupération peut exiger le même credential d'authenticator et, pour certaines politiques de sponsor requises, l'URL du service de sponsor.
+Si les données locales d’un compte intelligent manquent, ouvrez la récupération des comptes intelligents dans les réglages. Pour approuver de nouvelles opérations, vous devez disposer du signataire actif ou avoir configuré une récupération par gardiens.

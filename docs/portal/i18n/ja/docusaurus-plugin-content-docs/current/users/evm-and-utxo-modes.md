@@ -13,7 +13,7 @@ EVMモードは`window.ethereum`を使用するdapps向けです。MetaMaskス�
 - RolluxおよびSyscoin NEVM dapps
 - ERC-20、ERC-721、ERC-1155の操作
 - EIP-712 typed data署名
-- passkeyスマートアカウントの作成と実行
+- スマートアカウントを作成
 
 ## UTXOモード
 

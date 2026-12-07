@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const ts = require('typescript');
+
 const { projectLocale } = require('../source/config/loaders/localeProjection');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -28,7 +29,6 @@ for (const lng of LANGS) {
 const enFlat = flatten(locales.en);
 const enKeys = new Set(Object.keys(enFlat));
 const extensionBase = flatten(projectLocale(locales.en, 'base'));
-const extensionPrivacy = flatten(projectLocale(locales.en, 'privacy'));
 const missingFromBundle = [];
 
 // --- Collect source files ---
@@ -78,7 +78,6 @@ for (const file of files) {
   const extensionScreen =
     /^source\/(pages|components|containers|routers)\//.test(relative) &&
     !/\.(?:spec|test)\.[jt]sx?$|\/__(?:tests|mocks)__\//.test(relative);
-  const privacyScreen = relative.startsWith('source/pages/Privacy/');
   const src = fs.readFileSync(file, 'utf8');
   const sourceFile = ts.createSourceFile(
     file,
@@ -128,8 +127,7 @@ for (const file of files) {
           if (
             extensionScreen &&
             enKeys.has(literal.text) &&
-            !(literal.text in extensionBase) &&
-            !(privacyScreen && literal.text in extensionPrivacy)
+            !(literal.text in extensionBase)
           ) {
             missingFromBundle.push(`${location} — ${literal.text}`);
           }

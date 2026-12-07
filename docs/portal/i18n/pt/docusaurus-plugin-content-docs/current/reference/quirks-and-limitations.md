@@ -35,10 +35,10 @@ Esta página documenta comportamentos que dapps devem considerar.
 
 `eth_subscribe` e `eth_unsubscribe` não são compatíveis. Use um provider RPC WebSocket dedicado para subscriptions de chain em tempo real.
 
-## Passkeys
+## Contas inteligentes
 
-- O suporte a smart account com passkey depende da configuração da fábrica para a chain ativa.
-- Chamadas de implantação de contrato não são compatíveis por meio de `wallet_sendCalls` com passkey.
+- A rede deve oferecer suporte à fábrica e aos módulos necessários à conta.
+- `wallet_sendCalls` não permite implantar contratos.
 - `policyText` é metadado da carteira e texto de exibição, não enforcement on-chain.
 - Modo de sponsor obrigatório depende da disponibilidade do serviço de sponsor e da validação da prova.
 

@@ -70,7 +70,6 @@ test('actual removal route separates shared authentication from destructive conf
   await openWallet(page);
   await openRemoval(page);
   await expect(page.locator('body')).toContainText(/imported (keys|accounts)/i);
-  await expect(page.locator('body')).toContainText(/private notes/i);
   await expect(page.locator('body')).toContainText(/saved transaction records/i);
   await expect(page.locator('body')).toContainText(/recovery phrase/i);
   await expect(button(page, 'Remove wallet')).toHaveCount(0);
@@ -104,7 +103,7 @@ test('actual removal route separates shared authentication from destructive conf
   await expect.poll(async () => (await audit(page)).authorizations).toBe(1);
   await expect(button(page, 'Remove wallet')).toBeVisible();
   await expect(page.getByText('Remove wallet from this phone?', { exact: true })).toBeVisible();
-  await expect(page.locator('body')).toContainText(/separate key or note backups.*cannot be undone/i);
+  await expect(page.locator('body')).toContainText(/separate key backups.*cannot be undone/i);
   await expect(deviceAuthorizationPrompt(page)).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   expect((await audit(page)).confirmationAttempts).toBe(0);

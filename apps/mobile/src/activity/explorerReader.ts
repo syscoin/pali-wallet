@@ -1,4 +1,3 @@
-import { getPrivacyPoolActivity } from '../../../../source/shared/privacyPoolActivity.ts';
 import {
   buildAccountHistoryUrl,
   createRoutescanFetch,
@@ -79,9 +78,6 @@ export function decodeActivityPage(
         throw new ActivityError('INVALID');
       const blockNumber = integer(item.blockNumber);
       const timestamp = readActivityTimestamp(item.timeStamp);
-      const privacyActivity = feed === 'txlist'
-        ? getPrivacyPoolActivity(chainId, transaction.to, transaction.input)
-        : undefined;
       return Object.freeze({
         hash: transaction.hash.toLowerCase(),
         blockNumber,
@@ -90,7 +86,6 @@ export function decodeActivityPage(
         ...(feed === 'tokentx' ? { tokenEvent: Object.freeze({ ...item }) } : {}),
         indexed: Object.freeze({
           ...transaction,
-          ...(privacyActivity ? { privacyActivity } : {}),
           ...(transaction.tokenTransfer
             ? { tokenTransfer: Object.freeze({ ...transaction.tokenTransfer }) }
             : {}),
@@ -206,14 +201,10 @@ export class ActivityExplorerReader {
         );
         if (!belongsToEvmHistoryAccount(indexed, scope.address))
           throw new ActivityError('INVALID');
-        const privacyActivity = getPrivacyPoolActivity(
-          chainId, indexed.to, indexed.input
-        );
         return Object.freeze({
           ...indexed,
           hash: indexed.hash.toLowerCase(),
           timestamp: (readActivityTimestamp(item.timeStamp) ?? 0) / 1000,
-          ...(privacyActivity ? { privacyActivity } : {}),
         });
       });
     } catch {

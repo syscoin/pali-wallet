@@ -49,4 +49,4 @@ Usa cuentas UTXO para Syscoin UTXO y flujos de transacciones de estilo Bitcoin. 
 
 ## Cuentas inteligentes
 
-Las cuentas inteligentes son cuentas de contrato controladas por módulos. Pali puede crear cuentas controladas por un validador de passkey, un validador ECDSA de la billetera o una política de gestión compartida. Son útiles para la incorporación a dapps, las acciones por lotes y la recuperación mediante guardianes. Algunas cuentas inteligentes son contrafactuales hasta su primera transacción de despliegue.
+Las cuentas inteligentes son cuentas de contrato controladas por módulos. Pali puede crear cuentas controladas por un validador ECDSA de la billetera o una política de gestión compartida. Son útiles para la incorporación a dapps, las acciones por lotes y la recuperación mediante guardianes. Algunas cuentas inteligentes son contrafactuales hasta su primera transacción de despliegue.

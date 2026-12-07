@@ -1,4 +1,3 @@
-import { captureGuardianRecoveryClaim } from '../../../../source/utils/smartAccount/guardianRecoveryClaim.ts';
 import { getAddress } from 'ethers/address';
 import { computeAddress } from 'ethers/transaction';
 import { parseUtxoPublicIdentifier } from '../core/utxoIdentifier.ts';
@@ -104,9 +103,7 @@ export type NativeGuardianRecoveryAccountRef = Readonly<{
   address: string;
   xpub: string;
 }>;
-export type NativeGuardianRecoveryReplacement =
-  | Readonly<{ kind: 'software'; account: NativeGuardianRecoveryAccountRef }>
-  | Readonly<{ kind: 'passkey'; credential: import('../../../../source/utils/smartAccount/guardianRecoveryClaim.ts').GuardianRecoveryReplacement }>;
+export type NativeGuardianRecoveryReplacement = Readonly<{ kind: 'software'; account: NativeGuardianRecoveryAccountRef }>;
 export type NativeGuardianRecoveryIntent = Readonly<{
   accountId: string;
   operation: SmartAccountGuardianRecoveryOperation;
@@ -294,13 +291,6 @@ function snapshotGuardianRecoveryIntent(value: unknown, record: NativeAccountRec
         getAddress(target.auth.validator) !== getAddress(getConfiguredAuthenticatorAddress(operation.chainId, 'ecdsa')) ||
         target.auth.data.toLowerCase() !== encodeEcdsaValidatorInitData([account.address], 1).toLowerCase()) return invalid();
     replacement = Object.freeze({ kind, account });
-  } else if (kind === 'passkey') {
-    const input = object(raw.replacement, ['kind', 'credential']);
-    const claim = captureGuardianRecoveryClaim({ intent: { operation, target }, readyAt: 0,
-      guardian: { kind: parseNativeAccountId(guardian.id).type === 'SmartAccount' ? 'contract' : 'ecdsa', guardian: guardian.address },
-      replacement: input.credential as Parameters<typeof captureGuardianRecoveryClaim>[0]['replacement'] });
-    if (claim.replacement.kind !== 'p256-webauthn') return invalid();
-    replacement = Object.freeze({ kind, credential: claim.replacement });
   } else return invalid();
   const payer = recoveryAccountReference(raw.payer, record, 'software', operation.chainId);
   return Object.freeze({ accountId: identity.id, operation, target, guardian, replacement, payer });

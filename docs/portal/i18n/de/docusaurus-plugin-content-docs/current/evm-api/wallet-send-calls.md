@@ -45,7 +45,7 @@ const result = await window.ethereum.request({
 
 ## Verhalten von Smart Accounts
 
-Der Nutzer genehmigt oder lehnt den gesamten angeforderten Batch ab; einzelne Calls lassen sich nicht abwählen. Bei Pali Smart Accounts bereitet Pali den gesamten Batch als eine Account-Ausführung vor, fordert die Autorisierung des aktiven Validators an, prüft die Ziele gegen die Wallet-Blacklist und sendet eine Transaktion. Ein Passkey-Validator verwendet eine WebAuthn-Assertion; konfigurierte lokale ECDSA-Owner signieren den Action-Hash.
+Der Nutzer genehmigt oder lehnt den gesamten angeforderten Batch ab; einzelne Calls lassen sich nicht abwählen. Bei Pali Smart Accounts bereitet Pali den gesamten Batch als eine Account-Ausführung vor, fordert die Autorisierung des aktiven Validators an, prüft die Ziele gegen die Wallet-Blacklist und sendet eine Transaktion.
 
 ## EOA-Verhalten
 

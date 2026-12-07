@@ -15,7 +15,7 @@ Pali의 EVM provider는 `window.ethereum`을 통해 노출되며 표준 MetaMask
 | Permissions | `wallet_requestPermissions`, `wallet_getPermissions`, `wallet_revokePermissions` |
 | Assets | `wallet_watchAsset` |
 | Batches | `wallet_sendCalls`, `wallet_getCapabilities` |
-| Passkeys | `wallet_prepareSmartAccount` |
+| 스마트 계정 | `wallet_prepareSmartAccount` |
 
 ## Provider request 형태
 

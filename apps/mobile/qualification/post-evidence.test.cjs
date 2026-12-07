@@ -49,7 +49,7 @@ test('map content mismatch, duplicates and unrecognized project paths cannot be 
 });
 test('native module map paths retain exact contents and project path restrictions', () => {
   const modules = ['pali-walletconnect-socket/index.ts', 'pali-walletconnect-socket/socket.ts',
-    'pali-private-prover/index.ts', 'pali-private-prover/runner.ts'];
+    'pali-sentry-crypto/index.ts', 'pali-sentry-crypto/runner.ts'];
   const mapped = () => {
     const map = fixture();
     for (const module of modules) {

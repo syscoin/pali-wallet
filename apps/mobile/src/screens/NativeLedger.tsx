@@ -101,7 +101,7 @@ export function NativeLedger({
       : snapshot.phase === 'error'
       ? t('mobile.connections.tryAgain')
       : t('mobile.recoveryDevices.ledger.findLedger');
-  let actionLabel = t('privacy.deposit.done');
+  let actionLabel = t('mobile.common.done');
   if (importingAccount)
     actionLabel = importing ? t('mobile.recoveryDevices.ledger.addingAccount') : t('mobile.recoveryDevices.ledger.addLedgerAccount');
   let description =

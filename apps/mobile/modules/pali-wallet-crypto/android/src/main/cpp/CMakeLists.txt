@@ -1,10 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(pali_public_mimc LANGUAGES C)
-
-add_library(pali_public_mimc SHARED
-  PaliPublicMerkleJni.c
-  ../../../../shared/mimc_batch.c
-)
+project(pali_wallet_crypto LANGUAGES C)
 
 set(SLH_DIRECTORY ../../../../shared/slh)
 add_library(pali_slh_engine SHARED
@@ -34,9 +29,7 @@ target_link_libraries(pali_slh_engine PRIVATE opensslstatic::crypto)
 # Match QuickCrypto's isolation of its pinned static OpenSSL archive.
 target_link_options(pali_slh_engine PRIVATE "-Wl,--exclude-libs,ALL")
 
-foreach(target IN ITEMS pali_public_mimc pali_slh_engine)
-  set_target_properties(${target} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
-  target_compile_options(${target} PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
-  # The pinned r27 NDK needs explicit 16 KB ELF alignment.
-  target_link_options(${target} PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
-endforeach()
+set_target_properties(pali_slh_engine PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_compile_options(pali_slh_engine PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
+# The pinned r27 NDK needs explicit 16 KB ELF alignment.
+target_link_options(pali_slh_engine PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")

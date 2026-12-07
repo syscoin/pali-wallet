@@ -47,9 +47,6 @@ function bridge() {
     async pbkdf2(key, salt, iterations, hash, length) {
       return new Uint8Array(await nodePbkdf2(keyBytes(key), salt, iterations, length, hash.replace('-', '').toLowerCase()));
     },
-    async pbkdf2Key(key, salt, iterations, hash) {
-      return makeKey(new Uint8Array(await nodePbkdf2(keyBytes(key), salt, iterations, 32, hash.replace('-', '').toLowerCase())));
-    },
     async hkdfBits(key, salt, info, length) {
       return new Uint8Array(await nodeHkdf('sha256', keyBytes(key), salt, info, length));
     },
@@ -95,7 +92,7 @@ test('full native-harness qualification routine passes against its Node referenc
   assert.deepEqual(checkpoints, CRYPTO_FULL_CASES);
   assert.equal(report.passed, true);
   assert.equal(report.productionIterations, 900000);
-  assert.equal(report.cases.length, 29);
+  assert.equal(report.cases.length, 27);
 });
 
 test('unchanged 20k/900k Unicode PBKDF2 matches SDK fixtures and preserves offset views', async () => {
@@ -132,28 +129,6 @@ test('SDK HKDF profile/domain keys and AES-GCM envelopes match public fixtures',
   }
 });
 
-test('whole-note backup derives an opaque PBKDF2 AES key and supports the exact 8 MiB bound', async () => {
-  const { provider } = bridge();
-  const vector = fixtures.pbkdf2[2];
-  const password = await provider.subtle.importKey('raw', unhex(vector.passwordUtf8Hex), 'PBKDF2', false, ['deriveKey']);
-  const derived = await provider.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-512', salt: unhex(vector.saltHex), iterations: 900000 }, password,
-    { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-  const reference = await provider.subtle.importKey('raw', unhex(vector.expectedHex), 'AES-GCM', false, ['encrypt']);
-  const parameters = { name: 'AES-GCM', iv: new Uint8Array(12), additionalData: new Uint8Array(64).fill(0x21), tagLength: 128 };
-  const small = new Uint8Array([1, 2, 3]);
-  assert.equal(hex(await provider.subtle.encrypt(parameters, derived, small)), hex(await provider.subtle.encrypt(parameters, reference, small)));
-  assert.equal(derived.extractable, false);
-  await assert.rejects(provider.subtle.exportKey('raw', derived), { name: 'NotSupportedError' });
-  const payload = new Uint8Array(8 * 1024 * 1024).fill(0x37);
-  const encrypted = await provider.subtle.encrypt(parameters, derived, payload);
-  assert.equal(encrypted.byteLength, payload.length + 16);
-  assert.equal(Buffer.from(await provider.subtle.decrypt(parameters, derived, encrypted)).equals(Buffer.from(payload)), true);
-  const bad = new Uint8Array(encrypted); bad[bad.length - 1] = bad[bad.length - 1]! ^ 1;
-  await assert.rejects(provider.subtle.decrypt(parameters, derived, bad), { name: 'OperationError' });
-  await assert.rejects(provider.subtle.encrypt(parameters, derived, new Uint8Array(payload.length + 1)), RangeError);
-  await assert.rejects(provider.subtle.decrypt(parameters, derived, new Uint8Array(payload.length + 17)), RangeError);
-  await assert.rejects(provider.subtle.digest('SHA-256', new Uint8Array(1024 * 1024 + 1)), RangeError);
-});
 
 test('keys are opaque, nonextractable, usage checked and bound to one provider', async () => {
   const { provider } = bridge();
@@ -275,7 +250,7 @@ test('published SDK uses this facade for production-cost vault and private-recor
       'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
       'PUBLIC native-facade password 🔐'
     );
-    const domain = 'org.syscoin.pali.privacy.notes.v1';
+    const domain = 'org.syscoin.pali.evm.signed.root.v1';
     const recordId = '00000000-0000-4000-8000-000000000001';
     const envelope = await keyring.encryptPrivateRecord({ domain, recordId, plaintext: new Uint8Array([1, 2, 3]) });
     assert.deepEqual(await keyring.decryptPrivateRecord({ domain, recordId, envelope }), new Uint8Array([1, 2, 3]));

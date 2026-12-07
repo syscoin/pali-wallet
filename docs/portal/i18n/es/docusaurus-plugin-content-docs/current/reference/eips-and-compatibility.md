@@ -2,7 +2,7 @@
 title: EIPs y compatibilidad
 ---
 
-Pali busca admitir los estándares de billetera que usan las dapps reales, mientras agrega capacidades UTXO y passkey.
+Pali busca admitir los estándares de billetera que usan las dapps reales, mientras agrega funciones UTXO y de cuentas inteligentes.
 
 ## Estándares de billetera EVM
 

@@ -19,7 +19,6 @@ export type NativeViewAuthorizationModule = Readonly<{
 export function credentialPromptActivityState(platform: string, state: string, native: Pick<NativeCredentialModule, 'isCredentialPromptActive'>): string {
   return platform === 'android' && state === 'background' && native.isCredentialPromptActive() ? 'inactive' : state;
 }
-export const isNonBackgroundNativePromptActive = (state: string | null | undefined, isActive: () => boolean): boolean => (state === 'active' || state === 'inactive') && isActive();
 type Ports = Readonly<{
   native: NativeCredentialModule;
   language(): PaliLanguage;

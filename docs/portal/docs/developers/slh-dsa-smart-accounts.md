@@ -14,9 +14,9 @@ Pali smart accounts and the SLH-DSA validator are early infrastructure. Start wi
 
 Classical EVM EOAs use secp256k1 ECDSA. Most passkeys use P-256 ECDSA. Both families rely on elliptic-curve discrete logarithms, which are the class of signatures threatened by a large enough fault-tolerant quantum computer running Shor's algorithm.
 
-SLH-DSA uses stateless hash-based signatures. The security argument is based on hash functions rather than discrete logarithms. Pali's current parameter set comes from the limited-signature draft described above; it is not one of the general-purpose parameter sets standardized in FIPS 205. Signatures and verification keys are larger, and signing is much heavier than ECDSA or WebAuthn.
+SLH-DSA uses stateless hash-based signatures. The security argument is based on hash functions rather than discrete logarithms. Pali's current parameter set comes from the limited-signature draft described above; it is not one of the general-purpose parameter sets standardized in FIPS 205. Signatures and verification keys are larger, and signing is much heavier than ECDSA.
 
-This page covers the existing SHA2 smart-account module. The proposed zkSYS native account uses SLH-DSA-SHAKE-128-24. Its transaction signature belongs in zkOS account validation, which also runs in the proving guest. A regular account using that design needs no validator contract or ERC-4337 user operation.
+This page covers the existing SHA2 smart-account module. Its validator can be changed while preserving the smart-account address. The proposed zkSYS native account uses SLH-DSA-SHAKE-128-24. Its transaction signature belongs in zkOS account validation, which also runs in the proving guest. A regular account using that design needs no validator contract or ERC-4337 user operation.
 
 ## Current scope
 
@@ -83,8 +83,8 @@ SLH-DSA signing is intentionally heavier than ECDSA. Pali uses WebAssembly and o
 
 Integrators should expect:
 
-- setup to take longer than ECDSA or passkey setup;
-- signing to take longer than ECDSA or passkeys;
+- setup to take longer than ECDSA setup;
+- signing to take longer than ECDSA;
 - progress UI to be important for user trust;
 - browsers to throttle workers differently when devtools or background tabs are involved;
 - reset and lock paths to cancel long-running offscreen work.
@@ -101,7 +101,7 @@ If you cannot account for all signatures made with the key, stop using it for no
 
 After a restore, Pali can offer an account index you used before. If you cannot verify that an index is unused for this recovery phrase, create a separate wallet with a newly generated recovery phrase and set up its SLH-DSA signer there. Use another browser profile or device to keep the original wallet and its recovery access available while you transfer assets and update permissions tied to the old account.
 
-The limit is part of this draft profile's security assumptions. The local cache is sized for this profile, and the resulting SLH-DSA signature is `3,856` bytes. The signature is much larger than ECDSA or WebAuthn signatures, so Pali uses validator-aware gas budgets before signing the `UserOperation`.
+The limit is part of this draft profile's security assumptions. The local cache is sized for this profile, and the resulting SLH-DSA signature is `3,856` bytes. The signature is much larger than ECDSA signatures, so Pali uses validator-aware gas budgets before signing the `UserOperation`.
 
 Current wallet constants:
 
@@ -116,7 +116,7 @@ Future wallet releases can guide proactive rotation before the limit is reached.
 
 ## Network requirements
 
-The active EVM network must have compatible Pali smart-account contracts and the SLH-DSA validator deployed at the configured address. Hydration tolerates networks where older smart-account infrastructure exists but the SLH-DSA validator is not deployed: in that case Pali treats the SLH-DSA module as unavailable instead of failing unrelated ECDSA or passkey smart accounts.
+The active EVM network must have compatible Pali smart-account contracts and the SLH-DSA validator deployed at the configured address. Hydration tolerates networks where older smart-account infrastructure exists but the SLH-DSA validator is not deployed: in that case Pali treats the SLH-DSA module as unavailable instead of failing unrelated ECDSA smart accounts.
 
 For production deployments, verify:
 

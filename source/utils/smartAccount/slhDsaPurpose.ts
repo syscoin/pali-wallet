@@ -198,13 +198,8 @@ export const canUseReservedSLHDSASignature = ({
   // available for a concrete escape to a canonical non-PQ builtin, not for
   // ordinary activity or editing a composite that may retain the same key.
   try {
-    const escapeValidators = ['ecdsa', 'p256-webauthn'].map((id) =>
-      getAddress(
-        getPaliModuleAddress(
-          smartAccount.chainId,
-          id as 'ecdsa' | 'p256-webauthn'
-        )
-      )
+    const escapeValidator = getAddress(
+      getPaliModuleAddress(smartAccount.chainId, 'ecdsa')
     );
     if (executions.length === 1) {
       const execution = executions[0]!;
@@ -219,7 +214,7 @@ export const canUseReservedSLHDSASignature = ({
           'rotateValidator',
           execution.data || '0x'
         );
-        return escapeValidators.includes(getAddress(nextValidator));
+        return escapeValidator === getAddress(nextValidator);
       }
       return false;
     }
@@ -234,7 +229,7 @@ export const canUseReservedSLHDSASignature = ({
     });
     return Boolean(
       install &&
-        escapeValidators.includes(install.moduleAddress) &&
+        escapeValidator === install.moduleAddress &&
         isActiveValidatorUninstallExecution({
           accountAddress,
           execution: executions[1]!,

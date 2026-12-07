@@ -15,7 +15,7 @@ EVM provider Pali доступен через `window.ethereum` и совмес�
 | Разрешения | `wallet_requestPermissions`, `wallet_getPermissions`, `wallet_revokePermissions` |
 | Активы | `wallet_watchAsset` |
 | Batches | `wallet_sendCalls`, `wallet_getCapabilities` |
-| Passkeys | `wallet_prepareSmartAccount` |
+| Смарт-аккаунты | `wallet_prepareSmartAccount` |
 
 ## Форма provider request
 

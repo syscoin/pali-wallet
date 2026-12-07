@@ -1,7 +1,5 @@
 import { assertSynchronousEvmFeeGuard } from '../../shared/evmFeeGuard.ts';
-import { PasskeyBackupStatus } from '../../types/passkey.ts';
 import { getAddress, AddressZero } from '../ethersV6Compat.ts';
-import { encodeP256WebAuthnAuthData } from '../passkey/account.ts';
 
 import {
   encodeEcdsaValidatorInitData,
@@ -14,15 +12,11 @@ import {
   type AggregateCallRequest,
   type AggregateCallResult,
 } from './aggregate.ts';
-import {
-  buildHydratedP256WebAuthnAuthenticator,
-  buildHydratedSLHDSAAuthenticator,
-} from './authenticators.ts';
+import { buildHydratedSLHDSAAuthenticator } from './authenticators.ts';
 import { getAvailablePaliModules } from './capabilities.ts';
 import {
   ERC7579_MODULE_TYPE_VALIDATOR,
   paliSmartAccountInterface,
-  paliP256WebAuthnValidatorInterface,
   paliEcdsaValidatorInterface,
   paliCompositeValidatorInterface,
   paliSlhDsaValidatorInterface,
@@ -72,10 +66,6 @@ export async function readSmartAccountValidatorMetadata({
   requireSmartAccountAddressIdentity(account, chainId);
   const metadata = account.smartAccount;
 
-  const p256Address = getConfiguredAuthenticatorAddress(
-    chainId,
-    'p256-webauthn'
-  );
   const ecdsaAddress = getConfiguredAuthenticatorAddress(chainId, 'ecdsa');
   const compositeAddress = getConfiguredAuthenticatorAddress(
     chainId,
@@ -101,13 +91,6 @@ export async function readSmartAccountValidatorMetadata({
   );
 
   const calls: AggregateCallRequest[] = [
-    isModuleInstalledCall(p256Address),
-    {
-      args: [account.address],
-      fn: 'authData',
-      iface: paliP256WebAuthnValidatorInterface,
-      target: p256Address,
-    },
     isModuleInstalledCall(ecdsaAddress),
     {
       args: [account.address],
@@ -176,106 +159,18 @@ export async function readSmartAccountValidatorMetadata({
     ISmartAccountMetadata['installedModules']
   > = [];
 
-  const [p256Installed] = requireAggregateResult(
-    results[0],
-    'p256 isModuleInstalled'
-  );
-  if (p256Installed) {
-    const [authData] = requireAggregateResult(
-      results[1],
-      'p256 authData'
-    ) as unknown as [any];
-    const publicKey = {
-      originHash: authData.originHash || authData[3],
-      originLength: Number(authData.originLength || authData[4] || 0),
-      rpIdHash: authData.rpIdHash || authData[2],
-      x: authData.publicKeyX || authData[0],
-      y: authData.publicKeyY || authData[1],
-    };
-    const built = buildHydratedP256WebAuthnAuthenticator({
-      chainId,
-      publicKey,
-    });
-    const retained = metadata.installedModules?.find(
-      (module) =>
-        module.type === 'validator' &&
-        module.id === 'p256-webauthn' &&
-        module.address.toLowerCase() === p256Address.toLowerCase()
-    );
-    // A public credential hint belongs only to this account's exact observed
-    // key and RP/origin policy. Keep primitive known fields, never caller data.
-    if (retained?.id === 'p256-webauthn') {
-      const own = Object.getOwnPropertyDescriptors(retained.config);
-      const config = built.metadata.installedModules?.[0];
-      const key = own.publicKey?.value;
-      if (
-        config?.id === 'p256-webauthn' &&
-        key &&
-        typeof key === 'object' &&
-        !Array.isArray(key)
-      ) {
-        const fields = Object.getOwnPropertyDescriptors(key);
-        const names = ['x', 'y', 'rpIdHash', 'originHash'] as const;
-        const length = fields.originLength?.value;
-        if (
-          names.every(
-            (name) =>
-              typeof fields[name]?.value === 'string' &&
-              /^0x[0-9a-f]{64}$/i.test(fields[name]!.value)
-          ) &&
-          typeof length === 'number' &&
-          Number.isSafeInteger(length) &&
-          length >= 1 &&
-          length <= 512 &&
-          encodeP256WebAuthnAuthData({
-            x: fields.x!.value!,
-            y: fields.y!.value!,
-            rpIdHash: fields.rpIdHash!.value!,
-            originHash: fields.originHash!.value!,
-            originLength: length,
-          }).toLowerCase() === built.auth.data.toLowerCase()
-        ) {
-          const credentialId = own.credentialId?.value,
-            credentialIdHash = own.credentialIdHash?.value;
-          const passkeyName = own.passkeyName?.value,
-            backupStatus = own.backupStatus?.value;
-          if (
-            typeof credentialId === 'string' &&
-            /^[A-Za-z0-9_-]{1,1364}$/.test(credentialId) &&
-            typeof credentialIdHash === 'string' &&
-            /^0x[0-9a-f]{64}$/i.test(credentialIdHash)
-          ) {
-            config.config = {
-              ...config.config,
-              credentialId,
-              credentialIdHash,
-              ...(typeof passkeyName === 'string' && passkeyName.length <= 120
-                ? { passkeyName }
-                : {}),
-              ...(backupStatus !== undefined &&
-              Object.values(PasskeyBackupStatus).includes(backupStatus)
-                ? { backupStatus }
-                : {}),
-            };
-          }
-        }
-      }
-    }
-    installedModules.push(...(built.metadata.installedModules || []));
-  }
-
   const [ecdsaInstalled] = requireAggregateResult(
-    results[2],
+    results[0],
     'ecdsa isModuleInstalled'
   );
   if (ecdsaInstalled) {
     const [rawOwners] = requireAggregateResult(
-      results[3],
+      results[1],
       'ecdsa owners'
     ) as unknown as [string[]];
     const owners = rawOwners.map((owner: string) => getAddress(owner));
     const threshold = Number(
-      requireAggregateResult(results[4], 'ecdsa threshold')[0]
+      requireAggregateResult(results[2], 'ecdsa threshold')[0]
     );
     installedModules.push({
       address: getAddress(ecdsaAddress),
@@ -287,19 +182,19 @@ export async function readSmartAccountValidatorMetadata({
   }
 
   const [compositeInstalled] = requireAggregateResult(
-    results[5],
+    results[3],
     'composite isModuleInstalled'
   );
   if (compositeInstalled) {
     const [rawChildren] = requireAggregateResult(
-      results[6],
+      results[4],
       'composite childValidators'
     ) as unknown as [string[]];
     const childValidators = rawChildren.map((child: string) =>
       getAddress(child)
     );
     const threshold = Number(
-      requireAggregateResult(results[7], 'composite threshold')[0]
+      requireAggregateResult(results[5], 'composite threshold')[0]
     );
     installedModules.push({
       address: getAddress(compositeAddress),
@@ -310,14 +205,14 @@ export async function readSmartAccountValidatorMetadata({
     });
   }
 
-  const activeValidatorResultIndex = 8 + (includeSlhDsa ? 2 : 0);
+  const activeValidatorResultIndex = 6 + (includeSlhDsa ? 2 : 0);
 
   if (includeSlhDsa) {
     const slhDsaInstalled =
-      results[8]?.success && Boolean(results[8].result[0]);
+      results[6]?.success && Boolean(results[6].result[0]);
     if (slhDsaInstalled) {
       const [authData] = requireAggregateResult(
-        results[9],
+        results[7],
         'slh-dsa authData'
       ) as unknown as [any];
       const pkSeed = authData.pkSeed || authData[0];

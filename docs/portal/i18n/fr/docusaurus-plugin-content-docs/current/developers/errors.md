@@ -2,7 +2,7 @@
 title: Erreurs
 ---
 
-Encapsulez toujours les requêtes de provider dans `try` / `catch`. Pali utilise autant que possible les erreurs standard de style JSON-RPC et EIP-1193, ainsi que des erreurs propres au portefeuille pour les réseaux non pris en charge, les restrictions de hardware wallet et les états passkey.
+Encapsulez toujours les requêtes de provider dans `try` / `catch`. Pali utilise autant que possible les erreurs standard de style JSON-RPC et EIP-1193, ainsi que des erreurs propres au portefeuille pour les réseaux non pris en charge, les restrictions de hardware wallet et les erreurs de compte intelligent.
 
 ```js
 try {

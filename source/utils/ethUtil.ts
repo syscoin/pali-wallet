@@ -8,7 +8,6 @@ import {
   paliEcdsaValidatorInterface,
   paliEntryPointInterface,
   paliGuardianRecoveryModuleInterface,
-  paliP256WebAuthnValidatorInterface,
   paliSmartAccountFactoryInterface,
   paliSmartAccountInterface,
 } from 'utils/smartAccount/contracts';
@@ -203,7 +202,6 @@ export const decodeSmartAccountTransactionData = (data: string) => {
     paliSmartAccountInterface,
     paliSmartAccountFactoryInterface,
     paliEcdsaValidatorInterface,
-    paliP256WebAuthnValidatorInterface,
     paliCompositeValidatorInterface,
     paliGuardianRecoveryModuleInterface,
   ]) {

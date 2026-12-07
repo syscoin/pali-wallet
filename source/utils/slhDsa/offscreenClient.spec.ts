@@ -5,7 +5,7 @@ import {
   signSLHDSAInOffscreen,
 } from './offscreenClient';
 
-test('wallet cleanup cancels the privacy prover even if another worker rejects cleanup', async () => {
+test('wallet cleanup cancels Sentry even if SLH-DSA rejects cleanup', async () => {
   const originalChrome = global.chrome;
   const sendMessage = jest.fn().mockResolvedValue(undefined);
   sendMessage.mockRejectedValueOnce(new Error('worker unavailable'));
@@ -18,7 +18,6 @@ test('wallet cleanup cancels the privacy prover even if another worker rejects c
   try {
     await expect(cancelSLHDSAWorkerInOffscreen()).resolves.toBeUndefined();
     expect(sendMessage.mock.calls.map(([message]) => message.type)).toEqual([
-      'PALI_PRIVACY_PROVER_CANCEL_WORKER',
       'PALI_SLH_DSA_CANCEL_WORKER',
       'PALI_SENTRY_CANCEL_WORKER',
     ]);

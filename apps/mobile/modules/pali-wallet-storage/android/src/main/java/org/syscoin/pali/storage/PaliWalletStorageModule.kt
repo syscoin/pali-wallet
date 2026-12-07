@@ -2,15 +2,10 @@ package org.syscoin.pali.storage
 
 import android.system.Os
 import android.system.OsConstants
-import com.facebook.react.bridge.ReactContext
-import com.facebook.react.common.LifecycleState
 import expo.modules.kotlin.Promise
-import expo.modules.kotlin.functions.Queues
-import expo.modules.kotlin.jni.ArrayBuffer
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
-import java.nio.ByteBuffer
 import java.util.UUID
 
 class PaliWalletStorageModule : Module() {
@@ -18,8 +13,6 @@ class PaliWalletStorageModule : Module() {
   private fun credentials(): PaliCredentialOwner = protectedCredentials ?: synchronized(this) {
     protectedCredentials ?: PaliCredentialOwner(requireNotNull(appContext.reactContext).applicationContext) { appContext.currentActivity }.also { protectedCredentials = it }
   }
-  private val noteBackupPickerOwner = PaliNoteBackupPicker.Owner()
-  private val publicSnapshots = PaliPublicSnapshotBridge()
 
   companion object {
     private val mutex = Any()
@@ -28,17 +21,6 @@ class PaliWalletStorageModule : Module() {
   }
 
   private fun failure(): Nothing = throw IllegalStateException("STORAGE_UNAVAILABLE")
-
-  private fun snapshotInteger(value: Double): Long {
-    if (value < 1 || value > 9_007_199_254_740_991.0 || value.toLong().toDouble() != value)
-      throw PaliPublicSnapshotException(PaliPublicSnapshotError.INVALID)
-    return value.toLong()
-  }
-
-  private fun rejectSnapshot(promise: Promise, error: Throwable) {
-    val code = (error as? PaliPublicSnapshotException)?.error ?: PaliPublicSnapshotError.UNAVAILABLE
-    promise.reject(code.code, "Public snapshot unavailable", null)
-  }
 
   private fun directory(): File {
     val context = appContext.reactContext ?: failure()
@@ -94,70 +76,8 @@ class PaliWalletStorageModule : Module() {
       PaliNotificationStoragePolicy.prepare(appContext.reactContext ?: failure(), false)
       Unit
     }
-    Function("preparePublicSnapshot") { pool: String, serviceOrigin: String ->
-      publicSnapshots.prepare { PaliPublicSnapshotDownloader.prepare(pool, serviceOrigin, it) }
-    }
-    Function("preparePublicSnapshotAnchor") {
-      endpoint: String, address: String, block: Double, root: String, kind: String, id: Double ->
-      val read = when (kind) {
-        "chainId" -> PaliPublicSnapshotAnchor.Read.CHAIN_ID
-        "block" -> PaliPublicSnapshotAnchor.Read.BLOCK
-        "finalized" -> PaliPublicSnapshotAnchor.Read.FINALIZED
-        "nextIndex" -> PaliPublicSnapshotAnchor.Read.NEXT_INDEX
-        "getLastRoot" -> PaliPublicSnapshotAnchor.Read.LAST_ROOT
-        "levels" -> PaliPublicSnapshotAnchor.Read.LEVELS
-        "denomination" -> PaliPublicSnapshotAnchor.Read.DENOMINATION
-        "isKnownRoot" -> PaliPublicSnapshotAnchor.Read.KNOWN_ROOT
-        else -> throw PaliPublicSnapshotException(PaliPublicSnapshotError.INVALID)
-      }
-      val anchor = PaliPublicSnapshotAnchor(endpoint, address, snapshotInteger(block), root)
-      val requestId = snapshotInteger(id)
-      publicSnapshots.prepare { PaliPublicSnapshotDownloader.prepareAnchor(anchor, read, requestId, it) }
-    }
-    AsyncFunction("startPublicSnapshot") { token: String, promise: Promise ->
-      try {
-        val reactContext = appContext.reactContext as? ReactContext
-        if (appContext.currentActivity == null || reactContext?.lifecycleState != LifecycleState.RESUMED)
-          throw PaliPublicSnapshotException(PaliPublicSnapshotError.CANCELLED)
-        publicSnapshots.start(token) { result ->
-          result.fold(
-            { info -> promise.resolve(mapOf("status" to info.status, "byteCount" to info.byteCount)) },
-            { error -> rejectSnapshot(promise, error) }
-          )
-        }
-      } catch (error: Exception) { rejectSnapshot(promise, error) }
-    }.runOnQueue(Queues.MAIN)
-    AsyncFunction("pullPublicSnapshot") { token: String ->
-      publicSnapshots.pull(token)?.let { ArrayBuffer.copyOf(ByteBuffer.wrap(it)) }
-    }
-    AsyncFunction("releasePublicSnapshot") { token: String, promise: Promise ->
-      try { publicSnapshots.release(token) { promise.resolve(null) } }
-      catch (error: Exception) { rejectSnapshot(promise, error) }
-    }
-    OnActivityEntersBackground { publicSnapshots.cancelActive(); protectedCredentials?.background() }
-    AsyncFunction("pickEncryptedNoteBackup") { promise: Promise ->
-      val activity = appContext.currentActivity.takeIf { appContext.hasActiveReactInstance }
-      PaliNoteBackupPicker.pick(noteBackupPickerOwner, activity, false, promise)
-    }.runOnQueue(Queues.MAIN)
-    AsyncFunction("pickEncryptedNoteBackupDestination") { promise: Promise ->
-      val activity = appContext.currentActivity.takeIf { appContext.hasActiveReactInstance }
-      PaliNoteBackupPicker.pick(noteBackupPickerOwner, activity, true, promise)
-    }.runOnQueue(Queues.MAIN)
-    AsyncFunction("writeEncryptedNoteBackup") { token: String, bytes: ByteArray, promise: Promise ->
-      PaliNoteBackupPicker.write(noteBackupPickerOwner, token, bytes, promise)
-    }.runOnQueue(Queues.MAIN)
-    AsyncFunction("revokeEncryptedNoteBackupDestination") { token: String ->
-      PaliNoteBackupPicker.revokeDestination(noteBackupPickerOwner, token)
-    }.runOnQueue(Queues.MAIN)
-    OnActivityResult { activity, result ->
-      PaliNoteBackupPicker.receive(noteBackupPickerOwner, activity, result.requestCode, result.resultCode, result.data)
-    }
-    OnActivityDestroys { PaliNoteBackupPicker.activityDestroyed(noteBackupPickerOwner) }
-    OnDestroy {
-      protectedCredentials?.close()
-      publicSnapshots.close()
-      PaliNoteBackupPicker.invalidate(noteBackupPickerOwner)
-    }
+    OnActivityEntersBackground { protectedCredentials?.background() }
+    OnDestroy { protectedCredentials?.close() }
 
     AsyncFunction("acquire") {
       synchronized(mutex) {

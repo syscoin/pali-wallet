@@ -58,13 +58,15 @@ test('special report paths cannot block collection or follow a link outside the 
     const child = spawnSync(process.execPath, ['--import', require.resolve('../scripts/register-shared-test-dependencies.mjs'), '-e', `
       const assert = require('node:assert/strict');
       const { captureIosLaunchReports } = require(${JSON.stringify(require.resolve('./ios-launch-reports.cjs'))});
+      const started = performance.now();
       let count = 0;
       captureIosLaunchReports(require('node:fs'), process.argv[1], 'import', (value) => {
         count++;
         assert.deepEqual(value.reports.map(({ availability }) => availability), ['unavailable', 'unavailable']);
       });
       assert.equal(count, 1);
-    `, container], { timeout: 2000, encoding: 'utf8' });
+      assert(performance.now() - started < 2000, 'diagnostic reads took too long');
+    `, container], { timeout: 30_000, encoding: 'utf8' });
     assert.equal(child.error, undefined, 'diagnostics must not wait for a FIFO writer');
     assert.equal(child.status, 0, child.stderr);
   } finally { fs.rmSync(container, { recursive: true, force: true }); }
@@ -110,6 +112,19 @@ test('missing, nonregular, malformed, mismatched and oversized reports remain di
   assert.equal(growing.closed.length, 1);
   const directory = collect({ [filename('create')]: '{}' }, { regular: false });
   assert.equal(directory.evidence.reports[1].availability, 'unavailable'); assert.equal(directory.reads.length, 0);
+});
+
+test('retains only validated isolated Sentry failure evidence on iOS', () => {
+  const diagnostic = { step: 'service-sign', phase: 'started', elapsedMs: 120000,
+    code: 'SENTRY_EXECUTION_FAILED', nativeExecutionCode: 'sdk-job-timeout' };
+  const failedStage = 'native isolated Sentry SHAKE service and owner authorization vectors';
+  const capture = (sentryIsolatedDiagnostic) => collect({
+    [filename('create')]: JSON.stringify(report({ failedStage, sentryIsolatedDiagnostic })),
+  });
+  assert.deepEqual(capture(diagnostic).evidence.reports[1].sentryIsolatedDiagnostic, diagnostic);
+  const invalid = capture({ ...diagnostic, message: SECRET });
+  assert.equal(invalid.evidence.reports[1].availability, 'invalid');
+  assert(!invalid.text.includes(SECRET));
 });
 
 test('failed WalletConnect initialization and bounded SDK rejection survive iOS diagnostic projection', () => {

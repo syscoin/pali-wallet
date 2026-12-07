@@ -1,4 +1,3 @@
-import { encodeP256WebAuthnAuthData } from '../passkey/account';
 import type { SmartAccountValidatorModule } from 'types/network';
 import { defaultAbiCoder } from 'utils/ethersV6Compat';
 import { hexConcat } from 'utils/ethersV6Compat';
@@ -17,7 +16,6 @@ import {
   encodeRotateValidatorModuleCall,
   encodeSLHDSAValidatorInitData,
   encodeUninstallValidatorModuleCall,
-  getConfiguredAuthenticatorAddress,
   getPaliSmartAccountDeploymentSalt,
   getPaliSmartAccountDescriptor,
   getSmartAccountAuthHash,
@@ -34,7 +32,7 @@ import {
 import { buildHydratedSLHDSAAuthenticator } from './authenticators';
 import {
   ERC7579_MODULE_TYPE_VALIDATOR,
-  paliP256WebAuthnValidatorInterface,
+  PALI_MODULE_REGISTRY,
   paliSmartAccountInterface,
   paliSmartAccountFactoryInterface,
 } from './contracts';
@@ -47,15 +45,7 @@ import { encodeSmartAccountAuthenticatorSignature } from './execution';
 
 describe('ERC-7579 smart account helpers', () => {
   const auth = {
-    data: encodeP256WebAuthnAuthData({
-      originHash:
-        '0x0505050505050505050505050505050505050505050505050505050505050505',
-      originLength: 23,
-      rpIdHash:
-        '0x0404040404040404040404040404040404040404040404040404040404040404',
-      x: '0x0202020202020202020202020202020202020202020202020202020202020202',
-      y: '0x0303030303030303030303030303030303030303030303030303030303030303',
-    }),
+    data: encodeEcdsaValidatorInitData(['0x' + '22'.repeat(20)]),
     validator: '0x1111111111111111111111111111111111111111',
   };
 
@@ -562,19 +552,19 @@ describe('ERC-7579 smart account helpers', () => {
     [
       '0xfFC854565ff83a49d3302821c0AD23822ca1A50C',
       '0xe4897f193cd6a810057530a5163274f74470c450bdb1d329ebde0d4c7897a766',
-      '0xB466da401405063877b70665Ff42f22Bd2f6dade',
+      '0xea5a07Ca442438a76a4Da3d4Ee41bCA47a2B85D9',
       '0x85162a664af16624a46f9d574e332f043766521a4d5b81c611492728b387ff60',
     ],
     [
       '0x1111111111111111111111111111111111111111',
       '0xe4897f193cd6a810057530a5163274f74470c450bdb1d329ebde0d4c7897a766',
-      '0x1ead2253716DF2971DF6EB2F263A063Ea4704433',
+      '0xd1c7Edc6aBa411C72bd4788112dc799010b1Dc47',
       '0xd9ee1c72a1a97d8f618bdf93bb41ab8af8b4db9dc99cb6f963081e58f4476b93',
     ],
     [
       '0xfFC854565ff83a49d3302821c0AD23822ca1A50C',
       '0x1e136f70a7a4e1b5161304a375665d380b832103d742eab1b3fb4c2f400aac52',
-      '0x57706434f99F4862108aFd1e817920dF35037CA6',
+      '0x59eD5b9Eb281Af27c2b5dE401cB65e219474d829',
       '0x85162a664af16624a46f9d574e332f043766521a4d5b81c611492728b387ff60',
     ],
   ])(
@@ -639,25 +629,13 @@ describe('ERC-7579 smart account helpers', () => {
     );
   });
 
-  it('treats P-256 WebAuthn as a standard ERC-7579 validator module', () => {
-    expect(getConfiguredAuthenticatorAddress(57057, 'p256-webauthn')).toMatch(
-      /^0x[0-9a-fA-F]{40}$/
-    );
+  it('exposes only the supported built-in signing modules', () => {
     expect(
-      paliP256WebAuthnValidatorInterface.getFunction('onInstall')!.selector
-    ).toBe('0x6d61fe70');
-    expect(
-      paliP256WebAuthnValidatorInterface.getFunction('onUninstall')!.selector
-    ).toBe('0x8a91b0e3');
-
-    const isModuleTypeCalldata =
-      paliP256WebAuthnValidatorInterface.encodeFunctionData('isModuleType', [
-        ERC7579_MODULE_TYPE_VALIDATOR,
-      ]);
-    const decoded = paliP256WebAuthnValidatorInterface.decodeFunctionData(
-      'isModuleType',
-      isModuleTypeCalldata
-    );
-    expect(decoded[0].toString()).toBe(String(ERC7579_MODULE_TYPE_VALIDATOR));
+      PALI_MODULE_REGISTRY.filter(
+        (module) => module.moduleType === ERC7579_MODULE_TYPE_VALIDATOR
+      )
+        .map((module) => module.id)
+        .sort()
+    ).toEqual(['composite', 'ecdsa', 'slh-dsa']);
   });
 });

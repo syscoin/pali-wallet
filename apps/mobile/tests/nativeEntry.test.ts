@@ -18,7 +18,7 @@ const root = fileURLToPath(new NodeURL('../', import.meta.url));
 const { readQualificationSdkPin } = createRequire(import.meta.url)('../scripts/qualification-sdk.cjs');
 const sdkPin = readQualificationSdkPin(root);
 const sdkVersion = sdkPin.identity;
-const { CHECKS } = createRequire(import.meta.url)('../qualification/simulator-contract.cjs');
+const { requiredCryptoChecks } = createRequire(import.meta.url)('../qualification/simulator-contract.cjs');
 const erc20Evidence = (phase = 'create') => ({
   nativeErc20Verified: true, erc20AccountId: 'hd:60:2', erc20AccountIndex: 2,
   erc20Address: '0xb6716976A3ebe8D39aCEB04372f22Ff8e6802D7A',
@@ -104,7 +104,6 @@ const installed = { getRandomValues(value) { calls++; value.fill(0x42); return v
 const mode = process.env.PALI_ORDER_PROBE;
 const eager = mode !== 'gated';
 // The qualification Merkle entry loads this exact ESM graph before BIP39.
-if (mode === 'eager-merkle') await import('ethers/crypto');
 let bip39 = mode === 'eager' ? require('bip39') : undefined;
 await loadAfterNativeCrypto(async () => {
   await Promise.resolve();
@@ -121,7 +120,7 @@ if (eager) {
 }
 process.stdout.write(JSON.stringify({ mode, passed: true }));
 `;
-for (const mode of ['eager', 'eager-merkle', 'gated']) {
+for (const mode of ['eager', 'gated']) {
   test(`real BIP39/noble browser branch demonstrates ${mode} module capture`, () => {
     const child = spawnSync(
       process.execPath,
@@ -138,12 +137,6 @@ for (const mode of ['eager', 'eager-merkle', 'gated']) {
   });
 }
 
-test('qualification observes entropy before the public Merkle dependency graph loads', () => {
-  const source = readFileSync(new NodeURL('../qualification/index.tsx', import.meta.url), 'utf8');
-  const observer = source.indexOf('value: observedCrypto');
-  const merkle = source.indexOf("import('../src/crypto/qualificationPublicMerkle.ts')");
-  assert(observer >= 0 && merkle > observer);
-});
 
 test('production and qualification entries cannot eagerly import the wallet graph', () => {
   const entry = readFileSync(
@@ -195,7 +188,7 @@ test('native report validation requires the generated mnemonic entropy evidence'
   const report = { version: 1, status: 'passed', authorizationMode: 'test-only-fixture', phase: 'create', scenario: 'generate', platform: 'ios',
     networkCalls: 0, nativeBridgeExercised: true, sdkVersion, nativeSigningVerified: true, nativeHdAccountsVerified: true, nativeHdKeyRevealVerified: true, selectedAccountId: 'hd:60:1', selectedAccountIndex: 1, journalContainerVersion: 1, firstTransferHash: '0x' + 'c'.repeat(64), address: '0x6Fac4D18c912343BF86fa7049364Dd4E424Ab9C0', transferHash: '0x' + 'b'.repeat(64), fingerprint: 'a'.repeat(64),
     ...(sdkPin.quickCryptoIdentity ? { quickCryptoIdentity: sdkPin.quickCryptoIdentity } : {}),
-    checks: CHECKS.map((name: string) => ({ name, durationMs: 1 })),
+    checks: requiredCryptoChecks('create', 'generate').map((name: string) => ({ name, durationMs: 1 })),
     cryptoEvidence: { passed: true, productionIterations: 900000 }, cryptoDiagnostic: { bootstrap: 'ready', fullCase: 'random-view-boundaries' }, mnemonicEntropyVerified: true, storageDiagnostic: { stage: 'ready' }, ...erc20Evidence(), ...nevmEvidence(), ...zksysEvidence(), ...importedEvidence() };
   assert.doesNotThrow(() => validate(JSON.stringify(report), 'create', 'generate'));
   assert.throws(() => validate(JSON.stringify({ ...report, authorizationMode: undefined }), 'create', 'generate'));

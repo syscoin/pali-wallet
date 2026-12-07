@@ -40,11 +40,11 @@ const before: RecoveryStorageSnapshot = {
   state: { presence: 'existing', backup: 'confirmed' },
   identity: { walletBindingId: pair, pairFingerprint: pair, root: null, verification: 'requires-unlock' },
   metadata: [{ key: 'installation', value: installation }],
-  records: [{ key: 'vault', value: 'Synthetic sealed wallet' }], notes: [], signedRecords: [],
+  records: [{ key: 'vault', value: 'Synthetic sealed wallet' }], signedRecords: [],
 };
 const empty: RecoveryStorageSnapshot = {
   state: { presence: 'empty', backup: 'unconfirmed' },
-  identity: null, metadata: before.metadata, records: [], notes: [], signedRecords: [],
+  identity: null, metadata: before.metadata, records: [], signedRecords: [],
 };
 const unavailable = async (): Promise<never> => { throw Error('Unplanned wallet-removal fixture operation'); };
 

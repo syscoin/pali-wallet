@@ -20,7 +20,6 @@ type Props = {
 const importRoutes = {
   privateKey: '/settings/account/import',
   recoveryPhrase: '/import',
-  privateNote: '/privacy',
 };
 
 export function SecretQrImport({

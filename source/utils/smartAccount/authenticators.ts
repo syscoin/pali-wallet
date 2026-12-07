@@ -1,5 +1,4 @@
 import { AddressZero, getAddress } from '../ethersV6Compat.ts';
-import { toP256PasskeyAuthConfig } from '../passkey/account.ts';
 import {
   SLH_DSA_SIGNATURE_LIMIT,
   assertSmartAccountSlhProfile,
@@ -15,7 +14,6 @@ import {
 import type {
   ISmartAccountMetadata,
   SmartAccountEcdsaConfig,
-  SmartAccountP256WebAuthnConfig,
   SmartAccountSLHDSAConfig,
 } from '../../types/network.ts';
 
@@ -52,49 +50,6 @@ export const buildECDSAAuthenticator = ({
     },
   };
 };
-
-export const buildP256WebAuthnAuthenticator = ({
-  chainId,
-  config,
-}: {
-  chainId: number;
-  config: SmartAccountP256WebAuthnConfig;
-}): SmartAccountAuthenticatorBuildResult => {
-  const auth = toP256PasskeyAuthConfig({
-    chainId,
-    publicKey: config.publicKey,
-  });
-
-  return {
-    auth,
-    metadata: {
-      installedModules: [
-        {
-          address: getAddress(auth.validator),
-          config,
-          data: auth.data,
-          id: 'p256-webauthn',
-          type: 'validator',
-        },
-      ],
-    },
-  };
-};
-
-export const buildHydratedP256WebAuthnAuthenticator = ({
-  chainId,
-  publicKey,
-}: {
-  chainId: number;
-  publicKey: SmartAccountP256WebAuthnConfig['publicKey'];
-}): SmartAccountAuthenticatorBuildResult =>
-  buildP256WebAuthnAuthenticator({
-    chainId,
-    config: {
-      passkeyName: 'P-256 / WebAuthn',
-      publicKey,
-    },
-  });
 
 export const buildSLHDSAAuthenticator = ({
   chainId,

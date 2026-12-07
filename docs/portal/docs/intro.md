@@ -7,7 +7,7 @@ Pali is a browser extension wallet for people and applications that need both ac
 
 For EVM dapps, Pali exposes a MetaMask-compatible `window.ethereum` provider with EIP-1193 requests, EIP-6963 discovery, account permissions, chain switching, signing, transactions, and batch calls. For Syscoin UTXO and Bitcoin-style applications, Pali exposes `window.pali` with account, xpub, change address, PSBT signing, transaction, and asset methods.
 
-Pali also supports modular smart accounts for institutions and advanced dapps. A dapp can ask Pali to create and deploy a Pali smart account, use a passkey or wallet-owned ECDSA validator, and later execute atomic batches through `wallet_sendCalls`. Guardian recovery and module management are handled in Pali.
+Pali also supports modular smart accounts for institutions and advanced dapps. A dapp can ask Pali to create and deploy a Pali smart account, use a wallet-owned ECDSA validator, and later execute atomic batches through `wallet_sendCalls`. Guardian recovery and module management are handled in Pali.
 
 What makes Pali different is the combination: one extension for EVM and Syscoin UTXO flows, fast read paths with Multicall3 / RPC-batch fallbacks, normal accounts and modular smart accounts, MetaMask-compatible standards for dapps, and a self-custodial safety model where signing, recovery, and account policy are enforced by user approvals and on-chain modules instead of a Pali server. See [What is Pali?](./start-here/what-is-pali.md) for the full picture.
 

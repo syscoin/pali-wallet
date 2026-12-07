@@ -347,7 +347,6 @@ describe('SmartAccountPolicy guardian approval', () => {
 
   const startRecovery = async () => {
     await click('settings.smartAccountGuardianRecoveryShowOptions');
-    await click('settings.ecdsaAuthenticator');
     const ownerInput = findElement(
       render(),
       (element) =>
@@ -395,7 +394,6 @@ describe('SmartAccountPolicy guardian approval', () => {
 
   it('remembers only the recovery pane across reopening and starts its form fresh', async () => {
     await click('settings.smartAccountGuardianRecoveryShowOptions');
-    await click('settings.ecdsaAuthenticator');
     findElement(
       render(),
       (element) =>
@@ -436,7 +434,6 @@ describe('SmartAccountPolicy guardian approval', () => {
           'smart-account-policy-recovery'
       )
     ).toBeDefined();
-    await click('settings.ecdsaAuthenticator');
     expect(
       findElement(
         render(),

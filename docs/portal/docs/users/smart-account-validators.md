@@ -2,9 +2,7 @@
 title: Smart accounts and validators
 ---
 
-Pali smart accounts are EVM contract accounts that can be controlled by modules. A passkey is one supported way to control a smart account. Instead of signing every action with a normal EOA private key, the user can approve actions with the browser or operating system passkey UI.
-
-Behind the scenes, WebAuthn passkeys use P-256 signatures. Pali's passkey validator is built so those P-256 proofs can be verified by the smart account. That is why a biometric or platform passkey approval can authorize an on-chain action without exposing the passkey private key to Pali or the dapp.
+Pali creates Smart Accounts with a wallet-owned ECDSA key by default. You can change how the account approves transactions in its settings. Optional passkey unlock opens the extension on this device.
 
 ## Why use a smart account?
 
@@ -15,7 +13,7 @@ Behind the scenes, WebAuthn passkeys use P-256 signatures. Pali's passkey valida
 - Guardian recovery after a timelock.
 - Deterministic account creation so Pali can reconstruct account records.
 
-## Passkeys, ECDSA, and co-managed accounts
+## Choosing an approval method
 
 <figure>
   <a className="pali-media-link" href="/img/screens/settings-smart-account-create.png" target="_blank" rel="noreferrer">
@@ -26,10 +24,9 @@ Behind the scenes, WebAuthn passkeys use P-256 signatures. Pali's passkey valida
 
 Pali supports these validator styles:
 
-- **Passkey:** the browser or operating system asks for WebAuthn approval.
 - **ECDSA:** configured EVM owner addresses approve account actions.
 - **SLH-DSA:** Pali's local post-quantum signer approves actions using its encrypted signer state. See [Post-quantum signer](./post-quantum-signer) for backup and signature-counter limitations.
-- **Composite:** child validators are combined under a threshold, such as passkey or ECDSA.
+- **Composite:** child validators are combined under a threshold, for example, requiring both ECDSA and SLH-DSA.
 
 Think of validators as the answer to "who can approve actions for this account?" — and the useful part is that the answer can change without changing your account:
 
@@ -37,27 +34,25 @@ Think of validators as the answer to "who can approve actions for this account?"
 - **A threshold of approvals** (t-of-N): at least the configured number of child validators must approve.
 - **Every approval** (N-of-N): all configured child validators must approve.
 
-Pali collects locally available builtin child approvals in the policy's configured order until its threshold is met. Declining an approval stops that request; Pali does not silently switch to another signer after a rejection. A policy must retain enough locally signable builtin children to meet its threshold. Compatible custom validators may be optional children, but Pali does not collect external/custom signatures or cross-device approvals for them. Nested composite policies are not supported by this version.
+When both signing methods are available, Pali uses ECDSA first and requests SLH-DSA only if the policy needs another approval. Declining an approval stops that request; Pali does not silently switch to another signer after a rejection. A policy must retain enough locally signable builtin children to meet its threshold. Compatible custom validators may be optional children, but Pali does not collect external/custom signatures or cross-device approvals for them. Nested composite policies are not supported by this version.
 
 The composite builder requires at least two installed validators. The guided approval-method switch replaces the previous validator. The current advanced **Custom validator** (bring your own module) flow can retain additional compatible validators, but requires correct module initialization data; it is not a simple cross-device approval setup.
 
-Changing the validator does not change the smart-account address, balances, or history. Access to a local signer still depends on its key or passkey being available; changing the policy does not restore missing signer state or coordinate SLH-DSA usage across restored devices.
+Changing the validator does not change the smart-account address, balances, or history. Access to a local signer still depends on its key being available; changing the policy does not restore missing signer state or coordinate SLH-DSA usage across restored devices.
 
 Guardians are a separate, delayed authority rather than your everyday approval method. A sufficient set of guardian approvals can authorize recovery of account control, so choose and protect them accordingly. The delay gives the current owner time to react; it does not make an untrusted guardian safe. See [Guardian recovery](#guardian-recovery).
-
-Pali can use a shared wallet passkey profile or create a separate passkey credential for an account. Shared passkeys are convenient for users who want one wallet-controlled passkey. Separate passkeys can help isolate credentials per service or policy.
 
 ## Deployment
 
 A smart account may exist as a counterfactual address while Pali prepares creation. Pali derives the address from deterministic factory inputs, deploys through the Pali factory, and saves durable account metadata locally.
 
-The account starts from a wallet-owned bootstrap validator for deterministic deployment. If the user or dapp selected a passkey or another validator, Pali installs that validator and removes the bootstrap validator through a smart-account execution.
+The account starts from a wallet-owned bootstrap validator for deterministic deployment. If the user or dapp selected a different validator, Pali installs that validator and removes the bootstrap validator through a smart-account execution.
 
 ## Network support
 
 Smart accounts require the Pali factory and module contracts to exist at the addresses Pali uses for the active chain. In this Pali build, `zkTanenbaum` testnet is configured for smart-account creation, and zkSYS production support uses the same model once the production factory and module addresses are configured.
 
-Other compatible EVM chains can use the same contracts. When the active network has canonical CREATE2 support, Pali can deploy the missing smart-account setup from inside the wallet: open Settings, go to Advanced, and use the **Smart account setup** Deploy button. Passkey validators need P-256 WebAuthn verification support, which many modern EVM environments expose through a P-256/passkey precompile.
+Other compatible EVM chains can use the same contracts. When the active network has canonical CREATE2 support, Pali can deploy the missing smart-account setup from inside the wallet: open Settings, go to Advanced, and use the **Smart account setup** Deploy button.
 
 ### Pending setup
 
@@ -72,9 +67,7 @@ Slow setup exposes a **Check status** action. Leaving the page or switching netw
   <figcaption>Smart-account settings begin with registration when the account is not yet deployed. Once registered, the same settings provide approval-method and recovery controls.</figcaption>
 </figure>
 
-If local wallet state is deleted or Pali is installed on a new device, deterministic Pali smart accounts can be reconstructed from wallet metadata and chain configuration. Accounts with passkey validators still need access to the relevant passkey credential to approve actions.
-
-One passkey credential can control multiple smart accounts. Pali separates the passkey credential profile from each deployed account's smart-account metadata.
+If local wallet state is deleted or Pali is installed on a new device, deterministic Pali smart accounts can be reconstructed from wallet metadata and chain configuration.
 
 ## Guardian recovery
 
@@ -91,7 +84,7 @@ Pali's guardian screens can collect approvals from local key-based guardians (wa
 3. Wait until the on-chain recovery becomes executable. The current approval method remains active during this wait. Starting recovery does not move the account's funds or change its address.
 4. Return to the same account and network to finish the saved recovery. After the delay, anyone can submit finalization of the exact recovery already approved by the guardians, before it expires. The configured replacement then controls the same smart account; its address, assets, and history remain unchanged.
 
-After successful finalization, the old active approval method no longer authorizes that account through the replaced validator. Do not delete its key or passkey until you have checked whether other accounts or networks still need it. A request that expires before finalization needs a new recovery attempt.
+After successful finalization, the old active approval method no longer authorizes that account through the replaced validator. Do not delete its key until you have checked whether other accounts or networks still need it. A request that expires before finalization needs a new recovery attempt.
 
 New Pali policies offer **3 days** or **7 days** of waiting. **10 minutes** is available only on known testnets for testing. These are Pali's setup choices, not an enforced contract-wide minimum; existing on-chain policies keep their actual settings. The waiting period is also distinct from the subsequent window in which finalization is allowed.
 
@@ -117,10 +110,7 @@ Dapps can request a smart account with `wallet_prepareSmartAccount`:
 
 ```
 {
-  "label": "Trading desk",
-  "authenticator": {
-    "id": "p256-webauthn"
-  }
+  "label": "Trading desk"
 }
 ```
 
@@ -148,4 +138,3 @@ Pali smart accounts are built around public smart-account standards:
 - [ERC-4337 account abstraction](https://eips.ethereum.org/EIPS/eip-4337) for UserOperation-style account execution.
 - [ERC-7579 modular smart accounts](https://eips.ethereum.org/EIPS/eip-7579) for validator and executor modules.
 - [ERC-1271 contract signature validation](https://eips.ethereum.org/EIPS/eip-1271) for signatures from contract accounts.
-- [WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/) for passkey approvals.

@@ -107,7 +107,7 @@ export function RealSettings({ accountLabel, watchOnly, onSecurity, onAutoLock, 
   useLayoutEffect(() => { navigation?.setImmersive(leaf !== null); return () => navigation?.setImmersive(false); }, [navigation, leaf]);
   if (leaf === 'about') return <HelpAbout onBack={back} onUpdates={() => setOpened({ leaf: 'updates' })} onResetActivity={activityReset ? () => setOpened({ leaf: 'activity', scope: activityReset.scope }) : undefined} resetUtxoActivity={activityReset?.utxo} />;
   if (leaf === 'updates') return <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: colors.bg }}>
-    <Screen footer={<Button title={t('privacy.deposit.done')} variant="secondary" onPress={back} />}>
+    <Screen footer={<Button title={t('mobile.common.done')} variant="secondary" onPress={back} />}>
       <Header title={t('mobile.generalViews.appUpdates')} onBack={back} /><WalletUpdatePanel allowInstall={watchOnly} onCloseWallet={onUpdate} />
     </Screen></SafeAreaView>;
   if (leaf === 'currency') return <DisplayCurrency onBack={back} />;

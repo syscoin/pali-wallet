@@ -7,14 +7,9 @@ import { buildSmartAccountBuiltinInstall, assertSmartAccountBuiltinInstallApplie
 import { isAccountCompatibleWithNetwork } from '../../../../source/utils/accountCompatibility.ts';
 import type { PaliRecoveryTarget } from '../../../../source/utils/smartAccount/account.ts';
 import { AUTOMATIC_FEE, chooseEvmFees, snapshotEvmFeeChoice, snapshotUtxoFeeChoice } from '../../../../source/shared/transactionFeeChoice.ts';
-import { toP256WebAuthnRecoveryTarget } from '../../../../source/utils/passkey/identity.ts';
-import { captureGuardianRecoveryClaim, type GuardianRecoveryReplacement } from '../../../../source/utils/smartAccount/guardianRecoveryClaim.ts';
-import { createNativePasskeyRegistry } from '../smartAccount/passkeyRegistry.ts';
-import { passkeyRegistrationToProfile } from '../../../../source/utils/passkey/registry.ts';
 import { bytesToHex } from '../../../../source/utils/passkey/base64url.ts';
-import type { IPasskeyCredentialProfile , ISmartAccountMetadata, SmartAccountValidatorModule, SmartAccountCustomModuleRecord } from '../../../../source/types/network.ts';
-import type { NativePasskeyCapability } from '../smartAccount/passkeys.ts';
-import { assertNativePrivateAuthentication, bindNativePrivateAuthenticationChild, nativePrivateAuthenticationScope, withNativePrivateAuthentication, type NativePrivateAuthentication, type NativePrivateAuthenticationScope } from './privateAuthentication.ts';
+import type { ISmartAccountMetadata, SmartAccountValidatorModule, SmartAccountCustomModuleRecord } from '../../../../source/types/network.ts';
+import { assertNativePrivateAuthentication, nativePrivateAuthenticationScope, withNativePrivateAuthentication, type NativePrivateAuthentication } from './privateAuthentication.ts';
 import { createNativeInfrastructure, getNativeInfrastructureContinuation, type NativeInfrastructureHandoffCapture } from './nativeInfrastructure.ts';
 import { isOperationAuthenticationCancellation } from '../core/operationAuthentication.ts';
 import { NativeCredentialAction } from './credentialAction.ts';
@@ -25,10 +20,6 @@ import { resolveSmartAccountPreparationTarget } from '../../../../source/shared/
 import type { NativeSmartCreationAllocation, NativeSmartCreationRequest } from '../smartAccount/preparation.ts';
 import { buildNativeSmartModuleCommand, snapshotNativeSmartModuleDraft, assertNativeSmartModuleCommandApplied, type NativeSmartModuleDraft, type NativeSmartModuleDeploymentAdmission } from '../smartAccount/modules.ts';
 import { preflightCustomValidatorInstall, type CustomValidatorPreflightResult } from '../../../../source/utils/smartAccount/custom.ts';
-import { createNativePrivacyControls, type NativePrivacyControls, type NativePrivacyServiceSettingsPort } from '../privacy/privacyControls.ts';
-import { createNativePrivacyLifecycle } from '../privacy/privacyLifecycle.ts';
-import { createNativeNoteMaintenanceProofs } from './noteMaintenance.ts';
-import type { NativeNoteMaintenanceRuntime , NativeNoteBackupRuntime, NativeNoteCapacityRuntime, NativeNoteInventory, NativeNoteArchiveInventory, NativeNoteArchiveMutation } from './noteBackupRuntime.ts';
 import { NativeSigningHandoffs, captureNativeSigningContinuation, completeNativeSigningOwnerStep, retireNativeSigningHandoff, sameSigningResumeOwner, type NativeSigningHandoff, type LocalSigningResumeScope, type LocalSigningHandoffDescriptor, type LocalInfrastructureHandoffDescriptor, requireNativeSigningHandoff } from '../connections/signingHandoff.ts';
 import { signNativeSmartTrezorOwner } from '../hardware/smartOwnerSigning.ts';
 import { NativeOwnerProofReceipts, type NativeOwnerProofIdentity } from '../smartAccount/ownerProofReceipts.ts';
@@ -45,21 +36,11 @@ import { captureCompositePolicyChange, compositeSourceConfiguration, createCompo
 import { supportsDappEncryptionAccount } from '../../../../source/shared/dappEncryptionRequest.ts';
 import { bindEoaCallsSignedLifecycle, captureEoaCallsSignedMetadata, readRetainedEoaCall, recoverRetainedEoaCallsAttempt, settleEoaCallsSignedSubmission } from '../../../../source/wallet/dappCallsBundles.ts';
 import { sentrySettingsStorageKey } from '../../../../source/shared/sentrySettings.ts';
-import { buildECDSAAuthenticator, buildP256WebAuthnAuthenticator, buildSLHDSAAuthenticator, type SmartAccountAuthenticatorBuildResult } from '../../../../source/utils/smartAccount/authenticators.ts';
+import { buildECDSAAuthenticator, buildSLHDSAAuthenticator, type SmartAccountAuthenticatorBuildResult } from '../../../../source/utils/smartAccount/authenticators.ts';
 import { getSLHDSAStateStorageKey, SLH_DSA_PARAMETER_SET } from '../../../../source/utils/slhDsa/constants.ts';
 import { parseSLHDSAStateStorageKey } from '../../../../source/wallet/slhDsaState.ts';
 import { assertSmartAccountValidatorSwitchApplied, buildSmartAccountValidatorSwitch } from '../../../../source/utils/smartAccount/validatorSwitch.ts';
-import { NativePrivateWithdrawal } from './privateWithdrawal.ts';
-import { createPrivacyWithdrawalsController, PRIVACY_WITHDRAWAL_GAS } from '../../../../source/wallet/privacyWithdrawals.ts';
-import { capturePrivateWithdrawalAttempt, privateWithdrawalUnsignedBytes } from '../../../../source/utils/privacy/withdrawalMetadata.ts';
-import type { IPrivacyWithdrawalsHost } from '../../../../source/utils/privacy/withdrawTypes.ts';
 import type { EvmGasPolicy } from '../../../../source/shared/evmDappPreparation.ts';
-import { openOwnedPrivatePool } from './ownedPrivatePool.ts';
-import { NativePrivateDeposit, type NativePrivateDepositView } from './privateDeposit.ts';
-import { createPrivacyTransactionsController } from '../../../../source/wallet/privacyTransactions.ts';
-import { PRIVACY_DEPOSIT_GAS_LIMIT } from '../../../../source/utils/privacy/depositFees.ts';
-import { capturePrivateDepositAttempt, privateDepositUnsignedBytes } from '../../../../source/utils/privacy/depositMetadata.ts';
-import type { IPrivacyDepositSession } from '../../../../source/utils/privacy/transactionTypes.ts';
 import { Contract } from '../../../../source/utils/ethersV6Compat.ts';
 import { hexlify, toUtf8Bytes } from 'ethers/utils';
 import { sha256 } from 'ethers/crypto';
@@ -219,10 +200,6 @@ import { importedKeyIdentity, isUtxoAccountPrivateKey, isUtxoWifText, normalizeI
 import { importAccountWithRecovery } from '../../../../source/wallet/importedAccountRecovery.ts';
 import type { NativeImportRuntime } from './importedAccounts.ts';
 import { stageInitialWallet, type RecoveryAccountGroup } from '../../../../source/wallet/accountRecovery.ts';
-import { createPrivateVaultSession, type IPrivateVaultSession } from '../../../../source/wallet/privateVault.ts';
-import { createNativeNoteImport, type NativeNoteImportRuntime } from './noteImport.ts';
-import type { createNativePrivacyPoolSync } from '../privacy/nativePrivacyPoolSync.ts';
-import type { PrivacyPoolId } from '../../../../source/utils/privacy/types.ts';
 import type { NativeUtxoSend } from './utxoSend.ts';
 import type { UtxoSignedScope } from '../../../../source/wallet/utxoSignedBinding.ts';
 import { SENTRY_NETWORKS, type SentryNetwork } from '../../../../source/shared/sentryNetworks.ts';
@@ -248,21 +225,6 @@ type IndexedKeyring = InstanceType<SoftwareSdk['HostKeyring']> & {
   createPrivateRecordAccess(domains: readonly string[], options: Readonly<{ transferable: boolean }>): Promise<NativeRecordAccess>;
   getPrivateRecordAccess(domains: readonly string[]): NativeRecordAccess;
 };
-const privateNoteRecordDomains = Object.freeze(['org.syscoin.pali.privacy.notes.v1', 'org.syscoin.pali.privacy.notes.shard.v2']);
-
-class NativePrivateSubmissionError extends Error {
-  readonly failure: Readonly<{ transactionNotBroadcast: boolean; signedTransactionHash?: string }>;
-  constructor(failure: Readonly<{ transactionNotBroadcast: boolean; signedTransactionHash?: string }>) {
-    super('privacy_deposit_submission_failed');
-    this.failure = Object.freeze({ ...failure });
-  }
-}
-
-function supportsPrivateWithdrawal(type: string, account: IKeyringAccountState | undefined) {
-  return (type === 'HDAccount' || type === 'Imported') && !!account &&
-    !account.isLedgerWallet && !account.isTrezorWallet && !account.isSmartAccount;
-}
-
 export class KeyringRuntimeError extends CustodyRuntimeError {
   constructor(code: KeyringRuntimeError['code']) {
     super(code);
@@ -280,20 +242,12 @@ class TrezorReviewChangedError extends Error {
 export type KeyringRuntimeDependencies = Readonly<{
   ensureCryptoReady(): Promise<void>;
   slhExecution: NativeSlhExecutionCapability | null;
-  passkeys: NativePasskeyCapability | null;
-  privacyServiceSettings: NativePrivacyServiceSettingsPort | null;
   checkSmartAccountAddress?: (address: string) => Promise<IBlacklistCheckResult>;
   connectionFetch?: typeof walletFetch;
   openStorage(): Promise<OpenWalletStorage>;
   loadSdk?: () => Promise<SoftwareSdk>;
   createLedgerTransport?: (owner: NativeLedgerOwner) => Promise<NativeLedgerTransport>;
   trezorSessions?: NativeTrezorSessions;
-  openPrivacyPool?: (network: NativeNetworkRegistration, poolId: PrivacyPoolId, signal: AbortSignal, assertCurrent: () => void) => Promise<ReturnType<typeof createNativePrivacyPoolSync>>;
-  openPrivacyWithdrawal?: (signal: AbortSignal, assertCurrent: () => void) => Promise<Readonly<{
-    prove: IPrivacyWithdrawalsHost['prove'];
-    relayers: IPrivacyWithdrawalsHost['relayers'];
-    fetcher: typeof fetch;
-  }>>;
   assertActive?: () => void;
   credentialPort: NativeCredentialPort | null;
   isAuthenticationActive(owner: AbortSignal): boolean;
@@ -379,8 +333,6 @@ export interface KeyringRuntime extends CustodyRuntime {
   listSmartAccountAuthorizations(options: Readonly<{beforeHash?:string;maximum:number}>,signal:AbortSignal,assertCurrent:()=>void):Promise<Readonly<{entries:readonly SmartAccountAuthorizationSummary[];nextCursor:string|null}>>;
   readSmartAccountAuthorizationStatus(operationHash:string,signal:AbortSignal,assertCurrent:()=>void):Promise<SmartAccountAuthorizationObservation>;
   openWalletAuthenticator(purpose: SmartAccountAuthenticatorPurpose, signal: AbortSignal, assertCurrent: () => void, authentication: NativePrivateAuthentication | null): Promise<NativeSmartAccountOperation>;
-  canUsePasskeys(): boolean;
-  openPasskeyAuthenticator(recreate: boolean, purpose: SmartAccountAuthenticatorPurpose, signal: AbortSignal, assertCurrent: () => void, authentication: NativePrivateAuthentication | null): Promise<NativeSmartAccountOperation>;
   canUseWalletAuthenticator(): boolean;
   readSmartAccountModules(signal: AbortSignal, assertCurrent: () => void): Promise<ISmartAccountMetadata>;
   preflightSmartAccountModule(address: string, signal: AbortSignal, assertCurrent: () => void): Promise<CustomValidatorPreflightResult>;
@@ -422,14 +374,6 @@ export interface KeyringRuntime extends CustodyRuntime {
   openSentryNodeManagement?(lifetime: AbortSignal, assertCurrent: () => void, authentication: NativePrivateAuthentication | null): Promise<NativeSentryNodeManagement>;
   openSentryApprovals?(lifetime: AbortSignal, assertCurrent: () => void, authentication: NativePrivateAuthentication | null): Promise<NativeSentryApprovals>;
   openConnectionSentryApprovals(): Promise<NativeSentryApprovals>;
-  /** Trusted note file adapter only. Never part of a public wallet snapshot. */
-  openNoteBackup?(assertCurrent: () => void, authentication: NativePrivateAuthentication): Promise<NativeNoteBackupRuntime>;
-  openPrivacyControls?(signal: AbortSignal, assertCurrent: () => void): Promise<NativePrivacyControls>;
-  openNoteMaintenance?(signal: AbortSignal, assertCurrent: () => void, authentication: NativePrivateAuthentication): Promise<NativeNoteMaintenanceRuntime>;
-  openNoteCapacity?(assertCurrent: () => void, authentication: NativePrivateAuthentication): Promise<NativeNoteCapacityRuntime>;
-  readNoteInventory?(assertCurrent: () => void, authentication: NativePrivateAuthentication): Promise<NativeNoteInventory>;
-  openNoteImport?(assertCurrent: () => void, authentication: NativePrivateAuthentication): Promise<NativeNoteImportRuntime>;
-  openPrivateDeposit?(signal: AbortSignal, assertCurrent: () => void, authentication: NativePrivateAuthentication): Promise<NativePrivateDepositView>;
   /** Internal removal authorization. The protected snapshot never reaches a screen. */
   authorizeWalletRemoval?(signal: AbortSignal, authentication: NativePrivateAuthentication, assertCurrent: () => void, beforeSnapshot: (assertCurrent: () => void) => Promise<void>): Promise<Readonly<{
     snapshot: RecoveryStorageSnapshot;
@@ -469,10 +413,6 @@ function checkGuard(assertCurrent: () => void): void {
 export function createKeyringRuntimeFactory(
   dependencies: KeyringRuntimeDependencies
 ): CustodyRuntimeFactory {
-  if (!Object.hasOwn(dependencies, 'passkeys') || (dependencies.passkeys !== null &&
-    (typeof dependencies.passkeys?.create !== 'function' || typeof dependencies.passkeys?.recover !== 'function' || typeof dependencies.passkeys?.sign !== 'function')))
-    throw new TypeError('Explicit native passkey capability is required');
-  const passkeys = dependencies.passkeys;
   if (dependencies.slhExecution !== null && (typeof dependencies.slhExecution !== 'object' ||
       typeof dependencies.slhExecution.open !== 'function' || typeof dependencies.slhExecution.purgePublicCache !== 'function'))
     throw new Error('An explicit native SLH execution capability is required');
@@ -705,26 +645,6 @@ export function createKeyringRuntimeFactory(
         };
         const catalogue = new NativeWalletCatalogue(checkpointStorage);
         const infrastructure = createNativeInfrastructure();
-        const passkeyRegistry = createNativePasskeyRegistry(storage.keyringStorage);
-        const passkeyCeremony = <T>(authentication: NativePrivateAuthentication | null, signal: AbortSignal, guard: () => void, work: (signal: AbortSignal) => Promise<T>): Promise<T> => {
-          clearCredentialMaterial();
-          if (!passkeys || !authentication) throw new KeyringRuntimeError('NOT_READY');
-          checkGuard(guard);
-          const captured = generation, ring = keyring, snapshot = catalogueSnapshot, account = selectedAccount();
-          // The prompt marker is queried by the view's inactive-state guard.
-          // Its own guard must check ownership without calling that view again.
-          const promptOwner = () => {
-            if (closed || signal.aborted || generation !== captured || keyring !== ring || !ring.hasPublicSession() ||
-                !snapshot || catalogueSnapshot !== snapshot || selectedAccount() !== account)
-              throw new KeyringRuntimeError('CANCELLED');
-          };
-          return withNativePrivateAuthentication(authentication, signal, promptOwner, async owner => {
-            checkGuard(guard);
-            const result = await work(owner);
-            checkGuard(guard);
-            return result;
-          });
-        };
         const tokens = new NativeTokenRegistry(storage.keyringStorage);
         const activityHistory = new NativeActivityHistory(storage.keyringStorage);
         const signedRecords = new EvmSignedRecords(storage.signedRecords, Date.now, () => { void lock().catch(() => undefined); });
@@ -734,7 +654,6 @@ export function createKeyringRuntimeFactory(
         );
         let catalogueSnapshot: NativeWalletCatalogueSnapshot | null = null;
         let generation = 0;
-        const privateWithdrawalRuntimeId = globalThis.crypto.randomUUID();
         let activeCredentialAction: NativeCredentialAction | null = null;
         const credentialActions = new Set<NativeCredentialAction>();
         const clearCredentialMaterial = () => { for (const action of credentialActions) action.clear(); };
@@ -764,13 +683,6 @@ export function createKeyringRuntimeFactory(
           sentryNodes?.dispose(); sentryNodes = undefined;
           sentryApprovals?.dispose(); sentryApprovals = undefined;
         };
-        type NoteRuntime = ReturnType<typeof import('./noteBackupRuntime.ts').createNativeNoteBackupRuntime>;
-        let noteBackups: NoteRuntime | undefined;
-        const privacyLifecycle = createNativePrivacyLifecycle();
-        const openPrivacyPool: KeyringRuntimeDependencies['openPrivacyPool'] = dependencies.openPrivacyPool
-          ? (network, poolId, signal, guard) => privacyLifecycle.open(signal, guard,
-              (ownerSignal, check) => dependencies.openPrivacyPool!(network, poolId, ownerSignal, check), pool => pool.dispose(), (pool, dispose) => Object.freeze({ ...pool, dispose }))
-          : undefined;
         let privateDomainStorageFault: 'unreported' | 'reopen' | undefined;
         const requirePrivateDomainReopen = () => { privateDomainStorageFault ??= 'unreported'; };
         let slhDsa: NativeSlhDsaRuntime | undefined;
@@ -782,7 +694,7 @@ export function createKeyringRuntimeFactory(
           (metadata.installedModules ?? []).flatMap(module => module.type === 'validator' && module.id === 'slh-dsa' && supportedSlh(metadata, module) && slhPublicStates.has(module.config.keyId)
             ? [module.config.keyId] : [])
         )]);
-        const nativeSigningAvailability = (metadata: ISmartAccountMetadata) => ({ p256WebAuthn: passkeys !== null,
+        const nativeSigningAvailability = (metadata: ISmartAccountMetadata) => ({
           slhDsa: slhCapability !== null, slhDsaKeyIds: availableSlhKeyIds(metadata) });
         let slhRetirement: Promise<void> = Promise.resolve();
         const retireSlhDsa = () => {
@@ -804,7 +716,6 @@ export function createKeyringRuntimeFactory(
           retireContextReadLifetime();
           void retireSlhDsa().catch(() => undefined);
           retireSentryKeys();
-          noteBackups?.invalidate();
           pendingBalance?.abort();
           pendingRegistration?.abort();
           utxoSend?.cancel(); utxoSend = undefined;
@@ -813,7 +724,6 @@ export function createKeyringRuntimeFactory(
         let closed = false;
         let active: Promise<unknown> | null = null;
         const pendingSubmissions = new Set<Promise<unknown>>();
-        const privateConfirmationWork = new Set<Promise<unknown>>();
         let reserved: object | null = null;
         let closing: Promise<void> | null = null;
         let recoveryRetirement: Promise<string> | null = null;
@@ -874,8 +784,7 @@ export function createKeyringRuntimeFactory(
           work: (secret: string) => T | Promise<T>, supplied: NativeOperationCredential | null,
           authorization: Readonly<{ receipt: NativeOperationAuthorization; target: string }> | null,
           interruption: Readonly<{ authentication: NativePrivateAuthentication; assertCurrent(): void }> | null = null,
-          preserveCancellation = false,
-          beforeUnlock?: (assertCurrent: () => void) => Promise<void>
+          preserveCancellation = false
         ): Promise<T> => {
           const captured = generation, ring = keyring, identity = verifiedIdentity, owned = new AbortController();
           const abort = () => owned.abort();
@@ -904,12 +813,6 @@ export function createKeyringRuntimeFactory(
               const guard = () => { check(); checkGuard(sdkCheck); check(); };
               const use = async (secret: string) => {
                 secretDelivered = true;
-                if (beforeUnlock) {
-                  await checkIdentity();
-                  guard();
-                  await beforeUnlock(guard);
-                  guard();
-                }
                 return consume(secret);
               };
               const read = async (consume: (secret: string) => Promise<void>) => {
@@ -1008,66 +911,6 @@ export function createKeyringRuntimeFactory(
           generation: number; ring: IndexedKeyring;
           snapshot: NativeWalletCatalogueSnapshot | null; target: string; assertCurrent(): void;
         }>();
-        type PrivateRecordAction = { policy: 'action' | 'acknowledgement'; generation: number; ring: IndexedKeyring; verified: boolean; closed: boolean; signal: AbortController; tail: Promise<void>; access?: NativeRecordAccess; retained?: boolean; preserveCancellation?: boolean; accessStarted?: boolean; authenticationCancellation?: { error: Error; assertCurrent(): void } };
-        let privateRecordAction: PrivateRecordAction | null = null;
-        const privateAcknowledgements = new Map<IPrivateVaultSession, PrivateRecordAction>();
-        const privateRecordOwners = new WeakMap<object, IndexedKeyring>();
-        const privateRecordAuthorizers = new WeakMap<object, () => Promise<void>>();
-        const privateRecordKeyring = (ring: IndexedKeyring, assertOwner: () => void, action: PrivateRecordAction, authentication: NativePrivateAuthentication | null = null, assertCancellationOwner = assertOwner): IPrivateVaultSession['keyring'] => {
-          const identity = verifiedIdentity;
-          const checkOwnership = () => {
-            if (authentication) assertNativePrivateAuthentication(authentication);
-            // An acknowledged submission belongs to its original wallet;
-            // changing the selected account must not discard its receipt.
-            current(action.policy === 'acknowledgement' ? generation : action.generation);
-            if ((action.policy === 'action' && privateRecordAction !== action) || action.closed || action.signal.signal.aborted || action.ring !== ring || ring !== keyring ||
-                !identity?.root || identity !== verifiedIdentity)
-              throw new KeyringRuntimeError('CANCELLED');
-          };
-          const check = () => { checkOwnership(); checkGuard(assertOwner); checkOwnership(); };
-          const invoke = <T>(work: (access: NativeRecordAccess) => Promise<T>): Promise<T> => {
-            const pending = action.tail.then(async () => {
-              check();
-              if (action.authenticationCancellation) throw action.authenticationCancellation.error;
-              let result: T;
-              if (!action.access) {
-                if (action.policy !== 'action') throw new KeyringRuntimeError('NOT_READY');
-                try {
-                  result = await withSoftwareSecret('secret-read', action.signal.signal, check, async () => {
-                    check(); action.accessStarted = true;
-                    action.access = await ring.createPrivateRecordAccess(privateNoteRecordDomains, { transferable: false });
-                    check(); action.verified = true; return work(action.access);
-                  }, null, null, authentication ? { authentication, assertCurrent: checkOwnership } : null, action.preserveCancellation);
-                } catch (error) {
-                  if (action.preserveCancellation && !action.accessStarted && !action.verified && !action.access && isOperationAuthenticationCancellation(error)) {
-                    check();
-                    // The shared vault sanitizes errors. Retain only this action's pre-access OS Cancel.
-                    action.authenticationCancellation = { error, assertCurrent: assertCancellationOwner };
-                  }
-                  throw error;
-                }
-              } else result = await work(action.access);
-              try { check(); return result; }
-              catch (error) { if (result instanceof Uint8Array) result.fill(0); throw error; }
-            });
-            action.tail = pending.then(() => undefined, () => undefined);
-            return pending;
-          };
-          const facade: IPrivateVaultSession['keyring'] = Object.freeze({
-            async getPrivateRecordProfileId() { check(); return identity!.root!.profileId; },
-            encryptPrivateRecord: input => {
-              const captured = snapshotRecordEncryption(input, privateNoteRecordDomains);
-              return invoke(access => access.encryptPrivateRecord(captured)).finally(() => captured.plaintext.fill(0));
-            },
-            decryptPrivateRecord: input => {
-              const captured = snapshotRecordDecryption(input, privateNoteRecordDomains);
-              return invoke(access => access.decryptPrivateRecord(captured));
-            },
-          });
-          privateRecordOwners.set(facade, ring);
-          privateRecordAuthorizers.set(facade, () => invoke(async () => undefined));
-          return facade;
-        };
         const releaseOperationAuthorization = (receipt: NativeOperationAuthorization) => {
           operationAuthorizations.delete(receipt);
         };
@@ -1078,23 +921,14 @@ export function createKeyringRuntimeFactory(
           value.assertCurrent(); checkGuard(check); current(value.generation);
           if (value.ring !== keyring || value.snapshot !== catalogueSnapshot || value.target !== target) throw new KeyringRuntimeError('CANCELLED');
         };
-        const revokeCustody = (privacy: 'join' | 'revoke'): Promise<void> => {
+        const revokeCustody = (): Promise<void> => {
           clearCredentialMaterial();
-          if (privateRecordAction) { privateRecordAction.closed = true; privateRecordAction.signal.abort(); privateRecordAction.access?.dispose(); privateRecordAction = null; }
-          for (const action of privateAcknowledgements.values()) { action.closed = true; action.signal.abort(); action.access?.dispose(); }
-          privateAcknowledgements.clear();
           for (const operation of secretOperations.keys()) operation.abort();
           secretOperations.clear();
           for (const receipt of operationAuthorizations.keys()) releaseOperationAuthorization(receipt);
           generation++;
           // Invoke the SDK now: its secret buffers are retired synchronously.
-          const pending = keyring.lockWallet();
-          // A storage-fault ACK finalizer must finish classifying its retained
-          // submission before its view is disposed. Generation revocation still
-          // refuses new work and every guarded persistence commit immediately.
-          const revocation = privacy === 'join'
-            ? Promise.all([pending, privacyLifecycle.invalidate()])
-            : pending;
+          const revocation = keyring.lockWallet();
           const ledgerRetirement = retireLedger(), trezorRetirement = retireTrezor();
           const hardwareCleanup = trezorRetirement ? Promise.all([ledgerRetirement, trezorRetirement]) : ledgerRetirement;
           const retired = hardwareCleanup ? Promise.all([revocation, hardwareCleanup]) : revocation;
@@ -1106,7 +940,6 @@ export function createKeyringRuntimeFactory(
           retireContextReadLifetime();
           void retireSlhDsa().catch(() => undefined);
           retireSentryKeys();
-          noteBackups?.invalidate();
           pendingBalance?.abort();
           pendingRegistration?.abort();
           utxoSend?.cancel(); utxoSend = undefined;
@@ -1123,7 +956,7 @@ export function createKeyringRuntimeFactory(
           const local = localSmartContext;
           localSmartContext = undefined;
           if (local) void local.disposeOriginal().catch(() => undefined);
-          return revokeCustody('join');
+          return revokeCustody();
         };
         const closeRuntime = (capturePair: boolean, beforeClose?: () => Promise<void>): Promise<void> => {
           if (closing) return closing;
@@ -1143,11 +976,9 @@ export function createKeyringRuntimeFactory(
           try { revocation = lock(); } catch { revocation = Promise.reject(new KeyringRuntimeError('CLEANUP_FAILED')); }
           // Reuse the drain installed by lock. Its physical result is distinct
           // from lock's deliberate rejection of an already-quarantined store.
-          const privacyRetirement = privacyLifecycle.invalidate();
-          noteBackups?.dispose();
           void (async () => {
-            const [, revoked, trezorRetired, slhRetired, privacyRetired] = await Promise.allSettled([work, revocation, trezorRetirement, slhRetirement, privacyRetirement, ...pendingSubmissions]);
-            let failed = privacyRetired?.status !== 'fulfilled' || trezorRetired?.status !== 'fulfilled' || slhRetired?.status !== 'fulfilled' || infrastructureSettlementFault;
+            const [, revoked, trezorRetired, slhRetired] = await Promise.allSettled([work, revocation, trezorRetirement, slhRetirement, ...pendingSubmissions]);
+            let failed = trezorRetired?.status !== 'fulfilled' || slhRetired?.status !== 'fulfilled' || infrastructureSettlementFault;
             try { await keyring.lockWallet(); } catch { failed = true; }
             if (capturePair && !failed) {
               try {
@@ -1172,7 +1003,7 @@ export function createKeyringRuntimeFactory(
           })().then(resolveClose, () => rejectClose(new KeyringRuntimeError('CLEANUP_FAILED')));
           return closing;
         };
-        const run = <T>(operation: (captured: number) => Promise<T>, privacyRetirement: 'join' | 'revoke' = 'join', beforeFailureRevocation: (() => Promise<void>) | null = null): Promise<T> => {
+        const run = <T>(operation: (captured: number) => Promise<T>): Promise<T> => {
           if (closed) return Promise.reject(new Error('CANCELLED'));
           if (requiresReopen()) {
             void lock().catch(() => undefined);
@@ -1188,7 +1019,7 @@ export function createKeyringRuntimeFactory(
             if (!wasCurrent) {
               if (!requiresReopen()) throw new KeyringRuntimeError('CANCELLED');
               // Quarantine belongs to this storage owner, across session changes.
-              try { await (privacyRetirement === 'revoke' ? revokeCustody('revoke') : lock()); } catch { closed = true; }
+              try { await lock(); } catch { closed = true; }
               throw new KeyringRuntimeError('CLEANUP_FAILED');
             }
             if (error && typeof error === 'object' && secretAuthenticationRefusals.has(error) &&
@@ -1196,13 +1027,8 @@ export function createKeyringRuntimeFactory(
               current(captured);
               throw error;
             }
-            let cleanupFailed = false;
-            // A private attempt that never entered its signer can release its exact
-            // reservation while its existing acknowledgement access is live.
-            try { await beforeFailureRevocation?.(); } catch { cleanupFailed = true; }
-            try { await (privacyRetirement === 'revoke' ? revokeCustody('revoke') : lock()); }
+            try { await lock(); }
             catch { closed = true; throw new KeyringRuntimeError('CLEANUP_FAILED'); }
-            if (cleanupFailed) throw new KeyringRuntimeError('CLEANUP_FAILED');
             if (closed) throw new KeyringRuntimeError('CANCELLED');
             if (error instanceof KeyringRuntimeError) throw error;
             if (error && typeof error === 'object' && 'code' in error && error.code === 'HARDWARE_REQUEST_CANCELLED')
@@ -1289,9 +1115,8 @@ export function createKeyringRuntimeFactory(
           const target = openKeyring(next);
           try {
             guard();
-            // The reservation already retires new approvals. A dispatched
-            // private transfer still owns its original wallet's ACK codec.
-            await Promise.allSettled([...pendingSubmissions, ...privateConfirmationWork]);
+            // Let admitted submissions finish under the keyring that authorized them.
+            await Promise.allSettled([...pendingSubmissions]);
             guard();
             await ledgerCleanup;
             guard();
@@ -1390,7 +1215,6 @@ export function createKeyringRuntimeFactory(
             } : undefined,
           });
         }
-        const enteredPrivateExecution = new WeakSet<object>();
         function smartReplacementNoncePlanner(session:import('../../../../source/wallet/evmSignedRecords.ts').EvmSignedRecordSession,
           chainId:string,from:string,endpoint:string,held:import('../../../../source/shared/evmAutoNonce.ts').EvmAutoNonceSnapshot|undefined,
           replacement:EvmVerifiedSmartAccountReplacement|undefined):import('./evmTransferReadRpc.ts').NativeAutomaticNoncePlanner {
@@ -1412,26 +1236,20 @@ export function createKeyringRuntimeFactory(
         async function prepareOwnedEvmTransaction(input: unknown, selected: NativeCatalogueAccount,
           selectedContext: NativeCatalogueAccount, signal: AbortSignal, check: () => void,
           metadataOrConnection: Readonly<Record<string, unknown>> | 'walletconnect' | undefined, funding: EvmFeeFunding,
-          gasPolicy: EvmGasPolicy | Readonly<{ kind: 'private-deposit' }>,
+          gasPolicy: EvmGasPolicy,
           hardwareSigner: (Pick<NativeHardwareDappSigning, 'signTransaction'> & {keyring(): IndexedKeyring}) | null,
           validateSigningAndBroadcast: (() => Promise<void>) | null,
           authentication: NativePrivateAuthentication | null = null,
-          beforeSigningFailure: (() => Promise<void>) | null = null,
-          beforePrivateExecution: (() => Promise<void>) | null = null,
           assertSmartAdmission?: NativeSmartPayerAdmission,
           finalAdmissionIncludesAssets?: true, smartCancellation?:SmartAccountCancellationDispatch) {
           const metadata = metadataOrConnection === 'walletconnect' ? undefined : metadataOrConnection;
           check();
           if (authentication !== null) assertNativePrivateAuthentication(authentication);
           if (validateSigningAndBroadcast !== null && typeof validateSigningAndBroadcast !== 'function') throw new KeyringRuntimeError('INVALID_INPUT');
-          if (beforeSigningFailure !== null && (typeof beforeSigningFailure !== 'function' || authentication === null || !metadata)) throw new KeyringRuntimeError('INVALID_INPUT');
-          if (beforePrivateExecution !== null && (typeof beforePrivateExecution !== 'function' || authentication === null || !metadata)) throw new KeyringRuntimeError('INVALID_INPUT');
           if (finalAdmissionIncludesAssets === true && typeof assertSmartAdmission !== 'function') throw new KeyringRuntimeError('INVALID_INPUT');
           const hardware = selected.type === 'Ledger' || selected.type === 'Trezor';
           if (hardware ? !hardwareSigner || typeof hardwareSigner.signTransaction !== 'function' || typeof hardwareSigner.keyring !== 'function'
             : (hardwareSigner !== null || (selected.type !== 'HDAccount' && selected.type !== 'Imported')))
-            throw new KeyringRuntimeError('INVALID_INPUT');
-          if (gasPolicy.kind === 'private-deposit' && (hardware || authentication === null || !metadata))
             throw new KeyringRuntimeError('INVALID_INPUT');
           const signerType = selected.type, ring = keyring;
           const normalized = normalizeDappTransaction(input);
@@ -1463,10 +1281,7 @@ export function createKeyringRuntimeFactory(
             : {keyring: transactionRecordKeyring(ring, check), assertCurrent: check},
             network.chainId, selected.address, network.rpcUrl,undefined,smartReplacement);
           return prepareNativeConnectionTransaction({ ...normalized, from: selected.address }, {
-            network, rpc, signal, planner, funding, assertCurrent: check,
-            ...(gasPolicy.kind === 'private-deposit'
-              ? { gasPolicy: { kind: 'fixed', gasLimit: PRIVACY_DEPOSIT_GAS_LIMIT }, estimateAfterAuthorization: true }
-              : { gasPolicy }),
+            network, rpc, signal, planner, funding, gasPolicy, assertCurrent: check,
             feePolicy: (metadata?.smartAccountExecution === true || metadata?.smartAccountDeploymentPrefund === true) && (normalized.gasPrice !== undefined ||
               (normalized.maxFeePerGas !== undefined && normalized.maxPriorityFeePerGas !== undefined)) ? 'fixed' : undefined,
             assertRefreshedState: finalAdmissionIncludesAssets === true &&
@@ -1475,7 +1290,7 @@ export function createKeyringRuntimeFactory(
             readApprovalMetadata: (contract, assertCurrent) => readNativeApprovalMetadata({
               network, owner: selected.address, contract, signal, assertCurrent, fetch,
             }),
-            async sign(transaction, assertSigningCurrent, recheckAfterAuthorization) {
+            async sign(transaction, assertSigningCurrent) {
               const result = await run(async (ownerGeneration) => {
                 const guard = () => { current(ownerGeneration); check(); checkGuard(assertSigningCurrent); };
                 guard();
@@ -1484,7 +1299,6 @@ export function createKeyringRuntimeFactory(
                 if (hardwareSigner) {
                   const transport = ledgerTransport, proof = ledgerVerified;
                   try {
-                    if (metadata) enteredPrivateExecution.add(metadata);
                     const signed = await hardwareSigner.signTransaction(serializePreparedEvmTransaction(transaction), {signal, assertCurrent: guard});
                     return {kind: 'signed' as const, signed};
                   } catch (error) {
@@ -1505,9 +1319,7 @@ export function createKeyringRuntimeFactory(
                 if (selected.type !== 'HDAccount' && selected.type !== 'Imported') throw new KeyringRuntimeError('INVALID_INPUT');
                 const softwareType = selected.type;
                 const signed = await withSoftwareSecret('transaction', signal, guard, async () => {
-                  if (beforePrivateExecution !== null) await beforePrivateExecution();
                   guard();
-                  if (metadata) enteredPrivateExecution.add(metadata);
                   return ring.signPreparedEvmTransaction({
                     selectedAccount: { id: selectedContext.index, type: selectedContext.type, expectedAddress: selectedContext.address },
                     account: { id: selected.index, type: softwareType, expectedAddress: selected.address },
@@ -1520,14 +1332,10 @@ export function createKeyringRuntimeFactory(
                     current(ownerGeneration);
                     if (keyring !== ring || !ring.hasPublicSession()) throw new KeyringRuntimeError('CANCELLED');
                   },
-                } : null, false, recheckAfterAuthorization);
+                } : null);
                 guard();
                 return {kind: 'signed' as const, signed: Object.freeze({ rawTransaction: signed.rawTransaction, hash: signed.hash })};
-              // The enclosing private confirmation owns its drain. Revoke keys
-              // on error here, then let that confirmation finish without self-joining.
-              }, authentication ? 'revoke' : 'join', beforeSigningFailure && (async () => {
-                if (metadata && !enteredPrivateExecution.has(metadata)) await beforeSigningFailure();
-              }));
+              });
               if (result.kind === 'ledger-signing-failure' || result.kind === 'infrastructure-signing-failure') {
                 check(); checkGuard(assertSigningCurrent);
                 throw result.error;
@@ -1559,7 +1367,6 @@ export function createKeyringRuntimeFactory(
                 return submission.kind === 'eoa-calls'
                   ? bindEoaCallsSignedLifecycle(lifecycle, registry!, submission.attempt) : lifecycle;
               });
-              if (metadata) enteredPrivateExecution.add(metadata);
               const broadcast: Parameters<typeof sdk.submitSignedEvmTransaction<string>>[1] = async ({rawTransaction, admit}) => {
                 if (validateSigningAndBroadcast !== null && !(finalAdmissionIncludesAssets === true &&
                     metadata?.smartAccountExecution === true && typeof assertSmartAdmission === 'function'))
@@ -1731,7 +1538,6 @@ export function createKeyringRuntimeFactory(
           assertNativeRecordDomains(admitted.records, admitted.identity);
           if (
             admitted.records.some((row) => row.key !== 'utf8Error') ||
-            admitted.notes.length ||
             admitted.signedRecords.length
           )
             throw new KeyringRuntimeError('NOT_READY');
@@ -1963,47 +1769,30 @@ export function createKeyringRuntimeFactory(
         const finalizePrivateDomain = async () => {
           if (privateDomainStorageFault === 'unreported') {
             privateDomainStorageFault = 'reopen';
-            try { await revokeCustody('revoke'); } catch { /* The owner remains quarantined. */ }
+            try { await revokeCustody(); } catch { /* The owner remains quarantined. */ }
           }
         };
-        const runPrivateDomain = async <T>(operation: (captured: number) => Promise<T>, preserveCancellation = false): Promise<T> => {
+        const runPrivateDomain = async <T>(operation: (captured: number) => Promise<T>): Promise<T> => {
           assertPrivateDomainAvailable();
           const captured = generation;
           const credentialAction = beginCredentialAction(captured);
-          const recordAction: PrivateRecordAction = { policy: 'action', generation: captured, ring: keyring, verified: false, closed: false, signal: new AbortController(), tail: Promise.resolve(), preserveCancellation };
-          privateRecordAction = recordAction;
           let resolve!: (result: Promise<T>) => void, reject!: (error: unknown) => void;
           const task = new Promise<T>((accept, refuse) => { resolve = accept; reject = refuse; }).finally(async () => {
             endCredentialAction(credentialAction);
-            recordAction.closed = true; recordAction.signal.abort();
-            if (privateRecordAction === recordAction) privateRecordAction = null;
-            await recordAction.tail;
-            if (!recordAction.retained) recordAction.access?.dispose();
-            // Let the service classify an ambiguous receipt before revoking its session.
             await finalizePrivateDomain();
             if (active === task) active = null;
           });
-          // Install admission before callbacks, while allowing the shared codec
-          // to snapshot caller bytes in this same turn.
+          // Reserve the operation before invoking caller-owned callbacks.
           active = task;
           try { resolve(operation(captured)); } catch (error) { reject(error); }
-          return task.catch(error => {
-            const cancellation = recordAction.authenticationCancellation;
-            if (cancellation && !recordAction.accessStarted && !recordAction.verified && !recordAction.access) {
-              current(captured); cancellation.assertCurrent();
-              throw cancellation.error;
-            }
-            // A later cancellation cannot prove that maintenance left the inventory unchanged.
-            if (preserveCancellation && isOperationAuthenticationCancellation(error)) throw new KeyringRuntimeError('CANCELLED');
-            throw error;
-          });
+          return task;
         };
-        const privateDomainWalletSession = (captured: number, policy: PrivateRecordAction['policy'], authentication: NativePrivateAuthentication | null = null): IPrivateVaultSession => {
+        const privateDomainWalletSession = (captured: number, authentication: NativePrivateAuthentication | null = null) => {
           const ring = keyring, identity = verifiedIdentity;
           const assertUnlocked = ring.capturePublicSessionGuard();
           const assertCurrent = () => {
             if (authentication) assertNativePrivateAuthentication(authentication);
-            current(generation);
+            current(captured);
             checkGuard(assertUnlocked);
             if (!identity?.root || verifiedIdentity !== identity || keyring !== ring || !ring.hasPublicSession() ||
                 authenticatedPair !== identity.pairFingerprint ||
@@ -2012,68 +1801,17 @@ export function createKeyringRuntimeFactory(
               throw new KeyringRuntimeError('CANCELLED');
           };
           assertCurrent();
-          const unavailable = () => Promise.reject(new KeyringRuntimeError('NOT_READY'));
-          const baseKeyring: IPrivateVaultSession['keyring'] = Object.freeze({
-            getPrivateRecordProfileId: unavailable, encryptPrivateRecord: unavailable, decryptPrivateRecord: unavailable,
-          });
-          privateRecordOwners.set(baseKeyring, ring);
-          const acknowledgement: PrivateRecordAction | null = policy === 'acknowledgement'
-            ? { policy, generation: captured, ring, verified: true, closed: false, signal: new AbortController(), tail: Promise.resolve() } : null;
-          const session = Object.freeze({ generation: captured, keyring: baseKeyring, assertCurrent,
-            captureOperation: (guard: () => void) => {
-              assertCurrent(); checkGuard(guard);
-              const action = policy === 'action' ? privateRecordAction : acknowledgement;
-              if (!action || action.closed || action.ring !== ring || action.generation !== captured ||
-                  (policy === 'acknowledgement' && !action.access)) throw new KeyringRuntimeError('NOT_READY');
-              const checkOwner = () => { assertCurrent(); checkGuard(guard); };
-              const check = () => {
-                checkOwner();
-                if ((policy === 'action' && privateRecordAction !== action) || action.closed) throw new KeyringRuntimeError('CANCELLED');
-              };
-              check();
-              return createPrivateVaultSession({ generation: captured, keyring: privateRecordKeyring(ring, check, action, authentication, checkOwner), assertCurrent: check });
-            },
-          });
-          if (acknowledgement) privateAcknowledgements.set(session, acknowledgement);
-          return session;
+          return { assertCurrent };
         };
-        const privateAcknowledgement = (captured: number) => {
-          const session = privateDomainWalletSession(captured, 'acknowledgement');
-          const action = privateAcknowledgements.get(session)!;
-          let submissions = 0, disposalRequested = false;
-          const settle = () => { action.access?.dispose(); action.access = undefined; };
-          const dispose = () => { action.closed = true; action.signal.abort(); settle(); privateAcknowledgements.delete(session); };
-          return Object.freeze({ session, settle,
-            retain() {
-              session.assertCurrent();
-              const source = privateRecordAction;
-              if (action.closed || action.access || !source?.access || source.closed || source.generation !== captured || source.ring !== action.ring)
-                throw new KeyringRuntimeError('CANCELLED');
-              action.access = source.access; source.retained = true;
-            },
-            async run<T>(operation: () => Promise<T>): Promise<T> {
-              if (action.closed || disposalRequested) throw new KeyringRuntimeError('CANCELLED');
-              submissions++;
-              const pending = Promise.resolve().then(operation).finally(() => {
-                submissions--;
-                if (!submissions) { settle(); if (disposalRequested) dispose(); }
-              });
-              privateConfirmationWork.add(pending);
-              try { return await pending; }
-              finally { privateConfirmationWork.delete(pending); }
-            },
-            dispose() { disposalRequested = true; if (!submissions) dispose(); },
-          });
-        };
-        const privateDomainSession = (captured: number, assertOwner: () => void, authentication: NativePrivateAuthentication | null = null): IPrivateVaultSession => {
-          const wallet = privateDomainWalletSession(captured, 'action', authentication), revision = catalogueSnapshot?.revision;
+        const privateDomainSession = (captured: number, assertOwner: () => void, authentication: NativePrivateAuthentication | null = null) => {
+          const wallet = privateDomainWalletSession(captured, authentication), revision = catalogueSnapshot?.revision;
           const assertCurrent = () => {
-            current(captured); wallet.assertCurrent(); checkGuard(assertOwner); current(captured); wallet.assertCurrent();
+            wallet.assertCurrent(); checkGuard(assertOwner); wallet.assertCurrent();
             if (catalogueSnapshot?.revision !== revision || revision === undefined)
               throw new KeyringRuntimeError('CANCELLED');
           };
           assertCurrent();
-          return Object.freeze({ ...wallet, assertCurrent });
+          return Object.freeze({ assertCurrent });
         };
         const getSlhDsa = async (captured: number) => {
           current(captured);
@@ -2082,7 +1820,7 @@ export function createKeyringRuntimeFactory(
           await slhRetirement;
           current(captured);
           if (!slhDsa) {
-            const session = privateDomainWalletSession(captured, 'action');
+            const session = privateDomainWalletSession(captured);
             const profileId = verifiedIdentity.root.profileId;
             slhDsa = createNativeSlhDsaRuntime({
               namespace: profileId, publicStates: slhPublicStates, storage: checkpointStorage,
@@ -2497,705 +2235,6 @@ export function createKeyringRuntimeFactory(
             });
             return sentryKeys;
           });
-        const openNotes = <T>(assertOwner: () => void, bind: (notes: NoteRuntime, session: IPrivateVaultSession) => T | Promise<T>, authentication: NativePrivateAuthentication | null, preserveCancellation = false) => runPrivateDomain(async (captured): Promise<T> => {
-          if (authentication !== null) assertNativePrivateAuthentication(authentication);
-          const session = privateDomainSession(captured, assertOwner, authentication);
-          if (!noteBackups) {
-            const notes = storage.notes;
-            if (!notes || !storage.recovery) throw new KeyringRuntimeError('NOT_READY');
-            const { createNativeNoteBackupRuntime } = await import('./noteBackupRuntime.ts');
-            session.assertCurrent();
-            noteBackups = createNativeNoteBackupRuntime({
-              notes,
-              assertAvailable: assertPrivateDomainAvailable,
-              run: runPrivateDomain,
-              requireReopen: requirePrivateDomainReopen,
-              readPrivateNonceResetGeneration(payer, request) {
-                request.assertCurrent();
-                const guard = () => request.assertCurrent();
-                return signedRecords.readPrivateNonceResetGeneration({
-                  keyring: transactionRecordKeyring(keyring, guard),
-                  assertCurrent: guard,
-                }, payer);
-              },
-              async binding() {
-                const walletBindingId = await dataBinding(generation);
-                const profileId = verifiedIdentity?.root?.profileId;
-                if (!profileId) throw new KeyringRuntimeError('CANCELLED');
-                return { walletBindingId, profileId };
-              },
-              withdrawalScope() {
-                const selected = selectedAccount();
-                const snapshot = catalogueSnapshot;
-                const network = snapshot?.networks.find(item => item.id === snapshot.active.networkId);
-                if (network?.chainId !== '1' || !supportsPrivateWithdrawal(selected.type, state.accounts[selected.type][selected.index])) return null;
-                return { lifetime: `${privateWithdrawalRuntimeId}:${generation}`, context: {
-                  account: { id: selected.index, type: sdk.KeyringAccountType[selected.type], address: selected.address },
-                  chainId: 1, rpcUrl: network.rpcUrl, slip44: 60, sessionGeneration: generation,
-                } };
-              },
-              async authenticate(password, request, reveal) {
-                request.assertCurrent();
-                if (isHostWalletAuthentication(password)) {
-                  if (privateRecordOwners.get(request.keyring) !== keyring) throw new KeyringRuntimeError('CANCELLED');
-                  const operation = request.captureOperation(request.assertCurrent);
-                  const authorize = privateRecordAuthorizers.get(operation.keyring);
-                  if (!authorize) throw new KeyringRuntimeError('CANCELLED');
-                  try { await authorize(); }
-                  catch (error) {
-                    if (error instanceof WalletStorageError && error.code === 'STORAGE_REOPEN_REQUIRED') requirePrivateDomainReopen();
-                    if (error && typeof error === 'object' && secretAuthenticationRefusals.has(error))
-                      throw new Error('BACKUP_AUTHENTICATION_FAILED');
-                    throw error;
-                  }
-                  operation.assertCurrent();
-                  request.assertCurrent();
-                  return reveal();
-                }
-                throw new Error('BACKUP_AUTHENTICATION_FAILED');
-              },
-            });
-          }
-          return bind(noteBackups, session);
-        }, preserveCancellation);
-        const openNoteBackup: NonNullable<KeyringRuntime['openNoteBackup']> = (assertOwner, authentication) =>
-          openNotes(assertOwner, (notes, session) => notes.bind(session), authentication);
-        const openNoteCapacity: NonNullable<KeyringRuntime['openNoteCapacity']> = (assertOwner, authentication) =>
-          openNotes(assertOwner, (notes, session) => notes.bindCapacity(session), authentication);
-        const openPrivacyControls: NonNullable<KeyringRuntime['openPrivacyControls']> = (signal, assertOwner) =>
-          openNotes(assertOwner, (_notes, session) => {
-            const captured = generation, snapshot = catalogueSnapshot, selected = selectedAccount();
-            const network = snapshot && getNativeNetwork(snapshot.active.networkId, snapshot.networks);
-            const settings = dependencies.privacyServiceSettings;
-            if (!network || network.chainId !== '1' || !settings || !openPrivacyPool) throw new KeyringRuntimeError('NOT_READY');
-            const check = () => {
-              current(captured); session.assertCurrent(); checkGuard(assertOwner);
-              if (signal.aborted || catalogueSnapshot !== snapshot || selectedAccount() !== selected) throw new KeyringRuntimeError('CANCELLED');
-            };
-            return createNativePrivacyControls({ settings, signal, assertCurrent: check, invalidate: () => privacyLifecycle.invalidate(),
-              openPool: (poolId, ownerSignal, guard) => openPrivacyPool(network, poolId, ownerSignal, guard) });
-          }, null);
-        const openNoteMaintenanceUnowned: NonNullable<KeyringRuntime['openNoteMaintenance']> = (signal, assertOwner, authentication) =>
-          openNotes(assertOwner, (notes, session) => {
-            const captured = generation, snapshot = catalogueSnapshot, selected = selectedAccount();
-            const network = snapshot && getNativeNetwork(snapshot.active.networkId, snapshot.networks);
-            if (!network || network.chainId !== '1') throw new KeyringRuntimeError('NOT_READY');
-            const check = () => {
-              current(captured); session.assertCurrent(); checkGuard(assertOwner);
-              if (signal.aborted || catalogueSnapshot !== snapshot || selectedAccount() !== selected) throw new KeyringRuntimeError('CANCELLED');
-            };
-            check();
-            const proofs = createNativeNoteMaintenanceProofs({ network, signal, assertCurrent: check,
-              rpc: new EvmTransferReadRpc(network, { infrastructureReader, capabilities: transferReadCapabilities.get(network.registrationHash, network.rpcUrl), fetch: transferFetch }) });
-            return notes.bindMaintenance(session, proofs);
-          }, authentication);
-        const openNoteMaintenance: NonNullable<KeyringRuntime['openNoteMaintenance']> = (signal, guard, authentication) =>
-          privacyLifecycle.open(signal, guard, (ownerSignal, check) => openNoteMaintenanceUnowned(ownerSignal, check, authentication), view => view.dispose(), (view, dispose) => Object.freeze({ ...view, dispose }));
-        const readNoteInventory: NonNullable<KeyringRuntime['readNoteInventory']> = (assertOwner, authentication) =>
-          openNotes(assertOwner, (notes, parentSession) => {
-            const network = catalogueSnapshot?.networks.find(item => item.id === catalogueSnapshot!.active.networkId);
-            const openPool = openPrivacyPool;
-            const selected = selectedAccount();
-            const account = state.accounts[selected.type][selected.index];
-            const readStatus = network?.chainId === '1' && openPool ? async (id: string, poolId: PrivacyPoolId, guard: () => void) => {
-              const lifetime = new AbortController();
-              const pool = await openOwnedPrivatePool(poolId,
-                (selected, signal) => openPool(network, selected, signal, guard), lifetime.signal, guard);
-              try { await pool.refresh(); guard(); return await notes.readNoteStatus(parentSession, id, pool.readNote); }
-              finally { lifetime.abort(); await pool.dispose(); }
-            } : null;
-            const withdrawal = network?.chainId === '1' && openPool && dependencies.openPrivacyWithdrawal && supportsPrivateWithdrawal(selected.type, account)
-              ? (id: string, poolId: PrivacyPoolId, signal: AbortSignal, guard: () => void, scope: NativePrivateAuthenticationScope) =>
-                openPrivateWithdrawal(id, poolId, signal, guard, bindNativePrivateAuthenticationChild(authentication, scope))
-              : null;
-            const reveal = (id: string, guard: () => void, scope: NativePrivateAuthenticationScope) => openNotes(guard,
-              (ownedNotes, ownedSession) => ownedNotes.reveal(ownedSession, id),
-              bindNativePrivateAuthenticationChild(authentication, scope));
-            const readPendingWithdrawals = withdrawal ? (assertCurrent: () => void) => {
-              const ring = keyring;
-              return signedRecords.pendingPrivacyWithdrawalNotes(
-                { keyring: transactionRecordKeyring(ring, assertCurrent), assertCurrent }, selected.address
-              );
-            } : undefined;
-            function bindInventory(ownedNotes: NoteRuntime, readSession: IPrivateVaultSession): Promise<NativeNoteInventory> {
-              return ownedNotes.readInventory(readSession, readStatus, withdrawal, reveal, openArchive, parentSession, readPendingWithdrawals);
-            }
-            function bindArchive(ownedNotes: NoteRuntime, readSession: IPrivateVaultSession): Promise<NativeNoteArchiveInventory> {
-              return ownedNotes.readArchive(readSession, reveal, restore, clear, parentSession);
-            }
-            async function refresh(ownedNotes: NoteRuntime, readSession: IPrivateVaultSession): Promise<NativeNoteArchiveMutation> {
-              // Reads share this mutation's authorization; returned handles belong
-              // to the persistent parent view, not the disposable action child.
-              const inventory = await bindInventory(ownedNotes, readSession);
-              const archive = await bindArchive(ownedNotes, readSession);
-              readSession.assertCurrent(); parentSession.assertCurrent();
-              return Object.freeze({ inventory, archive });
-            }
-            const openArchive = (guard: () => void, scope: NativePrivateAuthenticationScope) => openNotes(guard,
-              bindArchive, bindNativePrivateAuthenticationChild(authentication, scope), true);
-            const restore = (id: string, guard: () => void, scope: NativePrivateAuthenticationScope) => openNotes(guard,
-              async (ownedNotes, ownedSession) => {
-                await ownedNotes.restoreArchivedNote(ownedSession, id);
-                return refresh(ownedNotes, ownedSession);
-              }, bindNativePrivateAuthenticationChild(authentication, scope), true);
-            const clear = (guard: () => void, scope: NativePrivateAuthenticationScope) => openNotes(guard,
-              async (ownedNotes, ownedSession) => {
-                const { removed } = await ownedNotes.clearArchive(ownedSession);
-                return Object.freeze({ ...await refresh(ownedNotes, ownedSession), removed });
-              }, bindNativePrivateAuthenticationChild(authentication, scope), true);
-            return bindInventory(notes, parentSession);
-          }, authentication);
-        const openPrivateWithdrawalUnowned = async (
-          noteId: string,
-          poolId: PrivacyPoolId,
-          signal: AbortSignal,
-          assertOwner: () => void,
-          authentication: NativePrivateAuthentication
-        ): Promise<NativePrivateWithdrawal> => {
-          const model = await openNotes(assertOwner, async (notes, session) => {
-            if (signal.aborted) throw new KeyringRuntimeError('CANCELLED');
-            const captured = generation;
-            const selected = selectedAccount();
-            const snapshot = catalogueSnapshot;
-            const network = getNativeNetwork(
-              snapshot!.active.networkId,
-              snapshot!.networks
-            );
-            const openPool = openPrivacyPool;
-            const openServices = dependencies.openPrivacyWithdrawal;
-            const account = state.accounts[selected.type][selected.index];
-            if (network.chainId !== '1' || !openPool || !openServices || !supportsPrivateWithdrawal(selected.type, account))
-              throw new Error('privacy_withdrawal_unsupported_account');
-            const canSign =
-              (selected.type === 'HDAccount' || selected.type === 'Imported') &&
-              !!account?.xprv;
-            const lifetime = new AbortController();
-            const abort = () => lifetime.abort();
-            const check = () => {
-              current(captured);
-              checkGuard(assertOwner);
-              session.assertCurrent();
-              if (
-                signal.aborted ||
-                lifetime.signal.aborted ||
-                catalogueSnapshot !== snapshot ||
-                selectedAccount() !== selected ||
-                state.accounts[selected.type][selected.index] !== account
-              )
-                throw new KeyringRuntimeError('CANCELLED');
-            };
-            check();
-            signal.addEventListener('abort', abort, { once: true });
-            let pool: Awaited<ReturnType<typeof openOwnedPrivatePool>> | undefined;
-            const acknowledgement = privateAcknowledgement(captured);
-            try {
-              const services = await openServices(lifetime.signal, check);
-              check();
-              pool = await openOwnedPrivatePool(
-                poolId,
-                (id, owner) => openPool(network, id, owner, check),
-                lifetime.signal,
-                check
-              );
-              check();
-              const ownedPool = pool;
-              const vault = notes.openWithdrawal(
-                { ...session, assertCurrent: check },
-                acknowledgement,
-                ownedPool.readNote
-              );
-              const rpc = new EvmTransferReadRpc(network, { infrastructureReader, capabilities: transferReadCapabilities.get(network.registrationHash, network.rpcUrl),
-                fetch: transferFetch,
-              });
-              const planner = createNativeAutomaticNoncePlanner(
-                signedRecords,
-                { keyring: transactionRecordKeyring(keyring, check), assertCurrent: check },
-                network.chainId,
-                selected.address,
-                network.rpcUrl
-              );
-              type Prepared = Awaited<ReturnType<typeof prepareOwnedEvmTransaction>>;
-              type PreparedWithdrawal = {
-                quote: Prepared;
-                metadata: Readonly<Record<string, unknown>>;
-                clearUnsigned: (() => Promise<void>) | null;
-                beforeDispatch: (() => Promise<void>) | null;
-              };
-              const prepared = new WeakMap<
-                IPrivacyDepositSession['context'],
-                PreparedWithdrawal
-              >();
-              const withdrawal = new NativePrivateWithdrawal(
-                {
-                  assertCurrent: check,
-                  canSign,
-                  noteId,
-                  poolId,
-                  createWithdrawals(onProgress) {
-                    return createPrivacyWithdrawalsController(
-                      {
-                        captureSession(requireSigner = false) {
-                          check();
-                          if (!supportsPrivateWithdrawal(selected.type, account))
-                            throw new Error('privacy_withdrawal_unsupported_account');
-                          if (requireSigner && !canSign)
-                            throw new Error('privacy_withdrawal_unsupported_account');
-                          return {
-                            assertCurrent: check,
-                            context: {
-                              account: {
-                                id: selected.index,
-                                type: sdk.KeyringAccountType[selected.type],
-                                address: selected.address,
-                              },
-                              chainId: 1,
-                              rpcUrl: network.rpcUrl,
-                              slip44: 60,
-                              sessionGeneration: captured,
-                            },
-                          };
-                        },
-                        onProgress,
-                        prove: services.prove,
-                        relayers: services.relayers,
-                        async getSnapshot(id) {
-                          check();
-                          if (id !== poolId) throw new Error('privacy_note_invalid');
-                          return ownedPool.readSnapshot(id);
-                        },
-                        async withNote(id, _owner, use) {
-                          check();
-                          if (id !== noteId) throw new Error('privacy_note_missing');
-                          await ownedPool.refresh();
-                          check();
-                          return vault.withNote(id, use);
-                        },
-                        async hasPendingWithdrawal(id) {
-                          check();
-                          if (id !== noteId) throw new Error('privacy_note_missing');
-                          const pending = await signedRecords.pendingPrivacyWithdrawalNotes(
-                            { keyring: transactionRecordKeyring(keyring, check), assertCurrent: check },
-                            selected.address
-                          );
-                          check();
-                          return pending.has(id);
-                        },
-                        getWithdrawalAttempt(id) {
-                          check();
-                          if (id !== noteId) throw new Error('privacy_note_missing');
-                          return vault.getAttempt(id);
-                        },
-                        quoteDirectFees: () =>
-                          rpc.withdrawalFees(
-                            selected.address,
-                            planner,
-                            lifetime.signal,
-                            check
-                          ),
-                        quoteRelayerGasPrice: () =>
-                          rpc.withdrawalGasPrice(lifetime.signal, check),
-                        async beforeSubmission(attempt, approval) {
-                          check();
-                          if (attempt.noteId !== noteId || attempt.poolId !== poolId)
-                            throw new Error('privacy_note_invalid');
-                          if (attempt.mode === 'direct') {
-                            if (!canSign)
-                              throw new Error('privacy_withdrawal_unsupported_account');
-                            const canonical = capturePrivateWithdrawalAttempt(attempt);
-                            const metadata = Object.freeze({
-                              privateWithdrawal: canonical,
-                            });
-                            let saved!: PreparedWithdrawal;
-                            const quote = await prepareOwnedEvmTransaction(
-                              attempt.transaction,
-                              selected,
-                              selected,
-                              lifetime.signal,
-                              check,
-                              metadata,
-                              NATIVE_EVM_FEE_FUNDING,
-                              { kind: 'fixed', gasLimit: PRIVACY_WITHDRAWAL_GAS }, null, null, authentication,
-                              async () => {
-                                if (!saved.clearUnsigned) throw new Error('privacy_withdrawal_context_changed');
-                                await saved.clearUnsigned();
-                              },
-                              async () => {
-                                if (!saved.beforeDispatch) throw new Error('privacy_withdrawal_context_changed');
-                                await saved.beforeDispatch();
-                              }
-                            );
-                            check();
-                            if (
-                              privateWithdrawalUnsignedBytes(canonical) !==
-                              serializePreparedEvmTransaction(quote.transaction)
-                            )
-                              throw new Error('privacy_withdrawal_context_changed');
-                            saved = { quote, metadata, clearUnsigned: null, beforeDispatch: null };
-                            prepared.set(attempt.context, saved);
-                          }
-                          let fence!: () => void;
-                          await vault.reserve(attempt, (guard) => {
-                            fence = guard;
-                          }, approval);
-                          if (attempt.mode === 'direct') {
-                            const saved = prepared.get(attempt.context)!;
-                            let settlement: Promise<void> | undefined;
-                            saved.clearUnsigned = () => settlement ??= vault.recordNotBroadcast(attempt);
-                          }
-                          return () => {
-                            check();
-                            fence();
-                          };
-                        },
-                        beforeDispatch: (attempt, approval) => vault.consumeUnsigned(attempt, approval),
-                        async sendTransaction(
-                          _transaction,
-                          owner,
-                          onBroadcast,
-                          assertBeforeSign,
-                          beforeDispatch
-                        ) {
-                          const saved = prepared.get(owner.context);
-                          if (!saved)
-                            throw new NativePrivateSubmissionError({
-                              transactionNotBroadcast: true,
-                            });
-                          try {
-                            assertBeforeSign();
-                            saved.beforeDispatch = beforeDispatch;
-                            const hash = await saved.quote.submit(
-                              assertBeforeSign,
-                              () => undefined, { kind: 'transaction' }
-                            );
-                            await onBroadcast({ hash });
-                            return { hash };
-                          } catch (error) {
-                            const failure = sdk.evmSubmissionFailure(error);
-                            throw new NativePrivateSubmissionError({
-                              transactionNotBroadcast:
-                                !enteredPrivateExecution.has(saved.metadata) ||
-                                failure?.transactionNotBroadcast === true,
-                              ...(failure?.signedTransactionHash
-                                ? {
-                                    signedTransactionHash:
-                                      failure.signedTransactionHash,
-                                  }
-                                : {}),
-                            });
-                          }
-                        },
-                        classifySubmissionFailure: (error) =>
-                          error instanceof NativePrivateSubmissionError
-                            ? error.failure
-                            : { transactionNotBroadcast: false },
-                        async recordSubmission(attempt, acknowledgement) {
-                          try {
-                            await vault.recordSubmission(attempt, acknowledgement);
-                          } finally {
-                            await finalizePrivateDomain();
-                          }
-                        },
-                        async recordNotBroadcast(attempt) {
-                          try {
-                            const clearUnsigned = prepared.get(attempt.context)?.clearUnsigned;
-                            if (clearUnsigned) await clearUnsigned();
-                            else await vault.recordNotBroadcast(attempt);
-                          } finally {
-                            await finalizePrivateDomain();
-                          }
-                        },
-                        recordJobStatus: (id, attemptHash, acknowledgement) => {
-                          check();
-                          if (id !== noteId || !acknowledgement.jobId)
-                            throw new Error('privacy_withdrawal_ack_invalid');
-                          return vault.recordJobStatus(id, attemptHash, {
-                            jobId: acknowledgement.jobId,
-                            transactionHash: acknowledgement.transactionHash,
-                          });
-                        },
-                      },
-                      { fetcher: services.fetcher }
-                    );
-                  },
-                  async readNoteStatus() {
-                    await ownedPool.refresh();
-                    check();
-                    return vault.readStatus(noteId);
-                  },
-                  async close() {
-                    lifetime.abort();
-                    acknowledgement.dispose();
-                    signal.removeEventListener('abort', abort);
-                    try {
-                      await ownedPool.dispose();
-                    } finally {
-                      await finalizePrivateDomain();
-                    }
-                  },
-                },
-                signal
-              );
-              const confirm = withdrawal.confirm.bind(withdrawal);
-              withdrawal.confirm = id => acknowledgement.run(() => confirm(id));
-              return withdrawal;
-            } catch (error) {
-              lifetime.abort();
-              acknowledgement.dispose();
-              signal.removeEventListener('abort', abort);
-              try {
-                await pool?.dispose();
-              } finally {
-                await finalizePrivateDomain();
-              }
-              throw error;
-            }
-          }, authentication);
-          try {
-            await model.refresh({ observeRelayer: false });
-            checkGuard(assertOwner);
-            if (signal.aborted) throw new KeyringRuntimeError('CANCELLED');
-            return model;
-          } catch (error) {
-            await model.dispose();
-            throw error;
-          }
-        };
-        const openPrivateWithdrawal = (noteId: string, poolId: PrivacyPoolId, signal: AbortSignal, guard: () => void, authentication: NativePrivateAuthentication) =>
-          privacyLifecycle.open(signal, guard, (ownerSignal, check) => openPrivateWithdrawalUnowned(noteId, poolId, ownerSignal, check, authentication), view => view.dispose(), (view, dispose) => Object.freeze({
-            getSnapshot: view.getSnapshot.bind(view), subscribe: view.subscribe.bind(view), prepare: view.prepare.bind(view),
-            confirm: view.confirm.bind(view), refresh: view.refresh.bind(view), loadRelayers: view.loadRelayers.bind(view),
-            dispose }));
-        const openPrivateDepositUnowned: NonNullable<KeyringRuntime['openPrivateDeposit']> = (
-          signal,
-          assertOwner,
-          authentication
-        ) =>
-          openNotes(assertOwner, (notes, session) => {
-            if (signal.aborted) throw new KeyringRuntimeError('CANCELLED');
-            const captured = generation,
-              selected = selectedAccount(),
-              snapshot = catalogueSnapshot;
-            const network = getNativeNetwork(snapshot!.active.networkId, snapshot!.networks);
-            const account = state.accounts[selected.type][selected.index];
-            const openPool = openPrivacyPool;
-            if (
-              !openPool ||
-              network.chainId !== '1' ||
-              (selected.type !== 'HDAccount' && selected.type !== 'Imported') ||
-              !account?.xprv
-            )
-              throw new Error('privacy_deposit_unsupported_account');
-            const lifetime = new AbortController();
-            const abort = () => lifetime.abort();
-            const check = () => {
-              current(captured);
-              checkGuard(assertOwner);
-              session.assertCurrent();
-              if (
-                signal.aborted ||
-                lifetime.signal.aborted ||
-                catalogueSnapshot !== snapshot ||
-                selectedAccount() !== selected ||
-                state.accounts[selected.type][selected.index] !== account
-              )
-                throw new KeyringRuntimeError('CANCELLED');
-            };
-            const acknowledgement = privateAcknowledgement(captured);
-            let pool: Awaited<ReturnType<typeof openOwnedPrivatePool>> | undefined;
-            let vault: ReturnType<NoteRuntime['openDeposit']> | undefined;
-            const ensurePool = async (poolId: PrivacyPoolId) => {
-              check();
-              if (pool && pool.poolId !== poolId) {
-                await pool.dispose();
-                pool = undefined;
-                vault = undefined;
-              }
-              pool ??= await openOwnedPrivatePool(
-                poolId,
-                (id, owner) => openPool(network, id, owner, check),
-                lifetime.signal,
-                check
-              );
-              check();
-              vault ??= notes.openDeposit(
-                { ...session, assertCurrent: check },
-                acknowledgement,
-                pool.readNote
-              );
-              return vault;
-            };
-            type Prepared = Awaited<ReturnType<typeof prepareOwnedEvmTransaction>>;
-            type PreparedDeposit = {
-              quote: Prepared;
-              metadata: Record<string, unknown>;
-              clearUnsigned: (() => Promise<void>) | null;
-            };
-            const prepared = new WeakMap<
-              IPrivacyDepositSession['context'],
-              PreparedDeposit
-            >();
-            const transactions = createPrivacyTransactionsController({
-              captureContext: () => ({
-                assertCurrent: check,
-                context: {
-                  account: {
-                    id: selected.index,
-                    type: sdk.KeyringAccountType[selected.type],
-                    address: selected.address,
-                  },
-                  chainId: 1,
-                  rpcUrl: network.rpcUrl,
-                  slip44: 60,
-                  sessionGeneration: captured,
-                },
-              }),
-              prepareNote: async (poolId, noteId) =>
-                (await ensurePool(poolId)).prepareNote(poolId, noteId),
-              withCommitment: (noteId, _owner, use) => {
-                check();
-                if (!vault) throw new Error('privacy_vault_unavailable');
-                return vault.withCommitment(noteId, use);
-              },
-              prepareFees: async (transaction, owner) => {
-                check();
-                const metadata: Record<string, unknown> = {};
-                let saved!: PreparedDeposit;
-                const quote = await prepareOwnedEvmTransaction(
-                  { ...transaction, gasLimit: PRIVACY_DEPOSIT_GAS_LIMIT },
-                  selected,
-                  selected,
-                  lifetime.signal,
-                  check,
-                  metadata,
-                  NATIVE_EVM_FEE_FUNDING,
-                  { kind: 'private-deposit' }, null, null, authentication,
-                  async () => {
-                    if (!saved.clearUnsigned) throw new Error('privacy_deposit_context_changed');
-                    await saved.clearUnsigned();
-                  }
-                );
-                check();
-                saved = { quote, metadata, clearUnsigned: null };
-                prepared.set(owner.context, saved);
-                const tx = quote.transaction;
-                return {
-                  gasLimit: tx.gasLimit,
-                  nonce: tx.nonce!,
-                  ...(tx.type === 0
-                    ? { gasPrice: tx.gasPrice! }
-                    : { maxFeePerGas: tx.maxFeePerGas!, maxPriorityFeePerGas: tx.maxPriorityFeePerGas! }),
-                };
-              },
-              beforeSubmission: async (attempt) => {
-                check();
-                const saved = prepared.get(attempt.context);
-                if (!saved || !vault || !pool) throw new Error('privacy_deposit_context_changed');
-                const canonical = capturePrivateDepositAttempt(attempt);
-                if (
-                  privateDepositUnsignedBytes(canonical) !==
-                  serializePreparedEvmTransaction(saved.quote.transaction)
-                )
-                  throw new Error('privacy_deposit_context_changed');
-                saved.metadata.privateDeposit = canonical;
-                Object.freeze(saved.metadata);
-                const reservation = vault;
-                let fence!: () => void;
-                await reservation.reserve(attempt, (guard) => {
-                  fence = guard;
-                });
-                let settlement: Promise<void> | undefined;
-                saved.clearUnsigned = () => settlement ??= reservation.recordNotBroadcast(attempt);
-                return () => {
-                  check();
-                  fence();
-                };
-              },
-              sendTransaction: async (_transaction, owner, onBroadcast, assertBeforeSign) => {
-                const saved = prepared.get(owner.context);
-                if (!saved) throw new Error('privacy_deposit_context_changed');
-                try {
-                  assertBeforeSign();
-                  const hash = await saved.quote.submit(assertBeforeSign, () => undefined, { kind: 'transaction' });
-                  await onBroadcast({ hash });
-                  return { hash };
-                } catch (error) {
-                  const failure = sdk.evmSubmissionFailure(error);
-                  throw new NativePrivateSubmissionError({
-                    transactionNotBroadcast:
-                      !enteredPrivateExecution.has(saved.metadata) ||
-                      failure?.transactionNotBroadcast === true,
-                    ...(failure?.signedTransactionHash
-                      ? { signedTransactionHash: failure.signedTransactionHash }
-                      : {}),
-                  });
-                }
-              },
-              classifySubmissionFailure: (error) =>
-                error instanceof NativePrivateSubmissionError
-                  ? error.failure
-                  : { transactionNotBroadcast: false },
-              recordBroadcast: async (attempt, hash) => {
-                if (!vault) throw new Error('privacy_vault_unavailable');
-                try {
-                  await vault.recordBroadcast(attempt, hash);
-                } finally {
-                  await finalizePrivateDomain();
-                }
-              },
-              recordNotBroadcast: async (attempt) => {
-                if (!vault) throw new Error('privacy_vault_unavailable');
-                try {
-                  const clearUnsigned = prepared.get(attempt.context)?.clearUnsigned;
-                  if (clearUnsigned) await clearUnsigned();
-                  else await vault.recordNotBroadcast(attempt);
-                } finally {
-                  await finalizePrivateDomain();
-                }
-              },
-            });
-            const model = new NativePrivateDeposit(
-              {
-                assertCurrent: check,
-                transactions,
-                async readStatus(noteId) {
-                  check();
-                  if (!pool || !vault) throw new Error('privacy_vault_unavailable');
-                  await pool.refresh();
-                  check();
-                  return vault.readStatus(noteId);
-                },
-                async close() {
-                  lifetime.abort();
-                  acknowledgement.dispose();
-                  signal.removeEventListener('abort', abort);
-                  await pool?.dispose();
-                },
-              },
-              signal
-            );
-            const confirm = model.confirm.bind(model);
-            model.confirm = id => acknowledgement.run(() => confirm(id));
-            signal.addEventListener('abort', abort, { once: true });
-            return model;
-          }, authentication);
-        const openPrivateDeposit: NonNullable<KeyringRuntime['openPrivateDeposit']> = (signal, guard, authentication) =>
-          privacyLifecycle.open(signal, guard, (ownerSignal, check) => openPrivateDepositUnowned(ownerSignal, check, authentication), view => view.dispose(), (view, dispose) => Object.freeze({
-            getSnapshot: view.getSnapshot.bind(view), subscribe: view.subscribe.bind(view), prepare: view.prepare.bind(view),
-            confirm: view.confirm.bind(view), refresh: view.refresh.bind(view), dispose }));
-        const openNoteImport: NonNullable<KeyringRuntime['openNoteImport']> = (assertOwner, authentication) =>
-          openNotes(assertOwner, (notes, session) => {
-            const openPool = openPrivacyPool;
-            if (!openPool || !catalogueSnapshot) throw new KeyringRuntimeError('NOT_READY');
-            const network = catalogueSnapshot.networks.find((entry) => entry.id === catalogueSnapshot!.active.networkId);
-            if (!network) throw new Error('privacy_wrong_chain');
-            const signal = (contextReadLifetime ??= new AbortController()).signal;
-            return createNativeNoteImport({
-              signal,
-              assertCurrent: session.assertCurrent,
-              openPool: (poolId, owner) => openPool(network, poolId, owner, session.assertCurrent),
-              importNote: (note, readNote, assertCurrent) => notes.importNote(session, note, readNote, assertCurrent),
-            });
-          }, authentication);
         const authorizeWalletRemoval: NonNullable<KeyringRuntime['authorizeWalletRemoval']> = (signal, authentication, assertOwner, beforeSnapshot) => runPrivateDomain(async (captured) => {
           if (!signal || typeof signal.aborted !== 'boolean' || typeof signal.addEventListener !== 'function' || typeof signal.removeEventListener !== 'function' ||
               typeof assertOwner !== 'function' || typeof beforeSnapshot !== 'function') throw new KeyringRuntimeError('INVALID_INPUT');
@@ -3213,7 +2252,7 @@ export function createKeyringRuntimeFactory(
           const check = () => { checkOwnership(); checkGuard(assertOwner); checkOwnership(); };
           check();
           // Removal needs fresh OS authorization, never access to the
-          // spending root or private-note record keys. Retire producers only
+          // spending root. Retire producers only
           // after that proof succeeds and the persisted wallet identity matches.
           await withNativePrivateAuthentication(authentication, signal, checkOwnership,
             owner => requestCredential('account-change', owner, check, true));
@@ -3390,7 +2429,7 @@ export function createKeyringRuntimeFactory(
             }
         };
         const smartCreationAllocations = new WeakMap<NativeSmartCreationAllocation, Readonly<{
-          signal: AbortSignal; target: NativeSmartCreationAllocation['target']; passkey?: IPasskeyCredentialProfile; ring: IndexedKeyring; generation: number; bootstrapAuthHash: string;
+          signal: AbortSignal; target: NativeSmartCreationAllocation['target']; ring: IndexedKeyring; generation: number; bootstrapAuthHash: string;
           slh?: { prepared?: Readonly<{ keyId: string; target: SmartAccountAuthenticatorBuildResult }> };
         }>>();
         const reserveContext = (input:
@@ -4354,11 +3393,10 @@ export function createKeyringRuntimeFactory(
           let deferred = false;
           type Intent = Parameters<typeof signSmartAccountOwnerIntent>[0]['intent'];
           type Inventory = ReturnType<typeof captureSmartSigningOwners>;
-          type PasskeyRequest = Parameters<NonNullable<SmartAccountAuthenticatorPorts['p256WebAuthn']>['signActionHash']>[0];
           const createPhase = (expiresAt: number) => {
             const receipts = new NativeOwnerProofReceipts({ now: Date.now });
             let captured: ReturnType<NativeOwnerProofReceipts['capture']> | undefined, retired = false;
-            return { receipts, expiresAt, ordinal:0, passkeyOrdinal:0, slhOrdinal:0,
+            return { receipts, expiresAt, ordinal:0, slhOrdinal:0,
               get captured() {if(retired)throw new KeyringRuntimeError('CANCELLED');return captured;},
               capture(input:Parameters<NativeOwnerProofReceipts['capture']>[0],guard:()=>void) {
                 if(retired||captured)throw new KeyringRuntimeError('CANCELLED');captured=receipts.capture(input,guard);return captured;
@@ -4423,12 +3461,12 @@ export function createKeyringRuntimeFactory(
                 network: getNativeNetwork(snapshot.active.networkId, snapshot.networks), metadata, plan,
                 owners: [...identities.values()].map(owner => ({ ...owner, publicKey: inventory.ownerRecords.get(`${owner.type}:${owner.id}`)!.xpub })) });
               const continuation = owner.phase(JSON.stringify([intent,binding]),deferred);
-              if(!enteredPhases.has(continuation)) {continuation.ordinal=0;continuation.passkeyOrdinal=0;continuation.slhOrdinal=0;enteredPhases.add(continuation);}
+              if(!enteredPhases.has(continuation)) {continuation.ordinal=0;continuation.slhOrdinal=0;enteredPhases.add(continuation);}
               const captured = continuation.captured ?? continuation.capture({ binding, intent, plan, owners: [...identities.values()], expiresAt: continuation.expiresAt }, check);
               return { continuation, captured, binding, ownedHandoff };
             } catch (error) { retireNativeSigningHandoff(ownedHandoff); throw error; }
           };
-          const isFinal = (phase:ReturnType<typeof createPhase>,captured: ReturnType<NativeOwnerProofReceipts['capture']>) => !deferred && phase.ordinal + phase.passkeyOrdinal + phase.slhOrdinal === captured.steps.length + captured.passkeys.length + captured.slh.length;
+          const isFinal = (phase:ReturnType<typeof createPhase>,captured: ReturnType<NativeOwnerProofReceipts['capture']>) => !deferred && phase.ordinal + phase.slhOrdinal === captured.steps.length + captured.slh.length;
           return {
           captureCompositePossession(proposal:CompositePolicyChange,preparedActionHash:string,executionContextId:string,expiresAt:number) {
             const binding=JSON.stringify({source:proposal.sourceConfiguration,children:proposal.validator.config.childValidators,threshold:proposal.threshold,executions:proposal.executions,preparedActionHash,executionContextId});
@@ -4472,25 +3510,6 @@ export function createKeyringRuntimeFactory(
                   throw new KeyringRuntimeError('CANCELLED');
               } else { continuation.receipts.record(captured.handle, request, signature, check); if (isFinal(continuation,captured)) completeNativeSigningOwnerStep(ownedHandoff, true); }
               check(); return signature;
-            } catch (error) { retireNativeSigningHandoff(ownedHandoff); throw error; }
-          },
-          async passkey(metadata: ISmartAccountMetadata, intent: Intent, inventory: Inventory, request: PasskeyRequest,
-            check: () => void, sign: () => ReturnType<NonNullable<SmartAccountAuthenticatorPorts['p256WebAuthn']>['signActionHash']>) {
-            const ctx = context(metadata, intent, inventory, check);
-            if (!ctx) return sign();
-            const { continuation, captured, binding, ownedHandoff } = ctx;
-            try {
-              const step = captured.passkeys[continuation.passkeyOrdinal++];
-              if (!step || request.actionHash !== intent.actionHash ||
-                  JSON.stringify(request.expectedPublicKey) !== JSON.stringify(step.config.publicKey) ||
-                  request.credentialId !== (step.config.credentialId || undefined) || request.expectedCredentialIdHash !== step.config.credentialIdHash)
-                throw new KeyringRuntimeError('CANCELLED');
-              const receipt = { binding, intent, step }, previous = continuation.receipts.readPasskey(captured.handle, receipt, check);
-              if (previous !== null) { check(); if (isFinal(continuation,captured)) completeNativeSigningOwnerStep(ownedHandoff, true); return { signature: previous }; }
-              const signed = await sign(); check();
-              continuation.receipts.recordPasskey(captured.handle, receipt, signed.signature, check);
-              if (isFinal(continuation,captured)) completeNativeSigningOwnerStep(ownedHandoff, true);
-              check(); return { signature: signed.signature };
             } catch (error) { retireNativeSigningHandoff(ownedHandoff); throw error; }
           },
           slh(metadata: ISmartAccountMetadata, intent: Intent, inventory: Inventory,
@@ -4620,11 +3639,6 @@ export function createKeyringRuntimeFactory(
                 ];
               }
               await dataBinding(captured, check); check();
-              const observedPasskey = await passkeyRegistry.activateObserved(account.address, metadata, check); check();
-              if (observedPasskey) metadata.installedModules = metadata.installedModules?.map(module =>
-                module.type === 'validator' && module.id === 'p256-webauthn'
-                  ? { ...module, config: { ...module.config, credentialId: observedPasskey.credentialId, credentialIdHash: observedPasskey.credentialIdHash,
-                    passkeyName: observedPasskey.passkeyName, ...(observedPasskey.backupStatus ? { backupStatus: observedPasskey.backupStatus } : {}) } } : module);
               check();
               const observed = { auth: metadata.auth, availableModules: metadata.availableModules,
                 isDeployed: metadata.isDeployed === true, installedModules: metadata.installedModules };
@@ -4703,7 +3717,7 @@ export function createKeyringRuntimeFactory(
         };
         const canManageGuardianPolicy = () => {
           // Policy changes use openSmartAccountOperation's current-validator
-          // signer and separate payer consent, including P256 and composites.
+          // signer and separate payer consent, including combined policies.
           return canSignSmartAccount();
         };
         const getGuardianRecoveryIntent = () => {
@@ -5053,10 +4067,6 @@ export function createKeyringRuntimeFactory(
               const replacement = readOwnData(input.replacement, ['kind', 'accountId']);
               if (typeof replacement.accountId !== 'string') throw new KeyringRuntimeError('INVALID_INPUT');
               replacementRequest = Object.freeze({ kind: 'software', accountId: replacement.accountId });
-            } else if (replacementKind === 'passkey') {
-              const replacement = readOwnData(input.replacement, ['kind', 'recreate']);
-              if (typeof replacement.recreate !== 'boolean' || !passkeys || !authentication) throw new KeyringRuntimeError('INVALID_INPUT');
-              replacementRequest = Object.freeze({ kind: 'passkey', recreate: replacement.recreate });
             } else throw new KeyringRuntimeError('INVALID_INPUT');
           }
           const request = Object.freeze({
@@ -5216,7 +4226,7 @@ export function createKeyringRuntimeFactory(
               check(); guardian.assertCurrent();
               const inventory = captureSmartSigningOwners();
               const localOwners = inventory.localOwners.filter(owner => owner.type === 'HDAccount' || owner.type === 'Imported');
-              const plan = getNativeSmartAccountSigningPlan(metadata, localOwners, { p256WebAuthn: passkeys !== null, slhDsa: false });
+              const plan = getNativeSmartAccountSigningPlan(metadata, localOwners, { slhDsa: false });
               if (!metadata.isDeployed || !plan) throw new Error('This Smart guardian requires an unavailable authenticator');
               const owners = plan.authenticators.flatMap(entry => entry.owners).map(owner => {
                 const type = owner.type;
@@ -5240,7 +4250,7 @@ export function createKeyringRuntimeFactory(
               if (intent)
                 throw new Error('Resume or clear the existing recovery first');
               const guardian = reference(request.guardianId, 'guardian'),
-                replacement = request.replacement!.kind === 'software' ? reference(request.replacement!.accountId, 'software') : null,
+                replacement = reference(request.replacement!.accountId, 'software'),
                 payer = reference(request.payerId, 'software');
               const status = await readPolicy();
               if (
@@ -5254,34 +4264,10 @@ export function createKeyringRuntimeFactory(
               )
                 throw new Error('The selected guardian cannot start this recovery');
               await readGuardianSigningState(guardian);
-              let replacementCredential: GuardianRecoveryReplacement | undefined;
-              let target: PaliRecoveryTarget;
-              if (replacement) {
-                target = { auth: { module: 'ecdsa', validator: getConfiguredAuthenticatorAddress(Number(network.chainId), 'ecdsa'),
-                  data: encodeEcdsaValidatorInitData([replacement.ref.address], 1) } };
-              } else {
-                if (!passkeys || !authentication || request.replacement?.kind !== 'passkey') throw new KeyringRuntimeError('NOT_READY');
-                const saved = await passkeyRegistry.read(account.address, check); check();
-                let profile = request.replacement.recreate ? undefined : saved.pending?.profile;
-                if (profile) {
-                  try {
-                    await passkeyCeremony(authentication, signal, check, owner => passkeys.sign({
-                      actionHash: bytesToHex(crypto.getRandomValues(new Uint8Array(32))), credentialId: profile!.credentialId,
-                      expectedCredentialIdHash: profile!.credentialIdHash, expectedPublicKey: profile!.publicKey,
-                      signal: owner, assertCurrent: check,
-                    }));
-                  } catch (error) { check(); throw Object.assign(new Error('Passkey could not be verified'), { code: 'PASSKEY_POSSESSION_FAILED', cause: error }); }
-                } else {
-                  const name = `Pali recovery ${account.label || account.address}`.slice(0, 80);
-                  profile = passkeyRegistrationToProfile(await passkeyCeremony(authentication, signal, check,
-                    owner => passkeys.create({ accountName: name, signal: owner, assertCurrent: check })), name);
-                }
-                check(); await passkeyRegistry.savePending(account.address, profile, check); check();
-                replacementCredential = { kind: 'p256-webauthn', authenticator: { id: 'p256-webauthn', config: profile },
-                  credentialId: profile.credentialId, credentialIdHash: profile.credentialIdHash,
-                  ...(profile.backupStatus ? { backupStatus: profile.backupStatus } : {}), ...(profile.userHandle ? {userHandle:profile.userHandle} : {}) };
-                target = toP256WebAuthnRecoveryTarget({ validator: getConfiguredAuthenticatorAddress(Number(network.chainId), 'p256-webauthn'), ...profile.publicKey });
-              }
+              const target: PaliRecoveryTarget = {
+                auth: { module: 'ecdsa', validator: getConfiguredAuthenticatorAddress(Number(network.chainId), 'ecdsa'),
+                  data: encodeEcdsaValidatorInitData([replacement.ref.address], 1) },
+              };
               const operation = await buildGuardianRecoveryStart(
                 {
                   account: account.address,
@@ -5299,14 +4285,13 @@ export function createKeyringRuntimeFactory(
                 }
               );
               check();
-              guardian.assertCurrent(); replacement?.assertCurrent(); payer.assertCurrent();
+              guardian.assertCurrent(); replacement.assertCurrent(); payer.assertCurrent();
               const canonical = captureGuardianRecoveryIntent({ operation, target });
               intent = Object.freeze({
                 accountId: selected.id,
                 ...canonical,
                 guardian: guardian.ref,
-                replacement: replacement ? { kind: 'software' as const, account: replacement.ref } : { kind: 'passkey' as const,
-                  credential: captureGuardianRecoveryClaim({ intent: canonical, readyAt: 0, guardian: { kind: guardian.saved.type === 'SmartAccount' ? 'contract' : 'ecdsa', guardian: guardian.ref.address }, replacement: replacementCredential! }).replacement },
+                replacement: { kind: 'software' as const, account: replacement.ref },
                 payer: payer.ref,
               });
               await commit({
@@ -5318,14 +4303,14 @@ export function createKeyringRuntimeFactory(
             } else if (!intent) throw new Error('No saved recovery is available');
             const savedIntent = intent!;
             const operationId = getGuardianRecoveryOperationId(savedIntent.operation);
-            let guardian: ReturnType<typeof reference>, replacement: ReturnType<typeof reference> | null, payer: ReturnType<typeof reference>;
+            let guardian: ReturnType<typeof reference>, replacement: ReturnType<typeof reference>, payer: ReturnType<typeof reference>;
             rebindRoles = () => {
               guardian = reference(savedIntent.guardian.id, 'guardian');
-              replacement = savedIntent.replacement.kind === 'software' ? reference(savedIntent.replacement.account.id, 'software') : null;
+              replacement = reference(savedIntent.replacement.account.id, 'software');
               payer = reference(savedIntent.payer.id, 'software');
-              for (const [actual, saved] of [[guardian.ref, savedIntent.guardian], ...(replacement && savedIntent.replacement.kind === 'software' ? [[replacement.ref, savedIntent.replacement.account] as const] : []), [payer.ref, savedIntent.payer]] as const)
+              for (const [actual, saved] of [[guardian.ref, savedIntent.guardian], [replacement.ref, savedIntent.replacement.account], [payer.ref, savedIntent.payer]] as const)
                 if (actual.address !== saved.address || actual.xpub !== saved.xpub) throw new KeyringRuntimeError('INVALID_INPUT');
-              roleChecks = [guardian.assertCurrent, ...(replacement ? [replacement.assertCurrent] : []), payer.assertCurrent];
+              roleChecks = [guardian.assertCurrent, replacement.assertCurrent, payer.assertCurrent];
             };
             rebindRoles();
             const validate = async () => {
@@ -5500,24 +4485,13 @@ export function createKeyringRuntimeFactory(
                   };
                   let transaction;
                   if (action === 'schedule') {
-                    if (replacement) await sign(replacement, savedIntent.operation.hash, validateAuthority);
-                    else {
-                      if (savedIntent.replacement.kind !== 'passkey' || !passkeys || !authentication) throw new KeyringRuntimeError('NOT_READY');
-                      const credential = savedIntent.replacement.credential;
-                      if (credential.authenticator.id !== 'p256-webauthn') throw new KeyringRuntimeError('INVALID_INPUT');
-                      const publicKey = credential.authenticator.config.publicKey;
-                      await validateAuthority();
-                      await passkeyCeremony(authentication, signal, check, owner => passkeys.sign({ actionHash: savedIntent.operation.hash,
-                        credentialId: credential.credentialId, expectedCredentialIdHash: credential.credentialIdHash,
-                        expectedPublicKey: publicKey, signal: owner, assertCurrent: check }));
-                      await validateAuthority();
-                    }
+                    await sign(replacement, savedIntent.operation.hash, validateAuthority);
                     let signature: string;
                     if (smartGuardian) {
                       const actionHash = getPaliErc7739PersonalSignHash({ accountAddress: guardian.ref.address, chainId: Number(network.chainId), hash: savedIntent.operation.hash });
                       const approval = await run(() => signNativeSmartAccountActionHash({
                         metadata: smartGuardian.metadata, actionHash, localOwners: smartGuardian.localOwners,
-                        accountId: guardian.saved.index, p256WebAuthn: passkeys === null ? null : { signActionHash: request => passkeyCeremony(authentication, signal, check, owner => passkeys.sign({ ...request, assertCurrent: check, signal: owner })) }, slhDsa: null, allowReservedSLHDSASignature: false, assertCurrent: check,
+                        accountId: guardian.saved.index, slhDsa: null, allowReservedSLHDSASignature: false, assertCurrent: check,
                         assertOwnerCurrent(owner) {
                           const capturedOwner = smartGuardian.owners.find(candidate => candidate.owner.type === owner.type && candidate.owner.id === owner.id && candidate.owner.address === owner.address);
                           if (!capturedOwner) throw new KeyringRuntimeError('CANCELLED');
@@ -5605,15 +4579,6 @@ export function createKeyringRuntimeFactory(
                       ...(metadata.installedModules ?? []),
                       projectGuardianPolicyModule(policy),
                     ];
-                  if (savedIntent.replacement.kind === 'passkey') {
-                    const credential = savedIntent.replacement.credential;
-                    if (credential.authenticator.id !== 'p256-webauthn' || !credential.credentialId || !credential.credentialIdHash) throw new KeyringRuntimeError('INVALID_INPUT');
-                    const profile: IPasskeyCredentialProfile = { ...credential.authenticator.config, credentialId: credential.credentialId,
-                      credentialIdHash: credential.credentialIdHash, passkeyName: credential.authenticator.config.passkeyName || 'Pali recovery',
-                      ...(credential.userHandle ? {userHandle:credential.userHandle} : {}) };
-                    await passkeyRegistry.savePending(account.address, profile, check); check();
-                    await passkeyRegistry.activateObserved(account.address, metadata, check); check();
-                  }
                   await commit({
                     kind: 'complete-guardian-recovery',
                     id: selected.id,
@@ -5756,13 +4721,6 @@ export function createKeyringRuntimeFactory(
               captureCompositePossession(proposal,preparedActionHash) {
                 check();return signOwnerProof.captureCompositePossession(proposal,preparedActionHash,id,deadline);
               },
-              p256WebAuthn: passkeys === null ? null : (metadata, intent, assertCurrent, signal) => ({
-                signActionHash: request => {
-                  const guard = () => { check(); checkGuard(assertCurrent); };
-                  return signOwnerProof.passkey(metadata, intent, ownerInventory, request, guard,
-                    () => passkeyCeremony(authentication, signal, guard, owner => passkeys.sign({ ...request, signal: owner, assertCurrent: guard })));
-                },
-              }),
               slhDsa: slhCapability === null ? null : (metadata, intent, assertCurrent, signal) => {
                 const guard = () => { check(); checkGuard(assertCurrent); };
                 return signOwnerProof.slh(metadata, intent, ownerInventory,
@@ -5826,7 +4784,7 @@ export function createKeyringRuntimeFactory(
                   if (state.accounts[payer.type]?.[payer.id] !== payerRecord || payerRecord?.address.toLowerCase() !== owned.address.toLowerCase())
                     throw new KeyringRuntimeError('CANCELLED');
                 };
-                return prepareOwnedEvmTransaction(request, owned, selected, signal, guard, metadata, funding, { kind: 'estimate' }, null, assertAssetState, authentication, null, null, assertFinalAdmission, finalAdmissionIncludesAssets,cancellationDispatch);
+                return prepareOwnedEvmTransaction(request, owned, selected, signal, guard, metadata, funding, { kind: 'estimate' }, null, assertAssetState, authentication, assertFinalAdmission, finalAdmissionIncludesAssets,cancellationDispatch);
               },
               async waitForReceipt(hash, transaction, signal, assertCurrent, operation) {
                 const guard = () => { check(); checkGuard(assertCurrent); if (signal.aborted) throw new KeyringRuntimeError('CANCELLED'); };
@@ -6037,51 +4995,6 @@ export function createKeyringRuntimeFactory(
               chainId: account.smartAccount.chainId, metadata: account.smartAccount, target });
             return openSmartAccountOperation({ kind: 'authenticator', command }, check, origin, authentication);
         };
-        const openPasskeyAuthenticator = async (recreate: boolean, purpose: SmartAccountAuthenticatorPurpose, expectedCredentialHash: string | null, signal: AbortSignal, assertOwner: () => void, origin: SmartOperationOrigin | null, authentication: NativePrivateAuthentication | null): Promise<NativeSmartAccountOperation> => {
-            if (purpose !== 'replace' && purpose !== 'add-to-combined') throw new KeyringRuntimeError('INVALID_INPUT');
-            if (!passkeys || !authentication || typeof recreate !== 'boolean' || !catalogueSnapshot || !canSignSmartAccount()) throw new KeyringRuntimeError('NOT_READY');
-            const captured = generation, before = catalogueSnapshot, address = selectedAccount().address;
-            const check = () => {
-              current(captured); checkGuard(assertOwner);
-              if (signal.aborted || catalogueSnapshot?.active.accountId !== before.active.accountId ||
-                  catalogueSnapshot.active.networkId !== before.active.networkId || selectedAccount().address !== address) throw new KeyringRuntimeError('CANCELLED');
-            };
-            await refreshSmartAccountMetadata(signal, check); check();
-            const selected = selectedAccount(), account = state.accounts.SmartAccount[selected.index];
-            if (!account?.smartAccount || !canSignSmartAccount()) throw new KeyringRuntimeError('NOT_READY');
-            if (purpose === 'add-to-combined' && (!account.smartAccount.isDeployed || account.smartAccount.installedModules?.some((module: SmartAccountValidatorModule) => module.id === 'p256-webauthn')))
-              throw new KeyringRuntimeError('NOT_READY');
-            const records = await passkeyRegistry.read(address, check); check();
-            const candidates = [records.pending?.profile, records.active].filter((value): value is IPasskeyCredentialProfile => !!value);
-            let profile = expectedCredentialHash ? candidates.find(value => value.credentialIdHash.toLowerCase() === expectedCredentialHash.toLowerCase())
-              : !recreate ? candidates[0] : undefined;
-            if (expectedCredentialHash && !profile) throw new KeyringRuntimeError('CANCELLED');
-            const name = `Pali ${account.label || 'Smart account'}`.slice(0, 80);
-            if (profile) {
-              try {
-                await passkeyCeremony(authentication, signal, check, owner => passkeys.sign({ actionHash: bytesToHex(crypto.getRandomValues(new Uint8Array(32))),
-                  credentialId: profile!.credentialId, expectedCredentialIdHash: profile!.credentialIdHash, expectedPublicKey: profile!.publicKey,
-                  signal: owner, assertCurrent: check }));
-              } catch (error) { check(); throw Object.assign(new Error('Passkey could not be verified'), { code: 'PASSKEY_POSSESSION_FAILED', cause: error }); }
-            } else {
-              const installed = !recreate && account.smartAccount.installedModules?.find((module: SmartAccountValidatorModule): module is Extract<SmartAccountValidatorModule, {id:'p256-webauthn'}> => module.id === 'p256-webauthn');
-              if (installed) {
-                try {
-                  const restored = await passkeyCeremony(authentication, signal, check, owner => passkeys.recover({ expectedCredentialIdHash: installed.config.credentialIdHash,
-                    expectedPublicKey: installed.config.publicKey, signal: owner, assertCurrent: check }));
-                  profile = { ...restored, passkeyName: installed.config.passkeyName || name };
-                } catch (error) { check(); throw Object.assign(new Error('Passkey could not be verified'), { code: 'PASSKEY_POSSESSION_FAILED', cause: error }); }
-              } else {
-                profile = passkeyRegistrationToProfile(await passkeyCeremony(authentication, signal, check,
-                  owner => passkeys.create({ accountName: name, signal: owner, assertCurrent: check })), name);
-              }
-            }
-            if (!profile) throw new KeyringRuntimeError('NOT_READY');
-            check(); await passkeyRegistry.savePending(address, profile, check); check();
-            const target = buildP256WebAuthnAuthenticator({ chainId: account.smartAccount.chainId, config: profile });
-            const ownedOrigin: SmartOperationOrigin = origin ?? { kind: 'local-new', action: {kind:'passkey-authenticator',purpose,credentialIdHash:profile.credentialIdHash} };
-            return openSmartAccountAuthenticator(target, purpose, signal, check, ownedOrigin, authentication);
-        };
         const openWalletAuthenticator = async (purpose: SmartAccountAuthenticatorPurpose, signal: AbortSignal, assertOwner: () => void, origin: SmartOperationOrigin, authentication: NativePrivateAuthentication | null): Promise<NativeSmartAccountOperation> => {
             if (purpose !== 'replace' && purpose !== 'add-to-combined') throw new KeyringRuntimeError('INVALID_INPUT');
             if (!catalogueSnapshot || !canSignSmartAccount()) throw new KeyringRuntimeError('NOT_READY');
@@ -6152,7 +5065,7 @@ export function createKeyringRuntimeFactory(
             if (!account?.smartAccount || !canSignSmartAccount()) throw new KeyringRuntimeError('NOT_READY');
             const command = buildNativeSmartModuleCommand({ accountAddress: account.address, metadata: account.smartAccount, draft,
               deploymentAdmission, removalPolicy: origin.kind === 'dapp' ? 'active-composite' : 'all-installed-composites',
-              isAlgorithmAvailable: module => module.id === 'ecdsa' || (module.id === 'p256-webauthn' && passkeys !== null) || (module.id === 'slh-dsa' && slhCapability !== null) });
+              isAlgorithmAvailable: module => module.id === 'ecdsa' || (module.id === 'slh-dsa' && slhCapability !== null) });
             if (draft.kind === 'composite') {
               const installed = account.smartAccount.installedModules?.filter((module: NonNullable<ISmartAccountMetadata['installedModules']>[number]) => module.id !== 'composite') ?? [];
               const data = encodeCompositeValidatorInitData([...draft.children], draft.threshold);
@@ -6258,7 +5171,6 @@ export function createKeyringRuntimeFactory(
               if(!sameSigningResumeOwner(descriptor.scope,scope)||scope.unlockGeneration<=descriptor.scope.unlockGeneration)throw new KeyringRuntimeError('CANCELLED');
               const origin:SmartOperationOrigin={kind:'local-resume',descriptor},action=descriptor.action;
               if(action.kind==='guardian-policy')return await openGuardianPolicy(action.draft,signal,assertOwner,origin,authentication);
-              if(action.kind==='passkey-authenticator')return await openPasskeyAuthenticator(false,action.purpose,action.credentialIdHash,signal,assertOwner,origin,authentication);
               if(action.kind==='wallet-authenticator')return await openWalletAuthenticator(action.purpose,signal,assertOwner,origin,authentication);
               if(action.kind==='modules')return await openSmartAccountModuleChange(action.draft,signal,assertOwner,origin,authentication);
               if(action.kind==='slh-installation')return await openSlhDsaInstallation(action.keyId,action.purpose,signal,assertOwner,origin,authentication);
@@ -6275,8 +5187,6 @@ export function createKeyringRuntimeFactory(
           refreshSmartAccountMetadata,
           openGuardianPolicy: (draft, signal, assertOwner, authentication) => openGuardianPolicy(draft, signal, assertOwner, {kind:'local-new',action:{kind:'guardian-policy',draft}}, authentication),
           openSlhDsaAccount, canSignSmartAccount, canManageSlhDsa,
-          canUsePasskeys: () => passkeys !== null,
-          openPasskeyAuthenticator: (recreate, purpose, signal, assertOwner, authentication) => openPasskeyAuthenticator(recreate, purpose, null, signal, assertOwner, null, authentication),
           readSmartAccountModules, preflightSmartAccountModule: (address, signal, assertOwner) => preflightModuleInstall(address, signal, assertOwner, 'deployed-only'),
           openSmartAccountModuleChange: (draft, signal, assertOwner, authentication) => openSmartAccountModuleChange(draft, signal, assertOwner, { kind: 'local-new', action: { kind: 'modules', draft } }, authentication),
           openSmartAccountDeployment: (assertOwner, authentication) => openSmartAccountOperation({ kind: 'deploy' }, assertOwner, {kind:'local-new',action:{kind:'operation',intent:{kind:'deploy'}}}, authentication),
@@ -6570,7 +5480,7 @@ export function createKeyringRuntimeFactory(
                 const config = targetFields.config?.value;
                 const target = resolveSmartAccountPreparationTarget({ id: targetFields.id.value,
                   config: config === undefined ? undefined : decodeStorageValue(encodeStorageValue(config)) }, { slhDsaSupported: slhCapability !== null });
-                if (target.id !== 'ecdsa' && (!authentication || (target.id === 'p256-webauthn' ? !passkeys : target.id !== 'slh-dsa' || !slhCapability)))
+                if (target.id !== 'ecdsa' && (!authentication || (target.id !== 'slh-dsa' || !slhCapability)))
                   throw new KeyringRuntimeError('NOT_READY');
                 const before = catalogueSnapshot, ring = keyring, captured = generation;
                 if (!before || !ring.hasPublicSession() || before.active.networkId !== request.networkId ||
@@ -6591,23 +5501,6 @@ export function createKeyringRuntimeFactory(
                   if (signal.aborted || keyring !== ring || !ring.hasPublicSession() || catalogueSnapshot !== before || selectedAccount() !== selected)
                     throw new KeyringRuntimeError('CANCELLED');
                 };
-                let passkey: IPasskeyCredentialProfile | undefined;
-                if (target.id === 'p256-webauthn') {
-                  const previous = await passkeyRegistry.creation(check); check();
-                  if (previous?.profile.passkeyName === request.label) {
-                    await passkeyCeremony(authentication, signal, check, owner => passkeys!.sign({
-                      actionHash: bytesToHex(crypto.getRandomValues(new Uint8Array(32))), credentialId: previous.profile.credentialId,
-                      expectedCredentialIdHash: previous.profile.credentialIdHash, expectedPublicKey: previous.profile.publicKey,
-                      signal: owner, assertCurrent: check,
-                    }));
-                    passkey = previous.profile;
-                  } else {
-                    passkey = passkeyRegistrationToProfile(await passkeyCeremony(authentication, signal, check,
-                      owner => passkeys!.create({ accountName: request.label, signal: owner, assertCurrent: check })), request.label);
-                    if (!passkey) throw new KeyringRuntimeError('NOT_READY');
-                    check(); await passkeyRegistry.saveCreation(passkey, check); check();
-                  }
-                }
                 const slh: { prepared?: Readonly<{ keyId: string; target: SmartAccountAuthenticatorBuildResult }> } | undefined = target.id === 'slh-dsa' ? {} : undefined;
                 let allocation: NativeSmartCreationAllocation | undefined, publishing = true;
                 await run(async () => {
@@ -6620,11 +5513,10 @@ export function createKeyringRuntimeFactory(
                       deploymentSalt: metadata.deploymentSalt, factoryAddress: metadata.factoryAddress,
                     });
                     const expectedIdentity = identity(created.smartAccount);
-                    const passkeyAuth = passkey ? Object.freeze(buildP256WebAuthnAuthenticator({ chainId: Number(network.chainId), config: passkey }).auth) : undefined;
                     const receipt: NativeSmartCreationAllocation = Object.freeze({
                       account: Object.freeze({ id: saved.id, index: saved.index, type: 'SmartAccount', address: saved.address, xpub: created.xpub, label: saved.label }),
                       networkId: request.networkId, chainId: Number(network.chainId), target,
-                      get targetAuth() { return passkeyAuth ?? slh?.prepared?.target.auth; },
+                      get targetAuth() { return slh?.prepared?.target.auth; },
                       assertCurrent() {
                         assertOwner(); current(captured); checkGuard(assertRequestCurrent);
                         const snapshot = catalogueSnapshot, provisional = publishing && snapshot === before;
@@ -6638,7 +5530,7 @@ export function createKeyringRuntimeFactory(
                         requireSmartAccountAddressIdentity(record, Number(network.chainId));
                       },
                     });
-                    smartCreationAllocations.set(receipt, Object.freeze({ signal, target, passkey, slh, ring, generation: captured,
+                    smartCreationAllocations.set(receipt, Object.freeze({ signal, target, slh, ring, generation: captured,
                       bootstrapAuthHash: getSmartAccountAuthHash(created.smartAccount.auth) }));
                     allocation = receipt;
                     checkGuard(() => onCommitted(receipt));
@@ -6647,13 +5539,12 @@ export function createKeyringRuntimeFactory(
                 });
                 if (!allocation) throw new KeyringRuntimeError('OPERATION_FAILED');
                 allocation.assertCurrent();
-                if (passkey) await passkeyRegistry.transferCreation(allocation.account.address, passkey, allocation.assertCurrent);
                 allocation.assertCurrent(); return allocation;
               },
               async prepareSmartAccountCreationOperation(allocation, handoff, assertRequestCurrent, authentication) {
                 if (authentication !== null) assertNativePrivateAuthentication(authentication);
                 const owned = smartCreationAllocations.get(allocation);
-                if (!owned || (owned.target.id === 'ecdsa' ? !owned.target.config : owned.target.id === 'p256-webauthn' ? !owned.passkey : owned.target.id !== 'slh-dsa' || !owned.slh || !authentication))
+                if (!owned || (owned.target.id === 'ecdsa' ? !owned.target.config : owned.target.id !== 'slh-dsa' || !owned.slh || !authentication))
                   throw new KeyringRuntimeError('INVALID_INPUT');
                 requireNativeSigningHandoff(handoff);
                 const check = () => {
@@ -6674,9 +5565,7 @@ export function createKeyringRuntimeFactory(
                   if (concurrent && concurrent.keyId !== prepared.keyId) throw new KeyringRuntimeError('CANCELLED');
                   owned.slh.prepared = prepared;
                 }
-                const target = owned.target.id === 'p256-webauthn'
-                  ? buildP256WebAuthnAuthenticator({ chainId: allocation.chainId, config: owned.passkey! })
-                  : owned.target.id === 'ecdsa' && owned.target.config
+                const target = owned.target.id === 'ecdsa' && owned.target.config
                     ? buildECDSAAuthenticator({ chainId: allocation.chainId, config: { owners: [...owned.target.config.owners], threshold: owned.target.config.threshold } })
                     : owned.slh?.prepared?.target ?? (() => { throw new KeyringRuntimeError('INVALID_INPUT'); })();
                 const assertSource = () => {
@@ -7102,7 +5991,6 @@ export function createKeyringRuntimeFactory(
                     const signature = await signNativeSmartAccountActionHash({
                       metadata, actionHash: prepared.actionHash, localOwners, assertCurrent: guard,
                       accountId: account.id, allowReservedSLHDSASignature: false,
-                      p256WebAuthn: passkeys === null ? null : { signActionHash: request => signOwnerProof.passkey(metadata, prepared.ownerSigningIntent, inventory, request, guard, () => passkeyCeremony(authentication, approval.signal, guard, owner => passkeys.sign({ ...request, assertCurrent: guard, signal: owner }))) },
                       slhDsa: slhCapability === null ? null : signOwnerProof.slh(metadata, prepared.ownerSigningIntent, inventory,
                         slhDsaSigningPort(captured, metadata, account.id, prepared.actionHash, guard, { assertCurrent: guard, async checkDocument() { guard(); } }, approval.signal, authentication), guard),
                       assertOwnerCurrent(owner) {
@@ -7314,9 +6202,6 @@ export function createKeyringRuntimeFactory(
             catch (error) { revokeGeneration(); return task.then(() => { throw error; }); }
             return task;
           },
-          ...(storage.notes && storage.recovery ? { openNoteBackup, openNoteCapacity, openNoteMaintenance,
-            ...(dependencies.privacyServiceSettings && openPrivacyPool ? { openPrivacyControls } : {}), readNoteInventory,
-            ...(dependencies.openPrivacyPool ? { openNoteImport, openPrivateDeposit } : {}) } : {}),
           ...(storage.sentryNodes && dependencies.utxoFetch ? { getSentryKeyNetwork, openSentryNodeManagement } : {}),
           ...(storage.sentryNodes && storage.sentryKeys && dependencies.utxoFetch && typeof dependencies.runSentryCrypto === 'function'
             ? { getSentryKeyNetwork, openSentryApprovals } : {}),

@@ -30,17 +30,7 @@ const flat = Object.fromEntries(
   languages.map((lng) => [lng, flatten(resources[lng])])
 );
 const extensionFlat = Object.fromEntries(
-  languages.map((lng) => {
-    const base = projectLocale(resources[lng], 'base');
-    const privacy = projectLocale(resources[lng], 'privacy');
-    return [
-      lng,
-      flatten({
-        ...base,
-        privacy: { ...base.privacy, ...privacy.privacy },
-      }),
-    ];
-  })
+  languages.map((lng) => [lng, flatten(projectLocale(resources[lng], 'base'))])
 );
 
 // Algorithm, standard, unit, and brand names. A loanword
@@ -60,7 +50,7 @@ const identicalNames = {
 
 // Native English fallback remains an unfinished translation parity gate. This
 // assertion covers only the messages actually packaged by the extension.
-it('extension base and lazy Privacy have no unexplained whole-English placeholders', () => {
+it('packaged extension messages have no unexplained whole-English placeholders', () => {
   const identical = Object.fromEntries(
     Object.entries(extensionFlat.en).filter(
       ([key, value]) =>

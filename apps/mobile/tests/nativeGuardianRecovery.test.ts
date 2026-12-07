@@ -5,7 +5,6 @@ import * as erc20 from '../../../source/shared/erc20.ts';
 import * as sptInventory from '../../../source/shared/sptInventory.ts';
 import { freshSmartOperationDeadline } from './nonSuiteSigningHandoff.ts';
 import { assertSynchronousEvmFeeGuard } from '../../../source/shared/evmFeeGuard.ts';
-import { createNativePrivacyServiceSettings } from '../src/platform/privacyServiceSettings.native.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { URL as NodeURL } from 'node:url';
@@ -17,7 +16,6 @@ import { CustodyOperationError } from '../src/custody/authority.ts';
 import * as privateAuthentication from '../src/custody/privateAuthentication.ts';
 import * as credentialPlatform from '../src/platform/credentialPort.ts';
 import { createTestCredentialPort } from './fixtures/credential.ts';
-import * as unavailableNativePasskeys from '../src/platform/nativePasskeys.ts';
 import { EvmTransferReadRpc } from '../src/custody/evmTransferReadRpc.ts';
 import { getNativeNetwork } from '../src/custody/networkContext.ts';
 import { isCustomUtxoNetworkId } from '../src/core/utxoNetworks.ts';
@@ -97,13 +95,11 @@ async function fixture(smart = true) {
   security.custodyIdle.begin({}, () => undefined);
   const unexpectedFeature = () => assert.fail('unexpected feature operation in native factory fixture');
   const dependencies: Record<string, unknown> = {
-    './nativePasskeys': unavailableNativePasskeys,
     '../notifications/service': { nativeActivityNotifications: { replaceAccountTypes: unexpectedFeature, disableOwner: unexpectedFeature } },
     '../notifications/choices': { nativeNotificationChoices: unexpectedFeature },
     '../custody/accountIdentity': { parseNativeAccountId: unexpectedFeature },
     '../custody/privateAuthentication.ts': privateAuthentication,
     '../portfolio/scopedPortfolioAssets.ts': { createScopedPortfolioAssetReader: unexpectedFeature },
-    './privacyServiceSettings.native': { createNativePrivacyServiceSettings },
     '../../../../source/shared/evmFeeGuard': { assertSynchronousEvmFeeGuard },
     'react-native': { AppState: { currentState: 'active' }, Linking: { openURL: unexpectedFeature } },
     '../crypto/sentryCrypto.native': {

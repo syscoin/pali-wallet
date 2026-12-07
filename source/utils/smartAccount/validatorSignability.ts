@@ -9,7 +9,7 @@ import type {
 /** Algorithm support for configuration and the dispatcher's existing preflight. */
 export const isPaliValidatorAlgorithmSupported = (
   module: SmartAccountValidatorModule
-): boolean => ['ecdsa', 'p256-webauthn', 'slh-dsa'].includes(module.id);
+): boolean => ['ecdsa', 'slh-dsa'].includes(module.id);
 
 /** Shared module structure and threshold traversal with explicit host availability. */
 export const isPaliSignableValidator = (
@@ -21,7 +21,6 @@ export const isPaliSignableValidator = (
     throw new TypeError('Explicit authenticator availability is required');
   switch (module.id) {
     case 'ecdsa':
-    case 'p256-webauthn':
     case 'slh-dsa':
       return isAvailable(module) === true;
     case 'composite': {
@@ -52,9 +51,7 @@ export const isPaliSignableValidator = (
           );
           if (
             !childModule ||
-            !['ecdsa', 'p256-webauthn', 'slh-dsa', 'custom'].includes(
-              childModule.id
-            ) ||
+            !['ecdsa', 'slh-dsa', 'custom'].includes(childModule.id) ||
             childModule.id === 'composite' ||
             (childModule.id === 'custom' &&
               childModule.config.compositeCompatible !== true)

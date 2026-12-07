@@ -45,7 +45,7 @@ const result = await window.ethereum.request({
 
 ## Smart-account behavior
 
-The user approves or rejects the entire requested batch; individual calls cannot be deselected. For Pali smart accounts, Pali prepares the complete batch as one account execution, requests authorization from the active validator, checks targets against the wallet blacklist, and submits one transaction. A passkey validator uses a WebAuthn assertion; configured local ECDSA owners sign the action hash.
+The user approves or rejects the entire requested batch; individual calls cannot be deselected. For Pali smart accounts, Pali prepares the complete batch as one account execution, requests authorization from the active validator, checks targets against the wallet blacklist, and submits one transaction.
 
 ## EOA behavior
 

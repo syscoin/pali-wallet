@@ -1,5 +1,5 @@
 import { assertSynchronousEvmFeeGuard } from '../../../../source/shared/evmFeeGuard.ts';
-import { nativeExecutionError } from '../../../../source/scripts/privacyProver/nativeExecutionDiagnostic.ts';
+import { nativeExecutionError } from '../../../../source/scripts/sentryCrypto/nativeExecutionDiagnostic.ts';
 import type {
   RunSentryCrypto,
   SentryCryptoJob,

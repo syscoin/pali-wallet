@@ -2,7 +2,7 @@
 title: Errors
 ---
 
-Always wrap provider requests in `try` / `catch`. Pali uses standard JSON-RPC and EIP-1193 style errors where possible, plus wallet-specific errors for unsupported networks, hardware wallet restrictions, and passkey states.
+Always wrap provider requests in `try` / `catch`. Pali uses standard JSON-RPC and EIP-1193 style errors where possible, plus wallet-specific errors for unsupported networks, hardware wallet restrictions, and unsupported signing policies.
 
 ```js
 try {

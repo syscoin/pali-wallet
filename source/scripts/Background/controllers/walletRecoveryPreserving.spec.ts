@@ -16,12 +16,6 @@ import {
   importAccountWithRecovery,
   importedRecoveryStorageKey,
 } from '../../../wallet/importedAccountRecovery';
-import {
-  createPrivateVaultSession,
-  envelopeHash,
-  readPrivateVaultBundle,
-  PRIVATE_VAULT_STORAGE_PREFIX,
-} from '../../../wallet/privateVaultInspection';
 import { createSlhDsaProfileStateCrypto } from '../../../wallet/slhDsaStateCrypto';
 import { walletPersistenceGate } from 'state/paliStorage';
 import { AsyncMutex } from 'utils/asyncMutex';
@@ -232,49 +226,6 @@ async function fixture() {
     createSlhDsaProfileStateCrypto(keyring, () => undefined),
     () => undefined
   );
-  let sequence = 0;
-  const nextId = () =>
-    `00000000-0000-4000-8000-${(++sequence).toString().padStart(12, '0')}`;
-  const notes = Array.from({ length: 17 }, (_, index) => ({
-    id: nextId(),
-    createdAt: 1,
-    note: `tornado-eth-1-1-0x${(index + 1).toString(16).padStart(124, '0')}`,
-  }));
-  const shards = [];
-  for (let index = 0; index < notes.length; index += 16)
-    shards.push(
-      await keyring.encryptPrivateRecord({
-        domain: 'org.syscoin.pali.privacy.notes.shard.v2',
-        recordId: nextId(),
-        plaintext: new TextEncoder().encode(
-          JSON.stringify({ version: 1, notes: notes.slice(index, index + 16) })
-        ),
-      })
-    );
-  const noteRoot = await keyring.encryptPrivateRecord({
-    domain: 'org.syscoin.pali.privacy.notes.v1',
-    recordId: nextId(),
-    plaintext: new TextEncoder().encode(
-      JSON.stringify({
-        format: 'pali-private-note-vault',
-        version: 1,
-        noteCount: notes.length,
-        capacity: 128,
-        restore: { version: 1 },
-        shards: shards.map((shard, index) => ({
-          recordId: shard.recordId,
-          hash: envelopeHash(shard),
-          count: index ? 1 : 16,
-        })),
-      })
-    ),
-  });
-  mockRecords[PRIVATE_VAULT_STORAGE_PREFIX + profile] = {
-    format: 'pali-private-note-vault',
-    version: 1,
-    root: noteRoot,
-    shards,
-  };
   await keyring.destroy();
   mockState = {
     ...mockRecords.state,
@@ -377,21 +328,6 @@ it('matching-phrase reset preserves full account metadata, imported profile copi
     expect(mockRecords[EVM_SIGNED_RECORD_PREFIX + f.profile]).toBe(
       before[EVM_SIGNED_RECORD_PREFIX + f.profile]
     );
-    expect(mockRecords[PRIVATE_VAULT_STORAGE_PREFIX + f.profile]).toEqual(
-      before[PRIVATE_VAULT_STORAGE_PREFIX + f.profile]
-    );
-    expect(
-      (
-        await readPrivateVaultBundle(
-          mockRecords[PRIVATE_VAULT_STORAGE_PREFIX + f.profile],
-          createPrivateVaultSession({
-            keyring: f.keyring,
-            generation: 0,
-            assertCurrent: () => undefined,
-          })
-        )
-      ).manifest.notes
-    ).toHaveLength(17);
     expect(mockRecords[getSLHDSAStateStorageKey(f.pq.keyId)]).toEqual(
       before[getSLHDSAStateStorageKey(f.pq.keyId)]
     );
@@ -547,9 +483,6 @@ it.each([false, true])(
       expect(
         mockRecords[importedRecoveryStorageKey(f.imported.recovery)]
       ).toEqual(before[importedRecoveryStorageKey(f.imported.recovery)]);
-      expect(mockRecords[PRIVATE_VAULT_STORAGE_PREFIX + f.profile]).toEqual(
-        before[PRIVATE_VAULT_STORAGE_PREFIX + f.profile]
-      );
       expect(mockRecords[getSLHDSAStateStorageKey(f.pq.keyId)]).toEqual(
         before[getSLHDSAStateStorageKey(f.pq.keyId)]
       );

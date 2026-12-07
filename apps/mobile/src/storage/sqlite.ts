@@ -1,6 +1,5 @@
 import { SENTRY_NODE_SLOTS, SENTRY_NODE_LIMITS, sentryNodeSlotNetwork, readSentryNodeStore, encodeSentryNodeStore, type SentryNodeStore, type SentryNodeStorage } from './sentryNodeDomain.ts';
 import { captureNativeCredentialReference, type NativeCredentialReference } from '../custody/credentialVault.ts';
-import { inspectNoteDomain, NOTE_DOMAIN_MAX_BYTES } from './noteDomain.ts';
 import { ACCOUNT_RECORD_KEY, ACCOUNT_RECORD_LIMITS, encodeAccountRecord, decodeAccountRecord } from './accountRecordKey.ts';
 import { PUBLIC_SESSION_RECORD_KEY, encodePublicSessionRecord, decodePublicSessionRecord } from './publicSessionRecordKey.ts';
 import { NATIVE_CONNECTION_STORAGE_KEY, CONNECTION_RECORD_LIMITS, encodeConnectionRecord, decodeConnectionRecord } from './connectionRecordKey.ts';
@@ -29,7 +28,6 @@ import type {
   RecoveryStorageSnapshot,
   RecoveryWritePlan,
   RecoveryRoot,
-  NoteDomainRow,
   SignedRecordDomainRow,
   SentryStorageScope,
   WalletRemovalResult,
@@ -37,7 +35,6 @@ import type {
 
 const TABLE = `CREATE TABLE keyring_records (key TEXT PRIMARY KEY NOT NULL CHECK(typeof(key) = 'text' AND length(CAST(key AS BLOB)) BETWEEN 1 AND 256), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= CASE key WHEN '${ACCOUNT_RECORD_KEY}' THEN ${ACCOUNT_RECORD_LIMITS.valueBytes} WHEN '${UTXO_SIGNED_RECORD_KEY}' THEN ${UTXO_SIGNED_RECORD_BYTES} WHEN '${NATIVE_CONNECTION_STORAGE_KEY}' THEN ${CONNECTION_RECORD_LIMITS.valueBytes} ELSE 65536 END))`;
 const META = `CREATE TABLE wallet_metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= 1024))`;
-const NOTES = `CREATE TABLE private_note_records (profile_id TEXT PRIMARY KEY NOT NULL CHECK(typeof(profile_id) = 'text' AND length(profile_id) = 66), wallet_binding TEXT NOT NULL CHECK(typeof(wallet_binding) = 'text' AND length(wallet_binding) = 64), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= 16777216))`;
 const SIGNED = `CREATE TABLE evm_signed_records (profile_id TEXT PRIMARY KEY NOT NULL CHECK(typeof(profile_id) = 'text' AND length(profile_id) = 66), wallet_binding TEXT NOT NULL CHECK(typeof(wallet_binding) = 'text' AND length(wallet_binding) = 64), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${EVM_SIGNED_RECORD_LIMITS.bytes}))`;
 const SENTRY_NODES = `CREATE TABLE sentry_node_records (key TEXT PRIMARY KEY NOT NULL CHECK(typeof(key) = 'text' AND key IN ('${SENTRY_NODE_SLOTS.mainnet}', '${SENTRY_NODE_SLOTS.testnet}')), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${SENTRY_NODE_LIMITS.valueBytes}))`;
 const SENTRY = `CREATE TABLE sentry_key_records (key TEXT PRIMARY KEY NOT NULL CHECK(typeof(key) = 'text' AND key IN ('${SENTRY_SLOT_KEYS.mainnet}', '${SENTRY_SLOT_KEYS.testnet}')), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${SENTRY_SLOT_LIMITS.valueBytes}))`;
@@ -45,7 +42,6 @@ const boundedValueColumns = (selected = 'value') =>
   `CASE WHEN typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ? THEN ${selected} ELSE NULL END AS value, typeof(value) AS storage_type, length(CAST(value AS BLOB)) AS storage_bytes`;
 const boundedColumns = boundedValueColumns();
 // Refuse multiple profiles before any ciphertext crosses the SQL connection.
-const boundedNoteColumns = `CASE WHEN (SELECT COUNT(*) FROM (SELECT 1 FROM private_note_records LIMIT 2)) = 1 AND typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ? THEN value ELSE NULL END AS value, typeof(value) AS storage_type, length(CAST(value AS BLOB)) AS storage_bytes`;
 const boundedSignedColumns = `CASE WHEN (SELECT COUNT(*) FROM (SELECT 1 FROM evm_signed_records LIMIT 2)) = 1 AND typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ? THEN value ELSE NULL END AS value, typeof(value) AS storage_type, length(CAST(value AS BLOB)) AS storage_bytes`;
 const boundedRecordColumns = `CASE WHEN typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= CASE key WHEN '${ACCOUNT_RECORD_KEY}' THEN ? WHEN '${UTXO_SIGNED_RECORD_KEY}' THEN ${UTXO_SIGNED_RECORD_BYTES} WHEN '${NATIVE_CONNECTION_STORAGE_KEY}' THEN ${CONNECTION_RECORD_LIMITS.valueBytes} ELSE ? END THEN value ELSE NULL END AS value, typeof(value) AS storage_type, length(CAST(value AS BLOB)) AS storage_bytes`;
 const GET = `SELECT ${boundedColumns} FROM keyring_records WHERE key = ?`;
@@ -53,9 +49,8 @@ const GET_SENTRY = `SELECT ${boundedColumns} FROM sentry_key_records WHERE key =
 const PAIR = `SELECT 'record' AS source, key, ${boundedColumns} FROM keyring_records WHERE key IN ('vault', 'vault-keys') UNION ALL SELECT 'meta' AS source, key, ${boundedColumns} FROM wallet_metadata WHERE key IN ('backup', 'auth', 'identity')`;
 const CREDENTIAL_KEY = 'local-credential-v1';
 const REMOVED_CREDENTIAL_KEY = 'removed-credential';
-const SNAPSHOT = `SELECT 'record' AS source, CASE WHEN typeof(key) = 'text' AND length(CAST(key AS BLOB)) BETWEEN 1 AND 256 THEN key ELSE NULL END AS key, ${boundedRecordColumns}, NULL AS wallet_binding FROM keyring_records UNION ALL SELECT 'meta' AS source, CASE WHEN typeof(key) = 'text' AND length(CAST(key AS BLOB)) BETWEEN 1 AND 256 THEN key ELSE NULL END AS key, ${boundedColumns}, NULL AS wallet_binding FROM wallet_metadata UNION ALL SELECT 'note' AS source, CASE WHEN typeof(profile_id) = 'text' AND length(profile_id) = 66 THEN profile_id ELSE NULL END AS key, ${boundedNoteColumns}, CASE WHEN typeof(wallet_binding) = 'text' AND length(wallet_binding) = 64 THEN wallet_binding ELSE NULL END AS wallet_binding FROM private_note_records UNION ALL SELECT 'signed' AS source, CASE WHEN typeof(profile_id) = 'text' AND length(profile_id) = 66 THEN profile_id ELSE NULL END AS key, ${boundedSignedColumns}, CASE WHEN typeof(wallet_binding) = 'text' AND length(wallet_binding) = 64 THEN wallet_binding ELSE NULL END AS wallet_binding FROM evm_signed_records UNION ALL SELECT 'sentry' AS source, CASE WHEN key IN ('${SENTRY_SLOT_KEYS.mainnet}', '${SENTRY_SLOT_KEYS.testnet}') THEN key ELSE NULL END AS key, ${boundedColumns}, NULL AS wallet_binding FROM sentry_key_records UNION ALL SELECT 'sentry-node' AS source, key, CASE WHEN typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${SENTRY_NODE_LIMITS.valueBytes} THEN value ELSE NULL END AS value, typeof(value) AS storage_type, length(CAST(value AS BLOB)) AS storage_bytes, NULL AS wallet_binding FROM sentry_node_records ORDER BY source, key LIMIT 77`;
+const SNAPSHOT = `SELECT 'record' AS source, CASE WHEN typeof(key) = 'text' AND length(CAST(key AS BLOB)) BETWEEN 1 AND 256 THEN key ELSE NULL END AS key, ${boundedRecordColumns}, NULL AS wallet_binding FROM keyring_records UNION ALL SELECT 'meta' AS source, CASE WHEN typeof(key) = 'text' AND length(CAST(key AS BLOB)) BETWEEN 1 AND 256 THEN key ELSE NULL END AS key, ${boundedColumns}, NULL AS wallet_binding FROM wallet_metadata UNION ALL SELECT 'signed' AS source, CASE WHEN typeof(profile_id) = 'text' AND length(profile_id) = 66 THEN profile_id ELSE NULL END AS key, ${boundedSignedColumns}, CASE WHEN typeof(wallet_binding) = 'text' AND length(wallet_binding) = 64 THEN wallet_binding ELSE NULL END AS wallet_binding FROM evm_signed_records UNION ALL SELECT 'sentry' AS source, CASE WHEN key IN ('${SENTRY_SLOT_KEYS.mainnet}', '${SENTRY_SLOT_KEYS.testnet}') THEN key ELSE NULL END AS key, ${boundedColumns}, NULL AS wallet_binding FROM sentry_key_records UNION ALL SELECT 'sentry-node' AS source, key, CASE WHEN typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${SENTRY_NODE_LIMITS.valueBytes} THEN value ELSE NULL END AS value, typeof(value) AS storage_type, length(CAST(value AS BLOB)) AS storage_bytes, NULL AS wallet_binding FROM sentry_node_records ORDER BY source, key LIMIT 76`;
 
-const NOTE_ROWS = `SELECT 'note' AS source, CASE WHEN typeof(profile_id) = 'text' AND length(profile_id) = 66 THEN profile_id ELSE NULL END AS key, ${boundedNoteColumns}, CASE WHEN typeof(wallet_binding) = 'text' AND length(wallet_binding) = 64 THEN wallet_binding ELSE NULL END AS wallet_binding FROM private_note_records ORDER BY profile_id LIMIT 2`;
 const SIGNED_ROWS = `SELECT 'signed' AS source, CASE WHEN typeof(profile_id) = 'text' AND length(profile_id) = 66 THEN profile_id ELSE NULL END AS key, ${boundedSignedColumns}, CASE WHEN typeof(wallet_binding) = 'text' AND length(wallet_binding) = 64 THEN wallet_binding ELSE NULL END AS wallet_binding FROM evm_signed_records ORDER BY profile_id LIMIT 2`;
 const recordBytes = (key: string) => sentryNodeSlotNetwork(key) ? SENTRY_NODE_LIMITS.valueBytes : key === ACCOUNT_RECORD_KEY ? ACCOUNT_RECORD_LIMITS.valueBytes : key === UTXO_SIGNED_RECORD_KEY ? UTXO_SIGNED_RECORD_BYTES : key === NATIVE_CONNECTION_STORAGE_KEY ? CONNECTION_RECORD_LIMITS.valueBytes : sentrySlotNetwork(key) ? SENTRY_SLOT_LIMITS.valueBytes : STORAGE_LIMITS.valueBytes;
 const encodeRecord = (key: string, value: unknown) => key === PUBLIC_SESSION_RECORD_KEY ? encodePublicSessionRecord(value) : key === ACCOUNT_RECORD_KEY ? encodeAccountRecord(value) : key === NATIVE_CONNECTION_STORAGE_KEY ? encodeConnectionRecord(value) : encodeStorageValue(value);
@@ -168,7 +163,6 @@ export class SqliteWalletStorage implements OpenWalletStorage {
   readonly credential: OpenWalletStorage['credential'];
   readonly keyringStorage: KeyringStoragePort;
   readonly authGuard: OpenWalletStorage['authGuard'];
-  readonly notes: NonNullable<OpenWalletStorage['notes']>;
   readonly signedRecords: OpenWalletStorage['signedRecords'];
   readonly utxoSignedRecords: NonNullable<OpenWalletStorage['utxoSignedRecords']>;
   readonly sentryNodes: NonNullable<OpenWalletStorage['sentryNodes']>;
@@ -228,11 +222,6 @@ export class SqliteWalletStorage implements OpenWalletStorage {
           return Promise.reject(failure());
         return this.compareAndSetRecords(changes, assertCurrent);
       },
-    });
-    this.notes = Object.freeze({
-      read: () => this.queued(() => this.readNotes()),
-      compareAndSet: (profileId: string, walletBindingId: string, expected: string | undefined, next: string, assertCurrent: () => void) =>
-        this.compareAndSetNotes(profileId, walletBindingId, expected, next, assertCurrent),
     });
     this.signedRecords = Object.freeze({
       read: (profileId: string) => this.queued(async () => {
@@ -330,7 +319,7 @@ export class SqliteWalletStorage implements OpenWalletStorage {
     const storage = new SqliteWalletStorage(db, digest, now, monotonicMilliseconds, installationId);
     try {
       const tables = await db.getAllAsync<{ name: string; sql: string }>(
-        "SELECT CASE WHEN length(name) <= 64 THEN name ELSE NULL END AS name, CASE WHEN length(CAST(sql AS BLOB)) <= 1024 THEN sql ELSE NULL END AS sql FROM sqlite_master WHERE type IN ('table', 'view', 'trigger', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY name LIMIT 7"
+        "SELECT CASE WHEN length(name) <= 64 THEN name ELSE NULL END AS name, CASE WHEN length(CAST(sql AS BLOB)) <= 1024 THEN sql ELSE NULL END AS sql FROM sqlite_master WHERE type IN ('table', 'view', 'trigger', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY name LIMIT 6"
       );
       const sentryTable = tables.find(({ name }) => name === 'sentry_key_records');
       if (sentryTable && sentryTable.sql !== SENTRY) throw failure();
@@ -344,7 +333,6 @@ export class SqliteWalletStorage implements OpenWalletStorage {
         await storage.transaction(async () => {
           await db.execAsync(TABLE);
           await db.execAsync(META);
-          await db.execAsync(NOTES);
           await db.execAsync(SIGNED);
           await db.runAsync(
             'INSERT INTO wallet_metadata (key, value) VALUES (?, ?)',
@@ -352,9 +340,9 @@ export class SqliteWalletStorage implements OpenWalletStorage {
           );
           await db.execAsync('PRAGMA user_version = 1');
         });
-      } else if (version?.user_version !== 1 || walletTables.length !== 4 || walletTables[0]?.name !== 'evm_signed_records' || walletTables[0].sql !== SIGNED ||
-        walletTables[1]?.name !== 'keyring_records' || walletTables[1].sql !== TABLE || walletTables[2]?.name !== 'private_note_records' || walletTables[2].sql !== NOTES ||
-        walletTables[3]?.name !== 'wallet_metadata' || walletTables[3].sql !== META) throw failure();
+      } else if (version?.user_version !== 1 || walletTables.length !== 3 || walletTables[0]?.name !== 'evm_signed_records' || walletTables[0].sql !== SIGNED ||
+        walletTables[1]?.name !== 'keyring_records' || walletTables[1].sql !== TABLE ||
+        walletTables[2]?.name !== 'wallet_metadata' || walletTables[2].sql !== META) throw failure();
       const installation = await db.getFirstAsync<{ value: unknown }>(
         "SELECT CASE WHEN typeof(value) = 'text' AND length(CAST(value AS BLOB)) = 32 THEN value ELSE NULL END AS value FROM wallet_metadata WHERE key = 'installation'"
       );
@@ -391,8 +379,6 @@ export class SqliteWalletStorage implements OpenWalletStorage {
         if (table?.sql !== SENTRY_NODES) throw failure();
       });
       await storage.readState();
-      // Reject malformed or orphaned note rows before handing an owner to a runtime.
-      await storage.notes.read();
       const signed = await storage.readSignedRows();
       if (signed.length) {
         const pair = await storage.pair();
@@ -1123,79 +1109,15 @@ export class SqliteWalletStorage implements OpenWalletStorage {
     });
   }
 
-  private async readNoteRows(): Promise<readonly NoteDomainRow[]> {
-    const rows = await this.db.getAllAsync<PairRow>(NOTE_ROWS, [NOTE_DOMAIN_MAX_BYTES]);
-    if (rows.length > 1) throw failure();
-    return Object.freeze(rows.map((row) => {
-      if (typeof row.key !== 'string' || typeof row.wallet_binding !== 'string') throw failure();
-      return Object.freeze({ profileId: row.key, walletBindingId: row.wallet_binding, value: admittedRow(row, NOTE_DOMAIN_MAX_BYTES) });
-    }));
-  }
-
-  private async readNotes(): Promise<readonly NoteDomainRow[]> {
-    const notes = await this.readNoteRows();
-    if (notes.length) {
-      const pair = await this.pair();
-      if (validatePair(pair) !== 'existing') throw failure();
-      const identity = readWalletIdentity(await this.fingerprint(pair), pair.identity);
-      inspectNoteDomain(notes, identity.walletBindingId, identity.root?.profileId);
-    }
-    return notes;
-  }
-
-  private async compareAndSetNotes(
-    profileId: string,
-    walletBindingId: string,
-    expected: string | undefined,
-    next: string,
-    assertCurrent: () => void
-  ): Promise<boolean> {
-    if (typeof assertCurrent !== 'function' || typeof profileId !== 'string' || typeof walletBindingId !== 'string')
-      throw new WalletStorageError('STORAGE_CHANGED');
-    const check = storageGuard(assertCurrent);
-    check();
-    if (expected !== undefined && (typeof expected !== 'string' || expected.length > NOTE_DOMAIN_MAX_BYTES)) throw failure();
-    inspectNoteDomain([{ profileId, walletBindingId, value: next }], walletBindingId, profileId);
-    return this.queued(async () => {
-      check();
-      const committed = await this.transaction(async () => {
-        check();
-        const identity = await this.identityForProfile(profileId);
-        check();
-        if (identity.walletBindingId !== walletBindingId) throw new WalletStorageError('STORAGE_CHANGED');
-        const rows = await this.readNoteRows();
-        check();
-        inspectNoteDomain(rows, walletBindingId, profileId);
-        if (rows[0]?.value !== expected) return false;
-        await this.db.runAsync(
-          'INSERT INTO private_note_records (profile_id, wallet_binding, value) VALUES (?, ?, ?) ON CONFLICT(profile_id) DO UPDATE SET value = excluded.value',
-          [profileId, walletBindingId, next]
-        );
-        return true;
-      }, check).catch((error) => this.requireReopenIfPoisoned(error));
-      if (committed) {
-        try {
-          const identity = await this.identityForProfile(profileId);
-          const row = (await this.readNoteRows())[0];
-          if (identity.walletBindingId !== walletBindingId || row?.profileId !== profileId ||
-              row.walletBindingId !== walletBindingId || row.value !== next) throw failure();
-        } catch (error) { this.poisoned = true; this.requireReopenIfPoisoned(error); }
-      }
-      check();
-      return committed;
-    });
-  }
-
   /** One bounded SELECT gives a coherent SQLite snapshot without a write transaction. */
   private async captureSnapshot(): Promise<RecoveryStorageSnapshot> {
-      const rows = await this.db.getAllAsync<PairRow>(SNAPSHOT, [ACCOUNT_RECORD_LIMITS.valueBytes, STORAGE_LIMITS.valueBytes, 1024, NOTE_DOMAIN_MAX_BYTES, EVM_SIGNED_RECORD_LIMITS.bytes, SENTRY_SLOT_LIMITS.valueBytes]);
-      if (rows.length > STORAGE_LIMITS.records + 12) throw failure();
+      const rows = await this.db.getAllAsync<PairRow>(SNAPSHOT, [ACCOUNT_RECORD_LIMITS.valueBytes, STORAGE_LIMITS.valueBytes, 1024, EVM_SIGNED_RECORD_LIMITS.bytes, SENTRY_SLOT_LIMITS.valueBytes]);
+      if (rows.length > STORAGE_LIMITS.records + 11) throw failure();
       const records: { key: string; value: string }[] = [], metadata: { key: string; value: string }[] = [];
       const seen = new Set<string>(), pair: Pair = {};
-      const notes: NoteDomainRow[] = [];
       const signedRecords: SignedRecordDomainRow[] = [];
       for (const row of rows) {
-        if (!['record', 'meta', 'note', 'signed', 'sentry', 'sentry-node'].includes(row.source)) throw failure();
+        if (!['record', 'meta', 'signed', 'sentry', 'sentry-node'].includes(row.source)) throw failure();
         validateStorageKey(row.key);
         const sentry = sentrySlotNetwork(row.key);
         const node = sentryNodeSlotNetwork(row.key);
@@ -1204,10 +1126,10 @@ export class SqliteWalletStorage implements OpenWalletStorage {
         const id = `${['sentry', 'sentry-node'].includes(row.source) ? 'record' : row.source}:${row.key}`;
         if (seen.has(id)) throw failure();
         seen.add(id);
-        const value = admittedRow(row, row.source === 'meta' ? 1024 : row.source === 'note' ? NOTE_DOMAIN_MAX_BYTES : row.source === 'signed' ? EVM_SIGNED_RECORD_LIMITS.bytes : recordBytes(row.key));
-        if (row.source === 'note' || row.source === 'signed') {
+        const value = admittedRow(row, row.source === 'meta' ? 1024 : row.source === 'signed' ? EVM_SIGNED_RECORD_LIMITS.bytes : recordBytes(row.key));
+        if (row.source === 'signed') {
           if (typeof row.wallet_binding !== 'string') throw failure();
-          (row.source === 'note' ? notes : signedRecords).push(Object.freeze({ profileId: row.key, walletBindingId: row.wallet_binding, value })); continue;
+          signedRecords.push(Object.freeze({ profileId: row.key, walletBindingId: row.wallet_binding, value })); continue;
         }
         if (row.source === 'meta' && !['installation', 'backup', 'auth', 'identity', CREDENTIAL_KEY, REMOVED_CREDENTIAL_KEY].includes(row.key)) throw failure();
         (['record', 'sentry', 'sentry-node'].includes(row.source) ? records : metadata).push(Object.freeze({ key: row.key, value }));
@@ -1232,7 +1154,7 @@ export class SqliteWalletStorage implements OpenWalletStorage {
         const record = captureNativeCredentialReference(decodeStorageValue(removedCredential.value));
         if (record.installationId !== this.installationId) throw failure();
         if (state.presence === 'empty') {
-          if (identity || metadata.length !== 2 || notes.length || signedRecords.length) throw failure();
+          if (identity || metadata.length !== 2 || signedRecords.length) throw failure();
           // Initial creation may stage its alias before installing a wallet.
           // Only the pre-existing, value-free UTF-8 diagnostic may accompany it.
           for (const row of records) {
@@ -1272,12 +1194,10 @@ export class SqliteWalletStorage implements OpenWalletStorage {
         if (!identity?.root) throw failure();
         readSentrySlot(value, network);
       }
-      if (notes.length && !identity) throw failure();
-      if (identity) inspectNoteDomain(notes, identity.walletBindingId, identity.root?.profileId);
       this.inspectSignedRows(signedRecords, identity);
       // Several validated tables contribute record rows. Their source order
       // must not differ from the canonical key order used by recovery plans.
-      return Object.freeze({ identity, state, records: Object.freeze([...records].sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0)), metadata: Object.freeze(metadata), notes: Object.freeze(notes), signedRecords: Object.freeze(signedRecords) });
+      return Object.freeze({ identity, state, records: Object.freeze([...records].sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0)), metadata: Object.freeze(metadata), signedRecords: Object.freeze(signedRecords) });
   }
 
   private readSnapshot(): Promise<RecoveryStorageSnapshot> {
@@ -1292,7 +1212,7 @@ export class SqliteWalletStorage implements OpenWalletStorage {
     const snapshot = await this.captureSnapshot();
     if (snapshot.state.presence !== 'empty' || snapshot.metadata.length !== (removedCredential ? 2 : 1) ||
         snapshot.metadata.find(row => row.key === REMOVED_CREDENTIAL_KEY)?.value !== removedCredential ||
-        snapshot.records.length || snapshot.notes.length || snapshot.signedRecords.length) throw failure();
+        snapshot.records.length || snapshot.signedRecords.length) throw failure();
   }
 
   private settleCredential(remove: (record: NativeCredentialReference) => Promise<void>): Promise<void> {
@@ -1344,7 +1264,6 @@ export class SqliteWalletStorage implements OpenWalletStorage {
             'DELETE FROM sentry_node_records',
             'DELETE FROM sentry_key_records',
             'DELETE FROM evm_signed_records',
-            'DELETE FROM private_note_records',
             'DELETE FROM keyring_records',
             "DELETE FROM wallet_metadata WHERE key <> 'installation'",
           ]) {
@@ -1455,7 +1374,6 @@ export class SqliteWalletStorage implements OpenWalletStorage {
       const after: RecoveryStorageSnapshot = Object.freeze({
         identity: checkedIdentity,
         state: before.state,
-        notes: before.notes,
         signedRecords: before.signedRecords,
         records: Object.freeze(
           [...before.records, ...(!before.records.some(row => row.key === PUBLIC_SESSION_RECORD_KEY)
@@ -1538,7 +1456,6 @@ export class SqliteWalletStorage implements OpenWalletStorage {
       if (
         before.identity ||
         before.state.presence !== 'empty' ||
-        before.notes.length ||
         before.signedRecords.length ||
         before.metadata.some((row) => row.key !== 'installation') ||
         before.records.some((row) => row.key !== 'utf8Error')
@@ -1594,7 +1511,6 @@ export class SqliteWalletStorage implements OpenWalletStorage {
         state: Object.freeze({ presence: 'existing', backup: 'unconfirmed' }),
         records: Object.freeze(records.map((row) => Object.freeze(row))),
         metadata: Object.freeze(metadata.map((row) => Object.freeze(row))),
-        notes: before.notes,
         signedRecords: before.signedRecords,
       });
       const prepared = Object.freeze({ ...before, metadata: Object.freeze([

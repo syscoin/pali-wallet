@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getAddress } from '../../../source/utils/ethersV6Compat.ts';
 import type { ISmartAccountMetadata, SmartAccountValidatorModule } from '../../../source/types/network.ts';
-import { buildECDSAAuthenticator, buildP256WebAuthnAuthenticator, buildSLHDSAAuthenticator } from '../../../source/utils/smartAccount/authenticators.ts';
+import { buildECDSAAuthenticator, buildSLHDSAAuthenticator } from '../../../source/utils/smartAccount/authenticators.ts';
 import { encodeCompositeValidatorInitData } from '../../../source/utils/smartAccount/account.ts';
 import { getPaliModuleAddress, paliSmartAccountInterface } from '../../../source/utils/smartAccount/contracts.ts';
 import { buildCompositeValidatorExecutions, buildCustomValidatorInstallExecutions, buildValidatorUninstallExecutions } from '../../../source/utils/smartAccount/moduleCommands.ts';
@@ -219,11 +219,9 @@ test('constructor admission refuses missing/mismatched origin auth, nonbuiltin a
   assert.throws(() => build(install, { ...value, isDeployed: undefined as never }, constructorAdmission));
 });
 
-for (const kind of ['p256-webauthn', 'slh-dsa'] as const) test(`pure constructor admission validates canonical ${kind} configuration without granting native signing`, () => {
+test('pure constructor admission validates canonical SLH configuration without granting native signing', () => {
   const bytes = (value: string) => '0x' + value.repeat(32);
-  const built = kind === 'p256-webauthn'
-    ? buildP256WebAuthnAuthenticator({ chainId, config: { publicKey: { x: bytes('11'), y: bytes('22'), rpIdHash: bytes('33'), originHash: bytes('44'), originLength: 24 } } })
-    : buildSLHDSAAuthenticator({ chainId, config: { keyId: 'public-key-reference', pkRoot: bytes('11'), pkSeed: bytes('22'), parameterSet: 'SLH-DSA-SHA2-128-24', signatureLimit: 100 } });
+  const built = buildSLHDSAAuthenticator({ chainId, config: { keyId: 'public-key-reference', pkRoot: bytes('11'), pkSeed: bytes('22'), parameterSet: 'SLH-DSA-SHA2-128-24', signatureLimit: 100 } });
   const value = { ...metadata(), ...built.metadata, auth: built.auth, deploymentAuth: { validator: built.auth.validator, data: built.auth.data }, isDeployed: false };
   assert.doesNotThrow(() => build(install, value, constructorAdmission));
   const drift = copy(value); drift.installedModules![0]!.data = '0x';

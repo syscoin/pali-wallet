@@ -48,6 +48,7 @@ class PaliCryptoContext : SharedObject() {
     val allowed = when (kind) {
       "AES-GCM" -> setOf("encrypt", "decrypt")
       "HMAC-SHA512" -> setOf("sign")
+      "PBKDF2" -> setOf("deriveBits")
       else -> setOf("deriveBits", "deriveKey")
     }
     require(kind in setOf("AES-GCM", "PBKDF2", "HKDF", "HMAC-SHA512"))
@@ -98,7 +99,6 @@ class PaliWalletCryptoModule : Module() {
     Thread(task, "PaliWalletCrypto").apply { isDaemon = true }
   }.asCoroutineDispatcher()
   private val queue = CoroutineScope(SupervisorJob() + dispatcher)
-  private val publicMerkleOwner = PaliPublicMerkleBatchOwner()
   private val slhOwner = PaliSlhOperationOwner()
 
   private inline fun <T> operation(body: () -> T): T =
@@ -129,13 +129,9 @@ class PaliWalletCryptoModule : Module() {
     OnActivityEntersBackground { slhOwner.background() }
     OnActivityEntersForeground { slhOwner.resume() }
     OnDestroy {
-      publicMerkleOwner.retired.set(true)
       slhOwner.retire()
       queue.cancel()
       dispatcher.close()
-    }
-    AsyncFunction("publicMerkleBatch") { program: ByteArray, promise: expo.modules.kotlin.Promise ->
-      PaliPublicMerkleBatch.execute(program, publicMerkleOwner, promise)
     }
     Class("Key", PaliCryptoKey::class) {
       // Expo requires a constructor declaration even for factory-only handles.
@@ -210,13 +206,6 @@ class PaliWalletCryptoModule : Module() {
       }.runOnQueue(queue)
       AsyncFunction("pbkdf2") { context: PaliCryptoContext, key: PaliCryptoKey, salt: ByteArray, iterations: Int, hash: String, length: Int ->
         operation { context.usingKey(key, "PBKDF2", "deriveBits") { PaliCryptoPrimitives.pbkdf2(it, salt, iterations, hash, length) } }
-      }.runOnQueue(queue)
-      AsyncFunction("pbkdf2Key") { context: PaliCryptoContext, key: PaliCryptoKey, salt: ByteArray, iterations: Int, hash: String, usages: List<String> ->
-        operation {
-          require(hash == "SHA-512")
-          val raw = context.usingKey(key, "PBKDF2", "deriveKey") { PaliCryptoPrimitives.pbkdf2(it, salt, iterations, hash, 32) }
-          try { context.importKey("AES-GCM", usages, raw) } finally { raw.fill(0) }
-        }
       }.runOnQueue(queue)
       AsyncFunction("hkdfBits") { context: PaliCryptoContext, key: PaliCryptoKey, salt: ByteArray, info: ByteArray, length: Int ->
         operation { context.usingKey(key, "HKDF", "deriveBits") { PaliCryptoPrimitives.hkdf(it, salt, info, length) } }

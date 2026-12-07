@@ -1,4 +1,3 @@
-import type { PrivacyPoolActivity } from '../../../../source/shared/privacyPoolActivity.ts';
 import type { EvmDisplayTransaction } from '../../../../source/shared/evmTransactionDisplay.ts';
 import type { SmartAccountActivityGroupIdentity } from '../../../../source/wallet/smartAccountActivity.ts';
 import type { SmartAccountCancellationRequest } from '../../../../source/wallet/smartAccountCancellation.ts';
@@ -60,7 +59,6 @@ export type LocalActivityRecord = Omit<
 > &
   Readonly<{
     recipient: string | null;
-    privacyActivity?: PrivacyPoolActivity;
     inspectionOnly?: true;
     cancellationUnavailable?: true;
     cancellationRetry?: Required<SmartAccountCancellationRequest>;
@@ -93,7 +91,6 @@ export type IndexedActivityTransaction = EvmDisplayTransaction &
     from: string;
     to: string | null;
     tokenRecipient?: string;
-    privacyActivity?: PrivacyPoolActivity;
     timestamp: number;
     confirmations: number;
     blockNumber?: number;

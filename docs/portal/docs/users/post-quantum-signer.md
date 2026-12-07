@@ -12,7 +12,7 @@ Pali smart accounts and the SLH-DSA validator are early infrastructure. Start wi
 
 ## What changes for users
 
-With a normal EVM account, one ECDSA private key controls the address. With a Pali smart account, the address is a contract account and a validator decides what counts as approval. The validator can be ECDSA, passkey, composite policy, or SLH-DSA.
+With a normal EVM account, one ECDSA private key controls the address. With a Pali smart account, the address is a contract account and a validator decides what counts as approval. The validator can be ECDSA, composite policy, or SLH-DSA.
 
 The SLH-DSA option lets the account approve actions with the local post-quantum signer instead of a classical ECDSA validator.
 
@@ -26,7 +26,7 @@ What stays the same:
 What changes:
 
 - Setup takes longer because Pali prepares a local signing cache.
-- Signing can take noticeably longer than ECDSA or passkeys.
+- Signing can take noticeably longer than ECDSA.
 - The local signer state must stay available on the device, or you must regenerate it from the wallet.
 
 ## When to use it
@@ -54,7 +54,7 @@ During setup Pali may show progress for the XMSS tree cache. Closing the wallet,
 
 ## What signing feels like
 
-ECDSA and passkey signatures are usually quick. SLH-DSA signatures are larger and more computationally expensive. Pali runs the heavy work in an offscreen worker so the UI can keep showing progress, but the operation can still take seconds or longer depending on the device, browser throttling, and whether the local cache is warm.
+ECDSA signatures are usually quick. SLH-DSA signatures are larger and more computationally expensive. Pali runs the heavy work in an offscreen worker so the UI can keep showing progress, but the operation can still take seconds or longer depending on the device, browser throttling, and whether the local cache is warm.
 
 Keep the browser extension open while signing. Avoid closing the browser, locking the wallet, or resetting the wallet during a signature unless you intend to cancel it.
 
@@ -70,9 +70,9 @@ After a restore, Pali can offer an account index you used before. If you cannot 
 
 ## Why Pali is adding this
 
-ECDSA and P-256 passkeys are based on elliptic-curve discrete logarithms. A sufficiently capable quantum computer running Shor's algorithm would threaten those signature schemes. SLH-DSA uses hash-based signatures and gives Pali a path to quantum-resistant account authorization without changing the smart-account address. Pali's current limited-signature profile remains experimental; it is not one of the general-purpose parameter sets standardized in FIPS 205.
+ECDSA is based on elliptic-curve discrete logarithms. A sufficiently capable quantum computer running Shor's algorithm would threaten ECDSA. SLH-DSA uses hash-based signatures and gives Pali a path to quantum-resistant account authorization without changing the smart-account address. Pali's current limited-signature profile remains experimental; it is not one of the general-purpose parameter sets standardized in FIPS 205.
 
-Smart accounts make this practical because the signing method is a replaceable validator module. The same account can start with ECDSA or passkeys, then rotate to SLH-DSA when the user, network, and tooling are ready.
+Smart accounts make this practical because the signing method is a replaceable validator module. The same account can start with ECDSA, then rotate to SLH-DSA when the user, network, and tooling are ready.
 
 ## References
 

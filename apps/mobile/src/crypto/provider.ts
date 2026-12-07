@@ -5,7 +5,6 @@ export type NativeKey = object;
 export interface NativeCryptoContext {
   importKey(kind: string, usages: string[], bytes: Uint8Array): NativeKey;
   pbkdf2(key: NativeKey, salt: Uint8Array, iterations: number, hash: string, length: number): Promise<Uint8Array>;
-  pbkdf2Key(key: NativeKey, salt: Uint8Array, iterations: number, hash: string, usages: string[]): Promise<NativeKey>;
   hkdfBits(key: NativeKey, salt: Uint8Array, info: Uint8Array, length: number): Promise<Uint8Array>;
   hkdfKey(key: NativeKey, salt: Uint8Array, info: Uint8Array, usages: string[]): Promise<NativeKey>;
   encrypt(key: NativeKey, iv: Uint8Array, aad: Uint8Array, plaintext: Uint8Array): Promise<Uint8Array>;
@@ -188,13 +187,11 @@ export function createWalletCrypto(module: NativeCryptoModule, onStep?: (step: C
       extractable: boolean, requestedUsages: KeyUsage[]): Promise<CryptoKey> {
       const p = kdf(algorithm);
       try {
-        if ((p.kind === 'PBKDF2' && p.hash !== 'SHA-512') || nameOf(derived) !== 'AES-GCM' || typeof derived === 'string' ||
+        if (p.kind !== 'HKDF' || nameOf(derived) !== 'AES-GCM' || typeof derived === 'string' ||
           (derived as AesKeyGenParams).length !== 256 || extractable !== false) unsupported();
         const native = requireKey(key, p.kind as KeyKind, 'deriveKey');
         const usages = usagesFor('AES-GCM', requestedUsages);
-        return await run(async () => makeKey(await nativeAsync(() => p.kind === 'PBKDF2'
-          ? context.pbkdf2Key(native, p.salt, p.iterations, p.hash, [...usages])
-          : context.hkdfKey(native, p.salt, p.info, [...usages])), 'AES-GCM', usages));
+        return await run(async () => makeKey(await nativeAsync(() => context.hkdfKey(native, p.salt, p.info, [...usages])), 'AES-GCM', usages));
       } finally { p.salt.fill(0); p.info.fill(0); }
     },
     async encrypt(algorithm: AlgorithmIdentifier, key: CryptoKey, data: BufferSource): Promise<ArrayBuffer> {

@@ -50,4 +50,4 @@ A Pali usa erros JSON-RPC, EIP-1193, EIP-1474 e específicos da carteira. Dapps 
 - Trate `4001` como cancelamento normal do usuário.
 - Trate `4101` como um sinal para orientar o usuário à família de rede correta.
 - Não tente novamente solicitações bloqueantes em um loop apertado. A Pali protege usuários contra spam de popups.
-- Mostre texto acionável para falhas de sponsor de passkey, especialmente modo de sponsor obrigatório.
+- Mostre texto acionável para falhas de sponsor, especialmente modo de sponsor obrigatório.

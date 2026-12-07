@@ -208,32 +208,18 @@ it('fails the build for key/order/type drift rather than shifting translations',
 });
 
 it.each(languages)(
-  '%s extension base and lazy Privacy preserve extension messages without native-only copy',
+  '%s extension projection preserves all extension messages and omits native-only copy',
   (lng) => {
     const original = JSON.parse(source(lng));
     const extension = { ...original };
     delete extension.mobile;
     const base = compile(lng, 'base').packed as any;
-    const privacy = compile(lng, 'privacy').packed as any;
     expect(base.mobile).toBeUndefined();
-    expect(base.privacy).toEqual({ title: original.privacy.title });
-    expect(Object.keys(privacy)).toEqual(['privacy']);
-    expect(privacy.privacy.title).toBeUndefined();
-    const merged = {
-      ...base,
-      privacy: { ...base.privacy, ...privacy.privacy },
-    };
-    expect(JSON.stringify(merged)).toBe(JSON.stringify(extension));
-    expectExact(extension, merged);
+    expect(JSON.stringify(base)).toBe(JSON.stringify(extension));
+    expectExact(extension, base);
     expect(compile(lng).packed.mobile).toEqual(original.mobile);
     expect(compile(lng, 'base').generated).not.toContain(
       original.mobile.setup.nativeOnlyDescription
-    );
-    expect(compile(lng, 'base').generated).not.toContain(
-      original.privacy.noteSecret
-    );
-    expect((compile(lng, 'privacy').packed.privacy as any).noteSecret).toBe(
-      original.privacy.noteSecret
     );
   }
 );
@@ -251,26 +237,18 @@ it('still validates native-only resource structure before omitting it from the e
   ).toThrow('only objects and text');
 });
 
-it.each(['base', 'privacy'])(
-  'validates omitted fields before the %s projection',
-  (scope) => {
-    const context = {
-      resourcePath: resourcePath('en'),
-      resourceQuery: `?${scope}Messages`,
-      addDependency: jest.fn(),
-    };
-    const original = JSON.parse(source('en'));
-    delete original.privacy.title;
-    expect(() =>
-      compactLocaleJson.call(context, JSON.stringify(original))
-    ).toThrow('structure/order differs');
-    const invalid = JSON.parse(source('en'));
-    invalid.buttons.cancel = null;
-    expect(() =>
-      compactLocaleJson.call(context, JSON.stringify(invalid))
-    ).toThrow('only objects and text');
-  }
-);
+it('rejects incomplete source catalogues before projecting extension messages', () => {
+  const context = {
+    resourcePath: resourcePath('en'),
+    resourceQuery: '?baseMessages',
+    addDependency: jest.fn(),
+  };
+  const original = JSON.parse(source('en'));
+  delete original.mobile.setup.nativeOnlyDescription;
+  expect(() =>
+    compactLocaleJson.call(context, JSON.stringify(original))
+  ).toThrow('structure/order differs');
+});
 
 it('reconstructs literal prototype-named keys and refuses truncated/extra value arrays', () => {
   const shape = execute(
@@ -294,7 +272,7 @@ it('reconstructs literal prototype-named keys and refuses truncated/extra value 
 
 it('shares repeated English base values only when the full generated expression is smaller', () => {
   const original = JSON.parse(source('en'));
-  const base = { ...original, privacy: { title: original.privacy.title } };
+  const base = { ...original };
   delete base.mobile;
   const oldGenerated =
     'module.exports=require("utils/restoreLocale").restoreLocale(require("assets/locales/en.json?baseStructure"),' +
@@ -312,19 +290,8 @@ it.each(languages)(
   '%s never grows the complete generated locale module in any projection',
   (lng) => {
     const original = JSON.parse(source(lng));
-    for (const scope of ['', 'base', 'privacy']) {
-      const projection =
-        scope === 'base'
-          ? { ...original, privacy: { title: original.privacy.title } }
-          : scope === 'privacy'
-          ? {
-              privacy: Object.fromEntries(
-                Object.entries(original.privacy).filter(
-                  ([key]) => key !== 'title'
-                )
-              ),
-            }
-          : original;
+    for (const scope of ['', 'base']) {
+      const projection = { ...original };
       if (scope === 'base') delete projection.mobile;
       const structureName = scope ? `${scope}Structure` : 'localeStructure';
       const before = wholeValueModule(flatten(projection), structureName);
@@ -376,19 +343,11 @@ it('saves at least 25 KB beyond whole-value pooling across packaged extension lo
   let saved = 0;
   for (const lng of languages) {
     const original = JSON.parse(source(lng));
-    const base = { ...original, privacy: { title: original.privacy.title } };
+    const base = { ...original };
     delete base.mobile;
-    const privacy = { privacy: { ...original.privacy } };
-    delete privacy.privacy.title;
-    for (const [scope, projection] of [
-      ['base', base],
-      ['privacy', privacy],
-    ] as const) {
-      saved +=
-        Buffer.byteLength(
-          wholeValueModule(flatten(projection), `${scope}Structure`)
-        ) - Buffer.byteLength(compile(lng, scope).generated);
-    }
+    saved +=
+      Buffer.byteLength(wholeValueModule(flatten(base), 'baseStructure')) -
+      Buffer.byteLength(compile(lng, 'base').generated);
   }
   expect(saved).toBeGreaterThan(25_000);
 });

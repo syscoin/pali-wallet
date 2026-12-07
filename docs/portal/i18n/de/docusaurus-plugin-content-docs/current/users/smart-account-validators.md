@@ -2,9 +2,7 @@
 title: Smart Accounts und Validatoren
 ---
 
-Pali Smart Accounts sind EVM-Vertragskonten, die von Modulen kontrolliert werden können. Ein Passkey ist eine unterstützte Möglichkeit, einen Smart Account zu kontrollieren. Statt jede Aktion mit einem normalen privaten EOA-Schlüssel zu signieren, kann der Nutzer Aktionen über die Passkey-Oberfläche des Browsers oder Betriebssystems freigeben.
-
-Im Hintergrund verwenden WebAuthn-Passkeys P-256-Signaturen. Der Passkey-Validator von Pali ist so aufgebaut, dass diese P-256-Nachweise vom Smart Account geprüft werden können. Deshalb kann eine biometrische oder plattformseitige Passkey-Freigabe eine On-chain-Aktion autorisieren, ohne den privaten Passkey-Schlüssel gegenüber Pali oder der Dapp offenzulegen.
+Smart Accounts verwenden ECDSA, SLH-DSA oder eine Kombination installierter Validatoren mit einer festgelegten Freigabeschwelle.
 
 ## Warum einen Smart Account verwenden?
 
@@ -15,7 +13,7 @@ Im Hintergrund verwenden WebAuthn-Passkeys P-256-Signaturen. Der Passkey-Validat
 - Guardian-Recovery nach einer Zeitsperre.
 - Deterministische Kontoerstellung, damit Pali Kontodatensätze rekonstruieren kann.
 
-## Passkeys, ECDSA und gemeinsam verwaltete Konten
+## Freigabemethoden
 
 <figure>
   <a className="pali-media-link" href="/img/screens/settings-smart-account-create.png" target="_blank" rel="noreferrer">
@@ -26,10 +24,9 @@ Im Hintergrund verwenden WebAuthn-Passkeys P-256-Signaturen. Der Passkey-Validat
 
 Pali unterstützt diese Validator-Arten:
 
-- **Passkey:** Der Browser oder das Betriebssystem fordert eine WebAuthn-Freigabe an.
 - **ECDSA:** Konfigurierte EVM-Inhaberadressen geben Kontoaktionen frei.
 - **SLH-DSA:** Der lokale Post-Quanten-Signer von Pali gibt Aktionen mithilfe seines verschlüsselten Signierzustands frei. Hinweise zu Backups und den Grenzen des Signaturzählers finden Sie unter [Post-Quanten-Signer](./post-quantum-signer).
-- **Composite:** Untergeordnete Validatoren, etwa Passkey oder ECDSA, werden mit einem Schwellenwert kombiniert.
+- **Composite:** Ein Schwellenwert legt fest, wie viele installierte Validatoren zustimmen müssen.
 
 Validatoren beantworten die Frage „Wer darf Aktionen für dieses Konto freigeben?“ Das Nützliche daran ist, dass sich die Antwort ändern kann, ohne dass sich Ihr Konto ändert:
 
@@ -37,27 +34,25 @@ Validatoren beantworten die Frage „Wer darf Aktionen für dieses Konto freigeb
 - **Ein Schwellenwert an Freigaben** (t-of-N): Mindestens die konfigurierte Anzahl untergeordneter Validatoren muss zustimmen.
 - **Alle Freigaben** (N-of-N): Alle konfigurierten untergeordneten Validatoren müssen zustimmen.
 
-Pali sammelt Freigaben lokal verfügbarer integrierter untergeordneter Validatoren in der konfigurierten Reihenfolge, bis der Schwellenwert erreicht ist. Eine abgelehnte Freigabe beendet die Anfrage; Pali wechselt nach einer Ablehnung nicht stillschweigend zu einem anderen Signer. Eine Richtlinie muss genügend lokal signierfähige integrierte untergeordnete Validatoren behalten, um ihren Schwellenwert zu erreichen. Kompatible benutzerdefinierte Validatoren können optionale untergeordnete Validatoren sein, aber Pali sammelt für sie weder externe oder benutzerdefinierte Signaturen noch geräteübergreifende Freigaben. Verschachtelte Composite-Richtlinien werden in dieser Version nicht unterstützt.
+Sind beide Signaturmethoden verfügbar, verwendet Pali zuerst ECDSA. Eine SLH-DSA-Signatur wird nur angefordert, wenn die Richtlinie eine weitere Freigabe verlangt. Eine abgelehnte Freigabe beendet die Anfrage; Pali wechselt nach einer Ablehnung nicht stillschweigend zu einem anderen Signer. Eine Richtlinie muss genügend lokal signierfähige integrierte untergeordnete Validatoren behalten, um ihren Schwellenwert zu erreichen. Kompatible benutzerdefinierte Validatoren können optionale untergeordnete Validatoren sein, aber Pali sammelt für sie weder externe oder benutzerdefinierte Signaturen noch geräteübergreifende Freigaben. Verschachtelte Composite-Richtlinien werden in dieser Version nicht unterstützt.
 
 Der Composite-Richtlinieneditor benötigt mindestens zwei installierte Validatoren. Der geführte Wechsel der Freigabemethode ersetzt den bisherigen Validator. Der aktuelle erweiterte Ablauf **Benutzerdefinierter Validator** kann zusätzliche kompatible Validatoren beibehalten, erfordert jedoch die korrekten Initialisierungsdaten des Moduls; er ist keine einfache Einrichtung geräteübergreifender Freigaben.
 
-Ein Validatorwechsel ändert weder die Smart-Account-Adresse noch Guthaben oder Verlauf. Der Zugriff auf einen lokalen Signer setzt weiterhin voraus, dass sein Schlüssel oder Passkey verfügbar ist. Ein Richtlinienwechsel stellt keinen fehlenden Signierzustand wieder her und koordiniert die SLH-DSA-Nutzung nicht zwischen wiederhergestellten Geräten.
+Ein Validatorwechsel ändert weder die Smart-Account-Adresse noch Guthaben oder Verlauf. Der Zugriff auf einen lokalen Signer setzt weiterhin voraus, dass sein Schlüssel verfügbar ist. Ein Richtlinienwechsel stellt keinen fehlenden Signierzustand wieder her und koordiniert die SLH-DSA-Nutzung nicht zwischen wiederhergestellten Geräten.
 
 Guardians sind eine separate, verzögerte Berechtigung und keine alltägliche Freigabemethode. Eine ausreichende Zahl von Guardian-Freigaben kann die Kontrolle über das Konto ändern. Wählen und schützen Sie Guardians entsprechend; die Wartezeit macht einen nicht vertrauenswürdigen Guardian nicht sicher.
-
-Pali kann ein gemeinsames Wallet-Passkey-Profil verwenden oder separate Passkey-Zugangsdaten für ein Konto erstellen. Gemeinsame Passkeys sind praktisch für Nutzer, die einen einzigen von der Wallet kontrollierten Passkey wünschen. Separate Passkeys können Zugangsdaten pro Dienst oder Richtlinie voneinander isolieren.
 
 ## Deployment
 
 Ein Smart Account kann als kontrafaktische Adresse existieren, während Pali seine Erstellung vorbereitet. Pali leitet die Adresse aus deterministischen Factory-Eingaben ab, führt das Deployment über die Pali-Factory aus und speichert dauerhafte Kontometadaten lokal.
 
-Das Konto startet für das deterministische Deployment mit einem von der Wallet kontrollierten Bootstrap-Validator. Hat der Nutzer oder die Dapp einen Passkey oder einen anderen Validator gewählt, installiert Pali diesen Validator und entfernt den Bootstrap-Validator durch eine Smart-Account-Ausführung.
+Pali stellt das Konto zunächst mit einem ECDSA-Schlüssel der Wallet bereit. Bei Bedarf wechselt es anschließend zum gewählten Validator.
 
 ## Netzwerkunterstützung
 
 Smart Accounts setzen voraus, dass die Pali-Factory und Modulverträge an den Adressen vorhanden sind, die Pali für die aktive Chain verwendet. In diesem Pali-Build ist das Testnet `zkTanenbaum` für die Erstellung von Smart Accounts konfiguriert. Die Produktionsunterstützung für zkSYS verwendet dasselbe Modell, sobald die Adressen der Produktions-Factory und Module konfiguriert sind.
 
-Andere kompatible EVM-Chains können dieselben Verträge verwenden. Unterstützt das aktive Netzwerk den kanonischen CREATE2-Deployer, kann Pali die fehlende Smart-Account-Infrastruktur direkt aus der Wallet bereitstellen: Öffnen Sie Einstellungen, dann Erweitert, und verwenden Sie die Schaltfläche zum Bereitstellen unter **Smart-Account-Einrichtung**. Passkey-Validatoren benötigen Unterstützung für P-256-WebAuthn-Verifikation, die viele moderne EVM-Umgebungen über einen P-256-/Passkey-Precompile anbieten.
+Andere kompatible EVM-Chains können dieselben Verträge verwenden. Unterstützt das aktive Netzwerk den kanonischen CREATE2-Deployer, kann Pali die fehlende Smart-Account-Infrastruktur direkt aus der Wallet bereitstellen: Öffnen Sie Einstellungen, dann Erweitert, und verwenden Sie die Schaltfläche zum Bereitstellen unter **Smart-Account-Einrichtung**.
 
 ### Ausstehende Einrichtung
 
@@ -72,9 +67,7 @@ Eine langsame Einrichtung bietet die Aktion **Status prüfen**. Das Verlassen de
   <figcaption>Wenn das Konto noch nicht bereitgestellt ist, beginnen die Smart-Account-Einstellungen mit der Registrierung. Danach stehen hier Freigabe- und Recovery-Optionen bereit.</figcaption>
 </figure>
 
-Werden lokale Wallet-Daten gelöscht oder wird Pali auf einem neuen Gerät installiert, lassen sich deterministische Pali Smart Accounts aus Wallet-Metadaten und der Chain-Konfiguration rekonstruieren. Konten mit Passkey-Validatoren benötigen weiterhin Zugriff auf die zugehörigen Passkey-Zugangsdaten, um Aktionen freizugeben.
-
-Ein Passkey kann mehrere Smart Accounts kontrollieren. Pali trennt das Passkey-Profil von den Smart-Account-Metadaten jedes bereitgestellten Kontos.
+Werden lokale Wallet-Daten gelöscht oder wird Pali auf einem neuen Gerät installiert, lassen sich deterministische Pali Smart Accounts aus Wallet-Metadaten und der Chain-Konfiguration rekonstruieren.
 
 ## Guardian-Recovery
 
@@ -96,10 +89,7 @@ Dapps können mit `wallet_prepareSmartAccount` einen Smart Account anfordern:
 
 ```
 {
-  "label": "Trading desk",
-  "authenticator": {
-    "id": "p256-webauthn"
-  }
+  "label": "Trading desk"
 }
 ```
 
@@ -127,7 +117,6 @@ Pali Smart Accounts basieren auf öffentlichen Smart-Account-Standards:
 - [ERC-4337 account abstraction](https://eips.ethereum.org/EIPS/eip-4337) für Kontoausführung im Stil von UserOperations.
 - [ERC-7579 modular smart accounts](https://eips.ethereum.org/EIPS/eip-7579) für Validator- und Executor-Module.
 - [ERC-1271 contract signature validation](https://eips.ethereum.org/EIPS/eip-1271) für Signaturen von Vertragskonten.
-- [WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/) für Passkey-Freigaben.
 
 ## Guardian-Recovery Schritt für Schritt {#guardian-recovery-guide}
 
@@ -137,7 +126,7 @@ Das Wiederherstellen lokaler Wallet-Einträge und der Wechsel der Kontokontrolle
 2. **Starten:** Wählen Sie bei Zugriffsverlust eine neue Freigabemethode, deren Kontrolle Sie nachweisen können. Der konfigurierte Guardian signiert die genaue Recovery-Absicht. Die Übermittlung benötigt Gas; sie wechselt die Kontrolle noch nicht.
 3. **Warten und abschließen:** Die bisherige Freigabemethode bleibt aktiv, bis Recovery erfolgreich abgeschlossen ist. Kehren Sie nach der Wartezeit zum selben Konto und Netzwerk zurück. Nach der Wartezeit kann jeder den Abschluss der genauen, bereits von den Guardians genehmigten Wiederherstellung übermitteln, bevor sie abläuft. Danach kontrolliert die neue Methode dasselbe Konto; Adresse, Guthaben und Verlauf bleiben bestehen.
 
-Nach dem Abschluss autorisiert die ersetzte aktive Methode dieses Konto nicht mehr. Löschen Sie alte Schlüssel oder Passkeys erst, wenn andere Konten und Netzwerke sie nicht mehr benötigen. Eine vor dem Abschluss abgelaufene Anfrage benötigt einen neuen Recovery-Versuch.
+Nach dem Abschluss autorisiert die ersetzte aktive Methode dieses Konto nicht mehr. Löschen Sie alte Schlüssel erst, wenn andere Konten und Netzwerke sie nicht mehr benötigen. Eine vor dem Abschluss abgelaufene Anfrage benötigt einen neuen Recovery-Versuch.
 
 Neue Pali-Richtlinien bieten **3 oder 7 Tage** Wartezeit. **10 Minuten** sind nur auf bekannten Testnetzen verfügbar. Dies sind Pali-Einrichtungsoptionen, kein vertragsweiter Mindestwert. Bestehende On-Chain-Einstellungen gelten weiterhin. Die Wartezeit und das anschließende Zeitfenster zum Abschließen sind nicht identisch.
 

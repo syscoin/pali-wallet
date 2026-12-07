@@ -172,13 +172,13 @@ describe('smart-account signing and outer broadcast context', () => {
   describe('prepared combined approval possession', () => {
     const signer = new Wallet('0x' + '71'.repeat(32));
     const ecdsa = getPaliModuleAddress(1, 'ecdsa');
-    const passkey = getPaliModuleAddress(1, 'p256-webauthn');
+    const slhValidator = getPaliModuleAddress(1, 'slh-dsa');
     const validatorInterface = new Interface([
       'function isValidSignatureWithSender(address sender,bytes32 hash,bytes signature) view returns (bytes4)',
     ]);
     function prepare(
       threshold: number,
-      children = [ecdsa, passkey],
+      children = [ecdsa, slhValidator],
       approveFee = true
     ) {
       const value: any = {
@@ -199,15 +199,10 @@ describe('smart-account signing and outer broadcast context', () => {
           },
           {
             type: 'validator',
-            id: 'p256-webauthn',
-            address: passkey,
+            id: 'slh-dsa',
+            address: slhValidator,
             data: '0x',
-            config: {
-              publicKey: {
-                x: '0x' + '01'.repeat(32),
-                y: '0x' + '02'.repeat(32),
-              },
-            },
+            config: { keyId: 'fixture-key', publicKeyRoot: ACTION_HASH },
           },
         ],
       };
@@ -381,11 +376,11 @@ describe('smart-account signing and outer broadcast context', () => {
     });
 
     it.each([1, 2])(
-      'does not release current-policy signing or submission after unavailable passkey proof at threshold %i',
+      'does not release current-policy signing or submission after unavailable SLH validator proof at threshold %i',
       async (threshold) => {
         const fixture = prepare(
           threshold,
-          threshold === 1 ? [passkey] : [ecdsa, passkey]
+          threshold === 1 ? [slhValidator] : [ecdsa, slhValidator]
         );
         const signatures =
           threshold === 1 ? ['0xdead'] : [fixture.signature, '0xdead'];

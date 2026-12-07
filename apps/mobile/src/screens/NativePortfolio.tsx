@@ -360,7 +360,7 @@ function NativePortfolioContent({ nativeDetail, openNativeDetail, closeNativeDet
             <View style={s.warningIcon} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"><Icon name="shield-warning" size={36} color={colors.amber} /></View>
             <Text accessibilityRole="header" style={s.warningTitle}>{t('mobile.portfolioViews.backupBeforeReceive')}</Text>
             <Text style={s.warningBody}>{t('mobile.portfolioViews.lossWarning')}</Text>
-            <Button title={t('mobile.noteFlows.backupIntroduction.backUpNow')} onPress={() => backUpNow(warning)} />
+            <Button title={t('mobile.backupIntroduction.backUpNow')} onPress={() => backUpNow(warning)} />
             <Button title={t('mobile.portfolioViews.receiveAnyway')} variant="secondary" onPress={() => receiveAnyway(warning)} />
           </ScrollView>
         </SafeAreaView>

@@ -49,4 +49,4 @@ Use UTXO accounts for Syscoin UTXO and Bitcoin-style transaction flows. UTXO dap
 
 ## Smart accounts
 
-Smart accounts are contract accounts controlled by modules. Pali can create accounts controlled by a passkey validator, a wallet-owned ECDSA validator, or a co-managed policy. They are useful for dapp onboarding, batched actions, and guardian recovery. Some smart accounts are counterfactual until their first deployment transaction.
+Smart accounts are contract accounts controlled by modules. Pali can create accounts controlled by a wallet-owned ECDSA validator, an SLH-DSA validator, or a co-managed policy. They are useful for dapp onboarding, batched actions, and guardian recovery. Some smart accounts are counterfactual until their first deployment transaction.

@@ -12,7 +12,7 @@ As contas inteligentes da Pali e o validador SLH-DSA ainda são infraestrutura i
 
 ## O que muda
 
-Em uma conta EVM normal, uma chave privada ECDSA controla o endereço. Em uma conta inteligente, o endereço é um contrato e um validador decide o que conta como aprovação. Esse validador pode ser ECDSA, passkey, política composta ou SLH-DSA.
+Em uma conta EVM normal, uma chave privada ECDSA controla o endereço. Em uma conta inteligente, o endereço é um contrato e um validador decide o que conta como aprovação. As contas inteligentes usam ECDSA, SLH-DSA ou uma combinação de validadores instalados com um limiar de aprovação.
 
 O que continua igual:
 
@@ -24,7 +24,7 @@ O que continua igual:
 O que muda:
 
 - A configuração leva mais tempo porque a Pali prepara um cache local.
-- Assinar pode demorar mais que ECDSA ou passkeys.
+- Assinar com SLH-DSA pode levar mais tempo do que com ECDSA.
 - O estado local do assinador deve estar disponível no dispositivo, ou será preciso regenerá-lo.
 
 ## Como ativar

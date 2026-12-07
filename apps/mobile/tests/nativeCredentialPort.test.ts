@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DeviceUnlockPrompt } from '../src/platform/deviceUnlockPrompt.ts';
-import { createCredentialPort, createPublicViewAuthorizer, credentialPromptActivityState, isNonBackgroundNativePromptActive, type NativeCredentialModule, type NativeCredentialRequest } from '../src/platform/credentialPort.ts';
+import { createCredentialPort, createPublicViewAuthorizer, credentialPromptActivityState, type NativeCredentialModule, type NativeCredentialRequest } from '../src/platform/credentialPort.ts';
 import { isOperationAuthenticationCancellation } from '../src/core/operationAuthentication.ts';
 const reference = Object.freeze({ version: 1 as const, installationId: '11'.repeat(16), walletBindingId: '22'.repeat(32), pairFingerprint: '33'.repeat(32), enrollmentId: '44'.repeat(16) });
 const secret = `Pali#1:${'ab'.repeat(32)}`;
@@ -90,18 +90,6 @@ test('settings authorization uses native proof without reading or returning the 
   f.setResult(Promise.resolve(secret)); await assert.rejects(f.port.authorize(reference, f.owner));
 });
 
-test('a passkey prompt cannot borrow the native credential background window or another owner', () => {
-  const owner = new AbortController(), other = new AbortController();
-  const nativeActive = (signal: AbortSignal) => signal === owner.signal;
-  const passkeyActive = (signal: AbortSignal) => signal === owner.signal;
-  const native = { isCredentialPromptActive: () => true };
-  assert.equal(credentialPromptActivityState('android', 'background', native), 'inactive');
-  assert.equal(nativeActive(owner.signal), true);
-  assert.equal(nativeActive(other.signal), false);
-  assert.equal(isNonBackgroundNativePromptActive('inactive', () => passkeyActive(owner.signal)), true);
-  assert.equal(isNonBackgroundNativePromptActive('inactive', () => passkeyActive(other.signal)), false);
-  assert.equal(isNonBackgroundNativePromptActive('background', () => passkeyActive(owner.signal)), false);
-});
 
 test('public-view authentication has no credential or storage capability and refuses a secret result', async () => {
   let active: NativeCredentialRequest | null = null, prompts = 0, requests = 0, result: unknown = null;

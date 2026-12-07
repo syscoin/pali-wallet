@@ -35,10 +35,10 @@ Cette page documente les comportements dont les dapps doivent tenir compte.
 
 `eth_subscribe` et `eth_unsubscribe` ne sont pas pris en charge. Utilisez un provider RPC WebSocket dédié pour les subscriptions de chaîne en temps réel.
 
-## Passkeys
+## Comptes intelligents
 
-- La prise en charge des comptes intelligents passkey dépend de la configuration de factory pour la chaîne active.
-- Les appels de déploiement de contrat ne sont pas pris en charge via `wallet_sendCalls` passkey.
+- Le réseau doit prendre en charge la factory et les modules nécessaires au compte.
+- `wallet_sendCalls` ne prend pas en charge le déploiement de contrats.
 - `policyText` est une métadonnée du portefeuille et un texte d'affichage, pas une application on-chain.
 - Le mode sponsor requis dépend de la disponibilité du service de sponsor et de la validation de preuve.
 

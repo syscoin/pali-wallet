@@ -16,6 +16,6 @@ Se você está migrando de uma versão antiga da Pali, o caminho mais seguro é 
 8. Defina uma nova senha da carteira.
 9. Verifique suas contas e redes esperadas.
 
-## Contas com passkey após a migração
+## Contas inteligentes
 
-Smart accounts com passkey são mais recentes que a documentação antiga. Se você usou contas com passkey e os metadados locais estiverem ausentes, use o fluxo de recuperação de passkey em Settings. A recuperação pode exigir a mesma credencial do authenticator e, para algumas políticas de sponsor obrigatórias, a URL do serviço de sponsor.
+Se os dados locais de uma conta inteligente estiverem ausentes, abra a recuperação de contas inteligentes nas configurações. Para aprovar novas operações, você precisa do assinador ativo ou de uma via de recuperação por guardiões já configurada.

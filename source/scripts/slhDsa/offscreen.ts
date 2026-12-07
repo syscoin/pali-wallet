@@ -8,7 +8,6 @@ import {
   isSLHDSAParameterSet,
 } from 'utils/slhDsa/constants';
 import '../sentry/offscreen';
-import '../privacyProver/offscreen';
 
 import { isTrustedSigningWorkerSender } from './messageAuthorization';
 

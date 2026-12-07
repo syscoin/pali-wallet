@@ -7,11 +7,6 @@ import test from 'node:test';
 import { fileURLToPath, URL } from 'node:url';
 import { SigningKey } from 'ethers/crypto';
 import { Wallet } from 'ethers/wallet';
-import {
-  PRIVATE_VAULT_DOMAIN,
-  PRIVATE_VAULT_FORMAT,
-  PRIVATE_VAULT_SHARD_DOMAIN,
-} from '../../../source/wallet/privateVaultEnvelope.ts';
 import { openNativeConnectionRepository, NATIVE_CONNECTION_STORAGE_KEY } from '../src/connections/storage.ts';
 import { ACCOUNT_RECORD_KEY } from '../src/storage/accountRecordKey.ts';
 import { openWalletStorage, type NativeStoragePorts } from '../src/storage/coordinator.ts';
@@ -28,12 +23,6 @@ const envelope = (domain: string, recordId: string) => ({
 });
 // Structurally valid ciphertext fixtures. These tests exercise SQLite ownership
 // and crash recovery, independently of the SDK's AEAD validation.
-const NOTES = JSON.stringify({
-  format: PRIVATE_VAULT_FORMAT,
-  version: 1,
-  root: envelope(PRIVATE_VAULT_DOMAIN, '11111111-1111-4111-8111-111111111111'),
-  shards: [envelope(PRIVATE_VAULT_SHARD_DOMAIN, '22222222-2222-4222-8222-222222222222')],
-});
 const SIGNED = JSON.stringify({
   version: 1, profileId: PROFILE, revision: 0,
   root: envelope('org.syscoin.pali.evm.signed.root.v1', 'manifest'),
@@ -46,7 +35,7 @@ const EMPTY = {
   identity: null,
   state: { presence: 'empty', backup: 'unconfirmed' },
   records: [], metadata: [{ key: 'installation', value: INSTALLATION }],
-  notes: [], signedRecords: [],
+  signedRecords: [],
 };
 
 function pause() {
@@ -101,7 +90,6 @@ async function fixture() {
   await connections.dispose();
   await storage.confirmBackup(pair);
   await storage.authGuard.recordFailure();
-  await storage.notes!.compareAndSet(PROFILE, pair, undefined, NOTES, current);
   await storage.signedRecords.compareAndSet(PROFILE, undefined, SIGNED, current);
   return {
     file, statements, ports,
@@ -119,7 +107,6 @@ test('explicit removal verifies the complete wallet seal and retires the writer,
     const installationKey = f.key;
     const before = await f.storage.recovery!.readSnapshot();
     assert.deepEqual(before.metadata.map(({ key }) => key), ['auth', 'backup', 'identity', 'installation']);
-    assert.equal(before.notes[0]?.value, NOTES);
     assert.equal(before.signedRecords[0]?.value, SIGNED);
     assert.equal(before.records.length, 6);
     assert.equal(before.records.some(({ key }) => key === NATIVE_CONNECTION_STORAGE_KEY), true);

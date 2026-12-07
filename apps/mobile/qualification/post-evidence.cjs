@@ -79,7 +79,6 @@ const POST_REQUIRED_MAPPED_SOURCES = Object.freeze([
   "apps/mobile/src/storage/accountRecordKey.ts",
   "apps/mobile/src/storage/recoverySnapshot.ts",
   "apps/mobile/src/storage/walletIdentity.ts",
-  "apps/mobile/src/storage/noteDomain.ts",
   "apps/mobile/src/custody/sharedSignedRecords.ts",
   "apps/mobile/src/custody/recoveryInventory.ts"
 ]);

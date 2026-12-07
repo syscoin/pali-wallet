@@ -1,7 +1,7 @@
 import { Wallet } from 'ethers/wallet';
 
 import { defaultAbiCoder } from '../ethersV6Compat';
-import { signP256WebAuthnActionHash } from '../passkey/authenticator';
+import { SLH_DSA_SIGNATURE_LENGTH } from '../slhDsa/constants';
 
 import { encodeEcdsaValidatorInitData } from './account';
 import {
@@ -22,11 +22,7 @@ import type {
   KeyringAccountType,
 } from '../../types/network';
 
-jest.mock('../passkey/authenticator', () => ({
-  ...jest.requireActual('../passkey/authenticator'),
-  signP256WebAuthnActionHash: jest.fn(),
-}));
-
+const slhSignature = '0x' + 'ab'.repeat(SLH_DSA_SIGNATURE_LENGTH);
 const digest = `0x${'12'.repeat(32)}`;
 const signers = [
   new Wallet('0x' + '21'.repeat(32)),
@@ -35,7 +31,6 @@ const signers = [
 const owners = signers.map((signer) => signer.address);
 const validators = {
   ecdsa: `0x${'31'.repeat(20)}`,
-  passkey: `0x${'32'.repeat(20)}`,
   composite: `0x${'33'.repeat(20)}`,
   slh: `0x${'34'.repeat(20)}`,
   custom: `0x${'35'.repeat(20)}`,
@@ -66,7 +61,7 @@ function metadata(threshold = 1): ISmartAccountMetadata {
   } as ISmartAccountMetadata;
 }
 function composite(
-  children = [validators.passkey, validators.ecdsa],
+  children = [validators.slh, validators.ecdsa],
   threshold = 2
 ): ISmartAccountMetadata {
   const value = metadata();
@@ -77,10 +72,16 @@ function composite(
   };
   value.installedModules!.push(
     {
-      id: 'p256-webauthn',
+      id: 'slh-dsa',
       type: 'validator',
-      address: validators.passkey,
-      config: { credentialId: 'credential', publicKey: {} },
+      address: validators.slh,
+      config: {
+        keyId: 'test-key',
+        parameterSet: 'SLH-DSA-SHA2-128-24',
+        pkRoot: '0x' + 'aa'.repeat(32),
+        pkSeed: '0x' + 'bb'.repeat(32),
+        signatureLimit: 100,
+      },
     } as never,
     {
       id: 'composite',
@@ -93,7 +94,6 @@ function composite(
 }
 const absent = (): SmartAccountAuthenticatorPorts => ({
   ecdsa: null,
-  p256WebAuthn: null,
   slhDsa: null,
 });
 
@@ -211,23 +211,23 @@ it('keeps composite contract order and checks authority before every child', asy
           return signatures[0];
         },
       },
-      p256WebAuthn: {
+      slhDsa: {
         async signActionHash(request) {
           expect(request.actionHash).toBe(digest);
-          events.push('passkey');
-          return { signature: '0xabcd' };
+          events.push('slh');
+          return slhSignature;
         },
+        signMessageActionHash: null,
       },
-      slhDsa: null,
     },
   });
   expect(events).toEqual([
     'check',
     'start:composite',
     'check',
-    'start:p256-webauthn',
-    'passkey',
-    'end:p256-webauthn',
+    'start:slh-dsa',
+    'slh',
+    'end:slh-dsa',
     'check',
     'start:ecdsa',
     'ecdsa',
@@ -235,110 +235,25 @@ it('keeps composite contract order and checks authority before every child', asy
     'end:composite',
   ]);
   expect(result.signature).toBe(
-    defaultAbiCoder.encode(['bytes[]'], [['0xabcd', signatures[0]]])
+    defaultAbiCoder.encode(['bytes[]'], [[slhSignature, signatures[0]]])
   );
 });
 
-it('uses the proved ECDSA subset when an unavailable optional passkey occupies the first contract slot', async () => {
-  const passkey = jest.fn(async () => {
-    throw new Error('Credential unavailable');
-  });
-  const value = composite([validators.passkey, validators.ecdsa], 1);
-  const plan = getSmartAccountSigningPlan(value, {
-    ecdsa: localOwners,
-    p256WebAuthn: true,
-    slhDsa: false,
-  })!;
-  expect(plan.authenticators.map((item) => item.index)).toEqual([1]);
+it('uses the ECDSA owner for an optional missing SLH key, retaining proof indices', async () => {
+  const value = composite(undefined, 1);
+  const slh = jest.fn();
+  const available = { ecdsa: localOwners, slhDsa: true, slhDsaKeyIds: [] };
+  expect(
+    getSmartAccountSigningPlan(value, available)?.authenticators.map(
+      ({ index }) => index
+    )
+  ).toEqual([1]);
   const result = await signSmartAccountActionHash({
     smartAccount: value,
     actionHash: digest,
     assertBeforeAuthentication: async () => undefined,
     ports: {
       ecdsa: { localOwners, signActionHash: async () => signatures[0] },
-      p256WebAuthn: { signActionHash: passkey },
-      slhDsa: null,
-    },
-  });
-  expect(result.signature).toBe(
-    defaultAbiCoder.encode(['bytes[]'], [['0x', signatures[0]]])
-  );
-  expect(passkey).not.toHaveBeenCalled();
-});
-
-function optionalSlhMetadata() {
-  const value = composite([validators.slh, validators.passkey], 1);
-  value.installedModules!.push({
-    id: 'slh-dsa',
-    type: 'validator',
-    address: validators.slh,
-    config: {
-      keyId: 'missing-key',
-      parameterSet: 'SLH-DSA-SHA2-128-24',
-      pkRoot: '0x' + 'aa'.repeat(16),
-      pkSeed: '0x' + 'bb'.repeat(16),
-    },
-  } as never);
-  return value;
-}
-
-it.each([
-  { parameterSet: 'SLH-DSA-SHAKE-128-24', keyId: 'legacy-id' },
-  {
-    parameterSet: 'SLH-DSA-SHA2-128-24',
-    keyId: 'SLH-DSA-SHAKE-128-24:restored',
-  },
-])(
-  'refuses restored smart-account metadata for a SHAKE key before authentication',
-  async (restored) => {
-    const smartAccount = optionalSlhMetadata();
-    smartAccount.auth = {
-      data: '0x',
-      module: 'slh-dsa',
-      validator: validators.slh,
-    };
-    const installed = smartAccount.installedModules!.find(
-      (m) => m.type === 'validator' && m.id === 'slh-dsa'
-    )!;
-    Object.assign(
-      (installed as Extract<typeof installed, { id: 'slh-dsa' }>).config,
-      restored
-    );
-    const signActionHash = jest.fn(),
-      assertBeforeAuthentication = jest.fn();
-    await expect(
-      signSmartAccountActionHash({
-        smartAccount,
-        actionHash: digest,
-        assertBeforeAuthentication,
-        ports: {
-          ...absent(),
-          slhDsa: { signActionHash, signMessageActionHash: null },
-        },
-      })
-    ).rejects.toThrow('Unsupported SLH-DSA smart-account');
-    expect(assertBeforeAuthentication).not.toHaveBeenCalled();
-    expect(signActionHash).not.toHaveBeenCalled();
-  }
-);
-
-it('uses authenticated empty SLH inventory before selecting a passkey without changing contract indices', async () => {
-  const value = optionalSlhMetadata(),
-    slh = jest.fn();
-  const plan = getSmartAccountSigningPlan(value, {
-    ecdsa: [],
-    p256WebAuthn: true,
-    slhDsa: true,
-    slhDsaKeyIds: [],
-  })!;
-  expect(plan.authenticators.map((item) => item.index)).toEqual([1]);
-  const result = await signSmartAccountActionHash({
-    smartAccount: value,
-    actionHash: digest,
-    assertBeforeAuthentication: async () => undefined,
-    ports: {
-      ecdsa: null,
-      p256WebAuthn: { signActionHash: async () => ({ signature: '0xabcd' }) },
       slhDsa: {
         availableKeyIds: [],
         signActionHash: slh,
@@ -347,167 +262,50 @@ it('uses authenticated empty SLH inventory before selecting a passkey without ch
     },
   });
   expect(result.signature).toBe(
-    defaultAbiCoder.encode(['bytes[]'], [['0x', '0xabcd']])
+    defaultAbiCoder.encode(['bytes[]'], [['0x', signatures[0]]])
   );
   expect(slh).not.toHaveBeenCalled();
   expect(
-    getSmartAccountSigningPlan(value, {
-      ecdsa: [],
-      p256WebAuthn: false,
-      slhDsa: true,
-      slhDsaKeyIds: [],
-    })
+    getSmartAccountSigningPlan(value, { ...available, ecdsa: [] })
   ).toBeNull();
-});
-
-it('does not treat malformed key inventories as permission to use a different authenticator', async () => {
-  const passkey = jest.fn();
-  await expect(
-    signSmartAccountActionHash({
-      smartAccount: optionalSlhMetadata(),
-      actionHash: digest,
-      assertBeforeAuthentication: async () => undefined,
-      ports: {
-        ecdsa: null,
-        p256WebAuthn: { signActionHash: passkey },
-        slhDsa: {
-          availableKeyIds: [null] as never,
-          signActionHash: jest.fn(),
-          signMessageActionHash: null,
-        },
-      },
+  expect(() =>
+    getSmartAccountSigningPlan(value, {
+      ...available,
+      slhDsaKeyIds: [null] as never,
     })
-  ).rejects.toThrow('key inventory');
-  expect(passkey).not.toHaveBeenCalled();
+  ).toThrow('key inventory');
 });
 
-it('uses a later indexed passkey only after exact pre-auth missing-SLH classification', async () => {
-  const passkey = jest.fn(async () => ({ signature: '0xabcd' }));
-  const unavailable = Object.assign(new Error('Local key absent'), {
+it('stops before the next required child when SLH custody discovers a missing key', async () => {
+  const ecdsa = jest.fn();
+  const missing = Object.assign(new Error('Local key absent'), {
     code: 'COMPOSITE_CHILD_UNAVAILABLE',
     transactionNotBroadcast: true,
   });
-  const result = await signSmartAccountActionHash({
-    smartAccount: optionalSlhMetadata(),
-    actionHash: digest,
-    assertBeforeAuthentication: async () => undefined,
-    ports: {
-      ecdsa: null,
-      p256WebAuthn: { signActionHash: passkey },
-      slhDsa: {
-        signActionHash: async () => {
-          throw unavailable;
-        },
-        signMessageActionHash: null,
-      },
-    },
-  });
-  expect(result.signature).toBe(
-    defaultAbiCoder.encode(['bytes[]'], [['0x', '0xabcd']])
-  );
-  expect(passkey).toHaveBeenCalledTimes(1);
-});
-
-it.each([
-  Object.assign(new Error('User cancelled'), { name: 'NotAllowedError' }),
-  new Error('Encrypted state corrupt'),
-  new Error('Provider unavailable'),
-  Object.assign(new Error('Untrusted absence'), {
-    code: 'COMPOSITE_CHILD_UNAVAILABLE',
-  }),
-  new SmartAccountExternalSignatureRequired({
-    actionHash: digest,
-    authenticator: 'slh-dsa',
-    validator: validators.slh,
-    message: 'Capability retired',
-  }),
-])(
-  'preserves fatal child error rather than prompting a different authenticator: %s',
-  async (failure) => {
-    const passkey = jest.fn();
-    await expect(
-      signSmartAccountActionHash({
-        smartAccount: optionalSlhMetadata(),
-        actionHash: digest,
-        assertBeforeAuthentication: async () => undefined,
-        ports: {
-          ecdsa: null,
-          p256WebAuthn: { signActionHash: passkey },
-          slhDsa: {
-            signActionHash: async () => {
-              throw failure;
-            },
-            signMessageActionHash: null,
-          },
-        },
-      })
-    ).rejects.toBe(failure);
-    expect(passkey).not.toHaveBeenCalled();
-  }
-);
-
-it('rechecks the exact request after a missing child before another authenticator can start', async () => {
-  let current = true;
-  const passkey = jest.fn();
   await expect(
     signSmartAccountActionHash({
-      smartAccount: optionalSlhMetadata(),
+      smartAccount: composite(),
       actionHash: digest,
-      assertBeforeAuthentication: async () => {
-        if (!current) throw new Error('stale');
-      },
+      assertBeforeAuthentication: async () => undefined,
       ports: {
-        ecdsa: null,
-        p256WebAuthn: { signActionHash: passkey },
+        ecdsa: { localOwners, signActionHash: ecdsa },
         slhDsa: {
-          signMessageActionHash: null,
           signActionHash: async () => {
-            current = false;
-            throw Object.assign(new Error('Local key absent'), {
-              code: 'COMPOSITE_CHILD_UNAVAILABLE',
-              transactionNotBroadcast: true,
-            });
+            throw missing;
           },
+          signMessageActionHash: null,
         },
       },
     })
-  ).rejects.toThrow('stale');
-  expect(passkey).not.toHaveBeenCalled();
-});
-
-it('extension passkey adapter preserves proof and backup-status delivery', async () => {
-  const value = composite();
-  value.auth = {
-    module: 'p256-webauthn',
-    validator: validators.passkey,
-    data: '0x',
-  };
-  const proof = { authenticatorData: '0xab' },
-    onBackupStatus = jest.fn();
-  jest.mocked(signP256WebAuthnActionHash).mockResolvedValueOnce({
-    signature: '0xabcd',
-    proof,
-    backupStatus: { backedUp: true },
-  } as any);
-  const result = await extensionSign({
-    smartAccount: value,
-    actionHash: digest,
-    assertBeforeAuthentication: async () => undefined,
-    authenticatorContexts: { 'p256-webauthn': { onBackupStatus } },
-  });
-  expect(result).toEqual({
-    signature: '0xabcd',
-    proof,
-    validator: validators.passkey,
-  });
-  expect(onBackupStatus).toHaveBeenCalledWith({ backedUp: true });
+  ).rejects.toBe(missing);
+  expect(ecdsa).not.toHaveBeenCalled();
 });
 
 it('requires explicit ports and never falls back to browser authentication', async () => {
   const value = composite();
   value.auth = {
-    module: 'p256-webauthn',
-    validator: validators.passkey,
+    module: 'slh-dsa',
+    validator: validators.slh,
     data: '0x',
   };
   await expect(
@@ -548,7 +346,8 @@ it('does not skip rejected or stale composite child approvals', async () => {
       ports: {
         ...absent(),
         ecdsa: { localOwners, signActionHash: ecdsa },
-        p256WebAuthn: {
+        slhDsa: {
+          signMessageActionHash: null,
           signActionHash: async () => {
             throw failure;
           },
@@ -568,7 +367,10 @@ it('does not skip rejected or stale composite child approvals', async () => {
       ports: {
         ...absent(),
         ecdsa: { localOwners, signActionHash: ecdsa },
-        p256WebAuthn: { signActionHash: async () => ({ signature: '0xab' }) },
+        slhDsa: {
+          signMessageActionHash: null,
+          signActionHash: async () => slhSignature,
+        },
       },
     })
   ).rejects.toThrow('stale');
@@ -576,24 +378,23 @@ it('does not skip rejected or stale composite child approvals', async () => {
 });
 
 it('does not skip an invalid ECDSA proof in favor of a later composite authenticator', async () => {
-  const passkey = jest.fn(async () => ({ signature: '0xab' }));
+  const slh = jest.fn(async () => slhSignature);
   await expect(
     signSmartAccountActionHash({
-      smartAccount: composite([validators.ecdsa, validators.passkey], 1),
+      smartAccount: composite([validators.ecdsa, validators.slh], 1),
       actionHash: digest,
       assertBeforeAuthentication: async () => undefined,
       ports: {
         ecdsa: { localOwners, signActionHash: async () => signatures[1] },
-        p256WebAuthn: { signActionHash: passkey },
-        slhDsa: null,
+        slhDsa: { signActionHash: slh, signMessageActionHash: null },
       },
     })
   ).rejects.toThrow('owner signature is invalid');
-  expect(passkey).not.toHaveBeenCalled();
+  expect(slh).not.toHaveBeenCalled();
 });
 
 it('queries actual host ports through the same owner and composite thresholds without signing', () => {
-  const available = { ecdsa: localOwners, p256WebAuthn: false, slhDsa: false };
+  const available = { ecdsa: localOwners, slhDsa: false };
   expect(canSignSmartAccountActionHash(metadata(2), available)).toBe(true);
   expect(
     canSignSmartAccountActionHash(metadata(2), {
@@ -610,7 +411,7 @@ it('queries actual host ports through the same owner and composite thresholds wi
   expect(
     canSignSmartAccountActionHash(composite(undefined, 2), {
       ...available,
-      p256WebAuthn: true,
+      slhDsa: true,
     })
   ).toBe(true);
   const configured = composite(undefined, 2),
@@ -645,3 +446,43 @@ it('queries actual host ports through the same owner and composite thresholds wi
       )
     ).toBe(false);
 });
+
+it.each([
+  { parameterSet: 'SLH-DSA-SHAKE-128-24', keyId: 'legacy-id' },
+  {
+    parameterSet: 'SLH-DSA-SHA2-128-24',
+    keyId: 'SLH-DSA-SHAKE-128-24:restored',
+  },
+])(
+  'refuses restored smart-account metadata for a SHAKE key before authentication',
+  async (restored) => {
+    const smartAccount = composite();
+    smartAccount.auth = {
+      data: '0x',
+      module: 'slh-dsa',
+      validator: validators.slh,
+    };
+    const installed = smartAccount.installedModules!.find(
+      (m) => m.type === 'validator' && m.id === 'slh-dsa'
+    )!;
+    Object.assign(
+      (installed as Extract<typeof installed, { id: 'slh-dsa' }>).config,
+      restored
+    );
+    const signActionHash = jest.fn(),
+      assertBeforeAuthentication = jest.fn();
+    await expect(
+      signSmartAccountActionHash({
+        smartAccount,
+        actionHash: digest,
+        assertBeforeAuthentication,
+        ports: {
+          ...absent(),
+          slhDsa: { signActionHash, signMessageActionHash: null },
+        },
+      })
+    ).rejects.toThrow('Unsupported SLH-DSA smart-account');
+    expect(assertBeforeAuthentication).not.toHaveBeenCalled();
+    expect(signActionHash).not.toHaveBeenCalled();
+  }
+);

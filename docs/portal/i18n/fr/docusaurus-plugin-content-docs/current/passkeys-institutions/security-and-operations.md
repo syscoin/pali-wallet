@@ -6,11 +6,11 @@ Les comptes intelligents Pali doivent être traités comme une infrastructure de
 
 ## Dépendances
 
-La chaîne doit avoir la factory et les modules Pali aux adresses utilisées par Pali. Sur les réseaux EVM compatibles avec le déployeur CREATE2 canonique, Pali peut déployer cette configuration depuis le portefeuille : Settings, Advanced, **Smart account setup**, Deploy. Les validateurs passkey ont aussi besoin de la vérification P-256 WebAuthn.
+La chaîne doit avoir la factory et les modules Pali aux adresses utilisées par Pali. Sur les réseaux EVM compatibles avec le déployeur CREATE2 canonique, Pali peut déployer cette configuration depuis le portefeuille : Settings, Advanced, **Smart account setup**, Deploy.
 
 ## Checklist opérationnelle
 
-- Choisissez le validateur qui contrôle le compte : passkey, ECDSA ou composite, avec une récupération distincte si elle est configurée.
+- Les comptes intelligents utilisent ECDSA, SLH-DSA ou une combinaison de validateurs installés avec un seuil d’approbation.
 - Traitez les propriétaires ECDSA externes comme un risque élevé.
 - Définissez les gardiens, le seuil et le délai de récupération.
 - Approvisionnez le compte qui paie le gas.

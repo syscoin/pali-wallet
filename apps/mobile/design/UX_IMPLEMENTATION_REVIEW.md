@@ -23,7 +23,7 @@ The product specification and parity ledger remain the feature and release recor
   without remounting their owning transaction controller.
 - Accounts use compact identity rows and grouped Add actions. Trezor accounts are
   explicitly labelled as hardware accounts rather than Smart or seed accounts.
-- Setup, unlock, backup, settings, hardware, modules, guardian, private-pool and
+- Setup, unlock, backup, settings, hardware, modules, guardian and
   Sentry screens share the same control hierarchy. Development captions are
   restricted to development builds.
 

@@ -115,7 +115,7 @@ export function NativeGuardianRecoveryFixture() {
         setClosed(true);
       }}
       recovery={{
-        passkeysAvailable: false, chainId: 1,
+        chainId: 1,
         currency: 'ETH',
         hasIntent: query.has('resume'),
         async openRecoveryAlerts() {

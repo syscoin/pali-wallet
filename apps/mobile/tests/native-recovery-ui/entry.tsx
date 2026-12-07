@@ -26,12 +26,12 @@ BackHandler.addEventListener = ((_event: string, listener: () => boolean) => {
   backs.push(listener); return { remove() { const index = backs.indexOf(listener); if (index >= 0) backs.splice(index, 1); } };
 }) as typeof BackHandler.addEventListener;
 const inventory: RecoveryInventory = Object.freeze({
-  status: 'needs-matching-phrase-verification', reason: null, backup: 'unconfirmed', privateNotes: 'not-supported',
+  status: 'needs-matching-phrase-verification', reason: null, backup: 'unconfirmed',
   counts: Object.freeze({ hdAccounts: 3, importedKeys: 2,
     retainedSignedTransactions: 5, tokenEntries: 6,
     historySummaries: 7, cachedTransactions: 8, activityPreferences: 9 }),
 });
-const unavailable: RecoveryInventory = Object.freeze({ status: 'unavailable', reason: 'unsupported-record', backup: 'unknown', privateNotes: 'not-supported', counts: null });
+const unavailable: RecoveryInventory = Object.freeze({ status: 'unavailable', reason: 'unsupported-record', backup: 'unknown', counts: null });
 const audit = { starts: 0, backs: 0, cancels: 0, submissions: 0, admissions: 0, commits: 0, admittedWordCounts: [] as number[] };
 class FixtureFlow {
   private snapshot: ReturnType<NativeRecoveryFlow['getSnapshot']> = Object.freeze({ phase: 'reading', inventory: null, error: '', fieldErrors: {} });

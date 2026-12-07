@@ -16,7 +16,7 @@ test('every source parity group has an explicitly mapped design surface', () => 
     'utf8'
   );
   const ids = [...matrix.matchAll(/^\| ([A-Z]\d{2}) \|/gm)].map((m) => m[1]!);
-  assert.equal(ids.length, 46);
+  assert.equal(ids.length, 40);
   assert.deepEqual(Object.keys(featureCoverage).sort(), ids.sort());
   for (const [id, targets] of Object.entries(featureCoverage)) {
     assert.ok(targets.length > 0, `${id} has no design surface`);
@@ -62,13 +62,6 @@ test('critical journeys preserve source distinctions', () => {
     getScreen('transfer.unknown').notice!.body,
     /check the existing transaction/
   );
-  assert.equal(getScreen('privacy.home').unit, 'ETH');
-  assert.match(
-    getScreen('privacy.deposit').fields!.find(
-      (f) => f.label === 'Pool & network'
-    )!.value,
-    /Ethereum Mainnet/
-  );
   assert.match(
     getScreen('accounts.import-key').notice!.body,
     /will not restore/
@@ -93,48 +86,13 @@ test('shared authorizations retain their initiating operation and return path', 
     getScreen(getScreen('connections.transaction').primary!.to).primary!.to,
     /connections.transaction/
   );
-  assert.equal(
-    getScreen(getScreen('privacy.deposit-ready').primary!.to).primary!.to,
-    'privacy.deposit-pending'
-  );
   assert.notEqual(
     getScreen('activity.cancel-review').rows!.find((r) => r.title === 'Action')!
       .detail,
     'Speed up'
   );
-  assert.match(getScreen('privacy.backup-1').fields![0]!.value, /1 ETH/);
 });
 
-test('whole-note backup is a separately identified shared enhancement with a restore path', () => {
-  for (const id of [
-    'privacy.bundle-export',
-    'privacy.bundle-import',
-    'privacy.bundle-merge',
-    'privacy.bundle-verify',
-  ])
-    assert.equal(getScreen(id).scope, 'shared-enhancement');
-  assert.equal(
-    getScreen('privacy.bundle-import').primary!.to,
-    'privacy.bundle-merge'
-  );
-  assert.match(
-    getScreen('privacy.bundle-merge').purpose,
-    /never replaces newer spend state/
-  );
-  const auth = getScreen(getScreen('privacy.bundle-merge').primary!.to);
-  assert.equal(auth.authorization, true);
-  assert.equal(auth.requiresAccountSigner, false);
-  assert.equal(auth.secondary!.to, 'privacy.bundle-merge');
-  assert.equal(auth.primary!.to, 'privacy.bundle-restored');
-  assert.equal(getScreen('privacy.bundle-restored').primary!.to, 'privacy.bundle-notes');
-  assert.match(getScreen('privacy.bundle-notes').rows![0]!.detail!, /withdrawal unavailable/);
-  const inventory = (id: string) => getScreen(id).rows!.filter((row) =>
-    ['Snapshot', 'Retained inventory', 'Pools'].includes(row.title)
-  );
-  assert.equal(inventory('privacy.bundle-export').length, 3);
-  assert.deepEqual(inventory('privacy.bundle-review'), inventory('privacy.bundle-export'));
-  assert.deepEqual(inventory('privacy.bundle-verified'), inventory('privacy.bundle-export'));
-});
 
 test('reviewed software transfers confirm without a password screen while external signers retain their approval', () => {
   for (const id of ['transfer.review', 'transfer.eth-review', 'transfer.btc-review', 'transfer.nevm-review', 'transfer.nft-review', 'transfer.psbt']) {
@@ -151,18 +109,7 @@ test('reviewed software transfers confirm without a password screen while extern
 
 test('mobile previews use public entry and OS approval without collecting an app password', () => {
   for (const screen of screens) {
-    for (const field of screen.fields ?? []) {
-      if (!/password|\bpin\b/i.test(field.label)) continue;
-      assert.ok(
-        [
-          'privacy.bundle-password',
-          'privacy.bundle-verify',
-          'privacy.bundle-import',
-        ].includes(screen.id),
-        `${screen.id} still collects an app credential`
-      );
-      assert.match(field.label, /backup.*password/i);
-    }
+    assert(!screen.fields?.some(field => /password|\bpin\b/i.test(field.label)), screen.id);
     if (screen.authorization) {
       assert.equal(
         screen.fields?.some((field) => field.secret) ?? false,
@@ -186,17 +133,4 @@ test('mobile previews use public entry and OS approval without collecting an app
     getScreen('settings.device-auth').primary!.to,
     'settings.security'
   );
-});
-
-test('portable note backups keep their separate file password', () => {
-  assert.deepEqual(
-    getScreen('privacy.bundle-password').fields!.map((field) => field.label),
-    ['Backup file password', 'Confirm backup password']
-  );
-  for (const id of ['privacy.bundle-verify', 'privacy.bundle-import'])
-    assert.ok(
-      getScreen(id).fields!.some(
-        (field) => field.label === 'Backup file password' && field.secret
-      )
-    );
 });

@@ -7,7 +7,7 @@ Pali — это браузерное расширение-кошелек для 
 
 Для EVM dapps Pali предоставляет MetaMask-совместимый провайдер `window.ethereum` с EIP-1193 запросами, EIP-6963 обнаружением, разрешениями аккаунтов, переключением сетей, подписанием, транзакциями и batch calls. Для Syscoin UTXO и Bitcoin-style приложений Pali предоставляет `window.pali` с методами аккаунтов, xpub, change address, подписания PSBT, транзакций и активов.
 
-Pali также поддерживает Pali smart accounts для институций и продвинутых dapps. Dapp может попросить Pali создать и deploy smart account, поддерживаемый WebAuthn, привязать smart-account module policy во время создания, а позже выполнять атомарные batches через `wallet_sendCalls`. Восстановление существующих smart accounts выполняется в Pali.
+Приложение может запросить создание смарт-аккаунта с помощью `wallet_prepareSmartAccount`.
 
 Отличие Pali — в сочетании возможностей: одна extension для EVM и Syscoin UTXO flows, быстрые чтения с fallbacks через Multicall3 и RPC batching, обычные аккаунты и модульные smart accounts, MetaMask-compatible стандарты для dapps и self-custody модель безопасности, где подпись, восстановление и account policy обеспечиваются подтверждениями пользователя и on-chain модулями, а не сервером Pali. Полную картину см. в [Что такое Pali?](./start-here/what-is-pali.md).
 
@@ -16,7 +16,7 @@ Pali также поддерживает Pali smart accounts для инстит
 - **Пользователям** стоит начать с [Начало работы](./users/getting-started.md).
 - **EVM-разработчикам** стоит начать с [Обнаружение провайдера](./developers/provider-discovery.md) и [Обзор EVM API](./evm-api/overview.md).
 - **UTXO и Syscoin разработчикам** стоит начать с [Обзор UTXO и Syscoin API](./utxo-syscoin-api/overview.md).
-- **Институциям, использующим passkeys**, стоит начать с [Passkeys и институции](./passkeys-institutions/overview.md).
+- [Смарт-аккаунты](./passkeys-institutions/overview.md)
 
 ## Поверхности провайдеров
 

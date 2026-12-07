@@ -14,7 +14,6 @@ import type { SmartAccountAuthenticatorSignature } from './signature.ts';
 import { isPaliSignableValidator } from './validatorSignability.ts';
 import type {
   ISmartAccountMetadata,
-  SmartAccountP256WebAuthnConfig,
   SmartAccountValidatorModule,
 } from '../../types/network.ts';
 
@@ -61,16 +60,6 @@ export type SmartAccountAuthenticatorPorts = Readonly<{
     localOwners: readonly SmartAccountLocalOwner[];
     signActionHash: SmartAccountLocalEcdsaSigner;
   }> | null;
-  p256WebAuthn: Readonly<{
-    signActionHash(
-      request: Readonly<{
-        actionHash: string;
-        credentialId?: string;
-        expectedCredentialIdHash?: string;
-        expectedPublicKey: SmartAccountP256WebAuthnConfig['publicKey'];
-      }>
-    ): Promise<SmartAccountAuthenticatorSignature>;
-  }> | null;
   slhDsa: Readonly<{
     /** Exact local inventory when the host has an authenticated public projection. */
     availableKeyIds?: readonly string[];
@@ -85,13 +74,10 @@ function assertSigningPorts(ports: SmartAccountAuthenticatorPorts): void {
   if (
     !ports ||
     !Object.hasOwn(ports, 'ecdsa') ||
-    !Object.hasOwn(ports, 'p256WebAuthn') ||
     !Object.hasOwn(ports, 'slhDsa') ||
     (ports.ecdsa !== null &&
       (!Array.isArray(ports.ecdsa?.localOwners) ||
         typeof ports.ecdsa?.signActionHash !== 'function')) ||
-    (ports.p256WebAuthn !== null &&
-      typeof ports.p256WebAuthn?.signActionHash !== 'function') ||
     (ports.slhDsa !== null &&
       (!Object.hasOwn(ports.slhDsa, 'signActionHash') ||
         !Object.hasOwn(ports.slhDsa, 'signMessageActionHash') ||
@@ -178,34 +164,6 @@ const externalSignatureRequest = (
   validator: context.validator.address,
 });
 
-const p256WebAuthnDriver: SmartAccountAuthenticatorDriver<
-  Extract<SmartAccountValidatorModule, { id: 'p256-webauthn' }>
-> = {
-  createExternalSignatureRequest: (context) =>
-    externalSignatureRequest(
-      context,
-      'Open this wallet on a device with the configured passkey and approve the request.',
-      {
-        credentialId: context.validator.config.credentialId,
-        passkeyName: context.validator.config.passkeyName,
-      }
-    ),
-  id: 'p256-webauthn',
-  signActionHash: async (context) => {
-    const { actionHash, validator, ports } = context;
-    if (ports.p256WebAuthn === null)
-      throw new SmartAccountExternalSignatureRequired(
-        p256WebAuthnDriver.createExternalSignatureRequest(context)
-      );
-    return ports.p256WebAuthn.signActionHash({
-      actionHash,
-      credentialId: validator.config.credentialId || undefined,
-      expectedCredentialIdHash: validator.config.credentialIdHash,
-      expectedPublicKey: validator.config.publicKey,
-    });
-  },
-};
-
 const localEcdsaOwners = (
   validator: Extract<SmartAccountValidatorModule, { id: 'ecdsa' }>,
   inventory: readonly SmartAccountLocalOwner[] | null
@@ -248,7 +206,6 @@ export function assertEcdsaOwnerSignature(
 
 export type SmartAccountAuthenticatorAvailability = Readonly<{
   ecdsa: readonly SmartAccountLocalOwner[] | null;
-  p256WebAuthn: boolean;
   slhDsa: boolean;
   slhDsaKeyIds?: readonly string[];
 }>;
@@ -256,7 +213,7 @@ export type SmartAccountAuthenticatorAvailability = Readonly<{
 /** Activation and later signing use the same preference, independently of contract slots. */
 export const smartAccountAuthenticatorPriority = (
   validator: SmartAccountValidatorModule
-): number => ['ecdsa', 'slh-dsa', 'p256-webauthn'].indexOf(validator.id);
+): number => ['ecdsa', 'slh-dsa'].indexOf(validator.id);
 
 function assertSlhKeyInventory(
   value: unknown
@@ -289,10 +246,8 @@ function assertAuthenticatorAvailability(
   if (
     !available ||
     !Object.hasOwn(available, 'ecdsa') ||
-    !Object.hasOwn(available, 'p256WebAuthn') ||
     !Object.hasOwn(available, 'slhDsa') ||
     (available.ecdsa !== null && !Array.isArray(available.ecdsa)) ||
-    typeof available.p256WebAuthn !== 'boolean' ||
     typeof available.slhDsa !== 'boolean'
   )
     throw new TypeError(
@@ -317,8 +272,7 @@ function captureSigningValidator(
 function planAuthenticator(
   validator: SmartAccountValidatorModule,
   metadata: ISmartAccountMetadata,
-  available: SmartAccountAuthenticatorAvailability,
-  includeAlternatives = false
+  available: SmartAccountAuthenticatorAvailability
 ): SmartAccountSigningPlan | null {
   assertAuthenticatorAvailability(available);
   const availableLeaf = (child: SmartAccountValidatorModule): boolean => {
@@ -329,7 +283,6 @@ function planAuthenticator(
         localEcdsaOwners(child, available.ecdsa).length >=
           child.config.threshold
       );
-    if (child.id === 'p256-webauthn') return available.p256WebAuthn;
     if (child.id === 'slh-dsa')
       return (
         available.slhDsa &&
@@ -376,16 +329,15 @@ function planAuthenticator(
         ),
       })
     );
-    if (!includeAlternatives && authenticators.length === threshold) break;
+    if (authenticators.length === threshold) break;
   }
   return Object.freeze({
     validator,
     // Select the same threshold subset as possession, retaining its original
     // contract order for device sequencing and indexed proof slots.
-    authenticators: Object.freeze([
-      ...authenticators.slice(0, threshold).sort((a, b) => a.index - b.index),
-      ...authenticators.slice(threshold),
-    ]),
+    authenticators: Object.freeze(
+      authenticators.sort((a, b) => a.index - b.index)
+    ),
   });
 }
 
@@ -564,21 +516,6 @@ const compositeDriver: SmartAccountAuthenticatorDriver<
           const aggregate = defaultAbiCoder.encode(['bytes[]'], [signatures]);
           return { proof: aggregate, signature: aggregate };
         }
-      } catch (error) {
-        // A host without a public key inventory may discover definite absence
-        // before authentication. Refusal, corrupt state and failed provider
-        // reads never permit another child to sign this same action.
-        if (
-          child.id !== 'slh-dsa' ||
-          !error ||
-          typeof error !== 'object' ||
-          Object.getOwnPropertyDescriptor(error, 'code')?.value !==
-            'COMPOSITE_CHILD_UNAVAILABLE' ||
-          Object.getOwnPropertyDescriptor(error, 'transactionNotBroadcast')
-            ?.value !== true
-        )
-          throw error;
-        await context.assertBeforeAuthentication();
       } finally {
         context.onAuthenticatorSigningResolved?.(child.id);
       }
@@ -615,7 +552,6 @@ const customDriver: SmartAccountAuthenticatorDriver<
 };
 
 const authenticatorDrivers = [
-  p256WebAuthnDriver,
   ecdsaDriver,
   slhDsaDriver,
   compositeDriver,
@@ -679,22 +615,14 @@ export const signSmartAccountWithValidator = async (
   params = Object.freeze({ ...params });
   const { validator } = params;
   const driver = getAuthenticatorDriver(validator);
-  const signingPlan = planAuthenticator(
-    validator,
-    params.smartAccount,
-    {
-      ecdsa: params.ports.ecdsa?.localOwners ?? null,
-      p256WebAuthn: params.ports.p256WebAuthn !== null,
-      slhDsa:
-        params.ports.slhDsa !== null &&
-        (params.ports.slhDsa.signActionHash !== null ||
-          params.ports.slhDsa.signMessageActionHash !== null),
-      slhDsaKeyIds: params.ports.slhDsa?.availableKeyIds,
-    },
-    validator.id === 'composite' &&
+  const signingPlan = planAuthenticator(validator, params.smartAccount, {
+    ecdsa: params.ports.ecdsa?.localOwners ?? null,
+    slhDsa:
       params.ports.slhDsa !== null &&
-      params.ports.slhDsa?.availableKeyIds === undefined
-  );
+      (params.ports.slhDsa.signActionHash !== null ||
+        params.ports.slhDsa.signMessageActionHash !== null),
+    slhDsaKeyIds: params.ports.slhDsa?.availableKeyIds,
+  });
   if (!signingPlan)
     throw new SmartAccountExternalSignatureRequired(
       driver.createExternalSignatureRequest({ ...params, validator })

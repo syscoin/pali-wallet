@@ -14,7 +14,7 @@ import { recoveryErrorText } from '../src/screens/recoveryCopy.ts';
 const phrase = Array(12).fill('publicfixture').join(' ');
 const inventory: RecoveryInventory = { status: 'needs-matching-phrase-verification', reason: null, backup: 'unconfirmed',
   counts: { hdAccounts: 2, importedKeys: 1, retainedSignedTransactions: 3, tokenEntries: 4, historySummaries: 5, cachedTransactions: 6, activityPreferences: 1 },
-  privateNotes: 'requires-matching-phrase-verification' };
+  };
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
 function owner(activity: { state(): string; subscribe(listener: (state: string) => void): () => void } = { state: () => 'active', subscribe: () => () => {} }, promptAllowed = () => true) {
