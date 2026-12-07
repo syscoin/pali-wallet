@@ -20,13 +20,15 @@ function paymentFields(payment, proofData) {
     checkUint(amount, (1n << 256n) - 1n, name);
   }
   checkUint(nonce, (1n << 64n) - 2n, 'nonce');
+  const sendExecutionGas = payment.sendExecutionGas ?? 65536n;
+  checkUint(sendExecutionGas, (1n << 64n) - 1n, 'SEND execution gas');
   if (getBytes(sender).length !== 20 || getBytes(recipient).length !== 20) {
     throw new Error('Payment addresses must be 20 bytes');
   }
   return [uint(chainId), uint(nonce), sender, [
     [uint(3), empty, verifier, [uint(500000), empty], empty, proofData],
     [uint(1), uint(3), empty, [uint(65536), uint(payment.verifyStateGas ?? 0n)], empty, payment.authorization ?? empty],
-    [uint(2), empty, recipient, [uint(65536), uint(183600)], uint(value), calldata],
+    [uint(2), empty, recipient, [uint(sendExecutionGas), uint(183600)], uint(value), calldata],
   ], [uint(maxFee), uint(tip)], []];
 }
 

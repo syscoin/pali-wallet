@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { createDevelopmentSigners, createFixtureSigner } from './development-signer.mjs';
 import { testP2mrPayments } from './p2mr-payment.test.mjs';
 import { readFileSync } from 'node:fs';
-import { testFramePayments, testOwnerPayments } from './payment-frame.test.mjs';
+import { testFramePayments, testOrdinaryContractPayments, testOwnerPayments } from './payment-frame.test.mjs';
 
 const module = await WebAssembly.compile(readFileSync(process.argv[2]));
 const sha256 = (value) => createHash('sha256').update(value).digest();
@@ -47,6 +47,7 @@ const args = process.argv.slice(3);
 const printFrames = args[0] === '--frame-vectors';
 const exportPrivate = args[0] === '--private-block-vectors';
 await testFramePayments(session, printFrames);
+await testOrdinaryContractPayments(session);
 await testOwnerPayments(session, printFrames);
 await testOwnerPayments(session, printFrames, true, exportPrivate);
 await testP2mrPayments(module, await createDevelopmentSigners(module));

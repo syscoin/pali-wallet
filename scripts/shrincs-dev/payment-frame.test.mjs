@@ -63,6 +63,48 @@ export async function testFramePayments(session, printFrames) {
   console.log('Matched two EIP-8141 payment wire vectors and five changed signing digests.');
 }
 
+// These public fixture keys reproduce the raw calls that zkOS executes in two successive blocks.
+export async function testOrdinaryContractPayments(session) {
+  const owners = [];
+  for (let i = 0; i < 3; i++) {
+    const signer = await session(Buffer.alloc(48, 0x61 + i), i !== 1);
+    owners.push({ signer, publicKey: signer.publicKey, salt: Buffer.alloc(32, 0x70 + i) });
+  }
+  const sender = '0x' + ownerCommitment(31337n, 0n, owners[0].salt, owners[0].publicKey).slice(-40);
+  const hashes = [
+    '0x0706fca89acb69529c1e47ee8cc536f7a87abfd2fe1fe0edd15427a36808d9d0',
+    '0x123ee6452c924760e1700147188cc256b8cd9c00b4bfdfd3645c498339b8648b',
+  ];
+  let installed;
+  for (const [i, hash] of hashes.entries()) {
+    const tx = {
+      ...payment,
+      sender,
+      nonce: BigInt(i),
+      recipient: '0x1500000000000000000000000000000000000001',
+      value: 0n,
+      calldata: i === 0 ? '0x01' : '0x00',
+      maxFee: 10n ** 15n,
+      tip: 1n,
+      verifyStateGas: 183600n,
+      sendExecutionGas: 120000n,
+    };
+    const owner = owners[i];
+    const signed = signOwnerPayment(tx, owner.signer, owner.salt, owners[i + 1], installed);
+    assert.equal(sha256(signed.raw), hash);
+    const frames = decodeRlp('0x' + signed.raw.slice(4))[3];
+    const proof = getBytes(frames[0][5]).subarray(64);
+    const digestWithGas = (sendExecutionGas) => signingHash({
+      ...tx, authorization: frames[1][5], sendExecutionGas,
+    }, sha256(owner.publicKey), proof.length);
+    assert.ok(owner.signer.verifyProof(getBytes(signed.digest), proof));
+    assert.equal(owner.signer.verifyProof(getBytes(digestWithGas(119999n)), proof), false);
+    assert.throws(() => digestWithGas(1n << 64n), /SEND execution gas/);
+    installed = signed.next;
+  }
+  console.log('Matched both ordinary zkOS contract calls byte-for-byte and verified their signed SEND limits.');
+}
+
 // These roots and account reads come from zkOS's private tree replay. They
 // identify fixed development fixtures and carry no network finality.
 const privateParents = [
