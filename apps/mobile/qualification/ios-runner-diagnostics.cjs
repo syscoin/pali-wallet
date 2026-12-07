@@ -27,21 +27,32 @@ async function prepareIosSimulator(run, device, runtime, record, options = {}) {
   const now = options.now ?? (() => performance.now());
   const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   assertOwnedIosDevice(device, runtime);
+  const inventoryArgs = ['simctl', 'list', 'devices', '-j'];
   const serviceArgs = ['simctl', 'spawn', device, 'launchctl', 'list'];
   const started = now(), deadline = started + READINESS_DEADLINE_MS;
   let status = 'failed', stage = 'inventory', probes = 0, deviceState = null, springboardPidPresent = false;
-  let serviceTimeout;
+  let probeTimeout;
+  const rememberTimeout = (error, args) => {
+    if (!isAmbiguousCommandFailure(error, 'xcrun', args) || error.failure.errorCode !== 'ETIMEDOUT') throw error;
+    probeTimeout ??= error;
+  };
   const remaining = () => {
     const value = Math.floor(deadline - now());
     if (!Number.isFinite(value) || value <= 0 || value > READINESS_DEADLINE_MS)
-      throw serviceTimeout ?? Error('iOS simulator readiness deadline exceeded');
+      throw probeTimeout ?? Error('iOS simulator readiness deadline exceeded');
     return value;
   };
   try {
     while (true) {
       const inventoryTimeout = Math.min(PROBE_TIMEOUT_MS, remaining());
       stage = 'inventory'; probes++;
-      const raw = run('xcrun', ['simctl', 'list', 'devices', '-j'], false, inventoryTimeout);
+      let raw;
+      try { raw = run('xcrun', inventoryArgs, false, inventoryTimeout); }
+      catch (error) {
+        rememberTimeout(error, inventoryArgs);
+        await sleep(Math.min(500, remaining()));
+        continue;
+      }
       let inventory;
       try { inventory = JSON.parse(raw); } catch { throw Error('Invalid iOS simulator inventory'); }
       if (!inventory?.devices || typeof inventory.devices !== 'object' || Array.isArray(inventory.devices)) throw Error('Invalid iOS simulator inventory');
@@ -60,15 +71,13 @@ async function prepareIosSimulator(run, device, runtime, record, options = {}) {
         const timeout = Math.min(PROBE_TIMEOUT_MS, remaining());
         try {
           const services = inspectIosServices(run('xcrun', serviceArgs, false, timeout));
-          serviceTimeout = undefined;
+          probeTimeout = undefined;
           if (services.servicesTruncated) throw Error('Incomplete iOS simulator service inventory');
           if (services.appPidPresent) throw Error('Qualification app is already running before launch');
           springboardPidPresent = services.springboardPidPresent;
           if (springboardPidPresent) { remaining(); status = 'ready'; stage = 'ready'; return; }
         } catch (error) {
-          if (!isAmbiguousCommandFailure(error, 'xcrun', serviceArgs) || error.failure.errorCode !== 'ETIMEDOUT') throw error;
-          // Retry this read within the same deadline, keeping its original diagnostic if probes keep timing out.
-          serviceTimeout ??= error;
+          rememberTimeout(error, serviceArgs);
         }
       }
       await sleep(Math.min(500, remaining()));
@@ -89,7 +98,7 @@ function createIosStageRecorder(record, now = () => performance.now()) {
   const stages = [];
   const publish = () => record(Object.freeze({ version: 1, stages: Object.freeze(stages.map((row) => Object.freeze({ ...row }))) }));
   return async (stage, action) => {
-    if (!/^(create|boot|bootstatus|install|container|terminate|(?:readiness|launch|report)-(?:create|restart))$/.test(stage) || stages.length >= 16)
+    if (!/^(prebooted|create|boot|bootstatus|install|container|terminate|(?:readiness|launch|report)-(?:create|restart))$/.test(stage) || stages.length >= 16)
       throw Error('Invalid iOS qualification stage');
     const row = { stage, status: 'running', elapsedMs: null };
     stages.push(row); publish();

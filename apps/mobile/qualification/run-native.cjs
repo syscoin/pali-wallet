@@ -225,24 +225,42 @@ async function ios() {
   for (const { scenario } of custodyCases) {
     const stage = createIosStageRecorder((evidence) => fs.writeFileSync(
       path.join(output, `ios-${scenario}-stages.json`), `${JSON.stringify(evidence, null, 2)}\n`));
+    const prebooted = process.env.PALI_CI_IMPORT_DEVICE;
     let device, container;
     try {
-      await stage('create', () => {
-        const created = run('xcrun', [
-          'simctl',
-          'create',
-          `PaliQualification-${scenario}-${Date.now()}`,
-          type.identifier,
-          runtime.identifier,
-        ]);
-        assertOwnedIosDevice(created, runtime.identifier);
-        // Retain validated ownership before the completion record can fail.
-        device = created;
-      });
-      await stage('boot', () => run('xcrun', ['simctl', 'boot', device]));
+      if (prebooted) {
+        await stage('prebooted', () => {
+          if (!simulatorContract || fullSlhEnabled || scenario !== 'import' || process.env.GITHUB_ACTIONS !== 'true' ||
+              process.env.PALI_RUNNER_ENVIRONMENT !== 'github-hosted' || !/^\d+$/.test(process.env.GITHUB_RUN_ID ?? '') ||
+              !/^\d+$/.test(process.env.GITHUB_RUN_ATTEMPT ?? '')) throw Error('Expected a hosted import simulator');
+          assertOwnedIosDevice(prebooted, runtime.identifier);
+          const name = `PaliQualification-import-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
+          const inventory = JSON.parse(run('xcrun', ['simctl', 'list', 'devices', '-j'])).devices;
+          const matches = Object.values(inventory).flat().filter(item => item.udid === prebooted);
+          const [owned] = matches;
+          if (matches.length !== 1 || !inventory[runtime.identifier]?.includes(owned) || owned.name !== name ||
+              owned.deviceTypeIdentifier !== type.identifier || owned.isAvailable !== true || !['Booting', 'Booted'].includes(owned.state))
+            throw Error('Hosted import simulator identity or state mismatch');
+          device = prebooted;
+        });
+      } else {
+        await stage('create', () => {
+          const created = run('xcrun', [
+            'simctl',
+            'create',
+            `PaliQualification-${scenario}-${Date.now()}`,
+            type.identifier,
+            runtime.identifier,
+          ]);
+          assertOwnedIosDevice(created, runtime.identifier);
+          // Retain validated ownership before the completion record can fail.
+          device = created;
+        });
+        await stage('boot', () => run('xcrun', ['simctl', 'boot', device]));
+      }
       await stage('bootstatus', () => run(
         'xcrun',
-        ['simctl', 'bootstatus', device, '-b'],
+        prebooted ? ['simctl', 'bootstatus', device] : ['simctl', 'bootstatus', device, '-b'],
         false,
         COLD_BOOT_TIMEOUT_MS
       ));
@@ -269,20 +287,6 @@ async function ios() {
           return null;
         }
       };
-      // A fresh hosted Simulator can spend several minutes indexing after bootstatus.
-      // All signing and storage checks still run once, even if the host stays busy.
-      if (simulatorContract && scenario === 'import' && process.env.GITHUB_ACTIONS === 'true') {
-        const os = require('node:os');
-        const threshold = 2 * os.availableParallelism();
-        const warmupStarted = performance.now();
-        const deadline = warmupStarted + 8 * 60 * 1000;
-        while (os.loadavg()[0] > threshold && performance.now() < deadline) {
-          await sleep(Math.min(10000, Math.max(0, deadline - performance.now())));
-        }
-        console.log('iOS Simulator startup load', {
-          elapsedMs: Math.round(performance.now() - warmupStarted), load: os.loadavg()[0], threshold,
-        });
-      }
       await stage('readiness-create', () => prepareIosSimulator(run, device, runtime.identifier,
         (evidence) => fs.writeFileSync(path.join(output, `ios-${scenario}-create-readiness.json`), `${JSON.stringify(evidence, null, 2)}\n`)));
       const httpCreate = httpCompanion ? await httpCompanion.begin('create', scenario) : '';
@@ -417,8 +421,10 @@ async function ios() {
           ],
           true
         );
-        run('xcrun', ['simctl', 'shutdown', device], true);
-        run('xcrun', ['simctl', 'delete', device], true);
+        if (!prebooted) {
+          run('xcrun', ['simctl', 'shutdown', device], true);
+          run('xcrun', ['simctl', 'delete', device], true);
+        }
       }
     }
   }

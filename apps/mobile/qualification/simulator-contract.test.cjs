@@ -119,7 +119,7 @@ test('isolated Sentry signing is a required ordered check before Simulator refus
     assert.throws(() => assertSimulatorRefusal(report, '26.5', expectedQuickCryptoIdentity), /Unexpected iOS Simulator refusal/);
 });
 
-async function runFixture({ limited = true, report = refusal(), target = 'iphonesimulator', mixedOutput = false, http = false, httpFailure = false, cleanupFailure = false, diagnosticFailure = false } = {}) {
+async function runFixture({ limited = true, report = refusal(), target = 'iphonesimulator', mixedOutput = false, http = false, httpFailure = false, cleanupFailure = false, diagnosticFailure = false, env = {}, deviceName } = {}) {
   const source = readFileSync(require.resolve('./run-native.cjs'), 'utf8');
   const writes = [], calls = [];
   const original = JSON.stringify(report, null, 3) + '\n';
@@ -135,7 +135,8 @@ async function runFixture({ limited = true, report = refusal(), target = 'iphone
     if (args.includes('devicetypes')) return ok(JSON.stringify({ devicetypes: [{ identifier: 'com.apple.CoreSimulator.SimDeviceType.iPhone-17' }] }));
     if (args.includes('create')) return ok('11111111-2222-3333-4444-555555555555');
     if (args.includes('devices')) return ok(JSON.stringify({ devices: { 'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [
-      { udid: '11111111-2222-3333-4444-555555555555', isAvailable: true, state: 'Booted' },
+      { udid: '11111111-2222-3333-4444-555555555555', isAvailable: true, state: 'Booted',
+        name: deviceName, deviceTypeIdentifier: 'com.apple.CoreSimulator.SimDeviceType.iPhone-17' },
     ] } }));
     if (args.includes('launchctl')) return ok('12\t0\tcom.apple.SpringBoard\n');
     if (args.includes('get_app_container')) return ok('/public-container');
@@ -143,7 +144,7 @@ async function runFixture({ limited = true, report = refusal(), target = 'iphone
   };
   const fakeProcess = { env: { CI: 'true', PALI_NATIVE_QUALIFICATION: '1', QUALIFICATION_ARTIFACTS: '/public-output',
     ...(http ? { PALI_NATIVE_HTTP_QUALIFICATION: '1' } : {}),
-    GITHUB_SHA: 'a'.repeat(40), ImageVersion: 'public-image' },
+    GITHUB_SHA: 'a'.repeat(40), ImageVersion: 'public-image', ...env },
   argv: ['node', 'runner', 'ios', '/public-app', ...(limited ? ['--ios-simulator-contract'] : [])], exitCode: 0 };
   await runInNewContext(source, {
     require(name) {
@@ -208,6 +209,24 @@ test('real limited runner preserves the failed report and writes only a separate
   assert(!fixture.writes.some((write) => write.file.endsWith('/ios-failure.json')));
   assert.equal(fixture.calls.filter((call) => call.args.includes('launch')).length, 1);
   assert(fixture.calls.some((call) => call.args.includes('delete')));
+});
+
+test('hosted import uses only the freshly created device and never boots it a second time', async () => {
+  const id = '11111111-2222-3333-4444-555555555555';
+  const env = { PALI_CI_IMPORT_DEVICE: id, PALI_RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_ACTIONS: 'true',
+    GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '4' };
+  const deviceName = 'PaliQualification-import-123-4';
+  const valid = await runFixture({ env, deviceName });
+  assert.equal(valid.fakeProcess.exitCode, 0);
+  assert.deepEqual(Array.from(valid.calls.find(({ args }) => args[1] === 'bootstatus').args), ['simctl', 'bootstatus', id]);
+  assert(valid.calls.some(({ args }) => args[1] === 'launch' && args[2] === id));
+  assert(!valid.calls.some(({ args }) => ['create', 'boot', 'shutdown', 'delete'].includes(args[1])));
+  for (const options of [{ env, deviceName: 'My iPhone' }, { env: { ...env, PALI_CI_IMPORT_DEVICE: 'booted' }, deviceName },
+    { env: { ...env, PALI_RUNNER_ENVIRONMENT: 'self-hosted' }, deviceName }, { env, deviceName, limited: false }]) {
+    const refused = await runFixture(options);
+    assert.equal(refused.fakeProcess.exitCode, 1);
+    assert(!refused.calls.some(({ args }) => ['create', 'boot', 'bootstatus', 'install', 'io', 'launch', 'shutdown', 'delete'].includes(args[1])));
+  }
 });
 
 test('default full runner rejects the identical storage refusal and retains its failed evidence', async () => {

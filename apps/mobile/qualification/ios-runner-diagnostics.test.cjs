@@ -85,18 +85,45 @@ test('SpringBoard timeout recovery still rejects an unavailable owned simulator'
   assert.equal(f.records[0].status, 'failed');
 });
 
-test('inventory timeouts and other service failures remain immediate typed failures', async () => {
-  const inventoryFailure = commandFixture((_args, timeout) => commandTimeout(timeout));
-  await assert.rejects(inventoryFailure.invoke(), (error) => describeQualificationFailure(error).errorCode === 'ETIMEDOUT');
-  assert.equal(inventoryFailure.calls.length, 1);
+test('an inventory timeout retries ownership validation before checking SpringBoard', async () => {
+  for (const isAvailable of [true, false]) {
+    const f = commandFixture((args, _timeout, count) => count === 1
+      ? { ...commandTimeout(10700), stdout: inventory() }
+      : { status: 0, stdout: args.includes('devices') ? inventory({ isAvailable }) : SPRINGBOARD });
+    if (isAvailable) await f.invoke();
+    else await assert.rejects(f.invoke(), /unavailable or has a different runtime/);
+    assert.deepEqual(f.calls.map(({ args }) => args[1]), isAvailable ? ['list', 'list', 'spawn'] : ['list', 'list']);
+    assert.equal(f.records[0].status, isAvailable ? 'ready' : 'failed');
+    assert.equal(f.records[0].elapsedMs, 11200);
+  }
+});
+
+test('repeated inventory timeouts have a single budget and preserve the first failure', async () => {
+  const f = commandFixture((_args, timeout, count) => commandTimeout(timeout, `inventory timeout ${count}`));
+  await assert.rejects(f.invoke(), (error) => {
+    const failure = describeQualificationFailure(error);
+    assert.deepEqual(failure.args, ['simctl', 'list', 'devices', '-j']);
+    assert.equal(failure.errorMessage, 'inventory timeout 1');
+    assert.equal(failure.errorCode, 'ETIMEDOUT');
+    return true;
+  });
+  assert.deepEqual(f.calls.map(({ timeout }) => timeout), [10000, 10000, 9000]);
+  assert.equal(f.records[0].stage, 'inventory');
+  assert.equal(f.records[0].elapsedMs, 30000);
+  assert.equal(f.records[0].deadlineExceeded, true);
+});
+
+test('a non-timeout or an exited readiness command remains an immediate failure', async () => {
   for (const failure of [
     { status: 7, error: Object.assign(Error('nonzero timeout'), { code: 'ETIMEDOUT' }) },
     { status: null, error: Object.assign(Error('broken pipe'), { code: 'EPIPE' }) },
   ]) {
-    const f = commandFixture((args) => args.includes('devices') ? { status: 0, stdout: inventory() } : failure);
-    await assert.rejects(f.invoke(), (error) => describeQualificationFailure(error).errorCode === failure.error.code);
-    assert.equal(f.calls.length, 2);
-    assert.equal(f.records[0].status, 'failed');
+    for (const afterInventory of [false, true]) {
+      const f = commandFixture((args) => afterInventory && args.includes('devices') ? { status: 0, stdout: inventory() } : failure);
+      await assert.rejects(f.invoke(), (error) => describeQualificationFailure(error).errorCode === failure.error.code);
+      assert.equal(f.calls.length, afterInventory ? 2 : 1);
+      assert.equal(f.records[0].status, 'failed');
+    }
   }
 });
 
@@ -107,10 +134,12 @@ test('a timeout must come from the exact owned service command', async () => {
     wrongTarget = error; return true;
   });
   for (const failure of [wrongTarget, Object.assign(Error('untyped timeout'), { code: 'ETIMEDOUT' })]) {
-    let calls = 0;
-    const run = () => { if (++calls === 1) return inventory(); throw failure; };
-    await assert.rejects(prepareIosSimulator(run, DEVICE, RUNTIME, () => {}), (error) => error === failure);
-    assert.equal(calls, 2);
+    for (const afterInventory of [false, true]) {
+      let calls = 0;
+      const run = () => { if (++calls === 1 && afterInventory) return inventory(); throw failure; };
+      await assert.rejects(prepareIosSimulator(run, DEVICE, RUNTIME, () => {}), (error) => error === failure);
+      assert.equal(calls, afterInventory ? 2 : 1);
+    }
   }
 });
 

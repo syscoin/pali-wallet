@@ -137,6 +137,18 @@ jobs:
           if [ "$PALI_SLH_FULL_EQUIVALENCE" = 1 ]; then
             python3 modules/pali-wallet-crypto/tests/run-slh-fors-concurrency.py 2>&1 | tee "$RUNNER_TEMP/pali-native-ios/slh-sha256/fors-concurrency.log"
           fi
+      - name: Boot the disposable import simulator before compilation
+        if: ${{ !inputs.full_slh }}
+        id: import_simulator
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl create "PaliQualification-import-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$PALI_IOS_SIMULATOR_RUNTIME")
+          [[ "$device" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] || exit 1
+          echo "device=$device" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$device"
       - name: Build real iOS simulator binary
         env:
           SOURCEMAP_FILE: ${{ runner.temp }}/pali-native-ios/ios-main.jsbundle.map
@@ -146,20 +158,33 @@ jobs:
           xcodebuild -workspace ios/PaliQualification.xcworkspace \
             -scheme PaliQualification -configuration Release -sdk iphonesimulator \
             -derivedDataPath "$RUNNER_TEMP/pali-native-ios-build" \
-            -jobs 2 CODE_SIGNING_ALLOWED=NO build
+            ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES -jobs 2 CODE_SIGNING_ALLOWED=NO build
           node qualification/source-map-evidence.cjs preserve ios \
             "$RUNNER_TEMP/pali-native-ios-build/Build/Products/Release-iphonesimulator/PaliQualification.app/main.jsbundle" \
             "$SOURCEMAP_FILE" "$RUNNER_TEMP/pali-native-ios"
       - name: Verify native HTTP, crypto and expected protected-storage refusal
         env:
           QUALIFICATION_ARTIFACTS: ${{ runner.temp }}/pali-native-ios
+          PALI_CI_IMPORT_DEVICE: ${{ steps.import_simulator.outputs.device }}
+          PALI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
+          if [ "$PALI_NATIVE_FULL_SLH_QUALIFICATION" = 0 ] && [ -z "$PALI_CI_IMPORT_DEVICE" ]; then
+            echo 'Missing disposable import simulator' >&2
+            exit 1
+          fi
           node qualification/ios-resource-sampler.cjs "$QUALIFICATION_ARTIFACTS/ios-resources.jsonl" &
           resource_sampler=$!
           trap 'kill "$resource_sampler" 2>/dev/null || true; wait "$resource_sampler" 2>/dev/null || true' EXIT
           node --import ./scripts/register-shared-test-dependencies.mjs qualification/run-native.cjs ios \
             "$RUNNER_TEMP/pali-native-ios-build/Build/Products/Release-iphonesimulator/PaliQualification.app" \
             --ios-simulator-contract
+      - name: Remove the disposable import simulator
+        if: ${{ always() && steps.import_simulator.outputs.device != '' }}
+        env:
+          DEVICE: ${{ steps.import_simulator.outputs.device }}
+        run: |
+          xcrun simctl shutdown "$DEVICE" || true
+          xcrun simctl delete "$DEVICE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
