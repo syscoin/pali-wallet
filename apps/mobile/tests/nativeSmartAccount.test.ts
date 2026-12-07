@@ -527,7 +527,7 @@ async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}, record
               const current = getter(), account = current.accounts.SmartAccount[current.activeAccount.id]; assert(account?.smartAccount);
               const pkSeed = `0x${'33'.repeat(16)}${'00'.repeat(16)}`, pkRoot = `0x${'44'.repeat(16)}${'00'.repeat(16)}`;
               account.smartAccount.installedModules = [...(account.smartAccount.installedModules ?? []), {
-                type: 'validator', id: 'slh-dsa', address: getConfiguredAuthenticatorAddress(1, 'slh-dsa'),
+                type: 'validator', id: 'slh-dsa', address: getConfiguredAuthenticatorAddress(57, 'slh-dsa'),
                 config: { keyId: getSLHDSAKeyId({pkSeed, pkRoot}), pkSeed, pkRoot, parameterSet: 'SLH-DSA-SHA2-128-24', signatureCount: 0, signatureLimit: SLH_DSA_SIGNATURE_LIMIT },
               }];
             };
@@ -640,7 +640,7 @@ async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}, record
     guardianStatus(mode: Parameters<ReturnType<typeof createGuardianRecoveryFixture>['select']>[0] = 'healthy') {
       const snapshot = runtime.catalogue.getSnapshot()!;
       const address = snapshot.accounts.find(account => account.id === snapshot.active.accountId && account.type === 'SmartAccount')!.address;
-      guardian = createGuardianRecoveryFixture(address);
+      guardian = createGuardianRecoveryFixture(address, Date.now, getNativeNetwork('syscoin-nevm'));
       guardian.select(mode, GUARDIAN_FIXTURE_RUNTIME);
       deployed = true;
       return guardian;
@@ -1453,7 +1453,7 @@ for (const delayedMetadata of [false, 'stale', 'unavailable'] as const) test(`wa
     assert.deepEqual(intent.command.targetModule.config.owners.map(owner => owner.toLowerCase()), [target.toLowerCase()]);
     assert.equal(intent.command.executions.length, 1);
     const rotation = paliSmartAccountInterface.decodeFunctionData('rotateValidator', intent.command.executions[0]!.data);
-    assert.equal(rotation[0].toLowerCase(), getConfiguredAuthenticatorAddress(1, 'ecdsa').toLowerCase());
+    assert.equal(rotation[0].toLowerCase(), getConfiguredAuthenticatorAddress(57, 'ecdsa').toLowerCase());
     assert.equal(rotation[1], '0x');
     assert.equal(rotation[2], encodeEcdsaValidatorInitData([target], 1));
     f.onBroadcast(() => {
@@ -3461,7 +3461,7 @@ for (const lag of [false, true]) test(`guardian removal commits canonical absenc
     assert.equal(BigInt(hexlify(execution.slice(20, 52))), 0n);
     const removal = paliSmartAccountInterface.decodeFunctionData('uninstallModule', hexlify(execution.slice(52)));
     assert.equal(removal[0], 2n);
-    assert.equal(removal[1].toLowerCase(), getConfiguredAuthenticatorAddress(1, 'guardian-recovery').toLowerCase());
+    assert.equal(removal[1].toLowerCase(), getConfiguredAuthenticatorAddress(57, 'guardian-recovery').toLowerCase());
     assert.equal(removal[2], '0x');
     if (lag) {
       f.guardianStatus('no-policy');
@@ -3692,7 +3692,7 @@ for (const composite of [false, true]) test(`native Smart guardian uses shared E
     const schedule = paliGuardianRecoveryModuleInterface.decodeFunctionData('scheduleRecovery', transaction.data);
     assert.equal(schedule[4][0].guardian.toLowerCase(), guardian.address.toLowerCase());
     assert.equal(schedule[4][0].signature, encodeSmartAccountAuthenticatorSignature({
-      validator: getConfiguredAuthenticatorAddress(1, composite ? 'composite' : 'ecdsa'),
+      validator: getConfiguredAuthenticatorAddress(57, composite ? 'composite' : 'ecdsa'),
       signature: composite ? coder.encode(['bytes[]'], [[f.signatures[1]!.signature, '0x']]) : f.signatures[1]!.signature,
     }));
     controller.dispose(); controller = undefined;
@@ -4040,9 +4040,9 @@ for (const deployed of [false, true]) test(`real SDK Smart personal and V4 messa
       assert.equal(signed.digest, prepared.actionHash);
       assert.equal(recoverAddress(prepared.actionHash, signed.signature).toLowerCase(), owner.toLowerCase());
       assert.equal(result, encodeSmartAccountMessageSignature(prepared, {
-        validator: getConfiguredAuthenticatorAddress(1, 'ecdsa'), signature: signed.signature,
+        validator: getConfiguredAuthenticatorAddress(57, 'ecdsa'), signature: signed.signature,
       }));
-      assert.equal(result.slice(2, 42).toLowerCase(), getConfiguredAuthenticatorAddress(1, 'ecdsa').slice(2).toLowerCase());
+      assert.equal(result.slice(2, 42).toLowerCase(), getConfiguredAuthenticatorAddress(57, 'ecdsa').slice(2).toLowerCase());
       if (prepared.method === 'eth_signTypedData_v4') assert.equal(prepared.proof.appDomainSeparator.length, 66);
     }
     assert.equal(f.signatures.length, 3);
@@ -4343,7 +4343,7 @@ for (const ecdsaFirst of [false, true]) test(`composite Smart messages preserve 
       signatures.forEach(signature => { assert.equal(signature.digest, prepared.actionHash); assert.equal(recoverAddress(prepared.actionHash, signature.signature).toLowerCase(), signature.address.toLowerCase()); });
       const inner = coder.encode(['bytes[]'], [signatures.map(signature => signature.signature)]);
       const aggregate = coder.encode(['bytes[]'], [ecdsaFirst ? [inner, '0x'] : ['0x', inner]]);
-      assert.equal(result, encodeSmartAccountMessageSignature(prepared, { validator: getConfiguredAuthenticatorAddress(1, 'composite'), signature: aggregate }));
+      assert.equal(result, encodeSmartAccountMessageSignature(prepared, { validator: getConfiguredAuthenticatorAddress(57, 'composite'), signature: aggregate }));
     }
     assert.equal(bound.filter(key => key === 'native-smart-message:HDAccount:0').length, 2);
     assert.equal(bound.filter(key => key === 'native-smart-message:HDAccount:1').length, 2);
@@ -4419,7 +4419,7 @@ for (const threshold of [1, 2]) test(`plain ECDSA Smart messages keep configured
     const expected = owners.slice(0, threshold);
     assert.deepEqual(f.signatures.map(signed => signed.address.toLowerCase()), expected.map(owner => owner.address.toLowerCase()));
     assert.deepEqual(bound.filter(key => key.startsWith('native-smart-message:')), expected.map(owner => `native-smart-message:HDAccount:${owner.index}`));
-    assert.equal(signature, encodeSmartAccountMessageSignature(prepared, { validator: getConfiguredAuthenticatorAddress(1, 'ecdsa'),
+    assert.equal(signature, encodeSmartAccountMessageSignature(prepared, { validator: getConfiguredAuthenticatorAddress(57, 'ecdsa'),
       signature: threshold === 1 ? f.signatures[0]!.signature : coder.encode(['bytes[]'], [f.signatures.map(signed => signed.signature)]) }));
     assert.equal(f.submitted.length, 0); approval.assertCurrent();
   } finally { connection?.approval.dispose(); await f.close(); }
@@ -4848,7 +4848,7 @@ for (const method of ['personal_sign', 'eth_signTypedData_v4'] as const) test(`a
     assert.equal(settled, false); assert.deepEqual(backend.actions, [prepared.actionHash]);
     assert.equal(f.submitted.length, 0); assert.equal(f.signatures.length, 0);
     release.resolve();
-    assert.equal(await work, encodeSmartAccountMessageSignature(prepared, { validator: getConfiguredAuthenticatorAddress(1, 'slh-dsa'), signature: hexlify(new Uint8Array(3856).fill(9)) }));
+    assert.equal(await work, encodeSmartAccountMessageSignature(prepared, { validator: getConfiguredAuthenticatorAddress(57, 'slh-dsa'), signature: hexlify(new Uint8Array(3856).fill(9)) }));
     const facade = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null);
     assert.equal((await facade.hydrateInstalled(key.keyId)).signatureCount, 1);
     assert.equal(f.submitted.length, 0);
@@ -5388,7 +5388,7 @@ for(const ledgerFirst of [false,true]) test(`Ledger and Trezor Smart owners foll
     const prepared=prepareSmartAccountMessage({accountAddress:connection.selected.address,chainId:1,request});
     const result=await connection.host.signMessage({handoff:continuation.handoff,accountId:connection.selected.id,networkId:'syscoin-nevm',request,approval:connection.approval},null);
     const proofs=owners.map(owner=>owner===ledger.wallets[1]!.address?ledger.wallets[1]!.signingKey.sign(prepared.actionHash).serialized:trezor.signatures[0]!.signature);
-    assert.equal(result,encodeSmartAccountMessageSignature(prepared,{validator:getConfiguredAuthenticatorAddress(1,'ecdsa'),signature:coder.encode(['bytes[]'],[proofs])}));
+    assert.equal(result,encodeSmartAccountMessageSignature(prepared,{validator:getConfiguredAuthenticatorAddress(57,'ecdsa'),signature:coder.encode(['bytes[]'],[proofs])}));
     assert.equal(ledger.signatures.length,1);assert.equal(ledger.signatures[0]!.digest,prepared.actionHash);
     assert.equal(trezor.signatures.length,1);assert.equal(trezor.signatures[0]!.index,0);assert.equal(f.submitted.length,0);
     continuation.terminal();
@@ -5421,7 +5421,7 @@ async function mixedTrezorSlhFixture(ecdsaFirst: boolean, hooks: { before?: SqlH
     const facade = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null);
     const key = await facade.prepareFresh(() => undefined);
     f.observedSlh(key);
-    const ecdsa = getConfiguredAuthenticatorAddress(1, 'ecdsa'), slh = getConfiguredAuthenticatorAddress(1, 'slh-dsa');
+    const ecdsa = getConfiguredAuthenticatorAddress(57, 'ecdsa'), slh = getConfiguredAuthenticatorAddress(57, 'slh-dsa');
     f.observedCompositeChildren(ecdsaFirst ? [ecdsa, slh] : [slh, ecdsa], 2);
     await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
     return { ...owned, backend, key, async usage() {
@@ -5441,7 +5441,7 @@ for (const ecdsaFirst of [false, true]) test(`mixed SLH Trezor message preserves
     const reads = f.credentialReads;
     const result = await connection.host.signMessage({ handoff: continuation.handoff, accountId: connection.selected.id, networkId: 'syscoin-nevm', request, approval: connection.approval }, null);
     const ecdsa = coder.encode(['bytes[]'], [device.signatures.map(entry => entry.signature)]), slh = hexlify(new Uint8Array(3856).fill(9));
-    assert.equal(result, encodeSmartAccountMessageSignature(prepared, { validator: getConfiguredAuthenticatorAddress(1, 'composite'), signature: coder.encode(['bytes[]'], [ecdsaFirst ? [ecdsa, slh] : [slh, ecdsa]]) }));
+    assert.equal(result, encodeSmartAccountMessageSignature(prepared, { validator: getConfiguredAuthenticatorAddress(57, 'composite'), signature: coder.encode(['bytes[]'], [ecdsaFirst ? [ecdsa, slh] : [slh, ecdsa]]) }));
     assert.deepEqual(backend.actions, [prepared.actionHash]); assert.equal(await usage(), 1);
     assert.equal(f.credentialReads, reads + 1); assert.equal(backend.active, 0); f.assertNoSigningKeys();
     assert.equal(device.signatures.length, 2); continuation.terminal();
@@ -5579,7 +5579,7 @@ test('multiple native Trezor owners sign in the exact shared threshold order thr
     const result=await connection.host.signMessage({handoff:continuation.handoff,accountId:selected,networkId:'syscoin-nevm',request,approval:connection.approval}, null);
     assert.deepEqual(device.signatures.map(value=>value.index),[1,0]);
     for(const entry of device.signatures)assert.equal(recoverAddress(prepared.actionHash,entry.signature).toLowerCase(),device.wallets[entry.index]!.address.toLowerCase());
-    assert.equal(result,encodeSmartAccountMessageSignature(prepared,{validator:getConfiguredAuthenticatorAddress(1,'ecdsa'),signature:coder.encode(['bytes[]'],[device.signatures.map(entry=>entry.signature)])}));
+    assert.equal(result,encodeSmartAccountMessageSignature(prepared,{validator:getConfiguredAuthenticatorAddress(57,'ecdsa'),signature:coder.encode(['bytes[]'],[device.signatures.map(entry=>entry.signature)])}));
     continuation.terminal();assert.equal(device.sessions.getSnapshot(),null);
     assert.equal(f.owner.getCatalogue()!.active.accountId,selected);assert.equal(f.submitted.length,0);
     assert(device.counts().disposals>=2);
@@ -5627,7 +5627,7 @@ for(const change of ['none','message','policy'] as const)test(`partial native Tr
       request:change==='message'?{...request,message:'Different unapproved operation'}:request}, null);
     if(change==='none'){
       const result=await work,prepared=prepareSmartAccountMessage({accountAddress:connection.selected.address,chainId:1,request});
-      assert.equal(result,encodeSmartAccountMessageSignature(prepared,{validator:getConfiguredAuthenticatorAddress(1,'ecdsa'),signature:coder.encode(['bytes[]'],[device.signatures.map(value=>value.signature)])}));
+      assert.equal(result,encodeSmartAccountMessageSignature(prepared,{validator:getConfiguredAuthenticatorAddress(57,'ecdsa'),signature:coder.encode(['bytes[]'],[device.signatures.map(value=>value.signature)])}));
       continuation.terminal();
     }else{await assert.rejects(work);await continuation.retired();assert(continuation.canceled.length>0);}
     assert.equal(device.signatures.length,2,'completed proofs and the retained callback cannot cause another device signature');
@@ -6054,7 +6054,7 @@ test('module management rejects stale owner before signing and active-validator 
   try {
     await f.change({ kind: 'create-smart', label: 'Modules',});
     f.guardianStatus('no-policy'); f.fundedSmart(); f.customValidator(CUSTOM_MODULE);
-    await assert.rejects(f.runtime.openSmartAccountModuleChange({ kind: 'uninstall', address: getConfiguredAuthenticatorAddress(1, 'ecdsa') }, new AbortController().signal, () => undefined, null), /modules changed/);
+    await assert.rejects(f.runtime.openSmartAccountModuleChange({ kind: 'uninstall', address: getConfiguredAuthenticatorAddress(57, 'ecdsa') }, new AbortController().signal, () => undefined, null), /modules changed/);
     operation = await f.runtime.openSmartAccountModuleChange(customModuleDraft(), new AbortController().signal, () => undefined, null);
     await operation.prepare(); assert.equal(operation.getSnapshot().phase, 'authorize');
     f.observedEcdsaOwners(['0x8888888888888888888888888888888888888888'], 1);
@@ -6070,7 +6070,7 @@ test('module management composite uses shared execution and reconciles its exact
   try {
     await f.change({ kind: 'create-smart', label: 'Modules',});
     f.guardianStatus('no-policy'); f.fundedSmart();
-    const children = [getConfiguredAuthenticatorAddress(1, 'ecdsa')];
+    const children = [getConfiguredAuthenticatorAddress(57, 'ecdsa')];
     operation = await f.runtime.openSmartAccountModuleChange({ kind: 'composite', children, threshold: 1 }, new AbortController().signal, () => undefined, null);
     f.onBroadcast(() => f.observedCompositeChildren(children));
     await confirmModuleOperation(operation);
@@ -6098,7 +6098,7 @@ test('combined rule reviews both fees before any proof and rejects an outer fee 
   try {
     await f.change({ kind: 'create-smart', label: 'Combined fees' });
     f.guardianStatus('no-policy'); f.fundedSmart();
-    const draft = { kind: 'composite' as const, children: [getConfiguredAuthenticatorAddress(1, 'ecdsa')], threshold: 1 };
+    const draft = { kind: 'composite' as const, children: [getConfiguredAuthenticatorAddress(57, 'ecdsa')], threshold: 1 };
     const open = () => f.runtime.openSmartAccountModuleChange(draft, new AbortController().signal, () => undefined, null);
     operation = await open();
     await operation.prepare();
@@ -6232,14 +6232,14 @@ for (const kind of ['exact', 'maximum'] as const) test(`ordinary Smart ${kind} s
     // Cached constructor metadata remains undeployed/ECDSA. Another client has
     // deployed the account and activated composite authentication on-chain.
     f.guardianStatus('no-policy'); f.fundedSmart();
-    f.observedCompositeChildren([getConfiguredAuthenticatorAddress(1, 'ecdsa')]);
+    f.observedCompositeChildren([getConfiguredAuthenticatorAddress(57, 'ecdsa')]);
     const cached = savedSmartAccount((await f.inspectRecovery()).record).smartAccount;
     assert.equal(cached.isDeployed, false); assert.equal(cached.auth.module, 'ecdsa');
     operation = await f.runtime.openSmartAccountSend('0x5555555555555555555555555555555555555555', kind === 'exact' ? { kind, amount: '0.000001' } : { kind }, () => undefined, null);
     await operation.prepare();
     const review = operation.getSnapshot();
     assert.equal(review.phase, 'authorize', JSON.stringify(review));
-    const validator = getConfiguredAuthenticatorAddress(1, 'composite');
+    const validator = getConfiguredAuthenticatorAddress(57, 'composite');
     assert.equal(BigInt(review.authorization!.nonce) >> 64n, BigInt(encodeSmartAccountValidatorNonceKey(validator)), 'nonce and gas preparation must use the newly observed authenticator');
     assert(operation.getSnapshot().payerBudget);
     await operation.authorize(review.revision);
@@ -6768,7 +6768,7 @@ for (const keepActive of [true, false]) test(`SLH additive setup retains the ori
     assert.equal(intent.command.targetModule.id, 'slh-dsa'); assert.equal(intent.command.executions.length, 2);
     assert.equal(paliSmartAccountInterface.parseTransaction({data:intent.command.executions[0]!.data})?.name, 'installModule');
     const restore = paliSmartAccountInterface.decodeFunctionData('rotateValidator', intent.command.executions[1]!.data);
-    assert.equal(restore[0].toLowerCase(), getConfiguredAuthenticatorAddress(1, 'ecdsa').toLowerCase());
+    assert.equal(restore[0].toLowerCase(), getConfiguredAuthenticatorAddress(57, 'ecdsa').toLowerCase());
     f.onBroadcast(() => { f.observedSlh(key); if (keepActive) f.retainActiveValidator('ecdsa'); });
     await confirmPolicyOperation(operation);
     assert.equal(operation.getSnapshot().phase, 'complete'); assert(operation.getSnapshot().transactionHash);
@@ -7125,7 +7125,7 @@ for (const count of [1, 10, 20]) test(`Smart ERC20 batch classification groups $
     f.fundedSmart(); f.deployed(); f.holdReceipts();
     f.mutateSelectedSmart(account => {
       account.smartAccount!.isDeployed = true;
-      account.smartAccount!.installedModules = [{ type: 'validator', id: 'ecdsa', address: getConfiguredAuthenticatorAddress(1, 'ecdsa'), config: { owners: [f.owner.getCatalogue()!.accounts.find(account => account.id === 'hd:60:0')!.address], threshold: 1 } }];
+      account.smartAccount!.installedModules = [{ type: 'validator', id: 'ecdsa', address: getConfiguredAuthenticatorAddress(57, 'ecdsa'), config: { owners: [f.owner.getCatalogue()!.accounts.find(account => account.id === 'hd:60:0')!.address], threshold: 1 } }];
     });
     const contracts = Array.from({ length: count }, (_, i) => '0x' + (100 + i).toString(16).padStart(40, '0'));
     contracts.forEach(contract => f.tokenBalance(contract, 9n, 18));
