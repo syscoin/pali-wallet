@@ -415,9 +415,58 @@ final class PaliSentryHost: SharedObject {
   override func sharedObjectDidRelease() { close() }
 }
 
+private final class PrivateLoopbackPost: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+  let promise: Promise
+  var bytes = Data()
+  var auth = ""
+  var rejected = false
+  init(_ promise: Promise) { self.promise = promise }
+  func start(_ port: Int, _ nonce: String, _ proof: String, _ body: String) {
+    guard Bundle.main.bundleIdentifier == "com.paliwallet.mobile.regtest", (1...65535).contains(port),
+          body.utf8.count <= 65536, [nonce, proof].allSatisfy({ $0.utf8.count == 64 && $0.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil }),
+          let url = URL(string: "http://127.0.0.1:\(port)/") else {
+      promise.reject("ERR_PRIVATE_RPC", "Invalid private request."); return
+    }
+    var request = URLRequest(url: url)
+    request.httpMethod = "POST"; request.httpBody = Data(body.utf8)
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+    request.setValue(nonce, forHTTPHeaderField: "X-Zks-Nonce")
+    request.setValue(proof, forHTTPHeaderField: "X-Zks-Auth")
+    let config = URLSessionConfiguration.ephemeral
+    config.httpCookieStorage = nil; config.urlCredentialStorage = nil; config.urlCache = nil
+    config.connectionProxyDictionary = [:]; config.timeoutIntervalForResource = 30
+    let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+    session.dataTask(with: request).resume()
+  }
+  func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                  newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                  completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+    guard let http = response as? HTTPURLResponse, http.statusCode == 200, response.expectedContentLength <= 65536
+    else { rejected = true; completionHandler(.cancel); return }
+    auth = http.value(forHTTPHeaderField: "X-Zks-Auth") ?? ""
+    completionHandler(.allow)
+  }
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    guard data.count <= 65536 - bytes.count else { rejected = true; dataTask.cancel(); return }
+    bytes.append(data)
+  }
+  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    defer { session.invalidateAndCancel() }
+    guard !rejected, error == nil, let raw = String(data: bytes, encoding: .utf8) else {
+      promise.reject("ERR_PRIVATE_RPC", "Private response failed or exceeded its limit."); return
+    }
+    promise.resolve(["raw": raw, "auth": auth])
+  }
+}
+
 public final class PaliSentryCryptoModule: Module {
   public func definition() -> ModuleDefinition {
     Name("PaliSentryCrypto")
+    AsyncFunction("privateLoopbackPost") { (port: Int, nonce: String, auth: String, body: String, promise: Promise) in
+      PrivateLoopbackPost(promise).start(port, nonce, auth, body)
+    }
     Function("createHost") { try SentryAdmission.acquire() }
     OnAppEntersBackground { SentryAdmission.background() }
     OnAppEntersForeground { SentryAdmission.resume() }

@@ -31,10 +31,10 @@ let reservation:
 function ensure(value: unknown): asserts value {
   if (!value) throw Error('Invalid retained private signer request.');
 }
-async function core(n: number) {
-  let c = signers.get(n);
+async function core(n: number, portable = false) {
+  let c = portable ? undefined : signers.get(n);
   if (c) return c;
-  ensure(root && Number.isSafeInteger(n) && n >= 0 && n <= 2);
+  ensure(root && Number.isSafeInteger(n) && n >= 0);
   modulePromise ??= (async () => {
     const r = await fetch(
       new URL('../../scripts/shrincs-dev/private-signer.wasm', import.meta.url),
@@ -53,8 +53,8 @@ async function core(n: number) {
   const seed = hkdf(sha, root, profile, 'owner/' + n, 48);
   new Uint8Array(c.memory.buffer).set(seed, c.input());
   seed.fill(0);
-  ensure(c.initialize(1, 0, 8) === 1);
-  signers.set(n, c);
+  ensure(c.initialize(portable ? 0 : 1, 0, 8) === 1);
+  if (!portable) signers.set(n, c);
   return c;
 }
 async function handle(m: any) {
@@ -73,6 +73,14 @@ async function handle(m: any) {
     return hexlify(concat([salt, iv, new Uint8Array(sealed)])).slice(2);
   }
   ensure(root);
+  if (m.op === 'owner') {
+    const n = m.rotation;
+    const c = await core(n, n > 2);
+    return {
+      publicKey: hexlify(new Uint8Array(c.memory.buffer, c.public_key(), 48)),
+      salt: hexlify(hkdf(sha, root, profile, 'salt/' + n, 32)),
+    };
+  }
   if (m.op === 'reserve') {
     // Invalidate the previous capability even if validation or hashing below fails.
     reservation = undefined;
@@ -83,8 +91,8 @@ async function handle(m: any) {
         m.tx.chainId === BigInt(31337) &&
         m.tx.nonce === BigInt(n)
     );
-    if (n > 2 || used >= 3) return null;
-    const c = await core(n);
+    const portable = n > 2 || used >= 3;
+    const c = await core(n, portable);
     const pk = hexlify(new Uint8Array(c.memory.buffer, c.public_key(), 48));
     ensure(pk === m.publicKey);
     const salt = hexlify(hkdf(sha, root, profile, 'salt/' + n, 32));
@@ -95,9 +103,9 @@ async function handle(m: any) {
           ? '0x' + current.slice(-40) === m.tx.sender
           : current === m.installed)
     );
-    used++;
+    if (!portable) used++;
     const length = c.reserve_signature();
-    ensure([548, 564, 580].includes(length));
+    ensure(portable ? length === 5777 : [548, 564, 580].includes(length));
     const digest = signingHash(m.tx, sha256(pk), 48 + length).slice(2);
     const token = hexlify(random(32));
     reservation = { core: c, token, digest, length };

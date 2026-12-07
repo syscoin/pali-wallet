@@ -12,6 +12,7 @@ const storeKey = 'privateZksysEncryptedAccount.v1';
 const read = async (k: string) =>
   (await chrome.storage.local.get(k))[k] as string | undefined;
 const storage = {
+  legacy: () => read(storeKey + '.lastId'),
   read: () => read(storeKey),
   ...privateReceiptJournal(
     async () => Object.keys(localStorage),
@@ -108,6 +109,15 @@ export default function PrivateZksysProfile({
             </>
           )}
           {action('Refresh signed payments', () => void s.refresh())}
+          {s.legacyId && (
+            <div>
+              <output>Earlier signed ID · {s.legacyId}</output>
+              {action(
+                'Check earlier ID on paired node',
+                () => void s.lookup('legacy')
+              )}
+            </div>
+          )}
           {s.entries.map((ref) => (
             <div key={ref.genesis + ref.id}>
               <p>

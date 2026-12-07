@@ -377,6 +377,37 @@ class PaliSentryHost internal constructor(private val context: ReactContext) : S
 class PaliSentryCryptoModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("PaliSentryCrypto")
+    AsyncFunction("privateLoopbackPost") { port: Int, nonce: String, auth: String, body: String ->
+      check(appContext.reactContext?.packageName == "com.paliwallet.mobile.regtest")
+      require(port in 1..65535 && body.toByteArray().size <= 65536)
+      require(listOf(nonce, auth).all { it.matches(Regex("[0-9a-f]{64}")) })
+      val conn = java.net.URL("http://127.0.0.1:$port/").openConnection(java.net.Proxy.NO_PROXY) as java.net.HttpURLConnection
+      try {
+        conn.instanceFollowRedirects = false
+        conn.connectTimeout = 30000
+        conn.readTimeout = 30000
+        conn.useCaches = false
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.setRequestProperty("Accept-Encoding", "identity")
+        conn.setRequestProperty("X-Zks-Nonce", nonce)
+        conn.setRequestProperty("X-Zks-Auth", auth)
+        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        check(conn.responseCode == 200 && conn.contentLengthLong <= 65536)
+        val bytes = java.io.ByteArrayOutputStream()
+        conn.inputStream.use { input ->
+          val chunk = ByteArray(4096)
+          while (true) {
+            val count = input.read(chunk)
+            if (count < 0) break
+            check(count <= 65536 - bytes.size())
+            bytes.write(chunk, 0, count)
+          }
+        }
+        mapOf("raw" to bytes.toString("UTF-8"), "auth" to (conn.getHeaderField("X-Zks-Auth") ?: ""))
+      } finally { conn.disconnect() }
+    }
     Function("createHost") {
       try {
         check(Build.VERSION.SDK_INT >= 26)

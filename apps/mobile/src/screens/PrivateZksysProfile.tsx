@@ -10,7 +10,7 @@ import {
   type PrivateFields,
 } from '../../../../source/wallet/usePrivateZksysProfile';
 import { ensureNativeCryptoReady } from '../platform/cryptoBootstrap';
-import { walletFetch } from '../platform/http';
+import { requireNativeModule } from 'expo-modules-core';
 import { createNativeSentryCryptoExecutor } from '../crypto/sentryCrypto.native';
 import { Button, Card, Header, Screen, Text } from '../ui';
 const storeKey = 'privateZksysEncryptedAccount.v1';
@@ -19,6 +19,8 @@ const prefs = {
 };
 let registering = false;
 const storage = {
+  legacy: async () =>
+    (await SecureStore.getItemAsync(storeKey + '.lastId')) ?? undefined,
   async read() {
     return (await SecureStore.getItemAsync(storeKey)) ?? undefined;
   },
@@ -41,7 +43,14 @@ const storage = {
 };
 const ports = async () => ({
   crypto: await ensureNativeCryptoReady(),
-  fetch: walletFetch as typeof fetch,
+  fetch,
+  nativePost: (port: number, nonce: string, auth: string, body: string) =>
+    requireNativeModule('PaliSentryCrypto').privateLoopbackPost(
+      port,
+      nonce,
+      auth,
+      body
+    ),
   run: createNativeSentryCryptoExecutor(),
 });
 const onLock = (fn: () => void) => {
@@ -110,6 +119,15 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
             </>
           )}
           {action('Refresh signed payments', () => void s.refresh())}
+          {s.legacyId && (
+            <Card>
+              <Text selectable>Earlier signed ID · {s.legacyId}</Text>
+              {action(
+                'Check earlier ID on paired node',
+                () => void s.lookup('legacy')
+              )}
+            </Card>
+          )}
           {s.entries.map((ref) => (
             <Card key={ref.genesis + ref.id}>
               <Text selectable>

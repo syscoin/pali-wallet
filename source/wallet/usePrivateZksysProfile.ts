@@ -43,10 +43,12 @@ export function usePrivateZksysProfile(
     createFresh?: typeof import('./privateFreshClient').createFreshPrivateSigner;
     crypto: Crypto;
     fetch: typeof fetch;
+    nativePost?: import('./privateZksysProfile').PrivateNativePost;
     run: RunSentryCrypto;
   }>,
   subscribeLock: (fn: () => void) => () => void,
   storage: {
+    legacy(): Promise<string | undefined>;
     list(): Promise<PrivateReceiptRef[]>;
     read(): Promise<string | undefined>;
     save(backup: string): Promise<void>;
@@ -63,18 +65,20 @@ export function usePrivateZksysProfile(
     owned = useRef<Account | undefined>(undefined),
     running = useRef(false);
   const [lookupResult, setLookupResult] = useState('');
+  const [legacyId, setLegacyId] = useState('');
   const saved = useRef(''),
     [loaded, setLoaded] = useState(false),
     [entries, setEntries] = useState<PrivateReceiptRef[]>([]);
   useEffect(() => {
     let active = true;
-    void Promise.all([storage.read(), storage.list()])
-      .then(([value, id]) => {
+    void Promise.all([storage.read(), storage.list(), storage.legacy()])
+      .then(([value, id, legacy]) => {
         if (!active) return;
         if (value && !/^[0-9a-f]{216}$/.test(value)) throw Error();
         saved.current = value ?? '';
         setFields((old) => ({ ...old, backup: saved.current }));
         setEntries(id);
+        if (legacy && /^0x[0-9a-f]{64}$/.test(legacy)) setLegacyId(legacy);
         setLoaded(true);
       })
       .catch(() => {
@@ -148,7 +152,8 @@ export function usePrivateZksysProfile(
         host.current();
         setEntries(records);
       }),
-    lookup: (ref: PrivateReceiptRef) =>
+    legacyId,
+    lookup: (ref: PrivateReceiptRef | 'legacy') =>
       operation(async (host) => {
         if (!account) return;
         setLookupResult('');
@@ -159,11 +164,13 @@ export function usePrivateZksysProfile(
           fields.port,
           fields.key
         );
-        if (pair.genesis !== ref.genesis)
+        const selected =
+          ref === 'legacy' ? { genesis: pair.genesis, id: legacyId } : ref;
+        if (pair.genesis !== selected.genesis)
           throw Error('Select the genesis paired with this signed ID.');
-        const text = await pair.lookup(ref.id);
+        const text = await pair.lookup(selected.id);
         host.current();
-        setLookupResult(ref.genesis + ' · ' + ref.id + ' · ' + text);
+        setLookupResult(selected.genesis + ' · ' + selected.id + ' · ' + text);
       }),
     entries,
     lock,
@@ -242,7 +249,7 @@ export function usePrivateZksysProfile(
           host.current();
           setReceipt(r);
         } finally {
-          setReview(undefined);
+          setReview((active) => (active === review ? undefined : active));
         }
       }),
   };

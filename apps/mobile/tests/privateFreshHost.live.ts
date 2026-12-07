@@ -107,7 +107,13 @@ try {
     }),
     { verified: true }
   );
-  assert.equal(await fresh.reserve(0, owner.publicKey, null, tx), null);
+  assert.deepEqual(await fresh.owner(0), {
+    publicKey: owner.publicKey,
+    salt: owner.salt,
+  });
+  const long = await fresh.reserve(0, owner.publicKey, null, tx);
+  assert.equal(long?.length, 5777);
+  assert.equal((await fresh.sign(long!)).length, 11554);
   assert.equal(calls.length, 0);
   fresh.close();
   restored.close();

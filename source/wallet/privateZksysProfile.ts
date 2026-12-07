@@ -33,11 +33,18 @@ function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw Error(message);
 }
 type Fresh = import('./privateFreshClient').RetainedPrivateSigner;
+export type PrivateNativePost = (
+  port: number,
+  nonce: string,
+  auth: string,
+  body: string
+) => Promise<{ auth: string; raw: string }>;
 type Host = {
   createFresh?: (password: string) => Promise<Fresh>;
   crypto: Crypto;
   current: () => void;
   fetch: typeof fetch;
+  nativePost?: PrivateNativePost;
   run: RunSentryCrypto;
 };
 const fields = [
@@ -116,7 +123,18 @@ async function unlockPortableProfile(
       );
       host.current();
       return {
-        secretKey,
+        sign: async (digest: string) =>
+          (
+            await host.run<{ signature: string }>(
+              {
+                type: 'signRegtestShrincsPayment',
+                domain: 'private-zksys',
+                secretKey,
+                digest,
+              },
+              host.current
+            )
+          ).signature,
         publicKey: '0x' + publicKey,
         salt: hexlify(derive('salt', 32)),
       };
@@ -149,13 +167,28 @@ export async function unlockPrivateProfile(
       live = await host.createFresh(password);
       host.current();
     }
-    const portable = await unlockPortableProfile(
-      host,
-      password,
-      live?.backup ?? backup
-    );
+    const retained = live;
+    const account = retained
+      ? {
+          backup: retained.backup,
+          owner: (n: number) => retained.owner(n),
+          sender: await retained
+            .owner(0)
+            .then(
+              (birth) =>
+                '0x' +
+                ownerCommitment(
+                  chain,
+                  BigInt(0),
+                  birth.salt,
+                  birth.publicKey
+                ).slice(-40)
+            ),
+          close: () => retained.close(),
+        }
+      : await unlockPortableProfile(host, password, backup);
     return {
-      ...portable,
+      ...account,
       async reserve(
         n: number,
         pk: string,
@@ -163,23 +196,11 @@ export async function unlockPrivateProfile(
         tx: unknown
       ) {
         if (!live) return null;
-        try {
-          const r = await live.reserve(n, pk, installed, tx);
-          host.current();
-          if (!r) return null;
-          const signer = live;
-          return { ...r, sign: () => signer.sign(r) };
-        } catch {
-          live?.close();
-          live = undefined;
-          host.current();
-          return null;
-        }
-      },
-      close() {
-        live?.close();
-        live = undefined;
-        portable.close();
+        const signer = live;
+        const r = await signer.reserve(n, pk, installed, tx);
+        host.current();
+        check(r, 'Retained signer ended. Unlock the encrypted backup again.');
+        return { ...r, sign: () => signer.sign(r) };
       },
     };
   } catch (e) {
@@ -233,33 +254,38 @@ export function pairPrivateProfile(
     const abort = new AbortController(),
       timer = setTimeout(() => abort.abort(), 30000);
     try {
-      const response = await host.fetch(url, {
-        method: 'POST',
-        redirect: 'error',
-        credentials: 'omit',
-        signal: abort.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Zks-Nonce': nonce,
-          'X-Zks-Auth': mac('request', body),
-        },
-        body,
-      });
-      check(
-        response.ok &&
-          !response.redirected &&
-          (!response.url || response.url === url),
-        'Private node refused the request.'
-      );
-      const raw = await boundedStreamResponseText(
-        response,
-        abort.signal,
-        65536
-      );
+      const reply = host.nativePost
+        ? await host.nativePost(Number(port), nonce, mac('request', body), body)
+        : await (async () => {
+            const response = await host.fetch(url, {
+              method: 'POST',
+              redirect: 'error',
+              credentials: 'omit',
+              signal: abort.signal,
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Zks-Nonce': nonce,
+                'X-Zks-Auth': mac('request', body),
+              },
+              body,
+            });
+            check(
+              response.ok &&
+                !response.redirected &&
+                (!response.url || response.url === url),
+              'Private node refused the request.'
+            );
+            const raw = await boundedStreamResponseText(
+              response,
+              abort.signal,
+              65536
+            );
+            return { raw, auth: response.headers.get('x-zks-auth') };
+          })();
+      const { raw } = reply;
       host.current();
       check(
-        raw.length <= 65536 &&
-          response.headers.get('x-zks-auth') === mac('response', raw),
+        raw.length <= 65536 && reply.auth === mac('response', raw),
         'Private node authentication failed.'
       );
       const message = JSON.parse(raw);
@@ -423,17 +449,13 @@ export function pairPrivateProfile(
           );
           const signature = reserved
             ? await reserved.sign()
-            : (
-                await host.run<{ signature: string }>(
-                  {
-                    type: 'signRegtestShrincsPayment',
-                    domain: 'private-zksys',
-                    secretKey: current.secretKey,
-                    digest,
-                  },
-                  host.current
-                )
-              ).signature;
+            : await ('sign' in current && typeof current.sign === 'function'
+                ? current.sign(digest)
+                : Promise.reject(
+                    Error(
+                      'Private signer ended. Unlock the encrypted backup again.'
+                    )
+                  ));
           check(
             signature.length === 2 * signatureBytes &&
               (reserved || signature.startsWith('ff')),

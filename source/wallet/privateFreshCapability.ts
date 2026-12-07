@@ -6,6 +6,7 @@ export type FreshReservation = {
 export type RetainedPrivateSigner = {
   backup: string;
   close(): void;
+  owner(rotation: number): Promise<{ publicKey: string; salt: string }>;
   reserve(
     rotation: number,
     publicKey: string,
@@ -65,6 +66,7 @@ export async function createRetainedPrivateSigner(
     const backup = await request<string>('create', { password });
     return {
       backup,
+      owner: (rotation) => request('owner', { rotation }),
       reserve: (rotation, publicKey, installed, tx) =>
         request('reserve', { rotation, publicKey, installed, tx }),
       sign: (r) => request('sign', { token: r.token, digest: r.digest }),

@@ -10,6 +10,7 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 import { readFileSync, writeFileSync, statSync } from 'node:fs';
+import { readPrivatePairingKey } from './private-pairing-key.mjs';
 import { request } from 'node:http';
 import { decodeRlp, getBytes } from 'ethers';
 import { createFixtureSigner } from './development-signer.mjs';
@@ -108,10 +109,7 @@ function connect(genesisPath, portText, keyPath) {
   assert.match(portText, /^[1-9][0-9]{0,4}$/);
   const port = Number(portText);
   assert.ok(port <= 65535);
-  assert.equal(statSync(keyPath).mode & 0o077, 0);
-  const keyText = readFileSync(keyPath, 'utf8').replace(/\n$/, '');
-  assert.match(keyText, /^[0-9a-f]{64}$/);
-  const key = Buffer.from(keyText, 'hex');
+  const key = readPrivatePairingKey(keyPath);
   return {
     manifest,
     async call(method, params) {
@@ -245,7 +243,7 @@ try {
         log(before);
       } else {
         assert.match(recipient, addr);
-        assert.ok(!/^0x0{36}/.test(recipient),'Reserved private recipient');
+        assert.ok(!/^0x0{36}/.test(recipient), 'Reserved private recipient');
         assert.notEqual(recipient, sender);
         assert.match(valueText, /^[1-9][0-9]{0,77}$/);
         const value = BigInt(valueText);
