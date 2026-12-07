@@ -6,8 +6,8 @@ permissions:
 jobs:
   build:
     name: Build locked SDK packages for the P2MR PR
-    # npm tarball integrity covers platform-dependent compression bytes.
-    runs-on: macos-15
+    # Match the SDK release job because the locks also cover gzip compression.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -15,12 +15,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: sidhujag/sysweb3
-          ref: 7e001c3f144dbb0488f3c289c0fa66cf928e7d40
+          ref: 780906c248b9d3ba98ecd34f8a6cf15f37888dd3
           path: sdk-review
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version-file: '.nvmrc'
+          node-version-file: 'sdk-review/.nvmrc'
       - name: Build reviewed dependency packages
         working-directory: sdk-review
         run: |
