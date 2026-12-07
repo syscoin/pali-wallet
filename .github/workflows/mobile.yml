@@ -9,6 +9,9 @@ on:
       - 'scripts/walletconnect-request-isolation.patch'
       - 'scripts/walletconnect-terminal.json'
       - 'apps/mobile/**'
+      - 'source/assets/slh-dsa/**'
+      - 'scripts/build-slh-shake-wasm.sh'
+      - 'scripts/verify-slh-shake-wasm.cjs'
       - 'package.json'
       - 'yarn.lock'
       - '.github/workflows/mobile-native-qualification.yml'
@@ -114,6 +117,10 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run postinstall
       - run: node scripts/qualification-sdk.cjs
+      - name: Verify full native and packaged WASM SHAKE signatures against the public vector
+        run: |
+          python3 modules/pali-wallet-crypto/tests/run-slh-shake.py
+          node ../../scripts/verify-slh-shake-wasm.cjs
       - name: Check bounded native SLH guards and pinned profile
         run: sh modules/pali-wallet-crypto/tests/run-slh-native.sh
       - name: Reject moderate and higher dependency advisories
