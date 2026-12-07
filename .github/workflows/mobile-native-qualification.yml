@@ -194,7 +194,7 @@ jobs:
 
   ios:
     needs: [reviewed-sdk, ios-build]
-    if: ${{ !cancelled() && needs.ios-build.result == 'success' && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
+    if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
     name: ${{ inputs.full_slh && 'iOS full SLH fixture protected-storage refusal (no durability claim)' || 'iOS Simulator HTTP, crypto and protected-storage refusal' }}
     runs-on: macos-26
     timeout-minutes: 90
@@ -205,6 +205,13 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       PALI_IOS_SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-5
     steps:
+      - name: Require a successful iOS build
+        if: needs.ios-build.result != 'success'
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          echo 'The iOS qualification app did not build successfully.' >&2
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false

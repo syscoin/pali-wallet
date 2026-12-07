@@ -77,3 +77,14 @@ test('the simulator runner restores the exact executable and rejects a changed a
     assert.notEqual(extract(digest).status, 0);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
+
+test('a failed simulator build fails the named iOS qualification gate', () => {
+  const workflow = yaml.load(fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/mobile-native-qualification.yml'), 'utf8'));
+  const gate = workflow.jobs.ios;
+  assert.deepEqual(gate.needs, ['reviewed-sdk', 'ios-build']);
+  assert.equal(gate.if, workflow.jobs.android.if);
+  const [requireBuild] = gate.steps;
+  assert.equal(requireBuild.if, "needs.ios-build.result != 'success'");
+  assert.equal(requireBuild['working-directory'], '${{ runner.temp }}');
+  assert.equal(spawnSync('bash', ['-c', requireBuild.run]).status, 1);
+});
