@@ -27,6 +27,13 @@ try {
   const page = await ctx.newPage();
   page.on('pageerror', (e) => process.stderr.write(e.message + '\n'));
   await page.goto(origin + '/private-zksys.html');
+  await page.getByRole('heading', { name: 'Private zkSYS payments', exact: true }).waitFor();
+  await page.evaluate(() => chrome.storage.local.set({language:'de'}));
+  await page.reload();
+  await page.getByRole('heading', { name: 'Private zkSYS-Zahlungen', exact: true }).waitFor();
+  await page.evaluate(() => chrome.storage.local.set({language:'en'}));
+  await page.reload();
+  await page.getByRole('heading', { name: 'Private zkSYS payments', exact: true }).waitFor();
   await page.getByLabel('Private wallet password').fill(pw);
   await page.getByRole('button', { name: 'Create private account' }).click();
   await page.exposeFunction('reportPrivateTestError', (message) =>
