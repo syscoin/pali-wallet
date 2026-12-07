@@ -114,7 +114,10 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       },
     };
     ring.setVaultStateGetter(() => state);
-    const hd = await ring.initializeWalletSecurely(phrase, syntheticPassword);
+    const initialAccount = await ring.initializeWalletSecurely(phrase, syntheticPassword);
+    const hd = initialAccount.paymentProfile
+      ? await ring.deriveLegacySyscoinHDAccount(0, 'Explicit BIP84 fixture')
+      : initialAccount;
     state.accounts.HDAccount[0] = hd;
     const account = type === 'Imported'
       ? await ring.importAccount(bitcoin.ECPair.fromPrivateKey(Buffer.alloc(32, 13), { network: network.addressNetwork }).toWIF(), 'Fixture WIF', { utxoAddressType })
@@ -370,6 +373,11 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       },
       () => performance.now() + clockOffset,
     );
+    if (network.slip44 === 0 || network.slip44 === 2) {
+      assert.throws(() => openSend(assertCurrent), /network is unavailable/);
+      assert.equal(posted.length, 0);
+      return;
+    }
     const send = openSend(assertCurrent);
     async function cancelThrottledReview(expectedParents: number,
       prepare: (onProgress: (completed: number, total: number) => void) => Promise<unknown>) {
