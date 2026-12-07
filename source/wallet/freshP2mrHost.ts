@@ -57,15 +57,16 @@ export async function generateFreshP2mrHost(
     new Uint8Array(c.memory.buffer, c.public_key(), 48)
   );
   let remaining = 3;
+  function close() {
+    if (c) new Uint8Array(c.memory.buffer).fill(0);
+    c = undefined;
+    remaining = 0;
+  }
   return {
     publicKey,
     wrapped,
     available: () => !!c,
-    close() {
-      if (c) new Uint8Array(c.memory.buffer).fill(0);
-      c = undefined;
-      remaining = 0;
-    },
+    close,
     async sign(digest) {
       if (!c || remaining === 0) return undefined;
       if (!/^[0-9a-f]{64}$/.test(digest))
@@ -77,9 +78,11 @@ export async function generateFreshP2mrHost(
       new Uint8Array(c.memory.buffer).set(hexToBytes(digest), c.input());
       if (c.sign_digest() !== n || c.verify_digest() !== 1)
         throw Error('Private payment signing failed.');
-      return bytesToHex(
+      const signature = bytesToHex(
         new Uint8Array(c.memory.buffer, c.signature_bytes(), n)
       );
+      if (remaining === 0) close();
+      return signature;
     },
   };
 }

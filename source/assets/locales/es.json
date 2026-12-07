@@ -685,6 +685,7 @@
     "p2mrRecommended": "P2MR (recomendado)",
     "p2mrInactive": "Los pagos P2MR aún no están activos en esta red.",
     "p2mrAvailabilityUnknown": "Pali no pudo verificar la activación de P2MR. Selecciona ECDSA para crear una cuenta convencional.",
+    "regtestShrincsFeeBasis": "La comisión se calcula con una firma de tamaño completo. Con una firma corta se paga la misma comisión y aumenta el coste por byte virtual.",
     "p2mrSigningConsent": "Al aprobar esta transacción, autorizas a Pali a firmarla localmente con tu clave de pagos P2MR (SLH-DSA).",
     "createP2MRPaymentAccount": "Crear cuenta de pagos P2MR",
     "createP2MRPaymentAccountDescription": "Para recuperar esta cuenta de pagos, añádela de nuevo en la misma red y en el mismo orden. Con frases aleatorias, una búsqueda cuántica requiere unos 2^64 intentos con 12 palabras o 2^128 con 24.",

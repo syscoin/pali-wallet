@@ -685,6 +685,7 @@
     "p2mrRecommended": "P2MR (empfohlen)",
     "p2mrInactive": "P2MR-Zahlungen sind in diesem Netzwerk noch nicht aktiv.",
     "p2mrAvailabilityUnknown": "Pali konnte die P2MR-Aktivierung nicht bestätigen. Wähle ECDSA, um ein herkömmliches Konto zu erstellen.",
+    "regtestShrincsFeeBasis": "Die Gebühr wird für eine Signatur voller Länge berechnet. Bei einer kurzen Signatur bleibt die Gebühr gleich, der Gebührensatz pro virtuellem Byte steigt.",
     "p2mrSigningConsent": "Mit der Freigabe dieser Transaktion erlaubst du Pali, lokal mit deinem P2MR-Zahlungsschlüssel (SLH-DSA) zu signieren.",
     "createP2MRPaymentAccount": "P2MR-Zahlungskonto erstellen",
     "createP2MRPaymentAccountDescription": "Nach der Wiederherstellung füge dieses Zahlungskonto im selben Netzwerk in derselben Reihenfolge hinzu. Bei zufällig erzeugten Phrasen benötigt eine Quantensuche etwa 2^64 Versuche für 12 Wörter oder 2^128 für 24.",

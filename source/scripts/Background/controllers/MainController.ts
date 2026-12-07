@@ -781,7 +781,10 @@ class MainController {
     string,
     { kind: 'edit' | 'switch'; pending: number }
   >;
-  private readonly freshP2mr = createFreshP2mrCustody();
+  private freshP2mrState?: ReturnType<typeof createFreshP2mrCustody>;
+  private get freshP2mr() {
+    return (this.freshP2mrState ??= createFreshP2mrCustody());
+  }
   private walletSessionGeneration = 0;
   private extensionActivityNotifications?: ExtensionActivityNotifications;
   private guardianNotificationScan?: Promise<void>;
@@ -4255,6 +4258,7 @@ class MainController {
   }
 
   private advanceWalletSession(): void {
+    this.freshP2mrState?.clear();
     this.walletSessionGeneration += 1;
     this.activeSelectedBalanceReads?.forEach((owner) => owner.abort());
     this.activeFiatReads?.forEach((owner) => owner.abort());
@@ -5594,7 +5598,6 @@ class MainController {
   }
 
   public lock() {
-    this.freshP2mr.clear();
     this.fiatQuoteGeneration += 1;
     this.advanceWalletSession();
     this.networkRequestGeneration += 1;

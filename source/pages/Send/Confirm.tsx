@@ -2699,6 +2699,15 @@ export const SendConfirm = () => {
               </div>
             )}
             {transactionReviewDivider}
+            {process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' &&
+              isBitcoinBased &&
+              activeNetwork.chainId === 31337 &&
+              activeAccount.paymentSuite === 'regtest-shrincs' &&
+              basicTxValues.utxoFeeReview && (
+                <p className="text-xs text-brand-gray200">
+                  {t('settings.regtestShrincsFeeBasis')}
+                </p>
+              )}
             {/* Only show fee section if we have meaningful fee information */}
             {!(isBitcoinBased && basicTxValues.fee === 0) && (
               <div className="flex flex-row items-end w-full">

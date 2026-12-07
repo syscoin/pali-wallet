@@ -13,3 +13,10 @@ export function deliverFreshNativeReply(
     session.fail();
   }
 }
+
+export function retireFreshHostOnState(
+  state: string,
+  ownedPrompt: () => boolean
+) {
+  return state !== 'active' && !(state === 'inactive' && ownedPrompt());
+}

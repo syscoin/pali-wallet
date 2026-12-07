@@ -685,6 +685,7 @@
     "p2mrRecommended": "P2MR (recommended)",
     "p2mrInactive": "P2MR payments are not active on this network yet.",
     "p2mrAvailabilityUnknown": "Pali could not verify P2MR activation. Select ECDSA to create a conventional account.",
+    "regtestShrincsFeeBasis": "The quoted fee assumes a full-size signature. A short signature pays the same fee at a higher rate per virtual byte.",
     "p2mrSigningConsent": "Approving this transaction authorizes Pali to sign locally with your P2MR payment key (SLH-DSA).",
     "createP2MRPaymentAccount": "Create P2MR payment account",
     "createP2MRPaymentAccountDescription": "Restore this payment account by adding it again on the same network in the same order. For randomly generated phrases, quantum search takes roughly 2^64 guesses with 12 words or 2^128 with 24.",

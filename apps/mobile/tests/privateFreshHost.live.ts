@@ -7,9 +7,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, webcrypto } from 'node:crypto';
 import { chromium } from '@playwright/test';
 import { concat } from 'ethers';
-import {
-  createRetainedPrivateSigner,
-} from '../../../source/wallet/privateFreshCapability.ts';
+import { createRetainedPrivateSigner } from '../../../source/wallet/privateFreshCapability.ts';
 import { unlockPrivateProfile } from '../../../source/wallet/privateZksysProfile.ts';
 import { execute } from './fixtures/sentryWorker.ts';
 import type { RunSentryCrypto } from '../../../source/wallet/sentryCryptoJobs.ts';
@@ -75,7 +73,7 @@ try {
   restored.close();
   await assert.rejects(fresh.sign(c!));
   const cancelled = createFreshP2mrCustody();
-  const { channel: cancelledChannel } = await openChannel();
+  const { channel: cancelledChannel } = await openFreshChannel(browser);
   let reached!: () => void, finish!: () => void, wasClosed!: () => boolean;
   const writing = new Promise<void>((r) => {
     reached = r;
@@ -101,10 +99,37 @@ try {
     }
   );
   await writing;
+  await assert.rejects(
+    cancelled.enroll(
+      async () => {
+        throw Error('second host should not open');
+      },
+      () => {},
+      async () => ({ id: 1, address: 'second' })
+    ),
+    /already in progress/
+  );
+  assert.equal(wasClosed(), false);
   cancelled.clear();
   assert.equal(wasClosed(), true);
   finish();
   await assert.rejects(enrollment, /enrollment ended/);
+  const { channel: parallelChannel } = await openFreshChannel(browser);
+  const parallel = await createRetainedPrivateSigner(
+    randomBytes(32).toString('hex'),
+    parallelChannel,
+    true
+  );
+  const proofs = await Promise.all(
+    [1, 2, 3, 4].map((i) =>
+      parallel.sign(i.toString().padStart(2, '0').repeat(32))
+    )
+  );
+  assert.deepEqual(
+    proofs.map((v) => v?.length),
+    [1096, 1128, 1160, undefined]
+  );
+  assert.equal(parallel.available(), false);
   const freshUtxo = createFreshP2mrCustody();
   const { channel: paymentChannel } = await openFreshChannel(browser);
   const guard = () => {};
@@ -177,8 +202,16 @@ try {
   const original = await vault('abandon '.repeat(23) + 'art');
   let backup = '',
     script = Buffer.alloc(0);
+  let effectiveHost!: Awaited<ReturnType<typeof createRetainedPrivateSigner>>;
   const account = await freshUtxo.enroll(
-    (key) => createRetainedPrivateSigner(key, paymentChannel, true),
+    async (key) => {
+      effectiveHost = await createRetainedPrivateSigner(
+        key,
+        paymentChannel,
+        true
+      );
+      return effectiveHost;
+    },
     guard,
     async (encoded, publicKey) => {
       const desc = await sdk.regtestShrincsDescriptor(
@@ -286,6 +319,7 @@ try {
   );
   assert.deepEqual(await spend(1, true), [5777]);
   assert.deepEqual(await spend(5, false), [548, 564, 580, 5777, 5777]);
+  assert.equal(effectiveHost.available(), false);
   freshUtxo.clear();
   assert.deepEqual(await spend(1, false), [5777]);
   console.log(

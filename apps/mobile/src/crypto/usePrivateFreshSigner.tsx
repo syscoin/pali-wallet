@@ -1,4 +1,7 @@
-import { deliverFreshNativeReply } from './freshNativeReply';
+import {
+  deliverFreshNativeReply,
+  retireFreshHostOnState,
+} from './freshNativeReply';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { WebView, type DomWebViewRef } from '@expo/dom-webview';
@@ -16,7 +19,8 @@ type Session = {
   id: number;
 };
 const source = { uri: privateFreshUri };
-export function usePrivateFreshSigner() {
+const noPrompt = () => false;
+export function usePrivateFreshSigner(ownedPrompt: () => boolean = noPrompt) {
   const [session, show] = useState<Session | null>(null);
   const active = useRef<Session | null>(null),
     view = useRef<DomWebViewRef>(null),
@@ -81,13 +85,13 @@ export function usePrivateFreshSigner() {
   }, []);
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
-      if (s !== 'active') active.current?.fail();
+      if (retireFreshHostOnState(s, ownedPrompt)) active.current?.fail();
     });
     return () => {
       sub.remove();
       active.current?.fail();
     };
-  }, []);
+  }, [ownedPrompt]);
   const host = session ? (
     <WebView
       key={session.id}

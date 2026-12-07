@@ -80,11 +80,22 @@ export async function createRetainedPrivateSigner(
         'createP2mr',
         { wrappingKey: password }
       );
+      // Let earlier replies finish before terminating the WebView. The worker independently burns its own leaves.
+      let remaining = 3,
+        inFlight = 0;
       return {
         ...record,
-        available: () => !closed,
-        sign: (digest: string) =>
-          request<string | undefined>('signP2mr', { digest }),
+        available: () => !closed && remaining > 0,
+        async sign(digest: string) {
+          if (closed || remaining === 0) return undefined;
+          remaining--;
+          inFlight++;
+          try {
+            return await request<string | undefined>('signP2mr', { digest });
+          } finally {
+            if (--inFlight === 0 && remaining === 0) close();
+          }
+        },
         close,
       };
     }

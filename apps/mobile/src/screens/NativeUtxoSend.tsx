@@ -522,6 +522,7 @@ export function NativeUtxoSendScreen({
             <>
               {amountHero(summarizeReview(review))}
               {review.signsP2MRInputs && <Text style={styles.muted}>{t('settings.p2mrSigningConsent')}</Text>}
+              {review.signsP2MRInputs && process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' && network.chainId === 31337 && <Text style={styles.muted}>{t('settings.regtestShrincsFeeBasis')}</Text>}
               {replacementInfo}
               <Card style={s.insetCard}>
                 <Text style={styles.muted}>

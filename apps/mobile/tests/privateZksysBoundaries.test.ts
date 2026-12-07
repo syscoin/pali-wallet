@@ -46,3 +46,9 @@ test('hiding the wallet retires the fresh host while its birth opening is pendin
   finish({publicKey:'0x'+'12'.repeat(48),salt:'0x'+'34'.repeat(32)});
   await assert.rejects(creation,/locked/);
 });
+
+test('retained P2MR survives owned inactive authentication and always retires on background',async()=>{
+ const {retireFreshHostOnState}=await import('../src/crypto/freshNativeReply.ts');
+ for(const [state,prompt,retire] of [['inactive',true,false],['inactive',false,true],['active',false,false],['background',true,true],['background',false,true]] as const)
+   assert.equal(retireFreshHostOnState(state,()=>prompt),retire);
+});

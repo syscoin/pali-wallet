@@ -31,6 +31,7 @@ function inspectWire(raw: string, id: string) {
     '0x' + raw.slice(4)
   ) as [string, string, string, string[][], string[], string[]];
   const [proof, verify, send] = frames;
+  assert.ok(proof && verify && send && proof[5] && verify[5] && send[2] && send[5] && fees[0]);
   const proofData = proof[5];
   const claim = proofData.slice(0, 130);
   const witness = '0x' + proofData.slice(130);
@@ -78,6 +79,7 @@ assert.match(
   /^[a-f0-9]{64}$/,
   'Pass the ordinary fixture executable and its SHA256'
 );
+assert.ok(fixturePath);
 const fixture = await realpath(fixturePath);
 const hash = createHash('sha256');
 for await (const chunk of createReadStream(fixture)) hash.update(chunk);
@@ -151,6 +153,7 @@ try {
     });
   });
   const [, port, genesisStateRoot] = started;
+  assert.ok(port && genesisStateRoot);
   const pins = {
     schema: 'ordinary-private-v1',
     chainId: '0x7a69',
@@ -252,7 +255,7 @@ try {
     assert.equal(after.blockHash, receipt.blockHash);
     assert.equal(after.installedCommitment, review.summary.successor);
     assert.equal(BigInt(after.nonce), BigInt(rotation + 1));
-    const fee = BigInt(receipt.gasUsed) * BigInt(receipt.effectiveGasPrice);
+    const fee: bigint = BigInt(receipt.gasUsed) * BigInt(receipt.effectiveGasPrice);
     assert.ok(fee > 0n && fee <= BigInt(cap));
     assert.equal(BigInt(old.balance) - BigInt(after.balance), fee);
     assert.equal(

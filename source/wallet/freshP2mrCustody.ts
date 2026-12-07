@@ -36,6 +36,8 @@ export function createFreshP2mrCustody() {
       session = current
     ) {
       current();
+      if (opening)
+        throw Error('A fresh payment enrollment is already in progress.');
       clear();
       const lifetime = new AbortController();
       opening = lifetime;
@@ -114,10 +116,7 @@ export function createFreshP2mrCustody() {
         clear();
         return undefined;
       }
-      if (!state.host.available()) {
-        clear();
-        return undefined;
-      }
+      if (!state.host.available()) return undefined;
       let result: string | undefined;
       try {
         result = await state.host.sign(digest);
