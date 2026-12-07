@@ -12,14 +12,22 @@ type KeyIdentity = Pick<
 >;
 
 export function usesSentryP2MR(key: KeyIdentity): boolean {
-  return key.scheme === 'slh-dsa-shake-128s' && key.role !== 'operator';
+  return (
+    (key.scheme === 'slh-dsa-shake-128s' && key.role !== 'operator') ||
+    (key.scheme === 'shrincs-sha256' && key.role === 'owner')
+  );
 }
 
 export function sentryKeyPublicIdentity(key: KeyIdentity): string {
   if (key.role === 'operator' || !usesSentryP2MR(key)) return key.publicKey;
   const network = SENTRY_NETWORKS[key.network];
   return sentryP2MRAddress(
-    sentryP2MRRoot(network.genesisHash, key.role, key.publicKey),
+    sentryP2MRRoot(
+      network.genesisHash,
+      key.role,
+      key.publicKey,
+      key.scheme === 'shrincs-sha256' ? 0xc6 : undefined
+    ),
     network.encoding.bech32Hrp
   );
 }

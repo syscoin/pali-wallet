@@ -798,6 +798,41 @@ export function persistAssetMutation(
   );
 }
 
+export function persistPaymentAccountProfile(
+  account: IKeyringAccountState,
+  type: KeyringAccountType,
+  assertCurrent: () => void,
+  isSameWallet: () => boolean,
+  pagesOnly = false
+) {
+  return persistVaultMutation(
+    () =>
+      [
+        ...(pagesOnly ? [] : ['paymentProfile', 'xpub', 'address']),
+        ...(account.paymentWatchPages ? ['paymentWatchPages'] : []),
+      ].map((property) =>
+        setAccountPropertyByIdAndType({
+          id: account.id,
+          type,
+          property,
+          value:
+            property === 'paymentWatchPages'
+              ? [
+                  ...new Set([
+                    ...(store.getState().vault.accounts[type][account.id]
+                      ?.paymentWatchPages ?? []),
+                    ...account.paymentWatchPages!,
+                  ]),
+                ]
+              : account[property as keyof IKeyringAccountState],
+        })
+      ),
+    assertCurrent,
+    undefined,
+    isSameWallet
+  );
+}
+
 /** Keep smart-account metadata unpublished until its guarded vault commit. */
 export function persistSmartAccountMetadata(
   accountId: number,

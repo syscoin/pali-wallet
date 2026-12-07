@@ -1829,3 +1829,89 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
     `owned SHRINCS fee ${next.feeSatoshis}, signed vsize ${signed.virtualSize()}`);
   assert(BigInt(next.feeSatoshis) >= BigInt(signed.virtualSize()), `fee ${next.feeSatoshis}, signed vsize ${signed.virtualSize()}`);
 });
+
+test('opt-in native HD wallet activates its pending account and spends receive and change funds after reopening', {
+  skip: process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST !== '1',
+}, async t => {
+  const network = getUtxoNetwork('utxo:31337'), check = () => {};
+  const directory = await mkdtemp(join(tmpdir(), 'pali-native-hd-payment-'));
+  const file = join(directory, 'wallet.sqlite');
+  let active = false;
+  let rows: Array<{path: string; address: string; value: string; vout: number; confirmations: number; txid: string}> = [];
+  let initial = '', previous: InstanceType<typeof bitcoin.Transaction> | undefined;
+  let signed: InstanceType<typeof bitcoin.Transaction> | undefined;
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const parts = url.pathname.split('/');
+    const method = parts[3], id = decodeURIComponent(parts[4] ?? '');
+    const status = metadata(network);
+    let body: unknown;
+    if (url.pathname === '/api/v2/') body = { ...status, backend: { ...status.backend, blocks: 123,
+      p2mr: {genesisHash: network.genesisHash, nextBlockHeight: 124, preparationActive: true, shrincsPaymentActive: active} } };
+    else if (method === 'block-index') body = {blockHash: network.genesisHash};
+    else if (method === 'xpub' && url.searchParams.get('details') === 'txids')
+      body = { address: id, balance: id === initial ? '200000' : '0', unconfirmedBalance: '0', unconfirmedTxs: 0 };
+    else if (method === 'xpub') body = {address: id, tokens: id === initial ? rows.map(r=>({path:r.path,name:r.address,transfers:1})) : []};
+    else if (method === 'utxo') body = id === initial ? rows : [];
+    else if (method === 'estimatefee') body = {result:'0.00001000'};
+    else if (method === 'tx' && id === previous?.getId()) body = {hex: previous!.toHex()};
+    else if (method === 'sendtx' && init?.method === 'POST') {
+      signed = bitcoin.Transaction.fromHex(String(init.body)); body = {result:signed.getId()};
+    } else throw Error('Unexpected payment route '+method);
+    const response=Response.json(body); Object.defineProperty(response,'url',{value:url.href}); return response;
+  };
+  const credentialPort = createTestCredentialPort();
+  const reader = createUtxoBalanceReader({fetch: fetcher});
+  let runtime!: KeyringRuntime;
+  const open = () => new NativeCustodyAuthority({ async open() {
+    const storage = await SqliteWalletStorage.open(nodeConnection(file).connection, digest, INSTALLATION, true);
+    const factory = createKeyringRuntimeFactory({credentialPort, runSentryCrypto: executePaymentWorker,
+      ensureCryptoReady: async () => {}, openStorage: async () => storage, loadSdk: loadNativeKeyringSdk,
+      slhExecution:null, readEvmRetirement:null, isAuthenticationActive:()=>false,utxoFetch:fetcher,
+      readUtxoAccount:reader.readAccount,readUtxoBalance:reader.readBalance});
+    runtime = await factory.open() as KeyringRuntime; return runtime;
+  }});
+  let owner=open();
+  t.after(async()=>{ await owner.dispose(); await rm(directory,{recursive:true,force:true}); });
+  await owner.initialize(); await owner.importPhrase(phrase);
+  await owner.selectNetwork(network.id,owner.getSnapshot().revision,owner.getCatalogue()!.revision,check);
+  assert.equal(owner.getSnapshot().account?.address,'');
+  const accountId=owner.getCatalogue()!.active.accountId;
+  active=true;
+  await owner.manageAccounts({kind:'refresh-payment',id:accountId},owner.getSnapshot().revision,owner.getCatalogue()!.revision);
+  const address=owner.getSnapshot().account!.address;
+  assert.match(address,/^bcrt1z/);
+  await owner.dispose(); owner=open(); await owner.initialize(); await owner.unlock();
+  assert.equal(owner.getSnapshot().account!.address,address);
+  const account=(await runtime.openConnectionHost()).context().accounts.find(a=>a.id===accountId)!;
+  initial=account.xpub!;
+  const {parsePaymentWindow}=await import('@sidhujag/sysweb3-sentry/payment-window');
+  const page=parsePaymentWindow(initial,network.genesisHash,'bcrt');
+  previous=new bitcoin.Transaction(); previous.addInput(Buffer.alloc(32,19),0);
+  for(const child of [page.receive[0]!,page.change[0]!]) previous.addOutput(bitcoin.address.toOutputScript(child.address,network.addressNetwork),100000n);
+  rows=[page.receive[0]!,page.change[0]!].map((child,i)=>({txid:previous!.getId(),vout:i,value:'100000',address:child.address,path:'p2mr/'+i+'/0',confirmations:10}));
+  const signal=new AbortController().signal;
+  const balance=await runtime.readUtxoBalance!(network.id,address,signal);
+  assert.equal(balance.confirmedUnits,'200000');
+  const next=await runtime.readConnectionUtxoPublic('issueReceivingAddress',{accountId,xpub:initial},false,signal,check);
+  assert.notEqual(next,address);
+  const send=await runtime.openUtxoSend!(check);
+  const recipient=bitcoin.payments.p2wpkh({hash:Buffer.alloc(20,7),network:network.addressNetwork}).address!;
+  const review=await send.prepare({amount:'0.0015',recipient});
+  assert.equal(review.outputs[0]?.address,recipient);
+  assert(page.change.some(c=>c.address===review.outputs[1]?.address));
+  const result=await send.confirm(review,{method:'device'});
+  assert.equal(result.txid,signed!.getId());
+  assert.deepEqual(signed!.ins.map((input: {witness: Uint8Array[]})=>input.witness[0]!.length),[5777,5777]);
+  const issuedReceive = new Set([next]), issuedChange = new Set([review.outputs[1]!.address]);
+  for (let i = 0; i < 41; i++) {
+    const receive = await runtime.readConnectionUtxoPublic('issueReceivingAddress',{accountId,xpub:initial},false,signal,check);
+    const change = await runtime.readConnectionUtxoPublic('getChangeAddress',{accountId,xpub:initial},true,signal,check);
+    assert(!issuedReceive.has(receive)); assert(!issuedChange.has(change)); issuedReceive.add(receive); issuedChange.add(change);
+  }
+  await owner.dispose(); owner=open(); await owner.initialize(); await owner.unlock();
+  assert.equal(owner.getCatalogue()!.active.accountId,accountId);
+  const freshReceive = await runtime.readConnectionUtxoPublic('issueReceivingAddress',{accountId,xpub:initial},false,signal,check);
+  const freshChange = await runtime.readConnectionUtxoPublic('getChangeAddress',{accountId,xpub:initial},true,signal,check);
+  assert(!issuedReceive.has(freshReceive)); assert(!issuedChange.has(freshChange));
+});

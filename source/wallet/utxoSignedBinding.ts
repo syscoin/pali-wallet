@@ -305,6 +305,7 @@ export async function prepareUtxoSignedBinding(
     assertP2MRPaymentActive?: (genesisHash: string) => Promise<void>;
     fetchPreviousTransaction: (txid: string) => Promise<unknown>;
     onFundingProgress?: (completed: number, total: number) => void;
+    ownsPaymentScript?: (script: Uint8Array, change?: boolean) => boolean;
   }>
 ) {
   const { assertCurrent, fetchPreviousTransaction, onFundingProgress } = ports;
@@ -428,10 +429,20 @@ export async function prepareUtxoSignedBinding(
       );
     if (usesPaymentInput) {
       const selectedScript = toScript(scope.account.address);
+      const hd =
+        paymentChain === 'regtest' &&
+        scope.account.xpub.startsWith('p2mrw1:') &&
+        (scope.account.type === 'HDAccount' ||
+          scope.account.type === 'Imported');
       if (
-        scope.account.type !== 'Imported' ||
-        scope.account.xpub !== scope.account.address ||
-        inputs.some((script) => !Buffer.from(script).equals(selectedScript))
+        hd
+          ? inputs.some((script) => !ports.ownsPaymentScript?.(script)) ||
+            outputs
+              .slice(1)
+              .some((output) => !ports.ownsPaymentScript?.(output.script, true))
+          : scope.account.type !== 'Imported' ||
+            scope.account.xpub !== scope.account.address ||
+            inputs.some((script) => !Buffer.from(script).equals(selectedScript))
       )
         throw new Error(
           'P2MR inputs must belong to the selected payment account.'

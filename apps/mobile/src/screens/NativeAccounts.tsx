@@ -139,9 +139,10 @@ export function NativeAccounts({
   const { canShow: mayShowAddress } = useNativeP2MRPublication(savedAddress, JSON.stringify([snapshot?.revision, controller.getContextRevision(), form?.kind]), controller.getP2MRPaymentActive);
   const showPaymentTypes = p2mrAvailable && form?.kind === 'create';
   const checkActivation = useCallback(async (signal: AbortSignal) => {
+    if (!freshRegtest) return false;
     if (!controller.getP2MRPaymentActive) throw new Error('NOT_READY');
     return controller.getP2MRPaymentActive(signal);
-  }, [controller]);
+  }, [controller, freshRegtest]);
   const payment = usePaymentAccountType(
     showPaymentTypes ? JSON.stringify([form.catalogueRevision, snapshot?.active.networkId]) : undefined,
     checkActivation
@@ -242,7 +243,7 @@ export function NativeAccounts({
       return;
     const request: NativeAccountRequest =
       form.kind === 'create' || form.kind === 'create-smart'
-        ? { kind: form.kind === 'create' && payment.type === 'p2mr' ? (fresh && freshRegtest ? 'create-fresh-p2mr':'create-p2mr') : form.kind, label: name.trim() }
+        ? { kind: form.kind === 'create' && showPaymentTypes ? (payment.type === 'ecdsa' ? 'create-legacy' : fresh && freshRegtest && payment.activation === 'active' ? 'create-fresh-p2mr' : 'create') : form.kind, label: name.trim() }
         : form.kind === 'remove'
         ? { kind: 'remove', id: form.id! }
         : { kind: 'rename', id: form.id!, label: name.trim() };
@@ -352,6 +353,10 @@ export function NativeAccounts({
                 </Text>}
               </IdlePressable>
               <View style={s.actions}>
+                {freshRegtest && account.id === snapshot.active.accountId &&
+                  (account.paymentProfile || (account.type === 'Imported' && p2mrAddressChain(account.address))) &&
+                  <Button title={t('header.refresh')} onPress={() => void run(
+                    {kind: 'refresh-payment', id: account.id}, controller.getContextRevision(), snapshot.revision)} />}
                 <IconButton
                   label={`${t('mobile.accounts.rename')} ${account.label}`}
                   icon="edit"
@@ -480,16 +485,15 @@ export function NativeAccounts({
                   {showPaymentTypes && <Card style={s.identity}>
                     <Text style={s.label}>{t('settings.paymentAccountType')}</Text>
                     {(['p2mr', 'ecdsa'] as const).map(type => {
-                      const disabled = type === 'p2mr' && payment.activation !== 'active';
                       return <IdlePressable key={type} accessibilityRole="radio"
-                        accessibilityState={{ checked: payment.type === type, disabled }}
-                        disabled={disabled} onPress={() => payment.select(type)} style={s.paymentOption}>
-                        <Text style={disabled ? styles.muted : undefined}>
+                        accessibilityState={{ checked: payment.type === type }}
+                        onPress={() => payment.select(type)} style={s.paymentOption}>
+                        <Text>
                           {payment.type === type ? '◉' : '○'}  {type === 'p2mr' ? t('settings.p2mrRecommended') : 'ECDSA'}
                         </Text>
                       </IdlePressable>;
                     })}
-                    {freshRegtest && payment.type==='p2mr' && <IdlePressable accessibilityRole="checkbox" accessibilityState={{checked:fresh}} onPress={()=>setFresh(!fresh)}><Text>{fresh?'☑':'☐'} Use a fresh random key for short signatures. Export this payment key separately. Your wallet phrase cannot recover it.</Text></IdlePressable>}
+                    {freshRegtest && payment.activation === 'active' && payment.type==='p2mr' && <IdlePressable accessibilityRole="checkbox" accessibilityState={{checked:fresh}} onPress={()=>setFresh(!fresh)}><Text>{fresh?'☑':'☐'} Use a fresh random key for short signatures. Export this payment key separately. Your wallet phrase cannot recover it.</Text></IdlePressable>}
                     {payment.activation !== 'active' && <Text accessibilityLiveRegion="polite" style={styles.muted}>
                       {t(payment.activation === 'checking' ? 'buttons.loading' :
                         payment.activation === 'inactive' ? 'settings.p2mrInactive' : 'settings.p2mrAvailabilityUnknown')}

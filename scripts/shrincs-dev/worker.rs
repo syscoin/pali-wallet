@@ -2,6 +2,11 @@ use shrincs::{keygen, params::SL_SIGNATURE_SIZE, sign, verify, Structure};
 use std::cell::RefCell;
 
 const CONTEXT: &[u8] = b"SYS_P2MR_SHRINCS_DEV";
+const OWNER_CONTEXT: &[u8] = b"SYS_SENTRY_SHRINCS_OWNER_V1";
+
+fn signature_context(domain: u32) -> Option<&'static [u8]> {
+    match domain { 0 => Some(CONTEXT), 1 => Some(b""), 2 => Some(OWNER_CONTEXT), _ => None }
+}
 
 struct Request {
     seed: [u8; 48],
@@ -35,7 +40,7 @@ pub extern "C" fn signature_address() -> *mut u8 {
 
 #[no_mangle]
 pub extern "C" fn run_payment(want_signature: u32, domain: u32) -> bool {
-    let context: &[u8] = match domain { 0 => CONTEXT, 1 => b"", _ => return false };
+    let Some(context) = signature_context(domain) else { return false };
     REQUEST.with_borrow_mut(|r| {
         let keys = keygen(&r.seed, Structure::unbalanced(8));
         r.seed.fill(0);
@@ -61,13 +66,20 @@ pub extern "C" fn run_payment(want_signature: u32, domain: u32) -> bool {
 
 #[no_mangle]
 pub extern "C" fn verify_payment(domain: u32) -> bool {
-    let context: &[u8] = match domain { 0 => CONTEXT, 1 => b"", _ => return false };
+    let Some(context) = signature_context(domain) else { return false };
     REQUEST.with_borrow(|r| r.signature[0] == 0xff && verify(&r.digest, &r.signature, context, &r.public))
 }
 
 #[no_mangle]
 pub extern "C" fn verify_short(length: usize, domain: u32) -> bool {
     if !matches!(length, 548 | 564 | 580) { return false; }
-    let context: &[u8] = match domain { 0 => CONTEXT, 1 => b"", _ => return false };
+    let Some(context) = signature_context(domain) else { return false };
     REQUEST.with_borrow(|r| verify(&r.digest, &r.signature[..length], context, &r.public))
+}
+
+#[no_mangle]
+pub extern "C" fn verify_owner(length: usize) -> bool {
+    if !(shrincs::params::SF_SIGNATURE_SIZE_MIN..=shrincs::params::SF_SIGNATURE_SIZE_MAX).contains(&length)
+        && length != SL_SIGNATURE_SIZE { return false; }
+    REQUEST.with_borrow(|r| verify(&r.digest, &r.signature[..length], OWNER_CONTEXT, &r.public))
 }

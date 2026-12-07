@@ -858,6 +858,74 @@ describe('explicit seed recovery transaction', () => {
     expect(mockRecords[JOURNAL]).toBeUndefined();
   });
 
+  function installPaymentRoot(pending: boolean) {
+    const account = {
+      id: 0,
+      xprv: '',
+      paymentDerivationIndex: 0,
+      paymentIdentity: 'ab'.repeat(32),
+      paymentKeyDerivation: 'slip27-shrincs-v1',
+      paymentProfile: pending ? 'shrincs-pending' : 'p2mr-hd-v1',
+      xpub: pending ? '' : 'p2mrw1:fixture',
+      address: pending ? '' : 'rotated-receive',
+      ...(pending ? {} : { paymentSuite: 'regtest-shrincs' }),
+    };
+    mockState.vault.accounts.HDAccount = { 0: account };
+    mockState.vault.activeNetwork = {
+      kind: 'syscoin',
+      chainId: pending ? 57 : 31337,
+      slip44: pending ? 57 : 1,
+    };
+    delete mockRecords['state-vault-60'];
+    const slip44 = mockState.vault.activeNetwork.slip44;
+    mockRecords.state.vaultGlobal.activeSlip44 = slip44;
+    mockRecords[`state-vault-${slip44}`] = structuredClone(mockState.vault);
+    return account;
+  }
+
+  it.each([true, false])(
+    'preserves the payment root after committed recovery and restart (pending=%s)',
+    async (pending) => {
+      const account = installPaymentRoot(pending);
+      const ticket = await beginWalletRecovery(wallet);
+      jest
+        .mocked(chromeStorage.removeItem)
+        .mockRejectedValueOnce(new Error('worker stopped'));
+      await expect(submit(ticket)).rejects.toThrow('recovery cleanup');
+      await reconcileWalletRecoveryJournal();
+      const slip44 = mockRecords.state.vaultGlobal.activeSlip44;
+      expect(
+        mockRecords[`state-vault-${slip44}`].accounts.HDAccount[0]
+      ).toEqual(account);
+      expect(mockRecords[JOURNAL]).toBeUndefined();
+    }
+  );
+
+  it('rejects unknown payment derivation before recovery', async () => {
+    installPaymentRoot(false).paymentKeyDerivation = 'unknown';
+    await expect(beginWalletRecovery(wallet)).rejects.toThrow(
+      'payment account identity'
+    );
+    expect(mockRecords[JOURNAL]).toBeUndefined();
+  });
+
+  it('requires the staged payment ownership proof before any journal or vault write', async () => {
+    installPaymentRoot(true);
+    const { prepareExtensionAccountRecovery } = jest.requireMock(
+      './walletRecoveryAccounts'
+    );
+    prepareExtensionAccountRecovery.mockRejectedValueOnce(
+      new Error('payment identity mismatch')
+    );
+    const ticket = await beginWalletRecovery(wallet);
+    const before = structuredClone(mockRecords);
+    await expect(submit(ticket, OTHER_PHRASE)).rejects.toThrow(
+      'payment identity mismatch'
+    );
+    expect(mockRecords).toEqual(before);
+    expect(wallet.retireWalletRuntime).not.toHaveBeenCalled();
+  });
+
   it('fails closed if the committed public identity no longer matches its marker', async () => {
     const ticket = await beginWalletRecovery(wallet);
     jest

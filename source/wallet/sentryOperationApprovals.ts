@@ -7,9 +7,8 @@ import {
 import isEqual from 'lodash/isEqual.js';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 
-import { assertSynchronousEvmFeeGuard } from '../shared/evmFeeGuard.ts';
 import { ResponseSizeLimitError } from '../shared/boundedHttp.ts';
-import type { SentryAuthorityKey } from './sentryKeyVault.ts';
+import { assertSynchronousEvmFeeGuard } from '../shared/evmFeeGuard.ts';
 import { SENTRY_NETWORKS } from '../shared/sentryNetworks.ts';
 
 import type { SentryOperationHost } from './sentryApprovalHost.ts';
@@ -24,6 +23,7 @@ import {
   SentryFeeAuthorizations,
   type SentryFeeReview,
 } from './sentryFeeAuthorizations.ts';
+import type { SentryAuthorityKey } from './sentryKeyVault.ts';
 import type { WalletAuthentication } from '../shared/walletAuthentication.ts';
 import type {
   SentryOperationRequest,
@@ -70,6 +70,32 @@ const inputIds = (
 };
 
 /** Existing operation and exact fee-authorization lifecycle, shared by both hosts. */
+export function assertReservedSentryChange(
+  outputs: readonly { script: Uint8Array; value: bigint | number }[],
+  collateralIndex: number,
+  reservedScript?: string
+) {
+  const metadata = outputs.filter((output) => output.script[0] === 0x6a);
+  if (metadata.length !== 1 || BigInt(metadata[0]!.value) !== BigInt(0))
+    throw new Error(
+      'HD Sentry funding requires exactly one zero-value metadata output'
+    );
+  const change = outputs.filter(
+    (output, index) => index !== collateralIndex && output !== metadata[0]
+  );
+  if (
+    change.length > 1 ||
+    change.some(
+      (output) =>
+        !reservedScript ||
+        Buffer.from(output.script).toString('hex') !== reservedScript
+    )
+  )
+    throw new Error(
+      'Sentry change must match the most recent reservation for this account'
+    );
+}
+
 export class SharedSentryOperationApprovals {
   private readonly feeAuthorizations = new SentryFeeAuthorizations();
   private readonly approvals = new Map<string, Pending>();
@@ -134,6 +160,17 @@ export class SharedSentryOperationApprovals {
         : undefined;
     const rollover = 'rollover' in inspection ? inspection.rollover : undefined;
     const candidate = funded ?? rollover;
+    if (
+      scope.latestP2MRChangeScript &&
+      (!funded ||
+        rollover ||
+        !('fundingOutpoint' in request) ||
+        !request.fundingOutpoint)
+    ) {
+      throw new Error(
+        'HD Sentry funding requires the single selected registration input'
+      );
+    }
     const query = new URLSearchParams({ network: settings.network });
     if (inspection.proTxHash) query.set('proTxHash', inspection.proTxHash);
     else if ('collateral' in inspection && inspection.collateral) {
@@ -156,6 +193,42 @@ export class SharedSentryOperationApprovals {
         )
       );
       query.set('collateralVout', String(candidate.outputIndex));
+    }
+    let allowShrincsOwner = false;
+    if (
+      settings.network === 'regtest' &&
+      process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
+    ) {
+      const base = scope.network.url.replace(/\/+$/, '');
+      const read = (path: string) =>
+        this.host.readJson(
+          base + path,
+          65536,
+          scope,
+          () => this.assertCurrent(scope, lifetime),
+          lifetime.signal
+        );
+      const [status, genesis] = await Promise.all([
+        read('/api/v2/'),
+        read('/api/v2/block-index/0'),
+      ]);
+      this.assertCurrent(scope, lifetime);
+      const rules = status?.backend?.p2mr;
+      const expected = SENTRY_NETWORKS.regtest.genesisHash;
+      allowShrincsOwner =
+        genesis?.blockHash === expected &&
+        status?.blockbook?.coin === 'Syscoin Regtest' &&
+        status.blockbook.network === 'regtest' &&
+        !status.blockbook.error &&
+        !status.backend?.error &&
+        status.backend?.chain === 'regtest' &&
+        Number.isSafeInteger(status.backend.blocks) &&
+        status.backend.blocks >= 0 &&
+        rules?.genesisHash === expected &&
+        rules.nextBlockHeight === status.backend.blocks + 1 &&
+        rules.preparationActive === true &&
+        rules.shrincsPaymentActive === true &&
+        rules.shrincsOwnerActive === true;
     }
     const observation = await this.host.readJson(
       `${settings.serviceUrl}/api/sentry/v1/context?${query}`,
@@ -299,6 +372,28 @@ export class SharedSentryOperationApprovals {
       );
       const selected =
         'fundingOutpoint' in request ? request.fundingOutpoint : undefined;
+      if (scope.latestP2MRChangeScript) {
+        if (
+          !selected ||
+          !funded ||
+          rollover ||
+          !allowShrincsOwner ||
+          transaction.ins.length !== 1 ||
+          transaction.ins[0].index !== selected.vout ||
+          Buffer.from(transaction.ins[0].hash).reverse().toString('hex') !==
+            selected.txid
+        )
+          throw new Error(
+            'HD Sentry funding requires the single selected registration input'
+          );
+        const reserved = await scope.latestP2MRChangeScript();
+        this.assertCurrent(scope, lifetime);
+        assertReservedSentryChange(
+          transaction.outs,
+          funded.outputIndex,
+          reserved
+        );
+      }
       if (selected) {
         if (!scope.selectedPaymentAddress)
           throw new Error(
@@ -356,6 +451,7 @@ export class SharedSentryOperationApprovals {
       settings,
       context: {
         chain: observation.chain,
+        ...(allowShrincsOwner && { allowShrincsOwner }),
         node: observation.node,
         network: SENTRY_NETWORKS[settings.network].encoding,
         allowOperatorPreparation: observation.allowOperatorPreparation === true,
@@ -452,7 +548,8 @@ export class SharedSentryOperationApprovals {
                       ? sentryP2MRRoot(
                           request.chain.genesisHash,
                           'owner',
-                          key.publicKey
+                          key.publicKey,
+                          key.scheme === 'shrincs-sha256' ? 0xc6 : undefined
                         )
                       : key.publicKey) === auth.keyIdentity)
               )
@@ -643,6 +740,10 @@ export class SharedSentryOperationApprovals {
     const draft = sdk.isSentryOwnerDraft(request);
     const bootstrap =
       request.operation === 'register' && !!review.fields.bootstrapOwnerRoot;
+    if (bootstrap && key.scheme === 'shrincs-sha256' && key.initialOwnerOpened)
+      throw new Error(
+        'A restored owner master cannot authorize a new bootstrap'
+      );
     if (bootstrap && !draft)
       throw new Error(
         'Start bound registration with an unopened bootstrap owner draft'
@@ -696,7 +797,12 @@ export class SharedSentryOperationApprovals {
               }
             : undefined;
         signer = await this.host.runCrypto<SentryAuthorityKey>(
-          { type: 'deriveOwner', secretKey: key.secretKey, path },
+          {
+            type: 'deriveOwner',
+            secretKey: key.secretKey,
+            path,
+            ...(key.scheme === 'shrincs-sha256' ? { scheme: key.scheme } : {}),
+          },
           assertCurrent
         );
         assertCurrent();
@@ -704,7 +810,8 @@ export class SharedSentryOperationApprovals {
       const root = sentryP2MRRoot(
         context.chain.genesisHash,
         'owner',
-        signer.publicKey
+        signer.publicKey,
+        key.scheme === 'shrincs-sha256' ? 0xc6 : undefined
       );
       if (
         root !==
@@ -724,6 +831,7 @@ export class SharedSentryOperationApprovals {
         const next = await this.host.runCrypto<SentryAuthorityKey>(
           {
             type: 'deriveOwner',
+            ...(key.scheme === 'shrincs-sha256' ? { scheme: key.scheme } : {}),
             secretKey: key.secretKey,
             path: {
               proTxHash: bootstrap
@@ -740,7 +848,8 @@ export class SharedSentryOperationApprovals {
           const derived = sentryP2MRRoot(
             context.chain.genesisHash,
             'owner',
-            next.publicKey
+            next.publicKey,
+            key.scheme === 'shrincs-sha256' ? 0xc6 : undefined
           );
           if (!automatic && derived !== successor)
             throw new Error(
@@ -751,8 +860,43 @@ export class SharedSentryOperationApprovals {
           next.secretKey = '';
         }
       }
+      let successorSuite = key.scheme === 'shrincs-sha256' ? 0xc6 : 0xc2;
+      if (!bootstrap && /^0+$/.test(nonce)) {
+        const settings = await this.host.getSettings(scope);
+        assertCurrent();
+        const recipients = settings.keys.filter(
+          (recipient) =>
+            recipient.network === settings.network &&
+            recipient.role === 'owner' &&
+            ['shrincs-sha256', 'slh-dsa-shake-128s'].includes(
+              recipient.scheme
+            ) &&
+            sentryP2MRRoot(
+              context.chain.genesisHash,
+              'owner',
+              recipient.publicKey,
+              recipient.scheme === 'shrincs-sha256' ? 0xc6 : 0xc2
+            ) === successor
+        );
+        if (recipients.length !== 1)
+          throw new Error(
+            'The successor owner suite is not authorized by a local recipient key'
+          );
+        successorSuite =
+          recipients[0]!.scheme === 'shrincs-sha256' ? 0xc6 : 0xc2;
+      }
+      const reviewedSuite = Number(
+        review.fields.nextOwnerLeafVersion ??
+          (bootstrap ? review.fields.ownerLeafVersion : undefined) ??
+          0xc2
+      );
+      if (successorSuite !== reviewedSuite)
+        throw new Error(
+          'The reviewed successor owner suite differs from the local authorization'
+        );
       const bound = draft
         ? sdk.bindSentryOwnerDraft(request, context, {
+            nextOwnerLeafVersion: successorSuite,
             pqOwnerOpening: signer.publicKey,
             pqOwnerCommitment: successor,
             pqOwnerDerivationNonce: nonce,
@@ -937,7 +1081,8 @@ export class SharedSentryOperationApprovals {
                 let signingRequest = publicApproval.request;
                 if (
                   key.role === 'owner' &&
-                  key.scheme === 'slh-dsa-shake-128s' &&
+                  (key.scheme === 'slh-dsa-shake-128s' ||
+                    key.scheme === 'shrincs-sha256') &&
                   signingRequest.operation !== 'updateService'
                 ) {
                   const bound = await this.bindOwner(

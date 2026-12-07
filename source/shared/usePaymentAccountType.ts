@@ -30,14 +30,9 @@ export function usePaymentAccountType(
     ? 'ecdsa'
     : choice?.scope === scope
     ? choice.type
-    : activation === 'active'
-    ? 'p2mr'
-    : activation === 'inactive'
-    ? 'ecdsa'
-    : undefined;
+    : 'p2mr';
   function select(selectedType: PaymentType) {
-    if (scope && (selectedType === 'ecdsa' || activation === 'active'))
-      setChoice({ scope, type: selectedType });
+    if (scope) setChoice({ scope, type: selectedType });
   }
   return { activation, type, select };
 }

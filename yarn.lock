@@ -2710,8 +2710,8 @@
 
 "@sidhujag/sysweb3-keyring@2.1.25":
   version "2.1.25"
-  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-keyring/-/sysweb3-keyring-2.1.25.tgz#16eb04a4857b84718777bf7de6bea7f21cae3b4f"
-  integrity sha512-k2MSs1rWVErdP193nfl140MfpP7UrD87mxl74zsPSGzoa/CBqE4llO3ElKXE9hou1w1AluG/2Yd/3ryUxOtjFQ==
+  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-keyring/-/sysweb3-keyring-2.1.25.tgz#05c01abb4878f2661ace577e3a4667882dc5cd0d"
+  integrity sha512-WeDhM7+gjMIPnfxHM2Ruy0soIeai1eXHmZH3TVNZ3j++fbIGBojEIgxxv+bPOmItASa6f4nhcPXf4WF/1dOXQw==
   dependencies:
     "@bitcoinerlab/secp256k1" "^1.2.0"
     "@ledgerhq/context-module" "2.8.0"
@@ -2745,8 +2745,8 @@
 
 "@sidhujag/sysweb3-sentry@0.1.4":
   version "0.1.4"
-  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-sentry/-/sysweb3-sentry-0.1.4.tgz#3b266195c036b9b536c76dafab52799b8881da5e"
-  integrity sha512-5OOl3Ow4KaldJJb5S5B7aKMAf0Dm/Mv8kAY+my9EYs/QId/ZM9WLcmaZj0g5LQ+DhLuT9y9Jy/S5JkQwugP5gA==
+  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-sentry/-/sysweb3-sentry-0.1.4.tgz#9513245a04ea142d37834659bfcfb87eb02b4a65"
+  integrity sha512-TfQHX7C0nw18zewJar5+O2Si1ZFBSwnDbMcl7BfLkhsNE5746MyCSSzGF73ockGcCuNgRRhTsUgNu8YHD83bIQ==
   dependencies:
     "@noble/curves" "2.4.0"
     "@noble/hashes" "2.4.0"
@@ -2755,8 +2755,8 @@
 
 "@sidhujag/sysweb3-utils@1.1.284":
   version "1.1.284"
-  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-utils/-/sysweb3-utils-1.1.284.tgz#fb82d9c8fa4ccb518606faf99dd7e2b31db20d41"
-  integrity sha512-YURmBQKvXMv7VsWFVt9332rTol9EvCca5p45pnf1uQF38Op4arbQdzQnZq/so7bHLoKov6V0Zm3zm0eSVfSROA==
+  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-utils/-/sysweb3-utils-1.1.284.tgz#39d5c70075b418c962f364a89b07f56d3eff772b"
+  integrity sha512-DFN4ziURryFND9pLLInZg1EP/UJ/EknNMJ4Lrht1hPdsYQktIUS+rOsIqQ4faOkb6Nc67xj1bRcBLwLMpXborA==
   dependencies:
     "@sidhujag/sysweb3-network" "2.0.2"
     bech32 "^2.0.0"

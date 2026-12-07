@@ -95,8 +95,8 @@ export function createSentryCryptoExecutor(
       job = capture(input);
       const needsIsolation =
         (job.type === 'signPayment' || job.type === 'deriveRegtestShrincsPayment' || job.type === 'signRegtestShrincsPayment' || job.type === 'verifyRegtestShrincsPayment') || job.type === 'deriveOwner' || job.type === 'importOwnerMaster' ||
-        (job.type === 'import' && job.scheme === 'slh-dsa-shake-128s') ||
-        ('key' in job && job.key.scheme === 'slh-dsa-shake-128s') ||
+        (job.type === 'import' && (job.scheme === 'slh-dsa-shake-128s' || job.scheme === 'shrincs-sha256')) ||
+        ('key' in job && (job.key.scheme === 'slh-dsa-shake-128s' || job.key.scheme === 'shrincs-sha256')) ||
         ('context' in job && job.context.chain.era === 'pq-v4');
       let execute: RunSentryCrypto;
       if (needsIsolation) {
@@ -126,7 +126,7 @@ export function createSentryCryptoExecutor(
         if (
           'authorizations' in review &&
           review.authorizations.some(
-            (auth) => auth.scheme === 'slh-dsa-shake-128s'
+            (auth) => auth.scheme === 'slh-dsa-shake-128s' || auth.scheme === 'shrincs-sha256'
           )
         ) {
           if (isolated === null)

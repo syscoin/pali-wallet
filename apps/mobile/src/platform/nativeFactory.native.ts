@@ -436,6 +436,14 @@ export function createNativeWalletControllers() {
       }
       return authority.manageAccounts(...args);
     },
+    issueReceivingAddress: async (signal: AbortSignal) => {
+      const catalogue = authority.getCatalogue(), ring = runtime;
+      if (!catalogue || !ring) throw new CustodyOperationError('NOT_READY');
+      return ring.readConnectionUtxoPublic('issueReceivingAddress', { accountId: catalogue.active.accountId }, false, signal, () => {
+        if (authority.getCatalogue() !== catalogue || runtime !== ring || signal.aborted)
+          throw new CustodyOperationError('CANCELLED');
+      });
+    },
     getP2MRPaymentActive: async (signal: AbortSignal, address?: string) => {
       const catalogue = authority.getCatalogue(), revision = authority.getSnapshot().revision;
       const network = catalogue && findUtxoNetwork(catalogue.active.networkId, catalogue.utxoNetworks);

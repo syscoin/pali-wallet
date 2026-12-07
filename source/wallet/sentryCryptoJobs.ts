@@ -37,9 +37,15 @@ export type SentryCryptoJob =
       type: 'signRegtestShrincsPayment';
     }
   | { digest: string; secretKey: string; type: 'signPayment' }
-  | { genesisHash: string; secretKey: string; type: 'importOwnerMaster' }
+  | {
+      genesisHash: string;
+      scheme?: 'shrincs-sha256';
+      secretKey: string;
+      type: 'importOwnerMaster';
+    }
   | {
       path?: { keyVersion: number; nonce: string; proTxHash: string };
+      scheme?: 'shrincs-sha256';
       secretKey: string;
       type: 'deriveOwner';
     }

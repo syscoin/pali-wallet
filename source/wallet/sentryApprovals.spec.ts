@@ -1,5 +1,5 @@
-import { webcrypto } from 'crypto';
 import { sentryP2MRRoot } from '@sidhujag/sysweb3-sentry/p2mr';
+import { webcrypto } from 'crypto';
 
 import { SENTRY_NETWORKS } from '../shared/sentryNetworks';
 import { HOST_WALLET_AUTHENTICATION } from '../shared/walletAuthentication';
@@ -13,7 +13,10 @@ import {
 } from './sentryApprovalHost';
 import type { SentryApprovalScope } from './sentryApprovalTypes';
 import type { RunSentryCrypto } from './sentryCryptoJobs';
-import { SharedSentryOperationApprovals } from './sentryOperationApprovals';
+import {
+  assertReservedSentryChange,
+  SharedSentryOperationApprovals,
+} from './sentryOperationApprovals';
 import { SharedSentryVoteApprovals } from './sentryVoteApprovals';
 
 it('scoped signing material rejects unrequested resolution and clears retained secret references', async () => {
@@ -746,3 +749,64 @@ it.each([undefined, false])(
     expect(f.runCrypto).not.toHaveBeenCalled();
   }
 );
+
+it.each(['updateService', 'revoke', 'register'])(
+  'rejects HD %s without a single explicitly selected registration input',
+  async (operation) => {
+    const f = fixture();
+    const read = jest.spyOn(f.host, 'readJson');
+    const scope = {
+      ...f.scope(),
+      latestP2MRChangeScript: async () => undefined,
+    };
+    await expect(
+      f.operations.prepare(
+        { ...operationRequest, operation },
+        'https://dapp.example',
+        scope,
+        {
+          assertCurrent() {},
+          signal: new AbortController().signal,
+        }
+      )
+    ).rejects.toThrow(
+      'HD Sentry funding requires the single selected registration input'
+    );
+    expect(read).not.toHaveBeenCalled();
+    expect(f.runCrypto).not.toHaveBeenCalled();
+  }
+);
+
+it('binds every non-collateral output to the reviewed metadata or latest change reservation', () => {
+  const child = '5220' + 'cd'.repeat(32),
+    other = '5220' + 'ef'.repeat(32);
+  const output = (script: string, value: bigint) => ({
+    script: Buffer.from(script, 'hex'),
+    value,
+  });
+  const collateral = output('5220' + 'ab'.repeat(32), BigInt(1000));
+  const metadata = output('6a0101', BigInt(0));
+  const change = output(child, BigInt(100));
+  expect(() =>
+    assertReservedSentryChange([metadata, collateral, change], 1, child)
+  ).not.toThrow();
+  expect(() =>
+    assertReservedSentryChange([collateral, metadata], 0)
+  ).not.toThrow();
+  expect(() =>
+    assertReservedSentryChange([metadata, collateral, change], 1, other)
+  ).toThrow(/reservation/);
+  expect(() =>
+    assertReservedSentryChange([metadata, collateral, change, change], 1, child)
+  ).toThrow(/reservation/);
+  expect(() =>
+    assertReservedSentryChange([metadata, collateral, metadata], 1, child)
+  ).toThrow(/metadata/);
+  expect(() =>
+    assertReservedSentryChange(
+      [collateral, output('6a0101', BigInt(1))],
+      0,
+      child
+    )
+  ).toThrow(/metadata/);
+});

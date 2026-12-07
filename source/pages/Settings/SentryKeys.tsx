@@ -2,15 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 
-import { Button, Icon, PageActionFooter } from 'components/index';
-import { useController } from 'hooks/useController';
-import { RootState } from 'state/store';
 import {
   sentryKeyPublicIdentity,
   usesSentryP2MR,
 } from '../../shared/sentryKeyIdentity';
-import type { SentryCollateralReservation } from 'utils/sentry/collateral';
 import { CORE_OWNER_BACKUP_MAX } from '../../shared/sentryOwnerBackup';
+import { Button, Icon, PageActionFooter } from 'components/index';
+import { useController } from 'hooks/useController';
+import { RootState } from 'state/store';
+import type { SentryCollateralReservation } from 'utils/sentry/collateral';
 import {
   parseSentryKeyBatch,
   sentryImportTextLimit,
@@ -57,7 +57,9 @@ const SentryKeys = () => {
   const [scheme, setScheme] = useState<SentryAuthorityScheme>('bls-basic');
   const [ownerMaster, setOwnerMaster] = useState(false);
   const ownerImport =
-    ownerMaster && role === 'owner' && scheme === 'slh-dsa-shake-128s'
+    ownerMaster &&
+    role === 'owner' &&
+    ['slh-dsa-shake-128s', 'shrincs-sha256'].includes(scheme)
       ? { ownerMaster: true as const }
       : {};
   const [label, setLabel] = useState('');
@@ -612,15 +614,27 @@ const SentryKeys = () => {
             <select
               aria-label={t('sentry.keyType')}
               className={fieldClass}
-              value={ownerMaster ? 'owner-master' : scheme}
+              value={
+                ownerMaster
+                  ? scheme === 'shrincs-sha256'
+                    ? 'shrincs-owner-master'
+                    : 'owner-master'
+                  : scheme
+              }
               disabled={busy}
               onChange={(e) => {
                 setScheme(
                   e.target.value === 'owner-master'
                     ? 'slh-dsa-shake-128s'
+                    : e.target.value === 'shrincs-owner-master'
+                    ? 'shrincs-sha256'
                     : (e.target.value as SentryAuthorityScheme)
                 );
-                setOwnerMaster(e.target.value === 'owner-master');
+                setOwnerMaster(
+                  ['owner-master', 'shrincs-owner-master'].includes(
+                    e.target.value
+                  )
+                );
                 setSecret('');
                 setBatchText('');
                 setBackup(false);
@@ -634,6 +648,14 @@ const SentryKeys = () => {
               <option value="slh-dsa-shake-128s">
                 {t('sentry.sLHDSASHAKE128sSentryPQ')}
               </option>
+              {role === 'owner' && settings?.network === 'regtest' && (
+                <>
+                  <option value="shrincs-sha256">SHRINCS (SHA-256)</option>
+                  <option value="shrincs-owner-master">
+                    SHRINCS (SHA-256) · {t('sentry.ownerMaster')}
+                  </option>
+                </>
+              )}
               {role === 'owner' && (
                 <option value="owner-master">{t('sentry.ownerMaster')}</option>
               )}

@@ -319,8 +319,8 @@ export class SentryController {
   }
 
   public async importKey(params: {
-    ownerMaster?: true;
     label: string;
+    ownerMaster?: true;
     password: string;
     role?: SentryAuthorityRole;
     scheme: SentryAuthorityScheme;
@@ -337,8 +337,8 @@ export class SentryController {
   }
 
   public async importKeys(params: {
-    ownerMaster?: true;
     entries: Array<{ label: string; secretKey: string }>;
+    ownerMaster?: true;
     password: string;
     role?: SentryAuthorityRole;
     scheme: SentryAuthorityScheme;
@@ -350,16 +350,24 @@ export class SentryController {
         params.ownerMaster !== undefined &&
         (params.ownerMaster !== true ||
           params.role !== 'owner' ||
-          params.scheme !== 'slh-dsa-shake-128s')
+          !['slh-dsa-shake-128s', 'shrincs-sha256'].includes(params.scheme))
       )
         throw new Error('An owner master requires the PQ owner role');
+      const network = getSentryNetwork(scope.network);
+      if (
+        params.scheme === 'shrincs-sha256' &&
+        (network !== 'regtest' || params.role !== 'owner')
+      )
+        throw new Error('SHRINCS owner keys require Syscoin regtest');
       const entries = normalizeSentryKeyImportEntries(
         params.entries,
         params.scheme,
         (secretKey) => {
           const pair = syscoinUtils.bitcoinjs.ECPair.fromWIF(
             secretKey,
-            syscoinUtils.syscoinNetworks[getSentryNetwork(scope.network)]
+            network === 'regtest'
+              ? syscoinUtils.bitcoinjs.networks.regtest
+              : syscoinUtils.syscoinNetworks[network]
           );
           if (!pair.privateKey) throw new Error('Unsupported key');
           return Buffer.from(pair.privateKey).toString('hex');
@@ -376,6 +384,9 @@ export class SentryController {
             params.ownerMaster
               ? {
                   type: 'importOwnerMaster',
+                  ...(params.scheme === 'shrincs-sha256' && {
+                    scheme: params.scheme,
+                  }),
                   secretKey: entry.secretKey,
                   genesisHash:
                     SENTRY_NETWORKS[getSentryNetwork(scope.network)]

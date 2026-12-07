@@ -1,14 +1,15 @@
+import { sentryPrivateLabelParts } from '../../shared/sentryKeyLabel.ts';
 import {
   CORE_OWNER_BACKUP_MAX,
   CORE_OWNER_PREFIX,
+  CORE_SHRINCS_MASTER_OFFSET,
+  CORE_SHRINCS_MASTER_END,
+  CORE_SHRINCS_OWNER_PREFIX,
+  isCoreShrincsOwnerBackup,
   CORE_OWNER_MASTER_OFFSET,
   CORE_OWNER_MASTER_END,
   isCoreOwnerBackup,
 } from '../../shared/sentryOwnerBackup.ts';
-import {
-  sentryPrivateLabelParts,
-  sentryShakePrivateLabelParts,
-} from '../../shared/sentryKeyLabel.ts';
 
 import type { SentryAuthorityScheme } from '../../wallet/sentryKeyVault.ts';
 
@@ -53,10 +54,23 @@ export function normalizeSentryKeyImportEntries(
     )
   )
     throw new Error('Key labels must not contain private keys');
-  if (!['bls-basic', 'slh-dsa-shake-128s', 'secp256k1'].includes(scheme))
+  if (
+    ![
+      'bls-basic',
+      'slh-dsa-shake-128s',
+      'shrincs-sha256',
+      'secp256k1',
+    ].includes(scheme)
+  )
     throw new Error('Unsupported Sentry operator key scheme');
   const hex = new RegExp(
-    `^(?:0x)?[0-9a-fA-F]{${scheme === 'slh-dsa-shake-128s' ? 128 : 64}}$`
+    `^(?:0x)?[0-9a-fA-F]{${
+      ownerMaster || scheme === 'slh-dsa-shake-128s'
+        ? 128
+        : scheme === 'shrincs-sha256'
+        ? 96
+        : 64
+    }}$`
   );
   return entries.map((entry, index) => {
     if (
@@ -84,8 +98,8 @@ export function normalizeSentryKeyImportEntries(
     }
     if (
       ownerMaster &&
-      scheme === 'slh-dsa-shake-128s' &&
-      isCoreOwnerBackup(secretKey)
+      ((scheme === 'slh-dsa-shake-128s' && isCoreOwnerBackup(secretKey)) ||
+        (scheme === 'shrincs-sha256' && isCoreShrincsOwnerBackup(secretKey)))
     )
       return { label: entry.label.trim(), secretKey };
     if (typeof secretKey !== 'string' || !hex.test(secretKey))
@@ -116,11 +130,9 @@ export const parseSentryKeyBatch = (
   const rows = text.split(/\r?\n/);
   // The extension can preview valid rows even when other rows fail.
   const privateParts =
-    scheme === 'slh-dsa-shake-128s'
+    scheme === 'slh-dsa-shake-128s' || scheme === 'shrincs-sha256'
       ? rows.flatMap((row) =>
-          row
-            .split('|')
-            .flatMap((cell) => sentryShakePrivateLabelParts(cell.trim()))
+          row.split('|').flatMap((cell) => sentryPrivateLabelParts(cell.trim()))
         )
       : [];
   for (const [index, row] of rows.entries()) {
@@ -151,14 +163,19 @@ export const parseSentryKeyBatch = (
       issues.push({ line, reason: 'label' });
       continue;
     }
-    const digits = scheme === 'slh-dsa-shake-128s' ? 128 : 64;
+    const digits =
+      ownerMaster || scheme === 'slh-dsa-shake-128s'
+        ? 128
+        : scheme === 'shrincs-sha256'
+        ? 96
+        : 64;
     const isHex = new RegExp(`^(?:0x)?[0-9a-fA-F]{${digits}}$`).test(secretKey);
     const isWif =
       scheme === 'secp256k1' && /^[1-9A-HJ-NP-Za-km-z]{50,53}$/.test(secretKey);
     const isBackup =
       ownerMaster &&
-      scheme === 'slh-dsa-shake-128s' &&
-      isCoreOwnerBackup(secretKey);
+      ((scheme === 'slh-dsa-shake-128s' && isCoreOwnerBackup(secretKey)) ||
+        (scheme === 'shrincs-sha256' && isCoreShrincsOwnerBackup(secretKey)));
     if (!isHex && !isWif && !isBackup) {
       issues.push({ line, reason: 'key' });
       continue;
@@ -166,8 +183,13 @@ export const parseSentryKeyBatch = (
     const identity = isBackup
       ? secretKey
           .slice(
-            CORE_OWNER_PREFIX.length + 2 * CORE_OWNER_MASTER_OFFSET,
-            CORE_OWNER_PREFIX.length + 2 * CORE_OWNER_MASTER_END
+            scheme === 'shrincs-sha256'
+              ? CORE_SHRINCS_OWNER_PREFIX.length +
+                  2 * CORE_SHRINCS_MASTER_OFFSET
+              : CORE_OWNER_PREFIX.length + 2 * CORE_OWNER_MASTER_OFFSET,
+            scheme === 'shrincs-sha256'
+              ? CORE_SHRINCS_OWNER_PREFIX.length + 2 * CORE_SHRINCS_MASTER_END
+              : CORE_OWNER_PREFIX.length + 2 * CORE_OWNER_MASTER_END
           )
           .toLowerCase()
       : isHex

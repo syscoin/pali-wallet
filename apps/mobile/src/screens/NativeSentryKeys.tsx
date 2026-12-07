@@ -67,6 +67,7 @@ const roleLabel = (): Record<Role, string> => ({
 });
 const schemeLabel = {
   'bls-basic': 'BLS Basic',
+  'shrincs-sha256': 'SHRINCS (SHA-256)',
   'slh-dsa-shake-128s': 'SLH-DSA (SHAKE-128s)',
   secp256k1: 'secp256k1',
 } satisfies Record<SentryAuthorityScheme, string>;
@@ -634,7 +635,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
               <Choices
                 label={t("sentry.keyType")}
                 choices={schemes.filter((item) =>
-                  isAllowedSentryKeyRoleScheme(role, item)
+                  (item !== 'shrincs-sha256' || ownerRef.current?.manager?.network === 'regtest') && isAllowedSentryKeyRoleScheme(role, item)
                 )}
                 selected={scheme}
                 labels={schemeLabel}
@@ -647,7 +648,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
                   }
                 }}
               />
-              {role === 'owner' && scheme === 'slh-dsa-shake-128s' && (
+              {role === 'owner' && ['slh-dsa-shake-128s','shrincs-sha256'].includes(scheme) && (
                 <IdlePressable accessibilityRole="checkbox" accessibilityState={{ checked: ownerMaster, disabled: busy }}
                   disabled={busy} onPress={() => { if (editable()) { setPrivateKey(''); setOwnerMaster(!ownerMaster); } }} style={s.check}>
                   <Text>{ownerMaster ? '✓' : '○'} {t('sentry.ownerMaster')}</Text>

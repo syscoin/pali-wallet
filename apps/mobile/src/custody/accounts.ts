@@ -17,6 +17,8 @@ export type NativeNetworkSelectionReceipt = NativeNetworkSelectionProof & Readon
 /** UI requests contain no SDK records, private keys or arbitrary method names. */
 export type NativeAccountRequest =
   | Readonly<{ kind: 'create'; label: string }>
+  | Readonly<{ kind: 'refresh-payment'; id: string }>
+  | Readonly<{ kind: 'create-legacy'; label: string }>
   | Readonly<{ kind: 'create-p2mr'; label: string }>
   | Readonly<{kind:'create-fresh-p2mr';label:string}>
   | Readonly<{ kind: 'create-smart'; label: string }>
@@ -45,6 +47,7 @@ export interface NativeAccountView {
   subscribe(listener: () => void): () => void;
   execute(request: NativeAccountRequest, contextRevision: number, catalogueRevision: number): Promise<void>;
   cancel(): void;
+  issueReceivingAddress?(signal: AbortSignal): Promise<string>;
   getP2MRPaymentActive?(signal: AbortSignal, address?: string): Promise<boolean>;
   supportsSmartAccounts?(): boolean;
 }

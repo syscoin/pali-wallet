@@ -243,3 +243,87 @@ export function createBlockbookAccountHistory(
 
   return { getHistoryRequestOptions, fetchAccountHistory };
 }
+
+/** Each disjoint watch window reports ownership from its own perspective. */
+export async function readPaymentWindowHistory(
+  descriptors: readonly string[],
+  page: number,
+  pageSize: number,
+  read: (descriptor: string, page: number) => Promise<any>,
+  check: () => void
+) {
+  if (
+    !Number.isSafeInteger(page) ||
+    page < 1 ||
+    !Number.isSafeInteger(pageSize) ||
+    pageSize < 1
+  )
+    throw new Error('Invalid HD history page');
+  const limit = page * pageSize;
+  const rows = new Map<string, any>();
+  let hasLater = false;
+  for (const descriptor of new Set(descriptors)) {
+    const seen = new Set<string>();
+    for (let cursor = 1; cursor <= page; cursor++) {
+      check();
+      const response = normalizeAccountHistory(
+        validateAccountHistory(await read(descriptor, cursor), cursor > 1)
+      );
+      check();
+      if (
+        response.address !== descriptor ||
+        response.transactions.length > pageSize ||
+        (response.page !== undefined && Number(response.page) !== cursor)
+      )
+        throw new Error('Invalid HD history window');
+      for (const row of response.transactions) {
+        if (!/^[0-9a-f]{64}$/.test(row.txid) || seen.has(row.txid))
+          throw new Error('HD history changed during pagination');
+        seen.add(row.txid);
+        const previous = rows.get(row.txid);
+        if (!previous) {
+          rows.set(row.txid, { ...row });
+          continue;
+        }
+        for (const field of ['addressValueIn', 'addressValueOut']) {
+          previous[field] =
+            /^\d{1,78}$/.test(previous[field]) && /^\d{1,78}$/.test(row[field])
+              ? (BigInt(previous[field]) + BigInt(row[field])).toString()
+              : undefined;
+        }
+        for (const field of ['vin', 'vout']) {
+          if (!Array.isArray(previous[field]) || !Array.isArray(row[field]))
+            continue;
+          if (previous[field].length !== row[field].length)
+            throw new Error('Inconsistent HD transaction');
+          previous[field] = previous[field].map((entry: any, i: number) => ({
+            ...entry,
+            isOwn: entry.isOwn === true || row[field][i].isOwn === true,
+          }));
+        }
+      }
+      const more =
+        Number(response.totalPages) >= 0 && response.totalPages !== undefined
+          ? cursor < Number(response.totalPages)
+          : response.transactions.length === pageSize;
+      if (!more) break;
+      if (cursor === page) hasLater = true;
+    }
+  }
+  const ordered = [...rows.values()].sort(
+    (a, b) =>
+      Number(!b.confirmations) - Number(!a.confirmations) ||
+      Number(b.blockHeight ?? 0) - Number(a.blockHeight ?? 0) ||
+      Number(b.blockTime ?? 0) - Number(a.blockTime ?? 0) ||
+      String(a.txid).localeCompare(b.txid)
+  );
+  return {
+    address: descriptors[0],
+    page,
+    itemsOnPage: pageSize,
+    totalPages: page + Number(hasLater || rows.size > limit),
+    txs: ordered.filter((row) => !!row.confirmations).length,
+    unconfirmedTxs: ordered.filter((row) => !row.confirmations).length,
+    transactions: ordered.slice(limit - pageSize, limit),
+  };
+}

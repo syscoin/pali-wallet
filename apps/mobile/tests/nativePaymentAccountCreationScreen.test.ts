@@ -3,7 +3,7 @@ import test from 'node:test';
 import { screenElements, screenFixture } from './screenFixture.ts';
 
 for (const [active, chooseEcdsa, expected, random] of [
-  [true, false, 'create-p2mr',false], [true, true, 'create',false], [false, false, 'create',false], [true,false,'create-fresh-p2mr',true],
+  [true, false, 'create',false], [true, true, 'create-legacy',false], [false, false, 'create',false], [true,false,'create-fresh-p2mr',true],
 ] as const) test(`native Add Account uses the selected payment type (active=${active}, choose ECDSA=${chooseEcdsa})`, async () => {
   const type = screenFixture(new URL('../../../source/shared/usePaymentAccountType.ts', import.meta.url), 'usePaymentAccountType', {}, { AbortController });
   const ui = Object.fromEntries(['Button', 'Card', 'Header', 'IconButton', 'Notice', 'Row', 'Screen', 'Text'].map(name => [name, name]));
@@ -31,8 +31,8 @@ for (const [active, chooseEcdsa, expected, random] of [
     render(); await new Promise(resolve => setImmediate(resolve));
     const radios = render().filter(el => el.props.accessibilityRole === 'radio');
     assert.equal(radios.length, 2);
-    assert.equal(radios[0]!.props.accessibilityState.checked, active);
-    assert.equal(radios[0]!.props.accessibilityState.disabled, !active);
+    assert.equal(radios[0]!.props.accessibilityState.checked, true);
+    assert.equal(!!radios[0]!.props.accessibilityState.disabled, false);
     if(random)render().find(el=>el.props.accessibilityRole==='checkbox')!.props.onPress();
     if (chooseEcdsa) radios[1]!.props.onPress();
     render().find(el => el.type === 'Input')!.props.onChangeText('Savings');

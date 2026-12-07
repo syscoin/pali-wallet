@@ -999,6 +999,7 @@ test('actual native Sentry surface reviews once, copies only public data and ret
   let removeReview: Awaited<ReturnType<NativeSentryKeyManagement['prepareRemoval']>>;
   let hold: Promise<void> | undefined, busyConfirmation: Promise<void> | undefined;
   const manager: NativeSentryKeyManagement = {
+    network: 'mainnet',
     isAuthenticating: () => false,
     async getSettings() { return { serviceUrl: 'https://sysnode.info', maxFeeSatoshis: '100000' }; },
     async saveSettings(settings) { return settings; },
@@ -1173,6 +1174,7 @@ for (const interruption of ['owned', 'background', 'unowned'] as const) test(`Se
   let keys: readonly SentryKeySummary[] = [];
   const unused = async (): Promise<never> => { throw Error('Unexpected operation'); };
   const manager: NativeSentryKeyManagement = {
+    network: 'mainnet',
     isAuthenticating: () => credentialPromptActivityState('android', f.native.AppState.currentState, { isCredentialPromptActive: () => false }) !== 'background' && proofOwned && nativePrompt.isActive(scope),
     getSettings: unused, saveSettings: unused, list: async () => keys,
     prepareImport: async () => ({ network: 'mainnet', expiresAt: performance.now() + 90000, keys: [key] }),
@@ -1230,6 +1232,7 @@ test('Sentry batch paste reviews ordered public keys and rejects duplicates, ove
     'expo-clipboard': { getStringAsync: () => pendingClipboard ?? Promise.resolve(clipboard), setStringAsync: async () => true },
   }).NativeSentryKeys as (props: object) => Element;
   const manager: NativeSentryKeyManagement = {
+    network: 'mainnet',
     isAuthenticating: () => false,
     async getSettings() { return { serviceUrl: 'https://sysnode.info', maxFeeSatoshis: '100000' }; },
     async saveSettings(settings) { return settings; },
@@ -1314,6 +1317,7 @@ for (const parentLast of [false, true]) test(`Sentry settings Android Back drain
   let readGuard!: () => void, cancelled = 0, closed = 0;
   const unused = async () => { throw Error('Unexpected key operation'); };
   const manager: NativeSentryKeyManagement = {
+    network: 'mainnet',
     isAuthenticating: () => false,
     async getSettings(check) {
       readGuard = check;

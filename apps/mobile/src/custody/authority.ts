@@ -20,6 +20,15 @@ import type {
   CustodyStoredState,
 } from './types.ts';
 
+async function readSelectedWalletAddress(runtime: CustodyRuntime, network: string) {
+  const address = await runtime.session.readSelectedAddress();
+  const catalogue = runtime.accounts?.getSnapshot();
+  const selected = catalogue?.accounts.find(account => account.id === catalogue.active.accountId);
+  if (address === '' && selected?.address === '' && selected.paymentProfile === 'shrincs-pending' &&
+      catalogue?.active.networkId === network) return '';
+  return normalizePublicAddress(address, network, catalogue?.utxoNetworks);
+}
+
 /** Errors deliberately omit port messages, causes and credential material. */
 export class CustodyOperationError extends Error {
   readonly code: CustodyErrorCode;
@@ -360,7 +369,7 @@ export class NativeCustodyAuthority {
         const result = await reservation.execute(current); current();
         await this.readState(true); current();
         const network = this.selectedNetwork(runtime);
-        const address = normalizePublicAddress(await runtime.session.readSelectedAddress(), network, runtime.accounts?.getSnapshot()?.utxoNetworks);
+        const address = await readSelectedWalletAddress(runtime, network);
         current();
         this.publish({ phase: 'ready', account: Object.freeze({ network, address }), error: null });
         current();
@@ -612,7 +621,7 @@ export class NativeCustodyAuthority {
       try {
         await this.drainLocks(); current();
         await this.readState(true); current();
-        const address = normalizePublicAddress(await runtime.session.readSelectedAddress(), account.network, runtime.accounts?.getSnapshot()?.utxoNetworks);
+        const address = await readSelectedWalletAddress(runtime, account.network);
         current();
         if (address !== account.address || this.selectedNetwork(runtime) !== account.network) throw new CustodyOperationError('UNAVAILABLE');
         this.publish({ phase: 'ready' });
@@ -695,7 +704,7 @@ export class NativeCustodyAuthority {
           throw new CustodyOperationError('UNAVAILABLE');
         }
         const network = this.selectedNetwork(runtime);
-        const address = normalizePublicAddress(await runtime.session.readSelectedAddress(), network, runtime.accounts?.getSnapshot()?.utxoNetworks);
+        const address = await readSelectedWalletAddress(runtime, network);
         check(); this.publish({ phase: 'ready', account: Object.freeze({ network, address }), error: null }); check();
       } catch (cause) {
         this.requestLock(); try { await this.drainLocks(); } catch { /* cleanup quarantines */ }

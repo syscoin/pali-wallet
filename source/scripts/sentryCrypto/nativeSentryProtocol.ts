@@ -1,7 +1,10 @@
 import { PQ_FUNDING_VOTE_BYTES } from '@sidhujag/sysweb3-sentry/p2mr';
 
 import { assertJsonTextBudget } from '../../shared/jsonTextBudget.ts';
-import { isCoreOwnerBackup } from '../../shared/sentryOwnerBackup.ts';
+import {
+  isCoreOwnerBackup,
+  isCoreShrincsOwnerBackup,
+} from '../../shared/sentryOwnerBackup.ts';
 import {
   SENTRY_JOB_BYTES,
   MAX_SENTRY_COLLATERAL_HEX_LENGTH,
@@ -93,7 +96,9 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
       job,
       fields[job.type as SentryCryptoJob['type']],
       job.type === 'deriveOwner'
-        ? ['path']
+        ? ['path', 'scheme']
+        : job.type === 'importOwnerMaster'
+        ? ['scheme']
         : [
             'deriveRegtestShrincsPayment',
             'signRegtestShrincsPayment',
@@ -123,12 +128,22 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
   if (
     job.type === 'import' &&
     (!isAllowedSentryKeyRoleScheme(job.role, job.scheme) ||
-      !hex(job.secretKey, job.scheme === 'slh-dsa-shake-128s' ? 64 : 32))
+      !hex(
+        job.secretKey,
+        job.scheme === 'slh-dsa-shake-128s'
+          ? 64
+          : job.scheme === 'shrincs-sha256'
+          ? 48
+          : 32
+      ))
   )
     throw failed();
   if (
     job.type === 'importOwnerMaster' &&
-    ((!hex(job.secretKey, 64) && !isCoreOwnerBackup(job.secretKey)) ||
+    ((!hex(job.secretKey, 64) &&
+      !(job.scheme === 'shrincs-sha256'
+        ? isCoreShrincsOwnerBackup(job.secretKey)
+        : isCoreOwnerBackup(job.secretKey))) ||
       !hex(job.genesisHash, 32))
   )
     throw failed();
@@ -155,6 +170,12 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
   )
     throw failed();
   if (job.type === 'signRegtestShrincsPayment' && !hex(job.digest, 32))
+    throw failed();
+  if (
+    (job.type === 'deriveOwner' || job.type === 'importOwnerMaster') &&
+    job.scheme !== undefined &&
+    job.scheme !== 'shrincs-sha256'
+  )
     throw failed();
   if (job.type === 'deriveOwner') {
     if (!hex(job.secretKey, 64)) throw failed();
@@ -240,7 +261,7 @@ function assertResult(
       ]) ||
       !isSentryAuthorityKey(result) ||
       result.role !== 'owner' ||
-      result.scheme !== 'slh-dsa-shake-128s' ||
+      result.scheme !== (job.scheme ?? 'slh-dsa-shake-128s') ||
       (master && result.ownerMaster !== true)
     )
       throw failed();

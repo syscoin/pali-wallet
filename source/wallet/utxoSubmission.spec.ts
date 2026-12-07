@@ -1851,6 +1851,46 @@ const discoverySelection = (
   };
 };
 
+it('persists next unused P2MR cursors independently and refuses mismatched paths', async () => {
+  const f = context();
+  const discovery = f.records.addressDiscovery(f.session, owner);
+  const issue = (branch: 0 | 1) =>
+    discovery.allocateUtxoAddress((previous) => {
+      const state = { ...(previous ?? { receivingIndex: 1, changeIndex: 0 }) };
+      const index = branch === 1 ? state.changeIndex++ : state.receivingIndex++;
+      return {
+        state,
+        issued: {
+          branch,
+          index,
+          path: `p2mr/${branch}/${index}`,
+          script: '5220' + '12'.repeat(32),
+          address: 'test-address',
+        },
+      };
+    });
+  expect(
+    (await Promise.all([issue(0), issue(1), issue(0)])).map(
+      (child) => child.index
+    )
+  ).toEqual([1, 0, 2]);
+  await expect(
+    f.records.addressDiscovery(f.session, owner).getP2MRIssuedState()
+  ).resolves.toEqual({ receive: 3, change: 1 });
+  await expect(
+    discovery.allocateUtxoAddress(() => ({
+      state: { receivingIndex: 4, changeIndex: 1 },
+      issued: {
+        branch: 0,
+        index: 3,
+        path: 'p2mr/1/3',
+        script: '5220' + '12'.repeat(32),
+        address: 'test-address',
+      },
+    }))
+  ).rejects.toThrow();
+});
+
 it('clears scoped reservations and retained conflicts while preserving discovery and other owners', async () => {
   const f = context();
   const discovery = f.records.addressDiscovery(f.session, owner);

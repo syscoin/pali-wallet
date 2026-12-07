@@ -1,3 +1,4 @@
+import { isSupportedSyscoinNetwork } from '../../../source/shared/syscoinNetworkPolicy.ts';
 import { testHdKeyExportRuntime } from './fixtures/hdKeyExport.ts';
 import { captureNativePublicSessionRecord, nativePublicRecordDomains, NATIVE_PUBLIC_SESSION_KEY } from '../src/custody/publicSession.ts';
 import { createTestPrivateAuthentication, bindTestRequestAuthentication } from './fixtures/privateAuthentication.ts';
@@ -137,6 +138,10 @@ function memoryDisk(loadSdk?: KeyringRuntimeDependencies['loadSdk'], assertActiv
       async settleCredentialRemoval(remove) { if (obsoleteCredential) { await remove(obsoleteCredential); obsoleteCredential = null; } },
     },
     utxoSignedRecords: utxoPort,
+    sentryNodes: {bind: (_scope, guard) => ({
+      read: async () => { guard(); return undefined; },
+      compareAndSet: async () => { throw Error('Unexpected Sentry mutation'); },
+    })},
     signedRecords: {
       async read(profileId) { if(signedUnavailable) throw new WalletStorageError('STORAGE_REOPEN_REQUIRED'); await recordHook?.('get','pali-evm-signed-v1:'+profileId); if (!identity?.root || identity.root.profileId !== profileId) throw Error('profile mismatch'); return signedBundles.get(profileId); },
       async compareAndSet(profileId, expected, next, guard) { guard(); if(signedUnavailable) throw new WalletStorageError('STORAGE_REOPEN_REQUIRED'); if (!identity?.root || identity.root.profileId !== profileId) throw Error('profile mismatch'); if (signedBundles.get(profileId) !== expected) return false; signedBundles.set(profileId,next); await recordHook?.('create','pali-evm-signed-v1:'+profileId); if(failAcknowledgement || failCasAcknowledgement){failAcknowledgement=false;failCasAcknowledgement=false;signedUnavailable=true;throw new WalletStorageError('STORAGE_REOPEN_REQUIRED');} return true; },
@@ -279,12 +284,14 @@ test('selection receipt binds the first SDK-created UTXO group before commit and
     receipt.assertCurrent();
     assert.equal(receipt.sourceContextRevision, revision); assert.equal(receipt.sourceCatalogueRevision, before.revision);
     assert.equal(receipt.target.kind, 'utxo');
+    assert.equal(f.authority.getSnapshot().account!.address, '');
+    assert.equal(f.authority.getCatalogue()!.accounts[0]!.paymentProfile, 'shrincs-pending');
     assert.equal(receipt.target.kind === 'utxo' && receipt.target.genesisHash, UTXO_NETWORKS.find(network => network.id === 'syscoin')!.genesisHash);
     assert.deepEqual(receipt.selection, { accountId: 'hd:57:0', networkId: 'syscoin', address: f.authority.getSnapshot().account!.address });
     const saved = f.disk.records.get(WALLET_CATALOGUE_KEY) as NativeAccountRecord;
     assert.equal(saved.groups.filter(group => group.key === '57').length, 1);
     assert.equal(saved.groups.find(group => group.key === '57')!.accounts.HDAccount[0]!.address, receipt.selection.address);
-    await f.authority.selectNetwork('ethereum', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
+    await f.authority.selectNetwork('syscoin-nevm', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
     assert.throws(receipt.assertCurrent);
     const reused = await f.authority.selectNetwork('syscoin', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
     reused.assertCurrent(); assert.deepEqual(reused.selection, receipt.selection);
@@ -323,7 +330,7 @@ test('selection receipt completes the real first-use dapp mode capability withou
       async fetch() { throw Error('Mode selection must not fetch peer-provided endpoints'); },
       async prepareWatchAsset() { throw Error('Mode selection must not open asset authority'); },
     });
-    const prepared = await controls.prepare(normalizeDappModeRequest('sys_changeUTXOEVM', [{ chainId: 57 }]), { accountId: account.id, address: account.address, networkId: 'ethereum' }, new AbortController().signal, ownerHost.assertOwner);
+    const prepared = await controls.prepare(normalizeDappModeRequest('sys_changeUTXOEVM', [{ chainId: 57 }]), { accountId: account.id, address: account.address, networkId: 'syscoin-nevm' }, new AbortController().signal, ownerHost.assertOwner);
     assert.equal(f.authority.getSnapshot().revision, before.revision);
     let committed = 0;
     const result = await prepared.commit(ownerHost.assertOwner, () => { committed++; }); result.assertCurrent();
@@ -399,21 +406,22 @@ test('connection UTXO public derivations use the real local allocator and reject
   try {
     await owner.initialize(); await owner.importPhrase(PHRASE);
     await runtime.backup.confirm(await runtime.backup.fingerprint()); await owner.refreshAuthenticatedMetadata();
-    await owner.selectNetwork('bitcoin', owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => {});
+    await owner.selectNetwork('syscoin', owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => {});
+    if (owner.getSnapshot().account?.address === '') await owner.manageAccounts({kind:'create-legacy',label:'BIP84 fixture'},owner.getSnapshot().revision,owner.getCatalogue()!.revision);
     const host = await runtime.openConnectionHost(), account = host.context().accounts.find(value => value.id === host.context().activeAccountId)!;
     assert(account.xpub);
     const scope = { accountId: account.id, xpub: account.xpub }, signal = new AbortController().signal;
-    const config = getNetworkConfig(0, 'btc');
-    const hd = new utils.HDSigner(PHRASE, null, false, config.networks, 0, config.types.zPubType, 84);
+    const config = getNetworkConfig(57, 'sys');
+    const hd = new utils.HDSigner(PHRASE, null, false, config.networks, 57, config.types.zPubType, 84);
     hd.createAccountAtIndex(account.index, 84);
     assert.equal(await runtime.readConnectionUtxoPublic('getChangeAddress', scope, true, signal, () => undefined), hd.createAddress(0, true, 84));
     for (const change of [false, true]) {
       assert.equal(await runtime.readConnectionUtxoPublic('getCurrentAddressPubkey', scope, change, signal, () => undefined), hd.Signer.accounts.get(account.index).getPublicKey(0, change));
-      assert.equal(await runtime.readConnectionUtxoPublic('getBip32Path', scope, change, signal, () => undefined), `m/84'/0'/0'/${change ? 1 : 0}/0`);
+      assert.equal(await runtime.readConnectionUtxoPublic('getBip32Path', scope, change, signal, () => undefined), `m/84'/57'/${account.index}'/${change ? 1 : 0}/0`);
     }
     assert.equal(requests.length, 0, 'All five address, public-key and path reads use the durable local allocator');
     const before = requests.length;
-    await assert.rejects(runtime.readConnectionUtxoPublic('getBip32Path', { ...scope, accountId: 'hd:0:999' }, false, signal, () => undefined));
+    await assert.rejects(runtime.readConnectionUtxoPublic('getBip32Path', { ...scope, accountId: 'hd:57:999' }, false, signal, () => undefined));
     assert.equal(requests.length, before, 'a different account cannot disclose its xpub');
     let current = true;
     disk.onRecord(async (kind, key) => {
@@ -434,7 +442,7 @@ test('connection external PSBT runtime captures the selected account and aborts 
   const [{ utils }, { PsbtUtils }] = await Promise.all([
     import('syscoinjs-lib'), import('@sidhujag/sysweb3-keyring/cjs/utils/psbt.js'),
   ]);
-  const network = getUtxoNetwork('bitcoin'), entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const network = getUtxoNetwork('syscoin'), entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   let previous: ReturnType<typeof utils.bitcoinjs.Transaction.fromHex>, held = false;
   let readSignal: AbortSignal | undefined, calls = 0;
   const sdk = await loadNativeKeyringSdk();
@@ -452,7 +460,7 @@ test('connection external PSBT runtime captures the selected account and aborts 
       return response;
     }
     if (url === `${network.endpoint}/api/v2/xpub/${accountXpub}?tokens=used&details=tokens`) {
-      const response = Response.json({ tokens: [{ name: accountAddress, path: "m/84'/0'/0'/0/0" }] });
+      const response = Response.json({ tokens: [{ name: accountAddress, path: "m/84'/57'/1'/0/0" }] });
       Object.defineProperty(response, 'url', { value: url }); return response;
     }
     assert.equal(url, `${network.endpoint}/api/v2/tx/${previous.getId()}`);
@@ -464,7 +472,8 @@ test('connection external PSBT runtime captures the selected account and aborts 
   try {
     await owner.initialize(); await owner.importPhrase(PHRASE);
     await runtime.backup.confirm(await runtime.backup.fingerprint()); await owner.refreshAuthenticatedMetadata();
-    await owner.selectNetwork('bitcoin', owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => {});
+    await owner.selectNetwork('syscoin', owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => {});
+    if (owner.getSnapshot().account?.address === '') await owner.manageAccounts({kind:'create-legacy',label:'BIP84 fixture'},owner.getSnapshot().revision,owner.getCatalogue()!.revision);
     const selected = (await runtime.openConnectionHost()).context();
     const account = selected.accounts.find(value => value.id === selected.activeAccountId)!;
     accountXpub = account.xpub!; accountAddress = account.address;
@@ -480,12 +489,13 @@ test('connection external PSBT runtime captures the selected account and aborts 
     assert.equal(review.review.origin, request.origin); assert.equal(review.review.feeSatoshis, '1000');
     const signed = await review.approve();
     assert('psbt' in signed, 'the actual software SDK signs only after its owned credential request');
-    await owner.selectNetwork('ethereum', owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => {});
+    await owner.selectNetwork('syscoin-nevm', owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => {});
     assert.throws(review.assertCurrent); await assert.rejects(review.approve()); review.dispose();
     const before = calls;
     await assert.rejects(runtime.prepareConnectionPsbt(request, new AbortController().signal, () => undefined, softwarePsbtHandoff, createTestPrivateAuthentication(() => undefined)), /NOT_READY/);
     assert.equal(calls, before);
-    await owner.selectNetwork('bitcoin', owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => {});
+    await owner.selectNetwork('syscoin', owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => {});
+    if (owner.getSnapshot().account?.address === '') await owner.manageAccounts({kind:'create-legacy',label:'BIP84 fixture'},owner.getSnapshot().revision,owner.getCatalogue()!.revision);
     held = true; const lifetime = new AbortController();
     const opening = runtime.prepareConnectionPsbt(request, lifetime.signal, () => undefined, softwarePsbtHandoff, createTestPrivateAuthentication(() => undefined));
     const rejected = assert.rejects(opening); await entered.promise; lifetime.abort();
@@ -723,7 +733,7 @@ test('native transfers require fresh one-use device authorization and preserve s
   try {
     await runtime.session.importWallet(PHRASE);
     const transfers = runtime.transfers; assert.ok(transfers);
-    const transaction = { type: 2 as const, accessList: [], from: ADDRESS, to: '0x1111111111111111111111111111111111111111', chainId: '1', nonce: '0', value: '123', gasLimit: '21000', data: '0x', maxFeePerGas: '3', maxPriorityFeePerGas: '1' };
+    const transaction = { type: 2 as const, accessList: [], from: ADDRESS, to: '0x1111111111111111111111111111111111111111', chainId: '57', nonce: '0', value: '123', gasLimit: '21000', data: '0x', maxFeePerGas: '3', maxPriorityFeePerGas: '1' };
     const signed = await signTestTransfer(transfers, transaction, { assertCurrent: () => undefined, signal: new AbortController().signal });
     const { Transaction } = await import('ethers/transaction');
     const decoded = Transaction.from(signed.rawTransaction);
@@ -883,7 +893,7 @@ async function readySmartCreationAuthority(beforeAddress: () => Promise<void> = 
   await authority.initialize(); await authority.importPhrase(PHRASE);
   await runtime.backup.confirm(await runtime.backup.fingerprint()); await authority.refreshAuthenticatedMetadata();
   return { authority, disk, get runtime() { return runtime; }, get keyring() { return keyrings[keyrings.length - 1]!; },
-    request: { networkId: 'ethereum', label: 'Owned dapp creation', target: { id: 'ecdsa' as const, config: undefined }, externalOwnersAcknowledged: false },
+    request: { networkId: 'syscoin-nevm', label: 'Owned dapp creation', target: { id: 'ecdsa' as const, config: undefined }, externalOwnersAcknowledged: false },
     async close() { await authority.dispose(); disk.restoreNetwork(); } };
 }
 
@@ -1087,7 +1097,7 @@ test('connection message signing uses the published SDK for personal and typed V
               Message: [{ name: 'value', type: 'uint256' }],
             },
             primaryType: 'Message',
-            domain: { chainId: 1 },
+            domain: { chainId: 57 },
             message: { value: '7' },
           },
         })),
@@ -1211,7 +1221,7 @@ async function grantConnection(host: Awaited<ReturnType<KeyringRuntime['openConn
   });
   const grant: DappGrant = {
     accountId, accountType: 'HDAccount' as DappGrant['accountType'],
-    chain: 'ethereum' as DappGrant['chain'], chainId: 1, date: 1, host: origin,
+    chain: 'ethereum' as DappGrant['chain'], chainId: 57, date: 1, host: origin,
   };
   const frame = { dapps: { [origin]: grant }, pendingOrigins: [] };
   await port.exclusive(async () => { await port.write(frame); port.publish(frame); });
@@ -1302,7 +1312,7 @@ test('real SDK HD accounts reuse deleted indices and preserve full records acros
     await f.execute({ kind: 'create', label: 'Recreated savings',});
     assert.equal(f.authority.getSnapshot().account?.address, second.address);
     const signed = await signTestTransfer(f.runtime.transfers!, { type: 2, accessList: [], from: second.address,
-      to: '0x1111111111111111111111111111111111111111', chainId: '1', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' }, { assertCurrent: () => undefined, signal: new AbortController().signal });
+      to: '0x1111111111111111111111111111111111111111', chainId: '57', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' }, { assertCurrent: () => undefined, signal: new AbortController().signal });
     const { Transaction } = await import('ethers/transaction');
     assert.equal(Transaction.from(signed.rawTransaction).from, second.address);
     const persisted = JSON.stringify([...f.disk.records]);
@@ -1320,7 +1330,7 @@ test('real SDK HD accounts reuse deleted indices and preserve full records acros
 test('sender-owned records preserve first and additional accounts across selection', async () => {
   const f = await readyAccounts();
   const tx = (from: string) => ({ type: 2 as const, accessList: [], from,
-    to: '0x1111111111111111111111111111111111111111', chainId: '1', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' });
+    to: '0x1111111111111111111111111111111111111111', chainId: '57', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' });
   try {
     const first = await signTestTransfer(f.runtime.transfers!, tx(ADDRESS), { assertCurrent: () => undefined, signal: new AbortController().signal });
     let journal = await f.runtime.transfers!.journal(() => undefined);
@@ -1441,8 +1451,8 @@ async function raceSdk(legacyReplay = false) {
     },
   };
 }
-type TransferTestNetwork = 'ethereum' | 'syscoin-nevm-testnet' | 'zksys-testnet';
-function localTransferRpc(networkId: TransferTestNetwork = 'ethereum', selected: NativeNetworkRegistration = getNativeNetwork(networkId)) {
+type TransferTestNetwork = 'syscoin-nevm' | 'syscoin-nevm-testnet' | 'zksys-testnet';
+function localTransferRpc(networkId: TransferTestNetwork = 'syscoin-nevm', selected: NativeNetworkRegistration = getNativeNetwork(networkId)) {
   const broadcasts: string[] = [];
   const requests: { method: string; params: any[] }[] = [];
   let baseFee = 1n, priorityFee = 1n;
@@ -1502,13 +1512,13 @@ test('activity reset retires saved handles and clears only the selected account 
   const sign = (chainId: string) => signTestTransfer(f.runtime.transfers!, { type: 2, accessList: [], from: ADDRESS, to: ADDRESS,
     chainId, nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' }, { assertCurrent: () => undefined, signal: new AbortController().signal });
   try {
-    const ethereum = await sign('1');
+    const ethereum = await sign('57');
     const first = await f.runtime.transfers!.journal(() => undefined);
     await first.saveSigned(ethereum.rawTransaction);
-    await f.authority.selectNetwork('base', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
-    const base = await sign('8453');
+    await f.authority.selectNetwork('zksys-testnet', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
+    const base = await sign('57057');
     await (await f.runtime.transfers!.journal(() => undefined)).saveSigned(base.rawTransaction);
-    await f.authority.selectNetwork('ethereum', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
+    await f.authority.selectNetwork('syscoin-nevm', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
     const stale = await f.runtime.transfers!.journal(() => undefined);
     let invalidations = 0;
     await f.runtime.resetActivity(() => undefined, () => { invalidations++; });
@@ -1516,7 +1526,7 @@ test('activity reset retires saved handles and clears only the selected account 
     await assert.rejects(stale.load(), /CANCELLED|CONTEXT_CHANGED/);
     assert.equal(await (await f.runtime.transfers!.journal(() => undefined)).load(), null);
     assert.equal(await f.runtime.session.readSelectedAddress(), ADDRESS);
-    await f.authority.selectNetwork('base', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
+    await f.authority.selectNetwork('zksys-testnet', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
     assert.equal((await (await f.runtime.transfers!.journal(() => undefined)).load())!.hash, base.hash);
   } finally { await f.authority.dispose().catch(() => undefined); f.disk.restoreNetwork(); }
 });
@@ -1525,7 +1535,7 @@ test('a failed Activity history clear preserves the pending transaction for a re
   const f = await readyAccounts();
   try {
     const signed = await signTestTransfer(f.runtime.transfers!, { type: 2, accessList: [], from: ADDRESS, to: ADDRESS,
-      chainId: '1', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' },
+      chainId: '57', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' },
       { assertCurrent: () => undefined, signal: new AbortController().signal });
     await (await f.runtime.transfers!.journal(() => undefined)).saveSigned(signed.rawTransaction);
     const before = f.disk.signedValue();
@@ -1546,14 +1556,14 @@ test('activity reset inside signing revokes the result without locking the curre
   try {
     sdk.onSign(() => { reset = f.runtime.resetActivity(() => undefined, () => undefined); });
     await assert.rejects(signTestTransfer(f.runtime.transfers!, { type: 2, accessList: [], from: ADDRESS, to: ADDRESS,
-      chainId: '1', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' }, { assertCurrent: () => undefined, signal: new AbortController().signal }), /CANCELLED/);
+      chainId: '57', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' }, { assertCurrent: () => undefined, signal: new AbortController().signal }), /CANCELLED/);
     assert(reset);
     await reset;
     assert.equal(await f.runtime.session.readSelectedAddress(), ADDRESS);
     assert.equal(await (await f.runtime.transfers!.journal(() => undefined)).load(), null);
     sdk.onSign(() => { throw Error('current signing failed'); });
     await assert.rejects(signTestTransfer(f.runtime.transfers!, { type: 2, accessList: [], from: ADDRESS, to: ADDRESS,
-      chainId: '1', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' }, { assertCurrent: () => undefined, signal: new AbortController().signal }), /OPERATION_FAILED/);
+      chainId: '57', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' }, { assertCurrent: () => undefined, signal: new AbortController().signal }), /OPERATION_FAILED/);
     assert.equal(f.runtime.catalogue.getSnapshot(), null);
     await assert.rejects(f.runtime.session.readSelectedAddress(), /NOT_READY/);
   } finally { sdk.onSign(); await f.authority.dispose().catch(() => undefined); f.disk.restoreNetwork(); }
@@ -1564,7 +1574,7 @@ test('locking an in-flight activity reset preserves its stored records', async (
   const entered = deferredAccount(), release = deferredAccount();
   try {
     const signed = await signTestTransfer(f.runtime.transfers!, { type: 2, accessList: [], from: ADDRESS, to: ADDRESS,
-      chainId: '1', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' }, { assertCurrent: () => undefined, signal: new AbortController().signal });
+      chainId: '57', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' }, { assertCurrent: () => undefined, signal: new AbortController().signal });
     await (await f.runtime.transfers!.journal(() => undefined)).saveSigned(signed.rawTransaction);
     const before = f.disk.signedValue();
     f.disk.onRecord(async (kind, key) => {
@@ -1599,7 +1609,7 @@ test('activity reset drains an interrupted broadcast before clearing local track
   } finally { held.release(); transfers.dispose(); await f.authority.dispose().catch(() => undefined); f.disk.restoreNetwork(); }
 });
 
-for (const networkId of ['ethereum', 'zksys-testnet'] as const) {
+for (const networkId of ['syscoin-nevm', 'zksys-testnet'] as const) {
 test(`${networkId} normal confirmation authenticates without rehydrating accounts`, async () => {
   const sdk = await raceSdk(true), f = await readyAccounts(sdk.loadSdk), network = localTransferRpc(networkId);
   const transfers = new NativeTransfers(f.authority, () => f.runtime.transfers, { rpc: network.rpc });
@@ -1720,7 +1730,7 @@ test('async host guards never authorize account mutation, journal access or a si
     assert.equal(JSON.stringify(f.disk.records.get(WALLET_CATALOGUE_KEY)), before);
     await f.runtime.session.unlock();
     await assert.rejects(f.runtime.transfers!.journal(asynchronousGuard), /CANCELLED/);
-    await assert.rejects(signTestTransfer(f.runtime.transfers!, { type: 2, accessList: [], from: ADDRESS, to: '0x1111111111111111111111111111111111111111', chainId: '1', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' }, { assertCurrent: asynchronousGuard, signal: new AbortController().signal }), /CANCELLED/);
+    await assert.rejects(signTestTransfer(f.runtime.transfers!, { type: 2, accessList: [], from: ADDRESS, to: '0x1111111111111111111111111111111111111111', chainId: '57', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' }, { assertCurrent: asynchronousGuard, signal: new AbortController().signal }), /CANCELLED/);
     assert.equal(JSON.stringify(f.disk.records.get(WALLET_CATALOGUE_KEY)), before);
     assert.equal(f.disk.records.has('native-evm-transfer-v1'), false);
     await new Promise<void>((resolve) => setImmediate(resolve));
@@ -1787,7 +1797,7 @@ test('all EVM contexts preserve SDK HD addresses and all valid EVM registrations
     await f.execute({ kind: 'create', label: 'Savings',});
     const address = f.authority.getSnapshot().account!.address;
     const select = (id: string) => f.authority.selectNetwork(id, f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
-    for (const network of NATIVE_NETWORKS) {
+    for (const network of NATIVE_NETWORKS.filter(isSupportedSyscoinNetwork)) {
       await select(network.id);
       assert.equal(f.authority.getSnapshot().account!.network, network.id);
       assert.equal(f.authority.getSnapshot().account!.address, address);
@@ -1798,7 +1808,7 @@ test('all EVM contexts preserve SDK HD addresses and all valid EVM registrations
     await f.execute({ kind: 'create', label: 'New on NEVM context',});
     const derived = f.authority.getSnapshot().account!.address;
     assert.equal(f.authority.getCatalogue()!.active.networkId, 'syscoin-nevm');
-    await select('ethereum');
+    await select('syscoin-nevm');
     assert.equal(f.authority.getSnapshot().account!.address, derived);
     await select('rollux');
     await f.authority.dispose();
@@ -1818,10 +1828,10 @@ test('installed SDK retains same-address same-nonce Ethereum, NEVM and zkSYS jou
     const transaction = (chainId: string) => ({ type: 2 as const, accessList: [], from: account, to: ADDRESS, chainId,
       nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' });
     const signedByNetwork = new Map<TransferTestNetwork, { rawTransaction: string; hash: string }>();
-    for (const networkId of ['ethereum', 'syscoin-nevm-testnet', 'zksys-testnet'] as const) {
+    for (const networkId of ['syscoin-nevm', 'syscoin-nevm-testnet', 'zksys-testnet'] as const) {
       await f.authority.selectNetwork(networkId, f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
       const chainId = getNativeNetwork(networkId).chainId;
-      const wrongChainId = networkId === 'ethereum' ? '57057' : '1';
+      const wrongChainId = networkId === 'syscoin-nevm' ? '57057' : '1';
       await assert.rejects(signTestTransfer(f.runtime.transfers!, transaction(wrongChainId), { assertCurrent: () => undefined, signal: new AbortController().signal }), /INVALID_INPUT/);
       const signed = await signTestTransfer(f.runtime.transfers!, transaction(chainId), { assertCurrent: () => undefined, signal: new AbortController().signal });
       const parsed = Transaction.from(signed.rawTransaction);
@@ -1833,13 +1843,13 @@ test('installed SDK retains same-address same-nonce Ethereum, NEVM and zkSYS jou
     assert.equal(new Set([...signedByNetwork.values()].map((entry) => entry.hash)).size, 3);
     const stored = JSON.parse(f.disk.signedValue()!);
     assert.equal(stored.version, 1);
-    assert.deepEqual(stored.entries.map((entry: any) => [entry.chainId, entry.nonce]), [['1', 0], ['5700', 0], ['57057', 0]]);
+    assert.deepEqual(stored.entries.map((entry: any) => [entry.chainId, entry.nonce]), [['57', 0], ['5700', 0], ['57057', 0]]);
     await f.authority.dispose();
     let runtime!: KeyringRuntime;
     const reopened = new NativeCustodyAuthority({ async open() { runtime = await f.disk.factory.open() as KeyringRuntime; return runtime; } });
     await reopened.initialize(); await reopened.unlock();
     assert.equal(reopened.getSnapshot().account?.network, 'zksys-testnet');
-    for (const networkId of ['zksys-testnet', 'syscoin-nevm-testnet', 'ethereum'] as const) {
+    for (const networkId of ['zksys-testnet', 'syscoin-nevm-testnet', 'syscoin-nevm'] as const) {
       await reopened.selectNetwork(networkId, reopened.getSnapshot().revision, reopened.getCatalogue()!.revision, () => {});
       const retained = (await (await runtime.transfers!.journal(() => undefined)).load())!;
       assert.equal(retained.hash, signedByNetwork.get(networkId)!.hash);
@@ -1882,7 +1892,7 @@ test(`${networkId} A-B-A cancels a pending quote without adopting its late conte
     await select(networkId);
     const preparing = transfers.prepare(ADDRESS, '0.001'); void preparing.catch(() => undefined);
     await hold.entered;
-    await select('ethereum'); await select(networkId);
+    await select('syscoin-nevm'); await select(networkId);
     hold.release();
     await assert.rejects(preparing, /CANCELLED/);
     assert.equal(transfers.getSnapshot().review, null);
@@ -1899,7 +1909,7 @@ test(`${networkId} synchronous network reentrancy cannot retarget the current sh
     let attempted: ReturnType<NativeCustodyAuthority['selectNetwork']> | undefined;
     const revision = f.authority.getSnapshot().revision;
     sdk.onSign(() => {
-      attempted = f.authority.selectNetwork('ethereum', revision, f.authority.getCatalogue()!.revision, () => {});
+      attempted = f.authority.selectNetwork('syscoin-nevm', revision, f.authority.getCatalogue()!.revision, () => {});
       void attempted.catch(() => undefined);
     });
     await transfers.confirm(await prepareAccountTransfer(transfers), { method: 'device' });
@@ -1925,7 +1935,7 @@ for (const phase of ['journal-write', 'broadcast'] as const) {
       else broadcastHold = network.holdBroadcast();
       const signing = transfers.confirm(review, { method: 'device' }); void signing.catch(() => undefined);
       await (broadcastHold?.entered ?? entered.promise);
-      await select('ethereum'); await select(networkId);
+      await select('syscoin-nevm'); await select(networkId);
       release.resolve(); broadcastHold?.release();
       await assert.rejects(signing, /CANCELLED/);
       f.disk.onRecord();
@@ -1998,14 +2008,14 @@ test('network selection rejects unknown identity and active SDK work before chan
   const sdk = await raceSdk(), f = await readyAccounts(sdk.loadSdk);
   try {
     const before = f.authority.getSnapshot();
-    await assert.rejects(f.execute({ kind: 'select-network', id: 'base' } as any), /INVALID_INPUT/);
+    await assert.rejects(f.execute({ kind: 'select-network', id: 'zksys-testnet' } as any), /INVALID_INPUT/);
     assert.equal(f.authority.getSnapshot(), before);
     await assert.rejects(f.authority.selectNetwork('unknown', before.revision, f.authority.getCatalogue()!.revision, () => {}), /INVALID_INPUT/);
     assert.equal(f.authority.getSnapshot(), before);
     const hold = sdk.hold('password');
     const pending = f.runtime.backup.readPhrase({ method: 'device' });
     await hold.entered;
-    await assert.rejects(f.authority.selectNetwork('base', before.revision, f.authority.getCatalogue()!.revision, () => {}), /BUSY/);
+    await assert.rejects(f.authority.selectNetwork('zksys-testnet', before.revision, f.authority.getCatalogue()!.revision, () => {}), /BUSY/);
     assert.equal(f.authority.getSnapshot(), before);
     hold.release(); await pending;
   } finally { await f.authority.dispose().catch(() => undefined); f.disk.restoreNetwork(); }
@@ -2015,11 +2025,11 @@ test('lost network-context CAS acknowledgement quarantines and cold reopens its 
   const f = await readyAccounts();
   try {
     f.disk.loseCasAcknowledgement();
-    await assert.rejects(f.authority.selectNetwork('arbitrum', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {}), /UNAVAILABLE/);
+    await assert.rejects(f.authority.selectNetwork('syscoin-nevm-testnet', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {}), /UNAVAILABLE/);
     await assert.rejects(f.authority.dispose(), /CLEANUP_FAILED/);
     const reopened = new NativeCustodyAuthority(f.disk.factory);
     await reopened.initialize(); await reopened.unlock();
-    assert.equal(reopened.getSnapshot().account!.network, 'arbitrum');
+    assert.equal(reopened.getSnapshot().account!.network, 'syscoin-nevm-testnet');
     assert.equal(reopened.getSnapshot().account!.address, ADDRESS);
     await reopened.dispose();
   } finally { await f.authority.dispose().catch(() => undefined); f.disk.restoreNetwork(); }
@@ -2035,9 +2045,9 @@ test('network A-B-A cancels held Ethereum journal work without touching its pend
     f.disk.onRecord(async (kind, key) => { if (kind === 'create' && key.startsWith('pali-evm-signed-v1:')) { f.disk.onRecord(); entered.resolve(); await release.promise; } });
     const pending = transfers.confirm(review, { method: 'device' }); void pending.catch(() => undefined);
     await entered.promise;
-    await f.authority.selectNetwork('base', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
-    assert.equal(f.authority.getSnapshot().account?.network, 'base');
-    await f.authority.selectNetwork('ethereum', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
+    await f.authority.selectNetwork('zksys-testnet', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
+    assert.equal(f.authority.getSnapshot().account?.network, 'zksys-testnet');
+    await f.authority.selectNetwork('syscoin-nevm', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
     release.resolve(); await assert.rejects(pending, /CANCELLED/);
     const entry = await (await f.runtime.transfers!.journal(() => undefined)).load();
     assert.equal(entry!.phase, 'signed');
@@ -2054,10 +2064,10 @@ test('account removal checks every chain and keeps all sender-owned transaction 
     await f.execute({ kind: 'create', label: 'Savings',});
     const address = f.authority.getSnapshot().account!.address;
     const sign = async (chainId: string) => signTestTransfer(f.runtime.transfers!, { type: 2, accessList: [], from: address, to: ADDRESS, chainId, nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' }, { assertCurrent: () => undefined, signal: new AbortController().signal });
-    const first = await sign('1'); let journal = await f.runtime.transfers!.journal(() => undefined);
+    const first = await sign('57'); let journal = await f.runtime.transfers!.journal(() => undefined);
     await journal.saveSigned(first.rawTransaction); await journal.transition(first.hash,'nonce-consumed');
-    await f.authority.selectNetwork('syscoin-nevm',f.authority.getSnapshot().revision,f.authority.getCatalogue()!.revision, () => {});
-    const other = await sign('57'); journal = await f.runtime.transfers!.journal(() => undefined);
+    await f.authority.selectNetwork('syscoin-nevm-testnet',f.authority.getSnapshot().revision,f.authority.getCatalogue()!.revision, () => {});
+    const other = await sign('5700'); journal = await f.runtime.transfers!.journal(() => undefined);
     await journal.saveSigned(other.rawTransaction); await journal.transition(other.hash,'attempted');
     await f.execute({ kind:'select',id:'hd:60:0' });
     await assert.rejects(f.execute({kind:'remove',id:'hd:60:1',}),/PENDING_TRANSFER/);
@@ -2069,7 +2079,7 @@ test('account removal checks every chain and keeps all sender-owned transaction 
     await f.execute({kind:'create',label:'Recreated',});
     assert.equal(f.authority.getSnapshot().account!.address,address);
     assert.equal((await (await f.runtime.transfers!.journal(()=>undefined)).load())!.hash,other.hash);
-    await f.authority.selectNetwork('ethereum',f.authority.getSnapshot().revision,f.authority.getCatalogue()!.revision, () => {});
+    await f.authority.selectNetwork('syscoin-nevm',f.authority.getSnapshot().revision,f.authority.getCatalogue()!.revision, () => {});
     assert.equal((await (await f.runtime.transfers!.journal(()=>undefined)).load())!.hash,first.hash);
   } finally { await f.authority.dispose().catch(()=>undefined); f.disk.restoreNetwork(); }
 });
@@ -2131,7 +2141,7 @@ test('an ambiguous journal acknowledgement after background lock cannot be unloc
 test('fresh runtime validates the complete retained container before publishing ready', async () => {
   const f = await readyAccounts();
   try {
-    const tx = { type: 2 as const, accessList: [], from: ADDRESS, to: '0x1111111111111111111111111111111111111111', chainId: '1', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' };
+    const tx = { type: 2 as const, accessList: [], from: ADDRESS, to: '0x1111111111111111111111111111111111111111', chainId: '57', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' };
     const signed = await signTestTransfer(f.runtime.transfers!, tx, { assertCurrent: () => undefined, signal: new AbortController().signal });
     await (await f.runtime.transfers!.journal(() => undefined)).saveSigned(signed.rawTransaction);
     const row = JSON.parse(f.disk.signedValue()!);
@@ -2151,7 +2161,7 @@ test('journal quarantine rejects every later secret operation on the same runtim
   const f = await readyAccounts();
   try {
     const exportScope = selectedKeyScope(f);
-    const tx = { type: 2 as const, accessList: [], from: ADDRESS, to: '0x1111111111111111111111111111111111111111', chainId: '1', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' };
+    const tx = { type: 2 as const, accessList: [], from: ADDRESS, to: '0x1111111111111111111111111111111111111111', chainId: '57', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' };
     const signed = await signTestTransfer(f.runtime.transfers!, tx, { assertCurrent: () => undefined, signal: new AbortController().signal });
     const journal = await f.runtime.transfers!.journal(() => undefined);
     await journal.saveSigned(signed.rawTransaction);
@@ -2181,7 +2191,7 @@ test('journal quarantine rejects every later secret operation on the same runtim
 test('journal ambiguity retires an already-running secret operation before it returns recovery words', async () => {
   const sdk = await raceSdk(), f = await readyAccounts(sdk.loadSdk);
   try {
-    const signed = await signTestTransfer(f.runtime.transfers!, { type: 2, accessList: [], from: ADDRESS, to: '0x1111111111111111111111111111111111111111', chainId: '1', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' }, { assertCurrent: () => undefined, signal: new AbortController().signal });
+    const signed = await signTestTransfer(f.runtime.transfers!, { type: 2, accessList: [], from: ADDRESS, to: '0x1111111111111111111111111111111111111111', chainId: '57', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' }, { assertCurrent: () => undefined, signal: new AbortController().signal });
     const journal = await f.runtime.transfers!.journal(() => undefined);
     await journal.saveSigned(signed.rawTransaction);
     const hold = sdk.hold('password');
@@ -2210,10 +2220,10 @@ test('native token capability uses authenticated account/network, preserves rest
     await f.execute({ kind: 'select', id: 'hd:60:0' });
     assert.deepEqual((await f.runtime.tokens!.load(() => undefined)).items, [token]);
     const catalogue = f.authority.getCatalogue()!;
-    await f.authority.selectNetwork('base', f.authority.getSnapshot().revision, catalogue.revision, () => {});
+    await f.authority.selectNetwork('zksys-testnet', f.authority.getSnapshot().revision, catalogue.revision, () => {});
     assert.deepEqual((await f.runtime.tokens!.load(() => undefined)).items, []);
     const base = f.authority.getCatalogue()!;
-    await f.authority.selectNetwork('ethereum', f.authority.getSnapshot().revision, base.revision, () => {});
+    await f.authority.selectNetwork('syscoin-nevm', f.authority.getSnapshot().revision, base.revision, () => {});
     assert.deepEqual((await f.runtime.tokens!.load(() => undefined)).items, [token]);
   } finally { await f.authority.dispose().catch(() => undefined); f.disk.restoreNetwork(); }
 });
@@ -2228,14 +2238,14 @@ test('connection token metadata reads the granted account without selecting, aut
     const before = f.authority.getSnapshot(), catalogue = f.authority.getCatalogue(), records = structuredClone([...f.disk.records]);
     const credentials = f.disk.authorizationChecks;
     assert.equal(host.context().activeAccountId, 'hd:60:1');
-    assert.deepEqual((await host.readWalletTokenInventory!('hd:60:0', 'ethereum', () => undefined)).items, [token]);
-    assert.deepEqual((await host.readWalletTokenInventory!('hd:60:1', 'ethereum', () => undefined)).items, []);
-    await assert.rejects(host.readWalletTokenInventory!('missing', 'ethereum', () => undefined), /CANCELLED/);
-    await assert.rejects(host.readWalletTokenInventory!('hd:60:0', 'base', () => undefined), /CANCELLED/);
+    assert.deepEqual((await host.readWalletTokenInventory!('hd:60:0', 'syscoin-nevm', () => undefined)).items, [token]);
+    assert.deepEqual((await host.readWalletTokenInventory!('hd:60:1', 'syscoin-nevm', () => undefined)).items, []);
+    await assert.rejects(host.readWalletTokenInventory!('missing', 'syscoin-nevm', () => undefined), /CANCELLED/);
+    await assert.rejects(host.readWalletTokenInventory!('hd:60:0', 'zksys-testnet', () => undefined), /CANCELLED/);
     assert.equal(f.authority.getSnapshot(), before); assert.equal(f.authority.getCatalogue(), catalogue);
     assert.equal(f.disk.authorizationChecks, credentials); assert.deepEqual([...f.disk.records], records);
     f.disk.onRecord(async (kind, key) => { if (kind === 'get' && key === 'native-token-registry-v1') { entered.resolve(); await release.promise; } });
-    const read = host.readWalletTokenInventory!('hd:60:0', 'ethereum', () => undefined);
+    const read = host.readWalletTokenInventory!('hd:60:0', 'syscoin-nevm', () => undefined);
     await entered.promise; f.authority.lock(); release.resolve();
     await assert.rejects(read, /CANCELLED|NOT_READY/);
   } finally { release.resolve(); f.disk.onRecord(); await f.authority.dispose().catch(() => undefined); f.disk.restoreNetwork(); }
@@ -2250,13 +2260,13 @@ test('scoped portfolio inventory reads only the selected account on an inactive 
     for (let index = 1; index < 15; index++) await f.execute({ kind: 'create', label: `Account ${index + 1}` });
     await f.execute({ kind: 'select', id: 'hd:60:0' });
     let catalogue = f.authority.getCatalogue()!;
-    await f.authority.selectNetwork('base', f.authority.getSnapshot().revision, catalogue.revision, () => {});
+    await f.authority.selectNetwork('zksys-testnet', f.authority.getSnapshot().revision, catalogue.revision, () => {});
     const inventory = await f.runtime.tokens!.load(() => undefined);
     await f.runtime.tokens!.add(inventory.revision, baseToken, () => undefined);
     catalogue = f.authority.getCatalogue()!;
-    await f.authority.selectNetwork('ethereum', f.authority.getSnapshot().revision, catalogue.revision, () => {});
+    await f.authority.selectNetwork('syscoin-nevm', f.authority.getSnapshot().revision, catalogue.revision, () => {});
     const before = f.authority.getSnapshot(), publicCatalogue = f.authority.getCatalogue()!;
-    const base = publicCatalogue.networks.find(entry => entry.id === 'base')!;
+    const base = publicCatalogue.networks.find(entry => entry.id === 'zksys-testnet')!;
     const target = { accountId: 'hd:60:0', address: before.account!.address, networkId: base.id, registrationHash: base.registrationHash };
     const records = structuredClone([...f.disk.records]), credentials = f.disk.authorizationChecks;
     assert.equal(publicCatalogue.accounts.length, 15);
@@ -2267,10 +2277,10 @@ test('scoped portfolio inventory reads only the selected account on an inactive 
     assert.equal(f.disk.authorizationChecks, credentials);
     const activity = f.runtime.activity!.forScope!(target, () => undefined);
     const activitySnapshot = await activity.load(() => undefined);
-    assert.equal(activitySnapshot.scope.network.id, 'base');
+    assert.equal(activitySnapshot.scope.network.id, 'zksys-testnet');
     assert.equal(activitySnapshot.scope.address, ADDRESS);
     assert.deepEqual(activitySnapshot.assets, [{ chainId: Number(base.chainId), ...baseToken }]);
-    assert.deepEqual((await f.runtime.activity!.load(() => undefined)).assets, [{ chainId: 1, ...ethToken }]);
+    assert.deepEqual((await f.runtime.activity!.load(() => undefined)).assets, [{ chainId: 57, ...ethToken }]);
     assert.equal(f.authority.getSnapshot(), before);
     assert.deepEqual([...f.disk.records], records);
     await assert.rejects(f.runtime.tokens!.loadScoped!({ ...target, accountId: 'hd:60:1' }, () => undefined), /CANCELLED/);
@@ -2284,8 +2294,8 @@ test('scoped activity includes an inactive-network retained pending transaction 
   const f = await readyAccounts();
   try {
     let catalogue = f.authority.getCatalogue()!;
-    await f.authority.selectNetwork('base', f.authority.getSnapshot().revision, catalogue.revision, () => {});
-    const base = f.authority.getCatalogue()!.networks.find(network => network.id === 'base')!;
+    await f.authority.selectNetwork('zksys-testnet', f.authority.getSnapshot().revision, catalogue.revision, () => {});
+    const base = f.authority.getCatalogue()!.networks.find(network => network.id === 'zksys-testnet')!;
     const signed = await signTestTransfer(f.runtime.transfers!, { type: 2, accessList: [], from: ADDRESS,
       to: '0x1111111111111111111111111111111111111111', chainId: base.chainId, nonce: '0', value: '1',
       gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' },
@@ -2293,7 +2303,7 @@ test('scoped activity includes an inactive-network retained pending transaction 
     const journal = await f.runtime.transfers!.journal(() => undefined);
     await journal.saveSigned(signed.rawTransaction);
     catalogue = f.authority.getCatalogue()!;
-    await f.authority.selectNetwork('ethereum', f.authority.getSnapshot().revision, catalogue.revision, () => {});
+    await f.authority.selectNetwork('syscoin-nevm', f.authority.getSnapshot().revision, catalogue.revision, () => {});
     const before = f.authority.getSnapshot(), records = structuredClone([...f.disk.records]);
     const scoped = f.runtime.activity!.forScope!({ accountId: 'hd:60:0', address: ADDRESS,
       networkId: base.id, registrationHash: base.registrationHash }, () => undefined);
@@ -2369,7 +2379,7 @@ test('HD key reveal uses real SDK across registered networks and recreated nonze
   const f = await readyAccounts(), flow = new HdKeyExportFlow(f.authority, () => testHdKeyExportRuntime(f.runtime.keyExport!));
   try {
     const key0 = HDNodeWallet.fromPhrase(PHRASE, undefined, "m/44'/60'/0'/0/0").privateKey;
-    for (const n of NATIVE_NETWORKS) {
+    for (const n of NATIVE_NETWORKS.filter(isSupportedSyscoinNetwork)) {
       if (n.id !== f.authority.getCatalogue()!.active.networkId)
         await f.authority.selectNetwork(n.id, f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
       const before = JSON.stringify([...f.disk.records]), shown = await flow.begin();
@@ -2393,13 +2403,14 @@ test('UTXO HD reveal returns the selected SDK account key and clears on network 
   const f = await readyAccounts(), flow = new HdKeyExportFlow(f.authority, () => testHdKeyExportRuntime(f.runtime.keyExport!));
   try {
     let previous: string | undefined;
-    for (const network of UTXO_NETWORKS) {
+    for (const network of UTXO_NETWORKS.filter(isSupportedSyscoinNetwork)) {
       await f.authority.selectNetwork(network.id, f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
       if (previous) assert.equal(flow.isCurrent(previous), false);
+      await f.execute({kind:'create-legacy',label:'BIP84 export'});
       const before = JSON.stringify([...f.disk.records]);
       const shown = await flow.begin();
       assert(shown.privateKey.startsWith(network.testnet ? 'vprv' : 'zprv'));
-      assert.equal(shown.accountId, `hd:${network.slip44}:0`);
+      assert.equal(shown.accountId, `hd:${network.slip44}:1`);
       assert.equal(shown.address, f.authority.getSnapshot().account?.address);
       assert.equal(flow.isCurrent(shown.id), true);
       assert.equal(JSON.stringify([...f.disk.records]), before);
@@ -2417,10 +2428,11 @@ test('UTXO HD reveal rejects a valid extended key for a different account', asyn
   try {
     const network = UTXO_NETWORKS[0]!;
     await f.authority.selectNetwork(network.id, f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
-    await f.execute({ kind: 'create', label: 'Another account',});
+    await f.execute({kind:'create-legacy',label:'First BIP84 key'});
+    await f.execute({kind:'create-legacy',label:'Another BIP84 key'});
     const shown = await flow.begin();
-    assert.equal(shown.accountId, `hd:${network.slip44}:1`);
-    await f.execute({ kind: 'select', id: `hd:${network.slip44}:0` });
+    assert.equal(shown.accountId, `hd:${network.slip44}:2`);
+    await f.execute({ kind: 'select', id: `hd:${network.slip44}:1` });
     assert.equal(flow.isCurrent(shown.id), false);
     sdk.setExportResult(shown.privateKey);
     await assert.rejects(flow.begin(), /^Error: KEY_EXPORT_UNAVAILABLE$/);
@@ -2502,7 +2514,7 @@ for (const phase of ['password', 'credential-read', 'export-before', 'export-aft
       await assert.rejects(flow.begin(), /BUSY/);
       await assert.rejects(f.runtime.backup.readPhrase({ method: 'device' }), /BUSY/);
       await assert.rejects(signTestTransfer(f.runtime.transfers!, { type: 2, accessList: [], from: ADDRESS,
-        to: '0x1111111111111111111111111111111111111111', chainId: '1', nonce: '0', value: '1',
+        to: '0x1111111111111111111111111111111111111111', chainId: '57', nonce: '0', value: '1',
         gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' }, { assertCurrent: () => undefined, signal: new AbortController().signal }), /BUSY/);
       await assert.rejects(f.execute({ kind: 'create', label: 'Must not start',}), /BUSY/);
       f.authority.lock(); await assert.rejects(f.authority.unlock(), /OPERATION_FAILED|BUSY/);
@@ -2519,8 +2531,8 @@ test('HD key presentation expires on network/account A-B-A, reentrant clear and 
   const unsubscribe = flow.onClear(() => attempts.push(flow.begin().catch((error: Error) => error.message)));
   try {
     const first = await flow.begin(); assert.deepEqual(await Promise.all(attempts), ['BUSY']); unsubscribe();
-    await f.authority.selectNetwork('base', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
-    await f.authority.selectNetwork('ethereum', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
+    await f.authority.selectNetwork('zksys-testnet', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
+    await f.authority.selectNetwork('syscoin-nevm', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
     assert.equal(flow.isCurrent(first.id), false);
     await f.execute({ kind: 'create', label: 'Second',}); const second = await flow.begin();
     await f.execute({ kind: 'select', id: 'hd:60:0' }); await f.execute({ kind: 'select', id: 'hd:60:1' }); assert.equal(flow.isCurrent(second.id), false);
@@ -2534,7 +2546,7 @@ test('HD key recovery leaves an unconfirmed backup marker and stored records unc
   try {
     await runtime.session.importWallet(PHRASE); const c = runtime.catalogue.getSnapshot()!, before = JSON.stringify([...disk.records]);
     const key = await readTestSelectedKey(runtime, { authorityRevision: 0, catalogueRevision: c.revision,
-      accountId: 'hd:60:0', index: 0, address: ADDRESS, networkId: 'ethereum', registrationHash: getNativeNetwork('ethereum').registrationHash }, () => undefined);
+      accountId: 'hd:60:0', index: 0, address: ADDRESS, networkId: 'syscoin-nevm', registrationHash: getNativeNetwork('syscoin-nevm').registrationHash }, () => undefined);
     assert.equal(key, HDNodeWallet.fromPhrase(PHRASE, undefined, "m/44'/60'/0'/0/0").privateKey);
     assert.equal(JSON.stringify([...disk.records]), before);
     assert.deepEqual(await runtime.storage.readState(), { presence: 'existing', backup: 'unconfirmed' });
@@ -2646,7 +2658,7 @@ test('installed SDK imported accounts persist AEAD, cold-reopen and sign/export 
     assert.equal(saved.includes(IMPORTED_TEST_KEY), false); assert.equal(saved.includes('xprv'), true, 'full private SDK records retain encrypted xprv');
     assert.equal(saved.includes('ciphertext'), true);
     assert.equal(JSON.stringify(f.authority.getCatalogue()).includes('ciphertext'), false);
-    for (const network of ['ethereum', 'syscoin-nevm-testnet', 'zksys-testnet'] as const) {
+    for (const network of ['syscoin-nevm', 'syscoin-nevm-testnet', 'zksys-testnet'] as const) {
       await f.authority.selectNetwork(network, f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
       const tx = { type: 2 as const, accessList: [], from: importedAddress(), to: ADDRESS, chainId: getNativeNetwork(network).chainId,
         nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' };
@@ -2698,7 +2710,7 @@ test('SDK imported gap reuse retains the higher account through cold reopen, exp
       const flow: HdKeyExportFlow = new HdKeyExportFlow(reopened, () => runtime.keyExport && testHdKeyExportRuntime(runtime.keyExport));
       try { assert.equal((await flow.begin()).privateKey, key); } finally { flow.dispose(); }
       const signed = await signTestTransfer(runtime.transfers!, { type: 2, accessList: [], from: importedAddress(key), to: ADDRESS,
-        chainId: '1', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' }, { assertCurrent: () => undefined, signal: new AbortController().signal });
+        chainId: '57', nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' }, { assertCurrent: () => undefined, signal: new AbortController().signal });
       assert.equal(Transaction.from(signed.rawTransaction).from, importedAddress(key));
     }
     assert.deepEqual((f.disk.records.get(WALLET_CATALOGUE_KEY) as NativeAccountRecord).groups[0]!.accounts.Imported[1], retained);
@@ -2811,10 +2823,10 @@ test('imported removal checks every chain, archives terminal rows, and never con
   try {
     const rawFor = async (address: string, chainId: string) => signTestTransfer(f.runtime.transfers!, { type: 2, accessList: [], from: address,
       to: ADDRESS, chainId, nonce: '0', value: '1', gasLimit: '21000', data: '0x', maxFeePerGas: '2', maxPriorityFeePerGas: '1' }, { assertCurrent: () => undefined, signal: new AbortController().signal });
-    const hd = await rawFor(ADDRESS, '1'); await (await f.runtime.transfers!.journal(() => undefined)).saveSigned(hd.rawTransaction);
+    const hd = await rawFor(ADDRESS, '57'); await (await f.runtime.transfers!.journal(() => undefined)).saveSigned(hd.rawTransaction);
     const hdHash = hd.hash;
     await importTestKey(f);
-    const first = await rawFor(importedAddress(), '1'); let journal = await f.runtime.transfers!.journal(() => undefined);
+    const first = await rawFor(importedAddress(), '57'); let journal = await f.runtime.transfers!.journal(() => undefined);
     await journal.saveSigned(first.rawTransaction); await journal.transition(first.hash, 'nonce-consumed');
     await f.authority.selectNetwork('syscoin-nevm-testnet', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
     const second = await rawFor(importedAddress(), '5700'); journal = await f.runtime.transfers!.journal(() => undefined);
@@ -2826,13 +2838,13 @@ test('imported removal checks every chain, archives terminal rows, and never con
     await f.execute({ kind: 'select', id: 'hd:60:0' });
     await f.execute({ kind: 'remove', id: 'imported:60:0',});
     assert.equal(f.disk.records.has('native-evm-transfer-v1:imported:60:0'), false);
-    await f.authority.selectNetwork('ethereum',f.authority.getSnapshot().revision,f.authority.getCatalogue()!.revision, () => {});
+    await f.authority.selectNetwork('syscoin-nevm',f.authority.getSnapshot().revision,f.authority.getCatalogue()!.revision, () => {});
     assert.equal((await (await f.runtime.transfers!.journal(() => undefined)).load())!.hash, hdHash);
     assert.equal(f.disk.signedValue()!.includes(first.hash), true, 'removed-account signed bytes stay retained');
   } finally { await f.authority.dispose(); f.disk.restoreNetwork(); }
 });
 
-test('explicit same-chain RPC edits preserve tokens, signed records and cold unlock', async () => {
+test('an unrecognized RPC endpoint is refused while tokens and signed records survive unlock', async () => {
   const f = await readyAccounts(loadLegacyReplaySdk), originalRpc = localTransferRpc();
   const first = new NativeTransfers(f.authority, () => f.runtime.transfers, { rpc: originalRpc.rpc });
   try {
@@ -2841,8 +2853,9 @@ test('explicit same-chain RPC edits preserve tokens, signed records and cold unl
     const review = await prepareAccountTransfer(first);
     await first.confirm(review, { method: 'device' });
     const original = originalRpc.broadcasts[0]!;
-    const registration = createNativeNetwork({ ...getNativeNetwork('ethereum'), name: 'My Ethereum provider', rpcUrl: 'https://changed.example/rpc' });
-    await f.authority.manageNetwork({ kind: 'save-network', registration }, f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision);
+    const registration = createNativeNetwork({ ...getNativeNetwork('syscoin-nevm'), name: 'My Ethereum provider', rpcUrl: 'https://changed.example/rpc' });
+    await assert.rejects(f.authority.manageNetwork({ kind: 'save-network', registration }, f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision), /OPERATION_FAILED/);
+    if (f.authority.getSnapshot().phase !== 'ready') await f.authority.unlock();
     assert.equal((await f.runtime.tokens!.load(() => undefined)).items[0]!.contractAddress, token.contractAddress);
     assert.equal((await (await f.runtime.transfers!.journal(() => undefined)).load())!.rawTransaction, original);
     f.authority.lock(); await f.authority.unlock();
@@ -2854,7 +2867,7 @@ test('explicit same-chain RPC edits preserve tokens, signed records and cold unl
 test('shared SDK signing snapshots the approved envelope before queued work', async () => {
   const sdk = await raceSdk(), f = await readyAccounts(sdk.loadSdk);
   try {
-    const transaction = { type: 2 as const, accessList: [], from: ADDRESS, to: '0x1111111111111111111111111111111111111111', chainId: '1', nonce: '0', value: '123', gasLimit: '21000', data: '0x', maxFeePerGas: '3', maxPriorityFeePerGas: '1' };
+    const transaction = { type: 2 as const, accessList: [], from: ADDRESS, to: '0x1111111111111111111111111111111111111111', chainId: '57', nonce: '0', value: '123', gasLimit: '21000', data: '0x', maxFeePerGas: '3', maxPriorityFeePerGas: '1' };
     const before = [sdk.unlocks, sdk.hydrations, f.disk.credentialPort.secretReads, f.disk.credentialPort.authorizations];
     const signing = signTestTransfer(f.runtime.transfers!, transaction, { assertCurrent: () => undefined, signal: new AbortController().signal });
     transaction.to = '0x2222222222222222222222222222222222222222';
@@ -2874,7 +2887,7 @@ for (const boundary of ['queued', 'sdk-guard'] as const) {
     try {
       const before = [sdk.unlocks, sdk.hydrations];
       sdk.onSign(() => { signatures++; if (boundary === 'sdk-guard') f.authority.lock(); });
-      const signing = signTestTransfer(f.runtime.transfers!, { type: 2, accessList: [], from: ADDRESS, to: '0x1111111111111111111111111111111111111111', chainId: '1', nonce: '0', value: '123', gasLimit: '21000', data: '0x', maxFeePerGas: '3', maxPriorityFeePerGas: '1' }, { assertCurrent: () => undefined, signal: new AbortController().signal });
+      const signing = signTestTransfer(f.runtime.transfers!, { type: 2, accessList: [], from: ADDRESS, to: '0x1111111111111111111111111111111111111111', chainId: '57', nonce: '0', value: '123', gasLimit: '21000', data: '0x', maxFeePerGas: '3', maxPriorityFeePerGas: '1' }, { assertCurrent: () => undefined, signal: new AbortController().signal });
       if (boundary === 'queued') f.authority.lock();
       await assert.rejects(signing, /CANCELLED/);
       assert.equal(signatures, boundary === 'queued' ? 0 : 1);
@@ -3064,7 +3077,7 @@ test('connection transactions use real SDK signing and durable shared submission
       (await connectionFixtureFetch(_url, { ...init, body: JSON.stringify(request) })).json())));
     const { id, method, params } = JSON.parse(String(init?.body));
     let result: unknown;
-    if (method === 'eth_chainId') result = '0x1';
+    if (method === 'eth_chainId') result = '0x39';
     else if (method === 'eth_getTransactionCount') result = params[1] === 'pending' ? pendingNonce : '0x0';
     else if (method === 'eth_getBalance') result = '0x10000000000000000';
     else if (method === 'eth_getBlockByNumber') result = { number: params[0] === 'latest' ? '0x10' : params[0], hash: `0x${'aa'.repeat(32)}`, gasLimit: '0x1c9c380', baseFeePerGas: '0x1' };
@@ -3117,8 +3130,8 @@ test('connection transactions use real SDK signing and durable shared submission
     scope.approval.dispose();
     await f.authority.unlock();
     const origin = 'https://app.example', bundleId = host.calls.generateWalletBundleId(), reservationId = 'reservation', submissionId = 'submission';
-    await host.calls.reserveSendCallsBundle(origin, bundleId, { atomic: false, smartAccount: false, chainId: 1 }, reservationId, ADDRESS);
-    await host.calls.recordSendCallsBundle(origin, bundleId, { atomic: false, smartAccount: false, chainId: 1,
+    await host.calls.reserveSendCallsBundle(origin, bundleId, { atomic: false, smartAccount: false, chainId: 57 }, reservationId, ADDRESS);
+    await host.calls.recordSendCallsBundle(origin, bundleId, { atomic: false, smartAccount: false, chainId: 57,
       reservationId, submissionId, submissionStarted: true, txHashes: [] });
     assertBundleAdmission = async (hash) => {
       const bundle = await host.calls.getStoredSendCallsBundle(origin, bundleId);
@@ -3152,7 +3165,7 @@ for (const outcome of ['sign', 'reject', 'transaction-sign', 'transaction-reject
     const { id, method, params } = JSON.parse(String(init?.body));
     let result: unknown;
     if (method === 'eth_chainId') {
-      result = '0x1';
+      result = '0x39';
       if (outcome === 'transaction-preflight-retry' && preflightFailures === 0 && retainedEntries() === 1) {
         preflightFailures++;
         result = '0x2';
@@ -3187,7 +3200,7 @@ for (const outcome of ['sign', 'reject', 'transaction-sign', 'transaction-reject
       binding: { origin, peerPublicKey: 'e'.repeat(64), topic: 'e'.repeat(64) },
       metadata: { name: 'Authorized app', description: '', url: origin, icons: [] },
       expiry: Math.floor(Date.now() / 1000) + 3600,
-      namespaces: { eip155: { accounts: [`eip155:1:${ADDRESS}`], chains: ['eip155:1'], methods: ['personal_sign', 'eth_sendTransaction'], events: [] } },
+      namespaces: { eip155: { accounts: [`eip155:57:${ADDRESS}`], chains: ['eip155:57'], methods: ['personal_sign', 'eth_sendTransaction'], events: [] } },
     };
     let event!: (value: WalletConnectTransportEvent) => void;
     const responses: WalletConnectResponse[] = [];
@@ -3217,7 +3230,7 @@ for (const outcome of ['sign', 'reject', 'transaction-sign', 'transaction-reject
       },
     });
     for (let i = 0; i < 20 && !controller.view.getSnapshot().sessions.length; i++) await new Promise<void>(resolve => setImmediate(resolve));
-    event({ type: 'request', request: { freshness: 'fresh', id: 42, expiresAt: Date.now() + 60000, session, chainId: 'eip155:1', method: transaction ? 'eth_sendTransaction' : 'personal_sign', params: transaction ? [{ from: ADDRESS, to: `0x${'22'.repeat(20)}`, value: '0x1' }] : ['Hello', ADDRESS], verification: { validation: 'VALID', isScam: false } } });
+    event({ type: 'request', request: { freshness: 'fresh', id: 42, expiresAt: Date.now() + 60000, session, chainId: 'eip155:57', method: transaction ? 'eth_sendTransaction' : 'personal_sign', params: transaction ? [{ from: ADDRESS, to: `0x${'22'.repeat(20)}`, value: '0x1' }] : ['Hello', ADDRESS], verification: { validation: 'VALID', isScam: false } } });
     for (let i = 0; i < 20 && controller.view.getSnapshot().signingReview?.busy !== false; i++) await new Promise<void>(resolve => setImmediate(resolve));
     const review = controller.view.getSnapshot().signingReview;
     assert(review?.needsAccountSwitch);
@@ -3436,7 +3449,7 @@ test('Trezor runtime uses shared allocation, preserves records on unlock and sig
     assert(saved.address); assert(!JSON.stringify(saved).includes('xprv'));
     owner.lock(); await owner.unlock();
     assert.equal(owner.getCatalogue()!.active.accountId, saved.id);
-    const prepared = { type: 2 as const, accessList: [], from: saved.address, to: '0x' + '22'.repeat(20), chainId: '1',
+    const prepared = { type: 2 as const, accessList: [], from: saved.address, to: '0x' + '22'.repeat(20), chainId: '57',
       nonce: '9', value: '123', gasLimit: '25200', data: '0x', maxFeePerGas: '3', maxPriorityFeePerGas: '1' };
     const signed = await signTestTransfer(runtime.transfers!, prepared, { signal: new AbortController().signal, assertCurrent() {} });
     const parsed = Transaction.from(signed.rawTransaction);
@@ -3444,13 +3457,13 @@ test('Trezor runtime uses shared allocation, preserves records on unlock and sig
     assert.equal(parsed.hash, signed.hash);
     assert.equal(runtime.trezor.getSnapshot(), runtime.trezor.getSnapshot());
     let broadcasts = 0;
-    const rpc = new NativeTransferRpc({ networkId: 'ethereum', fetch: async function hardwareTransferFetch(_url, init): Promise<Response> {
+    const rpc = new NativeTransferRpc({ networkId: 'syscoin-nevm', fetch: async function hardwareTransferFetch(_url, init): Promise<Response> {
       const payload = JSON.parse(String(init.body));
       if(Array.isArray(payload))return Response.json(await Promise.all(payload.map(async row=>(await hardwareTransferFetch(_url,{...init,body:JSON.stringify(row)})).json())));
       const request = JSON.parse(String(init.body));
       const result = await (async () => {
         switch (request.method) {
-          case 'eth_chainId': return '0x1';
+          case 'eth_chainId': return '0x39';
           case 'eth_getTransactionCount': return '0x0';
           case 'eth_getBalance': return '0x10000000000000000';
           case 'eth_gasPrice': return '0x2';
@@ -3484,7 +3497,7 @@ test('Trezor runtime uses shared allocation, preserves records on unlock and sig
 });
 
 test('Trezor dapp host adopts only its owned SDK transfer and preserves signed bytes after a lost reply', async () => {
-  const fixture = trezorFixtureSessions(), rpc = hardwareDappRpc();
+  const fixture = trezorFixtureSessions(), rpc = hardwareDappRpc(57);
   const disk = memoryDisk(undefined, undefined, rpc.fetch, fixture.sessions);
   const runtime = await disk.factory.open() as KeyringRuntime;
   const owner = new NativeCustodyAuthority({ async open() { return runtime; } });
@@ -3496,7 +3509,7 @@ test('Trezor dapp host adopts only its owned SDK transfer and preserves signed b
     const host = await runtime.openConnectionHost(), account = host.context().accounts.find(value => value.id === host.context().activeAccountId)!;
     assert.equal(account.type, 'Trezor');
     const typed = { types: { EIP712Domain: [{ name: 'chainId', type: 'uint256' }], Message: [{ name: 'text', type: 'string' }] },
-      primaryType: 'Message', domain: { chainId: 1 }, message: { text: 'Public Trezor dapp fixture' } };
+      primaryType: 'Message', domain: { chainId: 57 }, message: { text: 'Public Trezor dapp fixture' } };
     for (const method of ['personal_sign', 'eth_signTypedData_v3', 'eth_signTypedData_v4'] as const) {
       const request = readDappMessageRequest(method, method === 'personal_sign' ? ['0x6162', account.address] : [account.address, typed], account.address)!;
       const input = approveHardwareDappRequest(owner, host, request);
@@ -3521,7 +3534,7 @@ test('Trezor dapp host adopts only its owned SDK transfer and preserves signed b
       await assert.rejects(review.submit(() => undefined, hash => { rpc.reports.push(hash); }, { kind: 'transaction' }));
       assert.equal(fixture.signatures(), 4); assert.equal(rpc.rawTransactions.length, 1);
       const raw = rpc.rawTransactions[0]!, transaction = Transaction.from(raw);
-      assert.equal(transaction.from, account.address); assert.equal(transaction.chainId, 1n);
+      assert.equal(transaction.from, account.address); assert.equal(transaction.chainId, 57n);
       assert.equal(transaction.data, '0x6000');
       assert.equal((await (await runtime.transfers!.journal(() => undefined)).load(keccak256(raw)))?.rawTransaction, raw);
       await assert.rejects(review.submit(() => undefined, () => assert.fail('cannot repeat retired review'), { kind: 'transaction' }), /REVIEW_REQUIRED/);
@@ -3532,7 +3545,7 @@ test('Trezor dapp host adopts only its owned SDK transfer and preserves signed b
 });
 
 test('retired Trezor dapp request drains its exact job without offering ordinary transfer resume', async () => {
-  const fixture = trezorFixtureSessions(), rpc = hardwareDappRpc();
+  const fixture = trezorFixtureSessions(), rpc = hardwareDappRpc(57);
   const disk = memoryDisk(undefined, undefined, rpc.fetch, fixture.sessions);
   const runtime = await disk.factory.open() as KeyringRuntime;
   const owner = new NativeCustodyAuthority({ async open() { return runtime; } });
@@ -3629,10 +3642,10 @@ for (const failure of ['none', 'retirement', 'cancellation']) test(`Trezor runti
   try {
     await owner.initialize(); await owner.importPhrase(PHRASE);
     await runtime.backup.confirm(await runtime.backup.fingerprint()); await owner.refreshAuthenticatedMetadata();
-    await owner.selectNetwork('bitcoin', owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => {});
-    await runtime.trezor.startImport('Bitcoin Trezor');
-    await owner.manageAccounts({ kind: 'import-trezor', label: 'Bitcoin Trezor' }, owner.getSnapshot().revision, owner.getCatalogue()!.revision);
-    assert.equal(owner.getCatalogue()!.active.accountId, 'trezor:0:0');
+    await owner.selectNetwork('syscoin', owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => {});
+    await runtime.trezor.startImport('Syscoin Trezor');
+    await owner.manageAccounts({ kind: 'import-trezor', label: 'Syscoin Trezor' }, owner.getSnapshot().revision, owner.getCatalogue()!.revision);
+    assert.equal(owner.getCatalogue()!.active.accountId, 'trezor:57:0');
     const calls = fixture.paths.length;
     await runtime.openUtxoSend!(() => undefined);
     await runtime.trezor.cancel();
@@ -3674,7 +3687,7 @@ test('Trezor Activity reconciles UTXO status without Suite, signing or broadcast
   }
   const statusRequested = Promise.withResolvers<void>();
   let broadcasts = 0;
-  const network = getUtxoNetwork('bitcoin');
+  const network = getUtxoNetwork('syscoin');
   const disk = memoryDisk(async () => ({ ...sdk, HostKeyring: Host }), undefined, undefined, fixture.sessions,
     async (url, init) => {
       if (String(url).startsWith(network.endpoint + '/api/v2/tx/')) {
@@ -3699,9 +3712,9 @@ test('Trezor Activity reconciles UTXO status without Suite, signing or broadcast
   try {
     await owner.initialize(); await owner.importPhrase(PHRASE);
     await runtime.backup.confirm(await runtime.backup.fingerprint()); await owner.refreshAuthenticatedMetadata();
-    await owner.selectNetwork('bitcoin', owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => {});
-    await runtime.trezor.startImport('Bitcoin Trezor');
-    await owner.manageAccounts({ kind: 'import-trezor', label: 'Bitcoin Trezor' }, owner.getSnapshot().revision, owner.getCatalogue()!.revision);
+    await owner.selectNetwork('syscoin', owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => {});
+    await runtime.trezor.startImport('Syscoin Trezor');
+    await owner.manageAccounts({ kind: 'import-trezor', label: 'Syscoin Trezor' }, owner.getSnapshot().revision, owner.getCatalogue()!.revision);
     const account = owner.getCatalogue()!.accounts.find(account => account.type === 'Trezor')!;
     const previous = new utils.bitcoinjs.Transaction();
     previous.addInput(Buffer.alloc(32, 7), 0);
@@ -3711,7 +3724,7 @@ test('Trezor Activity reconciles UTXO status without Suite, signing or broadcast
       url: utxoSubmissionUrl(network.endpoint), feeSatoshis: '10', virtualSize: previous.virtualSize(),
       outpoints: ['07'.repeat(32) + ':0'],
       owner: { chainId: network.chainId, genesisHash: network.genesisHash, slip44: network.slip44,
-        account: { id: 0, type: 'Trezor', xpub: (disk.records.get(WALLET_CATALOGUE_KEY) as NativeAccountRecord).groups.find(group => group.activeNetwork.slip44 === 0)!.accounts.Trezor[0]!.xpub } },
+        account: { id: 0, type: 'Trezor', xpub: (disk.records.get(WALLET_CATALOGUE_KEY) as NativeAccountRecord).groups.find(group => group.activeNetwork.slip44 === 57)!.accounts.Trezor[0]!.xpub } },
     };
     const records = new UtxoSignedRecords(disk.utxoPort, disk.utxoPort);
     const checkpoint = captureNativePublicSessionRecord(disk.records.get(NATIVE_PUBLIC_SESSION_KEY));
@@ -3759,12 +3772,12 @@ for (const variant of ['exact', 'MAX', 'replacement', 'changed-replacement', 'fi
     import('../src/hardware/trezorSessions.ts'), import('../src/core/utxoNetworks.ts'), import('@sidhujag/sysweb3-network'),
     import('syscoinjs-lib'), import('./publicWatchFixtures.ts'),
   ]);
-  const network = getUtxoNetwork('bitcoin');
-  const config = getNetworkConfig(0, 'btc');
+  const network = getUtxoNetwork('syscoin');
+  const config = getNetworkConfig(57, 'sys');
   const hd = new utils.HDSigner('test test test test test test test test test test test junk', null, false,
-    config.networks, 0, config.types.zPubType, 84);
+    config.networks, 57, config.types.zPubType, 84);
   hd.createAccountAtIndex(0, 84);
-  const address = utils.bitcoinjs.payments.p2wpkh({ pubkey: hd.getRootNode().derivePath("m/84'/0'/0'/0/0").publicKey,
+  const address = utils.bitcoinjs.payments.p2wpkh({ pubkey: hd.getRootNode().derivePath("m/84'/57'/0'/0/0").publicKey,
     network: network.addressNetwork }).address!;
   const previous = new utils.bitcoinjs.Transaction();
   previous.addInput(Buffer.alloc(32, 7), 0);
@@ -3850,7 +3863,7 @@ for (const variant of ['exact', 'MAX', 'replacement', 'changed-replacement', 'fi
     else if (route === '/api/v2/block-index/0') result = { blockHash: network.genesisHash };
     else if (route === '/api/v2/estimatefee/1') result = { result: '0.00001024' };
     else if (route.startsWith('/api/v2/xpub/')) result = { tokens: [] };
-    else if (route.startsWith('/api/v2/utxo/')) result = [{ txid: previous.getId(), vout: 0, value: '100000', address, confirmations: 10, path: "m/84'/0'/0'/0/0" }];
+    else if (route.startsWith('/api/v2/utxo/')) result = [{ txid: previous.getId(), vout: 0, value: '100000', address, confirmations: 10, path: "m/84'/57'/0'/0/0" }];
     else if (route === '/api/v2/tx/' + previous.getId()) result = { hex: previous.toHex() };
     else if (route === '/api/v2/sendtx/' && init?.method === 'POST') {
       const transaction = utils.bitcoinjs.Transaction.fromHex(String(init.body));
@@ -3870,9 +3883,9 @@ for (const variant of ['exact', 'MAX', 'replacement', 'changed-replacement', 'fi
   try {
     await owner.initialize(); await owner.importPhrase(PHRASE);
     await runtime.backup.confirm(await runtime.backup.fingerprint()); await owner.refreshAuthenticatedMetadata();
-    await owner.selectNetwork('bitcoin', owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => {});
-    await runtime.trezor.startImport('Bitcoin Trezor');
-    await owner.manageAccounts({ kind: 'import-trezor', label: 'Bitcoin Trezor' }, owner.getSnapshot().revision, owner.getCatalogue()!.revision);
+    await owner.selectNetwork('syscoin', owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => {});
+    await runtime.trezor.startImport('Syscoin Trezor');
+    await owner.manageAccounts({ kind: 'import-trezor', label: 'Syscoin Trezor' }, owner.getSnapshot().revision, owner.getCatalogue()!.revision);
     const callCount = methods.length;
     const first = await runtime.openUtxoSend!(() => undefined);
     const feeChoice = { kind: 'custom' as const, satPerVbyte: '7' };
@@ -3983,11 +3996,14 @@ test('connection public accounts stay on the selected family across mixed catalo
     await f.authority.selectNetwork('syscoin', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
     const host = await f.runtime.openConnectionHost();
     const utxo = host.context();
-    assert(utxo.accounts.length > 0);
-    assert(utxo.accounts.every(account => account.id.includes(':57:')));
-    assert.equal(utxo.accounts[0]!.id, 'hd:57:0');
+    assert.equal(utxo.accounts.length, 0);
+    await f.execute({kind:'create-legacy',label:'Granted BIP84 account'});
+    const visible = host.context();
+    assert(visible.accounts.length > 0);
+    assert(visible.accounts.every(account => account.id.includes(':57:')));
+    assert.equal(visible.accounts[0]!.id, 'hd:57:1');
     assert(f.runtime.catalogue.getControlSnapshot()!.accounts.some(account => account.id === 'hd:60:0'));
-    await f.authority.selectNetwork('ethereum', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
+    await f.authority.selectNetwork('syscoin-nevm', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
     const evm = host.context();
     assert(evm.accounts.length > 0);
     assert(evm.accounts.every(account => account.id.includes(':60:')));

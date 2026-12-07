@@ -165,7 +165,7 @@ export class HdKeyExportFlow {
       const selected = catalogue?.accounts.find(({ id }) => id === expected.accountId);
       const extended = accountType === 'HDAccount' || selected?.utxoExtended === true;
       const keyMatchesFormat = utxo
-        ? extended ? isUtxoAccountPrivateKey(privateKey, utxo.testnet) : isP2MRPaymentAddress(expected.address, utxo) ? isP2MRPaymentBackup(privateKey) : isUtxoWifText(privateKey)
+        ? isP2MRPaymentAddress(expected.address, utxo) ? isP2MRPaymentBackup(privateKey) : extended ? isUtxoAccountPrivateKey(privateKey, utxo.testnet) : isUtxoWifText(privateKey)
         : typeof privateKey === 'string' && /^0x[0-9a-f]{64}$/.test(privateKey);
       if (!keyMatchesFormat) throw new Error('UNAVAILABLE');
       const id = globalThis.crypto.randomUUID();

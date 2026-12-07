@@ -3,6 +3,7 @@ import {
   isUnsupportedTxSummaryResponse,
   normalizeAccountHistory,
   readHistoryCount,
+  readPaymentWindowHistory,
   validateAccountHistory,
 } from './blockbookAccountHistory';
 
@@ -361,4 +362,37 @@ it('request-scoped transport and revocation do not change default extension call
     'details=txsummary',
     true
   );
+});
+
+it('counts one transfer spanning HD pages once with both wallet-side amounts', async () => {
+  const txid = 'ab'.repeat(32);
+  const read = async (address: string, page: number) => ({
+    address,
+    page,
+    totalPages: 1,
+    transactions: [
+      {
+        txid,
+        confirmations: 3,
+        blockHeight: 8,
+        blockTime: 15,
+        addressValueIn: address === 'a' ? '100' : '0',
+        addressValueOut: address === 'b' ? '75' : '0',
+      },
+    ],
+  });
+  const result = await readPaymentWindowHistory(
+    ['a', 'b'],
+    1,
+    20,
+    read,
+    () => {}
+  );
+  expect(result.transactions).toHaveLength(1);
+  expect(result.transactions[0]).toMatchObject({
+    txid,
+    addressValueIn: '100',
+    addressValueOut: '75',
+  });
+  expect(result.totalPages).toBe(1);
 });

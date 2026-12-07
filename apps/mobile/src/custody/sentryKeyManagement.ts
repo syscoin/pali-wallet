@@ -3,7 +3,7 @@ import type { RunSentryCrypto } from '../../../../source/wallet/sentryCryptoJobs
 import { isSentryKeyValidationBusy } from '../core/sentryKeyValidation.ts';
 
 import {
-  CORE_OWNER_PREFIX,
+  CORE_OWNER_PREFIX, CORE_SHRINCS_OWNER_PREFIX, CORE_SHRINCS_MASTER_OFFSET, CORE_SHRINCS_MASTER_END,
   CORE_OWNER_MASTER_OFFSET,
   CORE_OWNER_MASTER_END,
 } from '../../../../source/shared/sentryOwnerBackup.ts';
@@ -239,7 +239,7 @@ export function createNativeSentryKeyManagement(ports: Ports) {
       return normalizeSentryKeyImportEntries(parsed.entries, scheme, (wif) => {
         const privateKey = syscoinUtils.bitcoinjs.ECPair.fromWIF(
           wif,
-          syscoinUtils.syscoinNetworks[network]
+          network === 'regtest' ? syscoinUtils.bitcoinjs.networks.regtest : syscoinUtils.syscoinNetworks[network]
         ).privateKey;
         if (!privateKey) throw invalid();
         try {
@@ -248,8 +248,9 @@ export function createNativeSentryKeyManagement(ports: Ports) {
           privateKey.fill(0);
         }
       }, ownerMaster).map(({ label, secretKey }, index) => {
-        const portable = secretKey.startsWith(CORE_OWNER_PREFIX);
-        const hex = portable ? secretKey.slice(CORE_OWNER_PREFIX.length) : secretKey;
+        const prefix = scheme === 'shrincs-sha256' ? CORE_SHRINCS_OWNER_PREFIX : CORE_OWNER_PREFIX;
+        const portable = secretKey.startsWith(prefix);
+        const hex = portable ? secretKey.slice(prefix.length) : secretKey;
         const secret = new Uint8Array(hex.length / 2);
         approval.secrets.push(secret);
         for (let offset = 0; offset < secret.length; offset++)
@@ -291,6 +292,7 @@ export function createNativeSentryKeyManagement(ports: Ports) {
   }
 
   return Object.freeze({
+    network,
     isAuthenticating: () => !disposed && !lifetime.aborted && !!authentication && !authentication.signal.aborted,
     getSettings(assertCurrent: () => void) {
       checkSettings(assertCurrent);
@@ -334,7 +336,8 @@ export function createNativeSentryKeyManagement(ports: Ports) {
           try {
             if (
               typeof input !== 'string' ||
-              (ownerMaster && (role !== 'owner' || scheme !== 'slh-dsa-shake-128s' || !ports.runCrypto)) ||
+              (ownerMaster && (role !== 'owner' || !['slh-dsa-shake-128s','shrincs-sha256'].includes(scheme) || !ports.runCrypto)) ||
+              (scheme === 'shrincs-sha256' && (network !== 'regtest' || !ports.runCrypto)) ||
               !isAllowedSentryKeyRoleScheme(role, scheme)
             )
               throw invalid();
@@ -352,11 +355,16 @@ export function createNativeSentryKeyManagement(ports: Ports) {
               if (ownerMaster) {
                 const key = await ports.runCrypto!<SentryAuthorityKey>({
                   type: 'importOwnerMaster',
-                  secretKey: (portable ? CORE_OWNER_PREFIX : '') + toSecretHex(secret),
+                  ...(scheme === 'shrincs-sha256' && { scheme }),
+                  secretKey: (portable ? (scheme === 'shrincs-sha256' ? CORE_SHRINCS_OWNER_PREFIX : CORE_OWNER_PREFIX) : '') + toSecretHex(secret),
                   genesisHash: SENTRY_NETWORKS[network].genesisHash,
                 }, () => check(approval));
                 publicKey = key.publicKey;
                 initialOwnerOpened = key.initialOwnerOpened;
+                key.secretKey = '';
+              } else if (scheme === 'shrincs-sha256') {
+                const key = await ports.runCrypto!<SentryAuthorityKey>({ type: 'import', role, scheme, secretKey: toSecretHex(secret) }, () => check(approval));
+                publicKey = key.publicKey;
                 key.secretKey = '';
               } else {
                 publicKey = await derive(role, scheme, secret, approval);
@@ -376,7 +384,7 @@ export function createNativeSentryKeyManagement(ports: Ports) {
             known.add(identity);
             // The worker authenticated the complete Core record. Store only its canonical master.
             const master = portable
-              ? secret.subarray(CORE_OWNER_MASTER_OFFSET, CORE_OWNER_MASTER_END) : secret;
+              ? (scheme === 'shrincs-sha256' ? secret.subarray(CORE_SHRINCS_MASTER_OFFSET, CORE_SHRINCS_MASTER_END) : secret.subarray(CORE_OWNER_MASTER_OFFSET, CORE_OWNER_MASTER_END)) : secret;
             keys.push({ key, label, secret: master, initialOwnerOpened });
           }
           const review: SentryKeyImportReview = Object.freeze({

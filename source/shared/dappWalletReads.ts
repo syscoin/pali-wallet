@@ -77,7 +77,11 @@ export function projectWalletAccount(
   const paymentCommitment = projectPaymentCommitment(account, network);
   if (paymentCommitment) result.paymentCommitment = paymentCommitment;
   for (const field of ['xpub', 'label'] as const)
-    if (typeof account[field] === 'string') result[field] = account[field];
+    if (
+      typeof account[field] === 'string' &&
+      !(field === 'xpub' && account[field].startsWith('p2mrw1:'))
+    )
+      result[field] = account[field];
   for (const field of ['id', 'slip44'] as const)
     if (
       typeof account[field] === 'number' &&
@@ -100,6 +104,7 @@ export function projectWalletAccount(
   )
     result.type = account.type;
   if (
+    !(typeof account.xpub === 'string' && account.xpub.startsWith('p2mrw1:')) &&
     account.balances &&
     typeof account.balances === 'object' &&
     !Array.isArray(account.balances)

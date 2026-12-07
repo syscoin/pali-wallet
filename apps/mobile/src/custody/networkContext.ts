@@ -1,3 +1,4 @@
+import { isSupportedSyscoinNetwork } from '../../../../source/shared/syscoinNetworkPolicy.ts';
 import { keccak256 } from 'ethers/crypto';
 import { toUtf8Bytes } from 'ethers/utils';
 import { EVM_NETWORK_DEFINITIONS, OPTIONAL_EVM_NETWORK_DEFINITIONS } from '../../../../source/shared/evmNetworks.ts';
@@ -83,7 +84,7 @@ export function getNativeSendContext(input: string | NativeNetworkRegistration, 
 }
 /** UI eligibility only; signing additionally validates the selected saved registration. */
 export const nativeSigningEnabled = (id: EvmNetworkId, registrations: readonly NativeNetworkRegistration[] = NATIVE_NETWORKS): boolean =>
-  !findUtxoNetwork(id) && registrations.some((network) => network.kind === 'evm' && network.id === id);
+  !findUtxoNetwork(id) && registrations.some((network) => network.kind === 'evm' && network.id === id && isSupportedSyscoinNetwork(network));
 export const erc20SigningEnabled = nativeSigningEnabled;
 export function getNativeSendCapabilities(id: EvmNetworkId, registrations?: readonly NativeNetworkRegistration[]) {
   const enabled = nativeSigningEnabled(id, registrations);

@@ -37,6 +37,7 @@ import { useNativeTranslation } from '../platform/localization';
 
 export type NativePortfolioProps = {
   source: PublicCustodySource;
+  issueReceivingAddress?(signal: AbortSignal): Promise<string>;
   getP2MRPaymentActive?(signal: AbortSignal, address?: string): Promise<boolean>;
   hardwareRequest?: React.ReactNode;
   smartAccount?: NativeCatalogueAccount['smartAccount'];
@@ -77,7 +78,7 @@ type ReceiveWarning = ReceiveAcknowledgement & Readonly<{ account: NativePortfol
 const scopeOf = (account: NativePortfolioAccount) => `${account.revision}:${account.network}:${account.address}`;
 
 /** Only the custody authority's public account projection reaches this screen. */
-export function NativePortfolio({ hardwareRequest, source, getP2MRPaymentActive, smartAccount, onRefreshSmartAccount, onDeploySmartAccount, onUseWalletAuthenticator, onManageSlhDsa, onManageSmartAccountModules, onExit, onLock, onViewRecovery, onBackup, onSecurity, onSend, onSendSpt, onSendToken, onSendCollectible, reader, accountLabel = 'Account 1', onManageAccounts, onManageNetworks, onChangeReceiveNetwork, initialReceive, onReceiveIntentConsumed, onReceiveWarningChange, onActivity, tokenView, navigation, onOverviewBack, openReceive, initialTokenContract }: Props) {
+export function NativePortfolio({ hardwareRequest, source, issueReceivingAddress, getP2MRPaymentActive, smartAccount, onRefreshSmartAccount, onDeploySmartAccount, onUseWalletAuthenticator, onManageSlhDsa, onManageSmartAccountModules, onExit, onLock, onViewRecovery, onBackup, onSecurity, onSend, onSendSpt, onSendToken, onSendCollectible, reader, accountLabel = 'Account 1', onManageAccounts, onManageNetworks, onChangeReceiveNetwork, initialReceive, onReceiveIntentConsumed, onReceiveWarningChange, onActivity, tokenView, navigation, onOverviewBack, openReceive, initialTokenContract }: Props) {
   const balanceReader = useMemo(() => reader ?? createBalanceReader({ fetch: walletFetch, registrations: () => source.getCatalogue?.()?.networks }), [reader, source]);
   const model = useMemo(() => new NativePortfolioController(source, balanceReader), [source, balanceReader]);
   const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
@@ -99,10 +100,10 @@ export function NativePortfolio({ hardwareRequest, source, getP2MRPaymentActive,
     setNativeDetailOwner(current => current === nativeDetailContext ? null : current);
   }, [nativeDetailContext]);
   const scope = snapshot.account ? scopeOf(snapshot.account) : 'unavailable';
-  return <NativePortfolioContent getP2MRPaymentActive={getP2MRPaymentActive} nativeDetail={nativeDetail} openNativeDetail={openNativeDetail} closeNativeDetail={closeNativeDetail} initialTokenContract={initialTokenContract} onOverviewBack={onOverviewBack} openReceive={openReceive} initialReceive={initialReceive} onReceiveIntentConsumed={onReceiveIntentConsumed} onReceiveWarningChange={onReceiveWarningChange} onChangeReceiveNetwork={onChangeReceiveNetwork} hardwareRequest={hardwareRequest} smartAccount={smartAccount} onRefreshSmartAccount={onRefreshSmartAccount} onDeploySmartAccount={onDeploySmartAccount} onUseWalletAuthenticator={onUseWalletAuthenticator} onManageSlhDsa={onManageSlhDsa} onManageSmartAccountModules={onManageSmartAccountModules} key={scope} model={model} snapshot={snapshot} backupRequired={custody.backup === 'unconfirmed'} requiresBackup={requiresBackup} onExit={onExit} onLock={onLock} onViewRecovery={onViewRecovery} onBackup={onBackup} onSecurity={onSecurity} onSend={onSend} onSendSpt={onSendSpt} onSendToken={onSendToken} onSendCollectible={onSendCollectible} accountLabel={accountLabel} onManageAccounts={onManageAccounts} onManageNetworks={onManageNetworks} onActivity={onActivity} tokenView={tokenView} navigation={navigation} />;
+  return <NativePortfolioContent issueReceivingAddress={issueReceivingAddress} getP2MRPaymentActive={getP2MRPaymentActive} nativeDetail={nativeDetail} openNativeDetail={openNativeDetail} closeNativeDetail={closeNativeDetail} initialTokenContract={initialTokenContract} onOverviewBack={onOverviewBack} openReceive={openReceive} initialReceive={initialReceive} onReceiveIntentConsumed={onReceiveIntentConsumed} onReceiveWarningChange={onReceiveWarningChange} onChangeReceiveNetwork={onChangeReceiveNetwork} hardwareRequest={hardwareRequest} smartAccount={smartAccount} onRefreshSmartAccount={onRefreshSmartAccount} onDeploySmartAccount={onDeploySmartAccount} onUseWalletAuthenticator={onUseWalletAuthenticator} onManageSlhDsa={onManageSlhDsa} onManageSmartAccountModules={onManageSmartAccountModules} key={scope} model={model} snapshot={snapshot} backupRequired={custody.backup === 'unconfirmed'} requiresBackup={requiresBackup} onExit={onExit} onLock={onLock} onViewRecovery={onViewRecovery} onBackup={onBackup} onSecurity={onSecurity} onSend={onSend} onSendSpt={onSendSpt} onSendToken={onSendToken} onSendCollectible={onSendCollectible} accountLabel={accountLabel} onManageAccounts={onManageAccounts} onManageNetworks={onManageNetworks} onActivity={onActivity} tokenView={tokenView} navigation={navigation} />;
 }
 
-function NativePortfolioContent({ getP2MRPaymentActive, nativeDetail, openNativeDetail, closeNativeDetail, hardwareRequest, model, snapshot, backupRequired, requiresBackup, smartAccount, onRefreshSmartAccount, onDeploySmartAccount, onUseWalletAuthenticator, onManageSlhDsa, onManageSmartAccountModules, onExit, onLock, onViewRecovery, onBackup, onSecurity, onSend, onSendSpt, onSendToken, onSendCollectible, accountLabel, onManageAccounts, onManageNetworks, onChangeReceiveNetwork, initialReceive, onReceiveIntentConsumed, onReceiveWarningChange, onActivity, tokenView, navigation, onOverviewBack, openReceive, initialTokenContract }: Omit<Props, 'source' | 'reader' | 'accountLabel'> & {
+function NativePortfolioContent({ issueReceivingAddress, getP2MRPaymentActive, nativeDetail, openNativeDetail, closeNativeDetail, hardwareRequest, model, snapshot, backupRequired, requiresBackup, smartAccount, onRefreshSmartAccount, onDeploySmartAccount, onUseWalletAuthenticator, onManageSlhDsa, onManageSmartAccountModules, onExit, onLock, onViewRecovery, onBackup, onSecurity, onSend, onSendSpt, onSendToken, onSendCollectible, accountLabel, onManageAccounts, onManageNetworks, onChangeReceiveNetwork, initialReceive, onReceiveIntentConsumed, onReceiveWarningChange, onActivity, tokenView, navigation, onOverviewBack, openReceive, initialTokenContract }: Omit<Props, 'source' | 'reader' | 'accountLabel'> & {
   model: NativePortfolioController; snapshot: NativePortfolioSnapshot; accountLabel: string;
   backupRequired: boolean; requiresBackup(): boolean;
   nativeDetail: boolean; openNativeDetail(account: NativePortfolioAccount): void; closeNativeDetail(): void;
@@ -139,6 +140,19 @@ function NativePortfolioContent({ getP2MRPaymentActive, nativeDetail, openNative
   const publication = useNativeP2MRPublication(account?.address, JSON.stringify([scope, receiveScope, nativeDetail]), getP2MRPaymentActive);
   const canReceive = !!account && publication.canShow(account.address) && (!utxo || canUseUtxoCustodyAddress(account.address, utxo));
   const receiving = canReceive && receiveScope === scope && (!backupRequired || acknowledgedReceiveScope?.scope === scope && acknowledgedReceiveScope.model === model);
+  const [issued, setIssued] = useState<{scope: string; address?: string; failed?: true}>();
+  useLayoutEffect(() => {
+    setIssued(undefined);
+    if (!receiving || !scope || !issueReceivingAddress) return;
+    const cancellation = new AbortController();
+    void issueReceivingAddress(cancellation.signal).then(address => {
+      if (!cancellation.signal.aborted) setIssued({scope, address});
+    }, () => {
+      if (!cancellation.signal.aborted) setIssued({scope, failed: true});
+    });
+    return () => cancellation.abort();
+  }, [receiving, scope, issueReceivingAddress]);
+  const displayedAddress = receiving && issueReceivingAddress ? (issued?.scope === scope ? issued?.address : undefined) : account?.address;
   const warning = receiveWarning?.scope === scope && receiveWarning.model === model ? receiveWarning : null;
   useLayoutEffect(() => {
     if (!warning) return;
@@ -189,7 +203,7 @@ function NativePortfolioContent({ getP2MRPaymentActive, nativeDetail, openNative
   useLayoutEffect(() => { navigation?.setImmersive(receiving || nativeDetail || !!tokenTitle); return () => navigation?.setImmersive(false); }, [navigation, receiving, nativeDetail, tokenTitle]);
   const publicAction = async (kind: 'copy' | 'share' | 'faucet') => {
     const current = account;
-    if (!canReceive || !current || !lifecycle.current.alive || AppState.currentState !== 'active' || !model.isCurrent(current) || lifecycle.current.busy) return;
+    if (!displayedAddress || !canReceive || !current || !lifecycle.current.alive || AppState.currentState !== 'active' || !model.isCurrent(current) || lifecycle.current.busy) return;
     // Copying the visible public address does not acknowledge backup or enter Receive.
     if (kind === 'share' && requiresBackup() && (receiveAcknowledgement.current?.scope !== scopeOf(current) || receiveAcknowledgement.current.model !== model)) {
       requestReceive();
@@ -204,11 +218,11 @@ function NativePortfolioContent({ getP2MRPaymentActive, nativeDetail, openNative
           !lifecycle.current.alive || lifecycle.current.epoch !== request || AppState.currentState !== 'active') return;
       let completed = true;
       if (kind === 'copy') {
-        const copied = await Clipboard.setStringAsync(current.address);
+        const copied = await Clipboard.setStringAsync(displayedAddress);
         if (copied === false) throw new Error('COPY_FAILED');
       }
       else if (kind === 'share') {
-        const result = await Share.share({ title: t('mobile.portfolioViews.shareTitle', { network: networkName }), message: t('mobile.portfolioViews.shareBody', { network: networkName, symbol, address: current.address }) });
+        const result = await Share.share({ title: t('mobile.portfolioViews.shareTitle', { network: networkName }), message: t('mobile.portfolioViews.shareBody', { network: networkName, symbol, address: displayedAddress }) });
         completed = !result || result.action === Share.sharedAction;
       } else {
         await openTestnetFaucet(model.getNetworkRegistration(current.network), (url) => Linking.openURL(url), () => {
@@ -266,8 +280,8 @@ function NativePortfolioContent({ getP2MRPaymentActive, nativeDetail, openNative
   const faucetCard = faucet && account && <TestnetFaucetCard registration={registration!} busy={!!pendingAction} opening={pendingAction === 'faucet'} onCopy={receiving ? undefined : () => void publicAction('copy')} onOpen={() => void publicAction('faucet')} />;
   const feedbackView = currentFeedback && <Text accessibilityRole={currentFeedback.failed ? 'alert' : undefined} accessibilityLiveRegion="polite" style={[s.feedback, currentFeedback.failed && { color: colors.red }]}>{currentFeedback.text}</Text>;
   const actions = receiving ? <View style={[s.actions, stackActions && s.stackedActions]}>
-    <Button title={t('transactions.copyAddress')} icon="copy" style={actionStyle} size="compact" disabled={!account || !!pendingAction} onPress={() => publicAction('copy')} testID="native-receive-copy" />
-    <Button title={t('mobile.activityViews.watchAccountPortfolio.shareAddress')} icon="share" variant="secondary" style={actionStyle} size="compact" disabled={!account || !!pendingAction} onPress={() => publicAction('share')} testID="native-receive-share" />
+    <Button title={t('transactions.copyAddress')} icon="copy" style={actionStyle} size="compact" disabled={!displayedAddress || !!pendingAction} onPress={() => publicAction('copy')} testID="native-receive-copy" />
+    <Button title={t('mobile.activityViews.watchAccountPortfolio.shareAddress')} icon="share" variant="secondary" style={actionStyle} size="compact" disabled={!displayedAddress || !!pendingAction} onPress={() => publicAction('share')} testID="native-receive-share" />
   </View> : undefined;
   const nativeCoinCard = account && <Card><Row title={symbol} subtitle={networkName} icon={<Coin id={network.networkId} size={32} />}
     right={<Text style={s.assetBalance} accessibilityLabel={hideBalances ? t('mobile.activityViews.watchAccountPortfolio.balanceHidden') : `${amount ?? t('settings.unavailable')} ${symbol}`}>{hideBalances ? HIDDEN_BALANCE : amount === null ? '—' : compactActivityAmountLabel(amount)} {symbol}</Text>}
@@ -295,10 +309,10 @@ function NativePortfolioContent({ getP2MRPaymentActive, nativeDetail, openNative
             const acknowledged = receiveAcknowledgement.current;
             onChangeReceiveNetwork(Object.freeze({ account: Object.freeze({ ...account }), backupAcknowledged: !!acknowledged && acknowledged.model === model && acknowledged.scope === scopeOf(account) }));
           }} />}</View>
-        <View style={s.qr} accessible accessibilityRole="image" accessibilityLabel={t('mobile.portfolioViews.qrLabel', { network: networkName, address: account.address })} testID="native-receive-qr">
-          <QRCode value={account.address} size={receiveQrSize} quietZone={16} backgroundColor="#ffffff" color={colors.bg} ecl="M" />
+        {displayedAddress ? <><View style={s.qr} accessible accessibilityRole="image" accessibilityLabel={t('mobile.portfolioViews.qrLabel', { network: networkName, address: displayedAddress })} testID="native-receive-qr">
+          <QRCode value={displayedAddress} size={receiveQrSize} quietZone={16} backgroundColor="#ffffff" color={colors.bg} ecl="M" />
         </View>
-        <CopyableAddress address={account.address} label={`${networkName} ${account.address}`} style={s.receiveAddress} disabled={!!pendingAction} onCopy={() => void publicAction('copy')} testID="native-receive-address" />
+        <CopyableAddress address={displayedAddress} label={`${networkName} ${displayedAddress}`} style={s.receiveAddress} disabled={!!pendingAction} onCopy={() => void publicAction('copy')} testID="native-receive-address" /></> : issued?.failed ? <Text accessibilityRole="alert">{t('settings.unavailable')}</Text> : <ActivityIndicator />}
         {feedbackView}
         <Notice title={t('mobile.activityViews.watchAccountPortfolio.checkTheNetwork')} body={t('mobile.portfolioViews.checkNetworkBody', { network: `${networkName}${network.testnet ? ` (${t('mobile.portfolioViews.testNetwork')})` : ''}` })} />
         {faucetCard}

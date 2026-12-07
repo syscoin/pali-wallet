@@ -7,6 +7,7 @@ import { p2mrAddressChain } from '../../shared/p2mrPublication';
 import { Button } from 'components/index';
 import { useUtils } from 'hooks/index';
 import { useP2MRPublication } from 'hooks/useP2MRPublication';
+import { controllerEmitter } from 'scripts/Background/controllers/controllerEmitter';
 import { RootState } from 'state/store';
 import { INetworkType, KeyringAccountType } from 'types/network';
 import { getWalletNavigationScope } from 'utils/navigationState';
@@ -41,11 +42,40 @@ export const Receive = () => {
   const walletScope = useSelector(() =>
     JSON.stringify(getWalletNavigationScope())
   );
-  const address =
-    typeof activeAccount?.address === 'string' ? activeAccount.address : '';
+  const hdScope =
+    activeAccount?.paymentProfile === 'p2mr-hd-v1'
+      ? JSON.stringify([
+          activeAccountMeta.type,
+          activeAccountMeta.id,
+          activeAccount.xpub,
+          activeNetwork.chainId,
+          activeNetwork.url,
+        ])
+      : undefined;
+  const [issued, setIssued] = useState<{ address: string; scope: string }>();
+  useEffect(() => {
+    if (!hdScope) return;
+    let current = true;
+    void controllerEmitter(['wallet', 'account', 'sys', 'setAddress'])
+      .then((value) => {
+        if (current && typeof value === 'string')
+          setIssued({ scope: hdScope, address: value });
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [hdScope, validationAttempt]);
+  const address = hdScope
+    ? issued?.scope === hdScope
+      ? issued.address
+      : ''
+    : typeof activeAccount?.address === 'string'
+    ? activeAccount.address
+    : '';
   const isEthereum = activeNetwork.kind === INetworkType.Ethereum;
   const canRetryValidation =
-    activeNetwork.kind === INetworkType.Syscoin && Boolean(address);
+    activeNetwork.kind === INetworkType.Syscoin && Boolean(address || hdScope);
   const isAddressReady = isEthereum
     ? Boolean(address)
     : validatedAddress?.address === address &&

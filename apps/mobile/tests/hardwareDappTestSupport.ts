@@ -29,7 +29,7 @@ export function approveHardwareDappRequest(
 }
 
 /** Public RPC fixture only: device and signing execution stay in the actual SDK. */
-export function hardwareDappRpc() {
+export function hardwareDappRpc(chainId = 1) {
   const rawTransactions: string[] = [], reports: string[] = [];
   let admission: ((hash: string, raw: string) => Promise<void>) | undefined;
   let loseReply = false;
@@ -38,7 +38,7 @@ export function hardwareDappRpc() {
     if(Array.isArray(payload))return Response.json(await Promise.all(payload.map(async row=>(await hardwareFixtureFetch(_url,{...init,body:JSON.stringify(row)})).json())));
     const { id, method, params } = JSON.parse(String(init?.body));
     let result: unknown;
-    if (method === 'eth_chainId') result = '0x1';
+    if (method === 'eth_chainId') result = '0x' + chainId.toString(16);
     else if (method === 'eth_getTransactionCount') result = '0x0';
     else if (method === 'eth_getBalance') result = '0x10000000000000000';
     else if (method === 'eth_getBlockByNumber') result = { number: params[0] === 'latest' ? '0x10' : params[0],

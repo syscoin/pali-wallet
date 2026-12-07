@@ -164,7 +164,7 @@ function readGrant(value: unknown, origin: string): DappGrant {
       Number(reference.slip44) < 0 ||
       typeof reference.xpub !== 'string' ||
       !reference.xpub ||
-      reference.xpub.length > 512
+      (reference.xpub.length > 512 && !(reference.xpub.startsWith('p2mrw1:') && reference.xpub.length <= 2700))
     )
       return invalid();
     Object.freeze(reference);

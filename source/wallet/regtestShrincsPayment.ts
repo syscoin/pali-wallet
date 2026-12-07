@@ -9,11 +9,12 @@ type PaymentWorker = WebAssembly.Exports & {
   run_payment(sign: number, domain: number): number;
   seed_address(): number;
   signature_address(): number;
+  verify_owner(length: number): number;
   verify_payment(domain: number): number;
   verify_short(length: number, domain: number): number;
 };
 
-async function loadWorker() {
+export async function loadShrincsWorker() {
   const module = Uint8Array.from(atob(SHRINCS_PAYMENT_BASE64), (c) =>
     c.charCodeAt(0)
   );
@@ -32,7 +33,7 @@ export async function regtestShrincsPaymentInWorker(
   ) {
     throw new Error('Invalid regtest SHRINCS payment input');
   }
-  const wasm = await loadWorker();
+  const wasm = await loadShrincsWorker();
   const seed = hexToBytes(secretKey);
   try {
     const input = new Uint8Array(wasm.memory.buffer);
@@ -80,7 +81,7 @@ export async function verifyRegtestShrincsInWorker(
     )
   )
     return false;
-  const wasm = await loadWorker();
+  const wasm = await loadShrincsWorker();
   const memory = new Uint8Array(wasm.memory.buffer);
   memory.set(hexToBytes(publicKey), wasm.public_address());
   memory.set(hexToBytes(digest), wasm.digest_address());

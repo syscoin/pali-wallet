@@ -25,14 +25,16 @@ const child = (value: unknown): value is number =>
   Number(value) < 0x80000000;
 
 export function validUtxoDiscoveryState(
-  value: unknown
+  value: unknown,
+  p2mr = false
 ): value is UtxoDiscoveryState {
   const state = value as UtxoDiscoveryState | null;
   return Boolean(
     state &&
       Object.keys(state).length === 2 &&
-      child(state.receivingIndex) &&
-      child(state.changeIndex)
+      (child(state.receivingIndex) ||
+        (p2mr && state.receivingIndex === 0x80000000)) &&
+      (child(state.changeIndex) || (p2mr && state.changeIndex === 0x80000000))
   );
 }
 
@@ -49,13 +51,15 @@ export function validUtxoIssuedAddress(
       issued.address.length > 0 &&
       issued.address.length <= 256 &&
       typeof issued.path === 'string' &&
-      /^m\/84'\/(0|[1-9][0-9]*)'\/(0|[1-9][0-9]*)'\/[01]\/(0|[1-9][0-9]*)$/.test(
-        issued.path
-      ) &&
-      issued.path.length <= 128 &&
-      issued.path.endsWith(`/${issued.branch}/${issued.index}`) &&
       typeof issued.script === 'string' &&
-      /^0014[0-9a-f]{40}$/.test(issued.script)
+      issued.path.length <= 128 &&
+      ((issued.path === `p2mr/${issued.branch}/${issued.index}` &&
+        /^5220[0-9a-f]{64}$/.test(issued.script)) ||
+        (/^m\/84'\/(0|[1-9][0-9]*)'\/(0|[1-9][0-9]*)'\/[01]\/(0|[1-9][0-9]*)$/.test(
+          issued.path
+        ) &&
+          issued.path.endsWith(`/${issued.branch}/${issued.index}`) &&
+          /^0014[0-9a-f]{40}$/.test(issued.script)))
   );
 }
 
@@ -72,7 +76,14 @@ export function validUtxoDiscoveryMetadata(
       typeof item.owner !== 'string' ||
       !/^[0-9a-f]{64}$/.test(item.owner) ||
       owners.has(item.owner) ||
-      !validUtxoDiscoveryState(item.state) ||
+      !validUtxoDiscoveryState(
+        item.state,
+        Array.isArray(item.paths) &&
+          item.paths.length > 0 &&
+          item.paths.every((path: UtxoIssuedAddress) =>
+            path?.path?.startsWith('p2mr/')
+          )
+      ) ||
       !Array.isArray(item.paths) ||
       item.paths.length > 2 ||
       !item.paths.every(validUtxoIssuedAddress) ||

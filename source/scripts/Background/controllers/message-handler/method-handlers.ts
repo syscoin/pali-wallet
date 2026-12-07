@@ -334,19 +334,25 @@ export class WalletMethodHandler implements IMethodHandler {
 
         case 'getBalance':
           return projectWalletBalance(
-            wallet.isUnlocked() ? account.balances[networkChain()] : null
+            wallet.isUnlocked() && !account.xpub?.startsWith('p2mrw1:')
+              ? account.balances[networkChain()]
+              : null
           );
 
         case 'getNetwork':
           return dapp.getNetwork();
 
         case 'getPublicKey':
-          return wallet.isUnlocked() ? account.xpub : null;
+          return wallet.isUnlocked() && !account.xpub?.startsWith('p2mrw1:')
+            ? account.xpub
+            : null;
 
         case 'getAddress':
           return wallet.isUnlocked() ? account.address : null;
 
         case 'getTokens': {
+          if (account?.xpub?.startsWith('p2mrw1:'))
+            return { ethereum: [], syscoin: [] };
           const connectedDapp = dapp.get(host);
           if (
             !wallet.isUnlocked() ||

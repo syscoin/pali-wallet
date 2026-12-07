@@ -328,7 +328,7 @@ describe('Syscoin payment account selection', () => {
     }
   });
   it.each([
-    [true, false, 'createP2MRPaymentAccount'],
+    [true, false, 'createAccount'],
     [true, true, 'createAccount'],
     [false, false, 'createAccount'],
   ] as const)(
@@ -344,8 +344,8 @@ describe('Syscoin payment account selection', () => {
       const classic = screen.getByRole('radio', {
         name: 'ECDSA',
       }) as HTMLInputElement;
-      await waitFor(() => expect((active ? pq : classic).checked).toBe(true));
-      expect(pq.disabled).toBe(!active);
+      await waitFor(() => expect(pq.checked).toBe(true));
+      expect(pq.disabled).toBe(false);
       expect(
         screen.queryByRole('button', {
           name: 'settings.createP2MRPaymentAccount',
@@ -356,48 +356,65 @@ describe('Syscoin payment account selection', () => {
       await waitFor(() =>
         expect(mockEmitter).toHaveBeenCalledWith(
           ['wallet', method],
-          [undefined]
+          pickEcdsa ? [undefined, 'HDAccount', true] : [undefined]
         )
       );
     }
   );
 
-  it('requires an explicit ECDSA selection when a replaced endpoint cannot verify activation', async () => {
-    let first!: (value: boolean) => void;
-    mockEmitter
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            first = resolve;
-          })
-      )
-      .mockRejectedValueOnce(new Error('Blockbook unavailable'))
-      .mockResolvedValue({ address: newAddress });
-    const view = render(<CreateAccount />);
-    submit();
-    expect(mockEmitter).toHaveBeenCalledTimes(1);
-    mockState.vault.activeNetwork.url = 'https://two.example';
-    view.rerender(<CreateAccount />);
-    await act(async () => {
-      first(true);
-    });
-    expect(screen.getByRole('status').textContent).toBe(
-      'settings.p2mrAvailabilityUnknown'
-    );
-    expect(
-      (
-        screen.getByRole('button', {
-          name: 'buttons.create',
-        }) as HTMLButtonElement
-      ).disabled
-    ).toBe(true);
-    fireEvent.click(screen.getByRole('radio', { name: 'ECDSA' }));
-    submit();
-    await waitFor(() =>
-      expect(mockEmitter).toHaveBeenCalledWith(
-        ['wallet', 'createAccount'],
-        [undefined]
-      )
-    );
+  it('keeps HD as the default when a replaced endpoint cannot verify activation', async () => {
+    const old = process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
+    process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = '1';
+    try {
+      Object.assign(mockState.vault.activeNetwork, {
+        chainId: 31337,
+        slip44: 1,
+      });
+      let first!: (value: boolean) => void;
+      mockEmitter
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              first = resolve;
+            })
+        )
+        .mockRejectedValueOnce(new Error('Blockbook unavailable'))
+        .mockResolvedValue({ address: newAddress });
+      const view = render(<CreateAccount />);
+      expect(mockEmitter).toHaveBeenCalledTimes(1);
+      mockState.vault.activeNetwork.url = 'https://two.example';
+      view.rerender(<CreateAccount />);
+      await act(async () => {
+        first(true);
+      });
+      expect(screen.getByRole('status').textContent).toBe(
+        'settings.p2mrAvailabilityUnknown'
+      );
+      expect(
+        (
+          screen.getByRole('button', {
+            name: 'buttons.create',
+          }) as HTMLButtonElement
+        ).disabled
+      ).toBe(false);
+      expect(
+        (
+          screen.getByRole('radio', {
+            name: 'settings.p2mrRecommended',
+          }) as HTMLInputElement
+        ).checked
+      ).toBe(true);
+      submit();
+      await waitFor(() =>
+        expect(mockEmitter).toHaveBeenCalledWith(
+          ['wallet', 'createAccount'],
+          [undefined]
+        )
+      );
+    } finally {
+      if (old === undefined)
+        delete process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
+      else process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = old;
+    }
   });
 });

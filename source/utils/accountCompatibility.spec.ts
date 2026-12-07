@@ -240,3 +240,40 @@ describe('shared Bitcoin and Syscoin regtest witness program', () => {
     }
   });
 });
+
+it('isolates test coin HD accounts by chain when their mnemonic identities match', () => {
+  const previous = process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
+  process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = '1';
+  try {
+    const common = {
+      address: '',
+      slip44: 1,
+      paymentIdentity: 'ab'.repeat(32),
+      paymentProfile: 'shrincs-pending' as const,
+    };
+    const regtest = { ...utxoNetwork, chainId: 31337 };
+    const privateAccount = {
+      ...common,
+      paymentSuite: 'regtest-shrincs' as const,
+    };
+    expect(
+      isAccountCompatibleWithNetwork(privateAccount, 'HDAccount', utxoNetwork)
+    ).toBe(false);
+    expect(
+      isAccountCompatibleWithNetwork(privateAccount, 'HDAccount', regtest)
+    ).toBe(true);
+    expect(
+      isAccountCompatibleWithNetwork(common, 'HDAccount', utxoNetwork)
+    ).toBe(true);
+    expect(isAccountCompatibleWithNetwork(common, 'HDAccount', regtest)).toBe(
+      false
+    );
+    expect(
+      isAccountCompatibleWithNetwork(common, 'HDAccount', syscoinMainnet)
+    ).toBe(false);
+  } finally {
+    if (previous === undefined)
+      delete process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
+    else process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = previous;
+  }
+});

@@ -63,6 +63,7 @@ const network = {
   chainId: 5700,
   url: 'https://utxo-incarnation.synthetic.invalid',
   currency: 'tsys',
+  utxoBackendChain: 'test' as const,
   label: 'Synthetic UTXO history',
 };
 const row = (digit: string) => ({
@@ -344,7 +345,11 @@ it('joins an older pending read after five seconds for an unchanged account', as
 
 it('retains a current HD history read when receiving address rotates under the same xpub', async () => {
   manager.getDecryptedMnemonic = () => PHRASE;
-  const account = await wallet.createAccount('Rotating HD account');
+  const account = await wallet.createAccount(
+    'Rotating HD account',
+    'HDAccount',
+    true
+  );
   await advanceImportRefresh();
   await jest.advanceTimersByTimeAsync(110);
   transport.mockImplementation(async () => oldRead.promise);
@@ -418,3 +423,159 @@ it('normalizes EVM address casing without invalidating the same account read', a
     store.getState().vault.accountTransactions[TYPE][account.id].ethereum[1]
   ).toEqual([tx]);
 });
+
+it('restores the original BIP84 account zero separately from the selected HD account', async () => {
+  manager.getDecryptedMnemonic = () => PHRASE;
+  const vault = store.getState().vault;
+  const originalAddress = vault.accounts.HDAccount[0].address;
+  const before = await manager.deriveSyscoinHDAccount(0, 'New HD account');
+  expect(before.paymentProfile).toBe('shrincs-pending');
+  store.dispatch(
+    restoreVaultSnapshot({
+      ...vault,
+      accounts: { ...vault.accounts, HDAccount: { 0: before } },
+    } as any)
+  );
+  const restored = await wallet.restoreLegacySyscoinAccount(
+    'Original account zero',
+    0
+  );
+  expect(restored.isImported).toBe(true);
+  expect(restored.legacySyscoinDerivationIndex).toBe(0);
+  expect(restored.address).toBe(originalAddress);
+  expect(store.getState().vault.accounts.HDAccount[0]).toEqual(before);
+  expect(store.getState().vault.accounts.Imported[restored.id].xpub).toEqual(
+    restored.xpub
+  );
+  await expect(
+    wallet.restoreLegacySyscoinAccount('Duplicate', 0)
+  ).rejects.toThrow('already exists');
+});
+
+it('persists HD discovery pages before extension receive and change enter a new page', async () => {
+  jest.useRealTimers();
+  const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  Object.defineProperty(globalThis, 'crypto', {
+    configurable: true,
+    value: jest.requireActual('crypto').webcrypto,
+  });
+  transport.mockRestore();
+  const before = process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
+  process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = '1';
+  const { SoftwareKeyring, createKeyringHost } = jest.requireActual(
+    '@sidhujag/sysweb3-keyring/cjs/software.js'
+  );
+  const { regtestShrincsPaymentInWorker } = jest.requireActual(
+    '../../../wallet/regtestShrincsPayment'
+  );
+  const rows = new Map();
+  const ring = new SoftwareKeyring(
+    createKeyringHost({
+      get: async (k: string) => rows.get(k),
+      set: async (k: string, v: unknown) => {
+        rows.set(k, v);
+      },
+      deleteItem: async (k: string) => {
+        rows.delete(k);
+      },
+      createManyIfAbsent: async (entries: Record<string, unknown>) => {
+        Object.entries(entries).forEach(([k, v]) => rows.set(k, v));
+        return true;
+      },
+    }),
+    {
+      captureEvmSubmission: null,
+      requireRegtestShrincsPayment: async () => {},
+      deriveRegtestShrincsPaymentPublicKey: async (secret: string) =>
+        (await regtestShrincsPaymentInWorker(secret)).publicKey,
+    }
+  );
+  try {
+    const regtest = {
+      ...network,
+      chainId: 31337,
+      utxoBackendChain: 'regtest',
+      currency: 'rsys',
+    };
+    const getVault = () => store.getState().vault;
+    store.dispatch(
+      restoreVaultSnapshot({
+        ...getVault(),
+        activeNetwork: regtest,
+        accounts: { ...getVault().accounts, HDAccount: {} },
+      } as any)
+    );
+    ring.setVaultStateGetter(getVault);
+    const root = await ring.initializeWalletSecurely(
+      PHRASE,
+      'Disposable public testing password 123!'
+    );
+    store.dispatch(
+      restoreVaultSnapshot({
+        ...getVault(),
+        accounts: { ...getVault().accounts, HDAccount: { 0: root } },
+      } as any)
+    );
+    let counters = { receivingIndex: 19, changeIndex: 19 };
+    const check = () => {};
+    const read = {
+      assertCurrent: check,
+      signal: new AbortController().signal,
+      assertP2MRPaymentActive: async () => {},
+      authorizeP2MRWatchPage: () => {},
+      paymentWatchPages: () => [],
+      getP2MRIssuedState: async () => ({
+        receive: counters.receivingIndex,
+        change: counters.changeIndex,
+      }),
+      allocateUtxoAddress: async (
+        select: (current: typeof counters) => {
+          issued: { index: number };
+          state: typeof counters;
+        }
+      ) => {
+        const next = select(counters);
+        if (next.issued.index >= 20) {
+          expect(
+            getVault().accounts.HDAccount[0].paymentWatchPages?.length
+          ).toBeGreaterThan(0);
+          expect(
+            (await loadSlip44State(1)).accounts.HDAccount[0].paymentWatchPages
+              .length
+          ).toBeGreaterThan(0);
+        }
+        counters = next.state;
+        return next.issued;
+      },
+      fetch: async (url: string) => ({
+        ok: true,
+        json: async () => ({
+          address: decodeURIComponent(new URL(url).pathname.split('/').at(-1)!),
+          tokens: [],
+        }),
+      }),
+    };
+    wallet.captureUtxoSigningContext = () => ({
+      keyring: ring,
+      assertCurrent: check,
+      assertWalletReviewCurrent: check,
+      context: {
+        account: { ...getVault().accounts.HDAccount[0], type: 'HDAccount' },
+      },
+      withRead: (op: (context: typeof read) => unknown) => op(read),
+    });
+    const first = await wallet.updateUtxoReceivingAddress(),
+      change = await wallet.getChangeAddress(0);
+    const second = await wallet.updateUtxoReceivingAddress(),
+      nextChange = await wallet.getChangeAddress(0);
+    expect(new Set([first, second, change, nextChange]).size).toBe(4);
+    expect(counters).toEqual({ receivingIndex: 21, changeIndex: 21 });
+  } finally {
+    await ring.destroy();
+    if (originalCrypto)
+      Object.defineProperty(globalThis, 'crypto', originalCrypto);
+    if (before === undefined)
+      delete process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
+    else process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = before;
+  }
+}, 120000);

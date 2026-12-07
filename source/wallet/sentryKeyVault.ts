@@ -3,13 +3,18 @@ import { sentryPrivateLabelParts } from '../shared/sentryKeyLabel.ts';
 import type { SentryNetwork } from '../shared/sentryNetworks.ts';
 
 const roles = ['owner', 'operator', 'voting', 'collateral'] as const;
-const schemes = ['bls-basic', 'slh-dsa-shake-128s', 'secp256k1'] as const;
+const schemes = [
+  'bls-basic',
+  'slh-dsa-shake-128s',
+  'shrincs-sha256',
+  'secp256k1',
+] as const;
 
 /** The stored key representation produced by the Sentry SDK. */
 export type SentryAuthorityKey = {
-  ownerMaster?: true;
   /** Import-only metadata from a checked Core owner backup. */
   initialOwnerOpened?: true;
+  ownerMaster?: true;
   publicKey: string;
   role: (typeof roles)[number];
   scheme: (typeof schemes)[number];
@@ -23,6 +28,7 @@ export function isAllowedSentryKeyRoleScheme(
   return (
     roles.includes(role) &&
     schemes.includes(scheme) &&
+    (scheme !== 'shrincs-sha256' || role === 'owner') &&
     (role !== 'operator' || scheme !== 'secp256k1') &&
     (role === 'operator' || scheme !== 'bls-basic')
   );
@@ -37,6 +43,7 @@ const publicKeyPatterns = {
   'bls-basic': /^[0-9a-f]{96}$/,
   secp256k1: /^[0-9a-f]{66}$/,
   'slh-dsa-shake-128s': /^[0-9a-f]{64}$/,
+  'shrincs-sha256': /^[0-9a-f]{96}$/,
 } satisfies Record<SentryAuthorityScheme, RegExp>;
 export function isSentryAuthorityPublicKey(
   scheme: SentryAuthorityScheme,
@@ -60,12 +67,19 @@ export function isSentryAuthorityKey(
     (key.ownerMaster === undefined ||
       (key.ownerMaster === true &&
         key.role === 'owner' &&
-        key.scheme === 'slh-dsa-shake-128s')) &&
+        (key.scheme === 'slh-dsa-shake-128s' ||
+          key.scheme === 'shrincs-sha256'))) &&
     isAllowedSentryKeyRoleScheme(key.role, key.scheme) &&
     isSentryAuthorityPublicKey(key.scheme, key.publicKey) &&
     typeof key.secretKey === 'string' &&
     new RegExp(
-      `^[0-9a-f]{${key.scheme === 'slh-dsa-shake-128s' ? 128 : 64}}$`
+      `^[0-9a-f]{${
+        key.ownerMaster || key.scheme === 'slh-dsa-shake-128s'
+          ? 128
+          : key.scheme === 'shrincs-sha256'
+          ? 96
+          : 64
+      }}$`
     ).test(key.secretKey)
   );
 }
@@ -107,9 +121,9 @@ interface ISentryKeyEnvelope {
 export type SentryBootstrapClaim = { intent: string; nonce: string };
 type OwnerDisclosure = SentryBootstrapClaim | true;
 export interface ISentryKeyStore {
-  ownerDisclosures?: Record<string, OwnerDisclosure>;
   keys: ISentryKeyEnvelope[];
   network: SentryNetwork;
+  ownerDisclosures?: Record<string, OwnerDisclosure>;
   vaultId: string;
   version: 1;
 }
@@ -247,23 +261,20 @@ export function assertSentryKeyStore(
         (entry.summary.ownerMaster !== undefined &&
           (entry.summary.ownerMaster !== true ||
             entry.summary.role !== 'owner' ||
-            entry.summary.scheme !== 'slh-dsa-shake-128s')) ||
-        !roles.includes(entry.summary.role) ||
-        !schemes.includes(entry.summary.scheme) ||
+            (entry.summary.scheme !== 'slh-dsa-shake-128s' &&
+              entry.summary.scheme !== 'shrincs-sha256'))) ||
+        !isAllowedSentryKeyRoleScheme(
+          entry.summary.role,
+          entry.summary.scheme
+        ) ||
         typeof entry.summary.id !== 'string' ||
         !/^[a-f0-9-]{36}$/.test(entry.summary.id) ||
         typeof entry.summary.label !== 'string' ||
         entry.summary.label.length > 80 ||
-        typeof entry.summary.publicKey !== 'string' ||
-        !new RegExp(
-          `^[0-9a-f]{${
-            entry.summary.scheme === 'bls-basic'
-              ? 96
-              : entry.summary.scheme === 'secp256k1'
-              ? 66
-              : 64
-          }}$`
-        ).test(entry.summary.publicKey) ||
+        !isSentryAuthorityPublicKey(
+          entry.summary.scheme,
+          entry.summary.publicKey
+        ) ||
         typeof entry.iv !== 'string' ||
         typeof entry.ciphertext !== 'string'
     )

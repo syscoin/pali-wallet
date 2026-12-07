@@ -16,6 +16,7 @@ import { WalletStorageError, type SentryStorageScope } from './types.ts';
 export const SENTRY_NODE_SLOTS = Object.freeze({
   mainnet: 'pali-native-sentry-nodes-v1:mainnet',
   testnet: 'pali-native-sentry-nodes-v1:testnet',
+  regtest: 'pali-native-sentry-nodes-v1:regtest',
 });
 export const SENTRY_NODE_LIMITS = Object.freeze({
   valueBytes: 1024 * 1024,

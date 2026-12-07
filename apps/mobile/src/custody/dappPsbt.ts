@@ -92,7 +92,8 @@ export async function prepareNativeDappPsbt(request: NativePsbtRequest, lifetime
     assertSoftwareSpend(inputs, outputs) {
       check();
       if (scope.account.type !== 'Ledger' && scope.account.type !== 'Trezor') {
-        const selectedPayment = scope.account.type === 'Imported' && scope.account.xpub === scope.account.address &&
+        const selectedPayment = ((scope.account.type === 'Imported' && scope.account.xpub === scope.account.address) ||
+          (scope.account.xpub.startsWith('p2mrw1:') && p2mrPaymentNetwork(network) === 'regtest')) &&
           isP2MRPaymentAddress(scope.account.address, network)
           ? syscoinUtils.bitcoinjs.address.toOutputScript(scope.account.address, network.addressNetwork) : undefined;
         const ordinaryInputs = inputs.filter(script => !selectedPayment || !Buffer.from(script).equals(selectedPayment));

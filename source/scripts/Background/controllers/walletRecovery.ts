@@ -21,6 +21,7 @@ const { dataSlice, hexlify } =
 
 import { jsonStorageEqual } from '../../../shared/jsonStorageEqual';
 import { isStrongWalletPassword } from '../../../shared/passwordPolicy';
+import { isPendingShrincsAccount } from '../../../wallet/accountRecords';
 import { LOCAL_PASSKEY_STORAGE_KEY } from '../../../wallet/browserLocalPasskeyStorage';
 import { EVM_SIGNED_RECORD_PREFIX } from '../../../wallet/evmSignedRecords';
 import { UTXO_SIGNED_RECORD_PREFIX } from '../../../wallet/utxoSignedRecords';
@@ -75,7 +76,12 @@ type RecoveryTicket = {
   walletStateGeneration: number;
 };
 type RecoveryIdentity = {
-  account: { address: string; id: number; xpub: string };
+  account: {
+    address: string;
+    id: number;
+    paymentAnchor?: string;
+    xpub: string;
+  };
   network: any;
 };
 type RecoveryJournal = {
@@ -157,20 +163,41 @@ const assertStoredPair = (records: Records) => {
     throw new Error('Wallet recovery storage is incomplete');
 };
 
+function paymentAnchor(account: any): string | undefined {
+  if (!account?.paymentProfile && account?.paymentKeyDerivation === undefined)
+    return undefined;
+  const version =
+    account.paymentKeyDerivation === undefined
+      ? 'pali-development-v1'
+      : account.paymentKeyDerivation;
+  if (
+    !['slip27-shrincs-v1', 'pali-development-v1'].includes(version) ||
+    !['shrincs-pending', 'p2mr-hd-v1'].includes(account.paymentProfile) ||
+    typeof account.paymentIdentity !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(account.paymentIdentity) ||
+    account.paymentDerivationIndex !== account.id ||
+    (account.paymentProfile === 'shrincs-pending' &&
+      !isPendingShrincsAccount(account))
+  )
+    throw new Error('Saved payment account identity is invalid');
+  return `payment:${version}:${account.paymentIdentity}`;
+}
+
 const savedCommittedIdentity = (
   records: Records,
   slip44: number = records.state?.vaultGlobal?.activeSlip44
 ): CommittedIdentity => {
   const account = records[`state-vault-${slip44}`]?.accounts?.HDAccount?.[0];
+  const anchor = paymentAnchor(account);
   if (
     !Number.isSafeInteger(slip44) ||
     slip44 < 0 ||
     records.state?.vaultGlobal?.hasEncryptedVault !== true ||
     account?.id !== 0 ||
     typeof account.address !== 'string' ||
-    !account.address ||
+    (!account.address && !isPendingShrincsAccount(account)) ||
     typeof account.xpub !== 'string' ||
-    !account.xpub ||
+    (!account.xpub && !anchor) ||
     account.isImported ||
     account.isTrezorWallet ||
     account.isLedgerWallet
@@ -180,7 +207,7 @@ const savedCommittedIdentity = (
   // and again if a committed marker survives cleanup.
   recoveryAccountGroups(records);
   // UTXO receiving addresses advance normally. The HD xpub anchors identity.
-  return { slip44, id: 0, xpub: account.xpub };
+  return { slip44, id: 0, xpub: account.xpub || anchor! };
 };
 
 const committedFingerprint = (
@@ -216,9 +243,9 @@ const identity = (context: WalletRecoveryContext): RecoveryIdentity => {
         !account.isTrezorWallet &&
         !account.isLedgerWallet &&
         typeof account.xpub === 'string' &&
-        account.xpub &&
+        (account.xpub || isPendingShrincsAccount(account)) &&
         typeof account.address === 'string' &&
-        account.address
+        (account.address || isPendingShrincsAccount(account))
     )
     .sort((left, right) => left.id - right.id);
   if (!accounts.length || !vault.activeNetwork)
@@ -228,6 +255,7 @@ const identity = (context: WalletRecoveryContext): RecoveryIdentity => {
       id: accounts[0].id,
       xpub: accounts[0].xpub,
       address: accounts[0].address,
+      paymentAnchor: paymentAnchor(accounts[0]),
     },
     network: { ...vault.activeNetwork },
   };
@@ -731,14 +759,19 @@ export const runWalletSetup = async (
       );
     if (typeof phrase !== 'string' || !wallet.isSeedValid(phrase))
       throw new Error('Invalid recovery phrase');
-    let matches: boolean;
-    try {
-      matches = seedMatchesIdentity(phrase, ticket.identity);
-    } catch {
-      // Vendor validation errors can include their input; never return/log it.
-      throw new Error('Saved wallet identity could not be verified');
+    // Payment identities are checked against the durable account and rederived
+    // with all retained pages by prepareExtensionAccountRecovery before journaling.
+    if (!ticket.identity.account.paymentAnchor) {
+      let matches: boolean;
+      try {
+        matches = seedMatchesIdentity(phrase, ticket.identity);
+      } catch {
+        // Vendor validation errors can include their input; never return/log it.
+        throw new Error('Saved wallet identity could not be verified');
+      }
+      if (!matches)
+        throw new Error('Recovery phrase does not match this wallet');
     }
-    if (!matches) throw new Error('Recovery phrase does not match this wallet');
     if (JSON.stringify(identity(context)) !== JSON.stringify(ticket.identity))
       throw new Error('Wallet account changed before recovery');
 
@@ -756,6 +789,23 @@ export const runWalletSetup = async (
     });
     // Reconstruct only in the memory host. Missing recovery copies or an
     // unsupported private domain fail before touching the active pair.
+    if (ticket.identity.account.paymentAnchor) {
+      const { account, network } = ticket.identity;
+      const group = recoveryAccountGroups(before).find(
+        (group) => group.activeNetwork.slip44 === network.slip44
+      );
+      const saved = group?.accounts.HDAccount[account.id];
+      if (
+        !group ||
+        group.activeNetwork.chainId !== network.chainId ||
+        group.activeNetwork.kind !== 'syscoin' ||
+        !saved ||
+        paymentAnchor(saved) !== account.paymentAnchor ||
+        saved.address !== account.address ||
+        saved.xpub !== account.xpub
+      )
+        throw new Error('Wallet account changed before recovery');
+    }
     const after = await prepareExtensionAccountRecovery(
       before,
       password,

@@ -22,3 +22,17 @@ export function isCoreOwnerBackup(value: unknown): value is string {
     /^[0-9a-f]+$/i.test(value.slice(CORE_OWNER_PREFIX.length))
   );
 }
+
+export const CORE_SHRINCS_OWNER_PREFIX = 'syspqkey2:';
+export const CORE_SHRINCS_MASTER_OFFSET = 7 + 48;
+export const CORE_SHRINCS_MASTER_END = CORE_SHRINCS_MASTER_OFFSET + 64;
+
+export function isCoreShrincsOwnerBackup(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.startsWith(CORE_SHRINCS_OWNER_PREFIX) &&
+    value.length ===
+      CORE_SHRINCS_OWNER_PREFIX.length + (CORE_SHRINCS_MASTER_END + 4) * 2 &&
+    /^[0-9a-f]+$/i.test(value.slice(CORE_SHRINCS_OWNER_PREFIX.length))
+  );
+}

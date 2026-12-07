@@ -1,3 +1,4 @@
+import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
 import { bech32m } from 'bech32';
 
 import { SENTRY_NETWORKS } from './sentryNetworks.ts';
@@ -32,7 +33,12 @@ export const p2mrPaymentNetwork = (network?: {
 export function usesP2MRPaymentSigner(
   type: string,
   account:
-    | { address: string; paymentSuite?: string; xpub?: string }
+    | {
+        address: string;
+        paymentProfile?: string;
+        paymentSuite?: string;
+        xpub?: string;
+      }
     | undefined,
   network: { chainId: number; kind?: string; slip44: number }
 ): boolean {
@@ -40,10 +46,15 @@ export function usesP2MRPaymentSigner(
   if (
     network.kind !== 'syscoin' ||
     !chain ||
-    type !== 'Imported' ||
+    (type !== 'Imported' &&
+      !(type === 'HDAccount' && account?.paymentProfile === 'p2mr-hd-v1')) ||
     !account?.address ||
     (chain === 'regtest' && account.paymentSuite !== 'regtest-shrincs') ||
-    account.xpub !== account.address
+    (account.xpub !== account.address &&
+      !(
+        account.paymentProfile === 'p2mr-hd-v1' &&
+        account.xpub?.startsWith('p2mrw1:')
+      ))
   )
     return false;
   try {
@@ -56,4 +67,118 @@ export function usesP2MRPaymentSigner(
   } catch {
     return false;
   }
+}
+
+export function ownsCachedPaymentScript(
+  account: { paymentWatchPages?: string[]; xpub: string },
+  script: Uint8Array
+) {
+  if (
+    !account.xpub.startsWith('p2mrw1:') ||
+    script.length !== 34 ||
+    script[0] !== 0x52 ||
+    script[1] !== 0x20
+  )
+    return false;
+  const root = Array.from(script.subarray(2), (byte) =>
+    byte.toString(16).padStart(2, '0')
+  ).join('');
+  return [account.xpub, ...(account.paymentWatchPages ?? [])].some(
+    (descriptor) => {
+      const page = parsePaymentWindow(
+        descriptor,
+        REGTEST_SHRINCS_GENESIS,
+        'bcrt'
+      );
+      return [...page.receive, ...page.change].some(
+        (child) => child.root === root
+      );
+    }
+  );
+}
+
+/** The native balance is the sum over disjoint receive and change scripts under the selected account. */
+export async function readPaymentWindowBalance(
+  descriptors: readonly string[],
+  read: (descriptor: string) => Promise<unknown>,
+  check: () => void
+) {
+  const pending = new Set<string>(),
+    roots = new Set<string>();
+  let confirmedUnits = BigInt(0),
+    pendingDeltaUnits = BigInt(0);
+  for (const descriptor of new Set(descriptors)) {
+    check();
+    const window = parsePaymentWindow(
+      descriptor,
+      REGTEST_SHRINCS_GENESIS,
+      'bcrt'
+    );
+    for (const child of [...window.receive, ...window.change]) {
+      if (roots.has(child.root))
+        throw new Error('Overlapping HD payment windows');
+      roots.add(child.root);
+    }
+    const value = await read(descriptor);
+    check();
+    const summary = value as {
+      address?: string;
+      balance?: string;
+      txids?: string[];
+      unconfirmedBalance?: string;
+      unconfirmedTxs?: number;
+    };
+    if (
+      !summary ||
+      summary.address !== descriptor ||
+      typeof summary.balance !== 'string' ||
+      !/^(?:0|[1-9][0-9]{0,77})$/.test(summary.balance) ||
+      typeof summary.unconfirmedBalance !== 'string' ||
+      !/^(?:0|-?[1-9][0-9]{0,77})$/.test(summary.unconfirmedBalance) ||
+      !Number.isSafeInteger(summary.unconfirmedTxs) ||
+      summary.unconfirmedTxs! < 0 ||
+      summary.unconfirmedTxs! > 100 ||
+      (summary.unconfirmedTxs! > 0 &&
+        (!Array.isArray(summary.txids) ||
+          summary.txids.length < summary.unconfirmedTxs!))
+    )
+      throw new Error('Invalid HD payment balance response');
+    // Blockbook puts mempool transactions first. A transfer between windows can appear in both.
+    for (const id of summary.txids?.slice(0, summary.unconfirmedTxs!) ?? []) {
+      if (!/^[0-9a-f]{64}$/.test(id))
+        throw new Error('Invalid HD payment transaction ID');
+      pending.add(id);
+    }
+    confirmedUnits += BigInt(summary.balance);
+    pendingDeltaUnits += BigInt(summary.unconfirmedBalance);
+  }
+  return {
+    confirmedUnits: confirmedUnits.toString(),
+    pendingDeltaUnits: pendingDeltaUnits.toString(),
+    unconfirmedTransactions: pending.size,
+  };
+}
+
+export function requiredPaymentWatchRange(error: unknown) {
+  const missing = error as {
+    code?: string;
+    range?: { changeStart: number; count: number; receiveStart: number };
+  };
+  const range = missing?.range;
+  if (
+    missing?.code !== 'PAYMENTS_WATCH_PAGE_REQUIRED' ||
+    !range ||
+    !Number.isSafeInteger(range.receiveStart) ||
+    range.receiveStart < 0 ||
+    range.receiveStart !== range.changeStart ||
+    range.receiveStart % 20 !== 0 ||
+    range.count !== Math.min(20, 0x80000000 - range.receiveStart) ||
+    range.count < 1
+  )
+    return undefined;
+  return {
+    receiveStart: range.receiveStart,
+    changeStart: range.changeStart,
+    count: range.count,
+  };
 }

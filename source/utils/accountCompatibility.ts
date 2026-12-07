@@ -8,7 +8,12 @@ import type {
 } from '../types/network.ts';
 
 type AccountForCompatibility = Pick<IKeyringAccountState, 'address'> &
-  Partial<Pick<IKeyringAccountState, 'slip44' | 'paymentSuite'>> & {
+  Partial<
+    Pick<
+      IKeyringAccountState,
+      'slip44' | 'paymentSuite' | 'paymentProfile' | 'paymentIdentity'
+    >
+  > & {
     smartAccount?: Pick<
       NonNullable<IKeyringAccountState['smartAccount']>,
       'chainId'
@@ -34,6 +39,20 @@ export const isAccountCompatibleWithNetwork = (
     );
   }
 
+  if (
+    type === 'HDAccount' &&
+    account.paymentProfile === 'shrincs-pending' &&
+    account.address === '' &&
+    /^[0-9a-f]{64}$/.test(account.paymentIdentity ?? '') &&
+    network.kind === 'syscoin'
+  )
+    return (
+      (account.slip44 === undefined || account.slip44 === network.slip44) &&
+      (account.paymentSuite === 'regtest-shrincs'
+        ? network.chainId === 31337 &&
+          process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
+        : network.chainId === 57 || network.chainId === 5700)
+    );
   if (typeof account.address !== 'string' || account.address.length === 0) {
     return false;
   }

@@ -60,10 +60,17 @@ export type SentryVoteApproval = {
 };
 
 export type SentryApprovalScope = Readonly<{
-  selectedPaymentAddress?: string;
   identity: string;
-  network: { chainId: number; kind?: string; url: string };
+  latestP2MRChangeScript?: () => Promise<string | undefined>;
+  network: {
+    chainId: number;
+    kind?: string;
+    slip44?: number;
+    url: string;
+    utxoBackendChain?: string;
+  };
   rootPublicIdentity: string;
+  selectedPaymentAddress?: string;
 }>;
 
 /** Internal request authority; never included in public reviews or persistence. */
