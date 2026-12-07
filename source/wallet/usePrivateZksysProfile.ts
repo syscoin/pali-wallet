@@ -269,14 +269,26 @@ export function usePrivateZksysProfile(
         if (!account) return;
         setReceipt(undefined);
         setLookupResult('');
-        const r = await pairWithNode(host, account).review(
+        const pair = pairWithNode(host, account);
+        const r = await pair.review(
           fields.recipient,
           fields.amount,
           fields.calldata,
-          fields.feeCap
+          fields.feeCap,
+          async (genesis, sender, rotation) =>
+            (
+              await storage.list()
+            ).flatMap((ref) =>
+              ref.genesis === genesis &&
+              !ref.sealed &&
+              ref.expected?.sender.toLowerCase() === sender.toLowerCase() &&
+              ref.expected.rotation === rotation
+                ? [{ id: ref.id, expected: ref.expected }]
+                : []
+            )
         );
         host.current();
-        setReplacements([]);
+        setReplacements('replacementIds' in r ? r.replacementIds : []);
         setReview(r);
       }),
     cancel: () => setReview(undefined),
@@ -292,10 +304,12 @@ export function usePrivateZksysProfile(
                 recipient: summary.recipient,
                 rotation: summary.rotation,
                 feeLimit: summary.feeLimit,
+                maxFeePerGas: summary.maxFeePerGas,
+                tipPerGas: summary.tipPerGas,
                 successor: summary.successor,
               }
             : undefined;
-        let retain = false;
+
         try {
           const send = async () => {
             host.current();
@@ -337,13 +351,13 @@ export function usePrivateZksysProfile(
         } catch (e) {
           if (e instanceof PendingPayments) {
             host.current();
-            setReplacements(e.ids);
-            retain = true;
+            throw Error(
+              'Another payment was signed during review. Review again to see the replacement fee and competing IDs.'
+            );
           }
           throw e;
         } finally {
-          if (!retain)
-            setReview((active) => (active === review ? undefined : active));
+          setReview((active) => (active === review ? undefined : active));
         }
       }),
   };

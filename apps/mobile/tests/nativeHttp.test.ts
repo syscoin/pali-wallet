@@ -23,6 +23,7 @@ import { createBalanceReader } from '../src/platformRpc.ts';
 import { ActivityExplorerReader } from '../src/activity/explorerReader.ts';
 import { createActivityScope } from '../src/activity/types.ts';
 import { isCustomUtxoNetworkId } from '../src/core/utxoNetworks.ts';
+import { bindRegtestShrincsPublicKey } from '../../../source/wallet/p2mrPaymentSigner.ts';
 import { createOwnedUtxoBlockbookRead } from '../../../source/wallet/utxoBlockbookReads.ts';
 import { p2mrPaymentNetwork } from '../../../source/utils/syscoinPsbtReview.ts';
 import { exactUtxoResponseFetch } from '../src/core/utxoReadSession.ts';
@@ -477,6 +478,7 @@ test('native factory explicitly wires one owned transport to all network consume
       },
     },
     '../core/utxoNetworks.ts': { isCustomUtxoNetworkId },
+    '../../../../source/wallet/p2mrPaymentSigner.ts': { bindRegtestShrincsPublicKey },
     '../../../../source/wallet/utxoBlockbookReads.ts': { createOwnedUtxoBlockbookRead },
     '../../../../source/utils/syscoinPsbtReview.ts': { p2mrPaymentNetwork },
     '../core/utxoReadSession.ts': { exactUtxoResponseFetch },

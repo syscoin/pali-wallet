@@ -18,9 +18,11 @@ the Python implementation at SHRINCS/shrincs-bip commit
 The tool uses the first three leaves of the draft's unbalanced depth-eight
 tree as a development example. After the third signature or loss of leaf state, the signer uses the draft’s
 5,777-byte stateless path under the same public key. Recovery starts in
-stateless mode. Production payment witness
-encoding, native zkSYS authorization, Yukon, and persistent
-custody require separate integration.
+stateless mode. The isolated wallet builds also support the Core regtest payment
+witness and native authorization on an operator-selected private zkOS node.
+They persist an encrypted recovery backup before revealing a fresh address.
+Short-signature reservations live only in the original signing host.
+These development profiles use SHA-256 SHRINCS throughout.
 
 ## EIP-8141 development payment template
 
@@ -31,7 +33,7 @@ digest, transaction ID, claim key and proof as JSON.
 
 The template uses PROOF at the Syscoin development address `0x0102`, VERIFY at
 the sender approving execution and payment, then SENDER to transfer the value.
-It assumes installed sender code checks the registered key and proven claim.
+The private zkOS profile validates the proven claim against the funded sender’s birth or installed owner commitment.
 The key is SHA-256 of the raw 48-byte public key. Proof bytes are the public
 key followed by the signature. The zero claim message selects the canonical
 transaction signing hash. Reserving a leaf before hashing fixes the proof length.
@@ -80,8 +82,7 @@ source. Run `sh scripts/shrincs-dev/build-worker.sh` to regenerate their
 embedded WASM with Rust 1.97.1 and the wasm32-unknown-unknown target. The
 worker derives the 48-byte public key from a 48-byte seed using depth 8. It
 signs the P2MR digest using the official 5777-byte fallback for portable accounts, verifies the signature and wipes the WASM memory after each job. Backups and seed-derived
-accounts can exist on several devices, so the shipping worker has no stateful
-signing interface. Regtest creation, receive publication and signing require
+accounts can exist on several devices, so seed-based signing always uses the fallback. Fresh random enrollment can instead retain an original-session signer that consumes up to three leaves. Regtest creation, receive publication and signing require
 the selected endpoint to report active SHRINCS rules for the next block.
 
 For normal wallet testing, set `EXPO_PUBLIC_PALI_SHRINCS_REGTEST=1` before
@@ -184,8 +185,49 @@ or enter up to 512 bytes of contract call data. The review shows the bytes, SEND
 priority fee, total fee cap and successor. Approval sends the signed envelope through
 `eth_sendRawTransaction`. Use **Check stored receipt** to distinguish a pending payment
 from a sealed success or revert. A sealed revert consumes the nonce and installs the successor.
+Before sending, Pali saves the signed ID, approved recipient and owner rotation,
+guest, successor and fee terms. A known pending payment requires explicit replacement
+approval. Its total fee must cover at least the rounded-up 10% bump in per-gas
+price and priority over each recorded competitor. If the node drops the original,
+review again against the empty pool. The earlier signed transaction could still seal.
 
 The node supplies block and receipt data over trusted loopback. The descriptor detects
 configuration mistakes. Another process listening on that port can report the same public
 descriptor. These private networks share a development chain ID. Transactions sign that
 chain ID. Use a separate account on each private genesis.
+
+
+### Reproduce an ordinary wallet payment from a clean mobile install
+
+Use the Node version in the repository's `.nvmrc`. Download the four
+`reviewed-native-sdk` tarballs from the Mobile foundation workflow for the
+wallet revision being tested. The cache helper verifies every tarball against
+the mobile lock before installation. From the wallet checkout, run:
+
+```sh
+gh run download "$PALI_MOBILE_WORKFLOW_RUN" --repo syscoin/pali-wallet \
+  --name reviewed-native-sdk --dir "$SDK_ARTIFACT_DIR"
+node .github/scripts/cache-reviewed-native-sdk.cjs "$SDK_ARTIFACT_DIR" npm
+cd apps/mobile
+npm ci --ignore-scripts
+npm run postinstall
+npx playwright install chromium
+ORDINARY_PRIVATE_FIXTURE_SEAL_INTERVAL_MS=9000 \
+node --import ./scripts/register-shared-test-dependencies.mjs \
+  tests/ordinaryZksysProfile.live.ts "$ORDINARY_FIXTURE" "$APPROVED_FIXTURE_SHA256"
+```
+
+Use an independently approved absolute executable path and its SHA-256.
+Build the fixture from server PR #403 at
+`64e6ae3ab996be0e6bae158d9207560cb42d64cc` with
+`scripts/prepare-ordinary-private-server.sh /tmp/ordinary-server`. In the
+prepared checkout run `scripts/cargo-with-patched-zksync-os.sh ordinary-private -- build --locked -p zksync_os_server --example ordinary_private_fixture`.
+The executable is `debug/examples/ordinary_private_fixture` under the build
+target directory. The normalized RV32 guest SHA-256 is
+`2888ad5ded852452e9764dc733300c97e66c6c5cd7d101c4e3fc8c225f5d945a`.
+[Server PR #403](https://github.com/syscoin/zksync-os-server/pull/403).
+
+The test starts the node with an empty data directory and a fresh funded
+development sender. It exercises the wallet's packaged signer page, verifies
+the first successful contract call and the restored account's reverted call,
+and checks fees, owner rotation, storage and sealed receipt identity.

@@ -17,10 +17,12 @@ const address = /^0x[0-9a-f]{40}$/;
 export type OrdinaryApproval = {
   feeLimit: string;
   guestSha256: string;
+  maxFeePerGas?: string;
   recipient: string;
   rotation: number;
   sender: string;
   successor: string;
+  tipPerGas?: string;
 };
 type OrdinaryReceipt =
   | { id: string; pending: true }
@@ -257,7 +259,12 @@ export function pairOrdinaryProfile(
       recipient: string,
       amount: string,
       calldata: string,
-      cap: string
+      cap: string,
+      priorOffers?: (
+        genesis: string,
+        sender: string,
+        rotation: number
+      ) => Promise<{ expected: OrdinaryApproval; id: string }[]>
     ) {
       check(
         /^0x[0-9a-fA-F]{40}$/.test(recipient),
@@ -278,6 +285,50 @@ export function pairOrdinaryProfile(
       const parent = await head();
       const before = await snapshot(parent.blockNumber, parent.blockHash);
       const pending = await hasPendingSpend(before.nonce);
+      const offers =
+        (await priorOffers?.(genesis, account.sender, before.nonce)) ?? [];
+      check(
+        offers.every(
+          ({ expected }) =>
+            expected.guestSha256 === pins.guestSha256 &&
+            expected.sender.toLowerCase() === account.sender.toLowerCase() &&
+            expected.rotation === before.nonce
+        ),
+        'Stored payment terms do not match this account and guest.'
+      );
+      async function knownPooledOffer() {
+        for (const offer of offers) {
+          const pooled = await rpc('eth_getTransactionByHash', [offer.id]);
+          if (
+            pooled?.hash === offer.id &&
+            pooled.blockHash == null &&
+            pooled.from?.toLowerCase() === account.sender.toLowerCase() &&
+            quantity(pooled.nonce) === BigInt(before.nonce)
+          )
+            return true;
+        }
+        return false;
+      }
+      check(
+        !pending || (await knownPooledOffer()),
+        'A payment from another session is pending. Wait for it to seal or leave the pool before signing.'
+      );
+      let tip = BigInt(1),
+        minPrice = BigInt(0);
+      // Earlier ordinary wallet records omitted prices. Their fixed SEND
+      // execution budget gives a conservative lower bound on total gas.
+      for (const { expected } of pending ? offers : []) {
+        const oldPrice =
+          expected.maxFeePerGas === undefined
+            ? BigInt(expected.feeLimit) / BigInt(120000)
+            : BigInt(expected.maxFeePerGas);
+        const oldTip = BigInt(expected.tipPerGas ?? '1');
+        const bumpedPrice = (oldPrice * BigInt(110) + BigInt(99)) / BigInt(100);
+        const bumpedTip = (oldTip * BigInt(110) + BigInt(99)) / BigInt(100);
+        if (bumpedPrice > minPrice) minPrice = bumpedPrice;
+        if (bumpedTip > tip) tip = bumpedTip;
+      }
+
       check(
         before.balance >= value + maxFee,
         'Balance does not cover the value and maximum fee.'
@@ -290,7 +341,7 @@ export function pairOrdinaryProfile(
         value,
         calldata,
         maxFee,
-        tip: BigInt(1),
+        tip,
         verifyStateGas: BigInt(183600),
         sendExecutionGas: BigInt(120000),
       };
@@ -300,8 +351,22 @@ export function pairOrdinaryProfile(
         limits: bigint[]
       ) => {
         const base = quantity(at.baseFeePerGas);
+        if (
+          minPrice > BigInt(0) &&
+          !limits.some((limit) => maxFee / limit >= minPrice)
+        ) {
+          const minimum = limits.reduce((a, b) => (a < b ? a : b)) * minPrice;
+          throw Error(
+            'Replacement needs a maximum total fee of at least ' +
+              minimum +
+              ' base units for the quoted gas.'
+          );
+        }
         const eligible = limits.filter(
-          (limit) => maxFee / limit >= base && maxFee / limit >= tx.tip
+          (limit) =>
+            maxFee / limit >= minPrice &&
+            maxFee / limit >= base &&
+            maxFee / limit >= tx.tip
         );
         check(
           eligible.length,
@@ -351,12 +416,14 @@ export function pairOrdinaryProfile(
         rotation: before.nonce,
         feeLimit: cap,
         gasLimit: authorization.gasLimit.toString(),
-        tipPerGas: '1',
+        maxFeePerGas: (maxFee / authorization.gasLimit).toString(),
+        tipPerGas: tip.toString(),
         sendExecutionGas: '120000',
         signatureBytes: authorization.signatureBytes,
         successor: authorization.successor,
       };
       return {
+        replacementIds: offers.map((offer) => offer.id),
         summary,
         async confirm(
           onSigned?: (id: string) => Promise<void>,
@@ -373,7 +440,10 @@ export function pairOrdinaryProfile(
             'Account changed. Review the payment again.'
           );
           check(
-            allowPendingReplacement || !(await hasPendingSpend(current.nonce)),
+            !(await hasPendingSpend(current.nonce)) ||
+              (pending &&
+                allowPendingReplacement &&
+                (await knownPooledOffer())),
             'A payment already uses this rotation. Wait for it to seal or review a replacement.'
           );
           const signed = await authorization.sign();

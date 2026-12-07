@@ -77,6 +77,9 @@ export function privateReceiptJournal(
         !/^0x[0-9a-f]{40}$/i.test(expected.recipient) ||
         !Number.isSafeInteger(expected.rotation) ||
         expected.rotation < 0 ||
+        [expected.maxFeePerGas, expected.tipPerGas].some(
+          (v) => v !== undefined && (typeof v !== 'string' || !/^\d+$/.test(v))
+        ) ||
         typeof expected.feeLimit !== 'string' ||
         !/^\d+$/.test(expected.feeLimit) ||
         (sealed !== undefined && sealed !== true)

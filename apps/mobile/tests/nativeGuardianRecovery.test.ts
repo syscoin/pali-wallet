@@ -19,6 +19,7 @@ import { createTestCredentialPort } from './fixtures/credential.ts';
 import { EvmTransferReadRpc } from '../src/custody/evmTransferReadRpc.ts';
 import { getNativeNetwork } from '../src/custody/networkContext.ts';
 import { isCustomUtxoNetworkId } from '../src/core/utxoNetworks.ts';
+import { bindRegtestShrincsPublicKey } from '../../../source/wallet/p2mrPaymentSigner.ts';
 import { createOwnedUtxoBlockbookRead } from '../../../source/wallet/utxoBlockbookReads.ts';
 import { p2mrPaymentNetwork } from '../../../source/utils/syscoinPsbtReview.ts';
 import { exactUtxoResponseFetch } from '../src/core/utxoReadSession.ts';
@@ -184,6 +185,7 @@ async function fixture(smart = true) {
     '../custody/utxoActivity.ts': { createNativeUtxoActivity: () => ({}) },
     '../core/utxoActivity.ts': { createUtxoActivityReader: () => ({}) },
     '../core/utxoNetworks.ts': { isCustomUtxoNetworkId },
+    '../../../../source/wallet/p2mrPaymentSigner.ts': { bindRegtestShrincsPublicKey },
     '../../../../source/wallet/utxoBlockbookReads.ts': { createOwnedUtxoBlockbookRead },
     '../../../../source/utils/syscoinPsbtReview.ts': { p2mrPaymentNetwork },
     '../core/utxoReadSession.ts': { exactUtxoResponseFetch },
