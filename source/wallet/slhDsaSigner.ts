@@ -2,8 +2,8 @@ import { isHexString } from 'ethers/utils';
 
 import {
   SLH_DSA_ABSOLUTE_SIGNATURE_LIMIT,
-  isSLHDSAParameterSet,
-  type SLHDSAParameterSet,
+  assertSmartAccountSlhProfile,
+  SLH_DSA_PARAMETER_SET,
   SLH_DSA_SIGNATURE_LENGTH,
   SLH_DSA_SIGNATURE_HEX_LENGTH,
   getSLHDSAKeyId,
@@ -26,7 +26,7 @@ export type SlhDsaExecution = Readonly<{
   prepareKeypair(
     request: Readonly<{
       accountId?: number;
-      parameterSet?: SLHDSAParameterSet;
+      parameterSet?: typeof SLH_DSA_PARAMETER_SET;
       setupJobId?: string;
       setupSecretHex: string;
     }>,
@@ -87,6 +87,7 @@ export function createSlhDsaSigner(ports: SlhDsaSignerPorts) {
     state: SLHDSAProvisionedState,
     previous?: SLHDSAProvisionedState | null
   ): SLHDSAProvisionedState => {
+    assertSmartAccountSlhProfile(state);
     validateSLHDSAProvisionedState(state);
     if (!previous) {
       return { ...state };
@@ -157,7 +158,7 @@ export function createSlhDsaSigner(ports: SlhDsaSignerPorts) {
       accountIndex: number;
       derivationLabel: string;
       keyId: string;
-      parameterSet?: SLHDSAParameterSet;
+      parameterSet?: typeof SLH_DSA_PARAMETER_SET;
       pkRoot: string;
       pkSeed: string;
       setupSecretHex: string;
@@ -165,14 +166,9 @@ export function createSlhDsaSigner(ports: SlhDsaSignerPorts) {
     expectedGeneration: number
   ) => {
     assertSLHDSASessionGeneration(expectedGeneration);
-    if (
-      params.parameterSet !== undefined &&
-      !isSLHDSAParameterSet(params.parameterSet)
-    )
-      throw new Error('Unsupported SLH-DSA setup parameter set');
+    assertSmartAccountSlhProfile(params);
     const keypair = await execution.prepareKeypair(
       {
-        ...(params.parameterSet ? { parameterSet: params.parameterSet } : {}),
         setupSecretHex: params.setupSecretHex,
       },
       () => assertSLHDSASessionGeneration(expectedGeneration)
@@ -192,7 +188,6 @@ export function createSlhDsaSigner(ports: SlhDsaSignerPorts) {
     const state = createSLHDSAProvisionedState({
       accountIndex: params.accountIndex,
       derivationLabel: params.derivationLabel,
-      parameterSet: params.parameterSet,
       keyId: params.keyId,
       pkRoot: keypair.pkRoot,
       pkSeed: keypair.pkSeed,
@@ -206,37 +201,30 @@ export function createSlhDsaSigner(ports: SlhDsaSignerPorts) {
       accountId?: number;
       accountIndex: number;
       derivationLabel: string;
-      parameterSet?: SLHDSAParameterSet;
+      parameterSet?: typeof SLH_DSA_PARAMETER_SET;
       setupJobId?: string;
       setupSecretHex: string;
     },
     expectedGeneration: number
   ) => {
     assertSLHDSASessionGeneration(expectedGeneration);
-    if (
-      params.parameterSet !== undefined &&
-      !isSLHDSAParameterSet(params.parameterSet)
-    )
-      throw new Error('Unsupported SLH-DSA setup parameter set');
+    assertSmartAccountSlhProfile(params);
     const keypair = await execution.prepareKeypair(
       {
         accountId: params.accountId,
         ...(params.setupJobId ? { setupJobId: params.setupJobId } : {}),
-        ...(params.parameterSet ? { parameterSet: params.parameterSet } : {}),
         setupSecretHex: params.setupSecretHex,
       },
       () => assertSLHDSASessionGeneration(expectedGeneration)
     );
     assertSLHDSASessionGeneration(expectedGeneration);
     const keyId = getSLHDSAKeyId({
-      parameterSet: params.parameterSet,
       pkRoot: keypair.pkRoot,
       pkSeed: keypair.pkSeed,
     });
     const state = createSLHDSAProvisionedState({
       accountIndex: params.accountIndex,
       derivationLabel: params.derivationLabel,
-      parameterSet: params.parameterSet,
       keyId,
       pkRoot: keypair.pkRoot,
       pkSeed: keypair.pkSeed,
@@ -292,7 +280,8 @@ export function createSlhDsaSigner(ports: SlhDsaSignerPorts) {
       assertSLHDSASessionGeneration(expectedGeneration);
     assertSession();
     approval?.assertCurrent();
-    if (!isSLHDSAParameterSet(params.parameterSet)) {
+    assertSmartAccountSlhProfile(params);
+    if (params.parameterSet !== SLH_DSA_PARAMETER_SET) {
       throw new Error(
         `Unsupported SLH-DSA parameter set ${params.parameterSet}`
       );

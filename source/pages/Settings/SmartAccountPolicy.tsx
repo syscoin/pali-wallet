@@ -42,6 +42,7 @@ import {
   toP256WebAuthnRecoveryTarget,
 } from 'utils/passkey';
 import { getSLHDSAKeyId, normalizeSLHDSAPublicKeyField } from 'utils/slhDsa';
+import { assertSmartAccountSlhProfile } from 'utils/slhDsa/constants';
 import {
   buildECDSAAuthenticator,
   buildP256WebAuthnAuthenticator,
@@ -89,11 +90,7 @@ import {
   type SmartAccountAuthenticatorPurpose,
   type SmartAccountBuiltinInstall,
 } from 'utils/smartAccount/moduleCommands';
-import {
-  getActiveSlhDsaSigner,
-  getPreferredInstalledSlhDsaValidator,
-} from 'utils/smartAccount/modules';
-import { getSmartAccountSlhParameterSet } from 'utils/smartAccount/slhDeployment';
+import { getActiveSlhDsaSigner } from 'utils/smartAccount/modules';
 import {
   assertSmartAccountValidatorSwitchApplied,
   assertSmartAccountValidatorSwitchCurrent,
@@ -1154,31 +1151,29 @@ const SmartAccountPolicy = () => {
   const normalizeSLHDSAConfig = (
     config: Parameters<typeof buildSLHDSAAuthenticator>[0]['config']
   ) => {
+    assertSmartAccountSlhProfile(config);
     const pkRoot = normalizeSLHDSAPublicKeyField(config.pkRoot);
     const pkSeed = normalizeSLHDSAPublicKeyField(config.pkSeed);
 
     return {
       ...config,
-      keyId: getSLHDSAKeyId({
-        pkRoot,
-        pkSeed,
-        parameterSet: config.parameterSet,
-      }),
+      keyId: getSLHDSAKeyId({ pkRoot, pkSeed }),
       pkRoot,
       pkSeed,
     };
   };
 
-  const preferredInstalledSlhValidator = (keyId?: string) =>
-    getPreferredInstalledSlhDsaValidator(
-      metadata,
-      getConfiguredAuthenticatorAddress(activeNetwork.chainId, 'slh-dsa'),
-      { keyId }
-    );
-
   const getInstalledSLHDSAValidatorConfig = () => {
-    const installed = preferredInstalledSlhValidator();
-    return installed ? normalizeSLHDSAConfig(installed.config) : null;
+    const installedSLHDSAValidator = metadata?.installedModules?.find(
+      (module) => module.type === 'validator' && module.id === 'slh-dsa'
+    );
+    if (installedSLHDSAValidator?.type !== 'validator') {
+      return null;
+    }
+    const config = installedSLHDSAValidator.config as Parameters<
+      typeof buildSLHDSAAuthenticator
+    >[0]['config'];
+    return normalizeSLHDSAConfig(config);
   };
 
   const getPreparedSLHDSAValidatorConfig = async () => {
@@ -1190,15 +1185,7 @@ const SmartAccountPolicy = () => {
       [{ accountId: account.id }],
       300000
     )) as SLHDSAPreparedSignerRecord | null;
-    const installed = preferredInstalledSlhValidator();
-    const expected = getSmartAccountSlhParameterSet(
-      activeNetwork.chainId,
-      installed?.address
-    );
-    return prepared?.config?.parameterSet === expected &&
-      (!installed || installed.config.keyId === prepared.config.keyId)
-      ? normalizeSLHDSAConfig(prepared.config)
-      : null;
+    return prepared?.config ? normalizeSLHDSAConfig(prepared.config) : null;
   };
 
   const refreshMetadata = async (
@@ -2075,12 +2062,7 @@ const SmartAccountPolicy = () => {
     await assertApprovalSession(approval);
 
     if (purpose === 'regenerate') {
-      const hydrated = await refreshMetadata(approval);
-      const current = getPreferredInstalledSlhDsaValidator(
-        hydrated,
-        getConfiguredAuthenticatorAddress(activeNetwork.chainId, 'slh-dsa'),
-        { keyId: config.keyId, activeOnly: true }
-      );
+      const current = getActiveSlhDsaSigner(await refreshMetadata(approval));
       await assertApprovalSession(approval);
       if (
         !current ||
@@ -2119,7 +2101,6 @@ const SmartAccountPolicy = () => {
     await configureValidator(
       buildSLHDSAAuthenticator({
         chainId: activeNetwork.chainId,
-        validatorAddress: preferredInstalledSlhValidator(config.keyId)?.address,
         config,
       }),
       approval,

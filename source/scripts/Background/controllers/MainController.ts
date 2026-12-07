@@ -451,6 +451,7 @@ import {
   signSLHDSAActionHashLocal,
   startSLHDSASmartAccountValidatorSetup,
   SLH_DSA_PARAMETER_SET,
+  assertSmartAccountSlhProfile,
   type SLHDSASmartAccountSetupStatus,
   type SLHDSAPreparedSmartAccountSigner,
   type SLHDSASignActionHashParams,
@@ -463,13 +464,10 @@ import type {
   SmartAccountGuardianRecoveryOperation,
 } from 'utils/smartAccount';
 import { requireSmartAccountAddressIdentity } from 'utils/smartAccount/addressIdentity';
-import { getPaliModuleAddress } from 'utils/smartAccount/contracts';
 import {
   getPaliEntryPointAddress,
   paliEntryPointInterface,
 } from 'utils/smartAccount/contracts';
-import { getPreferredInstalledSlhDsaValidator } from 'utils/smartAccount/modules';
-import { getSmartAccountSlhParameterSet } from 'utils/smartAccount/slhDeployment';
 import type { SmartAccountSubmitParams } from 'utils/smartAccount/submitOperation';
 import { chromeStorage } from 'utils/storageAPI';
 import {
@@ -12396,18 +12394,7 @@ class MainController {
 
     const accountIndex =
       smartAccount.smartAccount.descriptor?.accountIndex ?? smartAccount.id;
-    const chainId =
-      smartAccount.smartAccount.chainId ??
-      store.getState().vault.activeNetwork.chainId;
-    const installed = getPreferredInstalledSlhDsaValidator(
-      smartAccount.smartAccount,
-      getPaliModuleAddress(chainId, 'slh-dsa')
-    );
-    const parameterSet = getSmartAccountSlhParameterSet(
-      chainId,
-      installed?.address
-    );
-    return { accountIndex, parameterSet };
+    return { accountIndex };
   }
 
   private async deriveSLHDSASetupSecretForAccount(params: {
@@ -12448,8 +12435,10 @@ class MainController {
     accountId: number;
     expectedContext?: IEvmTransactionContext;
     force?: boolean;
+    parameterSet?: typeof SLH_DSA_PARAMETER_SET;
   }): Promise<SLHDSASmartAccountSetupStatus> {
     this.assertWalletReadyForSigning();
+    assertSmartAccountSlhProfile(params);
     const generation = this.walletSessionGeneration;
     const keyring = this.getActiveKeyring();
     const assertCurrent = () => {
@@ -12464,10 +12453,10 @@ class MainController {
     };
     assertCurrent();
     this.configureSLHDSASessionStateCrypto();
-    const { accountIndex, parameterSet } =
-      this.getSLHDSASmartAccountDerivationContext(params.accountId);
+    const { accountIndex } = this.getSLHDSASmartAccountDerivationContext(
+      params.accountId
+    );
     return startSLHDSASmartAccountValidatorSetup({
-      parameterSet,
       accountId: params.accountId,
       accountIndex,
       assertCurrent,
@@ -12485,13 +12474,15 @@ class MainController {
 
   public async provisionSLHDSASmartAccountValidator(params: {
     accountId: number;
+    parameterSet?: typeof SLH_DSA_PARAMETER_SET;
   }): Promise<SLHDSASmartAccountSetupStatus['config']> {
     this.assertWalletReadyForSigning();
+    assertSmartAccountSlhProfile(params);
     this.configureSLHDSASessionStateCrypto();
-    const { accountIndex, parameterSet } =
-      this.getSLHDSASmartAccountDerivationContext(params.accountId);
+    const { accountIndex } = this.getSLHDSASmartAccountDerivationContext(
+      params.accountId
+    );
     return provisionSLHDSASmartAccountValidator({
-      parameterSet,
       accountId: params.accountId,
       accountIndex,
       getSetupSecret: () =>
@@ -12544,16 +12535,14 @@ class MainController {
       !['slh-dsa', 'composite'].includes(
         activeAuth?.module || activeAuth?.scheme
       ) ||
-      activeSLHDSAValidator?.config?.keyId !== params.keyId ||
-      (activeSLHDSAValidator.config.parameterSet === undefined
-        ? SLH_DSA_PARAMETER_SET
-        : activeSLHDSAValidator.config.parameterSet) !== params.parameterSet
+      activeSLHDSAValidator?.config?.keyId !== params.keyId
     ) {
       throw new Error(
         'Active smart account SLH-DSA metadata does not match the signing request'
       );
     }
 
+    assertSmartAccountSlhProfile(activeSLHDSAValidator.config);
     const state = await loadEncryptedSLHDSAState({
       crypto: this.getSLHDSASessionStateCrypto(),
       keyId: params.keyId,

@@ -13,6 +13,21 @@ export function isSLHDSAParameterSet(
   );
 }
 
+// Older smart-account records can omit the suite. Their only signer was SHA2.
+export function assertSmartAccountSlhProfile(profile: {
+  keyId?: unknown;
+  parameterSet?: unknown;
+}) {
+  if (
+    (profile.parameterSet !== undefined &&
+      profile.parameterSet !== SLH_DSA_PARAMETER_SET) ||
+    (typeof profile.keyId === 'string' &&
+      profile.keyId.startsWith(SLH_DSA_SHAKE_PARAMETER_SET + ':'))
+  ) {
+    throw new Error('Unsupported SLH-DSA smart-account signer metadata');
+  }
+}
+
 export const SLH_DSA_SIGNATURE_LENGTH = 3856;
 export const SLH_DSA_SIGNATURE_HEX_LENGTH = 2 + SLH_DSA_SIGNATURE_LENGTH * 2;
 export const SLH_DSA_SEED_LENGTH = 16;

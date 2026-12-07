@@ -91,11 +91,10 @@ async function nativeFixture(phrase = PHRASE) {
     finally { authorizationOpen = false; }
   };
   const openExecution: NativeSlhExecutionFactory = owner => {
-    wallet(); assert.equal(owner.namespace, namespace); opened++;
+    wallet(); assert.equal(owner.namespace, namespace); assert.equal(owner.parameterSet, 'SLH-DSA-SHA2-128-24'); opened++;
     let contextClosed = false;
     backgrounds.push(() => { contextClosed = true; });
     const host: SlhDsaExecutionHost<NativeSlhTree, NativeSlhKey> = {
-      parameterSet: owner.parameterSet,
       leafConcurrency: 1, forsConcurrency: 1,
       allocateTree() { const tree = { async release() {} }; roots.set(tree, new Uint8Array(16).fill(0x44)); return tree; },
       releaseTree: (tree, erase) => tree.release(erase),
@@ -547,18 +546,15 @@ test('an old pre-dispatch review cannot adopt a replacement execution context', 
   } finally { held.resolve(); await f.close(); }
 });
 
-test('native custody preserves both suite identities for one account through reopen', async () => {
+test('historical mobile smart-account custody refuses a SHAKE key even with matching public fields', async () => {
   const f = await nativeFixture();
-  let reopened: Awaited<ReturnType<typeof f.reopenRuntime>> | undefined;
   try {
     const legacy = await f.runtime.prepareFresh(0, f.wallet, () => {}, f.signal, null);
-    const shake = await f.runtime.prepareFresh(0, f.wallet, () => {}, f.signal, null, 'SLH-DSA-SHAKE-128-24');
-    assert.notEqual(shake.pkSeed, legacy.pkSeed);
-    assert.notEqual(shake.keyId, legacy.keyId);
-    assert.equal(shake.derivationLabel, 'PALI/SLH-DSA-SHAKE-128-24/v1/account/0');
-    reopened = await f.reopenRuntime();
-    assert.deepEqual(await reopened.hydrateInstalled(legacy, f.wallet), legacy);
-    assert.deepEqual(await reopened.hydrateInstalled(shake, f.wallet), shake);
-    assert.deepEqual(await reopened.rebuildInstalled(shake, f.wallet, () => {}, f.signal, null), shake);
-  } finally { await reopened?.retire(); await f.close(); }
+    assert.equal(legacy.parameterSet, 'SLH-DSA-SHA2-128-24');
+    assert.deepEqual(await f.runtime.hydrateInstalled(legacy, f.wallet), legacy);
+    const shake = { ...legacy, parameterSet: 'SLH-DSA-SHAKE-128-24' as const,
+      keyId: legacy.keyId.replace('SHA2', 'SHAKE') };
+    assert.throws(() => f.runtime.hydrateInstalled(shake as never, f.wallet), /SLH_DSA_INSTALLED_KEY_CHANGED/);
+    assert.throws(() => f.runtime.hydrateInstalled({ ...shake, keyId: legacy.keyId } as never, f.wallet), /SLH_DSA_INSTALLED_KEY_CHANGED/);
+  } finally { await f.close(); }
 });

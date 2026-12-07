@@ -1,6 +1,6 @@
 import type { KeyringRuntime, NativeSlhDsaAccount } from '../src/custody/keyringRuntime.ts';
 import type { NativeSlhPublicState } from '../src/smartAccount/slhDsaRuntime.ts';
-import { getSLHDSAKeyId, isSLHDSAParameterSet } from '../../../source/utils/slhDsa/constants.ts';
+import { getSLHDSAKeyId, SLH_DSA_PARAMETER_SET } from '../../../source/utils/slhDsa/constants.ts';
 import { parseNativeAccountId } from '../src/custody/accountIdentity.ts';
 
 /** Public disposable fixture only. It must never receive funds. */
@@ -31,7 +31,7 @@ export function readSlhActivationEvidence(value: unknown): SlhActivationEvidence
       row.privateRuntimeRetired !== true || row.publicReopenWithoutSecret !== (row.phase === 'restart') ||
       typeof row.keyId !== 'string' || typeof row.accountId !== 'string') fail();
   const fields = row.keyId.split(':');
-  if (fields.length !== 3 || !isSLHDSAParameterSet(fields[0]) || fields.slice(1).some(field => !/^0x[0-9a-f]{64}$/.test(field))) fail();
+  if (fields.length !== 3 || fields[0] !== SLH_DSA_PARAMETER_SET || fields.slice(1).some(field => !/^0x[0-9a-f]{64}$/.test(field))) fail();
   try { if (parseNativeAccountId(row.accountId).type !== 'SmartAccount') fail(); } catch { fail(); }
   const counters = row.counters as Record<string, unknown> | null;
   if (!counters || typeof counters !== 'object' || Array.isArray(counters) ||
@@ -96,7 +96,7 @@ export async function qualifyNativeSlhActivation(input: Readonly<{
       const counts = input.counts();
       if (counts.stages !== 0 || counts.secretReads !== 0 || counts.nativeOpens !== 0 || counts.nativeActive !== 0) fail();
     }
-    if (prepared.signatureCount !== 0 || !isSLHDSAParameterSet(prepared.parameterSet) || prepared.keyId !== getSLHDSAKeyId(prepared)) fail();
+    if (prepared.signatureCount !== 0 || prepared.parameterSet !== SLH_DSA_PARAMETER_SET || prepared.keyId !== getSLHDSAKeyId(prepared)) fail();
     await runtime.storage.close(); runtime = null; check();
     if (input.counts().nativeActive !== 0) fail();
     input.observe('complete');

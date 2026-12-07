@@ -27,6 +27,7 @@ import { chromeStorage } from 'utils/storageAPI';
 import {
   SLH_DSA_ABSOLUTE_SIGNATURE_LIMIT,
   SLH_DSA_PARAMETER_SET,
+  SLH_DSA_SHAKE_PARAMETER_SET,
   SLH_DSA_SIGNATURE_LIMIT,
   getSLHDSAKeyId,
   getSLHDSAStateStorageKey,
@@ -117,6 +118,45 @@ describe('SLH-DSA local lifetime accounting', () => {
 
   afterEach(() => {
     clearRuntimeSLHDSAStates();
+  });
+
+  it('rejects explicit SHAKE smart-account setup before requesting a setup secret', async () => {
+    const getSetupSecret = jest.fn();
+    await expect(
+      startSLHDSASmartAccountValidatorSetup({
+        accountId: 1,
+        accountIndex: 0,
+        getSetupSecret,
+        parameterSet: SLH_DSA_SHAKE_PARAMETER_SET as never,
+      })
+    ).rejects.toThrow('Unsupported SLH-DSA smart-account');
+    expect(getSetupSecret).not.toHaveBeenCalled();
+    expect(prepareSLHDSAKeypairInOffscreen).not.toHaveBeenCalled();
+  });
+
+  it('refuses a restored SHAKE setup record even when marked ready', async () => {
+    mockStorage.set('pali-slh-dsa-smart-account-setup:1', {
+      accountId: 1,
+      status: 'ready',
+      config: {
+        ...keypair,
+        parameterSet: SLH_DSA_SHAKE_PARAMETER_SET,
+        keyId: getSLHDSAKeyId({
+          ...keypair,
+          parameterSet: SLH_DSA_SHAKE_PARAMETER_SET,
+        }),
+      },
+    });
+    const getSetupSecret = jest.fn();
+    await expect(
+      provisionSLHDSASmartAccountValidator({
+        accountId: 1,
+        accountIndex: 0,
+        getSetupSecret,
+      })
+    ).rejects.toThrow('Unsupported SLH-DSA smart-account');
+    expect(getSetupSecret).not.toHaveBeenCalled();
+    expect(prepareSLHDSAKeypairInOffscreen).not.toHaveBeenCalled();
   });
 
   it('requires a captured generation before any exported signer operation', async () => {

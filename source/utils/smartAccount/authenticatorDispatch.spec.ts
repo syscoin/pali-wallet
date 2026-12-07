@@ -282,6 +282,46 @@ function optionalSlhMetadata() {
   return value;
 }
 
+it.each([
+  { parameterSet: 'SLH-DSA-SHAKE-128-24', keyId: 'legacy-id' },
+  {
+    parameterSet: 'SLH-DSA-SHA2-128-24',
+    keyId: 'SLH-DSA-SHAKE-128-24:restored',
+  },
+])(
+  'refuses restored smart-account metadata for a SHAKE key before authentication',
+  async (restored) => {
+    const smartAccount = optionalSlhMetadata();
+    smartAccount.auth = {
+      data: '0x',
+      module: 'slh-dsa',
+      validator: validators.slh,
+    };
+    const installed = smartAccount.installedModules!.find(
+      (m) => m.type === 'validator' && m.id === 'slh-dsa'
+    )!;
+    Object.assign(
+      (installed as Extract<typeof installed, { id: 'slh-dsa' }>).config,
+      restored
+    );
+    const signActionHash = jest.fn(),
+      assertBeforeAuthentication = jest.fn();
+    await expect(
+      signSmartAccountActionHash({
+        smartAccount,
+        actionHash: digest,
+        assertBeforeAuthentication,
+        ports: {
+          ...absent(),
+          slhDsa: { signActionHash, signMessageActionHash: null },
+        },
+      })
+    ).rejects.toThrow('Unsupported SLH-DSA smart-account');
+    expect(assertBeforeAuthentication).not.toHaveBeenCalled();
+    expect(signActionHash).not.toHaveBeenCalled();
+  }
+);
+
 it('uses authenticated empty SLH inventory before selecting a passkey without changing contract indices', async () => {
   const value = optionalSlhMetadata(),
     slh = jest.fn();

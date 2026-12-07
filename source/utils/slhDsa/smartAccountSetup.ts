@@ -3,8 +3,10 @@ import { v4 as uuidv4 } from 'uuid';
 import { walletPersistenceMutex } from 'utils/asyncMutex';
 import { chromeStorage } from 'utils/storageAPI';
 
-import { SLH_DSA_PARAMETER_SET, type SLHDSAParameterSet } from './constants';
-import { getSLHDSADerivationLabel } from './derivation';
+import {
+  SLH_DSA_PARAMETER_SET,
+  assertSmartAccountSlhProfile,
+} from './constants';
 import {
   assertSLHDSASessionGeneration,
   getSLHDSASessionGeneration,
@@ -16,7 +18,7 @@ export type SLHDSASmartAccountSetupStatus = {
   canFinalize?: boolean;
   config?: {
     keyId: string;
-    parameterSet: SLHDSAParameterSet;
+    parameterSet: typeof SLH_DSA_PARAMETER_SET;
     pkRoot: string;
     pkSeed: string;
     signatureLimit: number;
@@ -45,7 +47,6 @@ const setupJobs = new Map<
   number,
   {
     assertCurrent: () => void;
-    parameterSet: SLHDSAParameterSet;
     promise: Promise<SLHDSASmartAccountSetupStatus>;
     retire: () => void;
     sessionGeneration: number;
@@ -178,6 +179,7 @@ export const saveSLHDSAPreparedSmartAccountSigner = async ({
     assertSLHDSASessionGeneration(generation);
     assertCurrent?.();
   };
+  assertSmartAccountSlhProfile(config);
   const record: SLHDSAPreparedSmartAccountSigner = {
     accountId,
     config,
@@ -204,6 +206,7 @@ export const getSLHDSAPreparedSmartAccountSigner = async ({
     getSLHDSAPreparedSignerStorageKey(accountId)
   )) as SLHDSAPreparedSmartAccountSigner | null;
   if (record?.config?.keyId) {
+    assertSmartAccountSlhProfile(record.config);
     return record;
   }
 
@@ -231,6 +234,7 @@ export const getSLHDSASmartAccountSetupStatus = async ({
       assertSLHDSASessionGeneration(generation);
       return null;
     }
+    if (status?.config) assertSmartAccountSlhProfile(status.config);
     return status;
   });
 };
@@ -251,7 +255,7 @@ export const clearSLHDSASmartAccountSetupStatus = async ({
 export const startSLHDSASmartAccountValidatorSetup = async ({
   accountId,
   accountIndex,
-  parameterSet = SLH_DSA_PARAMETER_SET,
+  parameterSet,
   assertCurrent,
   force = false,
   getSetupSecret,
@@ -264,8 +268,9 @@ export const startSLHDSASmartAccountValidatorSetup = async ({
     derivationLabel: string;
     setupSecretHex: string;
   }>;
-  parameterSet?: SLHDSAParameterSet;
+  parameterSet?: typeof SLH_DSA_PARAMETER_SET;
 }): Promise<SLHDSASmartAccountSetupStatus> => {
+  assertSmartAccountSlhProfile({ parameterSet });
   const sessionGeneration = getSLHDSASessionGeneration();
   let retired = false;
   const assertSetupCurrent = () => {
@@ -280,9 +285,9 @@ export const startSLHDSASmartAccountValidatorSetup = async ({
       getSLHDSASetupStorageKey(accountId)
     )) as SLHDSASmartAccountSetupStatus | null;
     assertSetupCurrent();
+    if (existingStatus?.config)
+      assertSmartAccountSlhProfile(existingStatus.config);
     const existingJob = getCurrentSetupJob(accountId, sessionGeneration);
-    if (existingJob && existingJob.parameterSet !== parameterSet)
-      throw new Error('A different SLH-DSA parameter set is being prepared');
     if (existingJob) {
       return (
         existingStatus || {
@@ -293,11 +298,7 @@ export const startSLHDSASmartAccountValidatorSetup = async ({
         }
       );
     }
-    if (
-      !force &&
-      existingStatus?.status === 'ready' &&
-      existingStatus.config?.parameterSet === parameterSet
-    ) {
+    if (!force && existingStatus?.status === 'ready' && existingStatus.config) {
       return existingStatus;
     }
 
@@ -327,11 +328,7 @@ export const startSLHDSASmartAccountValidatorSetup = async ({
             {
               accountId,
               accountIndex,
-              parameterSet,
-              derivationLabel:
-                parameterSet === SLH_DSA_PARAMETER_SET
-                  ? derivationLabel
-                  : getSLHDSADerivationLabel(accountIndex, parameterSet),
+              derivationLabel,
               setupJobId,
               setupSecretHex,
             },
@@ -344,7 +341,7 @@ export const startSLHDSASmartAccountValidatorSetup = async ({
             canFinalize: true,
             config: {
               keyId: state.keyId,
-              parameterSet: state.parameterSet,
+              parameterSet: SLH_DSA_PARAMETER_SET,
               pkRoot: state.pkRoot,
               pkSeed: state.pkSeed,
               signatureLimit: state.signatureLimit,
@@ -391,7 +388,6 @@ export const startSLHDSASmartAccountValidatorSetup = async ({
     );
 
     setupJobs.set(accountId, {
-      parameterSet,
       assertCurrent: assertSetupCurrent,
       promise: job,
       retire: () => {
@@ -408,7 +404,7 @@ export const startSLHDSASmartAccountValidatorSetup = async ({
 export const provisionSLHDSASmartAccountValidator = async ({
   accountId,
   accountIndex,
-  parameterSet = SLH_DSA_PARAMETER_SET,
+  parameterSet,
   getSetupSecret,
 }: {
   accountId: number;
@@ -417,13 +413,13 @@ export const provisionSLHDSASmartAccountValidator = async ({
     derivationLabel: string;
     setupSecretHex: string;
   }>;
-  parameterSet?: SLHDSAParameterSet;
+  parameterSet?: typeof SLH_DSA_PARAMETER_SET;
 }): Promise<SLHDSASmartAccountSetupStatus['config']> => {
   const generation = getSLHDSASessionGeneration();
   const status = await startSLHDSASmartAccountValidatorSetup({
+    parameterSet,
     accountId,
     accountIndex,
-    parameterSet,
     getSetupSecret,
   });
   assertSLHDSASessionGeneration(generation);
@@ -434,15 +430,10 @@ export const provisionSLHDSASmartAccountValidator = async ({
   if (!job) {
     const completed = await getSLHDSASmartAccountSetupStatus({ accountId });
     assertSLHDSASessionGeneration(generation);
-    if (
-      completed?.status === 'ready' &&
-      completed.config?.parameterSet === parameterSet
-    )
+    if (completed?.status === 'ready' && completed.config)
       return completed.config;
     throw new Error('SLH-DSA setup is already running for this account');
   }
-  if (job.parameterSet !== parameterSet)
-    throw new Error('SLH-DSA setup parameter set changed');
   assertSLHDSASessionGeneration(job.sessionGeneration);
   const config = (await job.promise).config;
   assertSLHDSASessionGeneration(generation);

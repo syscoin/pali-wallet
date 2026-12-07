@@ -43,7 +43,7 @@ The composite validator combines child validators under a threshold, which turns
 
 Pali currently collects locally available builtin child approvals until the configured threshold is met. Nested composites and external or cross-device approval collection are not supported by this wallet version. Guardian recovery remains independent of the active validator policy. See [Smart accounts and validators](../users/smart-account-validators) for the supported policy shapes.
 
-## Validator agility and post-quantum readiness
+## Validator changes and guardian recovery
 
 On configured networks, Pali supports wallet-owned ECDSA, P-256 WebAuthn passkeys, SLH-DSA and composite validators. The relevant on-chain modules must be deployed and the required local keys or credentials available. Replaceable modules also allow later signature schemes to be adopted on the same account address. Changing the validator does not move its funds, history or integrations.
 

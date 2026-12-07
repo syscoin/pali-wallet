@@ -3,9 +3,8 @@ import test from 'node:test';
 import { getAddress } from '../../../source/utils/ethersV6Compat.ts';
 import type { ISmartAccountMetadata, SmartAccountValidatorModule } from '../../../source/types/network.ts';
 import { buildECDSAAuthenticator, buildP256WebAuthnAuthenticator, buildSLHDSAAuthenticator } from '../../../source/utils/smartAccount/authenticators.ts';
-import { PALI_SLH_SHAKE_VALIDATOR_ADDRESS, PALI_INFRASTRUCTURE_METADATA_BY_ID } from '../../../source/utils/smartAccount/deploymentMetadata.ts';
 import { encodeCompositeValidatorInitData } from '../../../source/utils/smartAccount/account.ts';
-import { getPaliModuleAddress, getPaliModuleRegistryEntry, paliSmartAccountInterface } from '../../../source/utils/smartAccount/contracts.ts';
+import { getPaliModuleAddress, paliSmartAccountInterface } from '../../../source/utils/smartAccount/contracts.ts';
 import { buildCompositeValidatorExecutions, buildCustomValidatorInstallExecutions, buildValidatorUninstallExecutions } from '../../../source/utils/smartAccount/moduleCommands.ts';
 import { assertNativeSmartModuleCommandApplied, assertNativeSmartModuleCommandCurrent, buildNativeSmartModuleCommand, snapshotNativeSmartModuleDraft, type NativeSmartModuleDraft } from '../src/smartAccount/modules.ts';
 
@@ -231,26 +230,21 @@ for (const kind of ['p256-webauthn', 'slh-dsa'] as const) test(`pure constructor
   assert.throws(() => build(install, drift, constructorAdmission));
 });
 
-test('a saved SHA2 constructor stays bound to its original validator after SHAKE activation', () => {
-  const newChain = 123456789;
-  const registry = getPaliModuleRegistryEntry('slh-dsa').addresses;
-  const legacy = PALI_INFRASTRUCTURE_METADATA_BY_ID.slhDsaValidator.address;
-  const config = { keyId: 'public-key-reference', pkSeed: '0x' + '11'.repeat(32),
-    pkRoot: '0x' + '22'.repeat(32), parameterSet: 'SLH-DSA-SHA2-128-24' as const, signatureLimit: 100 };
-  const original = buildSLHDSAAuthenticator({ chainId: newChain, config, validatorAddress: legacy });
-  const previous = registry[newChain];
-  registry[newChain] = PALI_SLH_SHAKE_VALIDATOR_ADDRESS;
-  try {
-    const value = { ...metadata(), ...original.metadata, chainId: newChain, auth: original.auth,
-      deploymentAuth: { validator: legacy, data: original.auth.data }, isDeployed: false };
+test('mobile smart-account SLH metadata accepts only the historical validator and suite', () => {
+  const built = buildSLHDSAAuthenticator({ chainId, config: { keyId: 'public-key-reference',
+    pkRoot: '0x' + '11'.repeat(32), pkSeed: '0x' + '22'.repeat(32),
+    parameterSet: 'SLH-DSA-SHA2-128-24', signatureLimit: 100 } });
+  for (const isDeployed of [false, true]) {
+    const value = { ...metadata(), ...built.metadata, auth: built.auth,
+      deploymentAuth: { validator: built.auth.validator, data: built.auth.data }, isDeployed };
     assert.doesNotThrow(() => build(install, value, constructorAdmission));
-    for (const validator of [address(401), PALI_SLH_SHAKE_VALIDATOR_ADDRESS]) {
-      const altered = copy(value);
-      altered.auth.validator = altered.deploymentAuth.validator = altered.installedModules![0]!.address = validator;
-      assert.throws(() => build(install, altered, constructorAdmission));
-    }
-  } finally {
-    if (previous === undefined) delete registry[newChain];
-    else registry[newChain] = previous;
+    const changedSuite = copy(value);
+    const slh = changedSuite.installedModules![0]!;
+    assert.equal(slh.id, 'slh-dsa');
+    if (slh.id === 'slh-dsa') Object.assign(slh.config, { parameterSet: 'SLH-DSA-SHAKE-128-24' });
+    assert.throws(() => build(install, changedSuite, constructorAdmission));
+    const changedAddress = copy(value), candidate = address(401);
+    changedAddress.auth.validator = changedAddress.deploymentAuth.validator = changedAddress.installedModules![0]!.address = candidate;
+    assert.throws(() => build(install, changedAddress, constructorAdmission));
   }
 });

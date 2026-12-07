@@ -1,6 +1,6 @@
 import { captureSLHDSAEncryptedStateEnvelope, createSlhDsaStateStore, parseSLHDSAStateStorageKey } from '../../../../source/wallet/slhDsaState.ts';
 import { createSlhDsaProfileStateCrypto } from '../../../../source/wallet/slhDsaStateCrypto.ts';
-import { getSLHDSAKeyId } from '../../../../source/utils/slhDsa/constants.ts';
+import { getSLHDSAKeyId, SLH_DSA_PARAMETER_SET } from '../../../../source/utils/slhDsa/constants.ts';
 import { normalizeSLHDSAPublicKeyField } from '../../../../source/utils/slhDsa/hex.ts';
 import { decodeStorageValue } from '../storage/json.ts';
 import { decodeAccountRecord } from '../storage/accountRecordKey.ts';
@@ -238,7 +238,7 @@ export class NativeRecoveryCoordinator {
                 try {
                   const state = await store.load({ keyId, crypto: createSlhDsaProfileStateCrypto(keyring, check), assertOwner: check });
                   check();
-                  if (!state || getSLHDSAKeyId({ parameterSet: state.parameterSet, pkRoot: normalizeSLHDSAPublicKeyField(state.pkRoot), pkSeed: normalizeSLHDSAPublicKeyField(state.pkSeed) }) !== keyId)
+                  if (!state || state.parameterSet !== SLH_DSA_PARAMETER_SET || getSLHDSAKeyId({ pkRoot: normalizeSLHDSAPublicKeyField(state.pkRoot), pkSeed: normalizeSLHDSAPublicKeyField(state.pkSeed) }) !== keyId)
                     return fail('INVALID_SAVED_DATA');
                 } catch { check(); return fail('INVALID_SAVED_DATA'); }
               }

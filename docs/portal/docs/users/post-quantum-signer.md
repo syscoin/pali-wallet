@@ -4,7 +4,7 @@ title: Post-quantum smart-account signer
 
 Pali smart accounts can be controlled by different validators. One supported validator is a local post-quantum signer using **SLH-DSA-SHA2-128-24**, an experimental limited-signature profile proposed in the [NIST SP 800-230 initial public draft](https://csrc.nist.gov/pubs/sp/800/230/ipd). This profile is not approved for general-purpose use.
 
-In plain language: this is a way for a smart account to approve actions with a signature scheme designed to resist known quantum attacks against today's ECDSA-style signatures.
+These instructions apply to an account that uses the SHA2 smart-account validator. The planned native zkSYS account uses a SHAKE signer selected with the account. It requires protocol support before regular transactions can use it.
 
 :::caution Alpha note
 Pali smart accounts and the SLH-DSA validator are early infrastructure. Start with supported test networks or small balances, keep a recovery or fallback validator path, and expect setup/signing to be slower than normal wallet signatures.

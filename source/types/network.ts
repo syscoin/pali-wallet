@@ -1,5 +1,4 @@
 import type { PasskeyBackupStatus } from './passkey';
-import type { SLHDSAParameterSet } from '../utils/slhDsa/types';
 import type { GuardianRecoveryClaim } from '../utils/smartAccount/guardianRecoveryClaim';
 export { PasskeyBackupStatus } from './passkey';
 
@@ -167,7 +166,7 @@ export type SmartAccountCompositeConfig = {
 
 export type SmartAccountSLHDSAConfig = {
   keyId: string;
-  parameterSet: SLHDSAParameterSet;
+  parameterSet: 'SLH-DSA-SHA2-128-24';
   pkRoot: string;
   pkSeed: string;
   signatureLimit: number;

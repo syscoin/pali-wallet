@@ -16,7 +16,7 @@ Classical EVM EOAs use secp256k1 ECDSA. Most passkeys use P-256 ECDSA. Both fami
 
 SLH-DSA uses stateless hash-based signatures. The security argument is based on hash functions rather than discrete logarithms. Pali's current parameter set comes from the limited-signature draft described above; it is not one of the general-purpose parameter sets standardized in FIPS 205. Signatures and verification keys are larger, and signing is much heavier than ECDSA or WebAuthn.
 
-Smart accounts are the right place for this because validators are replaceable modules. The account address can stay stable while the active validator changes between ECDSA, passkey, composite policy, and SLH-DSA.
+This page covers the existing SHA2 smart-account module. The proposed zkSYS native account uses SLH-DSA-SHAKE-128-24. Its transaction signature belongs in zkOS account validation, which also runs in the proving guest. A regular account using that design needs no validator contract or ERC-4337 user operation.
 
 ## Current scope
 

@@ -13,8 +13,6 @@ import {
 } from './authenticators';
 import type { SmartAccountAuthenticatorBuildResult } from './authenticators';
 import { PALI_MODULE_REGISTRY, paliSmartAccountInterface } from './contracts';
-import { PALI_SLH_SHAKE_VALIDATOR_ADDRESS } from './deploymentMetadata';
-import { getSmartAccountSlhParameterSet } from './slhDeployment';
 import {
   assertSmartAccountValidatorSwitchApplied,
   assertSmartAccountValidatorSwitchCurrent,
@@ -64,13 +62,12 @@ const slhTarget = (chainId = 1) => {
     pkRoot: `0x${'44'.repeat(16)}${'00'.repeat(16)}`,
     pkSeed: `0x${'55'.repeat(16)}${'00'.repeat(16)}`,
   };
-  const parameterSet = getSmartAccountSlhParameterSet(chainId);
   return buildSLHDSAAuthenticator({
     chainId,
     config: {
       ...publicKey,
-      keyId: getSLHDSAKeyId({ ...publicKey, parameterSet }),
-      parameterSet,
+      keyId: getSLHDSAKeyId(publicKey),
+      parameterSet: 'SLH-DSA-SHA2-128-24',
       signatureLimit: SLH_DSA_SIGNATURE_LIMIT,
     },
   });
@@ -427,11 +424,7 @@ it.each(['ecdsa', 'p256-webauthn', 'slh-dsa', 'composite'] as const)(
     const foreignChain = 31337;
     const entry = PALI_MODULE_REGISTRY.find((module) => module.id === id)!;
     const priorAddress = entry.addresses[foreignChain];
-    const alternate = getAddress(
-      id === 'slh-dsa'
-        ? PALI_SLH_SHAKE_VALIDATOR_ADDRESS
-        : `0x${'77'.repeat(20)}`
-    );
+    const alternate = getAddress(`0x${'77'.repeat(20)}`);
     try {
       // Use the real chain-aware builders/registry, without replacing address lookup.
       entry.addresses[foreignChain] = alternate;
@@ -470,34 +463,6 @@ it.each(['ecdsa', 'p256-webauthn', 'slh-dsa', 'composite'] as const)(
     }
   }
 );
-
-it('reactivates an existing SHA2 key after upgrading the chain preference to SHAKE', () => {
-  const chainId = 31338;
-  const target = slhTarget(chainId);
-  const addresses = PALI_MODULE_REGISTRY.find(
-    (entry) => entry.id === 'slh-dsa'
-  )!.addresses;
-  addresses[chainId] = PALI_SLH_SHAKE_VALIDATOR_ADDRESS;
-  try {
-    const command = buildSmartAccountValidatorSwitch({
-      accountAddress,
-      chainId,
-      metadata: { ...metadata(), chainId },
-      target,
-    });
-    const observed = { ...applied(target), chainId };
-    assertSmartAccountValidatorSwitchApplied(command, observed);
-    const installed = observed.installedModules![0]!;
-    if (installed.type !== 'validator' || installed.id !== 'slh-dsa')
-      throw new Error('Missing fixture');
-    installed.config.keyId = 'wrong-key';
-    expect(() =>
-      assertSmartAccountValidatorSwitchApplied(command, observed)
-    ).toThrow();
-  } finally {
-    delete addresses[chainId];
-  }
-});
 
 it('keeps explicitly identified custom modules outside the builtin address registry', () => {
   const address = getAddress(`0x${'88'.repeat(20)}`);

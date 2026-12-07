@@ -2,6 +2,7 @@ import { AddressZero, getAddress } from '../ethersV6Compat.ts';
 import { toP256PasskeyAuthConfig } from '../passkey/account.ts';
 import {
   SLH_DSA_SIGNATURE_LIMIT,
+  assertSmartAccountSlhProfile,
   getSLHDSAKeyId,
 } from '../slhDsa/constants.ts';
 
@@ -11,7 +12,6 @@ import {
   getConfiguredAuthenticatorAddress,
   type PaliAuthConfig,
 } from './account.ts';
-import { getSmartAccountSlhParameterSet } from './slhDeployment.ts';
 import type {
   ISmartAccountMetadata,
   SmartAccountEcdsaConfig,
@@ -99,18 +99,12 @@ export const buildHydratedP256WebAuthnAuthenticator = ({
 export const buildSLHDSAAuthenticator = ({
   chainId,
   config,
-  validatorAddress,
 }: {
   chainId: number;
   config: SmartAccountSLHDSAConfig;
-  validatorAddress?: string;
 }): SmartAccountAuthenticatorBuildResult => {
-  const validator =
-    validatorAddress ?? getConfiguredAuthenticatorAddress(chainId, 'slh-dsa');
-  if (
-    config.parameterSet !== getSmartAccountSlhParameterSet(chainId, validator)
-  )
-    throw new Error('SLH-DSA key and validator parameter sets disagree');
+  assertSmartAccountSlhProfile(config);
+  const validator = getConfiguredAuthenticatorAddress(chainId, 'slh-dsa');
   const data = encodeSLHDSAValidatorInitData(config);
 
   return {
@@ -137,26 +131,18 @@ export const buildHydratedSLHDSAAuthenticator = ({
   chainId,
   pkRoot,
   pkSeed,
-  validatorAddress,
 }: {
   chainId: number;
   pkRoot: string;
   pkSeed: string;
-  validatorAddress?: string;
-}): SmartAccountAuthenticatorBuildResult => {
-  const parameterSet = getSmartAccountSlhParameterSet(
+}): SmartAccountAuthenticatorBuildResult =>
+  buildSLHDSAAuthenticator({
     chainId,
-    validatorAddress
-  );
-  return buildSLHDSAAuthenticator({
-    chainId,
-    validatorAddress,
     config: {
-      keyId: getSLHDSAKeyId({ parameterSet, pkRoot, pkSeed }),
-      parameterSet,
+      keyId: getSLHDSAKeyId({ pkRoot, pkSeed }),
+      parameterSet: 'SLH-DSA-SHA2-128-24',
       pkRoot,
       pkSeed,
       signatureLimit: SLH_DSA_SIGNATURE_LIMIT,
     },
   });
-};

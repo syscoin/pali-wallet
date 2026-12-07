@@ -46,7 +46,7 @@ import {
 } from 'utils/passkey';
 import { encodeP256WebAuthnAuthData } from 'utils/passkey/account';
 import { SLH_DSA_SIGNATURE_LIMIT } from 'utils/slhDsa';
-import type { SLHDSAParameterSet } from 'utils/slhDsa/types';
+import { assertSmartAccountSlhProfile } from 'utils/slhDsa/constants';
 import {
   encodeEcdsaValidatorInitData,
   encodeInstallValidatorModuleCall,
@@ -58,7 +58,6 @@ import {
   isSLHDSAOffscreenSignerSupported,
   signAndSubmitSmartAccountExecutions,
 } from 'utils/smartAccount';
-import { getSmartAccountSlhParameterSet } from 'utils/smartAccount/slhDeployment';
 
 type PreparedAuthenticator = {
   auth: {
@@ -316,17 +315,14 @@ const normalizeSLHDSAAuthenticator = ({
   chainId: number;
   config: {
     keyId: string;
-    parameterSet: SLHDSAParameterSet;
+    parameterSet: 'SLH-DSA-SHA2-128-24';
     pkRoot: string;
     pkSeed: string;
     signatureLimit?: number;
   };
 }): PreparedAuthenticator => {
+  assertSmartAccountSlhProfile(config);
   const validator = getPaliModuleAddress(chainId, 'slh-dsa');
-  if (
-    getSmartAccountSlhParameterSet(chainId, validator) !== config.parameterSet
-  )
-    throw new Error('SLH-DSA signer does not match the configured validator');
   const data = encodeSLHDSAValidatorInitData({
     pkRoot: config.pkRoot,
     pkSeed: config.pkSeed,
@@ -342,7 +338,7 @@ const normalizeSLHDSAAuthenticator = ({
       address: getAddress(validator),
       config: {
         keyId: config.keyId,
-        parameterSet: config.parameterSet,
+        parameterSet: 'SLH-DSA-SHA2-128-24',
         pkRoot: config.pkRoot,
         pkSeed: config.pkSeed,
         signatureLimit: config.signatureLimit || SLH_DSA_SIGNATURE_LIMIT,

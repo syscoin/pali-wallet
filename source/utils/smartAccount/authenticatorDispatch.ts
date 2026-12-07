@@ -1,7 +1,10 @@
 import { recoverAddress } from 'ethers/transaction';
 
 import { defaultAbiCoder, getAddress, isHexString } from '../ethersV6Compat.ts';
-import { SLH_DSA_SIGNATURE_HEX_LENGTH } from '../slhDsa/constants.ts';
+import {
+  SLH_DSA_SIGNATURE_HEX_LENGTH,
+  assertSmartAccountSlhProfile,
+} from '../slhDsa/constants.ts';
 
 import {
   getInstalledValidatorModule,
@@ -14,7 +17,6 @@ import type {
   SmartAccountP256WebAuthnConfig,
   SmartAccountValidatorModule,
 } from '../../types/network.ts';
-import type { SLHDSAParameterSet } from '../slhDsa/types';
 
 export type SmartAccountAuthenticatorSigningCallback = (
   authenticator: SmartAccountValidatorModule['id']
@@ -49,7 +51,7 @@ export type SmartAccountSLHDSASigner = (params: {
   allowReservedSignature?: boolean;
   executionContextId?: string;
   keyId: string;
-  parameterSet: SLHDSAParameterSet;
+  parameterSet: 'SLH-DSA-SHA2-128-24';
   pkRoot: string;
   pkSeed: string;
 }) => Promise<string>;
@@ -623,6 +625,8 @@ const authenticatorDrivers = [
 const getAuthenticatorDriver = <T extends SmartAccountValidatorModule>(
   validator: T
 ): SmartAccountAuthenticatorDriver<T> => {
+  if (validator.id === 'slh-dsa')
+    assertSmartAccountSlhProfile(validator.config);
   const driver = authenticatorDrivers.find(
     (candidate) => candidate.id === validator.id
   );

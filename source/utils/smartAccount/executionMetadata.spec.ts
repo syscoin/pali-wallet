@@ -5,14 +5,9 @@ jest.mock('./aggregate', () => ({
 
 import { smartAccountAddressFixture } from 'tests/fixtures/smartAccountAddress';
 
-import { getAddress } from '../ethersV6Compat';
-import { SLH_DSA_PARAMETER_SET, getSLHDSAKeyId } from '../slhDsa/constants';
-
 import { getConfiguredAuthenticatorAddress } from './account';
 import { aggregateContractCalls } from './aggregate';
 import { buildP256WebAuthnAuthenticator } from './authenticators';
-import { getPaliModuleRegistryEntry } from './contracts';
-import { PALI_SLH_SHAKE_VALIDATOR_ADDRESS } from './deploymentMetadata';
 import {
   readSmartAccountValidatorMetadata,
   hasUsableSmartAccountAuthMetadata,
@@ -88,49 +83,6 @@ describe('shared Smart validator metadata boundary', () => {
         ],
       })
     ).toBe(true);
-  });
-
-  it('recovers the active legacy key from the second probe after a chain enables SHAKE', async () => {
-    const chainId = 123456789;
-    const { account } = smartAccountAddressFixture(chainId);
-    const legacy = getAddress(
-      getConfiguredAuthenticatorAddress(chainId, 'slh-dsa')
-    );
-    const pkSeed = '0x' + '11'.repeat(16) + '00'.repeat(16);
-    const pkRoot = '0x' + '22'.repeat(16) + '00'.repeat(16);
-    const registry = getPaliModuleRegistryEntry('slh-dsa').addresses;
-    registry[chainId] = PALI_SLH_SHAKE_VALIDATOR_ADDRESS;
-    try {
-      (aggregateContractCalls as jest.Mock).mockImplementation(
-        async (_provider, _chainId, calls) =>
-          calls.map((call: { args: unknown[]; fn: string; target: string }) => {
-            if (call.fn === 'isModuleInstalled')
-              return {
-                success: true,
-                result: [getAddress(String(call.args[1])) === legacy],
-              };
-            if (call.fn === 'authData' && getAddress(call.target) === legacy)
-              return { success: true, result: [[pkSeed, pkRoot]] };
-            if (call.fn === 'activeValidator')
-              return { success: true, result: [legacy] };
-            return { success: false };
-          })
-      );
-      const hydrated = await readSmartAccountValidatorMetadata({
-        account,
-        chainId,
-        provider: { getCode: async () => '0x00', call: jest.fn() },
-        assertCurrent: jest.fn(),
-      });
-      expect(hydrated.auth?.validator).toBe(legacy);
-      expect(hydrated.installedModules).toHaveLength(1);
-      expect(hydrated.installedModules?.[0]?.config).toMatchObject({
-        parameterSet: SLH_DSA_PARAMETER_SET,
-        keyId: getSLHDSAKeyId({ pkRoot, pkSeed }),
-      });
-    } finally {
-      delete registry[chainId];
-    }
   });
 
   const publicKey = {

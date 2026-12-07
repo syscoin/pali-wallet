@@ -94,7 +94,7 @@ multi-buffer WASM-SIMD hash path for WOTS/XMSS leaf generation.
 
 The separate `slhdsa-shake-128-24.js` and `.wasm` assets use the mobile
 scalar SHAKE256 implementation, its full 32-byte address encoding and the same
-browser wrapper. SHAKE provisioning derives each 16-byte seed with a
+browser wrapper. The signing engine is available to a native zkSYS account integration. Existing deployed smart-account validators use SHA2. The SHAKE derivation helper separates each 16-byte seed with a
 `PALI/SLH-DSA-SHAKE-128-24/` label. The parameter-set identifier is part of
 the local key ID and therefore also of its encrypted state and XMSS cache key.
 
