@@ -272,6 +272,12 @@ and lock-screen/app-switcher/screenshot privacy checks on supported devices.
 Record exact source, dependency, binary, signing/device and OS identities.
 Simulator build/crypto/refusal evidence cannot satisfy that release gate.
 
+GitHub builds the iOS app and runs its simulator qualification on separate
+standard Apple Silicon runners. The simulator job downloads the build job's
+artifact ID and checks the SHA-256 of its tar archive before extracting the app
+and its matching build evidence. This gives the signing worker a fresh runner
+and preserves executable permissions, framework links and the compiled bundle.
+
 Cold iOS simulator boot readiness has a separate ten-minute command budget;
 ordinary app commands, including binary database/screenshot reads, retain a
 three-minute limit. Application report deadlines remain five minutes. Failures
