@@ -2710,8 +2710,8 @@
 
 "@sidhujag/sysweb3-keyring@2.1.25":
   version "2.1.25"
-  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-keyring/-/sysweb3-keyring-2.1.25.tgz#fc36559beae7380e4939e84f96f9f9b07fb0c52a"
-  integrity sha512-zh93w3Cdn/G9dO6qPwREi+R6JrtYTRAYsumFiwN8kzqfYLJThRV44bqmC+aXinnlPTz5vRgIChMPVg/Zv49odg==
+  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-keyring/-/sysweb3-keyring-2.1.25.tgz#16eb04a4857b84718777bf7de6bea7f21cae3b4f"
+  integrity sha512-k2MSs1rWVErdP193nfl140MfpP7UrD87mxl74zsPSGzoa/CBqE4llO3ElKXE9hou1w1AluG/2Yd/3ryUxOtjFQ==
   dependencies:
     "@bitcoinerlab/secp256k1" "^1.2.0"
     "@ledgerhq/context-module" "2.8.0"

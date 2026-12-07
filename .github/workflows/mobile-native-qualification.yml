@@ -121,6 +121,8 @@ jobs:
           cache-dependency-path: apps/mobile/package-lock.json
       - uses: ./.github/actions/install-reviewed-sdk
         if: needs.reviewed-sdk.result == 'success'
+        with:
+          manager: both
       - run: npm ci --ignore-scripts
       - run: npm run postinstall
       - run: node scripts/qualification-sdk.cjs
@@ -247,6 +249,8 @@ jobs:
           echo "$PALI_SDK_ROOT/emulator" >> "$GITHUB_PATH"
       - uses: ./.github/actions/install-reviewed-sdk
         if: needs.reviewed-sdk.result == 'success'
+        with:
+          manager: both
       - run: npm ci --ignore-scripts
       - run: npm run postinstall
       - run: node scripts/qualification-sdk.cjs

@@ -6,8 +6,9 @@ const lock = require('../../apps/mobile/package-lock.json');
 
 const artifactDir = resolve(process.argv[2]);
 const manager = process.argv[3] ?? 'npm';
-if (!['npm', 'yarn'].includes(manager)) throw new Error('Unsupported package manager');
-const yarnStanzas = manager === 'yarn'
+if (!['npm', 'yarn', 'both'].includes(manager)) throw new Error('Unsupported package manager');
+const includeYarn = manager !== 'npm';
+const yarnStanzas = includeYarn
   ? readFileSync(resolve(__dirname, '../../yarn.lock'), 'utf8').split(/\n\s*\n/)
   : [];
 
@@ -20,9 +21,10 @@ for (const name of ['sysweb3-network', 'sysweb3-sentry', 'sysweb3-utils', 'syswe
   if (actual !== integrity)
     throw new Error(`SDK artifact differs from the mobile lock for ${name}. Expected ${integrity}, received ${actual}.`);
 
-  if (manager === 'npm') {
+  if (manager !== 'yarn') {
     execFileSync('npm', ['cache', 'add', file], { stdio: 'inherit' });
-  } else {
+  }
+  if (includeYarn) {
     const header = '"' + packageName + '@' + version + '":\n';
     const stanza = yarnStanzas.find(block => block.startsWith(header));
     if (!stanza?.split('\n').includes('  integrity ' + actual))
@@ -31,7 +33,7 @@ for (const name of ['sysweb3-network', 'sysweb3-sentry', 'sysweb3-utils', 'syswe
   }
 }
 
-if (manager === 'yarn') {
+if (includeYarn) {
   // Yarn v1 can read a partially written mirror tarball when an npm alias and
   // its regular package fetch the same file concurrently. Seed aliases first.
   for (const stanza of yarnStanzas) {
