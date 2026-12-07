@@ -1,4 +1,19 @@
 {
+  "privatePayment": {
+    "title": "비공개 zkSYS 결제",
+    "freshWarning": "짧은 서명에는 새 무작위 키를 사용합니다. 이 결제 키를 별도로 내보내세요. 지갑 복구 문구로는 복구할 수 없습니다.",
+    "sender": "보낸 사람 {{sender}}",
+    "backup": "암호화된 백업",
+    "review": "비공개 결제 검토",
+    "replacement": "이미 이 회차에 서명된 결제가 있습니다. 두 거래 중 어느 쪽이든 확정될 수 있습니다. 대기 중인 ID: {{ids}}",
+    "earlier": "이전에 서명한 ID · {{id}}",
+    "pending": "{{id}} 제출됨 · 확정 영수증 대기 중",
+    "sealed": "실행 {{action}} · 회차 {{rotation}} · 수수료 {{fee}} · 거래 {{id}} · {{location}}",
+    "succeeded": "성공",
+    "reverted": "되돌림",
+    "block": "블록 {{hash}}",
+    "root": "루트 {{hash}}"
+  },
   "secretQr": {
     "cameraPermission": "설정에서 카메라 접근을 허용하세요. 스캐너가 닫히면 Pali에서 QR 스캔을 다시 여세요.",
     "show": "QR 표시",

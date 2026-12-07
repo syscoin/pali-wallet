@@ -1,4 +1,19 @@
 {
+  "privatePayment": {
+    "title": "Pagos privados de zkSYS",
+    "freshWarning": "Usa una clave aleatoria nueva para firmas cortas. Exporta esta clave de pago por separado. La frase de tu cartera no permite recuperarla.",
+    "sender": "Remitente {{sender}}",
+    "backup": "Copia cifrada",
+    "review": "Revisar pago privado",
+    "replacement": "Ya hay un pago firmado para esta rotación. Cualquiera de las dos transacciones podría confirmarse. ID pendientes: {{ids}}",
+    "earlier": "ID firmado anterior · {{id}}",
+    "pending": "Enviada {{id}} · Esperando un recibo confirmado",
+    "sealed": "Acción {{action}} · Rotación {{rotation}} · Comisión {{fee}} · Transacción {{id}} · {{location}}",
+    "succeeded": "completada",
+    "reverted": "revertida",
+    "block": "Bloque {{hash}}",
+    "root": "Raíz {{hash}}"
+  },
   "secretQr": {
     "cameraPermission": "Permite el acceso a la cámara en Ajustes. Si el escáner se cierra, vuelve a abrir Escanear QR en Pali.",
     "show": "Mostrar QR",

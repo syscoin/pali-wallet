@@ -37,7 +37,7 @@ test('BLS management links the node and preserves operator authorization through
     cwd: backendRoot,
     encoding: 'utf8',
   }).trim();
-  expect(backendRevision).toBe('b2620086d2cd01abdaad2ac6bc16b0d2a6798d9b');
+  expect(backendRevision).toBe('309d3f4d1a6ed4f64c250c4541f6dd6f780aeaad');
   const { createSentryAdapter } = require(path.join(
     backendRoot,
     'lib/sentryAdapter'

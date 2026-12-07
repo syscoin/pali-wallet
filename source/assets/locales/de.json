@@ -1,4 +1,19 @@
 {
+  "privatePayment": {
+    "title": "Private zkSYS-Zahlungen",
+    "freshWarning": "Verwende einen neuen Zufallsschlüssel für kurze Signaturen. Exportiere diesen Zahlungsschlüssel separat. Er lässt sich mit deiner Wallet-Phrase nicht wiederherstellen.",
+    "sender": "Absender {{sender}}",
+    "backup": "Verschlüsselte Sicherung",
+    "review": "Private Zahlung prüfen",
+    "replacement": "Für diese Rotation ist bereits eine Zahlung signiert. Eine der beiden Transaktionen kann bestätigt werden. Ausstehende IDs: {{ids}}",
+    "earlier": "Frühere signierte ID · {{id}}",
+    "pending": "{{id}} gesendet · Warten auf bestätigten Beleg",
+    "sealed": "Aktion {{action}} · Rotation {{rotation}} · Gebühr {{fee}} · Transaktion {{id}} · {{location}}",
+    "succeeded": "erfolgreich",
+    "reverted": "zurückgesetzt",
+    "block": "Block {{hash}}",
+    "root": "Wurzel {{hash}}"
+  },
   "secretQr": {
     "cameraPermission": "Erlaube den Kamerazugriff in den Einstellungen. Öffne „QR-Code scannen“ in Pali erneut, falls sich der Scanner schließt.",
     "show": "QR-Code anzeigen",

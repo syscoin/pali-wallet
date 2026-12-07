@@ -1,4 +1,19 @@
 {
+  "privatePayment": {
+    "title": "プライベート zkSYS 決済",
+    "freshWarning": "短い署名には新しいランダム鍵を使用します。この決済鍵は個別にエクスポートしてください。ウォレットの復元フレーズでは復元できません。",
+    "sender": "送信元 {{sender}}",
+    "backup": "暗号化バックアップ",
+    "review": "プライベート決済を確認",
+    "replacement": "このローテーションには署名済みの決済があります。どちらの取引も確定する可能性があります。保留中のID：{{ids}}",
+    "earlier": "以前に署名したID · {{id}}",
+    "pending": "{{id}} を送信済み · 確定したレシートを待機中",
+    "sealed": "処理 {{action}} · ローテーション {{rotation}} · 手数料 {{fee}} · 取引 {{id}} · {{location}}",
+    "succeeded": "成功",
+    "reverted": "取り消し",
+    "block": "ブロック {{hash}}",
+    "root": "ルート {{hash}}"
+  },
   "secretQr": {
     "cameraPermission": "設定でカメラへのアクセスを許可してください。スキャナーが閉じた場合は、Paliで「QRをスキャン」を開き直してください。",
     "show": "QRを表示",

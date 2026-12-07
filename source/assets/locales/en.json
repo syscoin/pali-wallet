@@ -1,4 +1,19 @@
 {
+  "privatePayment": {
+    "title": "Private zkSYS payments",
+    "freshWarning": "Use a fresh random key for short signatures. Export this payment key separately. Your wallet phrase cannot recover it.",
+    "sender": "Sender {{sender}}",
+    "backup": "Encrypted backup",
+    "review": "Review private payment",
+    "replacement": "A signed payment already uses this rotation. Either transaction could seal. Pending IDs: {{ids}}",
+    "earlier": "Earlier signed ID · {{id}}",
+    "pending": "Submitted {{id}} · Awaiting a sealed receipt",
+    "sealed": "Action {{action}} · Rotation {{rotation}} · Fee {{fee}} · Transaction {{id}} · {{location}}",
+    "succeeded": "succeeded",
+    "reverted": "reverted",
+    "block": "Block {{hash}}",
+    "root": "Root {{hash}}"
+  },
   "secretQr": {
     "cameraPermission": "Allow camera access in Settings. Reopen Scan QR in Pali if it closes.",
     "show": "Show QR",

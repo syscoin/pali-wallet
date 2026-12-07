@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { runBackgroundPaymentWorker } from '../../utils/sentry/backgroundPaymentWorker';
 import { createFreshPrivateSigner } from '../../wallet/privateFreshClient';
@@ -49,6 +50,7 @@ export default function PrivateZksysProfile({
 }: {
   onBack: () => void;
 }) {
+  const { t } = useTranslation();
   const s = usePrivateZksysProfile(ports, onLock, storage);
   const field = (key: keyof PrivateFields) => (
     <label key={key} className="block my-2">
@@ -76,7 +78,7 @@ export default function PrivateZksysProfile({
   );
   return (
     <section className="w-full break-all text-white">
-      <h2>Private zkSYS payments</h2>
+      <h2>{t('privatePayment.title')}</h2>
       {!s.account ? (
         <>
           {field('password')}
@@ -86,14 +88,14 @@ export default function PrivateZksysProfile({
         </>
       ) : (
         <>
-          <p>Sender {s.account.sender}</p>
+          <p>{t('privatePayment.sender', { sender: s.account.sender })}</p>
           <details>
-            <summary>Encrypted backup</summary>
+            <summary>{t('privatePayment.backup')}</summary>
             <output>{s.account.backup}</output>
           </details>
           {s.review ? (
             <>
-              <h3>Review private payment</h3>
+              <h3>{t('privatePayment.review')}</h3>
               {Object.entries(s.review.summary).map(([k, v]) => (
                 <p key={k}>
                   {k} {v}
@@ -102,9 +104,9 @@ export default function PrivateZksysProfile({
               {s.replacements.length ? (
                 <>
                   <p>
-                    A signed payment already uses this rotation. Either
-                    transaction could seal. Pending IDs:{' '}
-                    {s.replacements.join(', ')}
+                    {t('privatePayment.replacement', {
+                      ids: s.replacements.join(', '),
+                    })}
                   </p>
                   {action(
                     'Approve replacement payment',
@@ -125,7 +127,7 @@ export default function PrivateZksysProfile({
           {action('Refresh signed payments', () => void s.refresh())}
           {s.legacyId && (
             <div>
-              <output>Earlier signed ID · {s.legacyId}</output>
+              <output>{t('privatePayment.earlier', { id: s.legacyId })}</output>
               {action(
                 'Check earlier ID on paired node',
                 () => void s.lookup('legacy')
@@ -145,16 +147,22 @@ export default function PrivateZksysProfile({
           {s.receipt &&
             ('pending' in s.receipt ? (
               <output>
-                Submitted {s.receipt.id} · Awaiting a sealed receipt
+                {t('privatePayment.pending', { id: s.receipt.id })}
               </output>
             ) : (
               <output>
-                Action {s.receipt.success ? 'succeeded' : 'reverted'} · Rotation{' '}
-                {s.receipt.rotation} · Fee {s.receipt.fee} · Transaction{' '}
-                {s.receipt.id} ·{' '}
-                {'blockHash' in s.receipt
-                  ? 'Block ' + s.receipt.blockHash
-                  : 'Root ' + s.receipt.root}
+                {t('privatePayment.sealed', {
+                  action: s.receipt.success
+                    ? t('privatePayment.succeeded')
+                    : t('privatePayment.reverted'),
+                  rotation: s.receipt.rotation,
+                  fee: s.receipt.fee,
+                  id: s.receipt.id,
+                  location:
+                    'blockHash' in s.receipt
+                      ? t('privatePayment.block', { hash: s.receipt.blockHash })
+                      : t('privatePayment.root', { hash: s.receipt.root }),
+                })}
               </output>
             ))}
           {action('Lock private account', s.lock)}

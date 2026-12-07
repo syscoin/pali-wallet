@@ -243,9 +243,7 @@ const CreateAccount = () => {
                       checked={fresh}
                       onChange={(e) => setFresh(e.target.checked)}
                     />
-                    Use a fresh random key for short signatures. Export this
-                    payment key separately. Your wallet phrase cannot recover
-                    it.
+                    {t('privatePayment.freshWarning')}
                   </label>
                 )}
               {payment.type === 'p2mr' &&

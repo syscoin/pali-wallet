@@ -1,4 +1,19 @@
 {
+  "privatePayment": {
+    "title": "私有 zkSYS 支付",
+    "freshWarning": "使用新的随机密钥生成短签名。请单独导出此支付密钥。钱包助记词无法恢复它。",
+    "sender": "发送方 {{sender}}",
+    "backup": "加密备份",
+    "review": "核对私有支付",
+    "replacement": "此轮轮换已有一笔已签名的支付。两笔交易中的任一笔均可能确认。待处理 ID：{{ids}}",
+    "earlier": "之前已签名的 ID · {{id}}",
+    "pending": "已提交 {{id}} · 等待已确认的回执",
+    "sealed": "操作{{action}} · 轮换 {{rotation}} · 费用 {{fee}} · 交易 {{id}} · {{location}}",
+    "succeeded": "成功",
+    "reverted": "已回滚",
+    "block": "区块 {{hash}}",
+    "root": "根 {{hash}}"
+  },
   "secretQr": {
     "cameraPermission": "在设置中允许访问相机。如果扫描器关闭，请在 Pali 中重新打开“扫描二维码”。",
     "show": "显示二维码",

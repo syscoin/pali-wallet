@@ -256,7 +256,7 @@ const Advanced = () => {
             })
           }
         >
-          Private zkSYS payments
+          {t('privatePayment.title')}
         </button>
       )}
       <p className="mb-8 text-center text-white text-sm">
