@@ -5,7 +5,7 @@ use std::cell::RefCell;
 struct Session {
     key: SecretKey,
     public: PublicKey,
-    next: u64,
+    next: Option<u64>,
     signature: Vec<u8>,
 }
 
@@ -20,7 +20,7 @@ pub extern "C" fn input() -> *mut u8 {
 }
 
 #[no_mangle]
-pub extern "C" fn initialize() -> bool {
+pub extern "C" fn initialize(fresh: u32) -> bool {
     SESSION.with_borrow_mut(|session| {
         if session.is_some() {
             return false;
@@ -36,11 +36,20 @@ pub extern "C" fn initialize() -> bool {
         *session = Some(Session {
             key,
             public,
-            next: 0,
+            next: (fresh == 1).then_some(0),
             signature: Vec::new(),
         });
         true
     })
+}
+
+#[no_mangle]
+pub extern "C" fn forget_leaf_state() {
+    SESSION.with_borrow_mut(|session| {
+        if let Some(session) = session {
+            session.next = None;
+        }
+    });
 }
 
 #[no_mangle]
@@ -50,13 +59,12 @@ pub extern "C" fn sign_digest() -> usize {
             return 0;
         };
         session.signature.clear();
-        if session.next >= 3 {
-            return 0;
-        }
         let leaf = session.next;
-        session.next += 1;
+        // Spend the reservation before signing. Exhaustion and uncertain state
+        // both select the draft's stateless path for the rest of this session.
+        session.next = leaf.and_then(|i| (i < 2).then_some(i + 1));
         INPUT.with_borrow(|input| {
-            let Some(sig) = sign(&input[..32], b"", &session.key, Some(leaf), None) else {
+            let Some(sig) = sign(&input[..32], b"", &session.key, leaf, None) else {
                 return 0;
             };
             session.signature = sig;
