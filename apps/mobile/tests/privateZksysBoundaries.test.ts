@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {createHash,createHmac,webcrypto} from 'node:crypto';
+import {privateReceiptJournal} from '../../../source/wallet/privateReceiptJournal.ts';
+import {pairPrivateProfile} from '../../../source/wallet/privateZksysProfile.ts';
+const hex=(n:string)=>'0x'+n.repeat(32);
+test('two wallet windows preserve both IDs and distinguish the same ID on another genesis',async()=>{
+ const disk=new Map<string,string>();
+ const window=()=>privateReceiptJournal(async()=>[...disk.keys()],async k=>{await Promise.resolve();disk.set(k,'1');});
+ const a=window(),b=window(),first={genesis:hex('aa'),id:hex('11')},second={genesis:hex('aa'),id:hex('22')},other={genesis:hex('bb'),id:hex('11')};
+ await Promise.all([a.signed(first),b.signed(second),b.signed(other)]);
+ assert.deepEqual(await window().list(),[first,second,other]);await a.signed(first);assert.equal(disk.size,3);
+});
+const sender='0x'+'44'.repeat(20),key='11'.repeat(32),manifest={balance:'100',chain_id:31337,guest_sha256:hex('33'),native_sha256:hex('55'),network_salt:hex('66'),profile:'shrincs-private-v1',sender};
+const genesis='0x'+createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
+type PairAccount=Parameters<typeof pairPrivateProfile>[1];
+function pair(fetcher:typeof fetch){return pairPrivateProfile({crypto:webcrypto as unknown as Crypto,run:async()=>{throw Error('Unexpected signing');},current(){},fetch:fetcher},{sender} as PairAccount,JSON.stringify(manifest),'80',key);}
+test('port 80 uses the canonical numeric loopback and accepts its paired authentication',async()=>{
+ const client=pair(async(url,init)=>{
+   assert.equal(url,'http://127.0.0.1/');const header=new Headers(init?.headers);
+   const req=JSON.parse(String(init?.body));const result=req.method==='zks_getPrivatePaymentProfile'?{...manifest,genesis_hash:genesis}:null;
+   const body=JSON.stringify({id:1,jsonrpc:'2.0',result});
+   const tag=createHmac('sha256',Buffer.from(key,'hex')).update('response\n'+header.get('X-Zks-Nonce')+'\n'+body).digest('hex');
+   const r=new Response(body,{headers:{'x-zks-auth':tag}});Object.defineProperty(r,'url',{value:'http://127.0.0.1/'});return r;
+ });
+ assert.match(await client.lookup(hex('12')),/no receipt/);
+});
+test('reserved addresses fail before authentication, review or signing',async()=>{
+ const client=pair(async()=>{assert.fail('Reserved recipient must not reach the node.');});
+ for (const suffix of ['0000','0001','0102','ffff'])await assert.rejects(client.review('0x'+'00'.repeat(18)+suffix,'1'),/recipient/);
+});
+test('oversize streaming reply is canceled before parsing or buffering to completion',async()=>{
+ let canceled=false,pulls=0;
+ const client=pair(async()=>new Response(new ReadableStream({pull(c){pulls++;c.enqueue(new Uint8Array(32768));},cancel(){canceled=true;}})));
+ await assert.rejects(client.lookup(hex('12')),/size|limit/i);assert.ok(canceled);assert.ok(pulls<8);
+});

@@ -16,6 +16,7 @@ import {
   encodeSignedPayment,
 } from '../../scripts/shrincs-dev/payment-frame.mjs';
 import { checkPrivateReceipt } from '../../scripts/shrincs-dev/payment-receipt.mjs';
+import { boundedStreamResponseText } from '../shared/boundedHttp.ts';
 
 import type { RunSentryCrypto } from './sentryCryptoJobs.ts';
 
@@ -218,7 +219,7 @@ export function pairPrivateProfile(
     'Invalid pairing key or loopback port.'
   );
   const genesis = sha256(toUtf8Bytes(JSON.stringify(manifest, fields))),
-    url = 'http://127.0.0.1:' + port + '/';
+    url = new URL('http://127.0.0.1:' + port + '/').href;
   const call = async (method: string, params: Record<string, string>) => {
     host.current();
     const nonce = hexlify(random(host, 32)).slice(2),
@@ -250,7 +251,11 @@ export function pairPrivateProfile(
           (!response.url || response.url === url),
         'Private node refused the request.'
       );
-      const raw = await response.text();
+      const raw = await boundedStreamResponseText(
+        response,
+        abort.signal,
+        65536
+      );
       host.current();
       check(
         raw.length <= 65536 &&
@@ -293,6 +298,7 @@ export function pairPrivateProfile(
     return r;
   };
   return {
+    genesis,
     async lookup(id: string) {
       check(word.test(id), 'Invalid signed transaction ID.');
       await call('zks_getPrivatePaymentProfile', {});
@@ -324,6 +330,7 @@ export function pairPrivateProfile(
     async review(recipient: string, amount: string) {
       check(
         address.test(recipient) &&
+          !/^0x0{36}/.test(recipient) &&
           recipient !== account.sender &&
           uint(amount) &&
           BigInt(amount) > BigInt(0),

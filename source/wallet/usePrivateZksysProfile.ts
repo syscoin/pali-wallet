@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import type { PrivateReceiptRef } from './privateReceiptJournal';
 import {
   pairPrivateProfile,
   unlockPrivateProfile,
@@ -46,10 +47,10 @@ export function usePrivateZksysProfile(
   }>,
   subscribeLock: (fn: () => void) => () => void,
   storage: {
-    last(): Promise<string | undefined>;
+    list(): Promise<PrivateReceiptRef[]>;
     read(): Promise<string | undefined>;
     save(backup: string): Promise<void>;
-    signed(id: string): Promise<void>;
+    signed(ref: PrivateReceiptRef): Promise<void>;
   }
 ) {
   const [fields, setFields] = useState<PrivateFields>(empty),
@@ -64,16 +65,16 @@ export function usePrivateZksysProfile(
   const [lookupResult, setLookupResult] = useState('');
   const saved = useRef(''),
     [loaded, setLoaded] = useState(false),
-    [signedId, setSignedId] = useState('');
+    [entries, setEntries] = useState<PrivateReceiptRef[]>([]);
   useEffect(() => {
     let active = true;
-    void Promise.all([storage.read(), storage.last()])
+    void Promise.all([storage.read(), storage.list()])
       .then(([value, id]) => {
         if (!active) return;
         if (value && !/^[0-9a-f]{216}$/.test(value)) throw Error();
         saved.current = value ?? '';
         setFields((old) => ({ ...old, backup: saved.current }));
-        if (id && /^0x[0-9a-f]{64}$/.test(id)) setSignedId(id);
+        setEntries(id);
         setLoaded(true);
       })
       .catch(() => {
@@ -141,23 +142,37 @@ export function usePrivateZksysProfile(
     error,
     busy: busy || !loaded,
     lookupResult,
-    lookup: () =>
+    refresh: () =>
       operation(async (host) => {
-        if (!account || !signedId) return;
-        const text = await pairPrivateProfile(
+        const records = await storage.list();
+        host.current();
+        setEntries(records);
+      }),
+    lookup: (ref: PrivateReceiptRef) =>
+      operation(async (host) => {
+        if (!account) return;
+        setLookupResult('');
+        const pair = pairPrivateProfile(
           host,
           account,
           fields.manifest,
           fields.port,
           fields.key
-        ).lookup(signedId);
+        );
+        if (pair.genesis !== ref.genesis)
+          throw Error('Select the genesis paired with this signed ID.');
+        const text = await pair.lookup(ref.id);
         host.current();
-        setLookupResult(text);
+        setLookupResult(ref.genesis + ' · ' + ref.id + ' · ' + text);
       }),
-    signedId,
+    entries,
     lock,
     set: (k: keyof PrivateFields, v: string) => {
-      if (!running.current && !review) setFields((old) => ({ ...old, [k]: v }));
+      if (!running.current && !review) {
+        setLookupResult('');
+        setReceipt(undefined);
+        setFields((old) => ({ ...old, [k]: v }));
+      }
     },
     unlock: (create: boolean) =>
       operation(async (host) => {
@@ -198,6 +213,7 @@ export function usePrivateZksysProfile(
       operation(async (host) => {
         if (!account) return;
         setReceipt(undefined);
+        setLookupResult('');
         const r = await pairPrivateProfile(
           host,
           account,
@@ -214,9 +230,14 @@ export function usePrivateZksysProfile(
         if (!review) return;
         try {
           const r = await review.confirm(async (id) => {
-            await storage.signed(id);
+            const record = { genesis: review.summary.genesis, id };
+            await storage.signed(record);
             host.current();
-            setSignedId(id);
+            setLookupResult('');
+            setEntries((old) => [
+              record,
+              ...old.filter((e) => e.genesis !== record.genesis || e.id !== id),
+            ]);
           });
           host.current();
           setReceipt(r);

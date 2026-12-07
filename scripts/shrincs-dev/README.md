@@ -136,7 +136,7 @@ only with the local operator node.
 4. Use `receipt WALLET GENESIS PORT PAIRING_KEY TX_ID` to look up the printed
    transaction ID after an interrupted submission. The next signer derives its
    rotation from the paired node's authenticated current state and verifies the
-   installed commitment. The portable encrypted profile always signs statelessly.
+   installed commitment. The CLI always signs statelessly.
 
 The standalone development ledger builds from the prepared zkOS tree with
 `ZKSYNC_USE_CUDA_STUBS=1 cargo +nightly-2026-02-10 build --locked --release -p zksync_os_api --features dev-frame-payment --example private_payment_ledger`.
@@ -160,3 +160,14 @@ a revert in the packaged extension, reopens its saved encrypted backup and
 restarts the operator. It then sends two payments from the recovered mobile JS
 profile using its actual isolated worker and verifies both receipts when the
 second payment advances the tip before the first can inspect balances.
+
+A newly created development app account generates its random master inside an
+isolated signer. The extension owns a dedicated Worker. Native owns a fixed
+offline WebView with its Expo module bridge disabled. Neither accepts a key
+or leaf number from the caller. The live instance can reserve up to three short
+signatures across the first three rotations. Each review burns a reservation,
+including a canceled or replaced review. The resulting digest and signature
+length are fixed before approval. Loss of the host, exhaustion, lock and backup
+restore leave only the official stateless signer. New reviews authenticate the
+owner opening regardless of signing mode. UTXO wallet accounts stay stateless.
+The native host bundle is reproducible with `node scripts/shrincs-dev/build-fresh-native.cjs`.

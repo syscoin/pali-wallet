@@ -1,3 +1,4 @@
+import { gcm } from '@noble/ciphers/aes.js';
 import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 as sha } from '@noble/hashes/sha256';
 import { concat, getBytes, hexlify, scrypt, sha256, toUtf8Bytes } from 'ethers';
@@ -67,23 +68,8 @@ async function handle(m: any) {
       iv = random(12);
     const derived = getBytes(await scrypt(pass, salt, 16384, 8, 1, 32));
     pass.fill(0);
-    const key = await crypto.subtle.importKey(
-      'raw',
-      derived as BufferSource,
-      'AES-GCM',
-      false,
-      ['encrypt']
-    );
+    const sealed = gcm(derived, iv, toUtf8Bytes(profile)).encrypt(root);
     derived.fill(0);
-    const sealed = await crypto.subtle.encrypt(
-      {
-        name: 'AES-GCM',
-        iv,
-        additionalData: toUtf8Bytes(profile) as BufferSource,
-      },
-      key,
-      root as BufferSource
-    );
     return hexlify(concat([salt, iv, new Uint8Array(sealed)])).slice(2);
   }
   ensure(root);
@@ -119,8 +105,9 @@ async function handle(m: any) {
   }
   if (m.op === 'sign') {
     const r = reservation;
+    ensure(r && m.token === r.token);
     reservation = undefined;
-    ensure(r && m.token === r.token && m.digest === r.digest);
+    ensure(m.digest === r.digest);
     new Uint8Array(r.core.memory.buffer).set(
       getBytes('0x' + r.digest),
       r.core.input()
@@ -134,12 +121,40 @@ async function handle(m: any) {
 }
 // Serialized dispatch covers overlapping asynchronous initialization and reservations.
 let serial = Promise.resolve();
-self.onmessage = ({ data }) => {
+const nativeBridge = (globalThis as any).ReactNativeWebView;
+const reply = (m: any) =>
+  nativeBridge
+    ? nativeBridge.postMessage(JSON.stringify(m))
+    : self.postMessage(m);
+function enqueue(data: any) {
   serial = serial.then(async () => {
     try {
-      self.postMessage({ id: data.id, value: await handle(data) });
+      reply({ id: data.id, value: await handle(data) });
     } catch {
-      self.postMessage({ id: data.id, error: true });
+      reply({ id: data.id, error: true });
     }
   });
-};
+}
+if (nativeBridge) {
+  (globalThis as any).paliFreshInput = (encoded: string) => {
+    const m = JSON.parse(
+      new TextDecoder().decode(
+        Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
+      )
+    );
+    if (m.op === 'reserve' && m.tx)
+      for (const k of [
+        'chainId',
+        'nonce',
+        'value',
+        'maxFee',
+        'tip',
+        'verifyStateGas',
+      ])
+        m.tx[k] = BigInt(m.tx[k]);
+    enqueue(m);
+  };
+  reply({ ready: true });
+} else {
+  self.onmessage = ({ data }) => enqueue(data);
+}

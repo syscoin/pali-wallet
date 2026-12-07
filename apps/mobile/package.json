@@ -21,6 +21,7 @@
     "postinstall": "node ../../scripts/apply-walletconnect-terminal.cjs"
   },
   "dependencies": {
+    "@expo/dom-webview": "58.0.2",
     "@craftzdog/react-native-buffer": "6.1.2",
     "@ledgerhq/device-management-kit": "1.11.0",
     "@ledgerhq/device-transport-kit-react-native-ble": "1.3.2",

@@ -1,4 +1,7 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { privateReceiptJournal } from '../../../../source/wallet/privateReceiptJournal';
 import React from 'react';
+import { usePrivateFreshSigner } from '../crypto/usePrivateFreshSigner';
 import * as SecureStore from 'expo-secure-store';
 import { AppState, TextInput } from 'react-native';
 import {
@@ -10,8 +13,7 @@ import { ensureNativeCryptoReady } from '../platform/cryptoBootstrap';
 import { walletFetch } from '../platform/http';
 import { createNativeSentryCryptoExecutor } from '../crypto/sentryCrypto.native';
 import { Button, Card, Header, Screen, Text } from '../ui';
-const storeKey = 'privateZksysEncryptedAccount.v1',
-  idKey = storeKey + '.lastId';
+const storeKey = 'privateZksysEncryptedAccount.v1';
 const prefs = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
@@ -20,12 +22,10 @@ const storage = {
   async read() {
     return (await SecureStore.getItemAsync(storeKey)) ?? undefined;
   },
-  async last() {
-    return (await SecureStore.getItemAsync(idKey)) ?? undefined;
-  },
-  async signed(id: string) {
-    await SecureStore.setItemAsync(idKey, id, prefs);
-  },
+  ...privateReceiptJournal(
+    () => AsyncStorage.getAllKeys(),
+    (key) => AsyncStorage.setItem(key, '1')
+  ),
   async save(value: string) {
     if (registering) throw Error('Another profile is being enrolled.');
     registering = true;
@@ -51,7 +51,12 @@ const onLock = (fn: () => void) => {
   return () => s.remove();
 };
 export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
-  const s = usePrivateZksysProfile(ports, onLock, storage);
+  const fresh = usePrivateFreshSigner();
+  const s = usePrivateZksysProfile(
+    async () => ({ ...(await ports()), createFresh: fresh.createFresh }),
+    onLock,
+    storage
+  );
   const field = (k: keyof PrivateFields) => (
     <Card key={k}>
       <Text>{privateLabels[k]}</Text>
@@ -72,6 +77,7 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
   );
   return (
     <Screen>
+      {fresh.host}
       <Header title="Private zkSYS payments" onBack={onBack} />
       {!s.account ? (
         <>
@@ -103,12 +109,15 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
               {action('Review payment', () => void s.prepare())}
             </>
           )}
-          {s.signedId && (
-            <>
-              <Text selectable>Last signed transaction {s.signedId}</Text>
-              {action('Check stored receipt', () => void s.lookup())}
-            </>
-          )}
+          {action('Refresh signed payments', () => void s.refresh())}
+          {s.entries.map((ref) => (
+            <Card key={ref.genesis + ref.id}>
+              <Text selectable>
+                {ref.genesis} · {ref.id}
+              </Text>
+              {action('Check stored receipt', () => void s.lookup(ref))}
+            </Card>
+          ))}
           {s.lookupResult && <Text selectable>{s.lookupResult}</Text>}
           {s.receipt && (
             <Text selectable>

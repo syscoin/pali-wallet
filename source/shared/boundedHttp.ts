@@ -81,6 +81,22 @@ export function boundedCatalogueResponseText(
   );
 }
 
+/** Security-sensitive callers reject transports that cannot enforce a streaming bound. */
+export function boundedStreamResponseText(
+  response: Response,
+  signal: AbortSignal,
+  maxBytes: number
+) {
+  return readResponseText(
+    response,
+    signal,
+    maxBytes,
+    maxBytes,
+    undefined,
+    true
+  );
+}
+
 async function readResponseText(
   response: Response,
   signal: AbortSignal,

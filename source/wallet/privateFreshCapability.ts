@@ -1,0 +1,77 @@
+export type FreshReservation = {
+  digest: string;
+  length: number;
+  token: string;
+};
+export type RetainedPrivateSigner = {
+  backup: string;
+  close(): void;
+  reserve(
+    rotation: number,
+    publicKey: string,
+    installed: string | null,
+    tx: unknown
+  ): Promise<FreshReservation | null>;
+  sign(reservation: FreshReservation): Promise<string>;
+};
+export type PrivateChannel = {
+  onerror: (...args: any[]) => void;
+  onmessage: ((event: { data: any }) => void) | null;
+  postMessage(input: unknown): void;
+  terminate(): void;
+};
+export async function createRetainedPrivateSigner(
+  password: string,
+  worker: PrivateChannel
+): Promise<RetainedPrivateSigner> {
+  let serial = 0,
+    closed = false;
+  const pending = new Map<
+    number,
+    {
+      reject(reason: Error): void;
+      resolve(value: any): void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+  function close() {
+    closed = true;
+    worker.terminate();
+    for (const v of pending.values()) {
+      clearTimeout(v.timer);
+      v.reject(Error('Private signing session ended.'));
+    }
+    pending.clear();
+  }
+  worker.onerror = close;
+  worker.onmessage = ({ data }) => {
+    const r = pending.get(data.id);
+    if (!r) return;
+    pending.delete(data.id);
+    clearTimeout(r.timer);
+    if (data.error)
+      r.reject(Error('Private signing reservation was consumed.'));
+    else r.resolve(data.value);
+  };
+  function request<T>(op: string, params: Record<string, unknown>): Promise<T> {
+    if (closed) return Promise.reject(Error('Private signing session ended.'));
+    const id = ++serial;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject, timer: setTimeout(close, 30000) });
+      worker.postMessage({ op, id, ...params });
+    });
+  }
+  try {
+    const backup = await request<string>('create', { password });
+    return {
+      backup,
+      reserve: (rotation, publicKey, installed, tx) =>
+        request('reserve', { rotation, publicKey, installed, tx }),
+      sign: (r) => request('sign', { token: r.token, digest: r.digest }),
+      close,
+    };
+  } catch (e) {
+    close();
+    throw e;
+  }
+}

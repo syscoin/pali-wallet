@@ -245,6 +245,7 @@ try {
         log(before);
       } else {
         assert.match(recipient, addr);
+        assert.ok(!/^0x0{36}/.test(recipient),'Reserved private recipient');
         assert.notEqual(recipient, sender);
         assert.match(valueText, /^[1-9][0-9]{0,77}$/);
         const value = BigInt(valueText);

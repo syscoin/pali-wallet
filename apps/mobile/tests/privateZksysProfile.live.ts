@@ -73,6 +73,7 @@ try {
   );
   const review = await operator.review(data.recipient, '103');
   assert.equal(review.summary.rotation, 2);
+  assert.equal(review.summary.signatureBytes,5777);
   const receipt = await review.confirm();
   assert.equal(receipt.rotation, 3);
   assert.equal(receipt.success, true);

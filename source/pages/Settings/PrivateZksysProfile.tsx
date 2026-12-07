@@ -2,19 +2,23 @@ import React from 'react';
 
 import { runBackgroundPaymentWorker } from '../../utils/sentry/backgroundPaymentWorker';
 import { createFreshPrivateSigner } from '../../wallet/privateFreshClient';
+import { privateReceiptJournal } from '../../wallet/privateReceiptJournal';
 import {
   privateLabels,
   usePrivateZksysProfile,
   type PrivateFields,
 } from '../../wallet/usePrivateZksysProfile';
-const storeKey = 'privateZksysEncryptedAccount.v1',
-  idKey = storeKey + '.lastId';
+const storeKey = 'privateZksysEncryptedAccount.v1';
 const read = async (k: string) =>
   (await chrome.storage.local.get(k))[k] as string | undefined;
 const storage = {
   read: () => read(storeKey),
-  last: () => read(idKey),
-  signed: async (id: string) => chrome.storage.local.set({ [idKey]: id }),
+  ...privateReceiptJournal(
+    async () => Object.keys(localStorage),
+    async (key) => {
+      localStorage.setItem(key, '1');
+    }
+  ),
   async save(value: string) {
     await navigator.locks.request(storeKey, async () => {
       const prev = await read(storeKey);
@@ -103,12 +107,15 @@ export default function PrivateZksysProfile({
               {action('Review payment', () => void s.prepare())}
             </>
           )}
-          {s.signedId && (
-            <>
-              <p>Last signed transaction {s.signedId}</p>
-              {action('Check stored receipt', () => void s.lookup())}
-            </>
-          )}
+          {action('Refresh signed payments', () => void s.refresh())}
+          {s.entries.map((ref) => (
+            <div key={ref.genesis + ref.id}>
+              <p>
+                {ref.genesis} · {ref.id}
+              </p>
+              {action('Check stored receipt', () => void s.lookup(ref))}
+            </div>
+          ))}
           {s.lookupResult && <output>{s.lookupResult}</output>}
           {s.receipt && (
             <output>

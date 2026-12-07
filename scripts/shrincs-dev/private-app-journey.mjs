@@ -3,11 +3,11 @@ import { randomBytes, createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn,execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { chromium } from '@playwright/test';
-const [server, native, guest] = process.argv.slice(2);
+const [server, native, guest, witnessDir] = process.argv.slice(2);
 const ext = resolve('build/chrome'),
   tmp = await mkdtemp(join(tmpdir(), 'pali-app-test-'));
 const pw = randomBytes(20).toString('hex'),
@@ -112,7 +112,26 @@ try {
     await page
       .getByRole('heading', { name: 'Review private payment' })
       .waitFor({ timeout: 60000 });
+    if(rotation===1){
+      await page.getByText('signatureBytes 548',{exact:true}).waitFor();
+      await page.getByRole('button',{name:'Cancel'}).click();
+      await page.getByRole('button',{name:'Review payment'}).click();
+      await page.getByText('signatureBytes 564',{exact:true}).waitFor();
+    }else{await page.getByText('signatureBytes 548',{exact:true}).waitFor();}
+    const lost=rotation===2;
+    if(lost) await page.route('http://127.0.0.1:'+port+'/',async route=>{
+      if(route.request().method()==='POST' && JSON.parse(route.request().postData()).method==='zks_sendPrivatePayment'){
+        const reply=await route.fetch();assert.equal(reply.status(),200);await route.abort();
+      }else await route.continue();
+    });
     await page.getByRole('button', { name: 'Approve payment' }).click();
+    if(lost){
+      await page.getByRole('alert').waitFor();
+      await page.unroute('http://127.0.0.1:'+port+'/');
+      await page.getByRole('button',{name:'Check stored receipt'}).first().click();
+      console.log('Extension recovered '+await page.getByText(/Committed at height 2 · Action reverted/).textContent());
+      continue;
+    }
     const receipt = await page
       .getByText('Action ' + outcome + ' · Rotation ' + rotation, {
         exact: false,
@@ -148,6 +167,10 @@ try {
   const code = mobile.exitCode ?? (await once(mobile, 'exit'))[0];
   assert.equal(code, 0);
   console.log('Mobile isolated worker ' + result.trim());
+  await stop();
+  if(witnessDir)for(const height of [1,2,3,4]){
+    execFileSync('python3',[server,'--datadir',join(tmp,'ledger'),'--genesis',join(tmp,'genesis'),'--native',native,'--guest',guest,'--export-witness-height',String(height),'--export-witness-dir',join(witnessDir,String(height))],{stdio:'inherit'});
+  }
 } finally {
   await ctx?.close();
   if (proc && proc.exitCode === null && proc.signalCode === null) {
