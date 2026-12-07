@@ -111,3 +111,36 @@ the resulting state root. The four actions exercise two payments (including
 the official stateless fallback), an intentional action revert and a payment
 by the successor installed on revert. The local process owns the tree for the
 duration of this run. Public RPC and normal EVM accounts are outside this lane.
+
+### Persistent private wallet profile
+
+An operator can select the separate Node wallet profile with
+`RUSTUP_TOOLCHAIN=1.97.1 sh scripts/shrincs-dev/run.sh --private-profile`.
+The commands below are arguments after that selector. Each reads the same
+wallet password bytes on file descriptor 3, for example `3<private-password`.
+Keep the password and encrypted wallet backed up separately. The port is a
+decimal port number on 127.0.0.1. The pairing key is a mode-0600 file shared
+only with the local operator node.
+
+1. Run `create WALLET` to create an exclusively new encrypted wallet file.
+   Give the printed public sender to the operator for their independent
+   genesis manifest. `address WALLET` reproduces it after restart.
+2. Start the operator's private node with its pinned genesis, guest, native
+   executable and pairing key. Run `status WALLET GENESIS PORT PAIRING_KEY`
+   to verify the chain identity, snapshot and installed owner.
+3. Run `send WALLET GENESIS PORT PAIRING_KEY RECIPIENT VALUE` to approve an
+   owner-bound payment. VALUE is an integer in the smallest native unit.
+   Both ends authenticate each request and reply. The signer checks the current
+   opening, transaction signature, stored receipt, fee, balances and successor.
+   Action reverts still charge the fee and advance the owner rotation.
+4. Use `receipt WALLET GENESIS PORT PAIRING_KEY TX_ID` to look up the printed
+   transaction ID after an interrupted submission. The next signer derives its
+   rotation from the paired node's authenticated current state and verifies the
+   installed commitment. The portable encrypted profile always signs statelessly.
+
+The standalone development ledger builds from the prepared zkOS tree with
+`ZKSYNC_USE_CUDA_STUBS=1 cargo +nightly-2026-02-10 build --locked --release -p zksync_os_api --features dev-frame-payment --example private_payment_ledger`.
+Run `python3 scripts/shrincs-dev/private-profile-test.py SIGNER_WASM NODE_SCRIPT NATIVE_LEDGER GUEST_BIN`
+to qualify a fresh enrollment, a payment, a revert, journal replay after restart,
+receipt recovery and a successful successor payment. This profile has no normal
+browser, mobile, public JSON-RPC or dapp entrypoint.

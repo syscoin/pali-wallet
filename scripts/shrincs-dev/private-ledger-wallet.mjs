@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { decodeRlp, getBytes, hexlify } from 'ethers';
+import { loadPrivateSigner } from './private-signer-pin.mjs';
 import { createDevelopmentSigners } from './development-signer.mjs';
 import { ownerCommitment, signOwnerPayment } from './payment-frame.mjs';
 
@@ -118,13 +119,7 @@ async function owner(module) {
 }
 
 const [wasmPath, ledgerPath, ledgerDigest] = process.argv.slice(2);
-const signerBytes = await readFile(wasmPath);
-assert.equal(
-  createHash('sha256').update(signerBytes).digest('hex'),
-  'f43ff7c67fcf558d3b09726f4aac5e994969fff9dba82b1a47668cfc69e7a068',
-  'Private ledger wallet requires the reviewed Rust 1.97.1 signer build'
-);
-const module = await WebAssembly.compile(signerBytes);
+const module = await loadPrivateSigner(wasmPath);
 const ledger = await openLedger(ledgerPath, ledgerDigest);
 try {
   let current = await owner(module);
