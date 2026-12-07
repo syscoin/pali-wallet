@@ -901,7 +901,7 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
   }
 });
 
-test('native custody combines shared-default WIF and BIP84 accounts with verified custom UTXO registration', async (t) => {
+test('native custody combines shared-default WIF and BIP84 accounts on supported Syscoin networks and refuses unrelated registrations', async (t) => {
   t.mock.method(globalThis, 'fetch', () => { throw new Error('Ambient network forbidden'); });
   const directory = await mkdtemp(join(tmpdir(), 'pali-utxo-wif-'));
   const file = join(directory, 'wallet.sqlite');
@@ -909,14 +909,10 @@ test('native custody combines shared-default WIF and BIP84 accounts with verifie
   let storage!: SqliteWalletStorage;
   let runtime!: KeyringRuntime;
   let network = getUtxoNetwork('bitcoin');
-  let hdXpub = '';
-  let backendDrift = false;
-  let loseAcknowledgement = false;
   const endpoint = litecoinEndpoint;
   const unsupportedEndpoint = 'https://offline-zec.invalid/blockbook';
   const zec = findUtxoCoinByRegistration({ chainId: 133, slip44: 133 })!;
   const btgEndpoint = 'https://offline-btg.invalid/blockbook';
-  const candidateEndpoint = 'https://offline-ltc-candidate.invalid/blockbook';
   const builtin = UTXO_NETWORKS[0]!;
   const builtinEndpoint = 'https://offline-sys-alternate.invalid/blockbook';
   const builtinReplacement = 'https://offline-sys-replacement.invalid/blockbook';
@@ -927,8 +923,6 @@ test('native custody combines shared-default WIF and BIP84 accounts with verifie
   assert.equal(btg.segwit, true);
   assert.equal(btg.forkId, 79);
   const registration = litecoinRegistration;
-  let candidateMismatch: 'coin' | 'backend' | 'genesis' | undefined;
-  let holdCandidateStatus: (() => Promise<void>) | undefined;
   let address = '';
   let lookup = '';
   let fundingAddress = '';
@@ -955,22 +949,6 @@ test('native custody combines shared-default WIF and BIP84 accounts with verifie
       if (path === '/api/v2/') { calls.push(`${init?.method} ${path}`); await holdBuiltinStatus?.(); return reply(url, metadata(builtin)); }
       if (path === '/api/v2/block-index/0') { calls.push(`${init?.method} ${path}`); return reply(url, { blockHash: builtinMismatch ? 'c'.repeat(64) : builtin.genesisHash }); }
     }
-    if (url.startsWith(candidateEndpoint + '/')) {
-      const path = url.slice(candidateEndpoint.length);
-      calls.push(`${init?.method} ${path}`);
-      assert.equal(init?.method, 'GET');
-      if (path === '/api/v2/') {
-        await holdCandidateStatus?.();
-        const status = metadata(registration);
-        if (candidateMismatch === 'backend') status.backend.chain = 'wrong-backend';
-        if (candidateMismatch === 'coin') Object.assign(status.blockbook, { coin: 'Bitcoin', network: 'BTC' });
-        return reply(url, status);
-      }
-      if (path === `/api/v2/address/${address}?details=tokenBalances&tokens=nonzero`)
-        return reply(url, { address, balance: '100000', unconfirmedBalance: '0', unconfirmedTxs: 0 });
-      assert.equal(path, '/api/v2/block-index/0');
-      return reply(url, { blockHash: candidateMismatch === 'genesis' ? 'c'.repeat(64) : registration.genesisHash });
-    }
     const unsupported = url.startsWith(btgEndpoint + '/') ? [btgEndpoint, btg] as const
       : url.startsWith(unsupportedEndpoint + '/') ? [unsupportedEndpoint, zec] as const : undefined;
     if (unsupported) {
@@ -989,14 +967,7 @@ test('native custody combines shared-default WIF and BIP84 accounts with verifie
     const path = url.slice(sourceEndpoint.length);
     calls.push(`${init?.method} ${path}`);
     assert(url.startsWith(sourceEndpoint));
-    if (path === '/api/v2/') {
-      const status = metadata(network);
-      if (backendDrift)
-        status.backend.chain = 'mismatched-backend';
-      return reply(url, status);
-    }
-    if (path === `/api/v2/xpub/${hdXpub}?details=tokenBalances&tokens=nonzero`)
-      return reply(url, { address: hdXpub, balance: '100000', unconfirmedBalance: '0', unconfirmedTxs: 0 });
+    if (path === '/api/v2/') return reply(url, metadata(network));
     if (path === '/api/v2/block-index/0') return reply(url, { blockHash: network.genesisHash });
     if (path === `/api/v2/address/${address}?details=tokenBalances&tokens=nonzero`)
       return reply(url, { address, balance: '100000', unconfirmedBalance: '0', unconfirmedTxs: 0 });
@@ -1016,7 +987,6 @@ test('native custody combines shared-default WIF and BIP84 accounts with verifie
       const persisted = (await storage.recovery.readSnapshot()).records.find((row) => row.key === UTXO_SIGNED_RECORD_KEY);
       assert(persisted && persisted.value.includes(txid) && !persisted.value.includes(raw));
       posts.push(raw);
-      if (loseAcknowledgement) throw new Error('Synthetic lost acknowledgement');
       return reply(url, { result: txid });
     }
     const latest = posts.at(-1);
@@ -1139,113 +1109,12 @@ test('native custody combines shared-default WIF and BIP84 accounts with verifie
       beforeUnsupported.revision), { code: 'CANCELLED' });
     assert.equal(owner.getCatalogue(), beforeUnsupported);
     network = registration;
-    const oldCatalogue = await storage.keyringStorage.get(WALLET_CATALOGUE_KEY);
-    const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-    const lifetime = new AbortController();
-    holdCatalogueUpdate = () => { entered.resolve(); return release.promise; };
-    const rejected = assert.rejects(owner.addUtxoNetwork({ endpoint, name: '', explorer: '' },
-      owner.getSnapshot().revision, beforeUnsupported.revision, lifetime.signal));
-    await Promise.race([entered.promise, rejected.then(() => { throw new Error('Registration did not reach SQLite'); })]);
-    lifetime.abort();
-    release.resolve();
-    await rejected;
-    assert.deepEqual(await storage.keyringStorage.get(WALLET_CATALOGUE_KEY), oldCatalogue);
-    await reopenQuarantinedOwner();
-    assert.deepEqual(await storage.keyringStorage.get(WALLET_CATALOGUE_KEY), oldCatalogue);
-    const beforeAdd = calls.length;
-    await owner.addUtxoNetwork({ endpoint, name: registration.name, explorer: '' },
-      owner.getSnapshot().revision, owner.getCatalogue()!.revision, new AbortController().signal);
-    assert.deepEqual(calls.slice(beforeAdd), ['GET /api/v2/', 'GET /api/v2/block-index/0']);
-    const unused = owner.getCatalogue()!.utxoNetworks.find((candidate) => candidate.endpoint === endpoint)!;
-    const removeNetwork = (id: string) => owner.removeUtxoNetwork(
-      id, owner.getSnapshot().revision, owner.getCatalogue()!.revision, new AbortController().signal
-    );
-    const beforeRemoval = await storage.recovery.readSnapshot();
-    const beforeRemovalCatalogue = await storage.keyringStorage.get(WALLET_CATALOGUE_KEY) as NativeAccountRecord;
-    const beforeRemovalRequests = calls.length;
-    await assert.rejects(removeNetwork('bitcoin'), { code: 'INVALID_INPUT' });
-    await assert.rejects(owner.removeUtxoNetwork(unused.id, owner.getSnapshot().revision,
-      beforeRemovalCatalogue.revision - 1, new AbortController().signal), { code: 'CANCELLED' });
-    await assert.rejects(owner.manageNetwork({ kind: 'remove-utxo-network' }, owner.getSnapshot().revision,
-      owner.getCatalogue()!.revision), { code: 'CANCELLED' });
-    const removalEntered = Promise.withResolvers<void>(), releaseRemoval = Promise.withResolvers<void>();
-    holdCatalogueUpdate = () => { removalEntered.resolve(); return releaseRemoval.promise; };
-    const interrupted = assert.rejects(removeNetwork(unused.id), { code: 'UNAVAILABLE' });
-    try {
-      await Promise.race([removalEntered.promise, interrupted.then(() => { throw new Error('Removal did not reach SQLite'); })]);
-      owner.lock();
-    } finally {
-      releaseRemoval.resolve();
-    }
-    await interrupted;
-    assert.deepEqual((await storage.recovery.readSnapshot()).records, beforeRemoval.records);
-    await reopenQuarantinedOwner();
-    assert.deepEqual((await storage.recovery.readSnapshot()).records, beforeRemoval.records);
-    await removeNetwork(unused.id);
-    assert.equal(calls.length, beforeRemovalRequests);
-    await owner.dispose();
-    owner = newOwner();
-    await owner.initialize();
+    const savedBeforeRegistration = await storage.keyringStorage.get(WALLET_CATALOGUE_KEY);
+    await assert.rejects(owner.addUtxoNetwork({ endpoint, name: registration.name, explorer: '' },
+      owner.getSnapshot().revision, beforeUnsupported.revision, new AbortController().signal));
+    assert.deepEqual(await storage.keyringStorage.get(WALLET_CATALOGUE_KEY), savedBeforeRegistration);
     await owner.unlock();
-    const afterRemoval = await storage.recovery.readSnapshot();
-    const afterRemovalCatalogue = await storage.keyringStorage.get(WALLET_CATALOGUE_KEY) as NativeAccountRecord;
-    assert.equal(owner.getCatalogue()!.utxoNetworks.some(({ id }) => id === unused.id), false);
-    assert.deepEqual(afterRemovalCatalogue, {
-      ...beforeRemovalCatalogue,
-      networks: beforeRemovalCatalogue.networks.filter(({ id }) => id !== unused.id),
-      revision: beforeRemovalCatalogue.revision + 1,
-    });
-    // The successful removal replaces its authenticated public checkpoint too;
-    // the fresh unlock above verifies it against the resulting catalogue.
-    const withoutCatalogueCheckpoint = (snapshot: typeof beforeRemoval) => snapshot.records.filter(({ key }) =>
-      key !== WALLET_CATALOGUE_KEY && key !== NATIVE_PUBLIC_SESSION_KEY);
-    assert.deepEqual(withoutCatalogueCheckpoint(afterRemoval), withoutCatalogueCheckpoint(beforeRemoval));
-    assert.notDeepEqual(afterRemoval.records.find(({ key }) => key === NATIVE_PUBLIC_SESSION_KEY),
-      beforeRemoval.records.find(({ key }) => key === NATIVE_PUBLIC_SESSION_KEY));
-
-    await owner.addUtxoNetwork({ endpoint, name: registration.name, explorer: '' },
-      owner.getSnapshot().revision, owner.getCatalogue()!.revision, new AbortController().signal);
-    const custom = owner.getCatalogue()!.utxoNetworks.find((candidate) => candidate.endpoint === endpoint)!;
-    assert.equal(custom.backendChain, registration.backendChain);
-    const beforeEdit = owner.getCatalogue()!;
-    const contextRevision = owner.getSnapshot().revision;
-    const editCandidate = (id = custom.id, signal = new AbortController().signal) =>
-      owner.editUtxoNetwork(id, { endpoint: candidateEndpoint, name: custom.name },
-        contextRevision, beforeEdit.revision, signal);
-    for (const mismatch of ['coin', 'backend', 'genesis'] as const) {
-      candidateMismatch = mismatch;
-      await assert.rejects(editCandidate(), /UTXO registration does not match the selected coin/);
-      assert.equal(owner.getCatalogue(), beforeEdit);
-      assert.equal(owner.getSnapshot().revision, contextRevision);
-    }
-    candidateMismatch = undefined;
-    const candidateEntered = Promise.withResolvers<void>(), releaseCandidate = Promise.withResolvers<void>();
-    const editLifetime = new AbortController();
-    const beforeCancelledEdit = calls.length;
-    holdCandidateStatus = () => { candidateEntered.resolve(); return releaseCandidate.promise; };
-    const cancelledEdit = editCandidate(custom.id, editLifetime.signal);
-    const failedEdit = assert.rejects(cancelledEdit);
-    try {
-      await Promise.race([candidateEntered.promise, cancelledEdit]);
-      editLifetime.abort();
-    } finally {
-      releaseCandidate.resolve();
-      holdCandidateStatus = undefined;
-    }
-    await failedEdit;
-    assert.deepEqual(calls.slice(beforeCancelledEdit), ['GET /api/v2/']);
-    assert.equal(owner.getCatalogue(), beforeEdit);
-    const beforeForbiddenEdit = calls.length;
-    await assert.rejects(editCandidate('bitcoin'), { code: 'INVALID_INPUT' });
-    const unauthorizedEdit = { kind: 'edit-utxo-network', id: custom.id, name: custom.name, endpoint: candidateEndpoint } as const;
-    await assert.rejects(owner.manageNetwork(unauthorizedEdit, contextRevision, beforeEdit.revision), { code: 'INVALID_INPUT' });
-    await assert.rejects(owner.manageNetwork({ kind: 'edit-utxo-network' }, contextRevision, beforeEdit.revision), { code: 'CANCELLED' });
-    assert.equal(calls.length, beforeForbiddenEdit);
-    assert.equal(owner.getCatalogue(), beforeEdit);
-    const beforeDuplicate = owner.getCatalogue()!;
-    await assert.rejects(owner.addUtxoNetwork({ endpoint, name: 'Duplicate', explorer: '' },
-      owner.getSnapshot().revision, beforeDuplicate.revision, new AbortController().signal));
-    assert.equal(owner.getCatalogue(), beforeDuplicate);
+    const supported = UTXO_NETWORKS.filter(candidate => candidate.slip44 === 57 || candidate.slip44 === 1);
     const beforeBuiltin = await storage.keyringStorage.get(WALLET_CATALOGUE_KEY) as NativeAccountRecord;
     const beforeBuiltinView = owner.getCatalogue()!;
     const editBuiltin = (signal = new AbortController().signal) => owner.editUtxoNetwork(builtin.id,
@@ -1272,31 +1141,9 @@ test('native custody combines shared-default WIF and BIP84 accounts with verifie
     assert.equal(owner.getCatalogue()!.utxoNetworks.find(value => value.id === builtin.id)!.endpoint, builtinEndpoint);
     assert.equal(getUtxoSdkNetwork(owner.getCatalogue()!.utxoNetworks.find(value => value.id === builtin.id)!).url, builtinEndpoint);
 
-    for (const target of [custom, ...UTXO_NETWORKS]) {
+    for (const target of supported) {
       network = owner.getCatalogue()!.utxoNetworks.find(value => value.id === target.id)!;
       await selectNetwork();
-      if (target === custom) {
-        const beforeIneligibleRequests = calls.length;
-        await assert.rejects(removeNetwork(custom.id), { code: 'INVALID_INPUT' });
-        await owner.selectNetwork('ethereum', owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => {});
-        const saved = await storage.keyringStorage.get(WALLET_CATALOGUE_KEY) as NativeAccountRecord;
-        const ready = owner.getSnapshot();
-        await assert.rejects(removeNetwork(custom.id), { code: 'ACCOUNT_NOT_REMOVABLE' });
-        assert.equal(owner.getSnapshot(), ready);
-        assert.deepEqual(await storage.keyringStorage.get(WALLET_CATALOGUE_KEY), saved);
-        assert.equal(calls.length, beforeIneligibleRequests);
-        await selectNetwork();
-        const hd = saved.groups.find((entry) => entry.key === '2')!.accounts.HDAccount[0]!;
-        assert.match(hd.address, /^ltc1/);
-        hdXpub = hd.xpub;
-        const beforeBalance = calls.length;
-        backendDrift = true;
-        await assert.rejects(runtime.readUtxoBalance!(custom.id, hd.address, new AbortController().signal));
-        backendDrift = false;
-        assert.deepEqual(calls.slice(beforeBalance), ['GET /api/v2/']);
-        assert.equal((await runtime.readUtxoBalance!(custom.id, hd.address, new AbortController().signal)).confirmedUnits, '100000');
-        assert.match(calls.at(-1)!, /^GET \/api\/v2\/xpub\/zpub/);
-      }
       const key = bitcoin.ECPair.fromPrivateKey(Buffer.alloc(32, 13), { network: network.addressNetwork });
       const wif = key.toWIF();
       const cfg = getNetworkConfig(network.slip44, getUtxoSdkNetwork(network).currency);
@@ -1312,16 +1159,7 @@ test('native custody combines shared-default WIF and BIP84 accounts with verifie
         pubkey: accountNode.derive(change).derive(index).publicKey,
         network: network.addressNetwork,
       }).address!;
-      if (target === custom) {
-        const taproot = bitcoin.payments.p2tr({ network: network.addressNetwork, internalPubkey: key.publicKey.slice(1) }).address!;
-        const stored = await storage.keyringStorage.get(WALLET_CATALOGUE_KEY);
-        const beforeCalls = calls.length;
-        await assert.rejects(preview(wif, 'p2tr'), { code: 'INVALID_INPUT' });
-        await assert.rejects(submit(wif, 'p2tr', taproot), { code: 'INVALID_INPUT' });
-        assert.deepEqual(await storage.keyringStorage.get(WALLET_CATALOGUE_KEY), stored);
-        assert.equal(calls.length, beforeCalls);
-      }
-      const scripts = target === custom ? ['p2wpkh', 'p2pkh'] as const : [...UTXO_IMPORT_TYPES, undefined];
+      const scripts = [...UTXO_IMPORT_TYPES, undefined];
       for (const [index, script] of scripts.entries()) {
         const options = { network: network.addressNetwork };
         const secret = script ? wif : zPrivate;
@@ -1346,7 +1184,7 @@ test('native custody combines shared-default WIF and BIP84 accounts with verifie
           assert.equal(JSON.stringify(await storage.keyringStorage.get(WALLET_CATALOGUE_KEY)), before);
 
           const oldContext = owner.getSnapshot().revision, oldCatalogue = owner.getCatalogue()!.revision;
-          await owner.selectNetwork('ethereum', oldContext, oldCatalogue, () => {});
+          await owner.selectNetwork('syscoin-nevm', oldContext, oldCatalogue, () => {});
           await assert.rejects(owner.importAccount(
             { privateKey: wif, utxoAddressType: script, expectedAddress: address, label: 'Revoked review' },
             oldContext, oldCatalogue, new AbortController().signal, createTestPrivateAuthentication(current)
@@ -1440,12 +1278,10 @@ test('native custody combines shared-default WIF and BIP84 accounts with verifie
             await owner.unlock();
             await selectAccount(`hd:${network.slip44}:0`);
             const beforeHd = exports;
-            const extended = await keyFlow.begin();
-            assert.equal(extended.accountId, `hd:${network.slip44}:0`);
-            assert(extended.privateKey.startsWith(network.testnet ? 'vprv' : 'zprv'));
-            assert.equal(exports, beforeHd + 1);
+            await assert.rejects(keyFlow.begin(), {message: 'KEY_EXPORT_UNAVAILABLE'});
+            assert.equal(exports, beforeHd);
+            await owner.unlock();
             await selectAccount(accountId);
-            assert.equal(keyFlow.isCurrent(extended.id), false);
             assert.equal(calls.length, callsBeforeReveal);
           }
         } finally { keyFlow.dispose(); }
@@ -1487,47 +1323,7 @@ test('native custody combines shared-default WIF and BIP84 accounts with verifie
           }
           assert.equal(credentialPort.secretReads, beforeReads + 2);
         }
-        let txid: string;
-        if (target === custom) {
-          loseAcknowledgement = true;
-          const beforePosts = posts.length;
-          await assert.rejects(send.confirm(review, { method: 'device' }), { code: 'UTXO_SUBMISSION_UNKNOWN', transactionNotBroadcast: false });
-          assert.equal(posts.length, beforePosts + 1);
-          txid = bitcoin.Transaction.fromHex(posts.at(-1)!).getId();
-          assert.equal(await retainedPhase(txid), 'pending');
-          loseAcknowledgement = false;
-          if (index === 0) {
-            const savedJournal = (await storage.recovery.readSnapshot()).records
-              .find((row) => row.key === UTXO_SIGNED_RECORD_KEY)?.value;
-            const beforeRename = owner.getCatalogue()!;
-            const beforeRequests = calls.length;
-            await owner.editUtxoNetwork(custom.id, { name: 'Renamed Litecoin', endpoint: custom.endpoint + '/' },
-              owner.getSnapshot().revision, beforeRename.revision, new AbortController().signal);
-            const afterRename = owner.getCatalogue()!;
-            assert.deepEqual(afterRename.active, beforeRename.active);
-            assert.deepEqual(afterRename.accounts, beforeRename.accounts);
-            const renamed = afterRename.utxoNetworks.find((entry) => entry.id === custom.id)!;
-            assert.equal(renamed.name, 'Renamed Litecoin');
-            assert.equal(renamed.endpoint, custom.endpoint);
-            assert.equal(renamed.genesisHash, custom.genesisHash);
-            assert.equal(calls.length, beforeRequests);
-            assert.equal((await storage.recovery.readSnapshot()).records
-              .find((row) => row.key === UTXO_SIGNED_RECORD_KEY)?.value, savedJournal);
-            const ready = owner.getSnapshot();
-            await assert.rejects(owner.editUtxoNetwork(custom.id, { name: renamed.name, endpoint: candidateEndpoint },
-              ready.revision, afterRename.revision, new AbortController().signal),
-              { code: 'UTXO_ENDPOINT_HAS_SAVED_TRANSFER' });
-            assert.equal(owner.getSnapshot(), ready);
-            assert.equal(owner.getCatalogue(), afterRename);
-            assert.equal((await storage.recovery.readSnapshot()).records
-              .find((row) => row.key === UTXO_SIGNED_RECORD_KEY)?.value, savedJournal);
-            assert.deepEqual(routes.slice(beforeRequests), [
-              `GET ${candidateEndpoint}/api/v2/`, `GET ${candidateEndpoint}/api/v2/block-index/0`,
-            ]);
-          }
-        } else {
-          ({ txid } = await send.confirm(review, { method: 'device' }));
-        }
+        const { txid } = await send.confirm(review, { method: 'device' });
         assert.equal(send.isReviewCurrent(review), false);
 
         if (target === UTXO_NETWORKS[0] && index === 0) {
@@ -1571,71 +1367,12 @@ test('native custody combines shared-default WIF and BIP84 accounts with verifie
           ]);
           missingSavedTransfer = false;
         }
-        if (target === custom && index === scripts.length - 1) {
-          const beforeSwap = owner.getCatalogue()!;
-          const catalogueBytes = await storage.keyringStorage.get(WALLET_CATALOGUE_KEY);
-          const journalBytes = (await storage.recovery.readSnapshot()).records
-            .find((row) => row.key === UTXO_SIGNED_RECORD_KEY)?.value;
-          const replaceEndpoint = (signal: AbortSignal) => owner.editUtxoNetwork(custom.id,
-            { name: 'Renamed Litecoin', endpoint: candidateEndpoint }, owner.getSnapshot().revision,
-            owner.getCatalogue()!.revision, signal);
-          const swapStarted = Promise.withResolvers<void>(), continueSwap = Promise.withResolvers<void>();
-          const swapLifetime = new AbortController();
-          holdCatalogueUpdate = () => { swapStarted.resolve(); return continueSwap.promise; };
-          const aborted = assert.rejects(replaceEndpoint(swapLifetime.signal));
-          try {
-            await Promise.race([swapStarted.promise, aborted.then(() => { throw new Error('Swap did not reach SQLite'); })]);
-            swapLifetime.abort();
-          } finally {
-            continueSwap.resolve();
-          }
-          await aborted;
-          assert.deepEqual(await storage.keyringStorage.get(WALLET_CATALOGUE_KEY), catalogueBytes);
-          await reopenQuarantinedOwner();
-          assert.deepEqual(await storage.keyringStorage.get(WALLET_CATALOGUE_KEY), catalogueBytes);
-          assert.equal((await storage.recovery.readSnapshot()).records
-            .find((row) => row.key === UTXO_SIGNED_RECORD_KEY)?.value, journalBytes);
-
-          const beforeSave = routes.length;
-          await replaceEndpoint(new AbortController().signal);
-          assert.deepEqual(routes.slice(beforeSave), [
-            `GET ${candidateEndpoint}/api/v2/`, `GET ${candidateEndpoint}/api/v2/block-index/0`,
-          ]);
-          await owner.dispose();
-          owner = newOwner();
-          await owner.initialize();
-          await owner.unlock();
-          const afterSwap = owner.getCatalogue()!;
-          assert.deepEqual(afterSwap.active, beforeSwap.active);
-          assert.deepEqual(afterSwap.accounts, beforeSwap.accounts);
-          const replacement = afterSwap.utxoNetworks.find(({ id }) => id === custom.id)!;
-          assert.equal(replacement.endpoint, candidateEndpoint);
-          assert.equal(replacement.genesisHash, custom.genesisHash);
-          assert.equal(replacement.backendChain, custom.backendChain);
-          assert.equal(replacement.explorer, custom.explorer);
-          assert.equal((await storage.recovery.readSnapshot()).records
-            .find((row) => row.key === UTXO_SIGNED_RECORD_KEY)?.value, journalBytes);
-          const beforeBalance = routes.length;
-          assert.equal((await runtime.readUtxoBalance!(custom.id, address, new AbortController().signal)).confirmedUnits, '100000');
-          assert(routes.slice(beforeBalance).every((request) => request.startsWith(`GET ${candidateEndpoint}/`)));
-          assert(routes.length > beforeBalance);
-
-          const beforeStatusPosts = posts.length;
-          const beforeReorg = routes.length;
-          missingSavedTransfer = true;
-          await refreshActivity(txid, 'pending');
-          missingSavedTransfer = false;
-          assert.equal(posts.length, beforeStatusPosts);
-          assert.deepEqual(routes.slice(beforeReorg), [
-            `GET ${endpoint}/api/v2/`, `GET ${endpoint}/api/v2/block-index/0`, `GET ${endpoint}/api/v2/tx/${txid}`,
-          ]);
-        }
         const laneRequests = calls.slice(callsBefore);
         assert.equal(laneRequests.some((entry) => entry.includes('/xpub/')), !script);
         assert.equal(laneRequests.some((entry) => entry.includes(secret)), false);
       }
     }
-    assert.equal(posts.length, UTXO_NETWORKS.length * (UTXO_IMPORT_TYPES.length + 1) + 2);
+    assert.equal(posts.length, supported.length * (UTXO_IMPORT_TYPES.length + 1));
     await selectAccount(`hd:${network.slip44}:0`);
     await removeAccount(`imported:${network.slip44}:0`);
     assert.equal(owner.getCatalogue()!.accounts.some((account) => account.id === `imported:${network.slip44}:0`), false);
