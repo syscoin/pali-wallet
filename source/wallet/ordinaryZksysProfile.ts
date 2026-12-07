@@ -165,6 +165,16 @@ export function pairOrdinaryProfile(
       installed: s.installedCommitment as string | null,
     };
   }
+  async function hasPendingSpend(rotation: number) {
+    const pending = quantity(
+      await rpc('eth_getTransactionCount', [account.sender, 'pending'])
+    );
+    check(
+      pending >= BigInt(rotation),
+      'Pending and sealed owner state disagree.'
+    );
+    return pending > BigInt(rotation);
+  }
   async function receipt(id: string, expected?: OrdinaryApproval) {
     if (expected) {
       check(
@@ -267,6 +277,7 @@ export function pairOrdinaryProfile(
       check(maxFee > BigInt(0), 'Enter a positive maximum total fee.');
       const parent = await head();
       const before = await snapshot(parent.blockNumber, parent.blockHash);
+      const pending = await hasPendingSpend(before.nonce);
       check(
         before.balance >= value + maxFee,
         'Balance does not cover the value and maximum fee.'
@@ -327,6 +338,9 @@ export function pairOrdinaryProfile(
       );
       await checkFee(parent, [authorization.gasLimit]);
       const summary = {
+        ...(pending
+          ? { pendingPayment: 'Another payment already uses this rotation.' }
+          : {}),
         guestSha256: pins.guestSha256 as string,
         sender: account.sender,
         recipient,
@@ -345,7 +359,8 @@ export function pairOrdinaryProfile(
       return {
         summary,
         async confirm(
-          onSigned?: (id: string) => Promise<void>
+          onSigned?: (id: string) => Promise<void>,
+          allowPendingReplacement = false
         ): Promise<OrdinaryReceipt> {
           const latest = await head();
           await checkFee(latest, [authorization.gasLimit]);
@@ -356,6 +371,10 @@ export function pairOrdinaryProfile(
               current.installed === before.installed &&
               current.balance >= value + maxFee,
             'Account changed. Review the payment again.'
+          );
+          check(
+            allowPendingReplacement || !(await hasPendingSpend(current.nonce)),
+            'A payment already uses this rotation. Wait for it to seal or review a replacement.'
           );
           const signed = await authorization.sign();
           await onSigned?.(signed.id);
