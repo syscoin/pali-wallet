@@ -1,6 +1,7 @@
 import {
   getSLHDSAKeyId,
   SLH_DSA_PARAMETER_SET,
+  SLH_DSA_SHAKE_PARAMETER_SET,
 } from '../utils/slhDsa/constants';
 
 import { createSlhDsaSigner, type SlhDsaExecution } from './slhDsaSigner';
@@ -147,4 +148,18 @@ it('forwards dispatch consent but keeps accounting under the signer session', as
     (await stateStore.load({ keyId, crypto, assertOwner: () => undefined }))
       ?.signatureCount
   ).toBe(1);
+});
+
+it('rejects a SHAKE signing request for a registered SHA2 key before dispatch', async () => {
+  const f = fixture();
+  f.signer.configureSLHDSASessionStateCrypto(crypto);
+  const generation = f.signer.getSLHDSASessionGeneration();
+  await f.signer.registerRuntimeSLHDSAState(state(), generation);
+  await expect(
+    f.signer.signSLHDSAActionHashLocal(
+      { ...params, parameterSet: SLH_DSA_SHAKE_PARAMETER_SET },
+      generation
+    )
+  ).rejects.toThrow('metadata');
+  expect(f.execution.signActionHash).not.toHaveBeenCalled();
 });

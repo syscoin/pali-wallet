@@ -1,3 +1,4 @@
+import { getSmartAccountSlhParameterSet } from '../../../../source/utils/smartAccount/slhDeployment.ts';
 import isEqual from 'lodash/isEqual.js';
 import { createBoundedRpcFetch } from './boundedRpcFetch.ts';
 import { createSmartAccountInfrastructureReader } from '../../../../source/utils/smartAccount/infrastructureObservation.ts';
@@ -776,7 +777,7 @@ export function createKeyringRuntimeFactory(
         let slhDsa: NativeSlhDsaRuntime | undefined;
         let slhPublicStates: NativeSlhPublicStates = new Map();
         const availableSlhKeyIds = (metadata: ISmartAccountMetadata): readonly string[] => Object.freeze([...new Set(
-          (metadata.installedModules ?? []).flatMap(module => module.type === 'validator' && module.id === 'slh-dsa' && slhPublicStates.has(module.config.keyId)
+          (metadata.installedModules ?? []).flatMap(module => module.type === 'validator' && module.id === 'slh-dsa' && getSmartAccountSlhParameterSet(metadata.chainId, module.address) === module.config.parameterSet && slhPublicStates.has(module.config.keyId)
             ? [module.config.keyId] : [])
         )]);
         const nativeSigningAvailability = (metadata: ISmartAccountMetadata) => ({ p256WebAuthn: passkeys !== null,
@@ -2126,7 +2127,7 @@ export function createKeyringRuntimeFactory(
               // canonical config. Unused installed keys never gate another child.
               const installed = metadata.installedModules?.find((module): module is Extract<SmartAccountValidatorModule, { id: 'slh-dsa' }> =>
                 module.type === 'validator' && module.id === 'slh-dsa' && module.config.keyId === request.keyId);
-              if (!installed || installed.config.parameterSet !== request.parameterSet ||
+              if (!installed || getSmartAccountSlhParameterSet(metadata.chainId, installed.address) !== installed.config.parameterSet || installed.config.parameterSet !== request.parameterSet ||
                   normalizeSLHDSAPublicKeyField(installed.config.pkRoot) !== normalizeSLHDSAPublicKeyField(request.pkRoot) ||
                   normalizeSLHDSAPublicKeyField(installed.config.pkSeed) !== normalizeSLHDSAPublicKeyField(request.pkSeed))
                 throw new KeyringRuntimeError('CANCELLED');
@@ -2174,6 +2175,8 @@ export function createKeyringRuntimeFactory(
           check();
           const runtime = await getSlhDsa(captured); check();
           const installed = metadata.installedModules?.filter((module): module is Extract<SmartAccountValidatorModule, { id: 'slh-dsa' }> => module.type === 'validator' && module.id === 'slh-dsa') ?? [];
+          if (installed.some(module => getSmartAccountSlhParameterSet(metadata.chainId, module.address) !== module.config.parameterSet))
+            throw new KeyringRuntimeError('NOT_READY');
           const installedKeys = Object.freeze(installed.map(({ config }) => Object.freeze({ keyId: config.keyId, parameterSet: config.parameterSet,
             pkRoot: normalizeSLHDSAPublicKeyField(config.pkRoot), pkSeed: normalizeSLHDSAPublicKeyField(config.pkSeed) })));
           const expectedKey = (keyId: string) => {
@@ -2199,13 +2202,13 @@ export function createKeyringRuntimeFactory(
                 const keyId = parseSLHDSAStateStorageKey(row.key);
                 if (keyId === null || installedKeys.some(key => key.keyId === keyId)) continue;
                 const entry = await runtime.inspectPrepared(keyId, accountIndex, check); check();
-                if (entry) prepared.push(entry);
+                if (entry && entry.parameterSet === getSmartAccountSlhParameterSet(metadata.chainId)) prepared.push(entry);
               }
               return Object.freeze(prepared);
             }),
             rebuildPrepared: (keyId, progress) => track(async () => {
               const prepared = await runtime.inspectPrepared(keyId, accountIndex, check); check();
-              if (!prepared || installedKeys.some(key => key.keyId === keyId)) throw new KeyringRuntimeError('NOT_READY');
+              if (!prepared || prepared.parameterSet !== getSmartAccountSlhParameterSet(metadata.chainId) || installedKeys.some(key => key.keyId === keyId)) throw new KeyringRuntimeError('NOT_READY');
               return runtime.rebuildInstalled(prepared, check, progress, signal, authentication);
             }),
             prepareFresh(progress) {
@@ -2215,7 +2218,9 @@ export function createKeyringRuntimeFactory(
               if (getInstalledValidatorModule(metadata, 'slh-dsa') || auth.module === 'slh-dsa' ||
                   (auth.module === 'composite' && (!activeModule || !isPaliSignableValidator(activeModule, metadata, isPaliValidatorAlgorithmSupported))))
                 throw new KeyringRuntimeError('NOT_READY');
-              return track(() => runtime.prepareFresh(accountIndex, check, progress, signal, authentication));
+              const parameterSet = getSmartAccountSlhParameterSet(metadata.chainId);
+              if (!parameterSet) throw new KeyringRuntimeError('NOT_READY');
+              return track(() => runtime.prepareFresh(accountIndex, check, progress, signal, authentication, parameterSet));
             },
             hydrateInstalled: keyId => track(() => runtime.hydrateInstalled(expectedKey(keyId), check)),
             rebuildInstalled: (keyId, progress) => track(() => runtime.rebuildInstalled(expectedKey(keyId), check, progress, signal, authentication)),
@@ -6181,12 +6186,14 @@ export function createKeyringRuntimeFactory(
             const runtime = await getSlhDsa(captured); check();
             const installed = account.smartAccount.installedModules?.find((module: NonNullable<ISmartAccountMetadata['installedModules']>[number]): module is Extract<SmartAccountValidatorModule, { id: 'slh-dsa' }> =>
               module.type === 'validator' && module.id === 'slh-dsa' && module.config.keyId === keyId);
+            if (installed && getSmartAccountSlhParameterSet(account.smartAccount.chainId, installed.address) !== installed.config.parameterSet)
+              throw new KeyringRuntimeError('NOT_READY');
             const prepared = installed
               ? await runtime.hydrateInstalled(installed.config, check)
               : await runtime.inspectPrepared(keyId, descriptor.accountIndex, check);
             check();
             if (!prepared) throw new KeyringRuntimeError('NOT_READY');
-            const target = buildSLHDSAAuthenticator({ chainId: account.smartAccount.chainId, config: {
+            const target = buildSLHDSAAuthenticator({ chainId: account.smartAccount.chainId, validatorAddress: installed?.address, config: {
               keyId: prepared.keyId, parameterSet: prepared.parameterSet, pkRoot: prepared.pkRoot, pkSeed: prepared.pkSeed, signatureLimit: prepared.signatureLimit,
             } });
             const command = (purpose === 'add-to-combined' ? buildSmartAccountBuiltinInstall : buildSmartAccountValidatorSwitch)({ accountAddress: account.address, chainId: account.smartAccount.chainId, metadata: account.smartAccount, target });

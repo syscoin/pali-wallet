@@ -450,6 +450,7 @@ import {
   provisionSLHDSASmartAccountValidator,
   signSLHDSAActionHashLocal,
   startSLHDSASmartAccountValidatorSetup,
+  SLH_DSA_PARAMETER_SET,
   type SLHDSASmartAccountSetupStatus,
   type SLHDSAPreparedSmartAccountSigner,
   type SLHDSASignActionHashParams,
@@ -462,10 +463,13 @@ import type {
   SmartAccountGuardianRecoveryOperation,
 } from 'utils/smartAccount';
 import { requireSmartAccountAddressIdentity } from 'utils/smartAccount/addressIdentity';
+import { getPaliModuleAddress } from 'utils/smartAccount/contracts';
 import {
   getPaliEntryPointAddress,
   paliEntryPointInterface,
 } from 'utils/smartAccount/contracts';
+import { getPreferredInstalledSlhDsaValidator } from 'utils/smartAccount/modules';
+import { getSmartAccountSlhParameterSet } from 'utils/smartAccount/slhDeployment';
 import type { SmartAccountSubmitParams } from 'utils/smartAccount/submitOperation';
 import { chromeStorage } from 'utils/storageAPI';
 import {
@@ -12392,7 +12396,18 @@ class MainController {
 
     const accountIndex =
       smartAccount.smartAccount.descriptor?.accountIndex ?? smartAccount.id;
-    return { accountIndex };
+    const chainId =
+      smartAccount.smartAccount.chainId ??
+      store.getState().vault.activeNetwork.chainId;
+    const installed = getPreferredInstalledSlhDsaValidator(
+      smartAccount.smartAccount,
+      getPaliModuleAddress(chainId, 'slh-dsa')
+    );
+    const parameterSet = getSmartAccountSlhParameterSet(
+      chainId,
+      installed?.address
+    );
+    return { accountIndex, parameterSet };
   }
 
   private async deriveSLHDSASetupSecretForAccount(params: {
@@ -12449,10 +12464,10 @@ class MainController {
     };
     assertCurrent();
     this.configureSLHDSASessionStateCrypto();
-    const { accountIndex } = this.getSLHDSASmartAccountDerivationContext(
-      params.accountId
-    );
+    const { accountIndex, parameterSet } =
+      this.getSLHDSASmartAccountDerivationContext(params.accountId);
     return startSLHDSASmartAccountValidatorSetup({
+      parameterSet,
       accountId: params.accountId,
       accountIndex,
       assertCurrent,
@@ -12473,10 +12488,10 @@ class MainController {
   }): Promise<SLHDSASmartAccountSetupStatus['config']> {
     this.assertWalletReadyForSigning();
     this.configureSLHDSASessionStateCrypto();
-    const { accountIndex } = this.getSLHDSASmartAccountDerivationContext(
-      params.accountId
-    );
+    const { accountIndex, parameterSet } =
+      this.getSLHDSASmartAccountDerivationContext(params.accountId);
     return provisionSLHDSASmartAccountValidator({
+      parameterSet,
       accountId: params.accountId,
       accountIndex,
       getSetupSecret: () =>
@@ -12529,7 +12544,10 @@ class MainController {
       !['slh-dsa', 'composite'].includes(
         activeAuth?.module || activeAuth?.scheme
       ) ||
-      activeSLHDSAValidator?.config?.keyId !== params.keyId
+      activeSLHDSAValidator?.config?.keyId !== params.keyId ||
+      (activeSLHDSAValidator.config.parameterSet === undefined
+        ? SLH_DSA_PARAMETER_SET
+        : activeSLHDSAValidator.config.parameterSet) !== params.parameterSet
     ) {
       throw new Error(
         'Active smart account SLH-DSA metadata does not match the signing request'

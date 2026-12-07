@@ -1,9 +1,7 @@
-import {
-  SLH_DSA_FORS_TREE_OUTPUT_LENGTH,
-  SLH_DSA_WASM_ASSET_PATH,
-  SLH_DSA_WASM_GLUE_ASSET_PATH,
-} from 'utils/slhDsa/constants';
+import { SLH_DSA_FORS_TREE_OUTPUT_LENGTH } from 'utils/slhDsa/constants';
 import { bytesToHex } from 'utils/slhDsa/hex';
+
+import { gluePath, wasmPath } from './workerProfile';
 
 declare const importScripts: (...urls: string[]) => void;
 
@@ -56,7 +54,7 @@ const getExtensionAssetUrl = (path: string) =>
 const loadSigner = async (): Promise<WasmSignerExports> => {
   if (!signerPromise) {
     signerPromise = (async () => {
-      importScripts(getExtensionAssetUrl(SLH_DSA_WASM_GLUE_ASSET_PATH));
+      importScripts(getExtensionAssetUrl(gluePath));
       const factory = (self as any).SlhDsaModule;
       if (typeof factory !== 'function') {
         throw new Error('SLH-DSA WASM signer factory was not registered');
@@ -65,7 +63,7 @@ const loadSigner = async (): Promise<WasmSignerExports> => {
       const signer = await factory({
         locateFile: (path: string) =>
           path.endsWith('.wasm')
-            ? getExtensionAssetUrl(SLH_DSA_WASM_ASSET_PATH)
+            ? getExtensionAssetUrl(wasmPath)
             : getExtensionAssetUrl(`assets/slh-dsa/${path}`),
         print: () => undefined,
         printErr: () => undefined,

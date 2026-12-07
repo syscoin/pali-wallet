@@ -24,8 +24,8 @@ private fun index(value: Double, low: Int, high: Int): Int {
   require(value.isFinite() && value % 1.0 == 0.0 && value >= low && value <= high)
   return value.toInt()
 }
-private fun expectedRoot(keyId: String): ByteArray {
-  val pieces = keyId.split(':'); require(pieces.size == 3 && pieces[0] == "SLH-DSA-SHA2-128-24")
+private fun expectedRoot(keyId: String, shake: Boolean): ByteArray {
+  val pieces = keyId.split(':'); require(pieces.size == 3 && pieces[0] == (if (shake) "SLH-DSA-SHAKE-128-24" else "SLH-DSA-SHA2-128-24"))
   val seed = slhHex(pieces[1], 32); val root = slhHex(pieces[2], 32)
   require(seed.drop(16).all { it == 0.toByte() } && root.drop(16).all { it == 0.toByte() })
   return root.copyOfRange(0, 16)
@@ -50,7 +50,7 @@ internal class PaliSlhFiles(app: Context, namespace: String) {
     }
   }
   fun load(context: PaliSlhContext, id: String): PaliSlhTree? {
-    val root = expectedRoot(id); context.check()
+    val root = expectedRoot(id, context.shake); context.check()
     val leaf = name(id); val fd = PaliSlhNative.openTree(directory, leaf, false)
     if (fd == -2) return null
     check(fd >= 0)
@@ -60,7 +60,7 @@ internal class PaliSlhFiles(app: Context, namespace: String) {
   }
   fun validate(tree: PaliSlhTree) { check(PaliSlhNative.validateTree(directory, tree.descriptor, tree.name)) }
   fun publish(tree: PaliSlhTree, id: String) {
-    check(expectedRoot(id).contentEquals(tree.root())); validate(tree); tree.context.check()
+    check(expectedRoot(id, tree.context.shake).contentEquals(tree.root())); validate(tree); tree.context.check()
     val target = name(id)
     val result = PaliSlhNative.publishTree(directory, tree.descriptor, tree.name, target, tree)
     if (result > 0) { tree.name = target; tree.published = true }
@@ -136,7 +136,7 @@ class PaliSlhTree internal constructor(
 }
 
 class PaliSlhContext internal constructor(
-  app: Context, private val namespace: String, private val owner: PaliSlhOperationOwner
+  app: Context, private val namespace: String, private val owner: PaliSlhOperationOwner, internal val shake: Boolean = false
 ) : SharedObject() {
   private val crypto = PaliCryptoContext()
   private val files: PaliSlhFiles
@@ -216,10 +216,10 @@ class PaliSlhContext internal constructor(
   }
   internal fun allocateTree() = operation(material = null) { val tree = files.allocate(this); synchronized(this) { trees.add(tree) }; tree }
   internal fun loadTree(id: String): PaliSlhOperation {
-    expectedRoot(id); return operation(material = null) { files.load(this, id).also { if (it != null) synchronized(this) { trees.add(it) } } }
+    expectedRoot(id, shake); return operation(material = null) { files.load(this, id).also { if (it != null) synchronized(this) { trees.add(it) } } }
   }
   internal fun publishTree(value: PaliSlhTree, id: String): PaliSlhOperation {
-    tree(value); expectedRoot(id); return operation(material = null) { tree(value); files.publish(value, id); null }
+    tree(value); expectedRoot(id, shake); return operation(material = null) { tree(value); files.publish(value, id); null }
   }
   internal fun readTreeRoot(value: PaliSlhTree): PaliSlhOperation { tree(value); return operation(material = null) { tree(value); slhText(value.root()) } }
   internal fun writeTreeLeaves(value: PaliSlhTree, start: Double, hex: String): PaliSlhOperation {
@@ -229,12 +229,12 @@ class PaliSlhContext internal constructor(
   }
   internal fun treeChunk(seed: PaliCryptoKey, value: PaliSlhTree, level: Double, start: Double, count: Double): PaliSlhOperation {
     tree(value); val height = index(level, 0, 22); val size = index(count, 1, 8192); val first = index(start, 0, (SLH_LEAVES shr height) - size)
-    return operation(material = seed, seed = true) { val bytes = key(seed, true); try { value.access(true) { fd -> check(PaliSlhNative.treeChunk(bytes, fd, height, first, size, value) == size) }; size } finally { bytes.fill(0) } }
+    return operation(material = seed, seed = true) { val bytes = key(seed, true); try { value.access(true) { fd -> check(PaliSlhNative.treeChunk(shake, bytes, fd, height, first, size, value) == size) }; size } finally { bytes.fill(0) } }
   }
   internal fun leafChunk(seed: PaliCryptoKey, start: Double, count: Double): PaliSlhOperation {
     val size = index(count, 1, 8192); val first = index(start, 0, SLH_LEAVES - size)
     return operation(material = seed, seed = true, kind = PaliSlhWorkKind.INDEPENDENT) { val bytes = key(seed, true); try {
-      val result = checkNotNull(PaliSlhNative.leafChunk(bytes, first, size)); try { check(result.size == size * 16); slhText(result) } finally { result.fill(0) }
+      val result = checkNotNull(PaliSlhNative.leafChunk(shake, bytes, first, size)); try { check(result.size == size * 16); slhText(result) } finally { result.fill(0) }
     } finally { bytes.fill(0) } }
   }
   private fun message(hex: String): ByteArray {
@@ -242,7 +242,7 @@ class PaliSlhContext internal constructor(
     try { require(bytes[0] == 0.toByte() && bytes[1] == 0.toByte()); return bytes.copyOfRange(2, 34) } finally { bytes.fill(0) }
   }
   internal fun prepareVerify(publicKey: String, action: String, signature: String) = operation(listOf(slhHex(publicKey, 32), slhHex(action, 32), slhHex(signature, 3856)), material = null) { input ->
-    when (PaliSlhNative.verify(input[0], input[1], input[2])) { 1 -> true; 0 -> false; else -> error("Native SLH execution unavailable") }
+    when (PaliSlhNative.verify(shake, input[0], input[1], input[2])) { 1 -> true; 0 -> false; else -> error("Native SLH execution unavailable") }
   }
   private fun signing(key: PaliCryptoKey, bytes: List<ByteArray>, length: Int,
     kind: PaliSlhWorkKind = PaliSlhWorkKind.EXCLUSIVE, body: (ByteArray, List<ByteArray>) -> ByteArray?) = operation(bytes, material = key, kind = kind) { input ->
@@ -250,16 +250,16 @@ class PaliSlhContext internal constructor(
     try { val result = checkNotNull(body(material, input)); try { check(result.size == length); slhText(result) } finally { result.fill(0) } }
     finally { material.fill(0) }
   }
-  internal fun prelude(key: PaliCryptoKey, text: String, random: String) = signing(key, listOf(message(text), slhHex(random, 16)), 46) { material, input -> PaliSlhNative.prelude(material, input[0], input[1]) }
+  internal fun prelude(key: PaliCryptoKey, text: String, random: String) = signing(key, listOf(message(text), slhHex(random, 16)), 46) { material, input -> PaliSlhNative.prelude(shake, material, input[0], input[1]) }
   internal fun fors(key: PaliCryptoKey, text: String, treeIndex: Double): PaliSlhOperation {
     val number = index(treeIndex, 0, 5)
-    return signing(key, listOf(slhHex(text, 46)), 416, PaliSlhWorkKind.INDEPENDENT) { material, input -> PaliSlhNative.fors(material, input[0], number) }
+    return signing(key, listOf(slhHex(text, 46)), 416, PaliSlhWorkKind.INDEPENDENT) { material, input -> PaliSlhNative.fors(shake, material, input[0], number) }
   }
   internal fun cached(key: PaliCryptoKey, text: String, random: String, value: PaliSlhTree): PaliSlhOperation {
-    tree(value); return signing(key, listOf(message(text), slhHex(random, 16)), 3856) { material, input -> value.access(false) { fd -> PaliSlhNative.cached(material, input[0], input[1], fd, value) } }
+    tree(value); return signing(key, listOf(message(text), slhHex(random, 16)), 3856) { material, input -> value.access(false) { fd -> PaliSlhNative.cached(shake, material, input[0], input[1], fd, value) } }
   }
   internal fun finish(key: PaliCryptoKey, text: String, prefix: String, fors: String, roots: String, value: PaliSlhTree): PaliSlhOperation {
-    tree(value); return signing(key, listOf(message(text), slhHex(prefix, 46), slhHex(fors, 2400), slhHex(roots, 96)), 3856) { material, input -> value.access(false) { fd -> PaliSlhNative.finish(material, input[0], input[1], input[2], input[3], fd, value) } }
+    tree(value); return signing(key, listOf(message(text), slhHex(prefix, 46), slhHex(fors, 2400), slhHex(roots, 96)), 3856) { material, input -> value.access(false) { fd -> PaliSlhNative.finish(shake, material, input[0], input[1], input[2], input[3], fd, value) } }
   }
   override fun sharedObjectDidRelease() { close() }
 }

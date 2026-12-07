@@ -28,9 +28,9 @@ private func slhIndex(_ value: Double, _ minimum: Int, _ maximum: Int) throws ->
   guard let result = Int(exactly: value), result >= minimum, result <= maximum else { throw PaliSlhFailure.unavailable }
   return result
 }
-private func slhRoot(_ keyId: String) throws -> Data {
+private func slhRoot(_ keyId: String, shake: Bool) throws -> Data {
   let parts = keyId.split(separator: ":", omittingEmptySubsequences: false)
-  guard parts.count == 3, parts[0] == "SLH-DSA-SHA2-128-24" else { throw PaliSlhFailure.unavailable }
+  guard parts.count == 3, parts[0] == (shake ? "SLH-DSA-SHAKE-128-24" : "SLH-DSA-SHA2-128-24") else { throw PaliSlhFailure.unavailable }
   let seed = try slhHex(String(parts[1]), bytes: 32), root = try slhHex(String(parts[2]), bytes: 32)
   guard seed.suffix(16).allSatisfy({ $0 == 0 }), root.suffix(16).allSatisfy({ $0 == 0 }) else { throw PaliSlhFailure.unavailable }
   return root.prefix(16)
@@ -98,12 +98,12 @@ final class PaliSlhFiles: @unchecked Sendable {
     }
   }
   func load(_ context: PaliSlhContext, keyId: String) throws -> PaliSlhTree? {
-    _ = try slhRoot(keyId)
+    _ = try slhRoot(keyId, shake: context.shake)
     let leaf = name(keyId), fd = Darwin.openat(descriptor, leaf, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
     if fd < 0 { if errno == ENOENT { return nil }; throw PaliSlhFailure.unavailable }
     do {
       let tree = try PaliSlhTree(context: context, files: self, descriptor: fd, name: leaf, published: true)
-      try tree.validate(); guard try tree.root() == slhRoot(keyId) else { throw PaliSlhFailure.unavailable }; return tree
+      try tree.validate(); guard try tree.root() == slhRoot(keyId, shake: context.shake) else { throw PaliSlhFailure.unavailable }; return tree
     } catch { if Darwin.close(fd) != 0 { context.markCleanupFailure() }; throw error }
   }
   func validate(_ fd: Int32, name: String, expected: stat, size: Int) throws {
@@ -117,7 +117,7 @@ final class PaliSlhFiles: @unchecked Sendable {
   func publish(_ tree: PaliSlhTree, keyId: String) throws {
     guard !tree.published else { throw PaliSlhFailure.unavailable }
     let target = name(keyId)
-    guard try tree.root() == slhRoot(keyId) else { throw PaliSlhFailure.unavailable }
+    guard try tree.root() == slhRoot(keyId, shake: tree.context.shake) else { throw PaliSlhFailure.unavailable }
     try tree.validate()
     guard Darwin.fsync(tree.descriptor) == 0 else { throw PaliSlhFailure.unavailable }
     try tree.check()
@@ -283,6 +283,7 @@ private final class WeakSlhOperation { weak var value: PaliSlhOperation?; init(_
 enum PaliSlhValue: @unchecked Sendable { case none, text(String), number(Int), boolean(Bool), tree(PaliSlhTree?) }
 
 final class PaliSlhContext: SharedObject, @unchecked Sendable {
+  let shake: Bool
   let crypto = PaliCryptoContext()
   private let owner: PaliSlhOperationOwner
   private let namespace: String
@@ -294,7 +295,8 @@ final class PaliSlhContext: SharedObject, @unchecked Sendable {
   private var operations: [WeakSlhOperation] = []
   private var trees: [PaliSlhTree] = []
   private var waiters: [Promise] = []
-  init(namespace: String, owner: PaliSlhOperationOwner) throws {
+  init(namespace: String, owner: PaliSlhOperationOwner, shake: Bool = false) throws {
+    self.shake = shake
     _ = try slhHex(namespace, bytes: 32)
     guard owner.openNamespace(namespace) else { throw PaliSlhFailure.unavailable }
     self.owner = owner; self.namespace = namespace
@@ -361,11 +363,11 @@ final class PaliSlhContext: SharedObject, @unchecked Sendable {
   func allocateTree() throws -> PaliSlhOperation { try operation(material: nil) { [self] _ in
     let value = try files.allocate(self); lock.lock(); trees.append(value); lock.unlock(); return .tree(value)
   } }
-  func loadTree(_ id: String) throws -> PaliSlhOperation { _ = try slhRoot(id); return try operation(material: nil) { [self] _ in
+  func loadTree(_ id: String) throws -> PaliSlhOperation { _ = try slhRoot(id, shake: shake); return try operation(material: nil) { [self] _ in
     let value = try files.load(self, keyId: id); if let value { lock.lock(); trees.append(value); lock.unlock() }; return .tree(value)
   } }
   func publishTree(_ value: PaliSlhTree, id: String) throws -> PaliSlhOperation {
-    try tree(value); _ = try slhRoot(id); return try operation(material: nil) { [self] _ in try tree(value); try files.publish(value, keyId: id); return .none }
+    try tree(value); _ = try slhRoot(id, shake: shake); return try operation(material: nil) { [self] _ in try tree(value); try files.publish(value, keyId: id); return .none }
   }
   func readRoot(_ value: PaliSlhTree) throws -> PaliSlhOperation { try tree(value); return try operation(material: nil) { [self] _ in try tree(value); return .text(slhText(try value.root())) } }
   func writeLeaves(_ value: PaliSlhTree, start: Double, hex: String) throws -> PaliSlhOperation {
@@ -379,7 +381,7 @@ final class PaliSlhContext: SharedObject, @unchecked Sendable {
     return try operation(material: material, seed: true) { [self] _ in
       var seed = try key(material, seed: true); defer { seed.resetBytes(in: 0..<seed.count) }
       try value.access(write: true) { pointer in
-        let status = seed.withUnsafeBytes { pali_slh_tree_level($0.baseAddress!.assumingMemoryBound(to: UInt8.self), $0.count, pointer, slhTreeBytes, UInt32(height), UInt32(first), UInt32(size)) }
+        let status = seed.withUnsafeBytes { (self.shake ? pali_slh_shake_tree_level : pali_slh_tree_level)($0.baseAddress!.assumingMemoryBound(to: UInt8.self), $0.count, pointer, slhTreeBytes, UInt32(height), UInt32(first), UInt32(size)) }
         guard status == PALI_SLH_OK else { throw PaliSlhFailure.unavailable }
       }; return .number(size)
     }
@@ -389,7 +391,7 @@ final class PaliSlhContext: SharedObject, @unchecked Sendable {
     return try operation(material: material, seed: true, kind: .independent) { [self] _ in
       var seed = try key(material, seed: true), output = Data(count: size * 16)
       defer { seed.resetBytes(in: 0..<seed.count); output.resetBytes(in: 0..<output.count) }
-      let status = seed.withUnsafeBytes { source in output.withUnsafeMutableBytes { target in pali_slh_leaf_chunk(source.baseAddress!.assumingMemoryBound(to: UInt8.self), source.count, UInt32(first), UInt32(size), target.baseAddress!.assumingMemoryBound(to: UInt8.self), target.count) } }
+      let status = seed.withUnsafeBytes { source in output.withUnsafeMutableBytes { target in (self.shake ? pali_slh_shake_leaf_chunk : pali_slh_leaf_chunk)(source.baseAddress!.assumingMemoryBound(to: UInt8.self), source.count, UInt32(first), UInt32(size), target.baseAddress!.assumingMemoryBound(to: UInt8.self), target.count) } }
       guard status == PALI_SLH_OK else { throw PaliSlhFailure.unavailable }; return .text(slhText(output))
     }
   }
@@ -397,7 +399,7 @@ final class PaliSlhContext: SharedObject, @unchecked Sendable {
   func prepareVerify(_ publicKey: String, action: String, signature: String) throws -> PaliSlhOperation {
     try operation([slhHex(publicKey, bytes: 32), slhHex(action, bytes: 32), slhHex(signature, bytes: 3856)], material: nil) { input in
       let status = input[0].withUnsafeBytes { key in input[1].withUnsafeBytes { action in input[2].withUnsafeBytes { signature in
-        pali_slh_verify(key.baseAddress!.assumingMemoryBound(to: UInt8.self), key.count, action.baseAddress!.assumingMemoryBound(to: UInt8.self), action.count, signature.baseAddress!.assumingMemoryBound(to: UInt8.self), signature.count)
+        (self.shake ? pali_slh_shake_verify : pali_slh_verify)(key.baseAddress!.assumingMemoryBound(to: UInt8.self), key.count, action.baseAddress!.assumingMemoryBound(to: UInt8.self), action.count, signature.baseAddress!.assumingMemoryBound(to: UInt8.self), signature.count)
       } } }
       guard status == PALI_SLH_OK || status == PALI_SLH_INVALID_SIGNATURE else { throw PaliSlhFailure.unavailable }
       return .boolean(status == PALI_SLH_OK)
@@ -405,25 +407,25 @@ final class PaliSlhContext: SharedObject, @unchecked Sendable {
   }
   func prelude(_ material: PaliCryptoKey, message: String, optrand: String) throws -> PaliSlhOperation {
     try signing(material, bytes: [self.message(message), slhHex(optrand, bytes: 16)], length: 46) { key, input, output in
-      key.withUnsafeBytes { source in input[0].withUnsafeBytes { action in input[1].withUnsafeBytes { random in output.withUnsafeMutableBytes { target in pali_slh_prelude(source.baseAddress!.assumingMemoryBound(to: UInt8.self), source.count, action.baseAddress!.assumingMemoryBound(to: UInt8.self), action.count, random.baseAddress!.assumingMemoryBound(to: UInt8.self), random.count, target.baseAddress!.assumingMemoryBound(to: UInt8.self), target.count) } } } }
+      key.withUnsafeBytes { source in input[0].withUnsafeBytes { action in input[1].withUnsafeBytes { random in output.withUnsafeMutableBytes { target in (self.shake ? pali_slh_shake_prelude : pali_slh_prelude)(source.baseAddress!.assumingMemoryBound(to: UInt8.self), source.count, action.baseAddress!.assumingMemoryBound(to: UInt8.self), action.count, random.baseAddress!.assumingMemoryBound(to: UInt8.self), random.count, target.baseAddress!.assumingMemoryBound(to: UInt8.self), target.count) } } } }
     }
   }
   func fors(_ material: PaliCryptoKey, prelude: String, index: Double) throws -> PaliSlhOperation {
     let tree = try slhIndex(index, 0, 5)
     return try signing(material, bytes: [slhHex(prelude, bytes: 46)], length: 416, kind: .independent) { key, input, output in
-      key.withUnsafeBytes { source in input[0].withUnsafeBytes { prefix in output.withUnsafeMutableBytes { target in pali_slh_fors_tree(source.baseAddress!.assumingMemoryBound(to: UInt8.self), source.count, prefix.baseAddress!.assumingMemoryBound(to: UInt8.self), prefix.count, UInt32(tree), target.baseAddress!.assumingMemoryBound(to: UInt8.self), target.count) } } }
+      key.withUnsafeBytes { source in input[0].withUnsafeBytes { prefix in output.withUnsafeMutableBytes { target in (self.shake ? pali_slh_shake_fors_tree : pali_slh_fors_tree)(source.baseAddress!.assumingMemoryBound(to: UInt8.self), source.count, prefix.baseAddress!.assumingMemoryBound(to: UInt8.self), prefix.count, UInt32(tree), target.baseAddress!.assumingMemoryBound(to: UInt8.self), target.count) } } }
     }
   }
   func cached(_ material: PaliCryptoKey, message: String, optrand: String, value: PaliSlhTree) throws -> PaliSlhOperation {
     try tree(value)
     return try signing(material, bytes: [self.message(message), slhHex(optrand, bytes: 16)], length: 3856) { key, input, output in
-      try value.access(write: false) { tree in key.withUnsafeBytes { source in input[0].withUnsafeBytes { action in input[1].withUnsafeBytes { random in output.withUnsafeMutableBytes { target in pali_slh_sign_cached(source.baseAddress!.assumingMemoryBound(to: UInt8.self), source.count, action.baseAddress!.assumingMemoryBound(to: UInt8.self), action.count, random.baseAddress!.assumingMemoryBound(to: UInt8.self), random.count, tree, slhTreeBytes, target.baseAddress!.assumingMemoryBound(to: UInt8.self), target.count) } } } } }
+      try value.access(write: false) { tree in key.withUnsafeBytes { source in input[0].withUnsafeBytes { action in input[1].withUnsafeBytes { random in output.withUnsafeMutableBytes { target in (self.shake ? pali_slh_shake_sign_cached : pali_slh_sign_cached)(source.baseAddress!.assumingMemoryBound(to: UInt8.self), source.count, action.baseAddress!.assumingMemoryBound(to: UInt8.self), action.count, random.baseAddress!.assumingMemoryBound(to: UInt8.self), random.count, tree, slhTreeBytes, target.baseAddress!.assumingMemoryBound(to: UInt8.self), target.count) } } } } }
     }
   }
   func finish(_ material: PaliCryptoKey, message: String, prelude: String, fors: String, roots: String, value: PaliSlhTree) throws -> PaliSlhOperation {
     try tree(value)
     return try signing(material, bytes: [self.message(message), slhHex(prelude, bytes: 46), slhHex(fors, bytes: 2400), slhHex(roots, bytes: 96)], length: 3856) { key, input, output in
-      try value.access(write: false) { tree in key.withUnsafeBytes { source in input[0].withUnsafeBytes { action in input[1].withUnsafeBytes { prefix in input[2].withUnsafeBytes { shards in input[3].withUnsafeBytes { roots in output.withUnsafeMutableBytes { target in pali_slh_finish(source.baseAddress!.assumingMemoryBound(to: UInt8.self), source.count, action.baseAddress!.assumingMemoryBound(to: UInt8.self), action.count, prefix.baseAddress!.assumingMemoryBound(to: UInt8.self), prefix.count, shards.baseAddress!.assumingMemoryBound(to: UInt8.self), shards.count, roots.baseAddress!.assumingMemoryBound(to: UInt8.self), roots.count, tree, slhTreeBytes, target.baseAddress!.assumingMemoryBound(to: UInt8.self), target.count) } } } } } } }
+      try value.access(write: false) { tree in key.withUnsafeBytes { source in input[0].withUnsafeBytes { action in input[1].withUnsafeBytes { prefix in input[2].withUnsafeBytes { shards in input[3].withUnsafeBytes { roots in output.withUnsafeMutableBytes { target in (self.shake ? pali_slh_shake_finish : pali_slh_finish)(source.baseAddress!.assumingMemoryBound(to: UInt8.self), source.count, action.baseAddress!.assumingMemoryBound(to: UInt8.self), action.count, prefix.baseAddress!.assumingMemoryBound(to: UInt8.self), prefix.count, shards.baseAddress!.assumingMemoryBound(to: UInt8.self), shards.count, roots.baseAddress!.assumingMemoryBound(to: UInt8.self), roots.count, tree, slhTreeBytes, target.baseAddress!.assumingMemoryBound(to: UInt8.self), target.count) } } } } } } }
     }
   }
   private func signing(_ material: PaliCryptoKey, bytes: [Data], length: Int, kind: PaliSlhWorkKind = .exclusive,

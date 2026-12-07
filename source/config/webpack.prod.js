@@ -46,7 +46,7 @@ module.exports = merge(common, {
     minimizer: [
       new CssMinimizerPlugin(),
       new TerserPlugin({
-        exclude: /assets[\\/]slh-dsa[\\/]slhdsa-sha2-128-24\.js$/,
+        exclude: /assets[\\/]slh-dsa[\\/]slhdsa-(?:sha2|shake)-128-24\.js$/,
         parallel: true,
         terserOptions: {
           parse: {

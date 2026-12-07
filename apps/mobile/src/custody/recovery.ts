@@ -238,7 +238,7 @@ export class NativeRecoveryCoordinator {
                 try {
                   const state = await store.load({ keyId, crypto: createSlhDsaProfileStateCrypto(keyring, check), assertOwner: check });
                   check();
-                  if (!state || getSLHDSAKeyId({ pkRoot: normalizeSLHDSAPublicKeyField(state.pkRoot), pkSeed: normalizeSLHDSAPublicKeyField(state.pkSeed) }) !== keyId)
+                  if (!state || getSLHDSAKeyId({ parameterSet: state.parameterSet, pkRoot: normalizeSLHDSAPublicKeyField(state.pkRoot), pkSeed: normalizeSLHDSAPublicKeyField(state.pkSeed) }) !== keyId)
                     return fail('INVALID_SAVED_DATA');
                 } catch { check(); return fail('INVALID_SAVED_DATA'); }
               }

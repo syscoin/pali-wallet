@@ -11,6 +11,7 @@ import {
   getConfiguredAuthenticatorAddress,
   type PaliAuthConfig,
 } from './account.ts';
+import { getSmartAccountSlhParameterSet } from './slhDeployment.ts';
 import type {
   ISmartAccountMetadata,
   SmartAccountEcdsaConfig,
@@ -98,11 +99,18 @@ export const buildHydratedP256WebAuthnAuthenticator = ({
 export const buildSLHDSAAuthenticator = ({
   chainId,
   config,
+  validatorAddress,
 }: {
   chainId: number;
   config: SmartAccountSLHDSAConfig;
+  validatorAddress?: string;
 }): SmartAccountAuthenticatorBuildResult => {
-  const validator = getConfiguredAuthenticatorAddress(chainId, 'slh-dsa');
+  const validator =
+    validatorAddress ?? getConfiguredAuthenticatorAddress(chainId, 'slh-dsa');
+  if (
+    config.parameterSet !== getSmartAccountSlhParameterSet(chainId, validator)
+  )
+    throw new Error('SLH-DSA key and validator parameter sets disagree');
   const data = encodeSLHDSAValidatorInitData(config);
 
   return {
@@ -129,18 +137,26 @@ export const buildHydratedSLHDSAAuthenticator = ({
   chainId,
   pkRoot,
   pkSeed,
+  validatorAddress,
 }: {
   chainId: number;
   pkRoot: string;
   pkSeed: string;
-}): SmartAccountAuthenticatorBuildResult =>
-  buildSLHDSAAuthenticator({
+  validatorAddress?: string;
+}): SmartAccountAuthenticatorBuildResult => {
+  const parameterSet = getSmartAccountSlhParameterSet(
     chainId,
+    validatorAddress
+  );
+  return buildSLHDSAAuthenticator({
+    chainId,
+    validatorAddress,
     config: {
-      keyId: getSLHDSAKeyId({ pkRoot, pkSeed }),
-      parameterSet: 'SLH-DSA-SHA2-128-24',
+      keyId: getSLHDSAKeyId({ parameterSet, pkRoot, pkSeed }),
+      parameterSet,
       pkRoot,
       pkSeed,
       signatureLimit: SLH_DSA_SIGNATURE_LIMIT,
     },
   });
+};

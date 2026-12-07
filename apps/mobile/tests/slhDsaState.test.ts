@@ -95,6 +95,7 @@ async function nativeFixture(phrase = PHRASE) {
     let contextClosed = false;
     backgrounds.push(() => { contextClosed = true; });
     const host: SlhDsaExecutionHost<NativeSlhTree, NativeSlhKey> = {
+      parameterSet: owner.parameterSet,
       leafConcurrency: 1, forsConcurrency: 1,
       allocateTree() { const tree = { async release() {} }; roots.set(tree, new Uint8Array(16).fill(0x44)); return tree; },
       releaseTree: (tree, erase) => tree.release(erase),
@@ -544,4 +545,20 @@ test('an old pre-dispatch review cannot adopt a replacement execution context', 
     await f.runtime.signActionHash({ ...state, actionHash: `0x${'bb'.repeat(32)}` }, null, f.wallet, f.signal, null);
     assert.equal(f.counts().opened, 2); assert.equal(f.counts().signatures, 1);
   } finally { held.resolve(); await f.close(); }
+});
+
+test('native custody preserves both suite identities for one account through reopen', async () => {
+  const f = await nativeFixture();
+  let reopened: Awaited<ReturnType<typeof f.reopenRuntime>> | undefined;
+  try {
+    const legacy = await f.runtime.prepareFresh(0, f.wallet, () => {}, f.signal, null);
+    const shake = await f.runtime.prepareFresh(0, f.wallet, () => {}, f.signal, null, 'SLH-DSA-SHAKE-128-24');
+    assert.notEqual(shake.pkSeed, legacy.pkSeed);
+    assert.notEqual(shake.keyId, legacy.keyId);
+    assert.equal(shake.derivationLabel, 'PALI/SLH-DSA-SHAKE-128-24/v1/account/0');
+    reopened = await f.reopenRuntime();
+    assert.deepEqual(await reopened.hydrateInstalled(legacy, f.wallet), legacy);
+    assert.deepEqual(await reopened.hydrateInstalled(shake, f.wallet), shake);
+    assert.deepEqual(await reopened.rebuildInstalled(shake, f.wallet, () => {}, f.signal, null), shake);
+  } finally { await reopened?.retire(); await f.close(); }
 });

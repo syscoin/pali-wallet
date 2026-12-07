@@ -26,7 +26,7 @@ export function createNativePublicMerkleExecutor() {
 export function createNativeSlhCapability(randomFill: (bytes: Uint8Array) => void) {
   const module = requireNativeModule<NativeSlhExecutionModule>('PaliWalletCrypto');
   return Object.freeze({
-    open(owner: Pick<NativeSlhExecutionOptions, 'namespace' | 'signal' | 'assertCurrent'>) {
+    open(owner: Pick<NativeSlhExecutionOptions, 'namespace' | 'signal' | 'assertCurrent' | 'parameterSet'>) {
       return createNativeSlhExecution(module, {
         ...owner, randomFill, yield: () => new Promise<void>(resolve => setTimeout(resolve, 0)),
       });

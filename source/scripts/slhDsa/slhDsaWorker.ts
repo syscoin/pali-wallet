@@ -5,8 +5,6 @@ import {
 import {
   SLH_DSA_SIGNATURE_LENGTH,
   SLH_DSA_SIGNING_PRELUDE_LENGTH,
-  SLH_DSA_WASM_ASSET_PATH,
-  SLH_DSA_WASM_GLUE_ASSET_PATH,
   SLH_DSA_XMSS_TREE_CACHE_LENGTH,
 } from 'utils/slhDsa/constants';
 import { concatBytes, hexToBytes } from 'utils/slhDsa/hex';
@@ -14,6 +12,8 @@ import type {
   SLHDSAWorkerRequest,
   SLHDSAWorkerResponse,
 } from 'utils/slhDsa/types';
+
+import { gluePath, wasmPath, parameterSet } from './workerProfile';
 
 declare const importScripts: (...urls: string[]) => void;
 
@@ -105,12 +105,12 @@ const getExtensionAssetUrl = (path: string) =>
 const loadSigner = async (): Promise<WasmSignerExports> => {
   if (!signerPromise) {
     signerPromise = (async () => {
-      const glueUrl = getExtensionAssetUrl(SLH_DSA_WASM_GLUE_ASSET_PATH);
+      const glueUrl = getExtensionAssetUrl(gluePath);
       try {
         importScripts(glueUrl);
       } catch (error: any) {
         throw new Error(
-          `SLH-DSA WASM signer glue is missing at ${SLH_DSA_WASM_GLUE_ASSET_PATH}: ${
+          `SLH-DSA WASM signer glue is missing at ${gluePath}: ${
             error?.message || error
           }`
         );
@@ -124,7 +124,7 @@ const loadSigner = async (): Promise<WasmSignerExports> => {
       const signer = await factory({
         locateFile: (path: string) =>
           path.endsWith('.wasm')
-            ? getExtensionAssetUrl(SLH_DSA_WASM_ASSET_PATH)
+            ? getExtensionAssetUrl(wasmPath)
             : getExtensionAssetUrl(`assets/slh-dsa/${path}`),
         print: () => undefined,
         printErr: () => undefined,
@@ -157,39 +157,42 @@ const getStoredXmssTree = async (keyId: string): Promise<Uint8Array | null> => {
   }
   const db = await openXmssTreeDb();
   try {
-    return await new Promise((resolve, reject) => {
+    const stored = await new Promise<unknown>((resolve, reject) => {
       const tx = db.transaction(XMSS_TREE_STORE_NAME, 'readonly');
+      tx.onabort = () => reject(tx.error);
       const request = tx.objectStore(XMSS_TREE_STORE_NAME).get(keyId);
-      request.onsuccess = () => {
-        const result = request.result;
-        if (result instanceof ArrayBuffer) {
-          resolve(new Uint8Array(result));
-          return;
-        }
-        if (ArrayBuffer.isView(result)) {
-          resolve(new Uint8Array(result.buffer));
-          return;
-        }
-        resolve(null);
-      };
+      request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
+    if (stored instanceof Blob) {
+      return stored.size === SLH_DSA_XMSS_TREE_CACHE_LENGTH
+        ? new Uint8Array(await stored.arrayBuffer())
+        : null;
+    }
+    if (stored instanceof ArrayBuffer) return new Uint8Array(stored);
+    if (ArrayBuffer.isView(stored))
+      return new Uint8Array(
+        stored.buffer,
+        stored.byteOffset,
+        stored.byteLength
+      );
+    return null;
   } finally {
     db.close();
   }
 };
 
-const setStoredXmssTree = async (keyId: string, tree: Uint8Array) => {
-  if (typeof indexedDB === 'undefined') {
-    return;
-  }
+const setStoredXmssTree = async (keyId: string, tree: Blob) => {
+  if (typeof indexedDB === 'undefined')
+    throw new Error('SLH-DSA cache storage unavailable');
   const db = await openXmssTreeDb();
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(XMSS_TREE_STORE_NAME, 'readwrite');
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
-      tx.objectStore(XMSS_TREE_STORE_NAME).put(tree.slice().buffer, keyId);
+      tx.onabort = () => reject(tx.error);
+      tx.objectStore(XMSS_TREE_STORE_NAME).put(tree, keyId);
     });
   } finally {
     db.close();
@@ -237,7 +240,8 @@ const postForsShardRequest = ({
 }) =>
   new Promise<ForsWorkerResult>((resolve, reject) => {
     const worker = new Worker(
-      new URL('./slhDsaForsWorker.ts', import.meta.url)
+      new URL('./slhDsaForsWorker.ts', import.meta.url),
+      { name: parameterSet }
     );
     const id = crypto.randomUUID();
     let settled = false;
@@ -343,6 +347,7 @@ const checkedOutput = (
 
 const createExecution = (signer: WasmSignerExports) => {
   const host: SlhDsaExecutionHost<TreeHandle, Uint8Array> = {
+    parameterSet,
     leafConcurrency: Math.min(
       6,
       Math.max(
@@ -374,10 +379,11 @@ const createExecution = (signer: WasmSignerExports) => {
       signer.HEAPU8.set(bytes, tree.ptr);
       return { tree, bytes: tree.bytes, keyId };
     },
+    // Chrome rejects a 128 MiB inline IndexedDB value. Blobs store the bytes out of line.
     saveTree: (keyId, tree) =>
       setStoredXmssTree(
         keyId,
-        signer.HEAPU8.slice(tree.ptr, tree.ptr + tree.bytes)
+        new Blob([signer.HEAPU8.slice(tree.ptr, tree.ptr + tree.bytes)])
       ),
     openSetup(seed48) {
       const ptr = signer._malloc(seed48.length);
@@ -400,7 +406,8 @@ const createExecution = (signer: WasmSignerExports) => {
     createLeafLanes: (count) =>
       Array.from({ length: count }, () => {
         const worker = new Worker(
-          new URL('./slhDsaXmssWorker.ts', import.meta.url)
+          new URL('./slhDsaXmssWorker.ts', import.meta.url),
+          { name: parameterSet }
         );
         return {
           async buildLeaves(seed48, start, leafCount) {

@@ -1,5 +1,8 @@
 import {
   getSLHDSAKeyId,
+  SLH_DSA_PARAMETER_SET,
+  isSLHDSAParameterSet,
+  type SLHDSAParameterSet,
   SLH_DSA_FORS_ROOTS_LENGTH,
   SLH_DSA_FORS_SIGNATURE_LENGTH,
   SLH_DSA_FORS_TREE_COUNT,
@@ -68,6 +71,7 @@ export type SlhDsaExecutionHost<Tree, Key> = Readonly<{
       dispose(): Result<void>;
     }>
   >;
+  parameterSet?: SLHDSAParameterSet;
   randomFill(bytes: Uint8Array): void;
   readTree(tree: Tree, offset: number, length: number): Result<Uint8Array>;
   releaseKey(key: Key): Result<void>;
@@ -130,6 +134,10 @@ export const createSlhDsaExecution = <Tree, Key>(
   ports: SlhDsaExecutionHost<Tree, Key>
 ) => {
   const host = Object.freeze({ ...ports });
+  const parameterSet =
+    host.parameterSet === undefined ? SLH_DSA_PARAMETER_SET : host.parameterSet;
+  if (!isSLHDSAParameterSet(parameterSet))
+    throw new Error('Unsupported SLH-DSA execution parameter set');
   for (const name of [
     'allocateTree',
     'releaseTree',
@@ -210,7 +218,10 @@ export const createSlhDsaExecution = <Tree, Key>(
     progress: (value: Progress) => void
   ) =>
     run(check, async () => {
-      const { seed48Hex } = await deriveSLHDSASeedMaterial(setupSecretHex);
+      const { seed48Hex } = await deriveSLHDSASeedMaterial(
+        setupSecretHex,
+        parameterSet
+      );
       const seed48 = hexToBytes(seed48Hex);
       let tree: Tree | undefined;
       let allocated = false;
@@ -356,7 +367,7 @@ export const createSlhDsaExecution = <Tree, Key>(
           seed48.subarray(32, 48),
           root
         );
-        const keyId = getSLHDSAKeyId(fields);
+        const keyId = getSLHDSAKeyId({ ...fields, parameterSet });
         await host.saveTree(keyId, handle);
         checked(check);
         await releaseActive(false);
@@ -416,7 +427,7 @@ export const createSlhDsaExecution = <Tree, Key>(
           throw new Error(
             'SLH-DSA provisioned secret key does not match validator metadata'
           );
-        if (payload.keyId !== getSLHDSAKeyId(fields))
+        if (payload.keyId !== getSLHDSAKeyId({ ...fields, parameterSet }))
           throw new Error(
             'SLH-DSA XMSS key identifier does not match validator metadata'
           );

@@ -5,6 +5,8 @@ import type {
   SlhDsaLeafLane,
 } from '../../../../source/wallet/slhDsaExecution.ts';
 
+import { SLH_DSA_PARAMETER_SET, SLH_DSA_SHAKE_PARAMETER_SET, isSLHDSAParameterSet, type SLHDSAParameterSet } from '../../../../source/utils/slhDsa/constants.ts';
+
 export interface NativeSlhKey {
   destroy(): void;
 }
@@ -74,10 +76,12 @@ export interface NativeSlhContext {
 }
 export interface NativeSlhExecutionModule {
   slhParallelism(): number;
+  createSlhShakeContext?(namespace: string): NativeSlhContext;
   createSlhContext(namespace: string): NativeSlhContext;
   prepareSlhCachePurge(namespace: string): NativeSlhOperation<void>;
 }
 export type NativeSlhExecutionOptions = Readonly<{
+  parameterSet?: SLHDSAParameterSet;
   namespace: string;
   signal: AbortSignal;
   assertCurrent(): void;
@@ -103,10 +107,11 @@ const integer = (value: number, low: number, high: number) => {
   if (!Number.isSafeInteger(value) || value < low || value > high)
     throw failure();
 };
-const keyId = (value: string) => {
+const keyId = (value: string, parameterSet: SLHDSAParameterSet) => {
   if (
     typeof value !== 'string' ||
-    !/^SLH-DSA-SHA2-128-24:0x[0-9a-f]{32}0{32}:0x[0-9a-f]{32}0{32}$/.test(value)
+    !value.startsWith(parameterSet + ':') ||
+    !/^SLH-DSA-(?:SHA2|SHAKE)-128-24:0x[0-9a-f]{32}0{32}:0x[0-9a-f]{32}0{32}$/.test(value)
   )
     throw failure();
 };
@@ -163,7 +168,12 @@ export function createNativeSlhExecution(
   const parallelism = module.slhParallelism();
   integer(parallelism, 1, 6);
   check();
-  const context = module.createSlhContext(owner.namespace);
+  const parameterSet = owner.parameterSet === undefined ? SLH_DSA_PARAMETER_SET : owner.parameterSet;
+  if (!isSLHDSAParameterSet(parameterSet)) throw failure();
+  if (parameterSet === SLH_DSA_SHAKE_PARAMETER_SET && typeof module.createSlhShakeContext !== 'function') throw failure();
+  const context = parameterSet === SLH_DSA_SHAKE_PARAMETER_SET
+    ? module.createSlhShakeContext!(owner.namespace)
+    : module.createSlhContext(owner.namespace);
   const operations = new Set<NativeSlhOperation<unknown>>();
   const pending = new Set<Promise<unknown>>();
   const keys = new WeakSet<NativeSlhKey>(),
@@ -282,6 +292,7 @@ export function createNativeSlhExecution(
     key.destroy();
   };
   const host: SlhDsaExecutionHost<NativeSlhTree, NativeSlhKey> = {
+    parameterSet,
     // The native scheduler reports its bounded independent leaf/FORS capacity.
     // Tree mutation, final assembly and resource cleanup remain exclusive.
     leafConcurrency: parallelism,
@@ -300,14 +311,14 @@ export function createNativeSlhExecution(
       return tree;
     },
     async loadTree(id) {
-      keyId(id);
+      keyId(id, parameterSet);
       const tree = await runTree(() => context.loadTree(id));
       if (!tree) return null;
       trees.add(tree);
       return { keyId: id, bytes: TREE_BYTES, tree };
     },
     saveTree(treeId, tree) {
-      keyId(treeId);
+      keyId(treeId, parameterSet);
       ownedTree(tree);
       return run(() => context.publishTree(tree, treeId));
     },

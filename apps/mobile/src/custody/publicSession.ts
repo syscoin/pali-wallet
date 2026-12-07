@@ -2,7 +2,7 @@ import type { IEncryptedPrivateRecord } from '@sidhujag/sysweb3-keyring';
 import { assertSynchronousEvmFeeGuard } from '../../../../source/shared/evmFeeGuard.ts';
 import {
   getSLHDSAKeyId,
-  SLH_DSA_PARAMETER_SET,
+  isSLHDSAParameterSet,
 } from '../../../../source/utils/slhDsa/constants.ts';
 import { getSLHDSADerivationLabel } from '../../../../source/utils/slhDsa/derivation.ts';
 import { normalizeSLHDSAPublicKeyField } from '../../../../source/utils/slhDsa/hex.ts';
@@ -123,15 +123,16 @@ export function captureNativePublicSessionRecord(
       typeof row.seal !== 'string' ||
       !row.seal ||
       state.keyId !== row.keyId ||
-      state.parameterSet !== SLH_DSA_PARAMETER_SET ||
+      !isSLHDSAParameterSet(state.parameterSet) ||
       !Number.isSafeInteger(state.accountIndex) ||
       state.accountIndex < 0 ||
-      state.derivationLabel !== getSLHDSADerivationLabel(state.accountIndex) ||
+      state.derivationLabel !== getSLHDSADerivationLabel(state.accountIndex, state.parameterSet) ||
       !Number.isSafeInteger(state.signatureCount) ||
       !Number.isSafeInteger(state.signatureLimit) ||
       state.signatureCount < 0 ||
       state.signatureLimit < state.signatureCount ||
       getSLHDSAKeyId({
+        parameterSet: state.parameterSet,
         pkRoot: normalizeSLHDSAPublicKeyField(state.pkRoot),
         pkSeed: normalizeSLHDSAPublicKeyField(state.pkSeed),
       }) !== row.keyId

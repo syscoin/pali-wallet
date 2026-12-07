@@ -2,6 +2,7 @@ import { assertSynchronousEvmFeeGuard } from '../../shared/evmFeeGuard';
 
 import type {
   SLHDSADispatchApproval,
+  SLHDSAParameterSet,
   SLHDSASignActionHashParams,
 } from './types';
 
@@ -131,9 +132,11 @@ export const prepareSLHDSAKeypairInOffscreen = async (
   {
     accountId,
     setupJobId,
+    parameterSet,
     setupSecretHex,
   }: {
     accountId?: number;
+    parameterSet?: SLHDSAParameterSet;
     setupJobId?: string;
     setupSecretHex: string;
   },
@@ -150,6 +153,7 @@ export const prepareSLHDSAKeypairInOffscreen = async (
   const response = (await chrome.runtime.sendMessage({
     payload: {
       accountId,
+      ...(parameterSet ? { parameterSet } : {}),
       setupSecretHex,
       ...(setupJobId ? { setupJobId } : {}),
     },

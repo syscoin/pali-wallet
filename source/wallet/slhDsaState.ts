@@ -1,6 +1,9 @@
 import {
   SLH_DSA_ABSOLUTE_SIGNATURE_LIMIT,
   SLH_DSA_PARAMETER_SET,
+  SLH_DSA_SHAKE_PARAMETER_SET,
+  isSLHDSAParameterSet,
+  type SLHDSAParameterSet,
   SLH_DSA_SECRET_KEY_LENGTH,
   SLH_DSA_SIGNATURE_LIMIT,
   SLH_DSA_STATE_VERSION,
@@ -18,7 +21,7 @@ export const validateSLHDSAProvisionedState = (
   if (
     !state ||
     state.version !== SLH_DSA_STATE_VERSION ||
-    state.parameterSet !== SLH_DSA_PARAMETER_SET ||
+    !isSLHDSAParameterSet(state.parameterSet) ||
     typeof state.keyId !== 'string' ||
     !state.keyId ||
     !Number.isSafeInteger(state.signatureCount) ||
@@ -36,6 +39,12 @@ export const validateSLHDSAProvisionedState = (
       'Invalid SLH-DSA local signer state; usage history is unsafe'
     );
   }
+  if (
+    (state.parameterSet === SLH_DSA_SHAKE_PARAMETER_SET ||
+      state.keyId.startsWith(SLH_DSA_SHAKE_PARAMETER_SET + ':')) &&
+    state.keyId !== getSLHDSAKeyId(state)
+  )
+    throw new Error('Mismatched SLH-DSA key identity');
   normalizeSLHDSAPublicKeyField(state.pkRoot);
   normalizeSLHDSAPublicKeyField(state.pkSeed);
 };
@@ -52,6 +61,7 @@ export type SLHDSASessionStateCrypto = SlhDsaStateCrypto;
 export const createSLHDSAProvisionedState = ({
   accountIndex,
   derivationLabel,
+  parameterSet = SLH_DSA_PARAMETER_SET,
   keyId,
   pkRoot,
   pkSeed,
@@ -60,6 +70,7 @@ export const createSLHDSAProvisionedState = ({
   accountIndex: number;
   derivationLabel: string;
   keyId: string;
+  parameterSet?: SLHDSAParameterSet;
   pkRoot: string;
   pkSeed: string;
   secretKeyHex?: string;
@@ -70,7 +81,7 @@ export const createSLHDSAProvisionedState = ({
     createdAt: now,
     derivationLabel,
     keyId,
-    parameterSet: SLH_DSA_PARAMETER_SET,
+    parameterSet,
     pkRoot: normalizeSLHDSAPublicKeyField(pkRoot),
     pkSeed: normalizeSLHDSAPublicKeyField(pkSeed),
     secretKeyHex,
@@ -147,11 +158,16 @@ export function parseSLHDSAStateStorageKey(storageKey: string): string | null {
   if (typeof storageKey !== 'string' || !storageKey.startsWith(prefix))
     return null;
   const keyId = storageKey.slice(prefix.length);
-  const match = /^SLH-DSA-SHA2-128-24:(0x[0-9a-f]{64}):(0x[0-9a-f]{64})$/.exec(
-    keyId
-  );
-  if (!match) return null;
-  const canonical = getSLHDSAKeyId({ pkSeed: match[1]!, pkRoot: match[2]! });
+  const match =
+    /^(SLH-DSA-(?:SHA2|SHAKE)-128-24):(0x[0-9a-f]{64}):(0x[0-9a-f]{64})$/.exec(
+      keyId
+    );
+  if (!match || !isSLHDSAParameterSet(match[1])) return null;
+  const canonical = getSLHDSAKeyId({
+    parameterSet: match[1],
+    pkSeed: match[2]!,
+    pkRoot: match[3]!,
+  });
   return storageKey === getSLHDSAStateStorageKey(canonical) ? canonical : null;
 }
 

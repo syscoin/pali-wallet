@@ -65,3 +65,38 @@ export function getActiveSlhDsaSigner(metadata?: ISmartAccountMetadata | null) {
     }
   }
 }
+
+export function getPreferredInstalledSlhDsaValidator(
+  metadata: ISmartAccountMetadata | null | undefined,
+  preferredAddress: string,
+  { keyId, activeOnly = false }: { activeOnly?: boolean; keyId?: string } = {}
+) {
+  if (!metadata) return;
+  const candidates = listInstalledValidatorModules(metadata).filter(
+    (
+      module
+    ): module is Extract<SmartAccountValidatorModule, { id: 'slh-dsa' }> =>
+      module.id === 'slh-dsa' &&
+      (keyId === undefined || module.config.keyId === keyId)
+  );
+  const active = metadata.auth?.validator
+    ? getInstalledValidatorModuleByAddress(metadata, metadata.auth.validator)
+    : undefined;
+  const activeAddresses =
+    active?.id === 'composite'
+      ? active.config.childValidators.map((address) => address.toLowerCase())
+      : active
+      ? [active.address.toLowerCase()]
+      : [];
+  const activeCandidates = candidates.filter((module) =>
+    activeAddresses.includes(module.address.toLowerCase())
+  );
+  const eligible =
+    activeOnly || activeCandidates.length ? activeCandidates : candidates;
+  return (
+    eligible.find(
+      (module) =>
+        module.address.toLowerCase() === preferredAddress.toLowerCase()
+    ) ?? (eligible.length === 1 ? eligible[0] : undefined)
+  );
+}

@@ -19,7 +19,7 @@ import {
   type SmartAccountOwnerSigningIntent,
 } from '../../../../source/utils/smartAccount/ownerSigningIntent.ts';
 import type { SmartAccountP256WebAuthnConfig, SmartAccountSLHDSAConfig } from '../../../../source/types/network.ts';
-import { getSLHDSAKeyId, SLH_DSA_ABSOLUTE_SIGNATURE_LIMIT, SLH_DSA_PARAMETER_SET, SLH_DSA_SIGNATURE_HEX_LENGTH } from '../../../../source/utils/slhDsa/constants.ts';
+import { getSLHDSAKeyId, SLH_DSA_ABSOLUTE_SIGNATURE_LIMIT, isSLHDSAParameterSet, SLH_DSA_SIGNATURE_HEX_LENGTH } from '../../../../source/utils/slhDsa/constants.ts';
 import { normalizeSLHDSAPublicKeyField } from '../../../../source/utils/slhDsa/hex.ts';
 import {
   encodePasskeyWebAuthnProof,
@@ -242,17 +242,17 @@ function slhStep(value: unknown): NativeSlhProofStep {
   if (!Number.isSafeInteger(input.ordinal) || Number(input.ordinal) < 0 ||
       !Number.isSafeInteger(input.childIndex) || Number(input.childIndex) < 0 ||
       typeof input.validator !== 'string' || typeof config.pkRoot !== 'string' ||
-      typeof config.pkSeed !== 'string' || config.parameterSet !== SLH_DSA_PARAMETER_SET ||
+      typeof config.pkSeed !== 'string' || !isSLHDSAParameterSet(config.parameterSet) ||
       ![34, 66].includes(config.pkRoot.length) || ![34, 66].includes(config.pkSeed.length) ||
       !isHexString(config.pkRoot) || !isHexString(config.pkSeed) ||
       !Number.isSafeInteger(config.signatureLimit) || Number(config.signatureLimit) < 1 ||
       Number(config.signatureLimit) > SLH_DSA_ABSOLUTE_SIGNATURE_LIMIT)
     throw Error('Invalid SLH proof occurrence');
   const pkRoot = normalizeSLHDSAPublicKeyField(config.pkRoot), pkSeed = normalizeSLHDSAPublicKeyField(config.pkSeed);
-  if (config.keyId !== getSLHDSAKeyId({ pkRoot, pkSeed })) throw Error('Invalid SLH proof key');
+  if (config.keyId !== getSLHDSAKeyId({ parameterSet: config.parameterSet, pkRoot, pkSeed })) throw Error('Invalid SLH proof key');
   return Object.freeze({ ordinal: Number(input.ordinal), validator: getAddress(input.validator),
     childIndex: Number(input.childIndex), config: Object.freeze({ keyId: config.keyId,
-      parameterSet: SLH_DSA_PARAMETER_SET, pkRoot, pkSeed, signatureLimit: Number(config.signatureLimit) }) });
+      parameterSet: config.parameterSet, pkRoot, pkSeed, signatureLimit: Number(config.signatureLimit) }) });
 }
 function canonicalSlhProof(signature: string): string {
   if (typeof signature !== 'string' || signature.length !== SLH_DSA_SIGNATURE_HEX_LENGTH || !isHexString(signature))

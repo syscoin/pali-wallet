@@ -146,6 +146,10 @@ public final class PaliWalletCryptoModule: Module {
       guard self.slhForeground() else { throw PaliSlhFailure.unavailable }
       return try PaliSlhContext(namespace: namespace, owner: self.slhOwner)
     } }
+    Function("createSlhShakeContext") { (namespace: String) in try self.operation {
+      guard self.slhForeground() else { throw PaliSlhFailure.unavailable }
+      return try PaliSlhContext(namespace: namespace, owner: self.slhOwner, shake: true)
+    } }
     Function("prepareSlhCachePurge") { (namespace: String) in try self.operation {
       guard self.slhForeground() else { throw PaliSlhFailure.unavailable }
       return try PaliSlhCachePurge(namespace: namespace, owner: self.slhOwner)

@@ -118,6 +118,10 @@ class PaliWalletCryptoModule : Module() {
       assertSlhForeground()
       PaliSlhContext(checkNotNull(appContext.reactContext), namespace, slhOwner)
     } }
+    Function("createSlhShakeContext") { namespace: String -> operation {
+      assertSlhForeground()
+      PaliSlhContext(checkNotNull(appContext.reactContext), namespace, slhOwner, shake = true)
+    } }
     Function("prepareSlhCachePurge") { namespace: String -> operation {
       assertSlhForeground()
       PaliSlhCachePurge(checkNotNull(appContext.reactContext), namespace, slhOwner)

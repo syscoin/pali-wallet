@@ -3,6 +3,10 @@ import type {
   SLHDSAWorkerRequest,
   SLHDSAWorkerResponse,
 } from 'utils/slhDsa';
+import {
+  SLH_DSA_PARAMETER_SET,
+  isSLHDSAParameterSet,
+} from 'utils/slhDsa/constants';
 import '../sentry/offscreen';
 import '../privacyProver/offscreen';
 
@@ -58,9 +62,19 @@ const updateSetupProgress = async (
   }
 };
 
-const getWorker = () => {
+const getWorker = (request: SLHDSAWorkerRequest) => {
+  const parameterSet =
+    request.type === 'clear_xmss_cache' ||
+    (request.type === 'prepare_keypair' &&
+      request.payload.parameterSet === undefined)
+      ? SLH_DSA_PARAMETER_SET
+      : request.payload.parameterSet;
+  if (!isSLHDSAParameterSet(parameterSet))
+    throw new Error('Unsupported SLH-DSA worker parameter set');
   if (!worker) {
-    worker = new Worker(new URL('./slhDsaWorker.ts', import.meta.url));
+    worker = new Worker(new URL('./slhDsaWorker.ts', import.meta.url), {
+      name: parameterSet,
+    });
   }
   return worker;
 };
@@ -90,7 +104,7 @@ const runWorkerRequest = (
   request: SLHDSAWorkerRequest
 ): Promise<SLHDSAWorkerResponse> =>
   new Promise((resolve, reject) => {
-    const activeWorker = getWorker();
+    const activeWorker = getWorker(request);
     let settled = false;
     const settle = (
       result:

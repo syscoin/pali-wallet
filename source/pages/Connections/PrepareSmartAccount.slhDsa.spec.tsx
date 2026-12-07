@@ -99,7 +99,7 @@ const OWNER = mockOwnerWallet.address;
 const ECDSA = getPaliModuleAddress(CHAIN_ID, 'ecdsa');
 const SLH_DSA = getPaliModuleAddress(CHAIN_ID, 'slh-dsa');
 const CONFIG = {
-  parameterSet: 'SLH-DSA-SHA2-128-24',
+  parameterSet: 'SLH-DSA-SHA2-128-24' as const,
   pkRoot: `0x${'33'.repeat(32)}`,
   pkSeed: `0x${'44'.repeat(32)}`,
   signatureLimit: SLH_DSA_SIGNATURE_LIMIT,

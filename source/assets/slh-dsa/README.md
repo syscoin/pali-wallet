@@ -89,3 +89,19 @@ Server-side leaf benchmarks showed the plain scalar build faster than the
 portable WASM SIMD, but it does not automatically expose native SHA-NI/ARM SHA
 instructions to browser WASM. Meaningful SHA2 speedups require a dedicated
 multi-buffer WASM-SIMD hash path for WOTS/XMSS leaf generation.
+
+## SHAKE-128-24
+
+The separate `slhdsa-shake-128-24.js` and `.wasm` assets use the mobile
+scalar SHAKE256 implementation, its full 32-byte address encoding and the same
+browser wrapper. SHAKE provisioning derives each 16-byte seed with a
+`PALI/SLH-DSA-SHAKE-128-24/` label. The parameter-set identifier is part of
+the local key ID and therefore also of its encrypted state and XMSS cache key.
+
+From the repository root, reproduce the artifacts and compare the packaged
+signer's split FORS and XMSS result against the native signature fixture:
+
+```sh
+docker run --rm -v "$PWD:/src" -w /src emscripten/emsdk:4.0.22 bash scripts/build-slh-shake-wasm.sh
+node scripts/verify-slh-shake-wasm.cjs
+```

@@ -2,7 +2,8 @@ import { isHexString } from 'ethers/utils';
 
 import {
   SLH_DSA_ABSOLUTE_SIGNATURE_LIMIT,
-  SLH_DSA_PARAMETER_SET,
+  isSLHDSAParameterSet,
+  type SLHDSAParameterSet,
   SLH_DSA_SIGNATURE_LENGTH,
   SLH_DSA_SIGNATURE_HEX_LENGTH,
   getSLHDSAKeyId,
@@ -25,6 +26,7 @@ export type SlhDsaExecution = Readonly<{
   prepareKeypair(
     request: Readonly<{
       accountId?: number;
+      parameterSet?: SLHDSAParameterSet;
       setupJobId?: string;
       setupSecretHex: string;
     }>,
@@ -91,6 +93,7 @@ export function createSlhDsaSigner(ports: SlhDsaSignerPorts) {
     }
     validateSLHDSAProvisionedState(previous);
     if (
+      state.parameterSet !== previous.parameterSet ||
       state.keyId !== previous.keyId ||
       normalizeSLHDSAPublicKeyField(state.pkRoot) !==
         normalizeSLHDSAPublicKeyField(previous.pkRoot) ||
@@ -154,6 +157,7 @@ export function createSlhDsaSigner(ports: SlhDsaSignerPorts) {
       accountIndex: number;
       derivationLabel: string;
       keyId: string;
+      parameterSet?: SLHDSAParameterSet;
       pkRoot: string;
       pkSeed: string;
       setupSecretHex: string;
@@ -161,8 +165,14 @@ export function createSlhDsaSigner(ports: SlhDsaSignerPorts) {
     expectedGeneration: number
   ) => {
     assertSLHDSASessionGeneration(expectedGeneration);
+    if (
+      params.parameterSet !== undefined &&
+      !isSLHDSAParameterSet(params.parameterSet)
+    )
+      throw new Error('Unsupported SLH-DSA setup parameter set');
     const keypair = await execution.prepareKeypair(
       {
+        ...(params.parameterSet ? { parameterSet: params.parameterSet } : {}),
         setupSecretHex: params.setupSecretHex,
       },
       () => assertSLHDSASessionGeneration(expectedGeneration)
@@ -182,6 +192,7 @@ export function createSlhDsaSigner(ports: SlhDsaSignerPorts) {
     const state = createSLHDSAProvisionedState({
       accountIndex: params.accountIndex,
       derivationLabel: params.derivationLabel,
+      parameterSet: params.parameterSet,
       keyId: params.keyId,
       pkRoot: keypair.pkRoot,
       pkSeed: keypair.pkSeed,
@@ -195,28 +206,37 @@ export function createSlhDsaSigner(ports: SlhDsaSignerPorts) {
       accountId?: number;
       accountIndex: number;
       derivationLabel: string;
+      parameterSet?: SLHDSAParameterSet;
       setupJobId?: string;
       setupSecretHex: string;
     },
     expectedGeneration: number
   ) => {
     assertSLHDSASessionGeneration(expectedGeneration);
+    if (
+      params.parameterSet !== undefined &&
+      !isSLHDSAParameterSet(params.parameterSet)
+    )
+      throw new Error('Unsupported SLH-DSA setup parameter set');
     const keypair = await execution.prepareKeypair(
       {
         accountId: params.accountId,
         ...(params.setupJobId ? { setupJobId: params.setupJobId } : {}),
+        ...(params.parameterSet ? { parameterSet: params.parameterSet } : {}),
         setupSecretHex: params.setupSecretHex,
       },
       () => assertSLHDSASessionGeneration(expectedGeneration)
     );
     assertSLHDSASessionGeneration(expectedGeneration);
     const keyId = getSLHDSAKeyId({
+      parameterSet: params.parameterSet,
       pkRoot: keypair.pkRoot,
       pkSeed: keypair.pkSeed,
     });
     const state = createSLHDSAProvisionedState({
       accountIndex: params.accountIndex,
       derivationLabel: params.derivationLabel,
+      parameterSet: params.parameterSet,
       keyId,
       pkRoot: keypair.pkRoot,
       pkSeed: keypair.pkSeed,
@@ -272,7 +292,7 @@ export function createSlhDsaSigner(ports: SlhDsaSignerPorts) {
       assertSLHDSASessionGeneration(expectedGeneration);
     assertSession();
     approval?.assertCurrent();
-    if (params.parameterSet !== SLH_DSA_PARAMETER_SET) {
+    if (!isSLHDSAParameterSet(params.parameterSet)) {
       throw new Error(
         `Unsupported SLH-DSA parameter set ${params.parameterSet}`
       );
@@ -306,6 +326,7 @@ export function createSlhDsaSigner(ports: SlhDsaSignerPorts) {
       persisted
     );
     if (
+      state.parameterSet !== params.parameterSet ||
       normalizeSLHDSAPublicKeyField(state.pkRoot).toLowerCase() !==
         normalizeSLHDSAPublicKeyField(params.pkRoot).toLowerCase() ||
       normalizeSLHDSAPublicKeyField(state.pkSeed).toLowerCase() !==

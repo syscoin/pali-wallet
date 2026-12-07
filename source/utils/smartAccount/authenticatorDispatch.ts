@@ -14,6 +14,7 @@ import type {
   SmartAccountP256WebAuthnConfig,
   SmartAccountValidatorModule,
 } from '../../types/network.ts';
+import type { SLHDSAParameterSet } from '../slhDsa/types';
 
 export type SmartAccountAuthenticatorSigningCallback = (
   authenticator: SmartAccountValidatorModule['id']
@@ -48,7 +49,7 @@ export type SmartAccountSLHDSASigner = (params: {
   allowReservedSignature?: boolean;
   executionContextId?: string;
   keyId: string;
-  parameterSet: 'SLH-DSA-SHA2-128-24';
+  parameterSet: SLHDSAParameterSet;
   pkRoot: string;
   pkSeed: string;
 }) => Promise<string>;

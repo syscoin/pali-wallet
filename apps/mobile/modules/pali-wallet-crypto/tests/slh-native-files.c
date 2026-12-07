@@ -30,14 +30,16 @@ static int reserve(int fd, off_t offset, off_t size) {
 /* No cryptographic stub may execute: this is a file/admission test only. */
 const uint8_t *pali_slh_qualification_seed(void) { abort(); }
 void pali_slh_erase(void *value, size_t size) { volatile uint8_t *bytes = value; while (size--) *bytes++ = 0; }
-#define REFUSE(name, params) enum pali_slh_status name params { abort(); }
-REFUSE(pali_slh_leaf_chunk, (const uint8_t *a, size_t b, uint32_t c, uint32_t d, uint8_t *e, size_t f))
-REFUSE(pali_slh_tree_level, (const uint8_t *a, size_t b, uint8_t *c, size_t d, uint32_t e, uint32_t f, uint32_t g))
-REFUSE(pali_slh_prelude, (const uint8_t *a, size_t b, const uint8_t *c, size_t d, const uint8_t *e, size_t f, uint8_t *g, size_t h))
-REFUSE(pali_slh_fors_tree, (const uint8_t *a, size_t b, const uint8_t *c, size_t d, uint32_t e, uint8_t *f, size_t g))
-REFUSE(pali_slh_sign_cached, (const uint8_t *a, size_t b, const uint8_t *c, size_t d, const uint8_t *e, size_t f, const uint8_t *g, size_t h, uint8_t *i, size_t j))
-REFUSE(pali_slh_finish, (const uint8_t *a, size_t b, const uint8_t *c, size_t d, const uint8_t *e, size_t f, const uint8_t *g, size_t h, const uint8_t *i, size_t j, const uint8_t *k, size_t l, uint8_t *m, size_t n))
-REFUSE(pali_slh_verify, (const uint8_t *a, size_t b, const uint8_t *c, size_t d, const uint8_t *e, size_t f))
+#define REFUSE(op, params) \
+  enum pali_slh_status pali_slh_##op params { abort(); } \
+  enum pali_slh_status pali_slh_shake_##op params { abort(); }
+REFUSE(leaf_chunk, (const uint8_t *a, size_t b, uint32_t c, uint32_t d, uint8_t *e, size_t f))
+REFUSE(tree_level, (const uint8_t *a, size_t b, uint8_t *c, size_t d, uint32_t e, uint32_t f, uint32_t g))
+REFUSE(prelude, (const uint8_t *a, size_t b, const uint8_t *c, size_t d, const uint8_t *e, size_t f, uint8_t *g, size_t h))
+REFUSE(fors_tree, (const uint8_t *a, size_t b, const uint8_t *c, size_t d, uint32_t e, uint8_t *f, size_t g))
+REFUSE(sign_cached, (const uint8_t *a, size_t b, const uint8_t *c, size_t d, const uint8_t *e, size_t f, const uint8_t *g, size_t h, uint8_t *i, size_t j))
+REFUSE(finish, (const uint8_t *a, size_t b, const uint8_t *c, size_t d, const uint8_t *e, size_t f, const uint8_t *g, size_t h, const uint8_t *i, size_t j, const uint8_t *k, size_t l, uint8_t *m, size_t n))
+REFUSE(verify, (const uint8_t *a, size_t b, const uint8_t *c, size_t d, const uint8_t *e, size_t f))
 #undef REFUSE
 
 static jsize JNICALL length(JNIEnv *env, jstring text) { (void)env; return (jsize)strlen((const char *)text); }

@@ -7,6 +7,7 @@ jest.mock('../utils/slhDsa/derivation', () => ({
 import {
   getSLHDSAKeyId,
   SLH_DSA_PARAMETER_SET,
+  SLH_DSA_SHAKE_PARAMETER_SET,
   SLH_DSA_SIGNATURE_LENGTH,
   SLH_DSA_XMSS_TREE_CACHE_LENGTH,
 } from '../utils/slhDsa/constants';
@@ -311,6 +312,19 @@ describe('portable custom SLH execution', () => {
     expect(f.host.signForsTree.mock.calls.map((call) => call[2])).toEqual([
       0, 1, 2, 3, 4, 5,
     ]);
+  });
+
+  it('refuses a SHA2 key and cache before a SHAKE host imports any key material', async () => {
+    const f = fixture();
+    const execution = createSlhDsaExecution({
+      ...f.host,
+      parameterSet: SLH_DSA_SHAKE_PARAMETER_SET,
+    });
+    await expect(
+      execution.signActionHash(payload(), f.check)
+    ).rejects.toThrow();
+    expect(f.host.importKey).not.toHaveBeenCalled();
+    expect(f.host.loadTree).not.toHaveBeenCalled();
   });
 
   it.each(['action', 'key-id', 'metadata'] as const)(

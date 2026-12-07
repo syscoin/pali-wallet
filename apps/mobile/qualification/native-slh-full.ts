@@ -1,7 +1,9 @@
 import { assertSynchronousEvmFeeGuard } from '../../../source/shared/evmFeeGuard.ts';
 import {
   getSLHDSAKeyId,
-  SLH_DSA_PARAMETER_SET,
+  SLH_DSA_SHAKE_PARAMETER_SET,
+  isSLHDSAParameterSet,
+  type SLHDSAParameterSet,
 } from '../../../source/utils/slhDsa/constants.ts';
 import {
   bytesToHex,
@@ -54,7 +56,7 @@ type Signed = Readonly<{
 }>;
 export type FullSlhEvidence = Readonly<
   Build & {
-    parameterSet: typeof SLH_DSA_PARAMETER_SET;
+    parameterSet: SLHDSAParameterSet;
     accountIndex: 0;
     profileHash: string;
     keyIdHash: string;
@@ -167,7 +169,7 @@ export function readFullSlhEvidence(
     value.version !== build.version ||
     value.sourceRevision !== build.sourceRevision ||
     value.lockfileSha256 !== build.lockfileSha256 ||
-    value.parameterSet !== SLH_DSA_PARAMETER_SET ||
+    !isSLHDSAParameterSet(value.parameterSet) ||
     value.accountIndex !== 0 ||
     !hash(value.profileHash) ||
     !hash(value.keyIdHash) ||
@@ -211,6 +213,7 @@ export function matchesFullSlhRestart(
     const a = readFullSlhEvidence(created, 'create', build),
       b = readFullSlhEvidence(restored, 'restart', build);
     return (
+      a.parameterSet === b.parameterSet &&
       a.publicKey32 === b.publicKey32 &&
       a.profileHash === b.profileHash &&
       a.keyIdHash === b.keyIdHash &&
@@ -220,7 +223,7 @@ export function matchesFullSlhRestart(
     return false;
   }
 }
-const installed = (publicKey32: string): NativeSlhInstalledKey => {
+const installed = (publicKey32: string, parameterSet: SLHDSAParameterSet): NativeSlhInstalledKey => {
   if (!hash(publicKey32)) fail();
   const bytes = hexToBytes(publicKey32);
   const fields = {
@@ -229,8 +232,8 @@ const installed = (publicKey32: string): NativeSlhInstalledKey => {
   };
   return Object.freeze({
     ...fields,
-    parameterSet: SLH_DSA_PARAMETER_SET,
-    keyId: getSLHDSAKeyId(fields),
+    parameterSet,
+    keyId: getSLHDSAKeyId({ ...fields, parameterSet }),
   });
 };
 const publicKey = (state: NativeSlhPublicState) =>
@@ -328,6 +331,7 @@ export async function qualifyNativeSlhFull(
     productionCapability: null;
     nativeModule: NativeSlhExecutionModule;
     previous: FullSlhEvidence | null;
+    parameterSet?: SLHDSAParameterSet;
     assertCurrent(): void;
     onStorageFault(): void;
     onDiagnostic(value: FullSlhDiagnostic): void;
@@ -337,6 +341,8 @@ export async function qualifyNativeSlhFull(
     now(): number;
   }>
 ): Promise<FullSlhEvidence> {
+  const parameterSet = ports.parameterSet ?? SLH_DSA_SHAKE_PARAMETER_SET;
+  if (!isSLHDSAParameterSet(parameterSet)) fail();
   if (
     ports.productionCapability !== null ||
     typeof ports.now !== 'function' ||
@@ -570,7 +576,7 @@ export async function qualifyNativeSlhFull(
       // Includes SDK/seed derivation, XMSS cache generation and durable setup.
       state = await runtime.prepareFresh(0, owner, () => {
         owner();
-      }, ports.signal, null);
+      }, ports.signal, null, parameterSet);
       prepareFreshMs = elapsed(start);
       diagnose('prepared');
       owner();
@@ -580,7 +586,7 @@ export async function qualifyNativeSlhFull(
         counts.setups !== 1
       )
         fail();
-      const key = installed(publicKey(state));
+      const key = installed(publicKey(state), parameterSet);
       stage = 'cancel';
       const admission = new Promise<void>((resolve) => {
         admitted = resolve;
@@ -621,8 +627,8 @@ export async function qualifyNativeSlhFull(
         'create',
         ports.build
       );
-      if (previous.profileHash !== profileHash) fail();
-      const key = installed(previous.publicKey32);
+      if (previous.parameterSet !== parameterSet || previous.profileHash !== profileHash) fail();
+      const key = installed(previous.publicKey32, parameterSet);
       if (
         (await digest(new TextEncoder().encode(key.keyId))) !==
         previous.keyIdHash
@@ -636,10 +642,10 @@ export async function qualifyNativeSlhFull(
     }
     if (
       state.accountIndex !== 0 ||
-      state.parameterSet !== SLH_DSA_PARAMETER_SET
+      state.parameterSet !== parameterSet
     )
       fail();
-    const key = installed(publicKey(state)),
+    const key = installed(publicKey(state), parameterSet),
       publicBytes = hexToBytes(publicKey(state));
     const verifySign = async (
       byte: string,
@@ -661,7 +667,7 @@ export async function qualifyNativeSlhFull(
       owner();
       const signature = hexToBytes(signatureHex),
         action = hexToBytes(actionHash);
-      const verifier = createNativeSlhExecution(ports.nativeModule, { namespace, signal: ports.signal,
+      const verifier = createNativeSlhExecution(ports.nativeModule, { namespace, parameterSet, signal: ports.signal,
         assertCurrent: owner, randomFill: ports.randomFill, yield: ports.yield });
       try {
       if (
@@ -708,7 +714,7 @@ export async function qualifyNativeSlhFull(
     const result = readFullSlhEvidence(
       {
         ...ports.build,
-        parameterSet: SLH_DSA_PARAMETER_SET,
+        parameterSet,
         accountIndex: 0,
         profileHash,
         keyIdHash: await digest(new TextEncoder().encode(key.keyId)),

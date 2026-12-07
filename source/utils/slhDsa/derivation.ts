@@ -1,5 +1,7 @@
 import {
   SLH_DSA_DERIVATION_VERSION,
+  type SLHDSAParameterSet,
+  isSLHDSAParameterSet,
   SLH_DSA_PARAMETER_SET,
 } from './constants.ts';
 import { bytesToHex, concatBytes, hexToBytes } from './hex.ts';
@@ -11,8 +13,11 @@ const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer => {
   return copy.buffer;
 };
 
-export const getSLHDSADerivationLabel = (accountIndex: number) =>
-  `PALI/${SLH_DSA_PARAMETER_SET}/v${SLH_DSA_DERIVATION_VERSION}/account/${accountIndex}`;
+export const getSLHDSADerivationLabel = (
+  accountIndex: number,
+  parameterSet: SLHDSAParameterSet = SLH_DSA_PARAMETER_SET
+) =>
+  `PALI/${parameterSet}/v${SLH_DSA_DERIVATION_VERSION}/account/${accountIndex}`;
 
 const hmacSha512 = async (keyBytes: Uint8Array, label: string) => {
   const key = await crypto.subtle.importKey(
@@ -27,12 +32,21 @@ const hmacSha512 = async (keyBytes: Uint8Array, label: string) => {
   );
 };
 
-export const deriveSLHDSASeedMaterial = async (setupSecretHex: string) => {
+export const deriveSLHDSASeedMaterial = async (
+  setupSecretHex: string,
+  parameterSet: SLHDSAParameterSet = SLH_DSA_PARAMETER_SET
+) => {
+  if (!isSLHDSAParameterSet(parameterSet))
+    throw new Error('Unsupported SLH-DSA parameter set');
+  const domain =
+    parameterSet === SLH_DSA_PARAMETER_SET
+      ? 'PALI/SLH2128_24'
+      : `PALI/${parameterSet}`;
   const setupSecret = hexToBytes(setupSecretHex);
   const [skSeed, skPrf, pkSeed] = await Promise.all([
-    hmacSha512(setupSecret, 'PALI/SLH2128_24/SKSEED'),
-    hmacSha512(setupSecret, 'PALI/SLH2128_24/SKPRF'),
-    hmacSha512(setupSecret, 'PALI/SLH2128_24/PKSEED'),
+    hmacSha512(setupSecret, `${domain}/SKSEED`),
+    hmacSha512(setupSecret, `${domain}/SKPRF`),
+    hmacSha512(setupSecret, `${domain}/PKSEED`),
   ]);
 
   return {

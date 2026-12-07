@@ -1,5 +1,6 @@
 import { AddressZero, getAddress } from '../ethersV6Compat.ts';
 import { encodeP256WebAuthnAuthData } from '../passkey/account.ts';
+import { getSLHDSAKeyId } from '../slhDsa/constants.ts';
 
 import {
   buildSmartAccountValidatorSwitchPlan,
@@ -12,6 +13,7 @@ import {
   type SmartAccountExecution,
 } from './account.ts';
 import type { SmartAccountAuthenticatorBuildResult } from './authenticators.ts';
+import { getSmartAccountSlhParameterSet } from './slhDeployment.ts';
 import type {
   ISmartAccountMetadata,
   SmartAccountValidatorModule,
@@ -47,6 +49,23 @@ function capture<T>(value: T): Immutable<T> {
       )
     ) as Immutable<T>;
   return value as Immutable<T>;
+}
+
+function matchesRegisteredValidator(
+  chainId: number,
+  module: Immutable<SmartAccountValidatorModule>
+): boolean {
+  if (module.id === 'custom') return true;
+  if (module.id === 'slh-dsa')
+    return (
+      getSmartAccountSlhParameterSet(chainId, module.address) ===
+        module.config.parameterSet &&
+      getSLHDSAKeyId(module.config) === module.config.keyId
+    );
+  return (
+    getAddress(getConfiguredAuthenticatorAddress(chainId, module.id)) ===
+    getAddress(module.address)
+  );
 }
 
 function configData(module: Immutable<SmartAccountValidatorModule>): string {
@@ -117,9 +136,7 @@ export function buildSmartAccountValidatorSwitch({
   if (
     target.validator === AddressZero ||
     candidate?.type !== 'validator' ||
-    (candidate.id !== 'custom' &&
-      getAddress(getConfiguredAuthenticatorAddress(chainId, candidate.id)) !==
-        target.validator) ||
+    !matchesRegisteredValidator(chainId, candidate) ||
     candidate.id !== target.module ||
     getAddress(candidate.address) !== target.validator ||
     !sameData(candidate.data, target.data) ||
@@ -202,6 +219,7 @@ export function assertSmartAccountValidatorSwitchApplied(
     getSmartAccountAuthHash(auth) !== getSmartAccountAuthHash(command.target) ||
     installed?.type !== 'validator' ||
     installed.id !== command.targetModule.id ||
+    !matchesRegisteredValidator(command.chainId, installed) ||
     installed.data?.toLowerCase() !== command.target.data.toLowerCase() ||
     !sameData(configData(installed), command.target.data)
   )

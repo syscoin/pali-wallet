@@ -1,3 +1,4 @@
+import { webcrypto } from 'node:crypto';
 jest.mock('./offscreenClient', () => ({
   prepareSLHDSAKeypairInOffscreen: jest.fn(),
   signSLHDSAInOffscreen: jest.fn(async () => `0x${'11'.repeat(3856)}`),
@@ -27,6 +28,9 @@ jest.mock('utils/storageAPI', () => ({
 import {
   SLH_DSA_ABSOLUTE_SIGNATURE_LIMIT,
   SLH_DSA_PARAMETER_SET,
+  SLH_DSA_SHAKE_PARAMETER_SET,
+  deriveSLHDSASeedMaterial,
+  getSLHDSAKeyId,
   SLH_DSA_ROTATION_SIGNATURE_RESERVE,
   SLH_DSA_SIGNATURE_LIMIT,
   clearRuntimeSLHDSAStates,
@@ -41,6 +45,13 @@ import {
 } from './index';
 
 describe('slhDsa utilities', () => {
+  beforeAll(() => {
+    Object.defineProperty(globalThis, 'crypto', {
+      configurable: true,
+      value: webcrypto,
+    });
+  });
+
   afterEach(() => {
     clearRuntimeSLHDSAStates();
     mockChromeStorage.clear();
@@ -50,6 +61,36 @@ describe('slhDsa utilities', () => {
   it('uses versioned Pali derivation labels', () => {
     expect(getSLHDSADerivationLabel(7)).toBe(
       'PALI/SLH-DSA-SHA2-128-24/v1/account/7'
+    );
+  });
+
+  it('derives separate keys from the same setup secret and preserves the original SHA2 derivation', async () => {
+    const secret = '0x' + '07'.repeat(32);
+    const legacy = await deriveSLHDSASeedMaterial(secret);
+    const shake = await deriveSLHDSASeedMaterial(
+      secret,
+      SLH_DSA_SHAKE_PARAMETER_SET
+    );
+    expect(legacy.seed48Hex).toBe(
+      '0xc05383996f97c700c73b004f6c300a9d1271e19ed039100a158f30193f0171c9b763511122841dc2df141d7f22005a44'
+    );
+    expect(shake.seed48Hex).toBe(
+      '0x6e61d5045cc4fae94369b6978ce90a3c373e46927f3d40b3b584fbf085581f38825795cc4c80b775b679429ed04ae2b3'
+    );
+    const fields = {
+      pkSeed: '0x' + '11'.repeat(32),
+      pkRoot: '0x' + '22'.repeat(32),
+    };
+    const oldId = getSLHDSAKeyId(fields);
+    const newId = getSLHDSAKeyId({
+      ...fields,
+      parameterSet: SLH_DSA_SHAKE_PARAMETER_SET,
+    });
+    expect(getSLHDSAStateStorageKey(newId)).not.toEqual(
+      getSLHDSAStateStorageKey(oldId)
+    );
+    expect(getSLHDSAPrecomputeCacheKey(newId)).not.toEqual(
+      getSLHDSAPrecomputeCacheKey(oldId)
     );
   });
 

@@ -138,6 +138,39 @@ const slhDsaValidatorInitCode = hexConcat([
   slhDsaVerifierCodeHash,
 ]);
 
+// Candidate deployments are activated per chain after the SHAKE precompile is live.
+const shakeVerifierCode = decodeBytecode(
+  'YICAYEBSNGAVV2ECJJCBYQAagjnzW1+A/f5ggIBgQFJgBDYQFWEAEldfgP1bXzVg4BxjK/btqBRhACVXX4D9WzRhAVNXYIA2YAMZARJhAVNXYCQ1kGAENWBkNWf//////////4ERYQFTVzZgI4IBEhVhAVNXgGAEATWSZ///////////hBFhAVNXNmAkhYQBARFhAVNXYQ8QhANhActXUGABYAFggBsDGYIWghSAYQG4V1sVYQF+V2EA3mCAX5WFh5ZgJGBAUZaHlGAghgGZilJgQIYBUmBENWBghgFSAYSEATeBAYaDggFSAwFgHxmBAYNSgmECAlZbUZBhAQJa+j0VYQF2Vz2QZ///////////ghFhAWJXYEBRkWEBFGAfggFgHxkWYCABhGECAlZbglI9X2AghAE+W4BhAVdXW4BhATdXW2AgkGBAUZAVFYFS81tQYCCBgFGBAQMSYQFTV2ABYCCAkgFRFGEBKlZbX4D9W1BgIIFRFGEBJFZbY05Ie3Fg4BtfUmBBYARSYCRf/VtgYJBhAR5WW2BAUWJGG81g5RuBUmAgYASCAVJgEmAkggFScUludmFsaWQgcHVibGljIGtleWBwG2BEggFSYGSQ/VtQYAFgAWCAGwMZhBaEFGEAmFZbYkYbzWDlG4FSYCBgBIIBUmASYCSCAVJxCS3OzC2NLIQObSzkDYytzO6NYHMbYESCAVJgZJD9W5BgH4AZkQEWgQGQgRBn//////////+CERdhAWJXYEBSVg=='
+);
+const shakeVerifierCodeHash =
+  '0x3bf65d62a4756c7fc1df993138b5fb718e982a122204cbbea2bad3934ccedd06';
+const shakeVerifierSalt = salt('slh-dsa-shake-128-24-verifier');
+const shakeValidatorSalt = salt('slh-dsa-shake-128-24-validator');
+const shakeVerifierAddress = create2Address(
+  shakeVerifierSalt,
+  shakeVerifierCode
+);
+const shakeValidatorInitCode = hexConcat([
+  bytecodes.slhDsaValidator,
+  hexZeroPad(shakeVerifierAddress, 32),
+  shakeVerifierCodeHash,
+]);
+export const PALI_SLH_SHAKE_VALIDATOR_ADDRESS = create2Address(
+  shakeValidatorSalt,
+  shakeValidatorInitCode
+);
+export const PALI_SLH_SHAKE_DEPLOYMENT = {
+  verifier: {
+    address: shakeVerifierAddress,
+    runtimeCodeHash: shakeVerifierCodeHash,
+    deployCalldata: deployCalldata(shakeVerifierSalt, shakeVerifierCode),
+  },
+  validator: {
+    address: PALI_SLH_SHAKE_VALIDATOR_ADDRESS,
+    deployCalldata: deployCalldata(shakeValidatorSalt, shakeValidatorInitCode),
+  },
+};
+
 export const PALI_INFRASTRUCTURE_CONTRACTS: PaliInfrastructureContract[] = [
   {
     address: PALI_CANONICAL_ENTRYPOINT_ADDRESS,

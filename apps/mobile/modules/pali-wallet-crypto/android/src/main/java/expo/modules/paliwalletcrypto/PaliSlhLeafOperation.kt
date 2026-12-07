@@ -48,7 +48,7 @@ internal class PaliSlhNative {
   companion object {
     init { System.loadLibrary("pali_slh_engine") }
     @JvmStatic external fun publicFixtureSeed(): ByteArray?
-    @JvmStatic external fun leafChunk(seed: ByteArray, start: Int, count: Int): ByteArray?
+    @JvmStatic external fun leafChunk(shake: Boolean, seed: ByteArray, start: Int, count: Int): ByteArray?
     @JvmStatic external fun openNamespace(base: String, namespace: String, create: Boolean): Int
     @JvmStatic external fun openTree(directory: Int, name: String, create: Boolean): Int
     @JvmStatic external fun reserveTree(fd: Int): Boolean
@@ -59,12 +59,12 @@ internal class PaliSlhNative {
     @JvmStatic external fun purgeTrees(directory: Int, operation: PaliSlhCachePurge): Int
     @JvmStatic external fun readTreeRoot(fd: Int): ByteArray?
     @JvmStatic external fun writeTreeLeaves(fd: Int, start: Int, bytes: ByteArray): Boolean
-    @JvmStatic external fun treeChunk(seed: ByteArray, fd: Int, level: Int, start: Int, count: Int, tree: PaliSlhTree): Int
-    @JvmStatic external fun prelude(key: ByteArray, action: ByteArray, optrand: ByteArray): ByteArray?
-    @JvmStatic external fun fors(key: ByteArray, prelude: ByteArray, index: Int): ByteArray?
-    @JvmStatic external fun cached(key: ByteArray, action: ByteArray, optrand: ByteArray, fd: Int, tree: PaliSlhTree): ByteArray?
-    @JvmStatic external fun finish(key: ByteArray, action: ByteArray, prelude: ByteArray, fors: ByteArray, roots: ByteArray, fd: Int, tree: PaliSlhTree): ByteArray?
-    @JvmStatic external fun verify(key: ByteArray, action: ByteArray, signature: ByteArray): Int
+    @JvmStatic external fun treeChunk(shake: Boolean, seed: ByteArray, fd: Int, level: Int, start: Int, count: Int, tree: PaliSlhTree): Int
+    @JvmStatic external fun prelude(shake: Boolean, key: ByteArray, action: ByteArray, optrand: ByteArray): ByteArray?
+    @JvmStatic external fun fors(shake: Boolean, key: ByteArray, prelude: ByteArray, index: Int): ByteArray?
+    @JvmStatic external fun cached(shake: Boolean, key: ByteArray, action: ByteArray, optrand: ByteArray, fd: Int, tree: PaliSlhTree): ByteArray?
+    @JvmStatic external fun finish(shake: Boolean, key: ByteArray, action: ByteArray, prelude: ByteArray, fors: ByteArray, roots: ByteArray, fd: Int, tree: PaliSlhTree): ByteArray?
+    @JvmStatic external fun verify(shake: Boolean, key: ByteArray, action: ByteArray, signature: ByteArray): Int
   }
 }
 
@@ -108,7 +108,7 @@ class PaliSlhLeafOperation internal constructor(
   }
 
   internal fun run(seed: ByteArray): ByteArray? =
-    if (isCurrent()) PaliSlhNative.leafChunk(seed, start, count) else null
+    if (isCurrent()) PaliSlhNative.leafChunk(false, seed, start, count) else null
 
   internal fun deliver(output: ByteArray?, promise: Promise) {
     if (output == null || !isCurrent()) {

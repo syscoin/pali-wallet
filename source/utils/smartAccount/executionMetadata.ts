@@ -27,6 +27,7 @@ import {
   paliCompositeValidatorInterface,
   paliSlhDsaValidatorInterface,
 } from './contracts.ts';
+import { getSmartAccountSlhValidatorAddresses } from './slhDeployment.ts';
 import type { ISmartAccountMetadata } from '../../types/network.ts';
 
 export function hasUsableSmartAccountAuthMetadata(
@@ -81,8 +82,7 @@ export async function readSmartAccountValidatorMetadata({
     chainId,
     'composite'
   );
-  const slhDsaAddress = getConfiguredAuthenticatorAddress(chainId, 'slh-dsa');
-  const includeSlhDsa = Boolean(slhDsaAddress);
+  const slhDsaAddresses = getSmartAccountSlhValidatorAddresses(chainId);
   const isModuleInstalledCall = (
     moduleAddress: string,
     moduleType: number = ERC7579_MODULE_TYPE_VALIDATOR
@@ -134,17 +134,15 @@ export async function readSmartAccountValidatorMetadata({
       iface: paliCompositeValidatorInterface,
       target: compositeAddress,
     },
-    ...(includeSlhDsa
-      ? ([
-          isModuleInstalledCall(slhDsaAddress),
-          {
-            args: [account.address],
-            fn: 'authData',
-            iface: paliSlhDsaValidatorInterface,
-            target: slhDsaAddress,
-          },
-        ] as AggregateCallRequest[])
-      : []),
+    ...slhDsaAddresses.flatMap((slhDsaAddress): AggregateCallRequest[] => [
+      isModuleInstalledCall(slhDsaAddress),
+      {
+        args: [account.address],
+        fn: 'authData',
+        iface: paliSlhDsaValidatorInterface,
+        target: slhDsaAddress,
+      },
+    ]),
     {
       args: [],
       fn: 'activeValidator',
@@ -310,20 +308,22 @@ export async function readSmartAccountValidatorMetadata({
     });
   }
 
-  const activeValidatorResultIndex = 8 + (includeSlhDsa ? 2 : 0);
+  const activeValidatorResultIndex = 8 + 2 * slhDsaAddresses.length;
 
-  if (includeSlhDsa) {
-    const slhDsaInstalled =
-      results[8]?.success && Boolean(results[8].result[0]);
+  for (const [index, validatorAddress] of slhDsaAddresses.entries()) {
+    const offset = 8 + 2 * index;
+    const probe = results[offset];
+    const slhDsaInstalled = probe?.success && Boolean(probe.result[0]);
     if (slhDsaInstalled) {
       const [authData] = requireAggregateResult(
-        results[9],
+        results[offset + 1],
         'slh-dsa authData'
       ) as unknown as [any];
       const pkSeed = authData.pkSeed || authData[0];
       const pkRoot = authData.pkRoot || authData[1];
       const built = buildHydratedSLHDSAAuthenticator({
         chainId,
+        validatorAddress,
         pkRoot,
         pkSeed,
       });

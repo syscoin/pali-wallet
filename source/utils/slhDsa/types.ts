@@ -1,6 +1,6 @@
-import type { SLH_DSA_PARAMETER_SET } from './constants';
+import type { SLHDSAParameterSet } from './constants';
 
-export type SLHDSAParameterSet = typeof SLH_DSA_PARAMETER_SET;
+export type { SLHDSAParameterSet } from './constants';
 
 export type SLHDSASignActionHashParams = {
   accountId?: number;
@@ -55,6 +55,7 @@ export type SLHDSAWorkerRequest =
       payload: {
         actionHash: string;
         keyId: string;
+        parameterSet: SLHDSAParameterSet;
         pkRoot: string;
         pkSeed: string;
         secretKeyHex?: string;
@@ -65,6 +66,7 @@ export type SLHDSAWorkerRequest =
       id: string;
       payload: {
         accountId?: number;
+        parameterSet?: SLHDSAParameterSet;
         setupJobId?: string;
         setupSecretHex: string;
       };

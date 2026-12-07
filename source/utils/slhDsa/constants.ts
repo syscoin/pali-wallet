@@ -1,5 +1,18 @@
 export const SLH_DSA_PARAMETER_SET = 'SLH-DSA-SHA2-128-24' as const;
 
+export const SLH_DSA_SHAKE_PARAMETER_SET = 'SLH-DSA-SHAKE-128-24' as const;
+export type SLHDSAParameterSet =
+  | typeof SLH_DSA_PARAMETER_SET
+  | typeof SLH_DSA_SHAKE_PARAMETER_SET;
+
+export function isSLHDSAParameterSet(
+  value: unknown
+): value is SLHDSAParameterSet {
+  return (
+    value === SLH_DSA_PARAMETER_SET || value === SLH_DSA_SHAKE_PARAMETER_SET
+  );
+}
+
 export const SLH_DSA_SIGNATURE_LENGTH = 3856;
 export const SLH_DSA_SIGNATURE_HEX_LENGTH = 2 + SLH_DSA_SIGNATURE_LENGTH * 2;
 export const SLH_DSA_SEED_LENGTH = 16;
@@ -39,7 +52,9 @@ export const getSLHDSAPrecomputeCacheKey = (keyId: string) =>
 export const getSLHDSAKeyId = ({
   pkRoot,
   pkSeed,
+  parameterSet = SLH_DSA_PARAMETER_SET,
 }: {
+  parameterSet?: SLHDSAParameterSet;
   pkRoot: string;
   pkSeed: string;
-}) => `${SLH_DSA_PARAMETER_SET}:${pkSeed}:${pkRoot}`;
+}) => `${parameterSet}:${pkSeed}:${pkRoot}`;

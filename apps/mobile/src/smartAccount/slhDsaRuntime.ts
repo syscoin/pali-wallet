@@ -1,6 +1,6 @@
 import type { NativePrivateAuthentication } from '../custody/privateAuthentication.ts';
 import { assertSynchronousEvmFeeGuard } from '../../../../source/shared/evmFeeGuard.ts';
-import { getSLHDSAKeyId, getSLHDSAStateStorageKey, SLH_DSA_PARAMETER_SET } from '../../../../source/utils/slhDsa/constants.ts';
+import { getSLHDSAKeyId, getSLHDSAStateStorageKey, SLH_DSA_PARAMETER_SET, isSLHDSAParameterSet, type SLHDSAParameterSet } from '../../../../source/utils/slhDsa/constants.ts';
 import { normalizeSLHDSAPublicKeyField } from '../../../../source/utils/slhDsa/hex.ts';
 import type { SLHDSADispatchApproval, SLHDSAProvisionedState, SLHDSASignActionHashParams } from '../../../../source/utils/slhDsa/types.ts';
 import { getSLHDSADerivationLabel } from '../../../../source/utils/slhDsa/derivation.ts';
@@ -14,7 +14,7 @@ import { encodeStorageValue } from '../storage/json.ts';
 import { WalletStorageError, type KeyringStoragePort } from '../storage/types.ts';
 import type { IKeyringManager } from '@sidhujag/sysweb3-keyring';
 
-export type NativeSlhExecutionOwner = Pick<NativeSlhExecutionOptions, 'namespace' | 'signal' | 'assertCurrent'>;
+export type NativeSlhExecutionOwner = Pick<NativeSlhExecutionOptions, 'namespace' | 'signal' | 'assertCurrent' | 'parameterSet'>;
 export type NativeSlhExecutionFactory = (owner: NativeSlhExecutionOwner) => OwnedNativeSlhExecution;
 export type NativeSlhExecutionCapability = Readonly<{
   open: NativeSlhExecutionFactory;
@@ -40,8 +40,8 @@ const publicState = (state: SLHDSAProvisionedState): NativeSlhPublicState => Obj
 });
 const checkedPublicState = (state: SLHDSAProvisionedState): NativeSlhPublicState => {
   if (!Number.isSafeInteger(state.accountIndex) || state.accountIndex < 0 || !state.secretKeyHex ||
-      state.derivationLabel !== getSLHDSADerivationLabel(state.accountIndex) ||
-      state.keyId !== getSLHDSAKeyId({ pkRoot: normalizeSLHDSAPublicKeyField(state.pkRoot), pkSeed: normalizeSLHDSAPublicKeyField(state.pkSeed) }))
+      !isSLHDSAParameterSet(state.parameterSet) || state.derivationLabel !== getSLHDSADerivationLabel(state.accountIndex, state.parameterSet) ||
+      state.keyId !== getSLHDSAKeyId({ parameterSet: state.parameterSet, pkRoot: normalizeSLHDSAPublicKeyField(state.pkRoot), pkSeed: normalizeSLHDSAPublicKeyField(state.pkSeed) }))
     throw new Error('SLH_DSA_SAVED_DERIVATION_UNAVAILABLE');
   return publicState(state);
 };
@@ -72,7 +72,7 @@ export async function readNativeSlhPublicStates(
 const captureInstalled = (input: NativeSlhInstalledKey): NativeSlhInstalledKey => {
   const key = Object.freeze({ keyId: input.keyId, parameterSet: input.parameterSet,
     pkRoot: normalizeSLHDSAPublicKeyField(input.pkRoot), pkSeed: normalizeSLHDSAPublicKeyField(input.pkSeed) });
-  if (key.parameterSet !== SLH_DSA_PARAMETER_SET || key.keyId !== getSLHDSAKeyId(key))
+  if (!isSLHDSAParameterSet(key.parameterSet) || key.keyId !== getSLHDSAKeyId(key))
     throw new Error('SLH_DSA_INSTALLED_KEY_CHANGED');
   return key;
 };
@@ -168,7 +168,7 @@ export function createNativeSlhDsaRuntime(ports: Readonly<{
     },
   };
   const stored = createSlhDsaStateStore(stateStorage);
-  type Execution = Readonly<{ engine: ReturnType<typeof createSlhDsaExecution>; native: OwnedNativeSlhExecution }>;
+  type Execution = Readonly<{ parameterSet: SLHDSAParameterSet; engine: ReturnType<typeof createSlhDsaExecution>; native: OwnedNativeSlhExecution }>;
   let execution: Execution | undefined;
   let executionEpoch = 0;
   let contextRetirement: Promise<void> = Promise.resolve();
@@ -195,17 +195,21 @@ export function createNativeSlhDsaRuntime(ports: Readonly<{
     wallet();
     if (isRetired(captured.native)) throw new Error('SLH_DSA_EXECUTION_RETIRED');
   };
-  const getExecution = async (retireAfterAuthorization: (native: OwnedNativeSlhExecution) => void) => {
+  const getExecution = async (parameterSet: SLHDSAParameterSet, retireAfterAuthorization: (native: OwnedNativeSlhExecution) => void) => {
     wallet();
     await contextRetirement;
     wallet();
+    if (!isSLHDSAParameterSet(parameterSet) || (execution && execution.parameterSet !== parameterSet))
+      throw new Error('SLH_DSA_EXECUTION_SUITE_CHANGED');
     if (execution) checkExecution(execution);
     if (!execution) {
-      const native = openExecution({ namespace, signal: lifetime.signal, assertCurrent: wallet });
+      const native = openExecution({ parameterSet, namespace, signal: lifetime.signal, assertCurrent: wallet });
       if (!native || typeof native.retire !== 'function') throw new Error('SLH_DSA_NATIVE_HOST_UNAVAILABLE');
       try {
         if (typeof native.isRetired !== 'function' || typeof native.verify !== 'function') throw new Error('SLH_DSA_NATIVE_HOST_UNAVAILABLE');
-        const captured = { engine: createSlhDsaExecution(native.host), native };
+        if ((native.host.parameterSet ?? SLH_DSA_PARAMETER_SET) !== parameterSet)
+          throw new Error('SLH_DSA_EXECUTION_SUITE_CHANGED');
+        const captured = { parameterSet, engine: createSlhDsaExecution(native.host), native };
         checkExecution(captured);
         execution = captured;
       } catch (error) { retireAfterAuthorization(native); throw error; }
@@ -233,7 +237,7 @@ export function createNativeSlhDsaRuntime(ports: Readonly<{
     },
     execution: {
       async prepareKeypair(request, owner) {
-        const captured = await getExecution(retireAfterAuthorization);
+        const captured = await getExecution(request.parameterSet ?? SLH_DSA_PARAMETER_SET, retireAfterAuthorization);
         return captured.engine.prepareKeypair(request.setupSecretHex, () => { checkExecution(captured); setupCheck(); assertSynchronousEvmFeeGuard(owner); }, progress);
       },
       async signActionHash(request, owner, approval) {
@@ -242,7 +246,7 @@ export function createNativeSlhDsaRuntime(ports: Readonly<{
         if (approval) await approval.checkDocument(true);
         wallet(); assertSynchronousEvmFeeGuard(owner);
         if (approval) assertSynchronousEvmFeeGuard(approval.assertCurrent);
-        const captured = await getExecution(retireAfterAuthorization);
+        const captured = await getExecution(request.parameterSet ?? SLH_DSA_PARAMETER_SET, retireAfterAuthorization);
         if (approval) assertSynchronousEvmFeeGuard(approval.assertCurrent);
         return (await captured.engine.signActionHash(request, () => { checkExecution(captured); assertSynchronousEvmFeeGuard(owner); })).signature;
       },
@@ -317,12 +321,12 @@ export function createNativeSlhDsaRuntime(ports: Readonly<{
     catch (error) { return fault(error); }
     wallet(); assertSynchronousEvmFeeGuard(assertRequest);
     if (!state || !state.secretKeyHex) throw new Error('SLH_DSA_INSTALLED_STATE_MISSING');
-    if (normalizeSLHDSAPublicKeyField(state.pkRoot) !== key.pkRoot || normalizeSLHDSAPublicKeyField(state.pkSeed) !== key.pkSeed)
+    if (state.parameterSet !== key.parameterSet || normalizeSLHDSAPublicKeyField(state.pkRoot) !== key.pkRoot || normalizeSLHDSAPublicKeyField(state.pkSeed) !== key.pkSeed)
       throw new Error('SLH_DSA_INSTALLED_KEY_CHANGED');
     return signer.putRuntimeSLHDSAState(state, signer.getSLHDSASessionGeneration());
   };
   return Object.freeze({
-    prepareFresh(accountIndex: number, assertRequest: () => void, onProgress: Progress, signal: AbortSignal, authentication: NativePrivateAuthentication | null): Promise<NativeSlhPublicState> {
+    prepareFresh(accountIndex: number, assertRequest: () => void, onProgress: Progress, signal: AbortSignal, authentication: NativePrivateAuthentication | null, parameterSet: SLHDSAParameterSet = SLH_DSA_PARAMETER_SET): Promise<NativeSlhPublicState> {
       if (!Number.isSafeInteger(accountIndex) || accountIndex < 0) return Promise.reject(new Error('SLH_DSA_ACCOUNT_CHANGED'));
       assertSynchronousEvmFeeGuard(assertRequest);
       if (preparing) return Promise.reject(new Error('SLH_DSA_SETUP_BUSY'));
@@ -332,10 +336,10 @@ export function createNativeSlhDsaRuntime(ports: Readonly<{
         try {
           const admittedEpoch = executionEpoch;
           setupCheck = () => { wallet(); assertSynchronousEvmFeeGuard(assertRequest); if (admittedEpoch !== executionEpoch) throw new Error('SLH_DSA_EXECUTION_RETIRED'); };
-          if (!setup) throw new Error('SLH_DSA_SAVED_DERIVATION_UNAVAILABLE');
+          if (!isSLHDSAParameterSet(parameterSet) || !setup || setup.derivationLabel !== getSLHDSADerivationLabel(accountIndex)) throw new Error('SLH_DSA_SAVED_DERIVATION_UNAVAILABLE');
           wallet(); assertSynchronousEvmFeeGuard(assertRequest);
           progress = value => { wallet(); assertSynchronousEvmFeeGuard(assertRequest); assertSynchronousEvmFeeGuard(() => capturedProgress(value)); };
-          const state = await signer.provisionRuntimeSLHDSAStateFromSetupSecret({ accountIndex, ...setup }, signer.getSLHDSASessionGeneration());
+          const state = await signer.provisionRuntimeSLHDSAStateFromSetupSecret({ accountIndex, setupSecretHex: setup.setupSecretHex, parameterSet, derivationLabel: getSLHDSADerivationLabel(accountIndex, parameterSet) }, signer.getSLHDSASessionGeneration());
           wallet(); assertSynchronousEvmFeeGuard(assertRequest);
           return publicState(state);
         } finally { progress = () => undefined; setupCheck = wallet; }
@@ -366,7 +370,7 @@ export function createNativeSlhDsaRuntime(ports: Readonly<{
         const saved = publicStates.get(key.keyId);
         if (!saved && row.value === undefined) throw new Error('SLH_DSA_INSTALLED_STATE_MISSING');
         if (!saved || saved.seal !== row.seal) return fault(new WalletStorageError('STORAGE_CHANGED'));
-        if (saved.state.pkRoot !== key.pkRoot || saved.state.pkSeed !== key.pkSeed) throw new Error('SLH_DSA_INSTALLED_KEY_CHANGED');
+        if (saved.state.parameterSet !== key.parameterSet || saved.state.pkRoot !== key.pkRoot || saved.state.pkSeed !== key.pkSeed) throw new Error('SLH_DSA_INSTALLED_KEY_CHANGED');
         return saved.state;
       })().finally(finish);
     },
@@ -386,9 +390,9 @@ export function createNativeSlhDsaRuntime(ports: Readonly<{
             throw new Error('SLH_DSA_SAVED_DERIVATION_UNAVAILABLE');
           if (!setup) throw new Error('SLH_DSA_SAVED_DERIVATION_UNAVAILABLE');
           setupCheck();
-          if (setup.derivationLabel !== saved.derivationLabel) throw new Error('SLH_DSA_SAVED_DERIVATION_UNAVAILABLE');
+          if (setup.derivationLabel !== getSLHDSADerivationLabel(saved.accountIndex) || saved.derivationLabel !== getSLHDSADerivationLabel(saved.accountIndex, key.parameterSet)) throw new Error('SLH_DSA_SAVED_DERIVATION_UNAVAILABLE');
           progress = value => { setupCheck(); assertSynchronousEvmFeeGuard(() => onProgress(value)); };
-          const restored = await signer.provisionRuntimeSLHDSAState({ ...key, ...setup, accountIndex: saved.accountIndex }, signer.getSLHDSASessionGeneration());
+          const restored = await signer.provisionRuntimeSLHDSAState({ ...key, setupSecretHex: setup.setupSecretHex, derivationLabel: saved.derivationLabel, accountIndex: saved.accountIndex }, signer.getSLHDSASessionGeneration());
           setupCheck();
           if (restored.keyId !== saved.keyId || restored.signatureCount < saved.signatureCount)
             throw new Error('SLH_DSA_INSTALLED_STATE_CHANGED');

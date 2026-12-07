@@ -514,3 +514,24 @@ test('SLH independent FORS results preserve exact indexed slots and drain before
   await owned.host.releaseKey(key);
   await owned.retire();
 });
+
+test('SHAKE execution requires the suite-specific native capability and cache identity', async () => {
+  const f = fixture();
+  const parameterSet = 'SLH-DSA-SHAKE-128-24' as const;
+  assert.throws(() => createNativeSlhExecution(f.module, { ...f.options, parameterSet }));
+  assert.equal(f.count('context'), 0);
+  let opens = 0;
+  const native = createNativeSlhExecution({
+    ...f.module,
+    createSlhContext() { throw Error('wrong native suite'); },
+    createSlhShakeContext(namespace) { opens++; return f.module.createSlhContext(namespace); },
+  }, { ...f.options, parameterSet });
+  try {
+    assert.equal(opens, 1);
+    assert.equal(native.host.parameterSet, parameterSet);
+    await assert.rejects(async () => native.host.loadTree(keyId));
+    assert.equal(f.count('prepare:load'), 0);
+    await native.host.loadTree(keyId.replace('SHA2', 'SHAKE'));
+    assert.equal(f.count('prepare:load'), 1);
+  } finally { await native.retire(); }
+});

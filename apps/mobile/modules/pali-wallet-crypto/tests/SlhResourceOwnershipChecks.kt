@@ -171,6 +171,10 @@ fun checkSlhResourceOwnership(app: Context) {
   val published = run(initial.allocateTree()) as PaliSlhTree
   run(initial.publishTree(published, id)); release(published); dispose(initial)
   check(directory.listFiles()!!.single().extension == "xmss")
+  val shakeContext = PaliSlhContext(app, namespace, owner, shake = true)
+  check(runCatching { shakeContext.loadTree(id) }.isFailure)
+  check(run(shakeContext.loadTree(id.replace("SHA2", "SHAKE"))) == null)
+  dispose(shakeContext)
   val bodyField = PaliSlhOperation::class.java.getDeclaredField("body").apply { isAccessible = true }
 
   for ((load, closeContext) in listOf(false to false, true to false, false to true)) {

@@ -10,6 +10,7 @@ set(SLH_DIRECTORY ../../../../shared/slh)
 add_library(pali_slh_engine SHARED
   PaliSlhJni.c
   ${SLH_DIRECTORY}/pali_slh_native.c
+  ${SLH_DIRECTORY}/pali_slh_shake_native.c
   ${SLH_DIRECTORY}/strict_rng.c
   ${SLH_DIRECTORY}/pali_slh_secure_clear.c
   ${SLH_DIRECTORY}/slhdsa_emscripten_wrapper.c

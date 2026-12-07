@@ -72,11 +72,8 @@ import {
   IEvmTransactionContext,
 } from 'utils/evmTransactionContext';
 import { blacklistService } from 'utils/security/blacklistService';
-import {
-  getSLHDSAKeyId,
-  normalizeSLHDSAPublicKeyField,
-  SLH_DSA_PARAMETER_SET,
-} from 'utils/slhDsa';
+import { getSLHDSAKeyId, normalizeSLHDSAPublicKeyField } from 'utils/slhDsa';
+import type { SLHDSAParameterSet } from 'utils/slhDsa/types';
 import {
   aggregateContractCalls,
   AggregateCallResult,
@@ -196,6 +193,7 @@ import {
   SMART_ACCOUNT_EXECUTION_LIFETIME_MS,
 } from 'utils/smartAccount/prepareOperation';
 import { signSmartAccountEcdsaOperation } from 'utils/smartAccount/signOperation';
+import { getSmartAccountSlhParameterSet } from 'utils/smartAccount/slhDeployment';
 import {
   submitSmartAccountOperation,
   type SmartAccountSubmitParams,
@@ -300,7 +298,7 @@ export interface ISmartAccountControllerDependencies {
     actionHash: string;
     executionContextId?: string;
     keyId: string;
-    parameterSet: 'SLH-DSA-SHA2-128-24';
+    parameterSet: SLHDSAParameterSet;
     pkRoot: string;
     pkSeed: string;
   }) => Promise<string>;
@@ -3409,6 +3407,7 @@ class SmartAccountController {
       operation.hash
     );
     await this.proveRecoveryTargetOwnership(
+      origin.snapshot.chainId,
       target,
       operation.hash,
       proofContextId
@@ -3779,6 +3778,7 @@ class SmartAccountController {
   }
 
   private async proveRecoveryTargetOwnership(
+    chainId: number,
     target: PaliRecoveryTarget,
     operationHash: string,
     executionContextId: string
@@ -3796,6 +3796,7 @@ class SmartAccountController {
         return;
       case 'slh-dsa':
         await this.proveSLHDSARecoveryTargetOwnership(
+          getSmartAccountSlhParameterSet(chainId, target.auth.validator),
           target.auth.data,
           operationHash,
           executionContextId
@@ -3842,6 +3843,7 @@ class SmartAccountController {
   }
 
   private async proveSLHDSARecoveryTargetOwnership(
+    parameterSet: SLHDSAParameterSet,
     initData: string,
     operationHash: string,
     executionContextId?: string
@@ -3860,8 +3862,8 @@ class SmartAccountController {
     await this.deps.signSLHDSARecoveryTargetActionHash({
       actionHash: operationHash,
       executionContextId,
-      keyId: getSLHDSAKeyId({ pkRoot, pkSeed }),
-      parameterSet: SLH_DSA_PARAMETER_SET,
+      keyId: getSLHDSAKeyId({ pkRoot, pkSeed, parameterSet }),
+      parameterSet,
       pkRoot,
       pkSeed,
     });

@@ -9,7 +9,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "../../../../shared/slh/pali_slh_native.h"
+#include "../../../../shared/slh/pali_slh_shake_native.h"
 #include "../../../../shared/slh/strict_rng.h"
 
 JNIEXPORT jbyteArray JNICALL
@@ -25,7 +25,7 @@ Java_expo_modules_paliwalletcrypto_PaliSlhNative_publicFixtureSeed(JNIEnv *env, 
 
 JNIEXPORT jbyteArray JNICALL
 Java_expo_modules_paliwalletcrypto_PaliSlhNative_leafChunk(
-    JNIEnv *env, jclass type, jbyteArray seed, jint start, jint count) {
+    JNIEnv *env, jclass type, jboolean shake, jbyteArray seed, jint start, jint count) {
   (void)type;
   if (seed == NULL || (*env)->GetArrayLength(env, seed) != PALI_SLH_SEED_BYTES ||
       start < 0 || count <= 0 || count > PALI_SLH_MAX_LEAF_CHUNK ||
@@ -39,7 +39,7 @@ Java_expo_modules_paliwalletcrypto_PaliSlhNative_leafChunk(
   const size_t size = (size_t)count * 16;
   uint8_t *output = malloc(size);
   if (output == NULL) { pali_slh_erase(owned_seed, sizeof(owned_seed)); return NULL; }
-  const enum pali_slh_status status = pali_slh_leaf_chunk(owned_seed, sizeof(owned_seed),
+  const enum pali_slh_status status = (shake ? pali_slh_shake_leaf_chunk : pali_slh_leaf_chunk)(owned_seed, sizeof(owned_seed),
       (uint32_t)start, (uint32_t)count, output, size);
   pali_slh_erase(owned_seed, sizeof(owned_seed));
   jbyteArray result = NULL;
@@ -230,60 +230,60 @@ JNIEXPORT jboolean JNICALL Java_expo_modules_paliwalletcrypto_PaliSlhNative_writ
   pali_slh_erase(bytes, (size_t)size); free(bytes); return good;
 }
 JNIEXPORT jint JNICALL Java_expo_modules_paliwalletcrypto_PaliSlhNative_treeChunk(
-    JNIEnv *env, jclass type, jbyteArray seed, jint fd, jint level, jint start, jint count, jobject owner) {
+    JNIEnv *env, jclass type, jboolean shake, jbyteArray seed, jint fd, jint level, jint start, jint count, jobject owner) {
   (void)type; uint8_t bytes[48] = {0}; int result = -1;
   if (level < 0 || level > 22 || start < 0 || count <= 0 || count > 8192 || !copy_bytes(env, seed, bytes, 48)) goto done;
   void *tree = tree_map(fd, 1); if (tree == MAP_FAILED) goto done;
-  if (pali_slh_tree_level(bytes, 48, tree, PALI_SLH_XMSS_TREE_BYTES, (uint32_t)level, (uint32_t)start, (uint32_t)count) == PALI_SLH_OK) result = count;
+  if ((shake ? pali_slh_shake_tree_level : pali_slh_tree_level)(bytes, 48, tree, PALI_SLH_XMSS_TREE_BYTES, (uint32_t)level, (uint32_t)start, (uint32_t)count) == PALI_SLH_OK) result = count;
   if (!release_map(env, tree, owner)) result = -1;
 done: pali_slh_erase(bytes, sizeof(bytes)); return result;
 }
 JNIEXPORT jbyteArray JNICALL Java_expo_modules_paliwalletcrypto_PaliSlhNative_prelude(
-    JNIEnv *env, jclass type, jbyteArray key, jbyteArray action, jbyteArray random) {
+    JNIEnv *env, jclass type, jboolean shake, jbyteArray key, jbyteArray action, jbyteArray random) {
   (void)type; uint8_t secret[64] = {0}, hash[32] = {0}, optrand[16] = {0}, output[46] = {0}; jbyteArray result = NULL;
   if (copy_bytes(env,key,secret,64) && copy_bytes(env,action,hash,32) && copy_bytes(env,random,optrand,16) &&
-      pali_slh_prelude(secret,64,hash,32,optrand,16,output,46) == PALI_SLH_OK) {
+      (shake ? pali_slh_shake_prelude : pali_slh_prelude)(secret,64,hash,32,optrand,16,output,46) == PALI_SLH_OK) {
     result=(*env)->NewByteArray(env,46); if(result) (*env)->SetByteArrayRegion(env,result,0,46,(const jbyte *)output);
   }
   pali_slh_erase(secret,64);pali_slh_erase(hash,32);pali_slh_erase(optrand,16);pali_slh_erase(output,46);return (*env)->ExceptionCheck(env)?NULL:result;
 }
 JNIEXPORT jbyteArray JNICALL Java_expo_modules_paliwalletcrypto_PaliSlhNative_fors(
-    JNIEnv *env,jclass type,jbyteArray key,jbyteArray prefix,jint index) {
+    JNIEnv *env,jclass type, jboolean shake,jbyteArray key,jbyteArray prefix,jint index) {
   (void)type;uint8_t secret[64]={0},prelude[46]={0},output[416]={0};jbyteArray result=NULL;
-  if(index>=0&&index<6&&copy_bytes(env,key,secret,64)&&copy_bytes(env,prefix,prelude,46)&&pali_slh_fors_tree(secret,64,prelude,46,(uint32_t)index,output,416)==PALI_SLH_OK){
+  if(index>=0&&index<6&&copy_bytes(env,key,secret,64)&&copy_bytes(env,prefix,prelude,46)&&(shake ? pali_slh_shake_fors_tree : pali_slh_fors_tree)(secret,64,prelude,46,(uint32_t)index,output,416)==PALI_SLH_OK){
     result=(*env)->NewByteArray(env,416);if(result)(*env)->SetByteArrayRegion(env,result,0,416,(const jbyte *)output);
   }
   pali_slh_erase(secret,64);pali_slh_erase(prelude,46);pali_slh_erase(output,416);return (*env)->ExceptionCheck(env)?NULL:result;
 }
 JNIEXPORT jbyteArray JNICALL Java_expo_modules_paliwalletcrypto_PaliSlhNative_cached(
-    JNIEnv *env,jclass type,jbyteArray key,jbyteArray action,jbyteArray random,jint fd,jobject owner) {
+    JNIEnv *env,jclass type, jboolean shake,jbyteArray key,jbyteArray action,jbyteArray random,jint fd,jobject owner) {
   (void)type;uint8_t secret[64]={0},hash[32]={0},optrand[16]={0},output[3856]={0};jbyteArray result=NULL;void *tree=MAP_FAILED;
   if(!copy_bytes(env,key,secret,64)||!copy_bytes(env,action,hash,32)||!copy_bytes(env,random,optrand,16))goto done;
   tree=tree_map(fd,0);if(tree==MAP_FAILED)goto done;
-  if(pali_slh_sign_cached(secret,64,hash,32,optrand,16,tree,PALI_SLH_XMSS_TREE_BYTES,output,3856)==PALI_SLH_OK){
+  if((shake ? pali_slh_shake_sign_cached : pali_slh_sign_cached)(secret,64,hash,32,optrand,16,tree,PALI_SLH_XMSS_TREE_BYTES,output,3856)==PALI_SLH_OK){
     result=(*env)->NewByteArray(env,3856);if(result)(*env)->SetByteArrayRegion(env,result,0,3856,(const jbyte *)output);
   }
 done:if(tree!=MAP_FAILED&&!release_map(env,tree,owner))result=NULL;
   pali_slh_erase(secret,64);pali_slh_erase(hash,32);pali_slh_erase(optrand,16);pali_slh_erase(output,3856);return (*env)->ExceptionCheck(env)?NULL:result;
 }
 JNIEXPORT jbyteArray JNICALL Java_expo_modules_paliwalletcrypto_PaliSlhNative_finish(
-    JNIEnv *env,jclass type,jbyteArray key,jbyteArray action,jbyteArray prefix,jbyteArray shards,jbyteArray roots,jint fd,jobject owner) {
+    JNIEnv *env,jclass type, jboolean shake,jbyteArray key,jbyteArray action,jbyteArray prefix,jbyteArray shards,jbyteArray roots,jint fd,jobject owner) {
   (void)type;uint8_t secret[64]={0},hash[32]={0},prelude[46]={0},fors[2400]={0},public_roots[96]={0},output[3856]={0};jbyteArray result=NULL;void *tree=MAP_FAILED;
   if(!copy_bytes(env,key,secret,64)||!copy_bytes(env,action,hash,32)||!copy_bytes(env,prefix,prelude,46)||!copy_bytes(env,shards,fors,2400)||!copy_bytes(env,roots,public_roots,96))goto done;
   tree=tree_map(fd,0);if(tree==MAP_FAILED)goto done;
-  if(pali_slh_finish(secret,64,hash,32,prelude,46,fors,2400,public_roots,96,tree,PALI_SLH_XMSS_TREE_BYTES,output,3856)==PALI_SLH_OK){
+  if((shake ? pali_slh_shake_finish : pali_slh_finish)(secret,64,hash,32,prelude,46,fors,2400,public_roots,96,tree,PALI_SLH_XMSS_TREE_BYTES,output,3856)==PALI_SLH_OK){
     result=(*env)->NewByteArray(env,3856);if(result)(*env)->SetByteArrayRegion(env,result,0,3856,(const jbyte *)output);
   }
 done:if(tree!=MAP_FAILED&&!release_map(env,tree,owner))result=NULL;
   pali_slh_erase(secret,64);pali_slh_erase(hash,32);pali_slh_erase(prelude,46);pali_slh_erase(fors,2400);pali_slh_erase(public_roots,96);pali_slh_erase(output,3856);return (*env)->ExceptionCheck(env)?NULL:result;
 }
 JNIEXPORT jint JNICALL Java_expo_modules_paliwalletcrypto_PaliSlhNative_verify(
-    JNIEnv *env, jclass type, jbyteArray key, jbyteArray action, jbyteArray signature) {
+    JNIEnv *env, jclass type, jboolean shake, jbyteArray key, jbyteArray action, jbyteArray signature) {
   (void)type;
   uint8_t public_key[32] = {0}, hash[32] = {0}, bytes[3856] = {0};
   int result = -1;
   if (copy_bytes(env, key, public_key, 32) && copy_bytes(env, action, hash, 32) && copy_bytes(env, signature, bytes, 3856)) {
-    const enum pali_slh_status status = pali_slh_verify(public_key, 32, hash, 32, bytes, 3856);
+    const enum pali_slh_status status = (shake ? pali_slh_shake_verify : pali_slh_verify)(public_key, 32, hash, 32, bytes, 3856);
     if (status == PALI_SLH_OK) result = 1;
     else if (status == PALI_SLH_INVALID_SIGNATURE) result = 0;
   }

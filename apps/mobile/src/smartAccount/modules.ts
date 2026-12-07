@@ -2,6 +2,7 @@ import { AddressZero, getAddress, isHexString } from '../../../../source/utils/e
 import { encodeCompositeValidatorInitData, encodeEcdsaValidatorInitData, encodeSLHDSAValidatorInitData, getSmartAccountAuthHash, type SmartAccountExecution } from '../../../../source/utils/smartAccount/account.ts';
 import { encodeP256WebAuthnAuthData } from '../../../../source/utils/passkey/account.ts';
 import { getAvailablePaliModules } from '../../../../source/utils/smartAccount/capabilities.ts';
+import { getSmartAccountSlhParameterSet } from '../../../../source/utils/smartAccount/slhDeployment.ts';
 import { getPaliModuleAddress } from '../../../../source/utils/smartAccount/contracts.ts';
 import { buildCompositeValidatorExecutions, buildCustomValidatorInstallExecutions, buildValidatorUninstallExecutions, canRemoveValidatorModule, type ValidatorModuleRemovalPolicy } from '../../../../source/utils/smartAccount/moduleCommands.ts';
 import { getInstalledValidatorModuleByAddress, listInstalledValidatorModules } from '../../../../source/utils/smartAccount/modules.ts';
@@ -107,7 +108,14 @@ function source(metadata: ISmartAccountMetadata, deploymentAdmission: NativeSmar
   const active = getInstalledValidatorModuleByAddress(metadata, auth.validator);
   if (!active || active.id !== (auth.module ?? auth.scheme) || (active.data ?? '0x').toLowerCase() !== auth.data.toLowerCase()) throw changed();
   const hash = getSmartAccountAuthHash(auth);
-  if (!metadata.isDeployed && (active.id === 'custom' || !metadata.deploymentAuth || getSmartAccountAuthHash(metadata.deploymentAuth) !== hash || getAddress(getPaliModuleAddress(metadata.chainId, active.id)) !== getAddress(active.address) || constructorData(active).toLowerCase() !== auth.data.toLowerCase())) throw changed();
+  if (!metadata.isDeployed) {
+    if (active.id === 'custom' || !metadata.deploymentAuth || getSmartAccountAuthHash(metadata.deploymentAuth) !== hash)
+      throw changed();
+    const recognized = active.id === 'slh-dsa'
+      ? getSmartAccountSlhParameterSet(metadata.chainId, active.address) === active.config.parameterSet
+      : getAddress(getPaliModuleAddress(metadata.chainId, active.id)) === getAddress(active.address);
+    if (!recognized || constructorData(active).toLowerCase() !== auth.data.toLowerCase()) throw changed();
+  }
   return { active, hash, module };
 }
 
