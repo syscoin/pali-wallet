@@ -16,8 +16,7 @@ const budget = {
   // The isolated device page loads only when a Ledger operation is requested.
   ledgerHost: 3100000,
   // Measured production package is 11.16 MB after removing private pools.
-  // Reserve the packaged SHAKE WASM and its loader.
-  package: 11250000 + 42727,
+  package: 11250000,
 };
 const allFiles = (root) =>
   fs.readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
