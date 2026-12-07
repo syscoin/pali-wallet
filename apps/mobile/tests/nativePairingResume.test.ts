@@ -111,7 +111,7 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
     presence: 'existing',
     backup: 'confirmed',
     account: ready
-      ? { address: '0x' + '11'.repeat(20), network: 'ethereum' }
+      ? { address: '0x' + '11'.repeat(20), network: 'syscoin-nevm' }
       : null,
     error: null,
   };
@@ -198,7 +198,7 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
     revision: 1,
     active: {
       accountId: infrastructure ? 'trezor:60:0' : smartAccount ? 'smart:60:0' : 'hd:60:0',
-      networkId: 'ethereum',
+      networkId: 'syscoin-nevm',
     },
     networks: networks.NATIVE_NETWORKS,
     utxoNetworks: [],
@@ -208,7 +208,7 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
         index: 0,
         slip44: 60,
         type: infrastructure ? 'Trezor' : smartAccount ? 'SmartAccount' : 'HDAccount',
-        ...(smartAccount ? { smartAccount: { isDeployed: false, localEcdsa: true, chainId: 1 } } : {}),
+        ...(smartAccount ? { smartAccount: { isDeployed: false, localEcdsa: true, chainId: 57 } } : {}),
         address: '0x' + '11'.repeat(20),
         label: 'Account 1',
       },
@@ -222,16 +222,16 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
       revision: snapshot.revision + 1,
       account:
         phase === 'ready'
-          ? { address: '0x' + '11'.repeat(20), network: 'ethereum' }
+          ? { address: '0x' + '11'.repeat(20), network: 'syscoin-nevm' }
           : null,
     };
     for (const listener of authorityListeners) listener(snapshot);
   };
   const controllers = {
     getNotificationChoices: () => [{ label: 'Account 1', networkName: 'Ethereum', symbol: 'ETH', scope: {
-      id: `native:${catalogue.active.accountId}:ethereum`, accountId: catalogue.active.accountId,
+      id: `native:${catalogue.active.accountId}:syscoin-nevm`, accountId: catalogue.active.accountId,
       accountType: smartAccount ? 'SmartAccount' : 'HDAccount', accountAddress: snapshot.account.address,
-      network: networks.getNativeNetwork('ethereum'), guardian: false,
+      network: networks.getNativeNetwork('syscoin-nevm'), guardian: false,
     } }],
     authentication: { isAnyPromptActive: () => promptActive, isActive: () => promptActive, cancel() { promptActive = false; } },
     authority: {
@@ -262,7 +262,7 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
         if (handoff || withAccounts) {
           const selected = catalogue.accounts.find(account => account.id === request.id)!;
           catalogue = { ...catalogue, revision: catalogue.revision + 1, active: { ...catalogue.active, accountId: request.id } };
-          snapshot = { ...snapshot, revision: snapshot.revision + 1, account: { address: selected.address, network: 'ethereum' } };
+          snapshot = { ...snapshot, revision: snapshot.revision + 1, account: { address: selected.address, network: 'syscoin-nevm' } };
           for (const listener of authorityListeners) listener(snapshot);
         }
       },
@@ -598,7 +598,7 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
     },
     ready: () => change('ready'),
     readyAtRevision(revision: number) {
-      snapshot = { ...snapshot, phase: 'ready', revision, account: { address: '0x' + '11'.repeat(20), network: 'ethereum' } };
+      snapshot = { ...snapshot, phase: 'ready', revision, account: { address: '0x' + '11'.repeat(20), network: 'syscoin-nevm' } };
       for (const listener of authorityListeners) listener(snapshot);
     },
     selectionCalls: () => selectionCalls,
@@ -808,7 +808,7 @@ test('viewing a completed deployment refreshes Wallet metadata and capabilities 
     result.props.onViewTransaction(hash);
     const activity = find(f.render(), node => node.type === 'AllNetworksActivity')!;
     assert.equal(activity.props.initialTarget.hash, hash);
-    assert.equal(activity.props.initialTarget.networkId, 'ethereum');
+    assert.equal(activity.props.initialTarget.networkId, 'syscoin-nevm');
     activity.props.onInitialTargetOpened();
     f.showWallet();
     const refreshed = find(f.render(), node => node.type === 'NativePortfolio')!;
@@ -878,7 +878,7 @@ test('controlled Smart accounts expose the existing guardian-status tool through
   assert.equal(tools.props.guardianRecovery.address, '0x' + '11'.repeat(20));
   await tools.props.guardianRecovery.read(new AbortController().signal, () => undefined);
   assert.equal(f.guardianReads(), 1);
-  assert.equal(tools.props.guardianRecovery.manage.chainId, 1);
+  assert.equal(tools.props.guardianRecovery.manage.chainId, 57);
   await tools.props.guardianRecovery.recovery.openRecoveryAlerts();
   assert.deepEqual(f.openedLinks(), [PALI_RECOVERY_ALERTS_URL]);
   const draft = { action: 'set', guardian: '0x' + '55'.repeat(20), delaySeconds: 259200, acknowledgedPendingOperationId: null };
@@ -970,10 +970,10 @@ test('saved recovery transaction handoff selects its payer and returns to the ve
     f.showTools();
     const initial = find(f.render(), node => node.type === 'RealTools')!.props.guardianRecovery;
     const hash = '0x' + 'aa'.repeat(32);
-    await initial.recovery.onActivity('hd:60:1', 1, hash);
+    await initial.recovery.onActivity('hd:60:1', 57, hash);
     const activity = find(f.render(), node => node.type === 'AllNetworksActivity');
     assert(activity);
-    assert.equal(activity.props.initialTarget.networkId, 'ethereum');
+    assert.equal(activity.props.initialTarget.networkId, 'syscoin-nevm');
     assert.equal(activity.props.initialTarget.hash, hash);
     const back = find(f.render(), node => node.props.title === 'Return to recovery');
     assert(back);
@@ -983,7 +983,7 @@ test('saved recovery transaction handoff selects its payer and returns to the ve
     assert.equal(tools.props.guardianRecovery.address, '0x' + '11'.repeat(20));
     assert.equal(tools.props.initialGuardianScope, tools.props.guardianRecovery.scope);
     assert.equal(f.recoveryOpens(), 0);
-    await assert.rejects(initial.recovery.onActivity('hd:60:1', 1, hash), /CANCELLED/);
+    await assert.rejects(initial.recovery.onActivity('hd:60:1', 57, hash), /CANCELLED/);
   } finally { f.dispose(); }
 });
 
@@ -1076,7 +1076,7 @@ test('Trezor Continue opens a fresh Smart review through a stable guarded opener
     portfolio.props.hardwareRequest.props.onResume();
     const trezor = f.render();
     assert.equal(trezor.type, 'NativeTrezor');
-    await trezor.props.onResumeSend(Object.freeze({kind: 'smart-operation', id: 'public-smart-resume', accountId: 'smart:60:0', networkId: 'ethereum'}));
+    await trezor.props.onResumeSend(Object.freeze({kind: 'smart-operation', id: 'public-smart-resume', accountId: 'smart:60:0', networkId: 'syscoin-nevm'}));
     assert.deepEqual(f.resumedSmart(), [], 'Continue changes only the public route');
     const route = f.render();
     assert.equal(route.type, 'NativeSmartAccountOperationRoute');
@@ -1101,7 +1101,7 @@ test('wallet background records the local Trezor departure before locking a resu
   const f = await mounted(true, true);
   try {
     find(f.render(), node => node.type === 'NativePortfolio')!.props.hardwareRequest.props.onResume();
-    await f.render().props.onResumeSend({kind: 'smart-operation', id: 'public-smart-resume', accountId: 'smart:60:0', networkId: 'ethereum'});
+    await f.render().props.onResumeSend({kind: 'smart-operation', id: 'public-smart-resume', accountId: 'smart:60:0', networkId: 'syscoin-nevm'});
     const route = f.render(), lifetime = new AbortController();
     await route.props.open(() => undefined, lifetime.signal, privateAuthentication.createNativePrivateAuthenticationScope());
     const offset = f.lifecycle().length;
@@ -1152,7 +1152,7 @@ test('Trezor infrastructure Continue opens only its dedicated fresh-review route
   try {
     find(f.render(), node => node.type === 'NativePortfolio')!.props.hardwareRequest.props.onResume();
     const trezor = f.render(); assert.equal(trezor.type, 'NativeTrezor');
-    await trezor.props.onResumeSend({ kind: 'infrastructure', id: 'infrastructure-suite-job', accountId: 'trezor:60:0', networkId: 'ethereum' });
+    await trezor.props.onResumeSend({ kind: 'infrastructure', id: 'infrastructure-suite-job', accountId: 'trezor:60:0', networkId: 'syscoin-nevm' });
     assert.deepEqual(f.resumedInfrastructure(), [], 'Continue only changes the route; no signing or host operation starts');
     const route = f.render();
     assert.equal(route.type, 'NativeInfrastructure');
@@ -1176,7 +1176,7 @@ test('wallet background captures the infrastructure Suite departure before lock 
   const f = await mounted(true, false, false, true, false, false, true);
   try {
     find(f.render(), node => node.type === 'NativePortfolio')!.props.hardwareRequest.props.onResume();
-    await f.render().props.onResumeSend({ kind: 'infrastructure', id: 'infrastructure-suite-job', accountId: 'trezor:60:0', networkId: 'ethereum' });
+    await f.render().props.onResumeSend({ kind: 'infrastructure', id: 'infrastructure-suite-job', accountId: 'trezor:60:0', networkId: 'syscoin-nevm' });
     const route = f.render(), lifetime = new AbortController();
     await route.props.open(lifetime.signal, () => undefined, privateAuthentication.createNativePrivateAuthenticationScope());
     const offset = f.lifecycle().length; f.background();
@@ -1287,7 +1287,7 @@ test('an infrastructure resume discriminator cannot route a selected software ac
   const f = await mounted(true, false, false);
   try {
     find(f.render(), node => node.type === 'NativePortfolio')!.props.hardwareRequest.props.onResume();
-    await assert.rejects(f.render().props.onResumeSend({ kind: 'infrastructure', id: 'forged-suite-job', accountId: 'hd:60:0', networkId: 'ethereum' }), /CANCELLED/);
+    await assert.rejects(f.render().props.onResumeSend({ kind: 'infrastructure', id: 'forged-suite-job', accountId: 'hd:60:0', networkId: 'syscoin-nevm' }), /CANCELLED/);
     assert.deepEqual(f.resumedInfrastructure(), []);
     assert.equal(f.render().type, 'NativeTrezor');
   } finally { f.dispose(); }
@@ -1307,14 +1307,14 @@ for (const action of ['speed-up', 'cancel', 'cancel-saved'] as const) test(`Smar
     assert.equal(review.type, 'NativeSend');
     assert.equal(review.props.replacement.mode, action); assert.equal(review.props.replacement.hash, hash);
     assert.equal(review.props.account.address, f.authoritySnapshot().account.address);
-    assert.equal(review.props.account.network, 'ethereum');
+    assert.equal(review.props.account.network, 'syscoin-nevm');
     assert.deepEqual(f.transferRequests(), []);
     assert.deepEqual(f.resumedSmart(), []);
     assert.deepEqual(f.authenticatorGuards(), []);
     assert.equal(f.viewAuthorizations(), 0);
     review.props.onViewTransaction(result);
     const completed = find(f.render(), node => node.type === 'AllNetworksActivity'); assert(completed);
-    assert.equal(completed.props.initialTarget.networkId, 'ethereum'); assert.equal(completed.props.initialTarget.hash, result);
+    assert.equal(completed.props.initialTarget.networkId, 'syscoin-nevm'); assert.equal(completed.props.initialTarget.hash, result);
     review.props.onViewTransaction(hash);
     assert.equal(find(f.render(), node => node.type === 'AllNetworksActivity')!.props.initialTarget.hash, result);
     f.background();
@@ -1416,11 +1416,11 @@ function notificationNavigationScreen(action: 'direct-send' | 'filtered-send' | 
     '../custody/testnetFaucet': { getTestnetFaucet: () => null },
     '../portfolio/nativePortfolio': { NativePortfolioController: class {
       subscribe = () => () => {}; getSnapshot = () => ({ status: 'available', account: { ...portfolio.props.source.getSnapshot().account, revision: 1 }, units: '1000000000000000000', updatedAt: null });
-      connect = () => () => {}; isCurrent = () => true; getUtxoNetwork = () => undefined; getNetworkRegistration = () => networks.getNativeNetwork('ethereum');
+      connect = () => () => {}; isCurrent = () => true; getUtxoNetwork = () => undefined; getNetworkRegistration = () => networks.getNativeNetwork('syscoin-nevm');
     } },
   });
   const screen = screenFixture(file, direct ? 'NativePortfolio' : 'NativeAccountOverview', imports);
-  const controller = { subscribe: () => () => {}, getSnapshot: () => ({ status: 'ready', filter: 'ethereum', choices: [choice], rows: [], currency: null }),
+  const controller = { subscribe: () => () => {}, getSnapshot: () => ({ status: 'ready', filter: 'syscoin-nevm', choices: [choice], rows: [], currency: null }),
     setCurrency() {}, connect: () => () => {}, cachedBalances: () => [] };
   let tree = screen.render(direct ? portfolio.props : { controller, portfolio: portfolio.props, selectNetwork: portfolio.props.selectNetwork,
     send: portfolio.props.sendFrom, navigateActivity: portfolio.props.navigateActivity });
@@ -1487,7 +1487,7 @@ for (const accountId of ['hd:60:0', 'hd:60:1']) for (const destination of ['deta
         await portfolio.props.navigateDetail(choice, false, undefined, () => {});
         const detail = find(f.render(), node => node.type === 'NativePortfolio')!.props.detail;
         assert.equal(detail.accountId, accountId);
-        assert.equal(detail.networkId, 'ethereum');
+        assert.equal(detail.networkId, 'syscoin-nevm');
         assert.equal(detail.receive, false);
       } else {
         await portfolio.props.navigateActivity(choice, () => {});
@@ -1525,7 +1525,7 @@ for (const stale of [false, true]) test(`Trezor external resume ${stale ? 'prese
     f.render().props.onManageHd();
     f.render().props.onTrezor();
     const trezor = f.render(); assert.equal(trezor.type, 'NativeTrezor');
-    pending = trezor.props.onResumeSend({ kind: 'external-signing', id: 'external-request', accountId: 'trezor:60:0', networkId: 'ethereum' });
+    pending = trezor.props.onResumeSend({ kind: 'external-signing', id: 'external-request', accountId: 'trezor:60:0', networkId: 'syscoin-nevm' });
     await settle();
     assert.deepEqual(f.externalResumes(), ['external-request']);
     if (stale) {
@@ -1557,7 +1557,7 @@ test('late Trezor external resume cannot close a newer visit under the same Acco
     f.render().props.onManageHd();
     f.render().props.onTrezor();
     const firstVisit = f.render(); assert.equal(firstVisit.type, 'NativeTrezor');
-    pending = firstVisit.props.onResumeSend({ kind: 'external-signing', id: 'external-request', accountId: 'trezor:60:0', networkId: 'ethereum' });
+    pending = firstVisit.props.onResumeSend({ kind: 'external-signing', id: 'external-request', accountId: 'trezor:60:0', networkId: 'syscoin-nevm' });
     await settle();
     assert.deepEqual(f.externalResumes(), ['external-request']);
     firstVisit.props.onBack();

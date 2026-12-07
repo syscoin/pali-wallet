@@ -28,7 +28,7 @@ const owner = wallet.address;
 const recipient = '0x1111111111111111111111111111111111111111';
 const contractAddress = '0x2222222222222222222222222222222222222222';
 const max = ((1n << 256n) - 1n).toString();
-const network = getNativeNetwork('ethereum');
+const network = getNativeNetwork('syscoin-nevm');
 const block = {
   number: '0x123',
   hash: '0x' + 'a'.repeat(64),
@@ -181,7 +181,7 @@ async function withController(
       Readonly<{ operation: string; phase: string; hash: string }>[];
   };
   const rpc = new NativeTransferRpc({
-    networkId: 'ethereum',
+    networkId: 'syscoin-nevm',
     fetch: async function fetchFixture(url, init): Promise<Response> {
       const request = JSON.parse(String(init.body));
       if (Array.isArray(request)) return Response.json(await Promise.all(request.map(async row => (await fetchFixture(url, { ...init, body: JSON.stringify(row) })).json())));
@@ -199,7 +199,7 @@ async function withController(
             preflight.resolve();
             await release.promise;
           }
-          result = '0x1';
+          result = '0x39';
           break;
         case 'eth_getBlockByNumber': {
           const hash = confirmed?.hash;
@@ -280,13 +280,13 @@ async function withController(
           if ((call.params[0] as { to: string }).to === recipient) {
             assert.deepEqual(call.params, [{
               from: owner, to: recipient, value: '0x1', data: '0x', type: '0x2', accessList: [],
-              chainId: '0x1', nonce: confirmed ? '0x1' : '0x0', maxFeePerGas: '0xfc', maxPriorityFeePerGas: '0x2',
+              chainId: '0x39', nonce: confirmed ? '0x1' : '0x0', maxFeePerGas: '0xfc', maxPriorityFeePerGas: '0x2',
             }, 'pending']);
             result = '0x5208';
           } else {
             assert.deepEqual(call.params, [{
               from: owner, to: contractAddress, value: '0x0', data: asset.data, type: '0x2', accessList: [],
-              chainId: '0x1', nonce: expectedEstimateNonce ?? pendingNonce ?? '0x0', maxFeePerGas: '0xfc', maxPriorityFeePerGas: '0x2',
+              chainId: '0x39', nonce: expectedEstimateNonce ?? pendingNonce ?? '0x0', maxFeePerGas: '0xfc', maxPriorityFeePerGas: '0x2',
             }, expectedEstimateTag]);
             result = '0x7530';
           }
@@ -436,7 +436,7 @@ async function reviewCollectible(transfers: NativeTransfers, asset: Case) {
   const review = snapshot.review!;
   assert.deepEqual(review.collectible, {
     kind: 'nft-transfer',
-    chainId: '1',
+    chainId: '57',
     from: owner,
     contractAddress,
     recipient,
@@ -521,7 +521,7 @@ for (const tokenStandard of ['ERC-721', 'ERC-1155'] as const) {
       assert.equal(calls.filter((call) => call.method === 'eth_estimateGas').length, 3);
       assert.equal(posted.length, 1);
       const expected = await wallet.signTransaction({
-        chainId: 1, type: 2, to: contractAddress, data: asset.data, value: 0, nonce: 0,
+        chainId: 57, type: 2, to: contractAddress, data: asset.data, value: 0, nonce: 0,
         gasLimit: 36000, maxFeePerGas: 252, maxPriorityFeePerGas: 2,
       });
       assert.equal(posted[0], expected);

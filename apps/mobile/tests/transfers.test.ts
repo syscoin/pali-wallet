@@ -38,7 +38,7 @@ function fixture(maximumAccountType?: 'HDAccount' | 'Imported' | 'Ledger' | 'Tre
     revision: 1,
     presence: 'existing',
     backup: 'confirmed',
-    account: { network: 'ethereum', address: wallet.address },
+    account: { network: 'syscoin-nevm', address: wallet.address },
     error: null,
   };
   const listeners = new Set<(state: CustodySnapshot) => void>();
@@ -79,7 +79,7 @@ function fixture(maximumAccountType?: 'HDAccount' | 'Imported' | 'Ledger' | 'Tre
     getSnapshot: () => state,
     ...(maximumAccountType ? { getCatalogue: () => ({ revision: 1,
       accounts: [{ id: 'maximum-payer', type: maximumAccountType, index: 0, slip44: 60, address: wallet.address, label: 'Maximum payer' }],
-      networks: [getNativeNetwork('ethereum')], utxoNetworks: [], active: { accountId: 'maximum-payer', networkId: 'ethereum' as const },
+      networks: [getNativeNetwork('syscoin-nevm')], utxoNetworks: [], active: { accountId: 'maximum-payer', networkId: 'syscoin-nevm' as const },
     }) } : {}),
     subscribe(listener: (state: CustodySnapshot) => void) {
       listeners.add(listener);
@@ -121,12 +121,12 @@ function fixture(maximumAccountType?: 'HDAccount' | 'Imported' | 'Ledger' | 'Tre
     isAuthenticationRefusal(error: unknown) { return !!error && typeof error === 'object' && authenticationRefusals.has(error); },
     evmSubmissionFailure,
     async replacementOriginal(hash: string, mode: 'cancel' | 'speed-up', guard: () => void) {
-      const retained = await signedRecords.readReplacement(signedRecordTestSession(guard), '1', wallet.address, hash, mode);
+      const retained = await signedRecords.readReplacement(signedRecordTestSession(guard), '57', wallet.address, hash, mode);
       guard();
       if (!retained?.binding || typeof retained.original.rawTransaction !== 'string') return null;
       return { rawTransaction: retained.original.rawTransaction, binding: retained.binding, rates: retained.rates };
     },
-    submit: submitFixtureEvmTransaction(signedRecords),
+    submit: submitFixtureEvmTransaction(signedRecords, getNativeNetwork('syscoin-nevm')),
     async token(contractAddress: string, guard: () => void) {
       guard();
       if (contractAddress === otherToken.contractAddress) return otherToken;
@@ -136,7 +136,7 @@ function fixture(maximumAccountType?: 'HDAccount' | 'Imported' | 'Ledger' | 'Tre
     async journal(guard: () => void) {
       guard();
       return { ...createNativeSignedRecordView(signedRecords, signedRecordTestSession(guard), '1'.repeat(64),
-        { index: 0, type: 'HDAccount', address: wallet.address }, getNativeNetwork('ethereum')) };
+        { index: 0, type: 'HDAccount', address: wallet.address }, getNativeNetwork('syscoin-nevm')) };
     },
     async sign(
       transaction: EvmUnsignedTransfer,
@@ -170,7 +170,7 @@ function fixture(maximumAccountType?: 'HDAccount' | 'Imported' | 'Ledger' | 'Tre
       };
     },
   };
-  const rpc = new NativeTransferRpc({ networkId: 'ethereum',
+  const rpc = new NativeTransferRpc({ networkId: 'syscoin-nevm',
     fetch: async function fetchFixture(_url, init): Promise<Response> {
       const request = JSON.parse(String(init.body));
       if (Array.isArray(request)) return Response.json(await Promise.all(request.map(async row => (await fetchFixture(_url, { ...init, body: JSON.stringify(row) })).json())));
@@ -185,7 +185,7 @@ function fixture(maximumAccountType?: 'HDAccount' | 'Imported' | 'Ledger' | 'Tre
       if (body.method === 'eth_chainId') {
         if (Object.keys(records).length > 0 && beforeBroadcastChainResponse)
           await beforeBroadcastChainResponse();
-        result = '0x1';
+        result = '0x39';
       }
       else if (body.method === 'eth_getCode')
         result = payerIsEoa && String(body.params[0]).toLowerCase() === wallet.address.toLowerCase() ? '0x' : '0x6000';
@@ -337,7 +337,7 @@ function fixture(maximumAccountType?: 'HDAccount' | 'Imported' | 'Ledger' | 'Tre
         ...state,
         phase: 'ready',
         revision: state.revision + 1,
-        account: { network: 'ethereum', address: wallet.address },
+        account: { network: 'syscoin-nevm', address: wallet.address },
       };
       for (const listener of listeners) listener(state);
     },
@@ -1057,7 +1057,7 @@ test('insufficient funds is reported without inventing a pending transaction', a
     });
     assert.equal(f.transfers.getSnapshot().hash, null);
     assert.equal(f.transfers.getSnapshot().phase, 'idle');
-    assert.match(f.transfers.getSnapshot().message ?? '', /Not enough ETH/);
+    assert.match(f.transfers.getSnapshot().message ?? '', /Not enough SYS/);
     assert.equal(f.broadcasts.length, 0);
   } finally {
     f.close();
