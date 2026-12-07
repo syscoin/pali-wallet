@@ -34,7 +34,7 @@ export async function generateFreshP2mrHost(
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (
     bytesToHex(sha256(bytes)) !==
-    'f43ff7c67fcf558d3b09726f4aac5e994969fff9dba82b1a47668cfc69e7a068'
+    'f64e216d9bf76a961507b1524d617e6eea2c65d59765aff8e69aa7f3ce0a119e'
   )
     throw Error('Unexpected private signer.');
   let c: Core | undefined = (await WebAssembly.instantiate(bytes)).instance

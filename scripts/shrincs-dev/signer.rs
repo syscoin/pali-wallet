@@ -1,7 +1,7 @@
 use shrincs::{keygen, sign, verify, PublicKey, SecretKey, Structure};
 use std::cell::RefCell;
 
-// This ABI is private to one short-lived Node process with a freshly generated test key.
+// Each instance owns its key and leaf reservations for one signing session.
 struct Session {
     key: SecretKey,
     public: PublicKey,
@@ -70,6 +70,17 @@ pub extern "C" fn public_key() -> *const u8 {
     SESSION.with_borrow(|s| s.as_ref().map_or(std::ptr::null(), |s| s.public.as_ptr()))
 }
 
+fn signature_length(leaf: Option<u64>) -> usize {
+    leaf.map_or(shrincs::params::SL_SIGNATURE_SIZE, |i| {
+        548 + 16 * i as usize
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn next_signature_length() -> usize {
+    SESSION.with_borrow(|session| session.as_ref().map_or(0, |s| signature_length(s.next)))
+}
+
 #[no_mangle]
 pub extern "C" fn reserve_signature() -> usize {
     SESSION.with_borrow_mut(|session| {
@@ -81,9 +92,7 @@ pub extern "C" fn reserve_signature() -> usize {
         // abandoned the transaction before hashing or signing.
         session.next = leaf.and_then(|i| (i < 2).then_some(i + 1));
         session.reservation = Some(leaf);
-        leaf.map_or(shrincs::params::SL_SIGNATURE_SIZE, |i| {
-            548 + 16 * i as usize
-        })
+        signature_length(leaf)
     })
 }
 

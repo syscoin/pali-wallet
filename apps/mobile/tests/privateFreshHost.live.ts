@@ -8,7 +8,10 @@ import { randomBytes, webcrypto } from 'node:crypto';
 import { chromium } from '@playwright/test';
 import { concat } from 'ethers';
 import { createRetainedPrivateSigner } from '../../../source/wallet/privateFreshCapability.ts';
-import { unlockPrivateProfile } from '../../../source/wallet/privateZksysProfile.ts';
+import {
+  preparePrivateOwnerSignature,
+  unlockPrivateProfile,
+} from '../../../source/wallet/privateZksysProfile.ts';
 import { execute } from './fixtures/sentryWorker.ts';
 import type { RunSentryCrypto } from '../../../source/wallet/sentryCryptoJobs.ts';
 const browser = await chromium.launch({ channel: 'chromium', headless: true });
@@ -37,10 +40,32 @@ try {
     authorization: concat([owner.salt, randomBytes(32)]),
   };
   assert.equal(await restored.reserve(0, owner.publicKey, null, tx), null);
-  const [a, b] = await Promise.all([
-    fresh.reserve(0, owner.publicKey, null, tx),
-    fresh.reserve(0, owner.publicKey, null, tx),
+  assert.equal((await fresh.owner(0)).nextSignatureBytes, 548);
+  const [a] = await Promise.all([
+    fresh.reserve(0, owner.publicKey, null, tx, 548),
+    assert.rejects(fresh.reserve(0, owner.publicKey, null, tx, 548)),
   ]);
+  const retained = await unlockPrivateProfile(
+    { ...host, createFresh: async () => fresh },
+    password,
+    ''
+  );
+  await assert.rejects(
+    preparePrivateOwnerSignature(
+      host,
+      retained,
+      0,
+      null,
+      tx,
+      async (limits) => {
+        assert.equal(limits.length, 1);
+        throw Error('Insufficient budget for the quoted leaf');
+      }
+    ),
+    /Insufficient budget/
+  );
+  assert.equal((await fresh.owner(0)).nextSignatureBytes, 564);
+  const b = await fresh.reserve(0, owner.publicKey, null, tx, 564);
   assert.equal(a?.length, 548);
   assert.equal(b?.length, 564);
   await assert.rejects(fresh.sign(a!));
@@ -62,6 +87,7 @@ try {
     { verified: true }
   );
   assert.deepEqual(await fresh.owner(0), {
+    nextSignatureBytes: 5777,
     publicKey: owner.publicKey,
     salt: owner.salt,
   });

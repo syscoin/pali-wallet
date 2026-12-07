@@ -12,6 +12,8 @@ git -C "$build/impl" apply "$here/grind-padding.patch"
 mkdir "$build/wrapper"
 cp "$here/Cargo.toml" "$here/Cargo.lock" "$build/wrapper/"
 cp "$1" "$build/wrapper/signer.rs"
+# Rust crate disambiguators in the WASM name section vary with the temporary checkout.
+export CARGO_PROFILE_RELEASE_STRIP=symbols
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="${CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS:-} --remap-path-prefix=$build=/shrincs-source"
 CARGO_TARGET_DIR="$build/target" cargo build --manifest-path "$build/wrapper/Cargo.toml" --locked --release --target wasm32-unknown-unknown
 cp "$build/target/wasm32-unknown-unknown/release/pali_shrincs_dev.wasm" "$2"

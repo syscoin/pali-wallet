@@ -38,12 +38,12 @@ test('oversize streaming reply is canceled before parsing or buffering to comple
 test('hiding the wallet retires the fresh host while its birth opening is pending', async () => {
   const {unlockPrivateProfile}=await import('../../../source/wallet/privateZksysProfile.ts');
   const lifetime=new AbortController();
-  let started!:()=>void,finish!:(v:{publicKey:string;salt:string})=>void,closed=false;
+  let started!:()=>void,finish!:(v:{publicKey:string;salt:string;nextSignatureBytes:number})=>void,closed=false;
   const pending=new Promise<void>(r=>{started=r});
-  const host={backup:'',close(){closed=true},owner:()=>{started();return new Promise<{publicKey:string;salt:string}>(r=>{finish=r})},reserve:async()=>null,sign:async()=>''};
+  const host={backup:'',close(){closed=true},owner:()=>{started();return new Promise<{publicKey:string;salt:string;nextSignatureBytes:number}>(r=>{finish=r})},reserve:async()=>null,sign:async()=>''};
   const creation=unlockPrivateProfile({crypto:webcrypto as unknown as Crypto,fetch,run:async()=>{throw Error()},signal:lifetime.signal,current(){if(lifetime.signal.aborted)throw Error('locked')},createFresh:async()=>host},'development-password','');
   await pending;lifetime.abort();assert.equal(closed,true);
-  finish({publicKey:'0x'+'12'.repeat(48),salt:'0x'+'34'.repeat(32)});
+  finish({nextSignatureBytes:548,publicKey:'0x'+'12'.repeat(48),salt:'0x'+'34'.repeat(32)});
   await assert.rejects(creation,/locked/);
 });
 

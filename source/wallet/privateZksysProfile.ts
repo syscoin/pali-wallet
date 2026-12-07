@@ -206,11 +206,12 @@ export async function unlockPrivateProfile(
         n: number,
         pk: string,
         installed: string | null,
-        tx: unknown
+        tx: unknown,
+        expectedLength?: number
       ) {
         if (!live) return null;
         const signer = live;
-        const r = await signer.reserve(n, pk, installed, tx);
+        const r = await signer.reserve(n, pk, installed, tx, expectedLength);
         host.current();
         check(r, 'Retained signer ended. Unlock the encrypted backup again.');
         return { ...r, sign: () => signer.sign(r) };
@@ -270,16 +271,19 @@ export async function preparePrivateOwnerSignature(
   const key = sha256(current.publicKey);
   const gasFor = (signatureLength: number) =>
     ordinaryPaymentGasLimit(tx, key, 48 + signatureLength);
-  // Reject an impossible cap before consuming a one-shot leaf for the review.
-  if (checkFeeOptions) {
-    const options = 'sign' in current ? [5777] : [548, 564, 580, 5777];
-    await checkFeeOptions(options.map(gasFor));
-  }
+  const expectedLength =
+    'nextSignatureBytes' in current ? current.nextSignatureBytes : 5777;
+  check(
+    [548, 564, 580, 5777].includes(expectedLength),
+    'Unexpected next signature size.'
+  );
+  if (checkFeeOptions) await checkFeeOptions([gasFor(expectedLength)]);
   const reserved = await account.reserve(
     nonce,
     current.publicKey,
     installed,
-    tx
+    tx,
+    expectedLength
   );
   const signatureBytes = reserved?.length ?? 5777;
   const digest = signingHash(tx, key, 48 + signatureBytes).slice(2);

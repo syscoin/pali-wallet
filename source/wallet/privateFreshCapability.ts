@@ -7,12 +7,15 @@ export type FreshReservation = {
 export type RetainedPrivateSigner = {
   backup: string;
   close(): void;
-  owner(rotation: number): Promise<{ publicKey: string; salt: string }>;
+  owner(
+    rotation: number
+  ): Promise<{ nextSignatureBytes: number; publicKey: string; salt: string }>;
   reserve(
     rotation: number,
     publicKey: string,
     installed: string | null,
-    tx: unknown
+    tx: unknown,
+    expectedLength?: number
   ): Promise<FreshReservation | null>;
   sign(reservation: FreshReservation): Promise<string>;
 };
@@ -103,8 +106,14 @@ export async function createRetainedPrivateSigner(
     return {
       backup,
       owner: (rotation) => request('owner', { rotation }),
-      reserve: (rotation, publicKey, installed, tx) =>
-        request('reserve', { rotation, publicKey, installed, tx }),
+      reserve: (rotation, publicKey, installed, tx, expectedLength) =>
+        request('reserve', {
+          rotation,
+          publicKey,
+          installed,
+          tx,
+          expectedLength,
+        }),
       sign: (r: FreshReservation) =>
         request<string>('sign', { token: r.token, digest: r.digest }),
       close,

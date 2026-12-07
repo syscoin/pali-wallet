@@ -16,6 +16,7 @@ type Core = {
   initialize(f: number, domain: number, depth: number): number;
   input(): number;
   memory: WebAssembly.Memory;
+  next_signature_length(): number;
   public_key(): number;
   reserve_signature(): number;
   sign_digest(): number;
@@ -46,7 +47,7 @@ async function core(n: number, portable = false) {
     const bytes = new Uint8Array(await r.arrayBuffer());
     ensure(
       sha256(bytes) ===
-        '0xf43ff7c67fcf558d3b09726f4aac5e994969fff9dba82b1a47668cfc69e7a068'
+        '0xf64e216d9bf76a961507b1524d617e6eea2c65d59765aff8e69aa7f3ce0a119e'
     );
     return WebAssembly.compile(bytes);
   })();
@@ -91,12 +92,13 @@ async function handle(m: any) {
     const n = m.rotation;
     const c = await core(n, n > 2);
     return {
+      nextSignatureBytes: used >= 3 ? 5777 : c.next_signature_length(),
       publicKey: hexlify(new Uint8Array(c.memory.buffer, c.public_key(), 48)),
       salt: hexlify(hkdf(sha, root, profile, 'salt/' + n, 32)),
     };
   }
   if (m.op === 'reserve') {
-    // Invalidate the previous capability even if validation or hashing below fails.
+    // Discard an outstanding capability even when its replacement request fails.
     reservation = undefined;
     const n = m.rotation;
     ensure(
@@ -116,6 +118,11 @@ async function handle(m: any) {
         (n === 0
           ? '0x' + current.slice(-40) === m.tx.sender
           : current === m.installed)
+    );
+    // Another review may have moved the leaf while the node priced the call.
+    ensure(
+      m.expectedLength === undefined ||
+        m.expectedLength === c.next_signature_length()
     );
     if (!portable) used++;
     const length = c.reserve_signature();

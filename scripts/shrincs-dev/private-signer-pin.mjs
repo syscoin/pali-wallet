@@ -6,7 +6,7 @@ export async function loadPrivateSigner(path) {
   const bytes = await readFile(path);
   assert.equal(
     createHash('sha256').update(bytes).digest('hex'),
-    'f43ff7c67fcf558d3b09726f4aac5e994969fff9dba82b1a47668cfc69e7a068',
+    'f64e216d9bf76a961507b1524d617e6eea2c65d59765aff8e69aa7f3ce0a119e',
     'Private profiles require the reviewed Rust 1.97.1 signer build'
   );
   return WebAssembly.compile(bytes);
