@@ -20,6 +20,23 @@ with tempfile.TemporaryDirectory() as scratch:
                     '-Wall', '-Wextra', '-Werror', '-pthread', '-I', str(source),
                     *(str(source / (name + '.c')) for name in names), '-o', str(library)], check=True)
     engine = c.CDLL(str(library))
+
+# Without prototypes ctypes passes Python integers as C int, including the
+# size_t lengths spilled onto the stack by the Linux x86-64 calling convention.
+buffer = [c.c_void_p, c.c_size_t]
+prototypes = {
+    'pali_slh_shake_prelude': buffer * 4,
+    'pali_slh_shake_fors_tree': buffer * 2 + [c.c_uint32] + buffer,
+    'pali_slh_shake_finish': buffer * 7,
+    'pali_slh_shake_sign_cached': buffer * 5,
+    'pali_slh_shake_verify': buffer * 3,
+    'pali_slh_verify': buffer * 3,
+}
+for name, arguments in prototypes.items():
+    function = getattr(engine, name)
+    function.argtypes = arguments
+    function.restype = c.c_int
+
 record = (tests / 'fixtures/slh_dsa_shake_128_24_m0.bin').read_bytes()
 assert hashlib.sha256(record).hexdigest() == '00bd852c90faef3140b5c10684f3b03b87788256bed922f4509ded3027b13357'
 # Published deterministic test key from the PyCryptodome IPD corpus.
