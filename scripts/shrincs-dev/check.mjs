@@ -45,11 +45,12 @@ console.log('Matched stateful and stateless reference signatures across exhausti
 
 const args = process.argv.slice(3);
 const printFrames = args[0] === '--frame-vectors';
+const exportPrivate = args[0] === '--private-block-vectors';
 await testFramePayments(session, printFrames);
 await testOwnerPayments(session, printFrames);
-await testOwnerPayments(session, printFrames, true);
+await testOwnerPayments(session, printFrames, true, exportPrivate);
 await testP2mrPayments(module, await createDevelopmentSigners(module));
-const digests = printFrames ? args.slice(1) : args;
+const digests = printFrames || exportPrivate ? args.slice(1) : args;
 if (digests.some((digest) => !/^[0-9a-f]{64}$/i.test(digest))) {
   throw new Error('Expected 32-byte hexadecimal digests');
 }

@@ -63,7 +63,21 @@ export async function testFramePayments(session, printFrames) {
   console.log('Matched two EIP-8141 payment wire vectors and five changed signing digests.');
 }
 
-export async function testOwnerPayments(session, printFrames, metered = false) {
+// These roots and account reads come from zkOS's private tree replay. They
+// identify fixed development fixtures and carry no network finality.
+const privateParents = [
+  { root: '0xfbda60c819a8fd65c522ac677db60658bd5ef03b25075b13d126f59ceff58aa2',
+    nonce: 0, installed: null, balance: '1000000000000000000',
+    after: '0xf0ef2081a23be5d4db5a06e22ae417846880ec3559eb24957f7fbf387e3a7991',
+    balanceAfter: '999160254999160155', executionGas: 558225, stateGas: 281520 },
+  { root: '0xf0ef2081a23be5d4db5a06e22ae417846880ec3559eb24957f7fbf387e3a7991',
+    nonce: 1, installed: '0x0d76c29f39aa4f77d42f92f2d0137ef81d424e947790b8031ae25687fba92355',
+    balance: '999160254999160155',
+    after: '0xff6b7ad827064bae9b22cd50f340fbb8363f8c3fb6fd652a023493ee04b8a922',
+    balanceAfter: '998518365998518166', executionGas: 641889, stateGas: 0 },
+];
+
+export async function testOwnerPayments(session, printFrames, metered = false, exportPrivate = false) {
   const label = metered ? 'metered owner' : 'owner';
   const owners = [];
   for (let i = 0; i < 3; i++) {
@@ -80,7 +94,15 @@ export async function testOwnerPayments(session, printFrames, metered = false) {
     const sign = (account, salt, successor, current) => signOwnerPayment(tx, account, salt, successor, current);
     assert.throws(() => sign(owner.signer, next.salt, next, installed), /opening/);
     assert.throws(() => sign(owner.signer, owner.salt, owner, installed), /new owner/);
-    const signed = sign(owner.signer, owner.salt, next, installed);
+    const parent = metered ? privateParents[i] : undefined;
+    if (parent) {
+      assert.equal(parent.nonce, i);
+      assert.equal(parent.installed ?? undefined, installed);
+      if (i) assert.equal(parent.root, privateParents[i - 1].after);
+      const charged = BigInt(parent.executionGas + parent.stateGas) * (1n + tx.tip);
+      assert.equal(BigInt(parent.balance) - charged - tx.value, BigInt(parent.balanceAfter));
+    }
+    const signed = sign(owner.signer, owner.salt, next, parent ? parent.installed ?? undefined : installed);
     assert.equal(signed.current, target.current);
     assert.equal(signed.next, target.next);
     assert.equal(signed.digest, target.digest);
@@ -98,6 +120,9 @@ export async function testOwnerPayments(session, printFrames, metered = false) {
     assert.notEqual(changedDigest, signed.digest);
     assert.equal(owner.signer.verifyProof(getBytes(changedDigest), proof), false);
     assert.equal(ownerCommitment(tx.chainId, tx.nonce, owner.salt, owner.publicKey), signed.current);
+    if (exportPrivate && parent) console.log(JSON.stringify({
+      parent, sender: target.sender, next: signed.next, digest: signed.digest, id: signed.id, raw: signed.raw,
+    }));
     if (printFrames) console.log(JSON.stringify({
       ...target, raw: signed.raw, key, proof: hexlify(proof),
     }));

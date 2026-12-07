@@ -91,3 +91,11 @@ These builds use a separate extension ID or native application identifier.
 The test-coin registration is Syscoin regtest at `http://127.0.0.1:9130/`.
 Set its endpoint to your development Blockbook in the network editor if needed.
 The regular build uses Tanenbaum for that SLIP-44 account group.
+
+The development harness's `--private-block-vectors` option prints the two
+metered owner payments with the parent and post-state roots, account reads
+and charged gas from zkOS's `private_block_diffs_reopen_with_signed_successor`
+test. It verifies each signature, successor opening, transaction identifier
+and fee calculation before export. The roots apply to the fixed test ledger.
+A wallet signing for another ledger would need a trusted parent header and
+authenticated account/commitment state, including proof of absence at birth.
