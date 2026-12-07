@@ -47,6 +47,7 @@ const args = process.argv.slice(3);
 const printFrames = args[0] === '--frame-vectors';
 await testFramePayments(session, printFrames);
 await testOwnerPayments(session, printFrames);
+await testOwnerPayments(session, printFrames, true);
 await testP2mrPayments(module, await createDevelopmentSigners(module));
 const digests = printFrames ? args.slice(1) : args;
 if (digests.some((digest) => !/^[0-9a-f]{64}$/i.test(digest))) {

@@ -5,6 +5,7 @@ import {
   listSentryKeys,
   loadSentryKey,
 } from '../../../utils/sentry/keyStore';
+import { runSentryCrypto } from '../../../utils/sentry/workerClient';
 import { getSLHDSAStateStorageKey } from '../../../utils/slhDsa/constants';
 import { loadEncryptedSLHDSAState } from '../../../utils/slhDsa/state';
 import { assertCompleteHDAccountData } from '../../../wallet/accountRecords';
@@ -18,6 +19,7 @@ import {
   importedRecoveryStorageKey,
   snapshotImportedRecoveryEntry,
 } from '../../../wallet/importedAccountRecovery';
+import { bindRegtestShrincsPublicKey } from '../../../wallet/p2mrPaymentSigner';
 import {
   PRIVATE_VAULT_STORAGE_PREFIX,
   createPrivateVaultSession,
@@ -123,6 +125,8 @@ export async function prepareExtensionAccountRecovery(
       // This module is registered during worker installation. A nested SDK
       // chunk cannot first be loaded by importScripts after MV3 installation.
       loadSdk: async () => recoverySdk,
+      deriveRegtestShrincsPaymentPublicKey:
+        bindRegtestShrincsPublicKey(runSentryCrypto),
       validateRetained: async ({ keyring, profileId }) => {
         for (const [key, value] of Object.entries(before)) {
           assertCurrent();

@@ -1,3 +1,5 @@
+import { p2mrAddressChain } from '../shared/p2mrPublication.ts';
+
 import { isHexString } from './ethersV6Compat.ts';
 import type {
   IKeyringAccountState,
@@ -38,6 +40,9 @@ export const isAccountCompatibleWithNetwork = (
 
   if (network.kind === 'syscoin') {
     if (isHexString(account.address)) return false;
+    // Regtest and Tanenbaum share slip44, but their P2MR accounts commit to different networks.
+    const paymentChain = p2mrAddressChain(account.address);
+    if (paymentChain && paymentChain !== network.chainId) return false;
 
     // UTXO accounts are not interchangeable: a Bitcoin account (slip44 0)
     // must not appear on Syscoin (slip44 57), for example. Address-family-only

@@ -38,6 +38,23 @@ test('isolated payment signer returns a Core SHAKE-128s signature for the fixed 
   await assert.rejects(execute({ ...job, secretKey: SECRET.slice(0, -2) + '00' }), /SENTRY_EXECUTION_FAILED/);
 });
 
+test('isolated regtest SHRINCS accepts the fixed stateless profile', async () => {
+  const sequence = (n: number) => Buffer.from(Array.from({ length: n }, (_, i) => i)).toString('hex');
+  const secretKey = sequence(48);
+  const { publicKey } = await execute<{ publicKey: string }>({ type: 'deriveRegtestShrincsPayment', secretKey });
+  assert.equal(publicKey, '202122232425262728292a2b2c2d2e2f017bd5a63a0ec4689a6e7ab02a58182b070d7368ea55b5e417bf875eab1a7900');
+  const job = { type: 'signRegtestShrincsPayment', secretKey, digest: sequence(32) } as const;
+  const { signature } = await execute<{ signature: string }>(job);
+  assert.equal(signature.length, 5777 * 2);
+  assert.equal(createHash('sha256').update(Buffer.from(signature, 'hex')).digest('hex'),
+    '0ae7921f2b372e192921b480008f0f9ccee598ec82b279856be16c4ca222ec27');
+  const verify = { type: 'verifyRegtestShrincsPayment', publicKey, digest: job.digest, signature } as const;
+  assert.deepEqual(await execute(verify), { verified: true });
+  assert.deepEqual(await execute({ ...verify, digest: '00'.repeat(32) }), { verified: false });
+  assert.deepEqual(await execute({ ...verify, signature: '00' + signature.slice(2) }), { verified: false });
+  assert.throws(() => captureNativeSentryInput(JSON.stringify({ version: 1, kind: 'sentry', job: { ...job, counter: 0 } })));
+});
+
 test('exact production SDK worker performs real SHAKE key validation, service and management signatures off the caller thread', async () => {
   let ticks = 0;
   const heartbeat = setInterval(() => ticks++, 5);

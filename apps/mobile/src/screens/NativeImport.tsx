@@ -52,7 +52,7 @@ export function NativeImport({ imports, contextRevision, catalogueRevision, netw
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const extended = utxo && isUtxoAccountPrivateKey(privateKey.trim());
-  const paymentKey = utxo && privateKey.startsWith('syspqkey1:');
+  const paymentKey = utxo && (privateKey.startsWith('syspqkey1:') || privateKey.startsWith('sysshrincsdev1:'));
   const wifOptions = utxo && !extended && !paymentKey ? { utxoAddressType } : {};
   const scope = useRef(Object.freeze({ contextRevision, catalogueRevision }));
   const lifetime = useRef<{ mounted: boolean; request: number; working: boolean; abort: AbortController | null; authentication: NativePrivateAuthenticationScope | null }>({ mounted: false, request: 0, working: false, abort: null, authentication: null });
@@ -194,7 +194,7 @@ export function NativeImport({ imports, contextRevision, catalogueRevision, netw
             ))}</View>
           </View>}
           <Text style={styles.muted}>{utxo
-            ? [t('mobile.importAccount.utxoHint'), p2mrAvailable && 'P2MR (syspqkey1:…)'].filter(Boolean).join(' ')
+            ? [t('mobile.importAccount.utxoHint'), p2mrAvailable && 'P2MR'].filter(Boolean).join(' ')
             : t('mobile.importAccount.evmHint')}</Text>
         </>}
         {busy && <ActivityIndicator accessibilityLabel={address ? t('mobile.importAccount.importing') : t('mobile.importAccount.checking')} color={colors.pink} />}

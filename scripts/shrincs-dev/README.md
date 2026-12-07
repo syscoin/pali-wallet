@@ -72,3 +72,22 @@ spend. Each uses a fresh public key and salt. The caller of the template must
 supply the trusted installed commitment for a later spend. The harness checks
 the signatures and transaction IDs against the independent Python reference
 and outputs both full transactions with `--frame-vectors`.
+
+## Regtest wallet worker
+
+The extension and mobile payment workers use the same pinned SHA256 upstream
+source. Run `sh scripts/shrincs-dev/build-worker.sh` to regenerate their
+embedded WASM with Rust 1.97.1 and the wasm32-unknown-unknown target. The
+worker derives the 48-byte public key from a 48-byte seed using depth 8. It
+signs only the P2MR digest, verifies the resulting 5777-byte stateless
+signature and wipes the WASM memory after each job. Backups and seed-derived
+accounts can exist on several devices, so the shipping worker has no stateful
+signing interface. Regtest creation, receive publication and signing require
+the selected endpoint to report active SHRINCS rules for the next block.
+
+For normal wallet testing, set `EXPO_PUBLIC_PALI_SHRINCS_REGTEST=1` before
+building an unpacked MV3 extension or an Expo native development binary.
+These builds use a separate extension ID or native application identifier.
+The test-coin registration is Syscoin regtest at `http://127.0.0.1:9130/`.
+Set its endpoint to your development Blockbook in the network editor if needed.
+The regular build uses Tanenbaum for that SLIP-44 account group.

@@ -52,6 +52,19 @@ describe('isAccountCompatibleWithNetwork', () => {
     ).toBe(false);
   });
 
+  it('keeps witness-v2 accounts on their committed network when SLIP-44 is shared', () => {
+    const regtest = { ...utxoNetwork, chainId: 31337 };
+    const check = (address: string, network: INetwork) =>
+      isAccountCompatibleWithNetwork(
+        { address, slip44: 1 },
+        KeyringAccountType.Imported,
+        network
+      );
+    expect(check('bcrt1zexample', regtest)).toBe(true);
+    expect(check('bcrt1zexample', utxoNetwork)).toBe(false);
+    expect(check('tsys1zexample', regtest)).toBe(false);
+  });
+
   it('keeps EVM accounts out of UTXO account selection', () => {
     expect(
       isAccountCompatibleWithNetwork(

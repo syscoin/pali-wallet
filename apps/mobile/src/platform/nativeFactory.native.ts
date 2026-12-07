@@ -1,3 +1,4 @@
+import { bindRegtestShrincsPublicKey } from '../../../../source/wallet/p2mrPaymentSigner.ts';
 import { createNativePasskeyCapability, isNativePasskeyPromptActive } from './nativePasskeys';
 import { nativeActivityNotifications } from '../notifications/service';
 import { parseNativeAccountId } from '../custody/accountIdentity';
@@ -200,6 +201,7 @@ function factory(onStorageOpened?: (storage: OpenWalletStorage) => void, assertA
 /** Backend capability only; the recovery UI must own its lifecycle guard/disposal. */
 export function createNativeRecoveryCoordinator(controllers: ReturnType<typeof createNativeWalletControllers>) {
   return new NativeRecoveryCoordinator({ owner: controllers.authority,
+    deriveRegtestShrincsPaymentPublicKey: bindRegtestShrincsPublicKey(createNativeSentryCryptoExecutor()),
     async retireControllers() { controllers.authentication.cancel(); controllers.disposeTokens(); controllers.disposeTransfers(); controllers.keyExport.dispose(); controllers.backup.dispose(); await controllers.disposeConnections(); },
     ensureCryptoReady: async () => { await ensureNativeCryptoReady(); }, openStorage, assertActive: custodyGuard(), credentialPort: createNativeCredentialPort(), isAuthenticationActive: isNativeCredentialPromptActive });
 }

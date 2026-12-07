@@ -1,18 +1,18 @@
 import { PQ_FUNDING_VOTE_BYTES } from '@sidhujag/sysweb3-sentry/p2mr';
 
-import { isCoreOwnerBackup } from '../../shared/sentryOwnerBackup.ts';
 import { assertJsonTextBudget } from '../../shared/jsonTextBudget.ts';
+import { isCoreOwnerBackup } from '../../shared/sentryOwnerBackup.ts';
+import {
+  SENTRY_JOB_BYTES,
+  MAX_SENTRY_COLLATERAL_HEX_LENGTH,
+  sentryCollateralJobAllowance,
+} from '../../wallet/sentryCryptoJobs.ts';
 import {
   isAllowedSentryKeyRoleScheme,
   isSentryAuthorityKey,
 } from '../../wallet/sentryKeyVault.ts';
 
 import { PRIVATE_PROOF_JOB } from './nativeJobId.ts';
-import {
-  SENTRY_JOB_BYTES,
-  MAX_SENTRY_COLLATERAL_HEX_LENGTH,
-  sentryCollateralJobAllowance,
-} from '../../wallet/sentryCryptoJobs.ts';
 import type {
   SentryCryptoJob,
   SentryCryptoResult,
@@ -80,6 +80,9 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
     importOwnerMaster: ['type', 'secretKey', 'genesisHash'],
     deriveOwner: ['type', 'secretKey'],
     signPayment: ['type', 'secretKey', 'digest'],
+    verifyRegtestShrincsPayment: ['type', 'publicKey', 'digest', 'signature'],
+    signRegtestShrincsPayment: ['type', 'secretKey', 'digest'],
+    deriveRegtestShrincsPayment: ['type', 'secretKey'],
     sign: ['type', 'context', 'request', 'key'],
     signManagement: ['type', 'context', 'request', 'key', 'authorizationId'],
     signVote: ['type', 'context', 'request', 'key', 'proTxHash'],
@@ -126,6 +129,21 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
     (!hex(job.secretKey, 64) || !hex(job.digest, 32))
   )
     throw failed();
+  if (
+    job.type === 'verifyRegtestShrincsPayment' &&
+    (!hex(job.publicKey, 48) ||
+      !hex(job.digest, 32) ||
+      !hex(job.signature, 5777))
+  )
+    throw failed();
+  if (
+    (job.type === 'signRegtestShrincsPayment' ||
+      job.type === 'deriveRegtestShrincsPayment') &&
+    !hex(job.secretKey, 48)
+  )
+    throw failed();
+  if (job.type === 'signRegtestShrincsPayment' && !hex(job.digest, 32))
+    throw failed();
   if (job.type === 'deriveOwner') {
     if (!hex(job.secretKey, 64)) throw failed();
     if (
@@ -168,11 +186,29 @@ function assertResult(
   result: unknown,
   job: SentryCryptoJob
 ): asserts result is SentryCryptoResult {
-  if (job.type === 'signPayment') {
+  if (job.type === 'verifyRegtestShrincsPayment') {
+    if (
+      !object(result) ||
+      !exact(result, ['verified']) ||
+      typeof result.verified !== 'boolean'
+    )
+      throw failed();
+    return;
+  }
+  if (job.type === 'deriveRegtestShrincsPayment') {
+    if (
+      !object(result) ||
+      !exact(result, ['publicKey']) ||
+      !hex(result.publicKey, 48)
+    )
+      throw failed();
+    return;
+  }
+  if (job.type === 'signPayment' || job.type === 'signRegtestShrincsPayment') {
     if (
       !object(result) ||
       !exact(result, ['signature']) ||
-      !hex(result.signature, 7856)
+      !hex(result.signature, job.type === 'signPayment' ? 7856 : 5777)
     )
       throw failed();
     return;

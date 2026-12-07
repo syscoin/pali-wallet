@@ -72,7 +72,7 @@ const testNetworks = [
   { network: getUtxoNetwork('bitcoin'), type: 'HDAccount', spt: false, utxoAddressType: undefined, assetSpec: undefined },
   { network: litecoinRegistration, type: 'HDAccount', spt: false, utxoAddressType: undefined, assetSpec: undefined },
   { network: getUtxoNetwork('syscoin'), type: 'HDAccount', spt: true, utxoAddressType: undefined, assetSpec: undefined },
-  { network: getUtxoNetwork('utxo:5700'), type: 'Imported', spt: true, utxoAddressType: 'p2wpkh', assetSpec: undefined },
+  { network: getUtxoNetwork(process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' ? 'utxo:31337' : 'utxo:5700'), type: 'Imported', spt: true, utxoAddressType: 'p2wpkh', assetSpec: undefined },
   { network: getUtxoNetwork('syscoin'), type: 'Imported', spt: true, utxoAddressType: 'p2tr', assetSpec: undefined },
   { network: getUtxoNetwork('syscoin'), type: 'HDAccount', spt: true, utxoAddressType: undefined,
     assetSpec: { assetGuid: '123456', decimals: 3, symbol: 'THREE' } },
@@ -1699,7 +1699,8 @@ test('verified Bitcoin testnet conflict passes the existing Syscoin testnet name
 });
 
 test('native P2MR creation, protected export, reimport and ordinary payment use the selected Syscoin network', async (t) => {
-  const network = getUtxoNetwork('utxo:5700');
+  const shrincs = process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1';
+  const network = getUtxoNetwork(shrincs ? 'utxo:31337' : 'utxo:5700');
   const directory = await mkdtemp(join(tmpdir(), 'pali-native-payment-'));
   const file = join(directory, 'wallet.sqlite');
   let active = true;
@@ -1717,7 +1718,7 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
     if (path === '/api/v2/') {
       const status = metadata(network);
       body = { ...status, backend: { ...status.backend, blocks: 123,
-        p2mr: { genesisHash: network.genesisHash, nextBlockHeight: 124, preparationActive: active } } };
+        p2mr: { genesisHash: network.genesisHash, nextBlockHeight: 124, preparationActive: shrincs || active, shrincsPaymentActive: shrincs && active } } };
     } else if (path === '/api/v2/block-index/0') body = { blockHash: network.genesisHash };
     else if (path === '/api/v2/estimatefee/1') body = { result: '0.00001024' };
     else if (path === '/api/v2/utxo/' + address && previous)
@@ -1749,15 +1750,16 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
     request, owner.getSnapshot().revision, owner.getCatalogue()!.revision);
   await manage({ kind: 'create-p2mr', label: 'Payment' });
   address = owner.getSnapshot().account!.address;
-  assert.match(address, /^tsys1z/);
+  assert.match(address, shrincs ? /^bcrt1z/ : /^tsys1z/);
   const id = owner.getCatalogue()!.active.accountId;
   const paymentCommitmentFor = async (accountId: string) =>
     (await runtime.openConnectionHost()).context().accounts.find(account => account.id === accountId)?.paymentCommitment;
   const paymentCommitment = await paymentCommitmentFor(id);
-  assert.match(paymentCommitment!, /^[0-9a-f]{64}$/);
+  if (shrincs) assert.equal(paymentCommitment, undefined);
+  else assert.match(paymentCommitment!, /^[0-9a-f]{64}$/);
   const flow = new HdKeyExportFlow(owner, () => runtime.keyExport && testHdKeyExportRuntime(runtime.keyExport));
   const revealed = await flow.begin();
-  assert.match(revealed.privateKey, /^syspqkey1:[0-9a-f]{214}$/);
+  assert.match(revealed.privateKey, shrincs ? /^sysshrincsdev1:[0-9a-f]{104}$/ : /^syspqkey1:[0-9a-f]{214}$/);
   assert.equal(revealed.address, address);
   flow.dispose();
   assert(!JSON.stringify(await storage.recovery.readSnapshot()).includes(revealed.privateKey));
@@ -1793,6 +1795,6 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
   const signed = submitted as InstanceType<typeof bitcoin.Transaction> | undefined;
   assert(signed);
   assert.equal(result.txid, signed.getId());
-  assert.deepEqual(signed.ins[0]!.witness.map((item: Uint8Array) => item.length), [7856, 32, 68, 33]);
-  assert(BigInt(next.feeSatoshis) >= BigInt(signed.virtualSize()));
+  assert.deepEqual(signed.ins[0]!.witness.map((item: Uint8Array) => item.length), shrincs ? [5777, 48, 68, 33] : [7856, 32, 68, 33]);
+  assert(BigInt(next.feeSatoshis) >= BigInt(signed.virtualSize()), `fee ${next.feeSatoshis}, signed vsize ${signed.virtualSize()}`);
 });

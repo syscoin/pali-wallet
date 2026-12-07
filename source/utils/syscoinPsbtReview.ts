@@ -1,6 +1,9 @@
 import { bech32m } from 'bech32';
 
-import { p2mrPaymentNetwork } from '../shared/p2mrPaymentAddress.ts';
+import {
+  p2mrPaymentNetwork,
+  p2mrPaymentParameters,
+} from '../shared/p2mrPaymentAddress.ts';
 import { normalizeSyscoinTransactionType } from '../shared/utxoNativeAmounts.ts';
 
 import { formatSyscoinValue } from './formatSyscoinValue.ts';
@@ -87,10 +90,10 @@ export const getCanonicalOutputRecipient = (
   if (script && /^5220[0-9a-f]{64}$/i.test(script)) {
     const selected = p2mrPaymentNetwork(network);
     if (!selected) return undefined;
-    const expected = bech32m.encode(selected === 'mainnet' ? 'sys' : 'tsys', [
-      2,
-      ...bech32m.toWords(hexToBytes(script.slice(4))),
-    ]);
+    const expected = bech32m.encode(
+      p2mrPaymentParameters(selected).encoding.bech32Hrp,
+      [2, ...bech32m.toWords(hexToBytes(script.slice(4)))]
+    );
     return address === expected ? expected : undefined;
   }
   return [

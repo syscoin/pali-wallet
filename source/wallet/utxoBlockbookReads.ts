@@ -4,6 +4,7 @@ import {
   checkAborted,
   ResponseSizeLimitError,
 } from '../shared/boundedHttp.ts';
+import { REGTEST_SHRINCS_GENESIS } from '../shared/p2mrPaymentAddress.ts';
 import {
   UTXO_FUNDING_UNAVAILABLE,
   UTXO_REVIEW_FUNDING_CHANGED,
@@ -215,6 +216,13 @@ export function createOwnedUtxoBlockbookRead(
       throw new Error(
         'P2MR payment requires active PQ preparation on the selected network.'
       );
+    if (genesisHash === REGTEST_SHRINCS_GENESIS) {
+      return (
+        backend.chain === 'regtest' &&
+        rules.preparationActive === true &&
+        rules.shrincsPaymentActive === true
+      );
+    }
     return rules.preparationActive;
   }
 
@@ -225,7 +233,9 @@ export function createOwnedUtxoBlockbookRead(
     async assertP2MRPaymentActive(genesisHash: string) {
       if (!(await getP2MRPaymentActive(genesisHash)))
         throw new Error(
-          'P2MR payment requires active PQ preparation on the selected network.'
+          genesisHash === REGTEST_SHRINCS_GENESIS
+            ? 'Regtest SHRINCS payments are inactive on the selected endpoint.'
+            : 'P2MR payment requires active PQ preparation on the selected network.'
         );
     },
     async assertReviewedInputsAvailable(outpoints: readonly string[]) {

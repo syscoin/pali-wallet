@@ -5,7 +5,10 @@ import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 import { useLocation } from 'react-router-dom';
 
-import { hasBip84UtxoPrivateKeyPrefix } from '../../shared/utxoPrivateKey';
+import {
+  hasBip84UtxoPrivateKeyPrefix,
+  hasPaymentBackupPrefix,
+} from '../../shared/utxoPrivateKey';
 import { Button, PageActionFooter } from 'components/index';
 import { ImportedWalletSuccessfully } from 'components/Modal/WarningBaseModal';
 import { SecretQrImport } from 'components/SecretQrImport';
@@ -27,7 +30,7 @@ const ImportAccountView = () => {
     const prefix = privKey.substring(0, 4);
     return (
       !hasBip84UtxoPrivateKeyPrefix(privKey) &&
-      !privKey.startsWith('syspqkey1:') &&
+      !hasPaymentBackupPrefix(privKey) &&
       !['xprv', 'tprv'].includes(prefix) &&
       !privKey.startsWith('0x') &&
       !/^[0-9a-fA-F]{64}$/.test(privKey)
@@ -186,7 +189,7 @@ const ImportAccountView = () => {
               optionalLabel,
               isBitcoinBased &&
               !hasBip84UtxoPrivateKeyPrefix(inputValue) &&
-              !inputValue.startsWith('syspqkey1:')
+              !hasPaymentBackupPrefix(inputValue)
                 ? { utxoAddressType: selectedUtxoAddressType }
                 : undefined,
             ]
@@ -356,7 +359,7 @@ const ImportAccountView = () => {
                     );
                   }
                   if (!watchOnly) {
-                    if (value.startsWith('syspqkey1:')) {
+                    if (hasPaymentBackupPrefix(value)) {
                       try {
                         const preview = (await controllerEmitter(
                           ['wallet', 'previewP2MRPaymentBackup'],

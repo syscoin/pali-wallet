@@ -11,7 +11,7 @@ const yarnStanzas = manager === 'yarn'
   ? readFileSync(resolve(__dirname, '../../yarn.lock'), 'utf8').split(/\n\s*\n/)
   : [];
 
-for (const name of ['sysweb3-sentry', 'sysweb3-utils', 'sysweb3-keyring']) {
+for (const name of ['sysweb3-network', 'sysweb3-sentry', 'sysweb3-utils', 'sysweb3-keyring']) {
   const packageName = '@sidhujag/' + name;
   const { version, integrity } = lock.packages['node_modules/' + packageName];
   const tarballName = name + '-' + version + '.tgz';

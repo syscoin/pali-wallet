@@ -1,4 +1,5 @@
-import { signP2MRPaymentInWorker } from './p2mrPaymentWasm.ts';
+import { sha256 } from '@noble/hashes/sha256';
+import { bytesToHex } from '@noble/hashes/utils';
 import {
   importSentryAuthorityKey,
   isSentryOwnerDraft,
@@ -15,14 +16,12 @@ import {
   verifySentryOperation,
   verifySentryManagementOperation,
 } from '@sidhujag/sysweb3-sentry';
-
 import {
   deriveSentryOwnerKey,
   sentryP2MRRoot,
 } from '@sidhujag/sysweb3-sentry/p2mr';
-import { sha256 } from '@noble/hashes/sha256';
-import { bytesToHex } from '@noble/hashes/utils';
 
+import { assertSynchronousEvmFeeGuard } from '../shared/evmFeeGuard.ts';
 import {
   CORE_OWNER_PREFIX,
   CORE_OWNER_MASTER_OFFSET,
@@ -30,8 +29,12 @@ import {
   CORE_OWNER_PATH_BYTES,
   isCoreOwnerBackup,
 } from '../shared/sentryOwnerBackup.ts';
-import { assertSynchronousEvmFeeGuard } from '../shared/evmFeeGuard.ts';
 
+import { signP2MRPaymentInWorker } from './p2mrPaymentWasm.ts';
+import {
+  regtestShrincsPaymentInWorker,
+  verifyRegtestShrincsInWorker,
+} from './regtestShrincsPayment.ts';
 import type {
   SentryCryptoJob,
   SentryCryptoResult,
@@ -131,6 +134,27 @@ export async function executeSentryCryptoJob<T extends SentryCryptoResult>(
   };
   check();
   try {
+    if (job.type === 'verifyRegtestShrincsPayment') {
+      return complete({
+        verified: await verifyRegtestShrincsInWorker(
+          job.publicKey,
+          job.digest,
+          job.signature
+        ),
+      });
+    }
+    if (job.type === 'deriveRegtestShrincsPayment') {
+      const { publicKey } = await regtestShrincsPaymentInWorker(job.secretKey);
+      return complete({ publicKey });
+    }
+    if (job.type === 'signRegtestShrincsPayment') {
+      const { signature } = await regtestShrincsPaymentInWorker(
+        job.secretKey,
+        job.digest
+      );
+      if (!signature) throw new Error('Regtest payment signing failed');
+      return complete({ signature });
+    }
     if (job.type === 'signPayment') {
       return complete({
         signature: await signP2MRPaymentInWorker(job.secretKey, job.digest),

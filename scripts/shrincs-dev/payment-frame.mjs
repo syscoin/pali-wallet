@@ -25,7 +25,7 @@ function paymentFields(payment, proofData) {
   }
   return [uint(chainId), uint(nonce), sender, [
     [uint(3), empty, verifier, [uint(500000), empty], empty, proofData],
-    [uint(1), uint(3), empty, [uint(65536), empty], empty, payment.authorization ?? empty],
+    [uint(1), uint(3), empty, [uint(65536), uint(payment.verifyStateGas ?? 0n)], empty, payment.authorization ?? empty],
     [uint(2), empty, recipient, [uint(65536), uint(183600)], uint(value), calldata],
   ], [uint(maxFee), uint(tip)], []];
 }

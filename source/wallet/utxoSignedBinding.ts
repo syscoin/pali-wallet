@@ -3,6 +3,7 @@ import { getNetworkConfig } from '@sidhujag/sysweb3-network/cjs/networks.js';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 import { coinSelect } from 'syscointx-js';
 
+import { p2mrPaymentParameters } from '../shared/p2mrPaymentAddress.ts';
 import { SENTRY_NETWORKS } from '../shared/sentryNetworks.ts';
 import { supportsSptUtxoChain } from '../shared/sptInventory.ts';
 import { assertUtxoSoftwareSpend } from '../shared/utxoSoftwareCustody.ts';
@@ -418,7 +419,8 @@ export async function prepareUtxoSignedBinding(
     if (
       intent.kind !== 'native' ||
       !paymentChain ||
-      SENTRY_NETWORKS[paymentChain].genesisHash !== scope.network.genesisHash ||
+      p2mrPaymentParameters(paymentChain).genesisHash !==
+        scope.network.genesisHash ||
       !ports.assertP2MRPaymentActive
     )
       throw new Error(

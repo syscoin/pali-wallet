@@ -1,3 +1,4 @@
+import { REGTEST_SHRINCS_GENESIS } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import isEqual from 'lodash/isEqual.js';
 import { createBoundedRpcFetch } from './boundedRpcFetch.ts';
 import { createSmartAccountInfrastructureReader } from '../../../../source/utils/smartAccount/infrastructureObservation.ts';
@@ -178,7 +179,7 @@ import { exactUtxoResponseFetch, verifySavedUtxoEndpoint, verifyUtxoRegistration
 import { createOwnedUtxoBlockbookRead } from '../../../../source/wallet/utxoBlockbookReads.ts';
 import type { UtxoActivityContext, UtxoActivitySource } from '../core/utxoActivity.ts';
 import type { UtxoBalance } from '../core/utxoBalanceReader.ts';
-import { previewP2MRPaymentBackup } from '@sidhujag/sysweb3-keyring/cjs/payment-p2mr.js';
+import { previewP2MRPaymentBackup, regtestShrincsDescriptor } from '@sidhujag/sysweb3-keyring/cjs/payment-p2mr.js';
 import { p2mrPaymentNetwork } from '../../../../source/utils/syscoinPsbtReview.ts';
 import { isP2MRPaymentAddress, findWifAddressType, normalizeUtxoAddress } from '../core/utxoAddresses.ts';
 import { parseUtxoPublicIdentifier, type UtxoPublicIdentifier } from '../core/utxoIdentifier.ts';
@@ -234,7 +235,7 @@ import { createSentryCollateralCoordinator } from '../../../../source/wallet/sen
 import { createNativeSentryCollateral, createNativeSentryNodeManagement, type NativeSentryNodeManagement } from './sentryNodeManagement.ts';
 import { createNativeSentryApprovals, createNativeSentryJsonReader, type NativeSentryApprovals } from './sentryApprovals.ts';
 import { createNativeSentryWalletAuthority } from './sentryWalletAuthority.ts';
-import { bindP2MRPaymentSigner } from '../../../../source/wallet/p2mrPaymentSigner.ts';
+import { bindP2MRPaymentSigner, bindRegtestShrincsPublicKey, bindRegtestShrincsPayment } from '../../../../source/wallet/p2mrPaymentSigner.ts';
 import type { RunSentryCrypto } from '../../../../source/wallet/sentryCryptoJobs.ts';
 import { createNativeHardwareDappSigning, type NativeHardwareDappAccount, type NativeHardwareDappSigning, type NativeHardwareDappSession } from '../hardware/dappSigning.ts';
 import { createOwnedKeyringTransfer } from '../hardware/ownedKeyringTransfer.ts';
@@ -555,7 +556,21 @@ export function createKeyringRuntimeFactory(
         const ledgerHost = createNativeLedgerHost(() => ledgerTransport);
         const openKeyring = (scope: State, trezorHost?: TrezorHost) => {
           const options = { captureEvmSubmission: null, secretLifetime: 'operation' as const,
-            signP2MRPayment: bindP2MRPaymentSigner(dependencies.runSentryCrypto) };
+            signP2MRPayment: bindP2MRPaymentSigner(dependencies.runSentryCrypto),
+            ...bindRegtestShrincsPayment(dependencies.runSentryCrypto, async (network, check) => {
+              const guard = () => {
+                check();
+                const active = scope.activeNetwork;
+                if (active.kind !== 'syscoin' || active.chainId !== 31337 || active.slip44 !== 1 ||
+                    network.kind !== active.kind || network.chainId !== active.chainId ||
+                    network.slip44 !== active.slip44 || network.url !== active.url)
+                  throw new KeyringRuntimeError('CANCELLED');
+              };
+              if (!dependencies.utxoFetch) throw new KeyringRuntimeError('NOT_READY');
+              const read = createOwnedUtxoBlockbookRead({ kind: 'status', url: network.url },
+                (contextReadLifetime ??= new AbortController()).signal, guard, dependencies.utxoFetch);
+              await read.assertP2MRPaymentActive(REGTEST_SHRINCS_GENESIS);
+            }) };
           const instance = new sdk.HostKeyring(host, options, () => {
             const hardware = sdk.createLedgerHardware(ledgerHost);
             if (!trezorHost) return hardware;
@@ -3488,7 +3503,9 @@ export function createKeyringRuntimeFactory(
                     await read.assertP2MRPaymentActive(network.genesisHash);
                     guard();
                     const next = await withSoftwareSecret('account-change', cancellation.signal, guard, async () => {
-                      const { backup, paymentDerivationIndex } = await keyring.generateP2MRPaymentBackup();
+                      const { backup, paymentDerivationIndex } = p2mrPaymentNetwork(network) === 'regtest'
+                        ? await keyring.generateRegtestShrincsPaymentBackup()
+                        : await keyring.generateP2MRPaymentBackup();
                       guard();
                       const prepared = await importAccountWithRecovery(keyring, {
                         secret: backup, label: request.label, network: { kind: 'syscoin', slip44: network.slip44 },
@@ -7489,7 +7506,9 @@ export function createKeyringRuntimeFactory(
                     return privateKey;
                   }
                   if (isP2MRPaymentAddress(scope.address, utxo)) {
-                    if (!isP2MRPaymentBackup(privateKey) || (await previewP2MRPaymentBackup(privateKey, sdkNetwork)).address !== scope.address)
+                    if (!isP2MRPaymentBackup(privateKey) || (privateKey.startsWith('sysshrincsdev1:')
+                      ? await regtestShrincsDescriptor(privateKey, sdkNetwork, { deriveRegtestShrincsPaymentPublicKey: bindRegtestShrincsPublicKey(dependencies.runSentryCrypto) }, check)
+                      : await previewP2MRPaymentBackup(privateKey, sdkNetwork)).address !== scope.address)
                       throw new KeyringRuntimeError('OPERATION_FAILED');
                     check();
                     return privateKey;

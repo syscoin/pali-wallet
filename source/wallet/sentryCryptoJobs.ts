@@ -1,3 +1,4 @@
+import type { SentryAuthorityKey } from './sentryKeyVault.ts';
 import type {
   SentryAuthorityRole,
   SentryAuthorityScheme,
@@ -16,15 +17,21 @@ import type {
   SentryManagementReview,
 } from '@sidhujag/sysweb3-sentry';
 
-import type { SentryAuthorityKey } from './sentryKeyVault.ts';
-
 export type SentryCryptoJob =
-  | { type: 'signPayment'; secretKey: string; digest: string }
-  | { type: 'importOwnerMaster'; secretKey: string; genesisHash: string }
   | {
-      type: 'deriveOwner';
+      digest: string;
+      publicKey: string;
+      signature: string;
+      type: 'verifyRegtestShrincsPayment';
+    }
+  | { secretKey: string; type: 'deriveRegtestShrincsPayment' }
+  | { digest: string; secretKey: string; type: 'signRegtestShrincsPayment' }
+  | { digest: string; secretKey: string; type: 'signPayment' }
+  | { genesisHash: string; secretKey: string; type: 'importOwnerMaster' }
+  | {
+      path?: { keyVersion: number; nonce: string; proTxHash: string };
       secretKey: string;
-      path?: { proTxHash: string; keyVersion: number; nonce: string };
+      type: 'deriveOwner';
     }
   | {
       context: SentryManagementContext;
@@ -66,6 +73,8 @@ export type SentryCryptoJob =
     };
 
 export type SentryCryptoResult =
+  | { verified: boolean }
+  | { publicKey: string }
   | { signature: string }
   | SentryAuthorityKey
   | SentryOperationResponse

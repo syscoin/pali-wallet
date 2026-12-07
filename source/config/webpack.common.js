@@ -223,6 +223,9 @@ module.exports = {
     }),
     new DefinePlugin({
       NODE_ENV: JSON.stringify(process.env.NODE_ENV),
+      'process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST': JSON.stringify(
+        process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' ? '1' : ''
+      ),
       'process.env.PALI_EXTENSION_CHANNEL': JSON.stringify(
         process.env.NODE_ENV === 'canary' ? 'canary' : 'stable'
       ),

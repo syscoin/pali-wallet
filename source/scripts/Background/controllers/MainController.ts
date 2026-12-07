@@ -1,7 +1,3 @@
-import { usesP2MRPaymentSigner } from '../../../shared/p2mrPaymentAddress';
-import { p2mrAddressChain } from '../../../shared/p2mrPublication';
-import { runSentryCrypto } from 'utils/sentry/workerClient';
-import { bindP2MRPaymentSigner } from '../../../wallet/p2mrPaymentSigner';
 // Removed unused import: ethErrors
 
 import {
@@ -126,6 +122,13 @@ import {
   readBlockbookNativeQuote,
 } from '../../../shared/nativeCoinQuotes';
 import { snapshotNftTransferIntent } from '../../../shared/nftTransfer';
+import { usesP2MRPaymentSigner } from '../../../shared/p2mrPaymentAddress';
+import {
+  REGTEST_SHRINCS_GENESIS,
+  p2mrPaymentNetwork,
+  p2mrPaymentParameters,
+} from '../../../shared/p2mrPaymentAddress';
+import { p2mrAddressChain } from '../../../shared/p2mrPublication';
 import { getPrivacyPoolActivity } from '../../../shared/privacyPoolActivity';
 import {
   capturePsbtEnvelope,
@@ -205,6 +208,10 @@ import {
   PasswordCooldownError,
   type LocalPasskeyController,
 } from '../../../wallet/localPasskeyTypes';
+import {
+  bindP2MRPaymentSigner,
+  bindRegtestShrincsPayment,
+} from '../../../wallet/p2mrPaymentSigner';
 import { createPrivateVaultSession } from '../../../wallet/privateVaultInspection';
 import {
   signVerifiedPsbt,
@@ -439,6 +446,7 @@ import {
 } from 'utils/sentry/collateral';
 import { isSentryTransactionVersion } from 'utils/sentry/feeAuthorization';
 import { getSentryNetwork, SENTRY_NETWORKS } from 'utils/sentry/network';
+import { runSentryCrypto } from 'utils/sentry/workerClient';
 import {
   getSLHDSASessionGeneration,
   assertSLHDSASessionGeneration,
@@ -3438,6 +3446,27 @@ class MainController {
     let controls: DeviceUnlockControls | undefined;
     const keyring = new KeyringManager(host, {
       signP2MRPayment: bindP2MRPaymentSigner(runSentryCrypto),
+      ...bindRegtestShrincsPayment(runSentryCrypto, async (network, check) => {
+        const guard = () => {
+          check();
+          const active = store.getState().vault.activeNetwork;
+          if (
+            active.kind !== 'syscoin' ||
+            active.chainId !== 31337 ||
+            active.slip44 !== 1 ||
+            network.kind !== active.kind ||
+            network.chainId !== active.chainId ||
+            network.slip44 !== active.slip44 ||
+            network.url !== active.url
+          )
+            throw new Error('Regtest SHRINCS network changed');
+        };
+        await this.withOwnedUtxoRead(
+          { kind: 'status', url: network.url },
+          guard,
+          (read) => read.assertP2MRPaymentActive(REGTEST_SHRINCS_GENESIS)
+        );
+      }),
       receiveDeviceUnlock: (value) => {
         controls = value;
       },
@@ -3812,7 +3841,9 @@ class MainController {
   public async previewP2MRPaymentBackup(encoded: string) {
     const { keyring, assertCurrent } = this.accountMutationContext();
     const network = store.getState().vault.activeNetwork;
-    const result = await keyring.previewP2MRPaymentBackup(encoded);
+    const result = encoded.startsWith('sysshrincsdev1:')
+      ? await keyring.previewRegtestShrincsPaymentBackup(encoded)
+      : await keyring.previewP2MRPaymentBackup(encoded);
     assertCurrent();
     if (store.getState().vault.activeNetwork !== network)
       throw new Error('Account import network changed. Please retry.');
@@ -8914,6 +8945,8 @@ class MainController {
   public async getP2MRPaymentActive(address?: string) {
     const { assertCurrent } = this.accountMutationContext();
     const network = store.getState().vault.activeNetwork;
+    if (network.kind !== INetworkType.Syscoin || !p2mrPaymentNetwork(network))
+      return false;
     if (
       address !== undefined &&
       (p2mrAddressChain(address) !== network.chainId ||
@@ -8931,7 +8964,9 @@ class MainController {
       guard,
       (read) =>
         read.getP2MRPaymentActive(
-          SENTRY_NETWORKS[getSentryNetwork(network)].genesisHash
+          p2mrPaymentNetwork(network) === 'regtest'
+            ? REGTEST_SHRINCS_GENESIS
+            : SENTRY_NETWORKS[getSentryNetwork(network)].genesisHash
         )
     );
   }
@@ -8955,11 +8990,15 @@ class MainController {
       checkImportContext,
       (read) =>
         read.assertP2MRPaymentActive(
-          SENTRY_NETWORKS[getSentryNetwork(network)].genesisHash
+          p2mrPaymentNetwork(network) === 'regtest'
+            ? REGTEST_SHRINCS_GENESIS
+            : SENTRY_NETWORKS[getSentryNetwork(network)].genesisHash
         )
     );
     const { backup, paymentDerivationIndex } =
-      await keyring.generateP2MRPaymentBackup();
+      p2mrPaymentNetwork(network) === 'regtest'
+        ? await keyring.generateRegtestShrincsPaymentBackup()
+        : await keyring.generateP2MRPaymentBackup();
     checkImportContext();
     const imported = await importAccountWithRecovery(
       keyring,
@@ -16837,9 +16876,7 @@ class MainController {
         selectedAccount?.isLedgerWallet !== true &&
         selectedAccount?.isTrezorWallet !== true
       ) {
-        const paymentNetwork =
-          (context.chainId === 57 && context.slip44 === 57) ||
-          (context.chainId === 5700 && context.slip44 === 1);
+        const paymentNetwork = p2mrPaymentNetwork(context);
         const ordinaryInputs = inputScripts.filter((script) => {
           if (
             !paymentNetwork ||
@@ -16853,7 +16890,8 @@ class MainController {
           );
           return (
             decoded.version !== 2 ||
-            decoded.prefix !== (context.chainId === 57 ? 'sys' : 'tsys') ||
+            decoded.prefix !==
+              p2mrPaymentParameters(paymentNetwork).encoding.bech32Hrp ||
             !Buffer.from(decoded.data).equals(Buffer.from(script.subarray(2)))
           );
         });

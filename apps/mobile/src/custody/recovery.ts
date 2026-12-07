@@ -41,6 +41,7 @@ type Dependencies = Readonly<{
   ensureCryptoReady(): Promise<void>;
   openStorage(): Promise<OpenWalletStorage>;
   loadSdk?: () => Promise<Sdk>;
+  deriveRegtestShrincsPaymentPublicKey?: (seed: string, check: () => void) => Promise<string>;
   monotonicMilliseconds?: () => number;
   assertActive?: () => void;
 }>;
@@ -209,6 +210,7 @@ export class NativeRecoveryCoordinator {
             assertCurrent: check,
             fingerprintPair: pair => port.fingerprintPair!(pair),
             loadSdk: async () => sdk,
+            deriveRegtestShrincsPaymentPublicKey: this.dependencies.deriveRegtestShrincsPaymentPublicKey,
             captureSession: (keyring) => {
               this.stage = keyring;
               return () => {

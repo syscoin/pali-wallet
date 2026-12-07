@@ -21,6 +21,28 @@
       "rawSha256": "0xd349dc1d4c5a280e20e5838042c62c3e842f8b2cdecb64a9298cdead4afc1581"
     }
   ],
+  "meteredOwnerVectors": [
+    {
+      "sender": "0xad690fcfc8b240fbb97c469b1fdfe1eb4aa01d8f",
+      "rotation": 0,
+      "salt": "0xd068cb1bcb22e5e4b2203d8cd10e69699df6dd741df5e67b697d1f187cb21596",
+      "current": "0x5ee569547813d15375412ad1ad690fcfc8b240fbb97c469b1fdfe1eb4aa01d8f",
+      "next": "0x0d76c29f39aa4f77d42f92f2d0137ef81d424e947790b8031ae25687fba92355",
+      "digest": "0x92da56671dbf0da36ebaee28552897b91b24351156ef0e6a58f1ff90e785aed3",
+      "id": "0x40c9e471f70eca589e682e46e6bbbdfd6f6b667047f995ba9daaa710ea641c10",
+      "rawSha256": "0x481edaeb9957047289ba0c6e7da6faa5f4fca8ed7a9c74d158c2b1f9d83af5b8"
+    },
+    {
+      "sender": "0xad690fcfc8b240fbb97c469b1fdfe1eb4aa01d8f",
+      "rotation": 1,
+      "salt": "0xf3139cd9d4716c24b734087da8102bd80673d5a01e8d1a0c62f0f83399389835",
+      "current": "0x0d76c29f39aa4f77d42f92f2d0137ef81d424e947790b8031ae25687fba92355",
+      "next": "0xbdedd0268cb4e10edc372bf5fd45678a93e9a35c78c5aa8f464dcae2acff5966",
+      "digest": "0x6284e369e5805cea765ef7391a3341a18d2b717e2ad0b4a26f96994abae75dff",
+      "id": "0x19433e4f4c379bd61fe8acaf360b812a305ad4abecd0319cf93572a8fb67999d",
+      "rawSha256": "0xe78f4a052dfd364b713bd2e2cc5ee70eeed0d8f71710e133efcea93160379d8a"
+    }
+  ],
   "publicKey": "0x505152535455565758595a5b5c5d5e5f3a1d23e71c2456e5bbcd997a62474c192b65995caf2dab164f257071c23848bc",
   "vectors": [
     {

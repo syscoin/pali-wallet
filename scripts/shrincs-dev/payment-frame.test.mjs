@@ -63,19 +63,20 @@ export async function testFramePayments(session, printFrames) {
   console.log('Matched two EIP-8141 payment wire vectors and five changed signing digests.');
 }
 
-export async function testOwnerPayments(session, printFrames) {
+export async function testOwnerPayments(session, printFrames, metered = false) {
+  const label = metered ? 'metered owner' : 'owner';
   const owners = [];
   for (let i = 0; i < 3; i++) {
-    const secret = createHash('sha384').update(`pali owner fixture ${i}`).digest();
+    const secret = createHash('sha384').update(`pali ${label} fixture ${i}`).digest();
     const signer = await session(secret, i !== 1);
-    const salt = createHash('sha256').update(`pali owner salt ${i}`).digest();
+    const salt = createHash('sha256').update(`pali ${label} salt ${i}`).digest();
     owners.push({ signer, salt, publicKey: signer.publicKey });
   }
   let installed;
-  for (const [i, target] of expected.ownerVectors.entries()) {
+  for (const [i, target] of (metered ? expected.meteredOwnerVectors : expected.ownerVectors).entries()) {
     const owner = owners[i];
     const next = owners[i + 1];
-    const tx = { ...payment, sender: target.sender, nonce: BigInt(i) };
+    const tx = { ...payment, sender: target.sender, nonce: BigInt(i), verifyStateGas: metered ? 183600n : 0n };
     const sign = (account, salt, successor, current) => signOwnerPayment(tx, account, salt, successor, current);
     assert.throws(() => sign(owner.signer, next.salt, next, installed), /opening/);
     assert.throws(() => sign(owner.signer, owner.salt, owner, installed), /new owner/);

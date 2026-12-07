@@ -2,6 +2,7 @@
 // Gate the whole prefix, including malformed stored addresses, before disclosure.
 export function p2mrAddressChain(address: unknown): number | undefined {
   if (typeof address !== 'string') return undefined;
+  if (/^bcrt1z/i.test(address)) return 31337;
   if (/^sys1z/i.test(address)) return 57;
   if (/^tsys1z/i.test(address)) return 5700;
   return undefined;
@@ -33,9 +34,9 @@ export function publishedP2MRAddress(value: unknown): string | undefined {
   }
   if (!value || typeof value !== 'object') return undefined;
   const account = value as {
+    accounts?: unknown;
     address?: unknown;
     xpub?: unknown;
-    accounts?: unknown;
   };
   for (const entry of [account.address, account.xpub]) {
     if (typeof entry === 'string' && p2mrAddressChain(entry)) return entry;

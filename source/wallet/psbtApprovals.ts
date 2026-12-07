@@ -3,6 +3,7 @@ import { utils as syscoinUtils } from 'syscoinjs-lib';
 import { utils as syscoinTransactionTypes } from 'syscointx-js';
 
 import { assertSynchronousEvmFeeGuard } from '../shared/evmFeeGuard.ts';
+import { p2mrPaymentParameters } from '../shared/p2mrPaymentAddress.ts';
 import {
   capturePsbtEnvelope,
   type PsbtEnvelope,
@@ -56,7 +57,6 @@ import {
   submitReviewedUtxo,
   type UtxoSubmissionDisposition,
 } from './utxoSubmission.ts';
-import { SENTRY_NETWORKS } from '../shared/sentryNetworks.ts';
 import type { ISyscoinTransactions } from '@sidhujag/sysweb3-keyring';
 import type { Psbt, Transaction } from 'bitcoinjs-lib';
 
@@ -294,7 +294,9 @@ export async function verifyPsbtEnvelope(
       throw new Error(
         'P2MR payment requires active PQ preparation on the selected network.'
       );
-    await read.assertP2MRPaymentActive(SENTRY_NETWORKS[selected].genesisHash);
+    await read.assertP2MRPaymentActive(
+      p2mrPaymentParameters(selected).genesisHash
+    );
     check();
   }
   if (usesP2MRInput) attachVerifiedP2MRParents(psbt, verifiedParents);

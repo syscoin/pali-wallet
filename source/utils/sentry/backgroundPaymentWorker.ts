@@ -11,7 +11,12 @@ export function runBackgroundPaymentWorker<T extends SentryCryptoResult>(
   assertCurrent: () => void
 ): Promise<T> {
   assertCurrent();
-  if (job.type !== 'signPayment')
+  if (
+    job.type !== 'signPayment' &&
+    job.type !== 'deriveRegtestShrincsPayment' &&
+    job.type !== 'signRegtestShrincsPayment' &&
+    job.type !== 'verifyRegtestShrincsPayment'
+  )
     throw new Error('Expected a P2MR payment job');
   if (active) throw new Error('A P2MR payment signature is in progress');
   return new Promise((resolve, reject) => {
