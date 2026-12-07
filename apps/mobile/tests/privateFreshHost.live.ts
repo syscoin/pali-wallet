@@ -1,78 +1,21 @@
 import { createRequire } from 'node:module';
 import { createFreshP2mrCustody } from '../../../source/wallet/freshP2mrCustody.ts';
 import { bindRegtestShrincsPayment } from '../../../source/wallet/p2mrPaymentSigner.ts';
-import { deliverFreshNativeReply } from '../src/crypto/freshNativeReply.ts';
+import { openFreshChannel } from './fixtures/freshNativeSigner.ts';
 // Runs the shipped, fixed native signing page with its native message contract.
 import assert from 'node:assert/strict';
 import { randomBytes, webcrypto } from 'node:crypto';
 import { chromium } from '@playwright/test';
 import { concat } from 'ethers';
-import { privateFreshUri } from '../src/crypto/privateFreshPage.generated.ts';
 import {
   createRetainedPrivateSigner,
-  type PrivateChannel,
 } from '../../../source/wallet/privateFreshCapability.ts';
 import { unlockPrivateProfile } from '../../../source/wallet/privateZksysProfile.ts';
 import { execute } from './fixtures/sentryWorker.ts';
 import type { RunSentryCrypto } from '../../../source/wallet/sentryCryptoJobs.ts';
 const browser = await chromium.launch({ channel: 'chromium', headless: true });
 try {
-  async function openChannel() {
-    const page = await browser.newPage();
-    const calls: string[] = [];
-    let ready!: () => void;
-    const boot = new Promise<void>((resolve) => {
-      ready = resolve;
-    });
-    const channel: PrivateChannel = {
-      onerror: () => {},
-      onmessage: null,
-      terminate() {
-        void page.close();
-      },
-      postMessage(data) {
-        const encoded = Buffer.from(
-          JSON.stringify(data, (_, v) =>
-            typeof v === 'bigint' ? v.toString() : v
-          )
-        ).toString('base64');
-        void page
-          .evaluate(
-            (encoded) => (window as any).paliFreshInput(encoded),
-            encoded
-          )
-          .catch(channel.onerror);
-      },
-    };
-    page.on('request', (r) => {
-      if (/^https?:/.test(r.url())) calls.push(r.url());
-    });
-    await page.exposeFunction('returnToMobile', (value: string) => {
-      deliverFreshNativeReply(
-        privateFreshUri,
-        { url: privateFreshUri, data: value },
-        { channel, ready, fail: () => channel.onerror() }
-      );
-    });
-    await page.addInitScript(() => {
-      (window as any).ReactNativeWebView = {
-        postMessage: (window as any).returnToMobile,
-      };
-    });
-    await page.goto(privateFreshUri);
-    await Promise.race([
-      boot,
-      new Promise((_, reject) => {
-        const timer = setTimeout(
-          () => reject(Error('Offline native signer did not start')),
-          8000
-        );
-        timer.unref();
-      }),
-    ]);
-    return { channel, calls };
-  }
-  const { channel, calls } = await openChannel();
+  const { channel, calls } = await openFreshChannel(browser);
   const password = randomBytes(24).toString('hex');
   const fresh = await createRetainedPrivateSigner(password, channel);
   const host = {
@@ -163,7 +106,7 @@ try {
   finish();
   await assert.rejects(enrollment, /enrollment ended/);
   const freshUtxo = createFreshP2mrCustody();
-  const { channel: paymentChannel } = await openChannel();
+  const { channel: paymentChannel } = await openFreshChannel(browser);
   const guard = () => {};
   const registration = {
     kind: 'syscoin',
