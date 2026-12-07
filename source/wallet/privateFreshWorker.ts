@@ -172,8 +172,9 @@ if (nativeBridge) {
         'maxFee',
         'tip',
         'verifyStateGas',
+        'sendExecutionGas',
       ])
-        m.tx[k] = BigInt(m.tx[k]);
+        if (m.tx[k] !== undefined) m.tx[k] = BigInt(m.tx[k]);
     enqueue(m);
   };
   reply({ ready: true });

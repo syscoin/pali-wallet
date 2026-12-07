@@ -12,6 +12,7 @@ import {
 
 import {
   ownerCommitment,
+  ordinaryPaymentGasLimit,
   signingHash,
   encodeSignedPayment,
 } from '../../scripts/shrincs-dev/payment-frame.mjs';
@@ -39,7 +40,7 @@ export type PrivateNativePost = (
   auth: string,
   body: string
 ) => Promise<{ auth: string; raw: string }>;
-type Host = {
+export type PrivateWalletHost = {
   createFresh?: (password: string) => Promise<Fresh>;
   crypto: Crypto;
   current: () => void;
@@ -57,10 +58,10 @@ const fields = [
   'profile',
   'sender',
 ];
-const random = (host: Host, length: number) =>
+const random = (host: PrivateWalletHost, length: number) =>
   host.crypto.getRandomValues(new Uint8Array(length));
 async function unlockPortableProfile(
-  host: Host,
+  host: PrivateWalletHost,
   password: string,
   backup: string
 ) {
@@ -158,7 +159,7 @@ async function unlockPortableProfile(
   }
 }
 export async function unlockPrivateProfile(
-  host: Host,
+  host: PrivateWalletHost,
   password: string,
   backup: string
 ) {
@@ -221,10 +222,117 @@ export async function unlockPrivateProfile(
     throw e;
   }
 }
-type Account = Awaited<ReturnType<typeof unlockPrivateProfile>>;
+export type PrivateWalletAccount = Awaited<
+  ReturnType<typeof unlockPrivateProfile>
+>;
+type OwnerPayment = {
+  calldata: string;
+  chainId: bigint;
+  maxFee: bigint;
+  nonce: bigint;
+  recipient: string;
+  sendExecutionGas?: bigint;
+  sender: string;
+  tip: bigint;
+  value: bigint;
+  verifyStateGas: bigint;
+};
+export async function preparePrivateOwnerSignature(
+  host: PrivateWalletHost,
+  account: PrivateWalletAccount,
+  nonce: number,
+  installed: string | null,
+  payment: OwnerPayment,
+  checkMinimumFee?: (gasLimit: bigint) => void
+) {
+  host.current();
+  const current = await account.owner(nonce),
+    next = await account.owner(nonce + 1);
+  const opening = ownerCommitment(
+    chain,
+    BigInt(nonce),
+    current.salt,
+    current.publicKey
+  );
+  check(
+    nonce === 0
+      ? installed === null && account.sender === '0x' + opening.slice(-40)
+      : opening === installed,
+    'Stored owner differs from this wallet.'
+  );
+  const successor = ownerCommitment(
+    chain,
+    BigInt(nonce + 1),
+    next.salt,
+    next.publicKey
+  );
+  const tx = { ...payment, authorization: concat([current.salt, successor]) };
+  const key = sha256(current.publicKey);
+  const gasFor = (signatureLength: number) =>
+    ordinaryPaymentGasLimit(tx, key, 48 + signatureLength);
+  // Reject an impossible cap before consuming a one-shot leaf for the review.
+  if (checkMinimumFee) checkMinimumFee(gasFor(548));
+  const reserved = await account.reserve(
+    nonce,
+    current.publicKey,
+    installed,
+    tx
+  );
+  const signatureBytes = reserved?.length ?? 5777;
+  const digest = signingHash(tx, key, 48 + signatureBytes).slice(2);
+  if (reserved)
+    check(
+      reserved.digest === digest,
+      'Retained signer digest differs from the reviewed payment.'
+    );
+  let used = false;
+  return {
+    successor,
+    signatureBytes,
+    gasLimit: gasFor(signatureBytes),
+    async sign() {
+      host.current();
+      check(!used, 'Signature approval already used.');
+      used = true;
+      const signature = reserved
+        ? await reserved.sign()
+        : await ('sign' in current && typeof current.sign === 'function'
+            ? current.sign(digest)
+            : Promise.reject(
+                Error(
+                  'Private signer ended. Unlock the encrypted backup again.'
+                )
+              ));
+      check(
+        signature.length === 2 * signatureBytes &&
+          (reserved || signature.startsWith('ff')),
+        'Unexpected private signature encoding.'
+      );
+      const { verified } = await host.run<{ verified: boolean }>(
+        {
+          type: 'verifyRegtestShrincsPayment',
+          domain: 'private-zksys',
+          publicKey: current.publicKey.slice(2),
+          signature,
+          digest,
+        },
+        host.current
+      );
+      check(verified, 'Private payment proof failed verification.');
+      const signed = encodeSignedPayment(
+        tx,
+        current.publicKey,
+        '0x' + signature
+      );
+      check(signed.digest === '0x' + digest, 'Private payment digest changed.');
+      host.current();
+      return signed;
+    },
+  };
+}
 export function pairPrivateProfile(
-  host: Host,
-  account: Account,
+  host: PrivateWalletHost,
+  account: PrivateWalletAccount,
   manifestText: string,
   port: string,
   key: string
@@ -384,27 +492,6 @@ export function pairPrivateProfile(
           before.block_gas_limit >= 1000000,
         'Unsupported private fee schedule or changing head.'
       );
-      const current = await account.owner(before.nonce),
-        next = await account.owner(before.nonce + 1);
-      const opening = ownerCommitment(
-        chain,
-        BigInt(before.nonce),
-        current.salt,
-        current.publicKey
-      );
-      check(
-        before.nonce === 0
-          ? before.commitment === null &&
-              account.sender === '0x' + opening.slice(-40)
-          : opening === before.commitment,
-        'Stored owner differs from this wallet.'
-      );
-      const successor = ownerCommitment(
-        chain,
-        BigInt(before.nonce + 1),
-        next.salt,
-        next.publicKey
-      );
       // The frame's maxFee caps the entire transaction. The priority fee is per gas.
       const tip = BigInt(1000000000),
         maxFee = BigInt(4000000),
@@ -419,24 +506,14 @@ export function pairPrivateProfile(
         maxFee,
         tip,
         verifyStateGas: BigInt(183600),
-        authorization: concat([current.salt, successor]),
       };
-      const reserved = await account.reserve(
-        before.nonce,
-        current.publicKey,
-        before.commitment,
-        tx
-      );
-      const signatureBytes = reserved?.length ?? 5777;
-      const digest = signingHash(
-        tx,
-        sha256(current.publicKey),
-        48 + signatureBytes
-      ).slice(2);
-      if (reserved)
-        check(
-          reserved.digest === digest,
-          'Retained signer digest differs from the reviewed payment.'
+      const { successor, signatureBytes, sign } =
+        await preparePrivateOwnerSignature(
+          host,
+          account,
+          before.nonce,
+          before.commitment,
+          tx
         );
       const summary = {
         sender: account.sender,
@@ -460,40 +537,7 @@ export function pairPrivateProfile(
             fresh.root === before.root,
             'Private chain advanced. Review again.'
           );
-          const signature = reserved
-            ? await reserved.sign()
-            : await ('sign' in current && typeof current.sign === 'function'
-                ? current.sign(digest)
-                : Promise.reject(
-                    Error(
-                      'Private signer ended. Unlock the encrypted backup again.'
-                    )
-                  ));
-          check(
-            signature.length === 2 * signatureBytes &&
-              (reserved || signature.startsWith('ff')),
-            'Unexpected private signature encoding.'
-          );
-          const { verified } = await host.run<{ verified: boolean }>(
-            {
-              type: 'verifyRegtestShrincsPayment',
-              domain: 'private-zksys',
-              publicKey: current.publicKey.slice(2),
-              signature,
-              digest,
-            },
-            host.current
-          );
-          check(verified, 'Private payment proof failed verification.');
-          const signed = encodeSignedPayment(
-            tx,
-            current.publicKey,
-            '0x' + signature
-          );
-          check(
-            signed.digest === '0x' + digest,
-            'Private payment digest changed.'
-          );
+          const signed = await sign();
           await onSigned?.(signed.id);
           host.current();
           const receipt = await call('zks_sendPrivatePayment', {

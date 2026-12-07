@@ -102,9 +102,7 @@ export default function PrivateZksysProfile({
             </>
           ) : (
             <>
-              {(
-                ['manifest', 'port', 'key', 'recipient', 'amount'] as const
-              ).map(field)}
+              {s.connectionFields.map(field)}
               {action('Review payment', () => void s.prepare())}
             </>
           )}
@@ -127,13 +125,21 @@ export default function PrivateZksysProfile({
             </div>
           ))}
           {s.lookupResult && <output>{s.lookupResult}</output>}
-          {s.receipt && (
-            <output>
-              Action {s.receipt.success ? 'succeeded' : 'reverted'} · Rotation{' '}
-              {s.receipt.rotation} · Fee {s.receipt.fee} · Transaction{' '}
-              {s.receipt.id} · Root {s.receipt.root}
-            </output>
-          )}
+          {s.receipt &&
+            ('pending' in s.receipt ? (
+              <output>
+                Submitted {s.receipt.id} · Awaiting a sealed receipt
+              </output>
+            ) : (
+              <output>
+                Action {s.receipt.success ? 'succeeded' : 'reverted'} · Rotation{' '}
+                {s.receipt.rotation} · Fee {s.receipt.fee} · Transaction{' '}
+                {s.receipt.id} ·{' '}
+                {'blockHash' in s.receipt
+                  ? 'Block ' + s.receipt.blockHash
+                  : 'Root ' + s.receipt.root}
+              </output>
+            ))}
           {action('Lock private account', s.lock)}
         </>
       )}

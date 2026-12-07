@@ -170,3 +170,22 @@ length are fixed before approval. Loss of the host, exhaustion, lock and backup
 restore leave only the official stateless signer. New reviews authenticate the
 owner opening regardless of signing mode. The extension and mobile regtest UTXO account creation screens also offer a fresh random payment key. The authenticated vault saves the separate imported-account recovery record before displaying the address. Export this payment key separately because a mnemonic cannot regenerate it. The original signer can use its first three leaves across transaction inputs. A restored wallet, an expired signing session or an exhausted key uses the 5,777-byte fallback. Phrase-backed accounts always use that fallback. Coin selection quotes the fee using full-size signatures, so a short witness can raise the effective fee rate. The reviewed transaction pays the quoted amount.
 The native host bundle is reproducible with `node scripts/shrincs-dev/build-fresh-native.cjs`.
+
+### Ordinary zkOS development node
+
+In the payment screen, paste the operator's approved ordinary-node descriptor into
+**Operator genesis JSON**. The descriptor identifies schema `ordinary-private-v1`,
+chain ID `0x7a69`, the version-zero Merkle state root, guest SHA-256 and profile
+marker. Enter the RPC port of the trusted local node. Pali checks these pins and
+reads the sender at a sealed block before review and again before signing.
+
+Enter the recipient, value and maximum total fee in base units. Use `0x` for a transfer
+or enter up to 512 bytes of contract call data. The review shows the bytes, SEND gas,
+priority fee, total fee cap and successor. Approval sends the signed envelope through
+`eth_sendRawTransaction`. Use **Check stored receipt** to distinguish a pending payment
+from a sealed success or revert. A sealed revert consumes the nonce and installs the successor.
+
+The node supplies block and receipt data over trusted loopback. The descriptor detects
+configuration mistakes. Another process listening on that port can report the same public
+descriptor. These private networks share a development chain ID. Transactions sign that
+chain ID. Use a separate account on each private genesis.

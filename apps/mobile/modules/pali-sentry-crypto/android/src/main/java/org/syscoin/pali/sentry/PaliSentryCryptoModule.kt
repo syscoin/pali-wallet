@@ -380,7 +380,7 @@ class PaliSentryCryptoModule : Module() {
     AsyncFunction("privateLoopbackPost") { port: Int, nonce: String, auth: String, body: String ->
       check(appContext.reactContext?.packageName == "com.paliwallet.mobile.regtest")
       require(port in 1..65535 && body.toByteArray().size <= 65536)
-      require(listOf(nonce, auth).all { it.matches(Regex("[0-9a-f]{64}")) })
+      require((nonce.isEmpty() && auth.isEmpty()) || listOf(nonce, auth).all { it.matches(Regex("[0-9a-f]{64}")) })
       val conn = java.net.URL("http://127.0.0.1:$port/").openConnection(java.net.Proxy.NO_PROXY) as java.net.HttpURLConnection
       val expiresAt = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30)
       val deadline = java.util.Timer(true)
@@ -394,8 +394,10 @@ class PaliSentryCryptoModule : Module() {
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
         conn.setRequestProperty("Accept-Encoding", "identity")
-        conn.setRequestProperty("X-Zks-Nonce", nonce)
-        conn.setRequestProperty("X-Zks-Auth", auth)
+        if (nonce.isNotEmpty()) {
+          conn.setRequestProperty("X-Zks-Nonce", nonce)
+          conn.setRequestProperty("X-Zks-Auth", auth)
+        }
         conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         check(conn.responseCode == 200 && conn.contentLengthLong <= 65536)
         val bytes = java.io.ByteArrayOutputStream()

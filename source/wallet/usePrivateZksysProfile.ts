@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { pairOrdinaryProfile, usesOrdinaryNode } from './ordinaryZksysProfile';
 import type { PrivateReceiptRef } from './privateReceiptJournal';
 import {
   pairPrivateProfile,
@@ -8,12 +9,16 @@ import {
 import type { RunSentryCrypto } from './sentryCryptoJobs';
 type Account = Awaited<ReturnType<typeof unlockPrivateProfile>>;
 type Review = Awaited<
-  ReturnType<ReturnType<typeof pairPrivateProfile>['review']>
+  ReturnType<
+    ReturnType<typeof pairPrivateProfile | typeof pairOrdinaryProfile>['review']
+  >
 >;
 type Receipt = Awaited<ReturnType<Review['confirm']>>;
 export type PrivateFields = {
   amount: string;
   backup: string;
+  calldata: string;
+  feeCap: string;
   key: string;
   manifest: string;
   password: string;
@@ -28,6 +33,8 @@ export const privateLabels: Record<keyof PrivateFields, string> = {
   key: 'Operator pairing key',
   recipient: 'Recipient',
   amount: 'Amount (base units)',
+  calldata: 'Contract call data (hex)',
+  feeCap: 'Maximum total fee (base units)',
 };
 const empty: PrivateFields = {
   backup: '',
@@ -37,6 +44,8 @@ const empty: PrivateFields = {
   key: '',
   recipient: '',
   amount: '',
+  calldata: '0x',
+  feeCap: '',
 };
 export function usePrivateZksysProfile(
   ports: () => Promise<{
@@ -142,8 +151,25 @@ export function usePrivateZksysProfile(
       }
     }
   };
+  const ordinary = usesOrdinaryNode(fields.manifest);
+  const pairWithNode = (
+    host: Parameters<typeof unlockPrivateProfile>[0],
+    a: Account
+  ) =>
+    ordinary
+      ? pairOrdinaryProfile(host, a, fields.manifest, fields.port)
+      : pairPrivateProfile(host, a, fields.manifest, fields.port, fields.key);
   return {
     fields,
+    connectionFields: (ordinary
+      ? ['manifest', 'port', 'recipient', 'amount', 'calldata', 'feeCap']
+      : [
+          'manifest',
+          'port',
+          'key',
+          'recipient',
+          'amount',
+        ]) as (keyof PrivateFields)[],
     account,
     review,
     receipt,
@@ -161,13 +187,7 @@ export function usePrivateZksysProfile(
       operation(async (host) => {
         if (!account) return;
         setLookupResult('');
-        const pair = pairPrivateProfile(
-          host,
-          account,
-          fields.manifest,
-          fields.port,
-          fields.key
-        );
+        const pair = pairWithNode(host, account);
         const selected =
           ref === 'legacy' ? { genesis: pair.genesis, id: legacyId } : ref;
         if (pair.genesis !== selected.genesis)
@@ -225,13 +245,12 @@ export function usePrivateZksysProfile(
         if (!account) return;
         setReceipt(undefined);
         setLookupResult('');
-        const r = await pairPrivateProfile(
-          host,
-          account,
-          fields.manifest,
-          fields.port,
-          fields.key
-        ).review(fields.recipient, fields.amount);
+        const r = await pairWithNode(host, account).review(
+          fields.recipient,
+          fields.amount,
+          fields.calldata,
+          fields.feeCap
+        );
         host.current();
         setReview(r);
       }),

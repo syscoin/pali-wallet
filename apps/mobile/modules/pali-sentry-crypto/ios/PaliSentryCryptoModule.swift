@@ -423,7 +423,7 @@ private final class PrivateLoopbackPost: NSObject, URLSessionDataDelegate, @unch
   init(_ promise: Promise) { self.promise = promise }
   func start(_ port: Int, _ nonce: String, _ proof: String, _ body: String) {
     guard Bundle.main.bundleIdentifier == "com.paliwallet.mobile.regtest", (1...65535).contains(port),
-          body.utf8.count <= 65536, [nonce, proof].allSatisfy({ $0.utf8.count == 64 && $0.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil }),
+          body.utf8.count <= 65536, ((nonce.isEmpty && proof.isEmpty) || [nonce, proof].allSatisfy({ $0.utf8.count == 64 && $0.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil })),
           let url = URL(string: "http://127.0.0.1:\(port)/") else {
       promise.reject("ERR_PRIVATE_RPC", "Invalid private request."); return
     }
@@ -431,8 +431,10 @@ private final class PrivateLoopbackPost: NSObject, URLSessionDataDelegate, @unch
     request.httpMethod = "POST"; request.httpBody = Data(body.utf8)
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-    request.setValue(nonce, forHTTPHeaderField: "X-Zks-Nonce")
-    request.setValue(proof, forHTTPHeaderField: "X-Zks-Auth")
+    if !nonce.isEmpty {
+      request.setValue(nonce, forHTTPHeaderField: "X-Zks-Nonce")
+      request.setValue(proof, forHTTPHeaderField: "X-Zks-Auth")
+    }
     let config = URLSessionConfiguration.ephemeral
     config.httpCookieStorage = nil; config.urlCredentialStorage = nil; config.urlCache = nil
     config.connectionProxyDictionary = [:]; config.timeoutIntervalForResource = 30

@@ -43,6 +43,22 @@ export function signingHash(payment, key, proofLength) {
   return keccak256(typed(paymentFields(payment, [claim, uint(proofLength)])));
 }
 
+// V32 converts the signed three-frame budgets to one gas limit. Proof contents are
+// elided, so their reserved length suffices to quote the limit before signing.
+export function ordinaryPaymentGasLimit(payment, key, proofLength) {
+  const frames = paymentFields(payment, concat([key, zeroMessage]))[3];
+  const fixedData = frames.map(frame => getBytes(frame[5]));
+  const dataBytes = proofLength + fixedData.reduce((sum, bytes) => sum + bytes.length, 0);
+  const tokens = 4 * proofLength + fixedData.reduce((sum, bytes) =>
+    sum + bytes.reduce((total, byte) => total + (byte === 0 ? 1 : 4), 0), 0);
+  const base = 12000 + 3 * 475 + (payment.value !== 0n && payment.recipient !== payment.sender ? 6000 : 0);
+  const limit = (encoded) => encoded === '0x' ? 0n : BigInt(encoded);
+  const budgets = (index) => frames.reduce((sum, frame) => sum + limit(frame[3][index]), 0n);
+  const execution = BigInt(base + 4 * tokens) + budgets(0);
+  const floor = BigInt(base + 64 * dataBytes);
+  return (execution > floor ? execution : floor) + budgets(1);
+}
+
 export function encodeSignedPayment(payment, publicKey, signature) {
   if (getBytes(publicKey).length !== 48) throw new Error('Expected 48-byte SHRINCS public key');
   const proof = concat([publicKey, signature]);
