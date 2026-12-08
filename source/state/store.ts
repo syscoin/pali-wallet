@@ -404,7 +404,8 @@ export function persistNetworkRemoval(
         }
       );
     if (retiringVault && retiredVault != null) {
-      const rootPublicIdentity = retiredVault.accounts?.HDAccount?.[0]?.xpub;
+      const root = retiredVault.accounts?.HDAccount?.[0];
+      const rootPublicIdentity = root?.paymentIdentity ?? root?.xpub;
       if (
         typeof rootPublicIdentity !== 'string' ||
         !rootPublicIdentity ||

@@ -18,7 +18,7 @@ import { getSyscoinActivityOperationAmount } from '../../../../source/shared/utx
 import { normalizeUtxoActivityParticipants } from '../../../../source/shared/utxoActivityParticipants.ts';
 import { assertJsonWorkBudget, measureJsonWorkBudget } from '../../../../source/utils/requestPayloadBudget.ts';
 import type { UtxoReplacementKind } from '../../../../source/wallet/utxoReplacement.ts';
-import { assertPublicWatchOnlyIdentifier } from '../../../../source/utils/watchOnlyIdentifier.ts';
+import { assertUtxoHistoryAccount } from './utxoIdentifier.ts';
 import { isNativeAccountId } from '../custody/accountIdentity.ts';
 import { assertBaseUnits } from './amounts.ts';
 import { normalizeUtxoAddress } from './utxoAddresses.ts';
@@ -171,8 +171,8 @@ export function createUtxoActivityReader(options: Readonly<{ fetch: UtxoFetch; t
     if (hasUtxoEndpointOverride(network) && typeof assertCurrent !== 'function') return fail('CHANGED');
     const owner = context(input.context, network), page = request.page, identifier = input.identifier, isAccount = input.isAccount;
     if (!Number.isSafeInteger(page) || page < 1 || typeof isAccount !== 'boolean') return fail();
-    if (isAccount) assertPublicWatchOnlyIdentifier(identifier);
-    else if (normalizeUtxoAddress(identifier, network) !== owner.address) return fail();
+    if (isAccount) assertUtxoHistoryAccount(identifier, network, owner.address, input.paymentWatchPages);
+    else if (input.paymentWatchPages?.length || normalizeUtxoAddress(identifier, network) !== owner.address) return fail();
     let workFailure: UtxoActivityError | null = null;
     const check = () => {
       checkActivityOwner(assertCurrent);

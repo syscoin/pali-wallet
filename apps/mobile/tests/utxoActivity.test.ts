@@ -63,6 +63,21 @@ for (const identifier of [XPUB, `sh(wpkh(${XPUB}/0/*))`]) test('canonical public
   assert.equal(f.calls[2], `/api/v2/xpub/${encodeURIComponent(parsed.identifier)}?details=txsummary&page=1&pageSize=20`);
   assert.ok(!JSON.stringify(page).includes(parsed.identifier)); assert.equal(page.context.address, parsed.address);
 });
+test('P2MR Activity reads the full public payment window only for its registered account and network', async () => {
+  const network = getUtxoNetwork('syscoin');
+  const descriptor = `p2mrw1:${network.genesisHash}:0:0:${'11'.repeat(32)}:${'22'.repeat(32)}`;
+  const { address } = parseUtxoPublicIdentifier(descriptor, network);
+  const activity = fixture({ network: 'syscoin', count: 1 });
+  const input = { identifier: descriptor, isAccount: true, context: { ...owner, networkId: network.id, address } };
+  const page = await read(activity, 1, input);
+  assert.equal(page.rows.length, 1);
+  assert.deepEqual(activity.calls.slice(2), [`/api/v2/xpub/${encodeURIComponent(descriptor)}?details=txsummary&page=1&pageSize=20`]);
+  const invalid = fixture({ network: 'syscoin' });
+  await assert.rejects(read(invalid, 1, { ...input, context: { ...input.context, address: SYS } }));
+  await assert.rejects(read(invalid, 1, { ...input, identifier: descriptor.replace(network.genesisHash, '00'.repeat(32)) }));
+  await assert.rejects(read(invalid, 1, { ...input, paymentWatchPages: ['private or malformed descriptor'] }));
+  assert.deepEqual(invalid.calls, []);
+});
 test('whole-account input/change ownership comes from shared Blockbook normalization', async () => {
   const f = fixture({ count: 1, replace(path, body) { if (path.includes('/address/')) { const row = body.transactions[0]; delete row.addressValueIn; delete row.addressValueOut; row.vin = [{ value: '1100000000', isOwn: true, addresses: ['unrendered-receive'] }]; row.vout[0].addresses = ['unrendered-change']; } return body; } });
   const [row] = (await read(f)).rows; assert.equal(row?.netUnits, '-1000000000'); assert.equal(row?.nativeTransfer?.amount, '900000000');

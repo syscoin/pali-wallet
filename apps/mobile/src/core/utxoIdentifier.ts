@@ -32,3 +32,17 @@ export function parseUtxoPublicIdentifier(value: unknown, scope: UtxoNetworkId |
   const address = normalizeUtxoAddress(deriveDescriptorAddress(input.includes('(') ? identifier : `wpkh(${identifier}/0/*)`, sdkNetwork), network);
   return Object.freeze({ kind: 'account', identifier, address });
 }
+
+/** Blockbook history accepts a public xpub, descriptor or the account’s initial P2MR window. */
+export function assertUtxoHistoryAccount(
+  identifier: string, network: UtxoNetwork, address: string, extraWindows: readonly string[] = [],
+): void {
+  if (identifier.startsWith('p2mrw1:')) {
+    if (parseUtxoPublicIdentifier(identifier, network).address !== address)
+      throw new Error('P2MR history account changed');
+    for (const descriptor of extraWindows) parsePaymentWindow(descriptor, network.genesisHash, network.addressNetwork.bech32);
+  } else {
+    if (extraWindows.length) throw new Error('Unexpected payment windows');
+    assertPublicWatchOnlyIdentifier(identifier);
+  }
+}
