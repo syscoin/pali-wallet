@@ -356,6 +356,77 @@ it('preserves the Syscoin asset funding envelope and checks its outpoints', asyn
   });
 });
 
+it('reads usage and balance in one bounded GET for the selected P2MR wallet', async () => {
+  const genesis =
+    '28a2c2d251f46fac05ade79085cbcb2ae4ec67ea24f1f1c7b40a348c00521194';
+  const page = `p2mrw1:${genesis}:0:0:${'11'.repeat(32)}:${'22'.repeat(32)}`;
+  const summary = { address: page, balance: '42' };
+  const fetch = jest.fn(async (source: string) =>
+    reply(source, JSON.stringify(summary))
+  );
+  const signal = new AbortController().signal;
+  const read = createOwnedUtxoBlockbookRead(
+    { ...scope, xpub: page },
+    signal,
+    () => undefined,
+    fetch
+  );
+  await expect(read.readPaymentWindowSummary(page)).resolves.toEqual(summary);
+  const path =
+    url +
+    '/api/v2/xpub/' +
+    encodeURIComponent(page) +
+    '?details=txids&tokens=used&page=1&pageSize=100';
+  expect(fetch.mock.calls.map(([request]) => request)).toEqual([path]);
+  const other = createOwnedUtxoBlockbookRead(
+    scope,
+    signal,
+    () => undefined,
+    fetch
+  );
+  await expect(other.readPaymentWindowSummary(page)).rejects.toThrow(
+    'P2MR HD wallet'
+  );
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('bounds each balance reply independently and keeps one discovery budget for the account', async () => {
+  const genesis =
+    '28a2c2d251f46fac05ade79085cbcb2ae4ec67ea24f1f1c7b40a348c00521194';
+  const page = (start: number) =>
+    `p2mrw1:${genesis}:${start}:${start}:${'11'.repeat(32)}:${'22'.repeat(32)}`;
+  const mib = 1024 * 1024;
+  let fields = {};
+  const fetch = jest.fn(async (source: string) => {
+    const address = decodeURIComponent(
+      new URL(source).pathname.split('/').at(-1)!
+    );
+    return reply(source, JSON.stringify({ address, ...fields }));
+  });
+  const read = createOwnedUtxoBlockbookRead(
+    { ...scope, xpub: page(0) },
+    new AbortController().signal,
+    () => undefined,
+    fetch
+  );
+  fields = { tokensAsset: ['a'.repeat(mib)] };
+  for (const start of [0, 20]) {
+    await expect(
+      read.readPaymentWindowSummary(page(start))
+    ).resolves.toHaveProperty('address', page(start));
+  }
+  fields = { tokensAsset: ['b'.repeat(2 * mib)] };
+  await expect(read.readPaymentWindowSummary(page(40))).rejects.toMatchObject({
+    name: 'ResponseSizeLimitError',
+  });
+  fields = { tokens: [{ name: 'c'.repeat(768 * 1024) }] };
+  await read.readPaymentWindowSummary(page(60));
+  await read.readPaymentWindowSummary(page(80));
+  await expect(read.readPaymentWindowSummary(page(100))).rejects.toMatchObject({
+    name: 'ResponseSizeLimitError',
+  });
+});
+
 it('requires the explicit SHRINCS capability on the next regtest block', async () => {
   const genesisHash =
     '28a2c2d251f46fac05ade79085cbcb2ae4ec67ea24f1f1c7b40a348c00521194';

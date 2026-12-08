@@ -5,8 +5,12 @@ import {
   cancelResponseBody,
   checkAborted,
   ResponseSizeLimitError,
+  utf8ByteLength,
 } from '../shared/boundedHttp.ts';
-import { REGTEST_SHRINCS_GENESIS } from '../shared/p2mrPaymentAddress.ts';
+import {
+  PAYMENT_WINDOW_SUMMARY_QUERY,
+  REGTEST_SHRINCS_GENESIS,
+} from '../shared/p2mrPaymentAddress.ts';
 import {
   UTXO_FUNDING_UNAVAILABLE,
   UTXO_REVIEW_FUNDING_CHANGED,
@@ -28,6 +32,7 @@ export type UtxoBlockbookReadScope =
     }>;
 
 const RESPONSE_BYTES = 1024 * 1024;
+const PAYMENT_SUMMARY_RESPONSE_BYTES = 2 * 1024 * 1024;
 const OPERATION_BYTES = RESPONSE_BYTES * 2;
 const READ_TIMEOUT_MS = 12_000;
 const FEE = '/api/v2/estimatefee/1';
@@ -127,13 +132,17 @@ export function createOwnedUtxoBlockbookRead(
   }
   const wallet = scope.kind === 'wallet';
   let consumed = 0;
+  const charge = (bytes: number) => {
+    consumed += bytes;
+    if (consumed > OPERATION_BYTES) throw new ResponseSizeLimitError();
+  };
   const check = () => {
     assertCurrent();
     checkAborted(signal);
   };
   check();
 
-  async function read(url: string, funding = false) {
+  async function read(url: string, purpose?: 'funding' | 'payment-summary') {
     const controller = new AbortController();
     const cancel = () => controller.abort();
     signal.addEventListener('abort', cancel, { once: true });
@@ -155,7 +164,7 @@ export function createOwnedUtxoBlockbookRead(
         check,
         deadline,
         true,
-        funding,
+        purpose === 'funding',
         wallet
       );
       check();
@@ -177,15 +186,14 @@ export function createOwnedUtxoBlockbookRead(
       const body = await boundedResponseText(
         response,
         controller.signal,
-        scope.kind === 'detail'
+        purpose === 'payment-summary'
+          ? PAYMENT_SUMMARY_RESPONSE_BYTES
+          : scope.kind === 'detail'
           ? UTXO_DETAIL_RESPONSE_BYTES
           : scope.kind === 'asset'
           ? 64 * 1024
           : RESPONSE_BYTES,
-        (bytes) => {
-          consumed += bytes;
-          if (consumed > OPERATION_BYTES) throw new ResponseSizeLimitError();
-        }
+        purpose === 'payment-summary' ? undefined : charge
       );
       check();
       return { body, status: response.status };
@@ -198,7 +206,7 @@ export function createOwnedUtxoBlockbookRead(
 
   async function readFunding(url: string) {
     try {
-      const { body, status } = await read(url, true);
+      const { body, status } = await read(url, 'funding');
       if (status === 200 && body !== null)
         return { body, outpoints: parseFundingOutpoints(body) };
     } catch {
@@ -267,6 +275,29 @@ export function createOwnedUtxoBlockbookRead(
   return Object.freeze({
     signal,
     authorizeP2MRWatchPage,
+    async readPaymentWindowSummary(descriptor: string): Promise<unknown> {
+      authorizeP2MRWatchPage(descriptor);
+      const { body, status } = await read(
+        base +
+          '/api/v2/xpub/' +
+          encodeURIComponent(descriptor) +
+          '?' +
+          PAYMENT_WINDOW_SUMMARY_QUERY,
+        'payment-summary'
+      );
+      check();
+      if (status !== 200 || body === null)
+        throw new Error('Blockbook payment window unavailable');
+      const summary = JSON.parse(body);
+      // Balance replies are bounded per page. Discovery also bounds the
+      // address and child records cumulatively across the account.
+      const discoveryBytes = utf8ByteLength(
+        JSON.stringify({ address: summary?.address, tokens: summary?.tokens })
+      );
+      if (discoveryBytes > RESPONSE_BYTES) throw new ResponseSizeLimitError();
+      charge(discoveryBytes);
+      return summary;
+    },
     paymentWatchPages: () => Array.from(paymentPages),
     ownsPaymentScript(script: Uint8Array, change = false) {
       if (script.length !== 34 || script[0] !== 0x52 || script[1] !== 0x20)
