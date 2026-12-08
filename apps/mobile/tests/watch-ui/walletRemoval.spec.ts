@@ -236,7 +236,7 @@ for (const nextId of ['hd:60:0', 'hd:60:1'] as const) {
     await button(page, 'Open wallet').click();
     await publicSession(page);
     const label = nextId === 'hd:60:0' ? 'Account 1' : 'Account 2';
-    await expect(page.getByText(`${label} · Ethereum`, { exact: true })).toBeVisible();
+    await expect(page.getByText(`${label} · Syscoin NEVM`, { exact: true })).toBeVisible();
     await expect.poll(() => selection(page)).toEqual({ kind: 'hd', id: nextId });
   });
 }

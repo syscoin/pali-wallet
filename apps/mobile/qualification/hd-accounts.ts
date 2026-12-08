@@ -69,7 +69,7 @@ export async function qualifyNativeHdAccounts(options: Readonly<{
   const guardFor = (address: string) => {
     const revision = authority.getSnapshot().revision;
     return () => requireEvidence(authority.getSnapshot().phase === 'ready' &&
-      authority.getSnapshot().revision === revision && authority.getSnapshot().account?.network === 'ethereum' && selected() === address);
+      authority.getSnapshot().revision === revision && authority.getSnapshot().account?.network === 'syscoin-nevm' && selected() === address);
   };
   const manage = (request: NativeAccountRequest) => authority.manageAccounts(
     request, authority.getSnapshot().revision, catalogue().revision
@@ -91,7 +91,7 @@ export async function qualifyNativeHdAccounts(options: Readonly<{
     requireEvidence(stored?.phase === 'attempted');
     const raw = stored.rawTransaction;
     const transaction = await inspectQualificationEoaEnvelope(transfer, stored, address, guard);
-    requireEvidence(transaction.chainId === 1n && transaction.nonce === 0 && transaction.value === 123n &&
+    requireEvidence(transaction.chainId === 57n && transaction.nonce === 0 && transaction.value === 123n &&
       transaction.gasLimit === 21000n && transaction.to === '0x1111111111111111111111111111111111111111' &&
       transaction.data === '0x' && transaction.maxFeePerGas === 3n && transaction.maxPriorityFeePerGas === 1n);
     // Compare the authenticated transaction view with its encrypted journal entry.
@@ -102,7 +102,7 @@ export async function qualifyNativeHdAccounts(options: Readonly<{
     const entry = row.entries.find((value) => value.hash === stored.hash);
     requireEvidence(row.version === 1 && row.entries.length >= 1 &&
       identity?.pairFingerprint === fingerprint && identity.walletBindingId === stored.scope.walletFingerprint &&
-      entry?.phase === 'attempted' && entry.chainId === '1' && entry.from === address.toLowerCase() && entry.nonce === 0 &&
+      entry?.phase === 'attempted' && entry.chainId === '57' && entry.from === address.toLowerCase() && entry.nonce === 0 &&
       entry.signer.id === index && entry.signer.type === 'HDAccount' &&
       (raw ? entry.payloadKind !== 'unsigned-eoa' && !row.raw?.includes(raw) :
         entry.payloadKind === 'unsigned-eoa' && !row.raw?.includes(transaction.unsignedSerialized)));
@@ -111,7 +111,7 @@ export async function qualifyNativeHdAccounts(options: Readonly<{
   const sign = async (address: string, index: number) => {
     const signed = await signQualificationTransfer(transfer, {
       type: 2, accessList: [], from: address, to: '0x1111111111111111111111111111111111111111',
-      chainId: '1', nonce: '0', value: '123', gasLimit: '21000', data: '0x',
+      chainId: '57', nonce: '0', value: '123', gasLimit: '21000', data: '0x',
       maxFeePerGas: '3', maxPriorityFeePerGas: '1',
     }, { assertCurrent: guardFor(address), signal: new AbortController().signal });
     const journal = await transfer.journal(guardFor(address));

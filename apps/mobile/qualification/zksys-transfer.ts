@@ -166,7 +166,7 @@ export async function qualifyNativeZksysTransfer(
   expect(
     second &&
       current().phase === 'ready' &&
-      current().account?.network === 'ethereum' &&
+      current().account?.network === 'syscoin-nevm' &&
       current().account?.address === second.address &&
       catalogue().active.accountId === second.id
   );
@@ -175,7 +175,7 @@ export async function qualifyNativeZksysTransfer(
     expect(
       current().phase === 'ready' &&
         current().revision === initialRevision &&
-        current().account?.network === 'ethereum' &&
+        current().account?.network === 'syscoin-nevm' &&
         catalogue().active.accountId === second.id
     );
   const fingerprint = await storage.getWalletFingerprint();
@@ -476,16 +476,16 @@ export async function qualifyNativeZksysTransfer(
       zksysRestoredFromJournal: phase === 'restart',
     });
     controller.dispose();
-    await check('native zkSYS restores HD1 Ethereum', async () => {
+    await check('native zkSYS restores HD1 Syscoin NEVM', async () => {
       await authority.selectNetwork(
-        'ethereum',
+        'syscoin-nevm',
         current().revision,
         catalogue().revision
       , () => {});
       await manage({ kind: 'select', id: second.id });
       expect(
         current().account?.address === second.address &&
-          current().account?.network === 'ethereum' &&
+          current().account?.network === 'syscoin-nevm' &&
           catalogue().active.accountId === second.id
       );
     });

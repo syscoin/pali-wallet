@@ -21,7 +21,7 @@ test('display currency saves explicitly and quotes never relabel the exact balan
   await expect(quote).toHaveText(/^≈ .+ USD$/);
   const exact = await page.getByTestId('native-portfolio-balance').textContent();
   expect(exact).toBe('≈18.446744');
-  await expect(page.getByLabel('Ethereum balance 18.446744073709551616 ETH', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Syscoin NEVM balance 18.446744073709551616 SYS', { exact: true })).toBeVisible();
   expect(await page.getByTestId('native-portfolio-balance').evaluate((node) => node.getBoundingClientRect().height <= Number.parseFloat(getComputedStyle(node).lineHeight) + 1)).toBe(true);
   const openCurrency = async () => { await tab('Settings').click(); await button(/^Display currency/).click(); };
   await openCurrency();
@@ -46,7 +46,7 @@ test('display currency saves explicitly and quotes never relabel the exact balan
   await expect(page.getByTestId('native-portfolio-balance')).toHaveText(exact!);
   await page.screenshot({ path: testInfo.outputPath('wallet-quote-320.png') });
   await page.clock.fastForward(300_001);
-  const expectedQuotes = ['usd', 'eur', 'eur'].map((code) => `https://api.coingecko.com/api/v3/simple/price?ids=ethereum&vs_currencies=${code}&include_24hr_change=true`);
+  const expectedQuotes = ['usd', 'eur', 'eur'].map((code) => `https://api.coingecko.com/api/v3/simple/price?ids=syscoin&vs_currencies=${code}&include_24hr_change=true`);
   await expect.poll(() => page.evaluate(() => window.__watchFixture.quotes())).toEqual(expectedQuotes);
   await expect(quote).toHaveText(/^≈ .+ EUR$/);
   await expect(page.getByTestId('native-portfolio-balance')).toHaveText(exact!);

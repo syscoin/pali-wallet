@@ -129,12 +129,12 @@ export async function qualifyNativeNevmTransfer(
   };
   const manage = (request: NativeAccountRequest) =>
     authority.manageAccounts(request, current().revision, catalogue().revision);
-  const selectNetwork = (id: 'ethereum' | 'syscoin-nevm-testnet') =>
+  const selectNetwork = (id: 'syscoin-nevm' | 'syscoin-nevm-testnet') =>
     authority.selectNetwork(id, current().revision, catalogue().revision, () => {});
   const guardFor = (
     id: string,
     address: string,
-    network: 'ethereum' | 'syscoin-nevm-testnet'
+    network: 'syscoin-nevm' | 'syscoin-nevm-testnet'
   ) => {
     const revision = current().revision;
     const catalogueRevision = catalogue().revision;
@@ -151,7 +151,7 @@ export async function qualifyNativeNevmTransfer(
   };
   const second = catalogue().accounts.find((account) => account.index === 1);
   expect(second?.id === 'hd:60:1');
-  const initialGuard = guardFor(second.id, second.address, 'ethereum');
+  const initialGuard = guardFor(second.id, second.address, 'syscoin-nevm');
   initialGuard();
   const fingerprint = await storage.getWalletFingerprint();
   initialGuard();
@@ -179,7 +179,7 @@ export async function qualifyNativeNevmTransfer(
     account?.id === 'hd:60:3' &&
       catalogue().active.accountId === account.id &&
       current().account?.address === account.address &&
-      current().account?.network === 'ethereum' &&
+      current().account?.network === 'syscoin-nevm' &&
       catalogue().accounts.filter((entry) => entry.address === account.address)
         .length === 1
   );
@@ -188,7 +188,7 @@ export async function qualifyNativeNevmTransfer(
   const address = account.address;
   const recipient = '0x1111111111111111111111111111111111111111';
   const readSaved = async (
-    network: 'ethereum' | 'syscoin-nevm-testnet',
+    network: 'syscoin-nevm' | 'syscoin-nevm-testnet',
     value: string
   ) => {
     const guard = guardFor(account.id, address, network);
@@ -239,7 +239,7 @@ export async function qualifyNativeNevmTransfer(
     return { hash: stored.hash, envelopeDigest: transaction.unsignedHash };
   };
   const sign = async (
-    network: 'ethereum' | 'syscoin-nevm-testnet',
+    network: 'syscoin-nevm' | 'syscoin-nevm-testnet',
     value: string
   ) => {
     const guard = guardFor(account.id, address, network);
@@ -270,12 +270,12 @@ export async function qualifyNativeNevmTransfer(
   };
   const ethereum = await check(
     phase === 'create'
-      ? 'native NEVM companion Ethereum signature and journal'
-      : 'native NEVM companion Ethereum journal after cold restart',
+      ? 'native NEVM companion Syscoin NEVM mainnet signature and journal'
+      : 'native NEVM companion Syscoin NEVM mainnet journal after cold restart',
     () =>
       phase === 'create'
-        ? sign('ethereum', '456')
-        : readSaved('ethereum', '456')
+        ? sign('syscoin-nevm', '456')
+        : readSaved('syscoin-nevm', '456')
   );
   await selectNetwork('syscoin-nevm-testnet');
   const nevm = await check(
@@ -296,22 +296,22 @@ export async function qualifyNativeNevmTransfer(
   nevmGuard();
   const entries = row.entries.filter((entry) => entry.from === address.toLowerCase());
   expect(entries.length === 2 && entries[0]?.hash === ethereum.hash && entries[1]?.hash === nevm.hash);
-  await selectNetwork('ethereum');
+  await selectNetwork('syscoin-nevm');
   expect(
-    (await readSaved('ethereum', '456')).envelopeDigest ===
+    (await readSaved('syscoin-nevm', '456')).envelopeDigest ===
       ethereum.envelopeDigest
   );
   await check(
-    'native NEVM preserves prior journals and restores HD1 Ethereum',
+    'native NEVM preserves prior journals and restores HD1 Syscoin NEVM',
     async () => {
-      const guard = guardFor(account.id, address, 'ethereum');
+      const guard = guardFor(account.id, address, 'syscoin-nevm');
       const retained = await readSignedRecordEvidence(storage);
       guard();
       expect(retainedSignedEntries(retained.entries, olderAddresses) === olderRows);
       expect((await storage.getWalletFingerprint()) === fingerprint);
       guard();
       await manage({ kind: 'select', id: second.id });
-      guardFor(second.id, second.address, 'ethereum')();
+      guardFor(second.id, second.address, 'syscoin-nevm')();
     }
   );
   return Object.freeze({

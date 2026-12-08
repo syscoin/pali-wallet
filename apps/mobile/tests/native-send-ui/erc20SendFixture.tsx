@@ -25,6 +25,7 @@ import type { Erc20Metadata } from '../../../../source/shared/erc20';
 const wallet = Wallet.fromPhrase(
   'test test test test test test test test test test test junk'
 );
+const network = getNativeNetwork('syscoin-nevm');
 const token = Object.freeze({
   contractAddress: '0x3333333333333333333333333333333333333333',
   name: 'Public fixture token',
@@ -128,7 +129,7 @@ const rpc = new NativeTransferRpc({
     else if (request.method === 'eth_getTransactionByHash') result = null;
     else if (request.method === 'eth_getTransactionReceipt') {
       const entry = finalized
-        ? await signedRecords.readExact(signedRecordTestSession(), '1', wallet.address, request.params[0])
+        ? await signedRecords.readExact(signedRecordTestSession(), network.chainId, wallet.address, request.params[0])
         : null;
       const tx = entry ? Transaction.from(entry.rawTransaction) : undefined;
       result =
@@ -144,7 +145,7 @@ const rpc = new NativeTransferRpc({
           : null;
     } else if (request.method === 'eth_sendRawTransaction') {
       const raw = request.params[0];
-      const entry = await signedRecords.readExact(signedRecordTestSession(), '1', wallet.address, keccak256(raw));
+      const entry = await signedRecords.readExact(signedRecordTestSession(), network.chainId, wallet.address, keccak256(raw));
       if (!entry || entry.rawTransaction !== raw)
         throw Error('Signed record must precede broadcast');
       broadcasts.push(raw);
@@ -182,7 +183,7 @@ const runtime: NativeTransferRuntime = {
     releaseReplacement() {},
     authorizeOperation: operationAuthorization.authorizeOperation,
     releaseOperationAuthorization: operationAuthorization.releaseOperationAuthorization,
-  submit: submitFixtureEvmTransaction(signedRecords, getNativeNetwork('syscoin-nevm')),
+  submit: submitFixtureEvmTransaction(signedRecords, network),
   async token(contract, guard) {
     guard();
     if (contract !== token.contractAddress) throw Error('Unknown token');
@@ -191,7 +192,7 @@ const runtime: NativeTransferRuntime = {
   async journal(guard) {
     guard();
     return createNativeSignedRecordView(signedRecords, signedRecordTestSession(guard), 'f'.repeat(64),
-      { index: 0, type: 'HDAccount', address: wallet.address }, getNativeNetwork('syscoin-nevm'));
+      { index: 0, type: 'HDAccount', address: wallet.address }, network);
   },
   async sign(transaction: EvmUnsignedTransfer, authority, intent) {
     const guard = authority.assertCurrent;
@@ -329,7 +330,7 @@ export function Erc20SendFixture() {
     account={{ address: wallet.address, network: 'syscoin-nevm', revision: state.revision }}
     key={snapshot.revision}
     controller={controllerView}
-    context={getNativeSendContext('syscoin-nevm')}
+    context={getNativeSendContext(network)}
     token={token}
     tokenView={tokenView}
     onViewTransaction={activityHash => setRoute({ revision: snapshot.revision, open: false, activityHash })}

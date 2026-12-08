@@ -264,7 +264,7 @@ for (const scenario of ['import', 'generate'] as const) {
         });
         assert.deepEqual(await rows(), older);
         assert.equal(authority.getCatalogue()?.active.accountId, 'hd:60:1');
-        assert.equal(authority.getSnapshot().account?.network, 'ethereum');
+        assert.equal(authority.getSnapshot().account?.network, 'syscoin-nevm');
         const savedBundle = await readSignedRecordEvidence(disk.storage);
         const stored = savedBundle.entries.filter(entry => entry.from === created.zksysAddress.toLowerCase());
         assert.equal(stored.length, 1);
@@ -283,7 +283,7 @@ for (const scenario of ['import', 'generate'] as const) {
         assert.equal(intent.chainId, 57057n); assert.equal(intent.nonce, 0); assert.equal(intent.maxPriorityFeePerGas, 0n);
         assert.equal(intent.maxFeePerGas, 25n); assert.equal(intent.gasLimit, 36000n); assert.equal(intent.value, 789n);
         disk.runtime.transfers!.releaseReplacement();
-        await authority.selectNetwork('ethereum', authority.getSnapshot().revision, authority.getCatalogue()!.revision, () => {});
+        await authority.selectNetwork('syscoin-nevm', authority.getSnapshot().revision, authority.getCatalogue()!.revision, () => {});
         await authority.manageAccounts({ kind: 'select', id: 'hd:60:1' }, authority.getSnapshot().revision, authority.getCatalogue()!.revision);
         const fingerprint = await disk.storage.getWalletFingerprint();
         const beforeKeyReveal = await disk.snapshot(true);
@@ -354,9 +354,9 @@ for (const scenario of ['import', 'generate'] as const) {
           );
           await disk.replaceSigned(profile, evidence.raw!);
           if (authority.getSnapshot().phase === 'locked') await authority.unlock();
-          if (authority.getSnapshot().account?.network !== 'ethereum')
+          if (authority.getSnapshot().account?.network !== 'syscoin-nevm')
             await authority.selectNetwork(
-              'ethereum',
+              'syscoin-nevm',
               authority.getSnapshot().revision,
               authority.getCatalogue()!.revision
             , () => {});
@@ -381,7 +381,7 @@ for (const scenario of ['import', 'generate'] as const) {
         assert.equal(restored.zksysTransferHash, saved.hash);
         assert.deepEqual(await rows(), oldAfterEarlierRetries);
         assert.equal(authority.getCatalogue()?.active.accountId, 'hd:60:1');
-        assert.equal(authority.getSnapshot().account?.network, 'ethereum');
+        assert.equal(authority.getSnapshot().account?.network, 'syscoin-nevm');
         const beforeRestartKeyReveal = await disk.snapshot(true);
         const keyRevealAgain = await qualifyNativeHdKeyReveal({ ...options(), expectedAddress: hdAgain.address });
         assert.deepEqual(keyRevealAgain, keyReveal);
