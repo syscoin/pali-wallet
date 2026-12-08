@@ -711,6 +711,16 @@ function readKeyringVaultState() {
     : { ...vault, activeNetwork };
 }
 
+function registeredPaymentNetwork(network: INetwork) {
+  const pin = resolvePinnedUtxoBackendChain(
+    network,
+    store.getState().vaultGlobal.networks?.syscoin?.[network.chainId]
+  );
+  return isP2MRPaymentRegistration({ ...network, utxoBackendChain: pin })
+    ? p2mrPaymentNetwork(network)
+    : undefined;
+}
+
 const supportsRetainedSpeedUpIntent = (
   transactions: KeyringManager['ethereumTransaction'] | undefined
 ) =>
@@ -7913,11 +7923,7 @@ class MainController {
   public async getShrincsOwnerAndPaymentActive() {
     const { assertCurrent } = this.accountMutationContext();
     const network = store.getState().vault.activeNetwork;
-    if (
-      network.kind !== INetworkType.Syscoin ||
-      p2mrPaymentNetwork(network) !== 'regtest'
-    )
-      return false;
+    if (registeredPaymentNetwork(network) !== 'regtest') return false;
     return this.withOwnedUtxoRead(
       { kind: 'status', url: network.url },
       assertCurrent,
@@ -7928,35 +7934,35 @@ class MainController {
   public async getP2MRPaymentActive(address?: string) {
     const { assertCurrent } = this.accountMutationContext();
     const network = store.getState().vault.activeNetwork;
-    if (network.kind !== INetworkType.Syscoin || !p2mrPaymentNetwork(network))
-      return false;
+    const chain = registeredPaymentNetwork(network);
     if (
-      address !== undefined &&
-      (p2mrAddressChain(address, network.chainId) !== network.chainId ||
-        network.kind !== INetworkType.Syscoin ||
-        network.slip44 !== (network.chainId === 57 ? 57 : 1))
+      !chain ||
+      (address !== undefined &&
+        p2mrAddressChain(address, network.chainId) !== network.chainId)
     )
       return false;
     const guard = () => {
       assertCurrent();
-      if (store.getState().vault.activeNetwork !== network)
+      if (
+        store.getState().vault.activeNetwork !== network ||
+        registeredPaymentNetwork(network) !== chain
+      )
         throw new Error('Account creation network changed. Please retry.');
     };
     return this.withOwnedUtxoRead(
       { kind: 'status', url: network.url },
       guard,
       (read) =>
-        read.getP2MRPaymentActive(
-          p2mrPaymentNetwork(network) === 'regtest'
-            ? REGTEST_SHRINCS_GENESIS
-            : SENTRY_NETWORKS[getSentryNetwork(network)].genesisHash
-        )
+        read.getP2MRPaymentActive(p2mrPaymentParameters(chain).genesisHash)
     );
   }
 
   public async createP2MRPaymentAccount(label?: string, fresh = false) {
     const { keyring, assertCurrent } = this.accountMutationContext();
     const network = store.getState().vault.activeNetwork;
+    const chain = registeredPaymentNetwork(network);
+    if (!chain)
+      throw new Error('Select a verified Syscoin network for P2MR payments.');
     const checkImportContext = () => {
       assertCurrent();
       const current = store.getState().vault.activeNetwork;
@@ -7964,7 +7970,8 @@ class MainController {
         current.kind !== network.kind ||
         current.slip44 !== network.slip44 ||
         current.chainId !== network.chainId ||
-        current.url !== network.url
+        current.url !== network.url ||
+        registeredPaymentNetwork(current) !== chain
       )
         throw new Error('Account creation network changed. Please retry.');
     };
@@ -7972,11 +7979,7 @@ class MainController {
       { kind: 'status', url: network.url },
       checkImportContext,
       (read) =>
-        read.assertP2MRPaymentActive(
-          p2mrPaymentNetwork(network) === 'regtest'
-            ? REGTEST_SHRINCS_GENESIS
-            : SENTRY_NETWORKS[getSentryNetwork(network)].genesisHash
-        )
+        read.assertP2MRPaymentActive(p2mrPaymentParameters(chain).genesisHash)
     );
     const persist = async (
       backup: string,
@@ -8018,7 +8021,7 @@ class MainController {
       if (
         process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST !== '1' ||
         fresh !== true ||
-        p2mrPaymentNetwork(network) !== 'regtest'
+        chain !== 'regtest'
       )
         throw Error('Fresh payment accounts require Syscoin regtest.');
       // MV3 cannot load a new script chunk after the service worker is installed.
@@ -8032,7 +8035,7 @@ class MainController {
       );
     }
     const generated =
-      p2mrPaymentNetwork(network) === 'regtest'
+      chain === 'regtest'
         ? await keyring.generateRegtestShrincsPaymentBackup()
         : await keyring.generateP2MRPaymentBackup();
     return persist(
@@ -15421,7 +15424,7 @@ class MainController {
   }
 
   private getSentryCollateralScope() {
-    const { vault } = store.getState();
+    const { vault, vaultGlobal } = store.getState();
     if (
       !vault.isBitcoinBased ||
       vault.activeNetwork.kind !== INetworkType.Syscoin
@@ -15436,7 +15439,12 @@ class MainController {
     const root = vault.accounts.HDAccount?.[0];
     const rootPublicIdentity = root?.paymentIdentity ?? root?.xpub;
     if (!rootPublicIdentity) return undefined;
-    const network = getSentryNetwork(vault.activeNetwork);
+    const network = getSentryNetwork(
+      withPinnedUtxoBackendChain(
+        vault.activeNetwork,
+        vaultGlobal?.networks?.syscoin?.[vault.activeNetwork.chainId]
+      )
+    );
     return {
       walletIdentity: rootPublicIdentity,
       genesisHash: SENTRY_NETWORKS[network].genesisHash,
