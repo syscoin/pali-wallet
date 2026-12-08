@@ -2,6 +2,7 @@ import { isAddress } from 'ethers';
 
 import type { OrdinaryApproval } from './ordinaryZksysProfile';
 export type PrivateFrameApproval = {
+  currentOwner?: string;
   deployment: boolean;
   maxFee: string;
   nonce: string;
@@ -12,6 +13,7 @@ export type PrivateFrameApproval = {
   validator?: string;
 };
 export type PrivateReceiptRef = {
+  encryptedFrame?: string;
   expected?: OrdinaryApproval;
   frame?: PrivateFrameApproval;
   genesis: string;
@@ -25,6 +27,7 @@ function isFrameApproval(value: PrivateFrameApproval) {
     value &&
       typeof value === 'object' &&
       typeof value.deployment === 'boolean' &&
+      (value.currentOwner === undefined || hash.test(value.currentOwner)) &&
       typeof value.nonce === 'string' &&
       /^(0|[1-9][0-9]{0,19})$/.test(value.nonce) &&
       BigInt(value.nonce) < BigInt(1) << BigInt(64) &&
@@ -100,11 +103,17 @@ export function privateReceiptJournal(
         records.push({ genesis, id });
         continue;
       }
-      const { expected, frame, sealed } = JSON.parse(value);
+      const { expected, frame, sealed, encryptedFrame } = JSON.parse(value);
       if (frame !== undefined) {
         if (
           expected !== undefined ||
           !isFrameApproval(frame) ||
+          (encryptedFrame !== undefined &&
+            (typeof encryptedFrame !== 'string' ||
+              encryptedFrame.length < 60 ||
+              encryptedFrame.length % 2 !== 0 ||
+              !/^0x[0-9a-f]+$/.test(encryptedFrame) ||
+              frame.currentOwner === undefined)) ||
           (sealed !== undefined && sealed !== true)
         )
           throw Error('Invalid stored private frame approval.');
@@ -112,6 +121,7 @@ export function privateReceiptJournal(
           genesis,
           id,
           frame,
+          ...(encryptedFrame ? { encryptedFrame } : {}),
           ...(sealed ? { sealed: true as const } : {}),
         });
         continue;
@@ -145,26 +155,41 @@ export function privateReceiptJournal(
     list,
     async signed(ref: PrivateReceiptRef) {
       const key = receiptStorageKey(ref);
-      if ((await read(key)) === null)
+      const existing = await read(key);
+      if (
+        existing === null ||
+        (existing === '1' && ref.frame && ref.encryptedFrame)
+      )
         await write(
           key,
           ref.frame
-            ? JSON.stringify({ frame: ref.frame })
+            ? JSON.stringify({
+                frame: ref.frame,
+                encryptedFrame: ref.encryptedFrame,
+              })
             : ref.expected
             ? JSON.stringify({ expected: ref.expected })
             : '1'
         );
     },
     async settled(ref: PrivateReceiptRef) {
-      if (ref.expected || ref.frame)
+      if (ref.expected || ref.frame) {
+        const key = receiptStorageKey(ref);
+        const existing = await read(key);
+        const encryptedFrame =
+          existing && existing !== '1'
+            ? JSON.parse(existing).encryptedFrame
+            : undefined;
         await write(
-          receiptStorageKey(ref),
+          key,
           JSON.stringify({
             expected: ref.expected,
             frame: ref.frame,
+            encryptedFrame: encryptedFrame ?? ref.encryptedFrame,
             sealed: true,
           })
         );
+      }
     },
     async coordinate<T>(
       genesis: string,
@@ -186,7 +211,7 @@ export function privateReceiptJournal(
               (r.frame ?? r.expected)?.sender.toLowerCase() ===
                 expected.sender.toLowerCase() &&
               (r.frame ?? r.expected)?.rotation === expected.rotation &&
-              !r.sealed
+              (!r.sealed || r.frame !== undefined)
           );
           if (pending.some((r) => !replacements.includes(r.id)))
             throw new PendingPayments(pending.map((r) => r.id));

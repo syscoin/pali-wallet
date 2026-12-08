@@ -165,6 +165,80 @@ async function unlockPortableProfile(
     throw error;
   }
 }
+// The retained signer never exports its root. The same backup and password can
+// recover a separate journal key in both modes without consuming a signing leaf.
+async function privateFrameCipher(
+  host: PrivateWalletHost,
+  password: string,
+  backup: string
+) {
+  const domain = 'pali.privateFrameJournal.v1';
+  const salt = getBytes(
+    sha256(concat([toUtf8Bytes(domain), getBytes('0x' + backup)]))
+  );
+  const pass = toUtf8Bytes(password);
+  let key: CryptoKey | undefined;
+  try {
+    const derived = getBytes(await scrypt(pass, salt, 16384, 8, 1, 32));
+    try {
+      key = await host.crypto.subtle.importKey(
+        'raw',
+        derived as BufferSource,
+        'AES-GCM',
+        false,
+        ['encrypt', 'decrypt']
+      );
+    } finally {
+      derived.fill(0);
+    }
+  } finally {
+    pass.fill(0);
+  }
+  function session() {
+    host.current();
+    if (!key) throw Error('Private wallet is locked.');
+    return key;
+  }
+  function algorithm(iv: Uint8Array, identity: string) {
+    return {
+      name: 'AES-GCM',
+      iv: iv as BufferSource,
+      additionalData: toUtf8Bytes(domain + '/' + identity) as BufferSource,
+    };
+  }
+  return {
+    async sealFrame(identity: string, raw: string) {
+      const iv = random(host, 12);
+      const encrypted = await host.crypto.subtle.encrypt(
+        algorithm(iv, identity),
+        session(),
+        getBytes(raw) as BufferSource
+      );
+      session();
+      return hexlify(concat([iv, new Uint8Array(encrypted)]));
+    },
+    async openFrame(identity: string, sealed: string) {
+      const blob = getBytes(sealed);
+      const plain = new Uint8Array(
+        await host.crypto.subtle.decrypt(
+          algorithm(blob.slice(0, 12), identity),
+          session(),
+          blob.slice(12)
+        )
+      );
+      try {
+        session();
+        return hexlify(plain);
+      } finally {
+        plain.fill(0);
+      }
+    },
+    close() {
+      key = undefined;
+    },
+  };
+}
+
 export async function unlockPrivateProfile(
   host: PrivateWalletHost,
   password: string,
@@ -202,7 +276,9 @@ export async function unlockPrivateProfile(
           },
         }
       : await unlockPortableProfile(host, password, backup);
+    let cipher: Awaited<ReturnType<typeof privateFrameCipher>>;
     try {
+      cipher = await privateFrameCipher(host, password, account.backup);
       host.current();
     } catch (e) {
       account.close();
@@ -210,6 +286,12 @@ export async function unlockPrivateProfile(
     }
     return {
       ...account,
+      sealFrame: cipher.sealFrame,
+      openFrame: cipher.openFrame,
+      close() {
+        cipher.close();
+        account.close();
+      },
       async reserveFrame(userSalt: string, review: unknown) {
         if (!live) return null;
         const signer = live;

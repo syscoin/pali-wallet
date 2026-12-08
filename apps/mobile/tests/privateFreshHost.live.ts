@@ -18,6 +18,7 @@ import { concat, ZeroHash } from 'ethers';
 import {
   privateWalletFrameAddress,
   preparePrivateWalletFrame,
+  retryPrivateWalletFrame,
 } from '../../../source/wallet/privateFrameSigning.ts';
 import {
   privateRpc,
@@ -241,7 +242,104 @@ try {
   console.log(
     'Private frame custody verified a 548-byte fresh authorization and a 5777-byte restored authorization at the same native address; the altered review used no fresh leaf.'
   );
+  // A different ordinary journal is used to reproduce a lost acknowledgement
+  // without changing the already-included transfer above.
+  const retryDisk = new Map<string, string>();
+  const retryJournal = () =>
+    privateReceiptJournal(
+      async () => [...retryDisk.keys()],
+      async (k, v) => {
+        retryDisk.set(k, v);
+      },
+      async (k) => retryDisk.get(k) ?? null,
+      sharedLock
+    );
+  const attempts: string[] = [];
+  const dropped = privateRpc({
+    onSubmit: async (raw: string) => {
+      const [saved] = await retryJournal().list();
+      assert.ok(saved.encryptedFrame);
+      assert.ok(![...retryDisk.values()].some((v) => v.includes(raw.slice(2))));
+      attempts.push(raw);
+      if (attempts.length === 1) throw Error('simulated lost submission');
+      return saved.id;
+    },
+  });
+  const firstSpend = await preparePrivateWalletFrame(
+    host,
+    liveFrame,
+    dropped.client,
+    intent
+  );
+  await assert.rejects(
+    firstSpend.submit(retryJournal(), () => true),
+    /lost submission/
+  );
+  const [pending] = await retryJournal().list();
+  assert.ok(pending.frame && pending.encryptedFrame);
+  Object.assign(dropped.state, { accepted: pending.id });
   liveFrame.close();
+  const retry = (account: typeof recoveredFrame = recoveredFrame) =>
+    retryPrivateWalletFrame(
+      host,
+      account,
+      dropped.client,
+      retryJournal(),
+      pending
+    );
+  await assert.rejects(retry(restored)); // Different encrypted backup.
+  const [retryEntry] = retryDisk.keys();
+  const pristine = retryDisk.get(retryEntry)!;
+  const changed = JSON.parse(pristine);
+  changed.encryptedFrame =
+    changed.encryptedFrame.slice(0, -2) +
+    (changed.encryptedFrame.endsWith('00') ? '01' : '00');
+  retryDisk.set(retryEntry, JSON.stringify(changed));
+  await assert.rejects(retry());
+  retryDisk.set(retryEntry, pristine);
+  Object.assign(dropped.state, { nonce: '0x1' });
+  await assert.rejects(retry());
+  Object.assign(dropped.state, { nonce: '0x0' });
+  const transplanted = JSON.parse(pristine);
+  transplanted.frame.currentOwner = ZeroHash;
+  retryDisk.set(retryEntry, JSON.stringify(transplanted));
+  await assert.rejects(retry());
+  retryDisk.set(retryEntry, pristine);
+  await assert.rejects(
+    dropped.client.resubmitExact(
+      { ...pending, id: ZeroHash },
+      attempts[0],
+      host.current
+    ),
+    /differs/
+  );
+  assert.equal(attempts.length, 1);
+  assert.equal(
+    await retry({
+      ...recoveredFrame,
+      reserveFrame: async () => assert.fail('retry reserved a leaf'),
+      frameOwner: async () => assert.fail('retry derived a signing key'),
+    }),
+    pending.id
+  );
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[0], attempts[1]);
+  await assert.rejects(
+    retryJournal().coordinate(pending.genesis, pending.frame, [], async () =>
+      assert.fail('unexpected new signature')
+    ),
+    /already uses this rotation/
+  );
+  assert.equal(
+    await retryPrivateWalletFrame(
+      host,
+      recoveredFrame,
+      pair.client,
+      openJournal(),
+      record
+    ),
+    record.id
+  );
   recoveredFrame.close();
   const owner = await restored.owner(0);
   const tx = {

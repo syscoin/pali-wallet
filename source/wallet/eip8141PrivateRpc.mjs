@@ -14,6 +14,12 @@ import {
   prepareNativeAccountDeployment,
 } from './eip8141NativeAccount.mjs';
 
+import {
+  decodeFrameTransaction,
+  frameSigningHash,
+  frameTransactionId,
+} from './eip8141Frame.mjs';
+
 const implementation = '0x9571232F062B6661F4259779cDDB58654FD36469';
 const implementationHash =
   '0xe0181c093c88f00be399db05206c60f93acc6309a2170d1de5ca1794a8c51c17';
@@ -225,6 +231,36 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
         },
         { id: word(ref.id, 'transaction ID'), digest: f.signingHash }
       );
+    },
+    async resubmitExact(ref, raw, current) {
+      const tx = decodeFrameTransaction(raw);
+      const f = ref.frame;
+      if (
+        ref.genesis !== genesis ||
+        !f ||
+        tx.chainId !== 31337n ||
+        frameTransactionId(tx) !== ref.id ||
+        frameSigningHash(tx) !== f.signingHash ||
+        getAddress(tx.sender) !== getAddress(f.sender) ||
+        tx.nonce !== BigInt(f.nonce)
+      )
+        throw new Error(
+          'Recovered envelope differs from the approved private frame'
+        );
+      const state = await readAccount(f.sender);
+      if (
+        state.nonce !== tx.nonce ||
+        state.rotation !== BigInt(f.rotation) ||
+        state.deployed !== !f.deployment ||
+        state.commitment !== (f.deployment ? null : f.currentOwner) ||
+        state.validator !== ZeroAddress
+      )
+        throw new Error('Private frame state changed before resubmission');
+      current();
+      const accepted = await request('eth_sendRawTransaction', [raw]);
+      if (word(accepted, 'returned transaction ID') !== ref.id)
+        throw new Error('RPC returned a different frame transaction ID');
+      return ref.id;
     },
     async prepare(options) {
       const profile = privateFrameAccountProfile;
