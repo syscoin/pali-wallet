@@ -267,6 +267,58 @@ test('birth and authorized module installation use the same account with real SH
   );
   assert.equal(replacement.review.action.module, policy.module);
   assert.notEqual(replacement.review.signingHash, second.review.signingHash);
+  const replacementSigned = await replacement.authorize({
+    ...next,
+    observe: () => later,
+    approve: () => true,
+  });
+  const replacementReceipt = {
+    ...receipt,
+    transactionHash: replacementSigned.id,
+  };
+  const installedState = {
+    ...readAtBlock(deployment.sender, blockHash),
+    commitment: '0x' + '00'.repeat(32),
+    validator: destination,
+  };
+  assert.equal(
+    await confirmNativeAccountRotation(
+      replacement.review,
+      replacementSigned,
+      replacementReceipt,
+      () => installedState
+    ),
+    2n
+  );
+  await assert.rejects(
+    confirmNativeAccountRotation(
+      replacement.review,
+      replacementSigned,
+      replacementReceipt,
+      () => ({ ...installedState, validator: deployment.sender })
+    ),
+    /rotation was not confirmed/
+  );
+  const firstReceipt = { transactionHash: firstSigned.id, blockHash };
+  const afterDeployment = { ...later, blockHash };
+  assert.equal(
+    await confirmNativeAccountRotation(
+      first.review,
+      firstSigned,
+      firstReceipt,
+      () => afterDeployment
+    ),
+    1n
+  );
+  await assert.rejects(
+    confirmNativeAccountRotation(
+      first.review,
+      firstSigned,
+      firstReceipt,
+      () => ({ ...afterDeployment, nonce: 1n })
+    ),
+    /Cannot reconcile/
+  );
   assert.throws(
     () =>
       prepare(birth.opening, next.opening, successor.opening, later, 5777, {

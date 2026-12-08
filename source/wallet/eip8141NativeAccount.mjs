@@ -345,17 +345,31 @@ export async function confirmNativeAccountRotation(
   }
   const blockHash = fixedBytes(receipt.blockHash, 32, 'receipt block hash');
   const state = await observeAtBlock(review.sender, blockHash);
+  // CREATE2 initializes a new account's nonce to one. Payment approval then
+  // increments it again in a first-spend transaction that deploys the account.
+  const expectedNonce = review.nonce + (review.factory === null ? 1n : 2n);
   if (
     fixedBytes(state.blockHash, 32, 'observed block hash') !== blockHash ||
     state.deployed !== true ||
-    state.nonce !== review.nonce + 1n
+    state.nonce !== expectedNonce
   ) {
     throw new Error('Cannot reconcile native transaction at the receipt block');
   }
+  const commitment = fixedBytes(
+    state.commitment,
+    32,
+    'observed owner commitment'
+  );
+  // Installing an ERC-1271 validator clears the SHRINCS root. A reverted
+  // policy change leaves the signed rollover in place instead.
+  const installedValidator =
+    review.action.kind === 'setValidator' &&
+    commitment === ZeroHash &&
+    state.validator != null &&
+    getAddress(state.validator) === review.action.module;
   if (
     state.rotation !== review.rotation + 1n ||
-    fixedBytes(state.commitment, 32, 'observed owner commitment') !==
-      review.nextOwner
+    (commitment !== review.nextOwner && !installedValidator)
   ) {
     throw new Error('Native owner rotation was not confirmed');
   }

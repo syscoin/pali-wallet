@@ -24,7 +24,7 @@ const limits = {
   proof: { execution: 500000n, state: 0n },
   verify: { execution: 65536n, state: 183600n },
   rotate: { execution: 64000n, state: 100000n },
-  send: { execution: 120000n, state: 183600n },
+  send: { execution: 120000n, state: 250000n },
 };
 const fees = { maxFee: 10n ** 18n, tip: 1n };
 const module = await WebAssembly.compile(
@@ -78,7 +78,7 @@ for (const [index, spec] of specs.entries()) {
   const { opening: owner, signer } = owners[index];
   const nextOwner = owners[index + 1].opening;
   const state = {
-    nonce: BigInt(index),
+    nonce: index === 0 ? 0n : BigInt(index + 1),
     rotation: BigInt(index),
     commitment,
     deployed: index !== 0,
