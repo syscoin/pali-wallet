@@ -10,20 +10,21 @@ import {
 import { createFixtureSigner } from './development-signer.mjs';
 
 const [accountInitHex, creationCodeHash, profileName] = process.argv.slice(2);
-const valueTransfers = profileName === '--proxy-value';
-const priced = profileName === '--proxy-priced';
+const pricedValue = profileName === '--proxy-priced-value';
+const valueTransfers = pricedValue || profileName === '--proxy-value';
+const priced = pricedValue || profileName === '--proxy-priced';
 if (
   profileName !== undefined &&
-  !['--proxy', '--proxy-value', '--proxy-priced'].includes(profileName)
+  !['--proxy', '--proxy-value', '--proxy-priced', '--proxy-priced-value'].includes(profileName)
 )
   throw new Error('Unknown native account fixture profile');
 const proxy = profileName !== undefined;
 // The canonical reference retains its existing keys. Each other suite signs
 // different messages and must draw its one-time leaves from a separate tree.
-const seedTag = priced ? 0xe0 : valueTransfers ? 0xc0 : proxy ? 0xa0 : 0x80;
+const seedTag = pricedValue ? 0x20 : priced ? 0xe0 : valueTransfers ? 0xc0 : proxy ? 0xa0 : 0x80;
 if (!accountInitHex || !creationCodeHash) {
   throw new Error(
-    'Usage: node eip8141-native-account-fixture.mjs ACCOUNT_INIT_HEX CREATION_CODE_HASH [--proxy|--proxy-value|--proxy-priced]'
+    'Usage: node eip8141-native-account-fixture.mjs ACCOUNT_INIT_HEX CREATION_CODE_HASH [--proxy|--proxy-value|--proxy-priced|--proxy-priced-value]'
   );
 }
 const code = readFileSync(accountInitHex, 'utf8').trim();
@@ -151,7 +152,9 @@ for (const [index, spec] of specs.entries()) {
 process.stdout.write(
   JSON.stringify(
     {
-      ...(priced
+      ...(pricedValue
+        ? { suite: 'priced-value-transfer' }
+        : priced
         ? { suite: 'priced' }
         : valueTransfers
         ? { suite: 'value-transfer' }
