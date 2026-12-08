@@ -17,6 +17,10 @@ import { randomBytes, webcrypto } from 'node:crypto';
 import { chromium } from '@playwright/test';
 import { concat, ZeroHash } from 'ethers';
 import {
+  decodeFrameTransaction,
+  frameTransactionId,
+} from '../../../source/wallet/eip8141Frame.mjs';
+import {
   privateWalletFrameAddress,
   preparePrivateWalletFrame,
   retryPrivateWalletFrame,
@@ -383,44 +387,53 @@ try {
     ),
     record.id
   );
-  // A late receipt must not recreate ciphertext retired after later rotations.
-  const old = record;
-  const unchecked = {
-    ...old,
-    id: '0x' + 'ab'.repeat(32),
-    frame: { ...old.frame, rotation: 0 },
-  };
-  const active = {
-    ...old,
-    id: '0x' + 'cd'.repeat(32),
-    frame: { ...old.frame, rotation: 4 },
-  };
-  await openJournal().signed(unchecked);
-  await openJournal().signed(active);
-
-  for (const rotation of [old.frame.rotation + 1, old.frame.rotation + 2]) {
-    const synthetic = {
-      ...old,
-      id: '0x' + rotation.toString(16).padStart(64, '0'),
-      frame: { ...old.frame, rotation },
-    };
-    await openJournal().signed(synthetic);
-    await openJournal().settled(synthetic);
+  // Advance three observed rotations, then reopen the journal against the
+  // original pre-deployment state after those observations disappear.
+  const advancing = privateRpc({
+    onSubmit: (raw: string) => frameTransactionId(decodeFrameTransaction(raw)),
+  });
+  let prior = pending.frame;
+  for (let rotation = 1; rotation <= 3; rotation++) {
+    Object.assign(advancing.state, {
+      deployed: true,
+      nonce: '0x' + (rotation + 1).toString(16),
+      rotation: BigInt(rotation),
+      commitment: prior.successor,
+    });
+    const next = await preparePrivateWalletFrame(
+      host,
+      recoveredFrame,
+      advancing.client,
+      intent
+    );
+    const signed = await next.submit(retryJournal(), () => true);
+    assert.equal(signed.frame.rotation, rotation);
+    await retryJournal().settled(signed);
+    prior = signed.frame;
   }
-  await openJournal().settled(old);
-  const history = await openJournal().list();
-  assert.equal(history[0]?.sealed, true);
-  assert.equal(history[0]?.encryptedFrame, undefined);
+  await retryJournal().settled(pending);
   assert.deepEqual(
-    history.map((r) => [Boolean(r.sealed), Boolean(r.encryptedFrame)]),
-    [
-      [true, false],
-      [false, false],
-      [false, true],
-      [true, true],
-      [true, true],
-    ]
+    (await retryJournal().list()).find((r) => r.id === pending.id),
+    { ...pending, sealed: true }
   );
+  await assert.rejects(
+    firstSpend.submit(retryJournal(), () => assert.fail('requested a new signature')),
+    /already uses this rotation/
+  );
+  assert.equal(await retry(), pending.id);
+  assert.equal(attempts.length, 3);
+  assert.equal(attempts[2], attempts[0]);
+
+  // Upgraded wallets may already have metadata without the original signed bytes.
+  const legacy = JSON.parse(pristine);
+  delete legacy.encryptedFrame;
+  retryDisk.set(retryEntry, JSON.stringify({ ...legacy, sealed: true }));
+  await assert.rejects(retry(), /No recoverable signed envelope/);
+  await assert.rejects(
+    firstSpend.submit(retryJournal(), () => assert.fail('re-signed a pruned authorization')),
+    /already uses this rotation/
+  );
+  assert.equal(attempts.length, 3);
   recoveredFrame.close();
   const owner = await restored.owner(0);
   const tx = {

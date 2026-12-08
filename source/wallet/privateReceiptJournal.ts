@@ -151,38 +151,8 @@ export function privateReceiptJournal(
     }
     return records;
   }
-  async function retireOldFrames(
-    genesis: string,
-    sender: string,
-    nextRotation: number
-  ) {
-    if (nextRotation < 3) return;
-    // At the observed nonce these authorizations can no longer land. Keep two rotations
-    // for a short reorg, and preserve receipt IDs without inventing an inclusion status.
-    for (const r of await list()) {
-      if (
-        r.genesis !== genesis ||
-        !r.encryptedFrame ||
-        !r.frame ||
-        r.frame.sender.toLowerCase() !== sender.toLowerCase() ||
-        r.frame.rotation >= nextRotation - 2
-      )
-        continue;
-      const key = receiptStorageKey(r);
-      await lock(key, async () => {
-        const value = await read(key);
-        if (!value || value === '1') return;
-        const record = JSON.parse(value);
-        if (record.encryptedFrame) {
-          delete record.encryptedFrame;
-          await write(key, JSON.stringify(record));
-        }
-      });
-    }
-  }
   return {
     list,
-    retireOldFrames,
     async signed(ref: PrivateReceiptRef) {
       const key = receiptStorageKey(ref);
       const existing = await read(key);
@@ -207,6 +177,8 @@ export function privateReceiptJournal(
       const key = receiptStorageKey(ref);
       await lock(key, async () => {
         const existing = await read(key);
+        // Canonical inclusion can be reorganized. The original bytes remain
+        // necessary for retry until irreversible inclusion can be verified.
         const encryptedFrame =
           existing && existing !== '1'
             ? JSON.parse(existing).encryptedFrame
@@ -221,12 +193,6 @@ export function privateReceiptJournal(
           })
         );
       });
-      if (ref.frame)
-        await retireOldFrames(
-          ref.genesis,
-          ref.frame.sender,
-          ref.frame.rotation + 1
-        );
     },
     async pendingFrame(ref: PrivateReceiptRef) {
       const key = receiptStorageKey(ref);
