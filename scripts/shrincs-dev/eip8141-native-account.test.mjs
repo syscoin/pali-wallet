@@ -96,6 +96,31 @@ async function fixtureOwner(index, fresh) {
   };
 }
 
+test('only the locally selected domain binds an account and its next owner', async () => {
+  const first = (await fixtureOwner(3, false)).opening;
+  const next = (await fixtureOwner(4, false)).opening;
+  const args = {
+    profile: { ...profile, chainId: 5757n },
+    userSalt,
+    initialOwner: first,
+    owner: first,
+    nextOwner: next,
+    state: birthState,
+    signatureBytes: 5777,
+    action: execute,
+    limits,
+    fees: { maxFee: 10n ** 18n, tip: 10n ** 9n },
+  };
+  const local = prepareNativeAccountAction(args).review;
+  const mainnet = prepareNativeAccountAction(args, 5757n).review;
+  assert.equal(local.chainId, 31337n);
+  assert.equal(mainnet.chainId, 5757n);
+  assert.notEqual(mainnet.sender, local.sender);
+  assert.notEqual(mainnet.currentOwner, local.currentOwner);
+  assert.notEqual(mainnet.nextOwner, local.nextOwner);
+  assert.throws(() => prepareNativeAccountAction(args, 57n), /Unsupported native account chain/);
+});
+
 test('birth and authorized module installation use the same account with real SHRINCS', async () => {
   const birth = await fixtureOwner(0, true);
   const next = await fixtureOwner(1, false);
@@ -300,6 +325,17 @@ test('birth and authorized module installation use the same account with real SH
     /rotation was not confirmed/
   );
   const firstReceipt = { transactionHash: firstSigned.id, blockHash };
+  // Both transactions can be in this block. Its final state only confirms the
+  // second rollover, even though the first transaction has a matching receipt.
+  await assert.rejects(
+    confirmNativeAccountRotation(
+      first.review,
+      firstSigned,
+      firstReceipt,
+      readAtBlock
+    ),
+    /Cannot reconcile native transaction at the receipt block/
+  );
   const afterDeployment = { ...later, blockHash };
   assert.equal(
     await confirmNativeAccountRotation(

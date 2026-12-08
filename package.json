@@ -44,7 +44,7 @@
     "e2e:visual:update": "playwright test --config e2e/playwright.visual.config.ts --update-snapshots",
     "docs:media:capture": "playwright test --config e2e/docs-media/playwright.config.ts capture.spec.ts",
     "docs:media:compose": "node e2e/docs-media/compose.mjs",
-    "test-all": "yarn lint && yarn i18n:check && yarn test:frame-wire && yarn test:unit",
+    "test-all": "yarn test:frame-wire && yarn lint && yarn i18n:check && yarn test:unit",
     "i18n:check": "node scripts/i18n-analyze.js",
     "analyze": "cross-env NODE_ENV=production webpack --config source/config/webpack.prod.js --profile --json > stats.json && webpack-bundle-analyzer stats.json",
     "analyze:chrome": "cross-env NODE_ENV=production TARGET_BROWSER=chrome webpack --config source/config/webpack.prod.js --profile --json > stats.json && webpack-bundle-analyzer stats.json"
