@@ -107,11 +107,17 @@ async function unlockPortableProfile(
           ),
         ])
       ).slice(2);
-    const owner = async (n: number) => {
+    const owner = async (n: number, frame = false) => {
       host.current();
       check(Number.isSafeInteger(n) && n >= 0, 'Invalid key rotation.');
       const derive = (field: string, len: number) =>
-        hkdf(sha, root, profile, field + '/' + n, len);
+        hkdf(
+          sha,
+          root,
+          profile,
+          (frame ? 'frame/' : '') + field + '/' + n,
+          len
+        );
       const seed = derive('owner', 48),
         secretKey = hexlify(seed).slice(2);
       seed.fill(0);
@@ -149,6 +155,7 @@ async function unlockPortableProfile(
       backup,
       sender,
       owner,
+      frameOwner: (n: number) => owner(n, true),
       close() {
         root.fill(0);
       },
@@ -176,6 +183,7 @@ export async function unlockPrivateProfile(
       ? {
           backup: retained.backup,
           owner: (n: number) => retained.owner(n),
+          frameOwner: (n: number) => retained.frameOwner(n),
           sender: await retained
             .owner(0)
             .then(
@@ -202,6 +210,13 @@ export async function unlockPrivateProfile(
     }
     return {
       ...account,
+      async reserveFrame(userSalt: string, review: unknown) {
+        if (!live) return null;
+        const signer = live;
+        const r = await signer.reserveFrame(userSalt, review);
+        host.current();
+        return { ...r, sign: () => signer.sign(r) };
+      },
       async reserve(
         n: number,
         pk: string,

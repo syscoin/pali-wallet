@@ -7,6 +7,9 @@ export type FreshReservation = {
 export type RetainedPrivateSigner = {
   backup: string;
   close(): void;
+  frameOwner(
+    rotation: number
+  ): Promise<{ nextSignatureBytes: number; publicKey: string; salt: string }>;
   owner(
     rotation: number
   ): Promise<{ nextSignatureBytes: number; publicKey: string; salt: string }>;
@@ -17,6 +20,7 @@ export type RetainedPrivateSigner = {
     tx: unknown,
     expectedLength?: number
   ): Promise<FreshReservation | null>;
+  reserveFrame(userSalt: string, review: unknown): Promise<FreshReservation>;
   sign(reservation: FreshReservation): Promise<string>;
 };
 export type PrivateChannel = {
@@ -106,6 +110,16 @@ export async function createRetainedPrivateSigner(
     return {
       backup,
       owner: (rotation) => request('owner', { rotation }),
+      frameOwner: (rotation) => request('frameOwner', { rotation }),
+      reserveFrame: (userSalt, review) =>
+        request('reserveFrame', {
+          userSalt,
+          review: JSON.parse(
+            JSON.stringify(review, (_, value) =>
+              typeof value === 'bigint' ? value.toString() : value
+            )
+          ),
+        }),
       reserve: (rotation, publicKey, installed, tx, expectedLength) =>
         request('reserve', {
           rotation,

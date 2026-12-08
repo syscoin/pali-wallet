@@ -6,7 +6,16 @@ import { openFreshChannel } from './fixtures/freshNativeSigner.ts';
 import assert from 'node:assert/strict';
 import { randomBytes, webcrypto } from 'node:crypto';
 import { chromium } from '@playwright/test';
-import { concat } from 'ethers';
+import { concat, ZeroHash } from 'ethers';
+import {
+  privateWalletFrameAddress,
+  preparePrivateWalletFrame,
+} from '../../../source/wallet/privateFrameSigning.ts';
+import {
+  privateRpc,
+  recipient as frameRecipient,
+  block as frameBlock,
+} from '../../../scripts/shrincs-dev/eip8141-rpc-fixture.mjs';
 import { createRetainedPrivateSigner } from '../../../source/wallet/privateFreshCapability.ts';
 import {
   preparePrivateOwnerSignature,
@@ -26,6 +35,87 @@ try {
     current() {},
   };
   const restored = await unlockPrivateProfile(host, password, fresh.backup);
+  const { channel: frameChannel, calls: frameCalls } = await openFreshChannel(
+    browser
+  );
+  const frameHost = await createRetainedPrivateSigner(password, frameChannel);
+  const liveFrame = await unlockPrivateProfile(
+    { ...host, createFresh: async () => frameHost },
+    password,
+    ''
+  );
+  const recoveredFrame = await unlockPrivateProfile(
+    host,
+    password,
+    frameHost.backup
+  );
+  const nativeAddress = await privateWalletFrameAddress(liveFrame);
+  assert.equal(await privateWalletFrameAddress(recoveredFrame), nativeAddress);
+  assert.notEqual(nativeAddress.toLowerCase(), liveFrame.sender.toLowerCase());
+  assert.notEqual(
+    (await liveFrame.frameOwner(0)).publicKey,
+    (await liveFrame.owner(0)).publicKey
+  );
+  const pair = privateRpc();
+  const intent = {
+    action: {
+      kind: 'execute' as const,
+      target: frameRecipient,
+      value: 1n,
+      data: '0x',
+    },
+    fees: { maxFee: 1000000000n, tip: 1n },
+    limits: {
+      deploy: { execution: 64000n, state: 300000n },
+      proof: { execution: 250100n, state: 0n },
+      verify: { execution: 65536n, state: 0n },
+      rotate: { execution: 64000n, state: 100000n },
+      send: { execution: 120000n, state: 250000n },
+    },
+  };
+  const planned = await preparePrivateWalletFrame(
+    host,
+    liveFrame,
+    pair.client,
+    intent
+  );
+  await assert.rejects(
+    frameHost.reserveFrame(ZeroHash, {
+      ...planned.review,
+      action: { ...planned.review.action, value: 2n },
+    })
+  );
+  assert.equal((await frameHost.frameOwner(0)).nextSignatureBytes, 548);
+  const signedFrame = await planned.authorize(
+    (r) => r.sender === nativeAddress && r.action.value === 1n
+  );
+  Object.assign(pair.state, {
+    deployed: true,
+    nonce: '0x2',
+    rotation: 1n,
+    commitment: planned.review.nextOwner,
+  });
+  assert.equal(
+    await planned.confirm(signedFrame, {
+      transactionHash: signedFrame.id,
+      blockHash: frameBlock,
+      status: '0x0',
+    }),
+    1n
+  );
+  const recoveredSpend = await preparePrivateWalletFrame(
+    host,
+    recoveredFrame,
+    pair.client,
+    intent
+  );
+  assert.equal(recoveredSpend.review.signatureBytes, 5777);
+  assert.equal(recoveredSpend.review.nonce, 2n);
+  assert.equal(recoveredSpend.review.rotation, 1n);
+  await recoveredSpend.authorize((r) => r.sender === nativeAddress);
+  assert.deepEqual(frameCalls, []);
+  liveFrame.close();
+  recoveredFrame.close();
   const owner = await restored.owner(0);
   const tx = {
     chainId: 31337n,
