@@ -102,6 +102,13 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
         </>
       ) : (
         <>
+          {s.canShowEnrollment &&
+            action('Show legacy enrollment address', s.showLegacyEnrollment)}
+          {s.enrollmentSender && (
+            <Text selectable>
+              Legacy enrollment address {s.enrollmentSender}
+            </Text>
+          )}
           {s.sender && <Text selectable>Sender {s.sender}</Text>}
           <Text selectable>Encrypted backup {s.account.backup}</Text>
           {s.review ? (
@@ -156,6 +163,13 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
                   : 'ID only'}
               </Text>
               {action('Check stored receipt', () => void s.lookup(ref))}
+              {s.canRetry(ref) &&
+                action(
+                  ref.sealed
+                    ? 'Recheck and retry signed payment'
+                    : 'Retry signed payment',
+                  () => void s.retry(ref)
+                )}
             </Card>
           ))}
           {s.lookupResult && <Text selectable>{s.lookupResult}</Text>}

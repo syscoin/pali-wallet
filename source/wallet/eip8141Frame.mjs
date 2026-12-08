@@ -1,6 +1,7 @@
 import {
   concat,
   encodeRlp,
+  decodeRlp,
   getBytes,
   hexlify,
   keccak256,
@@ -186,6 +187,54 @@ export function frameSigningHash(tx) {
 /** @param {FrameTransaction} tx */
 export function encodeFrameTransaction(tx) {
   return typed(fields(tx, false));
+}
+
+// Re-encoding checks canonical RLP integers, exact field counts and the frame rules.
+export function decodeFrameTransaction(raw) {
+  if (typeof raw !== 'string' || !raw.startsWith(TYPE))
+    throw new Error('Invalid frame transaction type');
+  const tuple = (value, arity) => {
+    if (!Array.isArray(value) || value.length !== arity)
+      throw new Error('Invalid frame transaction tuple');
+    return value;
+  };
+  const integer = (hex) => {
+    if (typeof hex !== 'string' || hex.length > 66)
+      throw new Error('Invalid frame integer');
+    return hex === '0x' ? 0n : BigInt(hex);
+  };
+  const [chain, nonceKeys, nonce, sender, frames, fees, blobs] = tuple(
+    decodeRlp('0x' + raw.slice(4)),
+    7
+  );
+  const [maxFee, tip] = tuple(fees, 2);
+  if (!Array.isArray(frames) || frames.length > 64 || !Array.isArray(blobs))
+    throw new Error('Invalid frame list');
+  const tx = {
+    chainId: integer(chain),
+    nonceKeys,
+    nonce: integer(nonce),
+    sender,
+    maxFee: integer(maxFee),
+    tip: integer(tip),
+    blobVersionedHashes: blobs,
+    frames: frames.map((entry) => {
+      const [mode, flags, target, limits, value, data] = tuple(entry, 6);
+      const [execution, state] = tuple(limits, 2);
+      return {
+        mode: Number(integer(mode)),
+        flags: Number(integer(flags)),
+        target: target === '0x' ? null : target,
+        executionGas: integer(execution),
+        stateGas: integer(state),
+        value: integer(value),
+        data,
+      };
+    }),
+  };
+  if (encodeFrameTransaction(tx) !== raw)
+    throw new Error('Noncanonical frame transaction');
+  return tx;
 }
 
 /** @param {FrameTransaction} tx */

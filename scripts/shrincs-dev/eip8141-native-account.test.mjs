@@ -325,6 +325,17 @@ test('birth and authorized module installation use the same account with real SH
     /rotation was not confirmed/
   );
   const firstReceipt = { transactionHash: firstSigned.id, blockHash };
+  // Both transactions can be in this block. Its final state only confirms the
+  // second rollover, even though the first transaction has a matching receipt.
+  await assert.rejects(
+    confirmNativeAccountRotation(
+      first.review,
+      firstSigned,
+      firstReceipt,
+      readAtBlock
+    ),
+    /Cannot reconcile native transaction at the receipt block/
+  );
   const afterDeployment = { ...later, blockHash };
   assert.equal(
     await confirmNativeAccountRotation(

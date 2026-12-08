@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { pairOrdinaryProfile, usesOrdinaryNode } from './ordinaryZksysProfile';
-import { privateWalletFrameAddress } from './privateFrameSigning';
+import {
+  privateWalletFrameAddress,
+  retryPrivateWalletFrame,
+} from './privateFrameSigning';
 import {
   pairNativeFrameNode,
   reviewPrivateFramePayment,
-  usesNativeFrameNode,
+  privateFrameGenesis,
 } from './privateNativeFrameProfile';
 import {
   PendingPayments,
@@ -15,6 +18,7 @@ import {
 import {
   pairPrivateProfile,
   unlockPrivateProfile,
+  usesPrivateWalletManifest,
 } from './privateZksysProfile';
 import type { RunSentryCrypto } from './sentryCryptoJobs';
 type Account = Awaited<ReturnType<typeof unlockPrivateProfile>>;
@@ -91,6 +95,7 @@ export function usePrivateZksysProfile(
   const [replacements, setReplacements] = useState<string[]>([]);
   const [lookupResult, setLookupResult] = useState('');
   const [legacyId, setLegacyId] = useState('');
+  const [showEnrollment, setShowEnrollment] = useState(false);
   const saved = useRef(''),
     [loaded, setLoaded] = useState(false),
     [entries, setEntries] = useState<PrivateReceiptRef[]>([]);
@@ -120,6 +125,7 @@ export function usePrivateZksysProfile(
     owned.current?.close();
     owned.current = undefined;
     setNativeSender(undefined);
+    setShowEnrollment(false);
     running.current = false;
     setReplacements([]);
     setAccount(undefined);
@@ -169,7 +175,7 @@ export function usePrivateZksysProfile(
     }
   };
   const ordinary = usesOrdinaryNode(fields.manifest);
-  const native = usesNativeFrameNode(fields.manifest);
+  const native = privateFrameGenesis(fields.manifest);
   const [nativeSender, setNativeSender] = useState<{
     address: string;
     backup: string;
@@ -200,11 +206,18 @@ export function usePrivateZksysProfile(
   return {
     fields,
     replacements,
+    canShowEnrollment: Boolean(
+      account && !fields.manifest.trim() && !showEnrollment
+    ),
+    enrollmentSender:
+      !fields.manifest.trim() && showEnrollment ? account?.sender : undefined,
+    showLegacyEnrollment: () => setShowEnrollment(true),
     sender: native
       ? nativeSender?.backup === account?.backup
         ? nativeSender?.address
         : undefined
-      : fields.manifest.trim()
+      : ordinary ||
+        (account && usesPrivateWalletManifest(fields.manifest, account.sender))
       ? account?.sender
       : undefined,
     connectionFields: (native
@@ -231,6 +244,31 @@ export function usePrivateZksysProfile(
         setEntries(records);
       }),
     legacyId,
+    canRetry: (ref: PrivateReceiptRef) =>
+      Boolean(
+        native &&
+          !review &&
+          ref.encryptedFrame &&
+          ref.frame &&
+          nativeSender?.backup === account?.backup &&
+          nativeSender?.address.toLowerCase() ===
+            ref.frame.sender.toLowerCase() &&
+          ref.genesis === native
+      ),
+    retry: (ref: PrivateReceiptRef) =>
+      operation(async (host) => {
+        if (!account || !native || review || !ref.frame) return;
+        const rpc = pairNativeFrameNode(host, fields.manifest, fields.port);
+        await retryPrivateWalletFrame(host, account, rpc, storage, ref);
+        const receipt = await rpc.lookupSaved(ref);
+        if (receipt) await storage.settled(ref);
+        const records = await storage.list();
+        host.current();
+        setEntries(records);
+        setLookupResult(
+          ref.id + (receipt ? ' · Included' : ' · Awaiting inclusion')
+        );
+      }),
     lookup: (ref: PrivateReceiptRef | 'legacy') =>
       operation(async (host) => {
         if (!account) return;
@@ -300,6 +338,7 @@ export function usePrivateZksysProfile(
       if (!running.current && !review) {
         setLookupResult('');
         setReceipt(undefined);
+        if (k === 'manifest') setShowEnrollment(false);
         setFields((old) => ({ ...old, [k]: v }));
       }
     },
@@ -361,7 +400,6 @@ export function usePrivateZksysProfile(
               await storage.list()
             ).flatMap((ref) =>
               ref.genesis === genesis &&
-              !ref.sealed &&
               ref.expected?.sender.toLowerCase() === sender.toLowerCase() &&
               ref.expected.rotation === rotation
                 ? [{ id: ref.id, expected: ref.expected }]

@@ -282,6 +282,15 @@ export function prepareNativeAccountAction({
     signingHash: digest,
   });
 
+  function withWitness(witness) {
+    return {
+      ...tx,
+      frames: [
+        { ...proofFrame, data: concat([claim, witness]) },
+        ...frames.slice(1),
+      ],
+    };
+  }
   const reviewedState = Object.freeze({
     nonce,
     rotation,
@@ -293,6 +302,10 @@ export function prepareNativeAccountAction({
   let used = false;
   return {
     review,
+    get encodedBytes() {
+      const reserved = new Uint8Array(48 + signatureBytes);
+      return (encodeFrameTransaction(withWitness(reserved)).length - 2) / 2;
+    },
     async authorize({ approve, observe, sign, verify }) {
       if (used) throw new Error('Native frame review was already consumed');
       used = true;
@@ -316,13 +329,7 @@ export function prepareNativeAccountAction({
       if ((await verify(digest, witness)) !== true) {
         throw new Error('Native frame proof failed local verification');
       }
-      const signed = {
-        ...tx,
-        frames: [
-          { ...proofFrame, data: concat([claim, witness]) },
-          ...frames.slice(1),
-        ],
-      };
+      const signed = withWitness(witness);
       if (frameSigningHash(signed) !== digest)
         throw new Error('Native signing hash changed');
       return {
