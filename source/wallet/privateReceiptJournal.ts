@@ -151,8 +151,38 @@ export function privateReceiptJournal(
     }
     return records;
   }
+  async function retireOldFrames(
+    genesis: string,
+    sender: string,
+    nextRotation: number
+  ) {
+    if (nextRotation < 3) return;
+    // At the observed nonce these authorizations can no longer land. Keep two rotations
+    // for a short reorg, and preserve receipt IDs without inventing an inclusion status.
+    for (const r of await list()) {
+      if (
+        r.genesis !== genesis ||
+        !r.encryptedFrame ||
+        !r.frame ||
+        r.frame.sender.toLowerCase() !== sender.toLowerCase() ||
+        r.frame.rotation >= nextRotation - 2
+      )
+        continue;
+      const key = receiptStorageKey(r);
+      await lock(key, async () => {
+        const value = await read(key);
+        if (!value || value === '1') return;
+        const record = JSON.parse(value);
+        if (record.encryptedFrame) {
+          delete record.encryptedFrame;
+          await write(key, JSON.stringify(record));
+        }
+      });
+    }
+  }
   return {
     list,
+    retireOldFrames,
     async signed(ref: PrivateReceiptRef) {
       const key = receiptStorageKey(ref);
       const existing = await read(key);
@@ -175,42 +205,44 @@ export function privateReceiptJournal(
     async settled(ref: PrivateReceiptRef) {
       if (!ref.expected && !ref.frame) return;
       const key = receiptStorageKey(ref);
-      const existing = await read(key);
-      const encryptedFrame =
-        existing && existing !== '1'
-          ? JSON.parse(existing).encryptedFrame
-          : undefined;
-      await write(
-        key,
-        JSON.stringify({
-          expected: ref.expected,
-          frame: ref.frame,
-          encryptedFrame,
-          sealed: true,
-        })
-      );
-      if (!ref.frame) return;
-      const sender = ref.frame.sender.toLowerCase();
-      const sealed = (await list()).filter(
-        (r) =>
-          r.sealed &&
-          r.frame &&
-          r.genesis === ref.genesis &&
-          r.frame.sender.toLowerCase() === sender
-      );
-      // Keep the two latest included rotations recoverable across a short reorg.
-      // Earlier approvals retain their IDs and rotation locks. Pending envelopes never expire here.
-      const latest = sealed.reduce(
-        (n, r) => Math.max(n, r.frame!.rotation),
-        ref.frame.rotation
-      );
-      for (const r of sealed) {
-        if (r.encryptedFrame && r.frame!.rotation < latest - 1)
-          await write(
-            receiptStorageKey(r),
-            JSON.stringify({ frame: r.frame, sealed: true })
-          );
-      }
+      await lock(key, async () => {
+        const existing = await read(key);
+        const encryptedFrame =
+          existing && existing !== '1'
+            ? JSON.parse(existing).encryptedFrame
+            : undefined;
+        await write(
+          key,
+          JSON.stringify({
+            expected: ref.expected,
+            frame: ref.frame,
+            encryptedFrame,
+            sealed: true,
+          })
+        );
+      });
+      if (ref.frame)
+        await retireOldFrames(
+          ref.genesis,
+          ref.frame.sender,
+          ref.frame.rotation + 1
+        );
+    },
+    async pendingFrame(ref: PrivateReceiptRef) {
+      const key = receiptStorageKey(ref);
+      await lock(key, async () => {
+        const stored = await read(key);
+        if (!stored || stored === '1') return;
+        const record = JSON.parse(stored);
+        if (
+          record.sealed &&
+          record.encryptedFrame &&
+          record.encryptedFrame === ref.encryptedFrame
+        ) {
+          delete record.sealed;
+          await write(key, JSON.stringify(record));
+        }
+      });
     },
     async coordinate<T>(
       genesis: string,

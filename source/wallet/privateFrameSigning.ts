@@ -95,7 +95,8 @@ export async function preparePrivateWalletFrame(
       });
     },
     authorize: (
-      approve: (review: typeof prepared.review) => Promise<boolean> | boolean
+      approve: (review: typeof prepared.review) => Promise<boolean> | boolean,
+      beforeSign?: () => Promise<void>
     ) =>
       prepared.authorize({
         approve: async (review: typeof prepared.review) => {
@@ -105,6 +106,8 @@ export async function preparePrivateWalletFrame(
           return ok;
         },
         sign: async (digest: string, size: number) => {
+          host.current();
+          await beforeSign?.();
           host.current();
           const reserved = await account.reserveFrame(
             ZeroHash,
@@ -149,7 +152,13 @@ export async function preparePrivateWalletFrame(
     ) {
       return journal.coordinate(rpc.genesis, approval, [], async () => {
         host.current();
-        const signed = await wallet.authorize(approve);
+        const signed = await wallet.authorize(approve, () =>
+          journal.retireOldFrames(
+            rpc.genesis,
+            approval.sender,
+            approval.rotation
+          )
+        );
         const identity = {
           genesis: rpc.genesis,
           id: signed.id,
@@ -217,6 +226,8 @@ export async function retryPrivateWalletFrame(
       saved.encryptedFrame
     );
     host.current();
-    return rpc.resubmitExact(saved, raw, host.current);
+    const id = await rpc.resubmitExact(saved, raw, host.current);
+    await journal.pendingFrame(saved);
+    return id;
   });
 }

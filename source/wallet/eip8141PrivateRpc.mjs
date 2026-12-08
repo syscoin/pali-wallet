@@ -263,7 +263,9 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
       } catch (error) {
         // The response can be lost after admission, or a duplicate can be refused.
         // A matching pool or repository entry acknowledges only the original bytes.
-        const known = await request('eth_getRawTransactionByHash', [ref.id]);
+        const known = await request('eth_getRawTransactionByHash', [
+          ref.id,
+        ]).catch(() => null);
         current();
         if (typeof known === 'string' && known.toLowerCase() === raw)
           return ref.id;
@@ -292,6 +294,18 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
         state,
         profile,
       });
+      // Both native loopback transports cap the full JSON message at 64 KiB. A send
+      // request is larger than the matching raw-transaction result for this fixed id.
+      const overhead = JSON.stringify({
+        jsonrpc: '2.0',
+        method: 'eth_sendRawTransaction',
+        params: ['0x'],
+        id: 1,
+      }).length;
+      if (overhead + 2 * prepared.encodedBytes > 65536)
+        throw new Error(
+          'Private frame exceeds the paired RPC message size limit'
+        );
       let authorized;
       return {
         review: prepared.review,

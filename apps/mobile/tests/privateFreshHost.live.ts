@@ -105,6 +105,13 @@ try {
       send: { execution: 120000n, state: 250000n },
     },
   };
+  await assert.rejects(
+    preparePrivateWalletFrame(host, liveFrame, pair.client, {
+      ...intent,
+      action: { ...intent.action, data: '0x' + '55'.repeat(32768) },
+    }),
+    /message size limit/
+  );
   const planned = await preparePrivateWalletFrame(
     host,
     liveFrame,
@@ -328,12 +335,13 @@ try {
   );
   assert.equal(attempts.length, 2);
   assert.equal(attempts[0], attempts[1]);
-  let rawPending = '0x';
+  let rawPending: string | Error = '0x';
   const uncertain = pairPrivateFrameRpc(
     async (method: string, params: unknown[]) => {
       if (method === 'eth_sendRawTransaction') throw Error('Already imported');
       if (method === 'eth_getRawTransactionByHash') {
         assert.deepEqual(params, [pending.id]);
+        if (rawPending instanceof Error) throw rawPending;
         return rawPending;
       }
       return dropped.request(method, params);
@@ -349,8 +357,13 @@ try {
       pending
     );
   await assert.rejects(retryUncertain(), /Already imported/);
+  rawPending = Error('Private RPC method unavailable');
+  await assert.rejects(retryUncertain(), /Already imported/);
   assert.ok(attempts[0]);
   rawPending = attempts[0];
+  await retryJournal().settled(pending);
+  assert.equal((await retryJournal().list())[0]?.sealed, true);
+
   assert.equal(await retryUncertain(), pending.id);
   assert.equal((await retryJournal().list())[0]?.sealed, undefined);
 
@@ -372,6 +385,19 @@ try {
   );
   // A late receipt must not recreate ciphertext retired after later rotations.
   const old = record;
+  const unchecked = {
+    ...old,
+    id: '0x' + 'ab'.repeat(32),
+    frame: { ...old.frame, rotation: 0 },
+  };
+  const active = {
+    ...old,
+    id: '0x' + 'cd'.repeat(32),
+    frame: { ...old.frame, rotation: 4 },
+  };
+  await openJournal().signed(unchecked);
+  await openJournal().signed(active);
+
   for (const rotation of [old.frame.rotation + 1, old.frame.rotation + 2]) {
     const synthetic = {
       ...old,
@@ -386,8 +412,14 @@ try {
   assert.equal(history[0]?.sealed, true);
   assert.equal(history[0]?.encryptedFrame, undefined);
   assert.deepEqual(
-    history.slice(1).map((r) => Boolean(r.encryptedFrame)),
-    [true, true]
+    history.map((r) => [Boolean(r.sealed), Boolean(r.encryptedFrame)]),
+    [
+      [true, false],
+      [false, false],
+      [false, true],
+      [true, true],
+      [true, true],
+    ]
   );
   recoveredFrame.close();
   const owner = await restored.owner(0);
