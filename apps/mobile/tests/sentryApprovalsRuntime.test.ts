@@ -288,7 +288,7 @@ test('actual runtime carries a disclosed Sentry operation into one child fee PSB
         body = { chain, node };
       } else if (path === `/api/v2/tx/${funding?.getId()}`) { fundingReads++; body = { hex: funding.toHex() }; }
       else if (path === `/api/v2/tx/${collateral.getId()}`) body = { hex: collateral.toHex() };
-      else if (path === `/api/v2/xpub/${xpub}`) body = { tokens: [{ name: address, path: "m/84'/57'/0'/0/0" }] };
+      else if (path === `/api/v2/xpub/${xpub}`) body = { tokens: [{ name: address, path: "m/84'/57'/1'/0/0" }] };
       else throw new Error(`Unexpected public route ${path}`);
       const response = Response.json(body); Object.defineProperty(response, 'url', { value: url }); return response;
     },
@@ -302,6 +302,8 @@ test('actual runtime carries a disclosed Sentry operation into one child fee PSB
     await authority.initialize(); await authority.importPhrase(PHRASE);
     await runtime.backup.confirm(await runtime.backup.fingerprint()); await authority.refreshAuthenticatedMetadata();
     await authority.selectNetwork('syscoin', authority.getSnapshot().revision, authority.getCatalogue()!.revision, () => undefined);
+    await authority.manageAccounts({kind: 'create-legacy', label: 'Legacy Sentry fee payer'},
+      authority.getSnapshot().revision, authority.getCatalogue()!.revision);
     const context = (await runtime.openConnectionHost()).context();
     const account = context.accounts.find(value => value.id === context.activeAccountId)!;
     address = account.address; xpub = account.xpub!;
@@ -322,7 +324,7 @@ test('actual runtime carries a disclosed Sentry operation into one child fee PSB
       psbt.setVersion(raw.version); psbt.setLocktime(raw.locktime);
       raw.ins.forEach((input: { hash: Uint8Array; index: number; sequence: number }) => psbt.addInput({ hash: input.hash, index: input.index, sequence: input.sequence,
         witnessUtxo: { script, value: BigInt(100000) }, unknownKeyVals: [
-          { key: Buffer.from('path'), value: Buffer.from("m/84'/57'/0'/0/0") }, { key: Buffer.from('address'), value: Buffer.from(address) },
+          { key: Buffer.from('path'), value: Buffer.from("m/84'/57'/1'/0/0") }, { key: Buffer.from('address'), value: Buffer.from(address) },
         ] }));
       raw.outs.forEach((output: { script: Uint8Array; value: bigint }) => psbt.addOutput({ script: output.script, value: output.value }));
       assert.equal(Buffer.from(psbt.data.globalMap.unsignedTx.toBuffer()).toString('hex'), result.transactionHex);
