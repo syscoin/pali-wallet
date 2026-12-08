@@ -1,4 +1,13 @@
-import { isMnemonicPaymentAccount, isPendingShrincsAccount } from '../../../../source/wallet/accountRecords.ts';
+import {
+  isMnemonicPaymentAccount,
+  isPendingShrincsAccount,
+  assertCompleteHDAccountData,
+  assertAccountCreationAvailable,
+  createAccountRecord,
+  removeAccountRecord,
+  setAccountRecordLabel,
+  setActiveAccountRecord,
+} from '../../../../source/wallet/accountRecords.ts';
 import { assertSupportedSyscoinNetwork } from '../../../../source/shared/syscoinNetworkPolicy.ts';
 import { getAddress } from 'ethers/address';
 import { computeAddress } from 'ethers/transaction';
@@ -28,14 +37,6 @@ import {
   snapshotImportedRecoveryEntry,
   type ImportedRecoveryEntry,
 } from '../../../../source/wallet/importedAccountRecovery.ts';
-import {
-  assertCompleteHDAccountData,
-  assertAccountCreationAvailable,
-  createAccountRecord,
-  removeAccountRecord,
-  setAccountRecordLabel,
-  setActiveAccountRecord,
-} from '../../../../source/wallet/accountRecords.ts';
 import type {
   RecoveryAccountGroup,
   StagedAccountRecovery,

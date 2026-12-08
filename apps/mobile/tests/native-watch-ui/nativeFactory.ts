@@ -90,7 +90,7 @@ const visualTokenStorage: KeyringStoragePort = {
 
 let catalogue: NativeWalletCatalogueSnapshot = Object.freeze<NativeWalletCatalogueSnapshot>({
   revision: 0, networks: NATIVE_NETWORKS, utxoNetworks: UTXO_NETWORKS,
-  active: wifFixtureEnabled ? { accountId: 'hd:0:0', networkId: 'bitcoin' } : { accountId: 'hd:60:0', networkId: 'ethereum' },
+  active: wifFixtureEnabled ? { accountId: 'hd:0:0', networkId: 'bitcoin' } : { accountId: 'hd:60:0', networkId: 'syscoin-nevm' },
   accounts: wifFixtureEnabled ? [
     { id: 'hd:0:0', type: 'HDAccount', index: 0, slip44: 0, label: 'Account 1', address: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4' },
   ] : [
@@ -142,7 +142,7 @@ export function createNativeWalletControllers() {
     visualWalletPresent = true; backupConfirmed = false; sessionUnlocked = true;
     visualTokenValues.clear();
     catalogue = Object.freeze({ ...catalogue, revision: catalogue.revision + 1,
-      active: { accountId: 'hd:60:0', networkId: 'ethereum' },
+      active: { accountId: 'hd:60:0', networkId: 'syscoin-nevm' },
       accounts: [{ id: 'hd:60:0', type: 'HDAccount' as const, index: 0, slip44: 60, label: 'Account 1', address: ADDRESS }],
     });
   };
@@ -363,7 +363,7 @@ export function createNativeWalletControllers() {
       async transition() { throw Error('Fixture does not submit signatures'); } }; },
     async sign(_transaction, authority) { operationAuthorization.consume(authority.authorization, _transaction, authority.assertCurrent); audit.signs++; events.push('sign:start'); await signGate(); authority.assertCurrent(); events.push('sign:finish'); throw Error('Fixture does not submit signatures'); },
   };
-  const transfers = new NativeTransfers(authority, () => transferRuntime, { rpc: new NativeTransferRpc({ networkId: 'ethereum', fetch: fixtureFetch }) });
+  const transfers = new NativeTransfers(authority, () => transferRuntime, { rpc: new NativeTransferRpc({ networkId: 'syscoin-nevm', fetch: fixtureFetch }) });
   latestTransfers = transfers;
   const transferView: NativeTransferView = Object.freeze({
     ...transfers.view,
@@ -425,7 +425,10 @@ export function createNativeWalletControllers() {
   };
   const activityReaders = {
     explorer: { async page(_scope: unknown, _feed: unknown, _page: number, signal: AbortSignal, guard: () => void) {
-      guard(); if (signal.aborted) throw Error('Inactive fixture activity read'); return [];
+      guard();
+      if (signal.aborted || new URLSearchParams(window.location.search).has('explorer-offline'))
+        throw Error('Unavailable fixture activity read');
+      return [];
     } },
     receipts: { async read(): Promise<never> { throw Error('Fixture has no transaction receipts'); } },
   };
@@ -580,7 +583,7 @@ export const fixtureFetch: typeof fetch = async (_url, init) => {
   if (Array.isArray(request)) return Response.json(await Promise.all(request.map(async row => (await fixtureFetch(_url, { ...init, body: JSON.stringify(row) })).json())));
   let result: unknown;
   switch (request.method) {
-    case 'eth_chainId': result = '0x1'; break;
+    case 'eth_chainId': result = '0x39'; break;
     case 'eth_getBalance': result = '0x10000000000000000'; break;
     case 'eth_getTransactionCount': result = '0x0'; break;
     case 'eth_getBlockByNumber': result = { number: '0x20', hash: '0x' + '2'.repeat(64), gasLimit: '0x1c9c380', baseFeePerGas: '0x1' }; break;

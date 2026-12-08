@@ -38,7 +38,7 @@ let state: CustodySnapshot = Object.freeze<CustodySnapshot>({
   revision: 1,
   presence: 'existing',
   backup: 'confirmed',
-  account: { network: 'ethereum', address: wallet.address },
+  account: { network: 'syscoin-nevm', address: wallet.address },
   error: null,
 });
 let deviceOwner: AbortController | undefined;
@@ -93,14 +93,14 @@ const block = (number: string) => ({
   hash: `0x${BigInt(number).toString(16).padStart(64, '0')}`,
 });
 const rpc = new NativeTransferRpc({
-  networkId: 'ethereum',
+  networkId: 'syscoin-nevm',
   fetch: async function fixtureFetch(_url, init): Promise<Response> {
     const request = JSON.parse(String(init.body));
     if (Array.isArray(request)) return Response.json(await Promise.all(request.map(async row => (await fixtureFetch(_url, { ...init, body: JSON.stringify(row) })).json())));
     rpcMethods.push(request.method);
     if (request.method === 'eth_gasPrice' && heldQuote) await heldQuote;
     let result: unknown;
-    if (request.method === 'eth_chainId') result = '0x1';
+    if (request.method === 'eth_chainId') result = '0x39';
     else if (request.method === 'eth_getCode') result = '0x6000';
     else if (request.method === 'eth_getTransactionCount')
       result =
@@ -182,7 +182,7 @@ const runtime: NativeTransferRuntime = {
     releaseReplacement() {},
     authorizeOperation: operationAuthorization.authorizeOperation,
     releaseOperationAuthorization: operationAuthorization.releaseOperationAuthorization,
-  submit: submitFixtureEvmTransaction(signedRecords),
+  submit: submitFixtureEvmTransaction(signedRecords, getNativeNetwork('syscoin-nevm')),
   async token(contract, guard) {
     guard();
     if (contract !== token.contractAddress) throw Error('Unknown token');
@@ -191,7 +191,7 @@ const runtime: NativeTransferRuntime = {
   async journal(guard) {
     guard();
     return createNativeSignedRecordView(signedRecords, signedRecordTestSession(guard), 'f'.repeat(64),
-      { index: 0, type: 'HDAccount', address: wallet.address }, getNativeNetwork('ethereum'));
+      { index: 0, type: 'HDAccount', address: wallet.address }, getNativeNetwork('syscoin-nevm'));
   },
   async sign(transaction: EvmUnsignedTransfer, authority, intent) {
     const guard = authority.assertCurrent;
@@ -282,26 +282,26 @@ window.__erc20SendFixture = {
   },
   unlock() {
     state = Object.freeze({ ...state, phase: 'ready', revision: state.revision + 1,
-      account: { network: 'ethereum', address: wallet.address } });
+      account: { network: 'syscoin-nevm', address: wallet.address } });
     publish();
   },
   networkRoundTrip() {
     state = Object.freeze<CustodySnapshot>({
       ...state,
       revision: state.revision + 1,
-      account: { network: 'base', address: wallet.address },
+      account: { network: 'rollux', address: wallet.address },
     });
     publish();
     state = Object.freeze<CustodySnapshot>({
       ...state,
       revision: state.revision + 1,
-      account: { network: 'ethereum', address: wallet.address },
+      account: { network: 'syscoin-nevm', address: wallet.address },
     });
     publish();
   },
 };
 const tokenSnapshot = Object.freeze({
-  account: { address: wallet.address, network: 'ethereum', revision: 1 },
+  account: { address: wallet.address, network: 'syscoin-nevm', revision: 1 },
   status: 'ready' as const, items: [{ metadata: token, status: 'available' as const, units: tokenUnits, updatedAt: 1 }],
   preview: null, previewStatus: 'idle' as const, discovery: null, busy: false, error: null,
 });
@@ -326,10 +326,10 @@ export function Erc20SendFixture() {
     <Button title="Send token" onPress={() => setRoute({ revision: snapshot.revision, open: true })} />
   </> : <Text>Wallet closed</Text>;
   return <><NativeSend
-    account={{ address: wallet.address, network: 'ethereum', revision: state.revision }}
+    account={{ address: wallet.address, network: 'syscoin-nevm', revision: state.revision }}
     key={snapshot.revision}
     controller={controllerView}
-    context={getNativeSendContext('ethereum')}
+    context={getNativeSendContext('syscoin-nevm')}
     token={token}
     tokenView={tokenView}
     onViewTransaction={activityHash => setRoute({ revision: snapshot.revision, open: false, activityHash })}

@@ -232,13 +232,13 @@ test('account management, imported-key review and send approval exclude tabs', a
   await chooseTab(page, 'Wallet');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByRole('tab')).toHaveCount(0);
-  await page.getByRole('textbox', { name: 'Ethereum address', exact: true }).fill('0x1111111111111111111111111111111111111111');
-  await page.getByRole('textbox', { name: 'Amount in ETH', exact: true }).fill('0.001');
+  await page.getByRole('textbox', { name: 'Syscoin NEVM address', exact: true }).fill('0x1111111111111111111111111111111111111111');
+  await page.getByRole('textbox', { name: 'Amount in SYS', exact: true }).fill('0.001');
   await page.getByRole('button', { name: 'Review transfer', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Confirm and send', exact: true })).toBeVisible();
   await expect(page.getByRole('tab')).toHaveCount(0);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Amount in ETH', exact: true })).toHaveValue('0.001');
+  await expect(page.getByRole('textbox', { name: 'Amount in SYS', exact: true })).toHaveValue('0.001');
   await expect(page.getByRole('tab')).toHaveCount(0);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await tabs(page);
@@ -313,27 +313,27 @@ test('fixed Bitcoin watch Activity loads automatically and its Wallet scope surv
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
 });
 
-test('native network without an explorer shows saved-transfer coverage and retains its registration', async ({ page }) => {
-  await openNative(page); await unlock(page);
+test('unavailable network history preserves saved-transfer coverage and the selected registration', async ({ page }) => {
+  await openNative(page, '?explorer-offline'); await unlock(page);
   await chooseTab(page, 'Tools');
   await page.getByRole('button', { name: 'Network', exact: false }).click();
   await expect(page.getByRole('tab')).toHaveCount(0);
-  const base = page.getByRole('radio', { name: /^Base,/ });
+  const base = page.getByRole('radio', { name: /^Rollux,/ });
   await base.click(); await expect(base).toHaveAttribute('aria-checked', 'true');
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await tabs(page);
   await chooseTab(page, 'Activity');
   await page.getByRole('button', { name: 'Activity network: All networks', exact: true }).click();
-  await page.getByRole('radio', { name: 'Base, ETH, Chain ID 8453', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Activity network: Base', exact: true })).toBeVisible();
+  await page.getByRole('radio', { name: 'Rollux, SYS, Chain ID 570', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Activity network: Rollux', exact: true })).toBeVisible();
   await expect(page.getByText('Some activity is unavailable', { exact: true })).toBeVisible();
-  await expect(page.getByText('Some history could not load on Base.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Some history could not load on Rollux.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Activity options', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Show zero-value token activity', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page.getByText('Some activity is unavailable', { exact: true })).toBeVisible();
   await expect(page.getByText('No activity yet', { exact: true })).toHaveCount(0);
-  expect(await page.evaluate(() => window.__watchFixture.catalogue().active.networkId)).toBe('base');
+  expect(await page.evaluate(() => window.__watchFixture.catalogue().active.networkId)).toBe('rollux');
   expect(await page.evaluate(() => window.__watchFixture.audit().unlocks)).toBe(1);
   await expect(page.getByText('Test device authorization', { exact: true })).toHaveCount(0);
 });
@@ -428,7 +428,7 @@ test('a changed native account invalidates the old originating tab before Back',
   await expect(page.getByRole('tab')).toHaveCount(0);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await tabs(page, 'Wallet');
-  await expect(page.getByText('Account 2 · Ethereum', { exact: true })).toBeVisible();
+  await expect(page.getByText('Account 2 · Syscoin NEVM', { exact: true })).toBeVisible();
   await expect(page.getByText(PUBLIC_KEY, { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => window.__watchFixture.catalogue().active.accountId)).toBe('hd:60:1');
 });

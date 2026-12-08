@@ -40,7 +40,7 @@ type Step =
       manager: Pick<NativeSentryKeyManagement, 'getSettings' | 'saveSettings' | 'cancel' | 'isAuthenticating'>;
       assertCurrent(): void;
     }
-  | { kind: 'draft'; multiple: boolean }
+  | { kind: 'draft'; multiple: boolean; allowShrincs: boolean }
   | { kind: 'detail'; key: Key }
   | { kind: 'import'; review: SentryKeyImportReview }
   | { kind: 'remove'; review: SentryKeyRemovalReview };
@@ -337,7 +337,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
     setOwnerMaster(false);
     setRole('operator');
     setScheme('bls-basic');
-    navigate(owner, { kind: 'draft', multiple });
+    navigate(owner, { kind: 'draft', multiple, allowShrincs: owner.manager?.network === 'regtest' });
   };
   const preview = () => {
     if (
@@ -627,7 +627,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
                   if (!isAllowedSentryKeyRoleScheme(value, scheme))
                     setScheme(
                       schemes.find((item) =>
-                        isAllowedSentryKeyRoleScheme(value, item)
+                        (item !== 'shrincs-sha256' || step.allowShrincs) && isAllowedSentryKeyRoleScheme(value, item)
                       )!
                     );
                 }}
@@ -635,7 +635,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
               <Choices
                 label={t("sentry.keyType")}
                 choices={schemes.filter((item) =>
-                  (item !== 'shrincs-sha256' || ownerRef.current?.manager?.network === 'regtest') && isAllowedSentryKeyRoleScheme(role, item)
+                  (item !== 'shrincs-sha256' || step.allowShrincs) && isAllowedSentryKeyRoleScheme(role, item)
                 )}
                 selected={scheme}
                 labels={schemeLabel}

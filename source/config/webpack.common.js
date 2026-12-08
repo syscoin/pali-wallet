@@ -5,8 +5,14 @@ const ForkTsCheckerWebpackPlugin = require('fork-ts-checker-webpack-plugin');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
 const MiniCssExtractPlugin = require('mini-css-extract-plugin');
 const NodePolyfillPlugin = require('node-polyfill-webpack-plugin');
-const { join, resolve } = require('path');
-const { DefinePlugin, IgnorePlugin, ProvidePlugin } = require('webpack');
+const { findPackageJSON } = require('node:module');
+const { dirname, join, resolve } = require('path');
+const {
+  DefinePlugin,
+  IgnorePlugin,
+  NormalModuleReplacementPlugin,
+  ProvidePlugin,
+} = require('webpack');
 
 const ethersPublicAliases = require('./ethersPublicAliases');
 const {
@@ -223,6 +229,20 @@ module.exports = {
     ],
   },
   plugins: [
+    // The CJS builds enumerate all Valibot exports. Use the importing package's
+    // own ESM entry so webpack can drop unused validators without changing versions.
+    new NormalModuleReplacementPlugin(
+      /^(?:bitcoinjs-lib|bip32|ecpair)$/,
+      (request) => {
+        const manifest = findPackageJSON(
+          request.request,
+          join(request.context, 'package.json')
+        );
+        const entry = manifest && require(manifest).exports?.['.']?.import;
+        if (typeof entry === 'string')
+          request.request = resolve(dirname(manifest), entry);
+      }
+    ),
     ...createIdenticalDependencyDedupPlugins(),
     new ForkTsCheckerWebpackPlugin({
       typescript: {
