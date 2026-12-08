@@ -164,12 +164,11 @@ second payment advances the tip before the first can inspect balances.
 A newly created development app account generates its random master inside an
 isolated signer. The extension owns a dedicated Worker. Native owns a fixed
 offline WebView with its Expo module bridge disabled. Neither accepts a key
-or leaf number from the caller. The live instance can reserve up to three short
-signatures across the first three rotations. Each review burns a reservation,
-including a canceled or replaced review. The resulting digest and signature
-length are fixed before approval. Loss of the host, exhaustion, lock and backup
-restore leave only the official stateless signer. New reviews authenticate the
-owner opening regardless of signing mode. The extension and mobile regtest UTXO account creation screens also offer a fresh random payment key. The authenticated vault saves the separate imported-account recovery record before displaying the address. Export this payment key separately because a mnemonic cannot regenerate it. The original signer can use its first three leaves across transaction inputs. A restored wallet, an expired signing session or an exhausted key uses the 5,777-byte fallback. Phrase-backed accounts always use that fallback. Coin selection quotes the fee using full-size signatures, so a short witness can raise the effective fee rate. The reviewed transaction pays the quoted amount.
+or leaf number from the caller. For native frames, the live signer can reserve three short signatures per rotation key (548, 564 and 580 bytes). It consumes a leaf when it reserves it. If a reservation is abandoned, that leaf stays consumed. After all three it uses the 5,777-byte stateless signature for that key. Signing with a newer rotation starts a fresh budget. If the chain returns to an older rotation after the signer has advanced, it uses the stateless fallback there. Locking the wallet, losing the signer or restoring from backup also selects the stateless path.
+
+An exact retry rebroadcasts the saved signed transaction and consumes no leaf. A speed-up preserves the selected action. A cancellation replaces it with a zero-value action. Both require a new signature and explicit approval of the higher fees, and both compete at the original nonce and rotation until one is included. The legacy ordinary-payment profile retains its three short reservations across the first three rotations.
+
+The extension and mobile regtest UTXO account creation screens also offer a fresh random payment key. The authenticated vault saves the separate imported-account recovery record before displaying the address. Export this payment key separately because a mnemonic cannot regenerate it. The original signer can use its first three leaves across transaction inputs. A restored wallet, an expired signing session or an exhausted key uses the 5,777-byte fallback. Phrase-backed accounts always use that fallback. Coin selection quotes the fee using full-size signatures, so a short witness can raise the effective fee rate. The reviewed transaction pays the quoted amount.
 The native host bundle is reproducible with `node scripts/shrincs-dev/build-fresh-native.cjs`.
 
 ### Ordinary zkOS development node

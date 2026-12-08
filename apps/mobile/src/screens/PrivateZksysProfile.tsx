@@ -9,6 +9,7 @@ import * as SecureStore from 'expo-secure-store';
 import { AppState, TextInput } from 'react-native';
 import {
   privateLabels,
+  frameReplacementLabels,
   usePrivateZksysProfile,
   type PrivateFields,
 } from '../../../../source/wallet/usePrivateZksysProfile';
@@ -113,7 +114,19 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
           <Text selectable>Encrypted backup {s.account.backup}</Text>
           {s.review ? (
             <>
-              <Text>Review private payment</Text>
+              <Text>
+                {s.reviewedReplacement
+                  ? frameReplacementLabels[s.reviewedReplacement.kind].review
+                  : 'Review private payment'}
+              </Text>
+              {s.reviewedReplacement && (
+                <Text>
+                  {
+                    frameReplacementLabels[s.reviewedReplacement.kind]
+                      .description
+                  }
+                </Text>
+              )}
               {Object.entries(s.review.summary).map(([k, v]) => (
                 <Text key={k}>
                   {k} {v}
@@ -127,19 +140,42 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
                     {s.replacements.join(', ')}
                   </Text>
                   {action(
-                    'Approve replacement payment',
+                    s.reviewedReplacement
+                      ? frameReplacementLabels[s.reviewedReplacement.kind]
+                          .approve
+                      : 'Approve replacement payment',
                     () => void s.confirm(true)
                   )}
                 </>
               ) : (
                 action('Approve payment', () => void s.confirm())
               )}
-              {action('Cancel', s.cancel)}
+              {action(
+                s.reviewedReplacement ? 'Discard review' : 'Cancel',
+                s.cancel
+              )}
             </>
           ) : (
             <>
+              {s.replacementDraft && (
+                <>
+                  <Text>
+                    {
+                      frameReplacementLabels[s.replacementDraft.kind]
+                        .description
+                    }
+                  </Text>
+                  <Text>Signed payment {s.replacementDraft.selected.id}</Text>
+                </>
+              )}
               {s.connectionFields.map(field)}
-              {action('Review payment', () => void s.prepare())}
+              {action(
+                s.replacementDraft
+                  ? frameReplacementLabels[s.replacementDraft.kind].review
+                  : 'Review payment',
+                () => void s.prepare()
+              )}
+              {s.replacementDraft && action('Back to payments', s.cancel)}
             </>
           )}
           {action('Refresh signed payments', () => void s.refresh())}
@@ -163,6 +199,16 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
                   : 'ID only'}
               </Text>
               {action('Check stored receipt', () => void s.lookup(ref))}
+              {s.canReplace(ref) && (
+                <>
+                  {action('Speed up payment', () =>
+                    s.beginReplacement(ref, 'speed-up')
+                  )}
+                  {action('Cancel payment', () =>
+                    s.beginReplacement(ref, 'cancel')
+                  )}
+                </>
+              )}
               {s.canRetry(ref) &&
                 action(
                   ref.sealed

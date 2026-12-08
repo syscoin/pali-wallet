@@ -1,0 +1,124 @@
+/** @jest-environment jsdom */
+import { act, renderHook, waitFor } from '@testing-library/react';
+
+import { reviewPrivateFrameReplacement } from './privateNativeFrameProfile';
+import type { PrivateReceiptRef } from './privateReceiptJournal';
+import { usePrivateZksysProfile } from './usePrivateZksysProfile';
+
+const mockAddress = '0x' + '11'.repeat(20);
+const mockGenesis = '0x' + '22'.repeat(32);
+const mockBackup = '33'.repeat(108);
+jest.mock('./privateFrameSigning', () => ({
+  privateWalletFrameAddress: async () => mockAddress,
+}));
+jest.mock('./privateNativeFrameProfile', () => ({
+  privateFrameGenesis: (manifest: string) =>
+    manifest === 'frames' ? mockGenesis : undefined,
+  reviewPrivateFrameReplacement: jest.fn(),
+}));
+jest.mock('./privateZksysProfile', () => ({
+  unlockPrivateProfile: async () => ({ backup: mockBackup, close: jest.fn() }),
+  usesPrivateWalletManifest: () => false,
+}));
+jest.mock('./ordinaryZksysProfile', () => ({ usesOrdinaryNode: () => false }));
+
+test.each(['speed-up', 'cancel'] as const)(
+  'requires explicit %s approval for the selected pending frame',
+  async (kind) => {
+    const earlierId = '0x' + 'aa'.repeat(32);
+    const signed: PrivateReceiptRef = {
+      id: '0x' + '44'.repeat(32),
+      genesis: mockGenesis,
+      encryptedFrame: '0x' + '55'.repeat(40),
+      frame: {
+        sender: mockAddress,
+        currentOwner: '0x' + '66'.repeat(32),
+        replaces: [earlierId],
+        signingHash: '0x' + '77'.repeat(32),
+        successor: '0x' + '88'.repeat(32),
+        deployment: false,
+        maxFee: '100',
+        rotation: 2,
+        nonce: '2',
+      },
+    };
+    const earlier = {
+      ...signed,
+      id: earlierId,
+      frame: { ...signed.frame!, replaces: undefined },
+    };
+    const storage = {
+      legacy: jest.fn(),
+      list: async () => [earlier, signed],
+      read: async () => mockBackup,
+      save: jest.fn(),
+      coordinate: jest.fn(),
+      pendingFrame: jest.fn(),
+      settled: jest.fn(),
+      signed: jest.fn(),
+    };
+    const ports = async () => ({ crypto, fetch: jest.fn(), run: jest.fn() });
+    const subscribeLock = () => jest.fn();
+    const view = renderHook(() =>
+      usePrivateZksysProfile(ports, subscribeLock, storage)
+    );
+    const state = () => view.result.current;
+    await waitFor(() => expect(state().busy).toBe(false));
+    await act(async () => state().unlock(false));
+    act(() => state().set('manifest', 'frames'));
+    await waitFor(() => expect(state().canReplace(signed)).toBe(true));
+    expect(state().canRetry(signed)).toBe(true);
+    expect(state().canRetry(earlier)).toBe(false);
+    expect(state().canReplace(earlier)).toBe(false);
+    expect(state().canReplace({ ...signed, sealed: true })).toBe(false);
+    expect(
+      state().canReplace({ ...signed, genesis: '0x' + '99'.repeat(32) })
+    ).toBe(false);
+
+    act(() => state().set('feeCap', '90'));
+    act(() => state().beginReplacement(signed, kind));
+    expect(state().fields.feeCap).toBe('');
+    expect(state().connectionFields).toEqual(['feeCap', 'tip']);
+    expect(state().canRetry(signed)).toBe(false);
+    act(() => state().set('manifest', 'another-chain'));
+    expect(state().fields.manifest).toBe('frames');
+    act(() => state().set('feeCap', '150'));
+    act(() => state().set('tip', '5'));
+
+    const review = { signingHash: 'replacement-signing-hash' };
+    const submit = jest.fn(async (_store, approve) => {
+      expect(approve({ ...review })).toBe(false);
+      expect(approve(review)).toBe(true);
+      return { genesis: mockGenesis, id: 'replacementId' };
+    });
+    (reviewPrivateFrameReplacement as jest.Mock).mockResolvedValue({
+      kind: 'native-frame-replacement',
+      prepared: { review, submit },
+      replacement: {
+        kind,
+        competingIds: [earlierId, signed.id],
+        originalId: signed.id,
+      },
+      summary: { signingHash: review.signingHash },
+    });
+    await act(async () => state().prepare());
+    expect(reviewPrivateFrameReplacement).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ feeCap: '150', tip: '5' }),
+      storage,
+      { genesis: mockGenesis, id: signed.id },
+      kind
+    );
+    expect(state().reviewedReplacement?.kind).toBe(kind);
+    expect(state().replacements).toEqual([earlierId, signed.id]);
+    expect(submit).not.toHaveBeenCalled();
+    await act(async () => state().confirm());
+    expect(submit).not.toHaveBeenCalled();
+    await act(async () => state().confirm(true));
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(state().receipt?.id).toBe('replacementId');
+    expect(state().replacementDraft).toBeUndefined();
+    expect(state().fields.feeCap).toBe('90');
+  }
+);

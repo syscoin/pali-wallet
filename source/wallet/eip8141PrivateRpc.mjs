@@ -21,6 +21,7 @@ import {
 } from './eip8141Frame.mjs';
 
 const implementation = '0x9571232F062B6661F4259779cDDB58654FD36469';
+export const privateAccountImplementation = implementation;
 const implementationHash =
   '0xe0181c093c88f00be399db05206c60f93acc6309a2170d1de5ca1794a8c51c17';
 const factoryHash =
@@ -210,6 +211,29 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
   return {
     genesis,
     readAccount,
+    async checkReplacementPool(sender, nonce, competingIds) {
+      const address = getAddress(sender);
+      const pending = ethQuantity(
+        await request('eth_getTransactionCount', [address, 'pending'])
+      );
+      if (pending === nonce) return;
+      if (pending > nonce) {
+        for (const id of competingIds) {
+          const tx = await request('eth_getTransactionByHash', [id]);
+          if (
+            tx &&
+            tx.blockHash === null &&
+            word(tx.hash, 'pooled transaction ID') === id &&
+            getAddress(tx.from) === address &&
+            ethQuantity(tx.nonce) === nonce
+          )
+            return;
+        }
+      }
+      throw new Error(
+        'The node reports a different spend at this nonce. Review again.'
+      );
+    },
     async lookupSaved(ref) {
       if (ref.genesis !== genesis || !ref.frame)
         throw new Error('Receipt belongs to a different private frame profile');
@@ -233,20 +257,8 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
       );
     },
     async resubmitExact(ref, raw, current) {
-      const tx = decodeFrameTransaction(raw);
+      const tx = recoverSignedFrame(ref, raw, genesis);
       const f = ref.frame;
-      if (
-        ref.genesis !== genesis ||
-        !f ||
-        tx.chainId !== 31337n ||
-        frameTransactionId(tx) !== ref.id ||
-        frameSigningHash(tx) !== f.signingHash ||
-        getAddress(tx.sender) !== getAddress(f.sender) ||
-        tx.nonce !== BigInt(f.nonce)
-      )
-        throw new Error(
-          'Recovered envelope differs from the approved private frame'
-        );
       const state = await readAccount(f.sender);
       if (
         state.nonce !== tx.nonce ||
@@ -344,4 +356,23 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
       };
     },
   };
+}
+
+export function recoverSignedFrame(ref, raw, genesis) {
+  const tx = decodeFrameTransaction(raw);
+  const f = ref.frame;
+  if (
+    ref.genesis !== genesis ||
+    !f ||
+    tx.chainId !== 31337n ||
+    frameTransactionId(tx) !== ref.id ||
+    frameSigningHash(tx) !== f.signingHash ||
+    getAddress(tx.sender) !== getAddress(f.sender) ||
+    tx.maxFee !== BigInt(f.maxFee) ||
+    tx.nonce !== BigInt(f.nonce)
+  )
+    throw new Error(
+      'Recovered envelope differs from the approved private frame'
+    );
+  return tx;
 }

@@ -6,6 +6,7 @@ import { createFreshPrivateSigner } from '../../wallet/privateFreshClient';
 import { privateReceiptJournal } from '../../wallet/privateReceiptJournal';
 import {
   privateLabels,
+  frameReplacementLabels,
   usePrivateZksysProfile,
   type PrivateFields,
 } from '../../wallet/usePrivateZksysProfile';
@@ -102,7 +103,19 @@ export default function PrivateZksysProfile({
           </details>
           {s.review ? (
             <>
-              <h3>{t('privatePayment.review')}</h3>
+              <h3>
+                {s.reviewedReplacement
+                  ? frameReplacementLabels[s.reviewedReplacement.kind].review
+                  : t('privatePayment.review')}
+              </h3>
+              {s.reviewedReplacement && (
+                <p>
+                  {
+                    frameReplacementLabels[s.reviewedReplacement.kind]
+                      .description
+                  }
+                </p>
+              )}
               {Object.entries(s.review.summary).map(([k, v]) => (
                 <p key={k}>
                   {k} {v}
@@ -116,19 +129,42 @@ export default function PrivateZksysProfile({
                     })}
                   </p>
                   {action(
-                    'Approve replacement payment',
+                    s.reviewedReplacement
+                      ? frameReplacementLabels[s.reviewedReplacement.kind]
+                          .approve
+                      : 'Approve replacement payment',
                     () => void s.confirm(true)
                   )}
                 </>
               ) : (
                 action('Approve payment', () => void s.confirm())
               )}
-              {action('Cancel', s.cancel)}
+              {action(
+                s.reviewedReplacement ? 'Discard review' : 'Cancel',
+                s.cancel
+              )}
             </>
           ) : (
             <>
+              {s.replacementDraft && (
+                <>
+                  <p>
+                    {
+                      frameReplacementLabels[s.replacementDraft.kind]
+                        .description
+                    }
+                  </p>
+                  <p>Signed payment {s.replacementDraft.selected.id}</p>
+                </>
+              )}
               {s.connectionFields.map(field)}
-              {action('Review payment', () => void s.prepare())}
+              {action(
+                s.replacementDraft
+                  ? frameReplacementLabels[s.replacementDraft.kind].review
+                  : 'Review payment',
+                () => void s.prepare()
+              )}
+              {s.replacementDraft && action('Back to payments', s.cancel)}
             </>
           )}
           {action('Refresh signed payments', () => void s.refresh())}
@@ -152,6 +188,16 @@ export default function PrivateZksysProfile({
                   : 'ID only'}
               </p>
               {action('Check stored receipt', () => void s.lookup(ref))}
+              {s.canReplace(ref) && (
+                <>
+                  {action('Speed up payment', () =>
+                    s.beginReplacement(ref, 'speed-up')
+                  )}
+                  {action('Cancel payment', () =>
+                    s.beginReplacement(ref, 'cancel')
+                  )}
+                </>
+              )}
               {s.canRetry(ref) &&
                 action(
                   ref.sealed

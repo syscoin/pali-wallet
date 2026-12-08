@@ -1,7 +1,15 @@
 import { ZeroHash, dataSlice, hexlify } from 'ethers';
 
 import { prepareNativeAccountDeployment } from './eip8141NativeAccount.mjs';
-import { privateFrameAccountProfile } from './eip8141PrivateRpc.mjs';
+import {
+  privateFrameAccountProfile,
+  recoverSignedFrame,
+} from './eip8141PrivateRpc.mjs';
+import {
+  cancelFrameAction,
+  framePaymentTerms,
+  frameReplacementFees,
+} from './privateFrameReplacement.mjs';
 import type {
   privateReceiptJournal,
   PrivateFrameApproval,
@@ -15,6 +23,8 @@ import type {
 type Rpc = ReturnType<
   typeof import('./eip8141PrivateRpc.mjs').pairPrivateFrameRpc
 >;
+type Journal = ReturnType<typeof privateReceiptJournal>;
+export type FrameReplacementKind = 'speed-up' | 'cancel';
 type Options = {
   action:
     | { data: string; kind: 'execute'; target: string; value: bigint }
@@ -42,6 +52,16 @@ export async function preparePrivateWalletFrame(
   account: PrivateWalletAccount,
   rpc: Rpc,
   options: Options
+) {
+  return prepareFrame(host, account, rpc, options);
+}
+
+async function prepareFrame(
+  host: PrivateWalletHost,
+  account: PrivateWalletAccount,
+  rpc: Rpc,
+  options: Options,
+  replaces?: readonly string[]
 ) {
   host.current();
   const initialOwner = await account.frameOwner(0);
@@ -76,6 +96,7 @@ export async function preparePrivateWalletFrame(
     signingHash: prepared.review.signingHash,
     successor: prepared.review.nextOwner,
     maxFee: prepared.review.maxFee.toString(),
+    ...(replaces ? { replaces } : {}),
     ...(options.action.kind === 'setValidator'
       ? { validator: options.action.module }
       : {}),
@@ -106,6 +127,14 @@ export async function preparePrivateWalletFrame(
         },
         sign: async (digest: string, size: number) => {
           host.current();
+          if (replaces) {
+            await rpc.checkReplacementPool(
+              sender,
+              prepared.review.nonce,
+              replaces
+            );
+            host.current();
+          }
           const reserved = await account.reserveFrame(
             ZeroHash,
             prepared.review
@@ -147,22 +176,27 @@ export async function preparePrivateWalletFrame(
       journal: ReturnType<typeof privateReceiptJournal>,
       approve: Parameters<typeof wallet.authorize>[0]
     ) {
-      return journal.coordinate(rpc.genesis, approval, [], async () => {
-        host.current();
-        const signed = await wallet.authorize(approve);
-        const identity = {
-          genesis: rpc.genesis,
-          id: signed.id,
-          frame: approval,
-        };
-        const encryptedFrame = await account.sealFrame(
-          frameCipherIdentity(identity),
-          signed.raw
-        );
-        const record = { ...identity, encryptedFrame };
-        await wallet.broadcast(signed, async () => journal.signed(record));
-        return record;
-      });
+      return journal.coordinate(
+        rpc.genesis,
+        approval,
+        replaces ?? [],
+        async () => {
+          host.current();
+          const signed = await wallet.authorize(approve);
+          const identity = {
+            genesis: rpc.genesis,
+            id: signed.id,
+            frame: approval,
+          };
+          const encryptedFrame = await account.sealFrame(
+            frameCipherIdentity(identity),
+            signed.raw
+          );
+          const record = { ...identity, encryptedFrame };
+          await wallet.broadcast(signed, async () => journal.signed(record));
+          return record;
+        }
+      );
     },
   };
 }
@@ -185,7 +219,109 @@ function frameCipherIdentity(ref: {
     f.signingHash,
     f.maxFee,
     f.validator ?? null,
+    ...(f.replaces === undefined ? [] : [f.replaces]),
   ]);
+}
+
+export async function preparePrivateFrameReplacement(
+  host: PrivateWalletHost,
+  account: PrivateWalletAccount,
+  rpc: Rpc,
+  journal: Journal,
+  ref: Pick<PrivateReceiptRef, 'genesis' | 'id'>,
+  kind: FrameReplacementKind,
+  fees: Options['fees']
+) {
+  host.current();
+  if (ref.genesis !== rpc.genesis || (kind !== 'cancel' && kind !== 'speed-up'))
+    throw Error('Invalid private frame replacement.');
+  const records = await journal.list();
+  const original = records.find(
+    (r) => r.genesis === ref.genesis && r.id === ref.id
+  );
+  const f = original?.frame;
+  if (!original || !f?.currentOwner)
+    throw Error('No recoverable signed frame for this replacement.');
+  const family = records.filter((r) => {
+    const prior = r.frame ?? r.expected;
+    return (
+      r.genesis === ref.genesis &&
+      prior?.sender.toLowerCase() === f.sender.toLowerCase() &&
+      prior?.rotation === f.rotation &&
+      (r.frame !== undefined || !r.sealed)
+    );
+  });
+  if (family.some((r) => r.frame?.replaces?.includes(ref.id)))
+    throw Error('Select the latest replacement for this rotation.');
+  const ids = Object.freeze(family.map((r) => r.id).sort());
+  if (family.some((r) => r.frame?.replaces?.some((id) => !ids.includes(id))))
+    throw Error('Missing a signed competitor in the private frame journal.');
+  const transactions = [];
+  for (const r of family) {
+    const prior = r.frame;
+    if (
+      !prior ||
+      !r.encryptedFrame ||
+      prior.currentOwner !== f.currentOwner ||
+      prior.nonce !== f.nonce ||
+      prior.deployment !== f.deployment ||
+      prior.successor !== f.successor
+    )
+      throw Error(
+        'Cannot authenticate every competing frame for this rotation.'
+      );
+    const raw = await account.openFrame(
+      frameCipherIdentity({ ...r, frame: prior }),
+      r.encryptedFrame
+    );
+    transactions.push(recoverSignedFrame(r, raw, rpc.genesis));
+  }
+  const source = transactions[family.indexOf(original)];
+  if (!source) throw Error('Missing signed source frame.');
+  const terms = framePaymentTerms(source, f.deployment);
+  const action = kind === 'cancel' ? cancelFrameAction : terms.action;
+  const prepared = await prepareFrame(
+    host,
+    account,
+    rpc,
+    {
+      action: {
+        kind: 'execute',
+        target: action.target,
+        value: action.value,
+        data: action.data,
+      },
+      fees,
+      limits: terms.limits,
+    },
+    ids
+  );
+  const review = prepared.review;
+  if (
+    review.sender !== f.sender ||
+    review.rotation !== BigInt(f.rotation) ||
+    review.nonce !== BigInt(f.nonce) ||
+    review.currentOwner !== f.currentOwner ||
+    review.nextOwner !== f.successor ||
+    (review.factory !== null) !== f.deployment
+  )
+    throw Error('Private frame state changed before replacement.');
+  const minimum = frameReplacementFees(source, transactions, review);
+  await rpc.checkReplacementPool(review.sender, review.nonce, ids);
+  host.current();
+  return {
+    review,
+    replacement: Object.freeze({
+      kind,
+      originalId: ref.id,
+      originalAction: terms.action,
+      competingIds: ids,
+      previousMaxFee: source.maxFee,
+      previousTip: source.tip,
+      ...minimum,
+    }),
+    submit: prepared.submit,
+  };
 }
 
 export async function retryPrivateWalletFrame(
@@ -203,22 +339,27 @@ export async function retryPrivateWalletFrame(
   );
   if (!saved?.frame) throw Error('Unknown private frame approval.');
   const approval = saved.frame;
-  return journal.coordinate(ref.genesis, approval, [ref.id], async () => {
-    host.current();
-    if (await rpc.lookupSaved(saved)) {
+  return journal.coordinate(
+    ref.genesis,
+    approval,
+    [ref.id, ...(approval.replaces ?? [])],
+    async () => {
       host.current();
-      await journal.settled(saved);
-      return saved.id;
+      if (await rpc.lookupSaved(saved)) {
+        host.current();
+        await journal.settled(saved);
+        return saved.id;
+      }
+      if (!saved.encryptedFrame || !approval.currentOwner)
+        throw Error('No recoverable signed envelope for this approval.');
+      const raw = await account.openFrame(
+        frameCipherIdentity({ ...saved, frame: approval }),
+        saved.encryptedFrame
+      );
+      host.current();
+      const id = await rpc.resubmitExact(saved, raw, host.current);
+      await journal.pendingFrame(saved);
+      return id;
     }
-    if (!saved.encryptedFrame || !approval.currentOwner)
-      throw Error('No recoverable signed envelope for this approval.');
-    const raw = await account.openFrame(
-      frameCipherIdentity({ ...saved, frame: approval }),
-      saved.encryptedFrame
-    );
-    host.current();
-    const id = await rpc.resubmitExact(saved, raw, host.current);
-    await journal.pendingFrame(saved);
-    return id;
-  });
+  );
 }

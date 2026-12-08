@@ -23,6 +23,7 @@ import {
 import {
   privateWalletFrameAddress,
   preparePrivateWalletFrame,
+  preparePrivateFrameReplacement,
   retryPrivateWalletFrame,
 } from '../../../source/wallet/privateFrameSigning.ts';
 import {
@@ -146,6 +147,160 @@ try {
     }),
     1n
   );
+  // Exercise real WASM reservations without publishing the competing envelopes.
+  const rotationProbe = privateRpc();
+  let successor = planned.review.nextOwner;
+  for (let rotation = 1; rotation <= 4; rotation++) {
+    Object.assign(rotationProbe.state, {
+      deployed: true,
+      nonce: '0x' + (rotation + 1).toString(16),
+      rotation: BigInt(rotation),
+      commitment: successor,
+    });
+    for (const expected of [548, 564, 580, 5777]) {
+      const probe = await preparePrivateWalletFrame(
+        host,
+        liveFrame,
+        rotationProbe.client,
+        intent
+      );
+      assert.equal(probe.review.signatureBytes, expected);
+      const slot = await frameHost.reserveFrame(ZeroHash, probe.review);
+      assert.equal(slot.length, expected);
+      successor = probe.review.nextOwner;
+    }
+  }
+  assert.equal((await frameHost.frameOwner(1)).nextSignatureBytes, 5777);
+  assert.equal((await frameHost.frameOwner(100)).nextSignatureBytes, 548);
+  assert.equal((await frameHost.frameOwner(4)).nextSignatureBytes, 5777);
+  const reorg = await preparePrivateWalletFrame(
+    host,
+    liveFrame,
+    pair.client,
+    intent
+  );
+  const oldSlot = await frameHost.reserveFrame(ZeroHash, reorg.review);
+  assert.equal(oldSlot.length, 5777);
+  assert.equal((await frameHost.sign(oldSlot)).length, 5777 * 2);
+  assert.equal((await frameHost.owner(0)).nextSignatureBytes, 548);
+  {
+    // Keep all three competitors pending while exercising the real signing page.
+    const poolState = privateRpc({
+      deployed: true,
+      nonce: '0x6',
+      rotation: 5n,
+      commitment: successor,
+    });
+    const submissions: string[] = [];
+    let headId: string | null = null;
+    const poolRpc = pairPrivateFrameRpc(
+      async (method: string, params: any[]) => {
+        if (method === 'eth_getTransactionReceipt') return null;
+        if (method === 'eth_getTransactionCount' && params[1] === 'pending')
+          return headId ? '0x7' : '0x6';
+        if (method === 'eth_getTransactionByHash')
+          return params[0] !== headId
+            ? null
+            : {
+                hash: headId,
+                from: nativeAddress,
+                nonce: '0x6',
+                blockHash: null,
+              };
+        if (method === 'eth_sendRawTransaction') {
+          const tx = decodeFrameTransaction(params[0]);
+          assert.equal(tx.nonce, 6n);
+          headId = frameTransactionId(tx);
+          submissions.push(params[0]);
+          return headId;
+        }
+        return poolState.request(method, params);
+      },
+      poolState.client.genesis
+    );
+    const familyStore = new Map<string, string>();
+    const familyJournal = privateReceiptJournal(
+      async () => [...familyStore.keys()],
+      async (key, value) => {
+        familyStore.set(key, value);
+      },
+      async (key) => familyStore.get(key) ?? null,
+      localPaymentLock()
+    );
+    const original = await preparePrivateWalletFrame(
+      host,
+      liveFrame,
+      poolRpc,
+      intent
+    );
+    assert.equal(original.review.signatureBytes, 548);
+    const source = await original.submit(familyJournal, () => true);
+    await retryPrivateWalletFrame(
+      host,
+      liveFrame,
+      poolRpc,
+      familyJournal,
+      source
+    );
+    assert.equal(submissions[0], submissions[1]);
+    assert.equal((await frameHost.frameOwner(5)).nextSignatureBytes, 564);
+    const speedUp = await preparePrivateFrameReplacement(
+      host,
+      liveFrame,
+      poolRpc,
+      familyJournal,
+      source,
+      'speed-up',
+      { maxFee: 2000000000n, tip: 2n }
+    );
+    assert.equal(speedUp.review.signatureBytes, 564);
+    assert.deepEqual(speedUp.review.action, original.review.action);
+    const staleCancel = await preparePrivateFrameReplacement(
+      host, liveFrame, poolRpc, familyJournal, source, 'cancel',
+      { maxFee: 3000000000n, tip: 3n }
+    );
+    const spedUp = await speedUp.submit(familyJournal, () => true);
+    await assert.rejects(
+      staleCancel.submit(familyJournal, () => assert.fail('stale candidate reached signing')),
+      /already uses this rotation/
+    );
+    const cancel = await preparePrivateFrameReplacement(
+      host,
+      liveFrame,
+      poolRpc,
+      familyJournal,
+      spedUp,
+      'cancel',
+      { maxFee: 4000000000n, tip: 4n }
+    );
+    assert.equal(cancel.review.signatureBytes, 580);
+    assert.equal(cancel.review.action.value, 0n);
+    assert.equal(cancel.review.action.data, '0x91ee7961');
+    assert.equal(
+      cancel.review.action.target,
+      '0x9571232F062B6661F4259779cDDB58654FD36469'
+    );
+    assert.equal(cancel.review.nextOwner, original.review.nextOwner);
+    const cancelRecord = await cancel.submit(familyJournal, () => true);
+    assert.equal(new Set([source.id, spedUp.id, cancelRecord.id]).size, 3);
+    assert.equal((await frameHost.frameOwner(5)).nextSignatureBytes, 5777);
+    await retryPrivateWalletFrame(
+      host,
+      liveFrame,
+      poolRpc,
+      familyJournal,
+      cancelRecord
+    );
+    assert.equal(submissions[3], submissions[4]);
+    for (const prior of [source, spedUp]) {
+      await assert.rejects(
+        retryPrivateWalletFrame(host, liveFrame, poolRpc, familyJournal, prior),
+        /already uses this rotation/
+      );
+    }
+    assert.equal(submissions.length, 5);
+    assert.equal((await frameHost.frameOwner(6)).nextSignatureBytes, 548);
+  }
   const profileHost = {
     ...host,
     nativePost: async (
@@ -417,7 +572,9 @@ try {
     { ...pending, sealed: true }
   );
   await assert.rejects(
-    firstSpend.submit(retryJournal(), () => assert.fail('requested a new signature')),
+    firstSpend.submit(retryJournal(), () =>
+      assert.fail('requested a new signature')
+    ),
     /already uses this rotation/
   );
   assert.equal(await retry(), pending.id);
@@ -430,7 +587,9 @@ try {
   retryDisk.set(retryEntry, JSON.stringify({ ...legacy, sealed: true }));
   await assert.rejects(retry(), /No recoverable signed envelope/);
   await assert.rejects(
-    firstSpend.submit(retryJournal(), () => assert.fail('re-signed a pruned authorization')),
+    firstSpend.submit(retryJournal(), () =>
+      assert.fail('re-signed a pruned authorization')
+    ),
     /already uses this rotation/
   );
   assert.equal(attempts.length, 3);

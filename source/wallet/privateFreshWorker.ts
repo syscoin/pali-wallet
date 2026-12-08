@@ -30,6 +30,7 @@ let modulePromise: Promise<WebAssembly.Module> | undefined,
   used = 0,
   created = false;
 const signers = new Map<string, Core>();
+let frameSigner: { core: Core; rotation: number } | undefined;
 let reservation:
   | { core: Core; digest: string; length: number; token: string }
   | undefined;
@@ -38,7 +39,7 @@ function ensure(value: unknown): asserts value {
 }
 async function core(n: number, portable = false, frame = false) {
   const ownerLabel = (frame ? 'frame/owner/' : 'owner/') + n;
-  let c = portable ? undefined : signers.get(ownerLabel);
+  let c = portable || frame ? undefined : signers.get(ownerLabel);
   if (c) return c;
   ensure(root && Number.isSafeInteger(n) && n >= 0);
   modulePromise ??= (async () => {
@@ -60,14 +61,20 @@ async function core(n: number, portable = false, frame = false) {
   new Uint8Array(c.memory.buffer).set(seed, c.input());
   seed.fill(0);
   ensure(c.initialize(portable ? 0 : 1, 0, 8) === 1);
-  if (!portable) signers.set(ownerLabel, c);
+  if (!portable && !frame) signers.set(ownerLabel, c);
   return c;
 }
 async function opening(n: number, frame: boolean) {
   ensure(root);
-  const c = await core(n, n > 2, frame);
+  // Looking up a successor during review must not retire the current leaf allocator.
+  const currentFrame =
+    frame && frameSigner?.rotation === n ? frameSigner : undefined;
+  const c = currentFrame?.core ?? (await core(n, frame || n > 2, frame));
+  let nextSignatureBytes = c.next_signature_length();
+  if (frame && n > (frameSigner?.rotation ?? -1)) nextSignatureBytes = 548;
+  if (!frame && used >= 3) nextSignatureBytes = 5777;
   return {
-    nextSignatureBytes: used >= 3 ? 5777 : c.next_signature_length(),
+    nextSignatureBytes,
     publicKey: hexlify(new Uint8Array(c.memory.buffer, c.public_key(), 48)),
     salt: hexlify(
       hkdf(sha, root, profile, (frame ? 'frame/salt/' : 'salt/') + n, 32)
@@ -162,9 +169,13 @@ async function handle(m: any) {
         checked.nextOwner === review.nextOwner &&
         checked.signatureBytes === review.signatureBytes
     );
-    const portable = n > 2 || used >= 3;
-    const c = await core(n, portable, true);
-    if (!portable) used++;
+    // Keep one frame key's allocator. A reorg to any retired rotation can only
+    // use its stateless signer, even after the previous leaf state is discarded.
+    if (!frameSigner || n > frameSigner.rotation) {
+      frameSigner = { rotation: n, core: await core(n, false, true) };
+    }
+    const c =
+      frameSigner.rotation === n ? frameSigner.core : await core(n, true, true);
     const length = c.reserve_signature();
     ensure(length === checked.signatureBytes);
     const token = hexlify(random(32));
