@@ -32,7 +32,7 @@ async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}) {
   const payer = await sdk.derive(1, 'Infrastructure payer');
   await change({ kind: 'create', account: payer });
   await change({ kind: 'select', id: 'hd:60:0' });
-  const network = getNativeNetwork('syscoin-nevm', catalogueEvmNetworks(catalogue.privateRecords));
+  const network = getNativeNetwork('ethereum', catalogueEvmNetworks(catalogue.privateRecords));
   const pending: NativeInfrastructurePending = {
     chainId: network.chainId, networkId: network.id, registrationHash: network.registrationHash,
     payer: { id: 'hd:60:1', address: payer.address, xpub: payer.xpub.toLowerCase() },
@@ -220,7 +220,7 @@ test('infrastructure reservations are independent across explicitly registered c
   const f = await fixture();
   try {
     await store(f);
-    const network = catalogueEvmNetworks(f.catalogue.privateRecords).find(network => network.id === 'syscoin-nevm-testnet')!;
+    const network = catalogueEvmNetworks(f.catalogue.privateRecords).find(network => network.chainId !== f.pending.chainId)!;
     const second: NativeInfrastructurePending = { ...f.pending, chainId: network.chainId, networkId: network.id, registrationHash: network.registrationHash,
       entry: { ...f.pending.entry, attemptId: hash('22'), rpcUrl: network.rpcUrl } };
     await f.change({ kind: 'set-infrastructure-pending', chainId: second.chainId, expectedAttemptId: null, pending: second });
@@ -236,7 +236,7 @@ test('unresolved infrastructure retains its payer and exact network registration
     await assert.rejects(f.change({ kind: 'remove', id: f.pending.payer.id }), /CATALOGUE_NOT_REMOVABLE/);
     await assert.rejects(f.change({ kind: 'save-network', registration: createNativeNetwork({ ...f.network, rpcUrl: 'https://alias.example' }) }));
     await assert.rejects(f.change({ kind: 'save-network', registration: createNativeNetwork({ ...f.network, name: 'Renamed network' }) }));
-    const other = catalogueEvmNetworks(f.catalogue.privateRecords).find(network => network.id === 'syscoin-nevm-testnet')!;
+    const other = catalogueEvmNetworks(f.catalogue.privateRecords).find(network => network.chainId !== f.pending.chainId)!;
     await f.change({ kind: 'select-network', id: other.id });
     await assert.rejects(f.change({ kind: 'remove-network', id: f.network.id }));
     await clear(f);

@@ -151,7 +151,7 @@ async function runtimeFixture() {
   const authority = new NativeCustodyAuthority({ async open() { runtime = await factory.open() as KeyringRuntime; return runtime; } });
   await authority.initialize();
   await authority.importPhrase('abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about');
-  await authority.selectNetwork('syscoin', authority.getSnapshot().revision, authority.getCatalogue()!.revision, () => {});
+  await authority.selectNetwork('bitcoin', authority.getSnapshot().revision, authority.getCatalogue()!.revision, () => {});
   prompted = true;
   // Match nativeFactory.bindOperationAuthentication: bind to the runtime and
   // its live catalogue, including its already-supported authenticating phase.
@@ -167,7 +167,6 @@ async function runtimeFixture() {
     async close() { hold.resolve(); await authority.dispose(); await storage.close().catch(() => undefined); await rm(directory, { recursive: true, force: true }); } };
 }
 
-const SYSCOIN_P2PKH_VECTOR = 'SXyGazfm6S3xfcySmD6QNkZYmtfysC2jvc';
 for (const end of ['success', 'deny', 'abort', 'lock'] as const) test(`actual SDK WIF preview binds the exact OS prompt and cannot persist an import (${end})`, async () => {
   const f = await runtimeFixture(), scope = authentication.createNativePrivateAuthenticationScope(), abort = new AbortController();
   try {
@@ -182,7 +181,7 @@ for (const end of ['success', 'deny', 'abort', 'lock'] as const) test(`actual SD
     if (end === 'deny') f.deny(); else if (end === 'abort') abort.abort(); else if (end === 'lock') f.authority.lock();
     f.app.emit('active'); f.app.emit('focus'); f.release();
     const result = await observed;
-    if (end === 'success') { assert('value' in result); assert.equal(result.value, SYSCOIN_P2PKH_VECTOR); }
+    if (end === 'success') { assert('value' in result); assert.equal(result.value, BITCOIN_WIF_ADDRESS); }
     else assert('error' in result);
     assert.equal(scope.isAuthenticating(), false);
     assert.deepEqual((await f.storage.recovery.readSnapshot()).records, before.records);
@@ -192,11 +191,11 @@ for (const end of ['success', 'deny', 'abort', 'lock'] as const) test(`actual SD
     if (end === 'success') {
       const submitScope = authentication.createNativePrivateAuthenticationScope(), submitAbort = new AbortController();
       f.next();
-      const submission = f.authority.importAccount({ privateKey: BITCOIN_WIF_KEY, utxoAddressType: 'p2pkh', label: 'Imported WIF', expectedAddress: SYSCOIN_P2PKH_VECTOR },
+      const submission = f.authority.importAccount({ privateKey: BITCOIN_WIF_KEY, utxoAddressType: 'p2pkh', label: 'Imported WIF', expectedAddress: BITCOIN_WIF_ADDRESS },
         f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, submitAbort.signal, f.bind(submitScope));
       await f.entered(); assert.equal(submitScope.isAuthenticating(), true); assert.equal(scope.isAuthenticating(), false);
       f.release(); await submission;
-      assert.equal(f.reads(), 2); assert(f.authority.getCatalogue()!.accounts.some(account => account.address === SYSCOIN_P2PKH_VECTOR));
+      assert.equal(f.reads(), 2); assert(f.authority.getCatalogue()!.accounts.some(account => account.address === BITCOIN_WIF_ADDRESS));
       submitScope.retire(); submitAbort.abort();
     }
   } finally { scope.retire(); abort.abort(); f.release(); await f.close(); }
@@ -215,7 +214,7 @@ test('real OS Cancel passes through WIF preview without claiming an invalid key 
     assert.equal(view.alerts(), '');
     assert(view.render().some(value => value.type === 'Input' && value.props.value === BITCOIN_WIF_KEY));
     assert.equal(view.button(view.strings.mobile.importAccount.review).props.disabled, false);
-    assert(!view.render().some(value => value.children.includes(SYSCOIN_P2PKH_VECTOR)));
+    assert(!view.render().some(value => value.children.includes(BITCOIN_WIF_ADDRESS)));
     assert.equal(view.signal()?.aborted, true); assert.equal(view.scope()?.isAuthenticating(), false);
     assert.equal(view.submitted(), 0); assert.equal(backend.authority.getCatalogue(), catalogue);
     assert.deepEqual((await backend.storage.recovery.readSnapshot()).records, before.records);
@@ -252,7 +251,7 @@ test('non-preview import keeps its existing typed cancellation and does not reus
   try {
     const before = await f.storage.recovery.readSnapshot(), catalogue = f.authority.getCatalogue();
     const marker = operationAuthenticationCancellation();
-    const submission = f.authority.importAccount({ privateKey: BITCOIN_WIF_KEY, utxoAddressType: 'p2pkh', label: 'Imported WIF', expectedAddress: SYSCOIN_P2PKH_VECTOR },
+    const submission = f.authority.importAccount({ privateKey: BITCOIN_WIF_KEY, utxoAddressType: 'p2pkh', label: 'Imported WIF', expectedAddress: BITCOIN_WIF_ADDRESS },
       f.authority.getSnapshot().revision, catalogue!.revision, abort.signal, f.bind(scope));
     const rejected = assert.rejects(submission, (error: unknown) => {
       assert(error && typeof error === 'object' && 'code' in error && error.code === 'CANCELLED');

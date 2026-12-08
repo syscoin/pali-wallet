@@ -16,12 +16,12 @@ export function signedRecordTestSession(assertCurrent: () => void = () => undefi
   return { keyring, assertCurrent };
 }
 
-export function submitFixtureEvmTransaction(records: EvmSignedRecords, network = getNativeNetwork('ethereum')): NativeTransferRuntime['submit'] {
+export function submitFixtureEvmTransaction(records: EvmSignedRecords): NativeTransferRuntime['submit'] {
   return async (raw, hash, guard, transport, intent, approved, replacement, verifyAutomaticNonce) => {
     const tx = Transaction.from(raw);
     if (!tx.from || tx.hash !== hash || intent?.kind === 'nft-transfer') throw Error('Invalid EVM fixture submission');
     const session = signedRecordTestSession(guard);
-    const endpoint = network.rpcUrl;
+    const endpoint = getNativeNetwork('ethereum').rpcUrl;
     const from = tx.from;
     const chainId = tx.chainId.toString();
     const context = {

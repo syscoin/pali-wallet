@@ -61,12 +61,12 @@ function fixture(overview: boolean, receiveEntry?: 'detail' | 'continuation', un
     },
     useEffect(callback: () => void | (() => void), deps?: readonly unknown[]) { react.useLayoutEffect(callback, deps); },
   };
-  const network = getNativeNetwork('syscoin-nevm'), address = '0x' + '11'.repeat(20);
+  const network = getNativeNetwork('ethereum'), address = '0x' + '11'.repeat(20);
   let account = { address, network: network.id, revision: 1 };
   let source = { getSnapshot: () => ({ phase: 'ready', backup: receiveEntry || unbacked ? 'unconfirmed' : 'confirmed', revision: account.revision, account }),
     getCatalogue: () => ({ active: { accountId: 'hd:60:0', networkId: account.network }, networks: [network] }), subscribe: () => () => {} };
   const choice = { networkName: network.name, symbol: network.symbol,
-    scope: { id: 'native:hd:60:0:syscoin-nevm', accountId: 'hd:60:0', accountAddress: address, network } };
+    scope: { id: 'native:hd:60:0:ethereum', accountId: 'hd:60:0', accountAddress: address, network } };
   const controller = { subscribe: () => () => {}, getSnapshot: () => ({ status: 'ready', filter: 'all', choices: [choice],
     rows: [{ choice, units: '1000000000000000000', decimals: 18, status: 'available', tokens: [], collectibles: [] }],
     knownValue: null, currency: null, partial: true, refreshing: false }), setCurrency() {}, connect: () => () => {}, cachedBalances: () => [], async refresh() { balanceRefreshes++; } };
@@ -125,7 +125,7 @@ function fixture(overview: boolean, receiveEntry?: 'detail' | 'continuation', un
     './NetworkSourceSheet': { NetworkSourceSheet: 'NetworkSourceSheet' }, './WalletBackupBadge': {},
   });
   const { useRealShell } = load('useRealShell', { react, 'react-native': native, '../navigation/tabDeparture': { TabDeparture } });
-  const scope = () => 'hd:60:0:syscoin-nevm', exit = () => { exits++; }, onSend = () => { sends++; };
+  const scope = () => 'hd:60:0:ethereum', exit = () => { exits++; }, onSend = () => { sends++; };
   const reader = {}, tokenView = {};
   let detail = receiveEntry === 'detail' ? { accountId: 'hd:60:0', networkId: network.id, receive: true } : undefined;
   let continuation = receiveEntry === 'continuation' ? { account, backupAcknowledged: receiveAcknowledged } : undefined;
@@ -174,7 +174,7 @@ function fixture(overview: boolean, receiveEntry?: 'detail' | 'continuation', un
   return { render, copied, warningChanges, retireAccount() { currentAccount = false; },
     publishRevision() { account = { ...account, revision: account.revision + 1 }; },
     changeAccount() { account = { ...account, address: '0x' + '22'.repeat(20), revision: account.revision + 1 }; },
-    changeNetwork() { account = { ...account, network: 'rollux', revision: account.revision + 1 }; },
+    changeNetwork() { account = { ...account, network: 'syscoin-nevm', revision: account.revision + 1 }; },
     restoreAccount() { account = { ...account, address, network: network.id, revision: account.revision + 1 }; },
     replaceSource() { source = { ...source }; },
     get renderedOverview() { return renderedComponents.has(NativeAccountOverview); },
@@ -222,7 +222,7 @@ test('Android shell Back dismisses an immersive pane without discarding a queued
 test('native coin detail survives metadata revision publication while Back still closes it', () => {
   const f = fixture(false);
   try {
-    const asset = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'SYS');
+    const asset = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'ETH');
     assert(asset); asset.props.onPress();
     assert(elements(f.render()).some(value => value.type === 'AssetMarketCard'));
     f.publishRevision();
@@ -237,7 +237,7 @@ test('native coin detail survives metadata revision publication while Back still
 for (const change of ['changeAccount', 'changeNetwork', 'replaceSource'] as const) test(`native coin detail closes on ${change}`, () => {
   const f = fixture(false);
   try {
-    const asset = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'SYS');
+    const asset = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'ETH');
     assert(asset); asset.props.onPress();
     assert(elements(f.render()).some(value => value.type === 'AssetMarketCard'));
     f[change]();
@@ -264,9 +264,9 @@ test('a previous account detail Back callback cannot close the current account d
   const f = fixture(false);
   try {
     const open = () => {
-      const asset = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'SYS');
+      const asset = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'ETH');
       assert(asset); asset.props.onPress();
-      const header = elements(f.render()).find(value => value.type === 'Header' && value.props.title === 'Syscoin NEVM');
+      const header = elements(f.render()).find(value => value.type === 'Header' && value.props.title === 'Ethereum');
       assert(header); return header;
     };
     const previous = open();
@@ -282,16 +282,16 @@ test('a previous account detail Back callback cannot close the current account d
 for (const nativeFirst of [false, true]) test(`overview market detail returns through both Back levels (${nativeFirst ? 'native' : 'shell'} first)`, async () => {
   const f = fixture(true);
   try {
-    const row = elements(f.render()).find(value => value.type === 'IdlePressable' && value.props.accessibilityLabel?.startsWith('SYS, Syscoin NEVM'));
+    const row = elements(f.render()).find(value => value.type === 'IdlePressable' && value.props.accessibilityLabel?.startsWith('ETH, Ethereum'));
     assert(row); row.props.onPress(); await Promise.resolve(); await Promise.resolve();
-    const native = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'SYS');
+    const native = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'ETH');
     assert(native); native.props.onPress();
     assert(elements(f.render()).some(value => value.type === 'AssetMarketCard'));
     f.back(nativeFirst);
     assert(!elements(f.render()).some(value => value.type === 'AssetMarketCard'));
     assert.equal(f.exits, 0);
     f.back(nativeFirst);
-    assert(elements(f.render()).some(value => value.props.accessibilityLabel?.startsWith('SYS, Syscoin NEVM')));
+    assert(elements(f.render()).some(value => value.props.accessibilityLabel?.startsWith('ETH, Ethereum')));
     assert.equal(f.exits, 0);
   } finally { f.close(); }
 });
@@ -301,7 +301,7 @@ for (const overview of [false, true]) for (const nativeFirst of [false, true]) t
   const button = (title: string) => { const found = elements(f.render()).find(value => value.type === 'Button' && value.props.title === title); assert(found, title); return found; };
   try {
     if (overview) {
-      const row = elements(f.render()).find(value => value.type === 'IdlePressable' && value.props.accessibilityLabel?.startsWith('SYS, Syscoin NEVM'));
+      const row = elements(f.render()).find(value => value.type === 'IdlePressable' && value.props.accessibilityLabel?.startsWith('ETH, Ethereum'));
       assert(row); row.props.onPress(); await Promise.resolve(); await Promise.resolve();
     }
     button('Send').props.onPress(); assert.equal(f.sends, 1); assert.equal(f.exits, 0);
@@ -317,7 +317,7 @@ for (const overview of [false, true]) for (const nativeFirst of [false, true]) t
     assert.equal(f.exits, 0);
     f.back(nativeFirst);
     assert.equal(f.exits, overview ? 0 : 1);
-    if (overview) assert(elements(f.render()).some(value => value.props.accessibilityLabel?.startsWith('SYS, Syscoin NEVM')));
+    if (overview) assert(elements(f.render()).some(value => value.props.accessibilityLabel?.startsWith('ETH, Ethereum')));
   } finally { f.close(); }
 });
 
@@ -368,7 +368,7 @@ test('cancelled Receive warning stays cancelled across remount and stale acknowl
 test('unbacked asset address copies without entering Receive or acknowledging backup', async () => {
   const f = fixture(false, undefined, true);
   try {
-    const asset = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'SYS');
+    const asset = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'ETH');
     assert(asset); asset.props.onPress();
     const copy = elements(f.render()).find(value => value.type === 'CopyableAddress');
     assert(copy); copy.props.onCopy(); await Promise.resolve(); await Promise.resolve();
@@ -406,9 +406,9 @@ for (const overview of [false, true]) test(`unacknowledged Receive continuation 
 });
 
 for (const target of ['receive', 'filter', 'asset', 'token'] as const) test(`late permission grant cannot replace a newly opened ${target} view`, async () => {
-  const network = getNativeNetwork('syscoin-nevm');
-  const scope = { id: 'native:hd:60:0:syscoin-nevm', accountId: 'hd:60:0', accountType: 'HDAccount', accountAddress: '0x' + '11'.repeat(20), network };
-  const context = { owner: {}, identity: 'hd:60:0:syscoin-nevm', scopes: [scope] };
+  const network = getNativeNetwork('ethereum');
+  const scope = { id: 'native:hd:60:0:ethereum', accountId: 'hd:60:0', accountType: 'HDAccount', accountAddress: '0x' + '11'.repeat(20), network };
+  const context = { owner: {}, identity: 'hd:60:0:ethereum', scopes: [scope] };
   const pending = Promise.withResolvers<NotificationPermissionResult>();
   const returns = new NotificationPermissionReturn(() => {});
   const f = fixture(target === 'filter', undefined, false, true, returns.discard);
@@ -417,7 +417,7 @@ for (const target of ['receive', 'filter', 'asset', 'token'] as const) test(`lat
     returns.capture(context, scope, pending.promise); returns.pause(context); returns.resume(context);
     const action = target === 'receive' ? before.find(value => value.type === 'Button' && value.props.title === 'Receive')
       : target === 'filter' ? before.find(value => value.type === 'IdlePressable' && value.props.accessibilityRole === 'button')
-      : target === 'asset' ? before.find(value => value.type === 'Row' && value.props.title === 'SYS')
+      : target === 'asset' ? before.find(value => value.type === 'Row' && value.props.title === 'ETH')
       : before.find(value => value.type === 'Button' && value.props.title === 'Open token');
     assert(action, target); action.props.onPress();
     pending.resolve('granted'); await Promise.resolve();
