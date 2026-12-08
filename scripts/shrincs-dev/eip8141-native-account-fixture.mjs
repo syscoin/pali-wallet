@@ -11,12 +11,19 @@ import { createFixtureSigner } from './development-signer.mjs';
 
 const [accountInitHex, creationCodeHash, profileName] = process.argv.slice(2);
 const valueTransfers = profileName === '--proxy-value';
-if (profileName !== undefined && profileName !== '--proxy' && !valueTransfers)
+const priced = profileName === '--proxy-priced';
+if (
+  profileName !== undefined &&
+  !['--proxy', '--proxy-value', '--proxy-priced'].includes(profileName)
+)
   throw new Error('Unknown native account fixture profile');
-const proxy = profileName === '--proxy' || valueTransfers;
+const proxy = profileName !== undefined;
+// The canonical reference retains its existing keys. Each other suite signs
+// different messages and must draw its one-time leaves from a separate tree.
+const seedTag = priced ? 0xe0 : valueTransfers ? 0xc0 : proxy ? 0xa0 : 0x80;
 if (!accountInitHex || !creationCodeHash) {
   throw new Error(
-    'Usage: node eip8141-native-account-fixture.mjs ACCOUNT_INIT_HEX CREATION_CODE_HASH [--proxy|--proxy-value]'
+    'Usage: node eip8141-native-account-fixture.mjs ACCOUNT_INIT_HEX CREATION_CODE_HASH [--proxy|--proxy-value|--proxy-priced]'
   );
 }
 const code = readFileSync(accountInitHex, 'utf8').trim();
@@ -34,7 +41,7 @@ const limits = {
   rotate: { execution: 64000n, state: 100000n },
   send: { execution: 120000n, state: 250000n },
 };
-const fees = { maxFee: 10n ** 18n, tip: 1n };
+const fees = { maxFee: 10n ** 18n, tip: priced ? 5000n : 1n };
 const module = await WebAssembly.compile(
   readFileSync(new URL('./private-signer.wasm', import.meta.url))
 );
@@ -43,7 +50,7 @@ const owners = await Promise.all(
     // Public deterministic test seeds, separate from all live wallet keys.
     const signer = await createFixtureSigner(
       module,
-      Buffer.alloc(48, (valueTransfers ? 0xc0 : 0xa0) + index),
+      Buffer.alloc(48, seedTag + index),
       index === 0,
       'zksys'
     );
@@ -51,7 +58,7 @@ const owners = await Promise.all(
       signer,
       opening: {
         publicKey: signer.publicKey,
-        salt: Buffer.alloc(32, (valueTransfers ? 0xd0 : 0xb0) + index),
+        salt: Buffer.alloc(32, seedTag + 0x10 + index),
       },
     };
   })
@@ -144,7 +151,11 @@ for (const [index, spec] of specs.entries()) {
 process.stdout.write(
   JSON.stringify(
     {
-      ...(valueTransfers ? { suite: 'value-transfer' } : {}),
+      ...(priced
+        ? { suite: 'priced' }
+        : valueTransfers
+        ? { suite: 'value-transfer' }
+        : {}),
       chainId: 31337,
       creationCodeHash,
       factory: deployment.factory,
