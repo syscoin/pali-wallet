@@ -164,6 +164,9 @@ jobs:
         run: yarn build:chrome
       - name: Verify installed Chromium sandbox helper
         run: bash .github/scripts/configure-chromium-sandbox.sh
+      - name: Verify fresh and restored native frame custody
+        if: matrix.shard == 1
+        run: node --import ./apps/mobile/scripts/register-shared-test-dependencies.mjs apps/mobile/tests/privateFreshHost.live.ts
       - name: Verify wallet HTTP identity on the wire
         if: matrix.shard == 1
         env:

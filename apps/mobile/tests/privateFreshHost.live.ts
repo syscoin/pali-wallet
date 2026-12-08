@@ -114,6 +114,9 @@ try {
   assert.equal(recoveredSpend.review.rotation, 1n);
   await recoveredSpend.authorize((r) => r.sender === nativeAddress);
   assert.deepEqual(frameCalls, []);
+  console.log(
+    'Private frame custody verified a 548-byte fresh authorization and a 5777-byte restored authorization at the same native address; the altered review used no fresh leaf.'
+  );
   liveFrame.close();
   recoveredFrame.close();
   const owner = await restored.owner(0);
