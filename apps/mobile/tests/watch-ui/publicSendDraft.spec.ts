@@ -4,8 +4,8 @@ import { authenticateNativeOperation, confirmFixtureBackup, deviceAuthorizationP
 const RECIPIENT = '0x3333333333333333333333333333333333333333';
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' });
 const heading = (page: Page, name: string) => page.getByRole('heading', { name, exact: true });
-const recipient = (page: Page) => page.getByRole('textbox', { name: /^(Recipient|Syscoin NEVM|Bitcoin|Syscoin) address$/ });
-const amount = (page: Page, symbol = 'SYS') => page.getByRole('textbox', { name: `Amount in ${symbol}`, exact: true });
+const recipient = (page: Page) => page.getByRole('textbox', { name: /^(Recipient|Ethereum|Base|Bitcoin|Syscoin) address$/ });
+const amount = (page: Page, symbol = 'ETH') => page.getByRole('textbox', { name: `Amount in ${symbol}`, exact: true });
 const reminder = (page: Page) => button(page, 'Back up your wallet. Protect access if this phone is lost.');
 
 test.beforeEach(async ({ page, baseURL }) => {
@@ -30,11 +30,11 @@ async function noSpending(page: Page) {
     return { signs: value.signs, broadcasts: value.broadcasts, keys: value.keyReads };
   })).toEqual({ signs: 0, broadcasts: 0, keys: 0 });
 }
-async function openEvmDraft(page: Page) {
+async function openEvmDraft(page: Page, network: 'Ethereum' | 'Base' = 'Ethereum') {
   await button(page, 'Send').click();
   await expect(heading(page, 'Send from')).toBeVisible();
-  await page.getByRole('radio', { name: 'Syscoin NEVM, SYS, Chain ID 57', exact: true }).click();
-  await expect(heading(page, 'Send SYS')).toBeVisible();
+  await page.getByRole('radio', { name: `${network}, ETH, Chain ID ${network === 'Ethereum' ? '1' : '8453'}`, exact: true }).click();
+  await expect(heading(page, 'Send ETH')).toBeVisible();
   await recipient(page).fill(RECIPIENT); await amount(page).fill('0.125');
 }
 

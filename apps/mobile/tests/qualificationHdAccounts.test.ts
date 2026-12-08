@@ -35,7 +35,7 @@ test('HD fixture guard rejects A-B-A revisions even when address and readiness m
   const authority = {
     supportsAccountManagement: () => true,
     getCatalogue: () => ({ accounts: [{ index: 0, id: 'hd:60:0', address }] }),
-    getSnapshot: () => ({ phase: 'ready', revision, account: { address, network: 'syscoin-nevm' } }),
+    getSnapshot: () => ({ phase: 'ready', revision, account: { address, network: 'ethereum' } }),
   } as unknown as NativeCustodyAuthority;
   const runtime = {
     transfers: {

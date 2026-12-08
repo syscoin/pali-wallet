@@ -9,8 +9,8 @@ import { bindNativePrivateAuthentication, createNativePrivateAuthenticationScope
 const RETIRED_KEY = '0x' + '1'.padStart(64, '0');
 const FIXTURE_KEY = '0x' + '2'.padStart(64, '0');
 const ADDRESS = '0x2B5AD5c4795c026514f8317c7a215E218DcCD6cF';
-const CHAINS = Object.freeze(['57', '5700', '57057'] as const);
-const NETWORKS = Object.freeze(['syscoin-nevm', 'syscoin-nevm-testnet', 'zksys-testnet'] as const);
+const CHAINS = Object.freeze(['1', '5700', '57057'] as const);
+const NETWORKS = Object.freeze(['ethereum', 'syscoin-nevm-testnet', 'zksys-testnet'] as const);
 export const IMPORTED_REPORT_FIELDS = Object.freeze(['nativeImportedVerified', 'importedAccountId', 'importedAccountIndex', 'importedAddress',
   'importedChainIds', 'importedTransferHashes', 'importedJournalContainerVersion', 'importedSignatures',
   'importedAuthorizations', 'importedInjectedBroadcasts', 'importedRestoredFromJournal', 'importedKeyRevealVerified']);
@@ -62,7 +62,7 @@ export async function qualifyNativeImportedEvm(options: Readonly<{
   const catalogue = () => { const value = authority.getCatalogue(); expect(value); return value; };
   const state = () => authority.getSnapshot();
   const hd1 = catalogue().accounts.find((a) => a.id === 'hd:60:1');
-  expect(hd1 && catalogue().active.accountId === hd1.id && state().phase === 'ready' && state().account?.network === 'syscoin-nevm');
+  expect(hd1 && catalogue().active.accountId === hd1.id && state().phase === 'ready' && state().account?.network === 'ethereum');
   const fingerprint = await storage.getWalletFingerprint();
   const pair = JSON.stringify([await storage.keyringStorage.get('vault'), await storage.keyringStorage.get('vault-keys')]);
   const olderAddresses = Array.from({length: 5}, (_, i) => {
@@ -228,7 +228,7 @@ export async function qualifyNativeImportedEvm(options: Readonly<{
   }
   expect(await storage.getWalletFingerprint() === fingerprint &&
     JSON.stringify([await storage.keyringStorage.get('vault'), await storage.keyringStorage.get('vault-keys')]) === pair);
-  await authority.selectNetwork('syscoin-nevm', state().revision, catalogue().revision, () => {}); await manage(hd1.id);
+  await authority.selectNetwork('ethereum', state().revision, catalogue().revision, () => {}); await manage(hd1.id);
   expect(state().account?.address === hd1.address && catalogue().active.accountId === hd1.id);
   expect(signatures === 3 && authorizations === 3 && broadcasts === 3);
   return Object.freeze({ nativeImportedVerified: true, importedAccountId: imported.id, importedAccountIndex: imported.index, importedAddress: ADDRESS,

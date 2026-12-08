@@ -232,7 +232,7 @@ for (const scenario of ['import', 'generate'] as const) {
               signatures++;
               assert.equal(
                 transaction.chainId,
-                signatures === 1 ? '57' : '5700'
+                signatures === 1 ? '1' : '5700'
               );
               return realTransfer.sign(transaction, guard, intent);
             },
@@ -265,7 +265,7 @@ for (const scenario of ['import', 'generate'] as const) {
         assert.equal(created.nevmAddress, derived[2]);
         assert.deepEqual(await rows(), older);
         assert.equal(authority.getCatalogue()?.active.accountId, 'hd:60:1');
-        assert.equal(authority.getSnapshot().account?.network, 'syscoin-nevm');
+        assert.equal(authority.getSnapshot().account?.network, 'ethereum');
         const bundle = await readSignedRecordEvidence(disk.storage);
         const container = bundle.entries.filter(entry => entry.from === created.nevmAddress.toLowerCase());
         assert.equal(bundle.version, 1);
@@ -273,7 +273,7 @@ for (const scenario of ['import', 'generate'] as const) {
         const signedBytes: string[] = [];
         await authority.manageAccounts({ kind: 'select', id: 'hd:60:3' }, authority.getSnapshot().revision, authority.getCatalogue()!.revision);
         for (const [index, network, value] of [
-          [0, 'syscoin-nevm', 456n], [1, 'syscoin-nevm-testnet', 789n],
+          [0, 'ethereum', 456n], [1, 'syscoin-nevm-testnet', 789n],
         ] as const) {
           await authority.selectNetwork(network, authority.getSnapshot().revision, authority.getCatalogue()!.revision, () => {});
           const entry = container[index]!;
@@ -284,12 +284,12 @@ for (const scenario of ['import', 'generate'] as const) {
           assert.equal(saved.hash, entry.hash); signedBytes.push(saved.rawTransaction);
           const signed = Transaction.from(saved.rawTransaction);
           assert(signed.isSigned()); assert.equal(signed.from, created.nevmAddress);
-          assert.equal(signed.chainId, network === 'syscoin-nevm' ? 57n : 5700n);
+          assert.equal(signed.chainId, network === 'ethereum' ? 1n : 5700n);
           assert.equal(signed.value, value); assert.equal(signed.nonce, 0); assert.equal(signed.gasLimit, 21000n);
           assert.equal(signed.maxFeePerGas, 3n); assert.equal(signed.maxPriorityFeePerGas, 1n);
           assert(!bundle.raw!.includes(saved.rawTransaction));
         }
-        await authority.selectNetwork('syscoin-nevm', authority.getSnapshot().revision, authority.getCatalogue()!.revision, () => {});
+        await authority.selectNetwork('ethereum', authority.getSnapshot().revision, authority.getCatalogue()!.revision, () => {});
         await authority.manageAccounts({ kind: 'select', id: 'hd:60:1' }, authority.getSnapshot().revision, authority.getCatalogue()!.revision);
         const createdReport = {
           status: 'passed',
@@ -354,7 +354,7 @@ for (const scenario of ['import', 'generate'] as const) {
         assert(signedBytes.every(raw => !migrated.raw?.includes(raw)));
         assert.deepEqual(await rows(), older);
         assert.equal(authority.getCatalogue()?.active.accountId, 'hd:60:1');
-        assert.equal(authority.getSnapshot().account?.network, 'syscoin-nevm');
+        assert.equal(authority.getSnapshot().account?.network, 'ethereum');
         assert.equal(await disk.storage.getWalletFingerprint(), fingerprint);
         assert(checks.includes('native NEVM chain 5700 signature and journal'));
         assert(
@@ -363,9 +363,9 @@ for (const scenario of ['import', 'generate'] as const) {
         if (scenario === 'import') {
           const restoreSelection = async () => {
             if (authority.getSnapshot().phase === 'locked') await authority.unlock();
-            if (authority.getSnapshot().account?.network !== 'syscoin-nevm')
+            if (authority.getSnapshot().account?.network !== 'ethereum')
               await authority.selectNetwork(
-                'syscoin-nevm',
+                'ethereum',
                 authority.getSnapshot().revision,
                 authority.getCatalogue()!.revision
               , () => {});

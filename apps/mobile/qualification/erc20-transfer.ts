@@ -147,7 +147,7 @@ export async function qualifyNativeErc20Transfer(
   const current = () => authority.getSnapshot();
   expect(
     current().phase === 'ready' &&
-      current().account?.network === 'syscoin-nevm' &&
+      current().account?.network === 'ethereum' &&
       catalogue().active.accountId === 'hd:60:1'
   );
   const originalAddresses = catalogue().accounts.filter(account => [0, 1].includes(account.index)).map(account => account.address);
@@ -186,7 +186,7 @@ export async function qualifyNativeErc20Transfer(
       current().phase === 'ready' &&
         current().revision === revision &&
         current().account?.address === address &&
-        current().account?.network === 'syscoin-nevm' &&
+        current().account?.network === 'ethereum' &&
         catalogue().active.accountId === 'hd:60:2'
     );
   const token = Object.freeze({
@@ -200,7 +200,7 @@ export async function qualifyNativeErc20Transfer(
   const calldata = encodeErc20Transfer(recipient, amountUnits);
   const expectedIntent = Object.freeze({
     kind: 'erc20-transfer' as const,
-    chainId: '57',
+    chainId: '1',
     token,
     recipient,
     amountUnits,
@@ -273,7 +273,7 @@ export async function qualifyNativeErc20Transfer(
       tx.isSigned() &&
         tx.from === address &&
         tx.to === token.contractAddress &&
-        tx.chainId === 57n &&
+        tx.chainId === 1n &&
         tx.value === 0n &&
         tx.nonce === 0 &&
         tx.data === calldata &&
@@ -325,11 +325,11 @@ export async function qualifyNativeErc20Transfer(
       return signed;
     },
   };
-  const rpc = new NativeTransferRpc({ networkId: 'syscoin-nevm',
+  const rpc = new NativeTransferRpc({ networkId: 'ethereum',
     fetch: async (url, init) => {
       guard();
       expect(
-        url === RPC_ENDPOINTS['syscoin-nevm'] &&
+        url === RPC_ENDPOINTS.ethereum &&
           init.method === 'POST' &&
           init.credentials === 'omit' &&
           init.redirect === 'error'
@@ -361,7 +361,7 @@ export async function qualifyNativeErc20Transfer(
         expect(sameJsonRpcParameters(params, expected));
       if (body.method === 'eth_chainId') {
         same([]);
-        result = '0x39';
+        result = '0x1';
       } else if (body.method === 'eth_getBlockByNumber') {
         expect(
           params.length === 2 &&
@@ -391,7 +391,7 @@ export async function qualifyNativeErc20Transfer(
         same([]);
         result = '0x1';
       } else if (body.method === 'eth_estimateGas') {
-        same([{ ...unsigned, type: '0x2', chainId: '0x39', nonce: '0x0', accessList: [], ...feeFields }, replacing ? '0x123' : 'pending']);
+        same([{ ...unsigned, type: '0x2', chainId: '0x1', nonce: '0x0', accessList: [], ...feeFields }, replacing ? '0x123' : 'pending']);
         result = '0xc350';
       } else if (body.method === 'eth_call') {
         if (

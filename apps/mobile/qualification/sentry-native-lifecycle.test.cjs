@@ -62,13 +62,13 @@ test('attachment preserves the isolated origin, pins, deadlines and poisoning bo
   assert.match(source, /pali-sentry-crypto:\/\/\\\(id\)\/index\.html/);
   assert.match(source, /hash == pin\.sha256/);
   assert.match(source, /worker-src/);
-  assert.match(source, /var jobSeconds = 120/);
+  assert.match(source, /\.now\(\) \+ 120/);
   assert.match(source, /\.now\(\) \+ 3/);
   assert.match(source, /poisoned = poisoned \|\| !clean/);
   assert.match(source, /message\.frameInfo\.isMainFrame/);
 });
 
-test('native SDK timeout evidence requires one exact observed entry and preserves device deadlines', () => {
+test('native SDK timeout evidence requires one exact observed entry and leaves both deadlines unchanged', () => {
   const android = readFileSync(path.join(__dirname,
     '../modules/pali-sentry-crypto/android/src/main/java/org/syscoin/pali/sentry/PaliSentryCryptoModule.kt'), 'utf8');
   for (const native of [source, android]) {
@@ -78,9 +78,7 @@ test('native SDK timeout evidence requires one exact observed entry and preserve
   }
   const run = section('func runSentry(', 'func close()');
   assert.match(run, /self\.submitted \? \(self\.sdkStarted \? \.sdkJobTimeout : \.jobTimeout\) : \.readinessTimeout/);
-  assert.match(run, /var jobSeconds = 120/);
-  assert.match(run, /#if targetEnvironment\(simulator\)[\s\S]*slh-dsa-shake-128s[\s\S]*jobSeconds = 240[\s\S]*#endif/);
-  assert.match(run, /\.now\(\) \+ \.seconds\(jobSeconds\)/);
+  assert.match(run, /\.now\(\) \+ 120/);
   const receive = section('fileprivate func receive(', 'fileprivate func fail(');
   const entry = receive.indexOf('type == "sdk-start"');
   assert(receive.indexOf('guard !isRevoked') < entry);

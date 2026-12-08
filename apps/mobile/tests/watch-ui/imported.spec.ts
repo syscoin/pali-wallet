@@ -42,7 +42,7 @@ async function submit(page: Page, accepted = true) {
   if (accepted) await authenticateNativeOperation(page); else await refuseNativeOperation(page);
 }
 async function imported(page: Page) {
-  await expect(page.getByText(`${NAME} · Syscoin NEVM`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`${NAME} · Ethereum`, { exact: true })).toBeVisible();
   expect(await page.evaluate(() => window.__watchFixture.catalogue().active.accountId)).toBe('imported:60:0');
 }
 
@@ -70,9 +70,9 @@ test('private-key import reviews full address, then selects the account with rec
   await expect(page.getByTestId('native-receive-address')).toHaveText(ADDRESS);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(page.getByText(`${NAME} · Syscoin NEVM`, { exact: true })).toBeVisible();
-  await page.getByRole('textbox', { name: 'Syscoin NEVM address', exact: true }).fill(HD_ADDRESS);
-  await page.getByRole('textbox', { name: 'Amount in SYS', exact: true }).fill('0.001');
+  await expect(page.getByText(`${NAME} · Ethereum`, { exact: true })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Ethereum address', exact: true }).fill(HD_ADDRESS);
+  await page.getByRole('textbox', { name: 'Amount in ETH', exact: true }).fill('0.001');
   await page.getByRole('button', { name: 'Review transfer', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Confirm and send', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
@@ -300,7 +300,7 @@ for (const departure of ['back', 'background', 'inactive', 'blur', 'new-unlock']
       await expect.poll(() => page.evaluate(() => window.__watchFixture.nativePhase())).toBe('locked');
       await expect(page.getByRole('heading', { name: 'Your wallet', exact: true })).toBeVisible();
     }
-    if (departure === 'new-unlock') { await unlock(page); await expect(page.getByText('Account 1 · Syscoin NEVM', { exact: true })).toBeVisible(); }
+    if (departure === 'new-unlock') { await unlock(page); await expect(page.getByText('Account 1 · Ethereum', { exact: true })).toBeVisible(); }
     expect((await page.evaluate(() => window.__watchFixture.audit())).imports).toBe(0);
     expect(await page.evaluate(() => window.__watchFixture.catalogue().accounts.some((account) => account.type === 'Imported'))).toBe(false);
     await expect(page.getByText('That PIN is incorrect. Unlock your wallet to try again.', { exact: true })).toHaveCount(0);
@@ -322,7 +322,7 @@ test('imported removal requires its own backup warning and reimport reuses the S
   await page.getByRole('button', { name: 'Add account', exact: true }).click();
   await page.getByRole('button', { name: 'Import private key', exact: true }).click();
   await preview(page); await submit(page);
-  await expect(page.getByText(`${NAME} · Syscoin NEVM`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`${NAME} · Ethereum`, { exact: true })).toBeVisible();
   expect(await page.evaluate(() => window.__watchFixture.catalogue().active.accountId)).toBe('imported:60:0');
 });
 
@@ -342,7 +342,7 @@ test('a shared-address watch remains public and separate from its imported key a
   await expect(page.getByRole('button', { name: watchAccountName('Select', 'Imported address watch', 'Public EVM address', ADDRESS) })).toBeVisible();
   await expect(page.getByRole('button', { name: nativeAccountName(NAME, 'Imported key', ADDRESS) })).toHaveCount(0);
   await page.getByRole('button', { name: 'Open wallet', exact: true }).click(); await unlock(page);
-  await expect(page.getByText(`${NAME} · Syscoin NEVM`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`${NAME} · Ethereum`, { exact: true })).toBeVisible();
   expect(await page.evaluate(() => window.__watchFixture.accounts().some((account) => account.name === 'Imported address watch'))).toBe(true);
 });
 
