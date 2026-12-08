@@ -157,9 +157,69 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
         state,
         profile,
       });
+      let authorized;
       return {
         review: prepared.review,
-        authorize: (callbacks) => prepared.authorize({ ...callbacks, observe }),
+        async authorize(callbacks) {
+          authorized = Object.freeze(
+            await prepared.authorize({ ...callbacks, observe })
+          );
+          return authorized;
+        },
+        async broadcast(signed, saveSigned) {
+          if (
+            !authorized ||
+            signed !== authorized ||
+            typeof saveSigned !== 'function'
+          )
+            throw new Error(
+              'Broadcast requires this wallet authorization and a receipt journal'
+            );
+          // Saving must finish before network I/O. On timeout, the wallet can
+          // look up or retransmit these exact bytes without signing again.
+          await saveSigned(authorized);
+          const accepted = await request('eth_sendRawTransaction', [
+            authorized.raw,
+          ]);
+          if (word(accepted, 'returned transaction ID') !== authorized.id)
+            throw new Error('RPC returned a different frame transaction ID');
+          return authorized.id;
+        },
+        async lookup(signed) {
+          const receipt = await request('eth_getTransactionReceipt', [
+            signed.id,
+          ]);
+          if (receipt === null) return null;
+          if (
+            receipt.type !== '0x6' ||
+            getAddress(receipt.from) !== sender ||
+            !['0x0', '0x1'].includes(receipt.status)
+          )
+            throw new Error('Unexpected private native transaction receipt');
+          const index = ethQuantity(receipt.transactionIndex);
+          const header = await request('eth_getBlockByHash', [
+            word(receipt.blockHash, 'receipt block hash'),
+            false,
+          ]);
+          if (
+            !Array.isArray(header?.transactions) ||
+            index >= BigInt(header.transactions.length) ||
+            word(
+              header.transactions[Number(index)],
+              'included transaction ID'
+            ) !== signed.id
+          )
+            throw new Error(
+              'Private frame transaction missing at its receipt index'
+            );
+          const rotation = await confirmNativeAccountRotation(
+            prepared.review,
+            signed,
+            receipt,
+            readAccount
+          );
+          return { receipt, rotation };
+        },
         confirm: (signed, receipt) =>
           confirmNativeAccountRotation(
             prepared.review,

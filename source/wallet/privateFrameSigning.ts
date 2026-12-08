@@ -65,6 +65,17 @@ export async function preparePrivateWalletFrame(
   return {
     review: prepared.review,
     confirm: prepared.confirm,
+    lookup: prepared.lookup,
+    broadcast: (
+      signed: Awaited<ReturnType<typeof prepared.authorize>>,
+      saveSigned: (record: typeof signed) => Promise<void>
+    ) => {
+      host.current();
+      return prepared.broadcast(signed, async (record) => {
+        await saveSigned(record);
+        host.current();
+      });
+    },
     authorize: (
       approve: (review: typeof prepared.review) => Promise<boolean> | boolean
     ) =>

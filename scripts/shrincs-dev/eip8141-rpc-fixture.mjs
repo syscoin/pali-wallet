@@ -32,6 +32,15 @@ export function privateRpc(bad = {}) {
     ...bad,
   };
   async function request(method, params) {
+    if (method === 'eth_sendRawTransaction') {
+      assert.equal(params[0], state.raw);
+      state.sent = (state.sent ?? 0) + 1;
+      return state.accepted;
+    }
+    if (method === 'eth_getTransactionReceipt') {
+      assert.equal(params[0], state.accepted);
+      return state.receipt ?? null;
+    }
     if (method === 'eth_chainId') return state.chain ?? '0x7a69';
     if (method === 'eth_getBlockByNumber') {
       if (params[0] === '0x0')
@@ -42,7 +51,7 @@ export function privateRpc(bad = {}) {
     }
     if (method === 'eth_getBlockByHash') {
       assert.deepEqual(params, [block, false]);
-      return header;
+      return { ...header, transactions: state.transactions ?? [] };
     }
     assert.deepEqual(params.at(-1), {
       blockHash: block,

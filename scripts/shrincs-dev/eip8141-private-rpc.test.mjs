@@ -113,6 +113,37 @@ test('private RPC obtains the deployment state, signs a reviewed spend and check
     rotation: 1n,
     commitment: prepared.review.nextOwner,
   });
+  Object.assign(state, { raw: signed.raw, accepted: signed.id });
+  await assert.rejects(
+    prepared.broadcast({ ...signed }, () => assert.fail()),
+    /requires this wallet authorization/
+  );
+  await assert.rejects(
+    prepared.broadcast(signed, () => {
+      throw Error('journal unavailable');
+    }),
+    /journal unavailable/
+  );
+  assert.equal(state.sent, undefined);
+  assert.equal(
+    await prepared.broadcast(signed, async (record) =>
+      assert.equal(record, signed)
+    ),
+    signed.id
+  );
+  assert.equal(await prepared.lookup(signed), null);
+  Object.assign(state, {
+    receipt: {
+      ...receipt,
+      type: '0x6',
+      from: prepared.review.sender,
+      transactionIndex: '0x0',
+    },
+    transactions: [signed.id],
+  });
+  assert.equal((await prepared.lookup(signed)).rotation, 1n);
+  state.transactions = [];
+  await assert.rejects(prepared.lookup(signed), /missing at its receipt index/);
   assert.equal(await prepared.confirm(signed, receipt), 1n);
   state.canonical = { ...header, hash: genesis };
   await assert.rejects(prepared.confirm(signed, receipt), /block changed/);
