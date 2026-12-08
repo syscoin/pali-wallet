@@ -79,7 +79,8 @@ jobs:
       (github.head_ref == 'codex/p2mr-sentry-wallet' || github.base_ref == 'codex/p2mr-sentry-wallet' ||
        (github.event.pull_request.head.repo.full_name == github.repository &&
         (github.head_ref == 'codex/eip8141-native-wallet' ||
-         github.head_ref == 'codex/eip8141-private-wallet-custody')))
+         github.head_ref == 'codex/eip8141-private-wallet-custody' ||
+         github.head_ref == 'codex/private-frame-exact-retry')))
     uses: ./.github/workflows/reviewed-sdk.yml
     permissions:
       contents: read

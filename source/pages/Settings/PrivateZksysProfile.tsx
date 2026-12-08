@@ -88,6 +88,11 @@ export default function PrivateZksysProfile({
         </>
       ) : (
         <>
+          {s.canShowEnrollment &&
+            action('Show legacy enrollment address', s.showLegacyEnrollment)}
+          {s.enrollmentSender && (
+            <p>Legacy enrollment address {s.enrollmentSender}</p>
+          )}
           {s.sender && (
             <p>{t('privatePayment.sender', { sender: s.sender })}</p>
           )}
@@ -147,6 +152,13 @@ export default function PrivateZksysProfile({
                   : 'ID only'}
               </p>
               {action('Check stored receipt', () => void s.lookup(ref))}
+              {s.canRetry(ref) &&
+                action(
+                  ref.sealed
+                    ? 'Recheck and retry signed payment'
+                    : 'Retry signed payment',
+                  () => void s.retry(ref)
+                )}
             </div>
           ))}
           {s.lookupResult && <output>{s.lookupResult}</output>}

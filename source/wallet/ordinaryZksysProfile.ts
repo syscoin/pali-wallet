@@ -50,9 +50,19 @@ function inputAmount(value: string) {
   );
   return BigInt(value);
 }
+function isOrdinaryDescriptor(pins: ReturnType<typeof JSON.parse>) {
+  return (
+    pins?.schema === schema &&
+    pins.chainId === chainId &&
+    pins.profileMarker === marker &&
+    [pins.genesisStateRoot, pins.guestSha256].every(
+      (v) => typeof v === 'string' && word.test(v) && BigInt(v) !== BigInt(0)
+    )
+  );
+}
 export function usesOrdinaryNode(manifest: string) {
   try {
-    return JSON.parse(manifest)?.schema === schema;
+    return isOrdinaryDescriptor(JSON.parse(manifest));
   } catch {
     return false;
   }
@@ -65,12 +75,7 @@ export function pairOrdinaryProfile(
 ) {
   const pins = JSON.parse(manifest);
   check(
-    pins?.schema === schema &&
-      pins.chainId === chainId &&
-      pins.profileMarker === marker &&
-      [pins.genesisStateRoot, pins.guestSha256].every(
-        (v) => typeof v === 'string' && word.test(v) && BigInt(v) !== BigInt(0)
-      ),
+    isOrdinaryDescriptor(pins),
     'Enter the ordinary node descriptor with its approved genesis and guest hashes.'
   );
   const genesis = pins.genesisStateRoot as string;

@@ -5,6 +5,7 @@ import { privateFrameAccountProfile } from './eip8141PrivateRpc.mjs';
 import type {
   privateReceiptJournal,
   PrivateFrameApproval,
+  PrivateReceiptRef,
 } from './privateReceiptJournal';
 import type {
   PrivateWalletAccount,
@@ -69,6 +70,7 @@ export async function preparePrivateWalletFrame(
   const approval: PrivateFrameApproval = {
     sender,
     deployment: prepared.review.factory !== null,
+    currentOwner: prepared.review.currentOwner,
     rotation: index,
     nonce: prepared.review.nonce.toString(),
     signingHash: prepared.review.signingHash,
@@ -148,10 +150,75 @@ export async function preparePrivateWalletFrame(
       return journal.coordinate(rpc.genesis, approval, [], async () => {
         host.current();
         const signed = await wallet.authorize(approve);
-        const record = { genesis: rpc.genesis, id: signed.id, frame: approval };
+        const identity = {
+          genesis: rpc.genesis,
+          id: signed.id,
+          frame: approval,
+        };
+        const encryptedFrame = await account.sealFrame(
+          frameCipherIdentity(identity),
+          signed.raw
+        );
+        const record = { ...identity, encryptedFrame };
         await wallet.broadcast(signed, async () => journal.signed(record));
         return record;
       });
     },
   };
+}
+
+function frameCipherIdentity(ref: {
+  frame: PrivateFrameApproval;
+  genesis: string;
+  id: string;
+}) {
+  const f = ref.frame;
+  return JSON.stringify([
+    ref.genesis,
+    ref.id,
+    f.sender,
+    f.deployment,
+    f.currentOwner,
+    f.nonce,
+    f.rotation,
+    f.successor,
+    f.signingHash,
+    f.maxFee,
+    f.validator ?? null,
+  ]);
+}
+
+export async function retryPrivateWalletFrame(
+  host: PrivateWalletHost,
+  account: PrivateWalletAccount,
+  rpc: Rpc,
+  journal: ReturnType<typeof privateReceiptJournal>,
+  ref: Pick<PrivateReceiptRef, 'genesis' | 'id'>
+) {
+  host.current();
+  if (ref.genesis !== rpc.genesis)
+    throw Error('Receipt belongs to a different private frame profile');
+  const saved = (await journal.list()).find(
+    (r) => r.genesis === ref.genesis && r.id === ref.id
+  );
+  if (!saved?.frame) throw Error('Unknown private frame approval.');
+  const approval = saved.frame;
+  return journal.coordinate(ref.genesis, approval, [ref.id], async () => {
+    host.current();
+    if (await rpc.lookupSaved(saved)) {
+      host.current();
+      await journal.settled(saved);
+      return saved.id;
+    }
+    if (!saved.encryptedFrame || !approval.currentOwner)
+      throw Error('No recoverable signed envelope for this approval.');
+    const raw = await account.openFrame(
+      frameCipherIdentity({ ...saved, frame: approval }),
+      saved.encryptedFrame
+    );
+    host.current();
+    const id = await rpc.resubmitExact(saved, raw, host.current);
+    await journal.pendingFrame(saved);
+    return id;
+  });
 }
