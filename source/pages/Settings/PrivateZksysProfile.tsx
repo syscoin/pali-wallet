@@ -88,7 +88,9 @@ export default function PrivateZksysProfile({
         </>
       ) : (
         <>
-          <p>{t('privatePayment.sender', { sender: s.account.sender })}</p>
+          {s.sender && (
+            <p>{t('privatePayment.sender', { sender: s.sender })}</p>
+          )}
           <details>
             <summary>{t('privatePayment.backup')}</summary>
             <output>{s.account.backup}</output>
@@ -138,7 +140,11 @@ export default function PrivateZksysProfile({
             <div key={ref.genesis + ref.id}>
               <p>
                 {ref.genesis} · {ref.id} ·{' '}
-                {ref.expected ? (ref.sealed ? 'Sealed' : 'Signed') : 'ID only'}
+                {ref.expected || ref.frame
+                  ? ref.sealed
+                    ? 'Sealed'
+                    : 'Signed'
+                  : 'ID only'}
               </p>
               {action('Check stored receipt', () => void s.lookup(ref))}
             </div>

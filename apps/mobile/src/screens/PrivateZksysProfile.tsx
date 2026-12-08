@@ -102,7 +102,7 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
         </>
       ) : (
         <>
-          <Text selectable>Sender {s.account.sender}</Text>
+          {s.sender && <Text selectable>Sender {s.sender}</Text>}
           <Text selectable>Encrypted backup {s.account.backup}</Text>
           {s.review ? (
             <>
@@ -149,7 +149,11 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
             <Card key={ref.genesis + ref.id}>
               <Text selectable>
                 {ref.genesis} · {ref.id} ·{' '}
-                {ref.expected ? (ref.sealed ? 'Sealed' : 'Signed') : 'ID only'}
+                {ref.expected || ref.frame
+                  ? ref.sealed
+                    ? 'Sealed'
+                    : 'Signed'
+                  : 'ID only'}
               </Text>
               {action('Check stored receipt', () => void s.lookup(ref))}
             </Card>

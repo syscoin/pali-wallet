@@ -236,3 +236,10 @@ The test starts the node with an empty data directory and a fresh funded
 development sender. It exercises the wallet's packaged signer page, verifies
 the first successful contract call and the restored account's reverted call,
 and checks fees, owner rotation, storage and sealed receipt identity.
+
+
+### Private native frame node
+
+In a development build with the private zkSYS profile enabled, paste the operator’s frame descriptor into **Operator genesis JSON**. It uses schema `private-native-frame-v1`, chain ID `0x7a69` and `genesisBlockHash` from the operator’s private node. Enter the loopback port separately. The receive address is the account’s CREATE2 proxy derived from the encrypted wallet backup.
+
+Enter the payment amount, calldata, maximum total fee and priority fee per gas. The signed review contains the actual sender, recipient, successor commitment, fee limits and execution/state gas budgets. A receipt lookup reports application execution separately from the confirmed key rotation. The private profile uses SHA2-SHRINCS and the native type-6 RPC path. Public network setup requires its own guest and settlement qualification.

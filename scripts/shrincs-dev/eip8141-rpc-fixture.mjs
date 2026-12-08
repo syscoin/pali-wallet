@@ -83,5 +83,5 @@ export function privateRpc(bad = {}) {
     }
     assert.fail(method);
   }
-  return { state, client: pairPrivateFrameRpc(request, genesis) };
+  return { state, request, client: pairPrivateFrameRpc(request, genesis) };
 }

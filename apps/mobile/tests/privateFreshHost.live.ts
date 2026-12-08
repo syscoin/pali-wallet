@@ -2,6 +2,10 @@ import {
   localPaymentLock,
   privateReceiptJournal,
 } from '../../../source/wallet/privateReceiptJournal.ts';
+import {
+  pairNativeFrameNode,
+  reviewPrivateFramePayment,
+} from '../../../source/wallet/privateNativeFrameProfile.ts';
 import { createRequire } from 'node:module';
 import { createFreshP2mrCustody } from '../../../source/wallet/freshP2mrCustody.ts';
 import { bindRegtestShrincsPayment } from '../../../source/wallet/p2mrPaymentSigner.ts';
@@ -129,12 +133,64 @@ try {
     }),
     1n
   );
-  const recoveredSpend = await preparePrivateWalletFrame(
-    host,
-    recoveredFrame,
-    pair.client,
-    intent
+  const profileHost = {
+    ...host,
+    nativePost: async (
+      port: number,
+      nonce: string,
+      auth: string,
+      body: string
+    ) => {
+      assert.equal(port, 3050);
+      assert.equal(nonce, '');
+      assert.equal(auth, '');
+      const req = JSON.parse(body);
+      return {
+        raw: JSON.stringify({
+          jsonrpc: '2.0',
+          id: req.id,
+          result: await pair.request(req.method, req.params),
+        }),
+        auth: '',
+      };
+    },
+  };
+  const fields = {
+    manifest: JSON.stringify({
+      schema: 'private-native-frame-v1',
+      chainId: '0x7a69',
+      genesisBlockHash: pair.client.genesis,
+    }),
+    port: '3050',
+    recipient: frameRecipient,
+    amount: '1',
+    calldata: '0x',
+    feeCap: '1000000000',
+    tip: '1',
+  };
+  await assert.rejects(
+    reviewPrivateFramePayment(profileHost, recoveredFrame, {
+      ...fields,
+      port: 'https://example.org',
+    }),
+    /loopback/
   );
+  await assert.rejects(
+    reviewPrivateFramePayment(profileHost, recoveredFrame, {
+      ...fields,
+      amount: '-1',
+    }),
+    /whole number/
+  );
+  const display = await reviewPrivateFramePayment(
+    profileHost,
+    recoveredFrame,
+    fields
+  );
+  const recoveredSpend = display.prepared;
+  assert.equal(display.summary.sender, nativeAddress);
+  assert.equal(display.summary.totalFeeCap, fields.feeCap);
+  assert.equal(display.summary.signingHash, recoveredSpend.review.signingHash);
   assert.equal(recoveredSpend.review.signatureBytes, 5777);
   assert.equal(recoveredSpend.review.nonce, 2n);
   assert.equal(recoveredSpend.review.rotation, 1n);
@@ -171,7 +227,11 @@ try {
     },
   });
   const [reopened] = await openJournal().list();
-  const included = await pair.client.lookupSaved(reopened);
+  const included = await pairNativeFrameNode(
+    profileHost,
+    fields.manifest,
+    fields.port
+  ).lookupSaved(reopened);
   assert.equal(included?.rotation, 2n);
   assert.equal(included?.action, '0x0');
   assert.equal(included?.fee, 800920n);
