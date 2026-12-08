@@ -10,12 +10,13 @@ import {
 import { createFixtureSigner } from './development-signer.mjs';
 
 const [accountInitHex, creationCodeHash, profileName] = process.argv.slice(2);
-if (profileName !== undefined && profileName !== '--proxy')
+const valueTransfers = profileName === '--proxy-value';
+if (profileName !== undefined && profileName !== '--proxy' && !valueTransfers)
   throw new Error('Unknown native account fixture profile');
-const proxy = profileName === '--proxy';
+const proxy = profileName === '--proxy' || valueTransfers;
 if (!accountInitHex || !creationCodeHash) {
   throw new Error(
-    'Usage: node eip8141-native-account-fixture.mjs ACCOUNT_INIT_HEX CREATION_CODE_HASH [--proxy]'
+    'Usage: node eip8141-native-account-fixture.mjs ACCOUNT_INIT_HEX CREATION_CODE_HASH [--proxy|--proxy-value]'
   );
 }
 const code = readFileSync(accountInitHex, 'utf8').trim();
@@ -38,11 +39,11 @@ const module = await WebAssembly.compile(
   readFileSync(new URL('./private-signer.wasm', import.meta.url))
 );
 const owners = await Promise.all(
-  [0, 1, 2].map(async (index) => {
+  Array.from({ length: valueTransfers ? 5 : 3 }, async (_, index) => {
     // Public deterministic test seeds, separate from all live wallet keys.
     const signer = await createFixtureSigner(
       module,
-      Buffer.alloc(48, 0xa0 + index),
+      Buffer.alloc(48, (valueTransfers ? 0xc0 : 0xa0) + index),
       index === 0,
       'zksys'
     );
@@ -50,7 +51,7 @@ const owners = await Promise.all(
       signer,
       opening: {
         publicKey: signer.publicKey,
-        salt: Buffer.alloc(32, 0xb0 + index),
+        salt: Buffer.alloc(32, (valueTransfers ? 0xd0 : 0xb0) + index),
       },
     };
   })
@@ -62,24 +63,37 @@ const deployment = prepareNativeAccountDeployment(
   initialOwner
 );
 let commitment = null;
-const specs = [
-  {
-    signatureBytes: 548,
-    action: {
-      kind: 'setRecoveryModule',
-      module: '0xaaaa000000000000000000000000000000000088',
-    },
-  },
-  {
-    signatureBytes: 5777,
-    action: {
-      kind: 'execute',
-      target: '0xaaaa000000000000000000000000000000000099',
-      value: 0n,
-      data: '0x01',
-    },
-  },
-];
+const valueRecipient = '0xaaaa000000000000000000000000000000000070';
+const reverter = '0xaaaa000000000000000000000000000000000099';
+const forwarder = '0xaaaa000000000000000000000000000000000066';
+const specs = valueTransfers
+  ? [
+      [valueRecipient, 12345n],
+      [valueRecipient, 321n],
+      [reverter, 17n],
+      [forwarder, 19n],
+    ].map(([target, value], index) => ({
+      signatureBytes: index === 0 ? 548 : 5777,
+      action: { kind: 'execute', target, value, data: '0x' },
+    }))
+  : [
+      {
+        signatureBytes: 548,
+        action: {
+          kind: 'setRecoveryModule',
+          module: '0xaaaa000000000000000000000000000000000088',
+        },
+      },
+      {
+        signatureBytes: 5777,
+        action: {
+          kind: 'execute',
+          target: reverter,
+          value: 0n,
+          data: '0x01',
+        },
+      },
+    ];
 const transactions = [];
 for (const [index, spec] of specs.entries()) {
   const { opening: owner, signer } = owners[index];
@@ -130,6 +144,7 @@ for (const [index, spec] of specs.entries()) {
 process.stdout.write(
   JSON.stringify(
     {
+      ...(valueTransfers ? { suite: 'value-transfer' } : {}),
       chainId: 31337,
       creationCodeHash,
       factory: deployment.factory,
