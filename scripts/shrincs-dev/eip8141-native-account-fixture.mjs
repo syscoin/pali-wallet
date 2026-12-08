@@ -9,10 +9,13 @@ import {
 
 import { createFixtureSigner } from './development-signer.mjs';
 
-const [accountInitHex, creationCodeHash] = process.argv.slice(2);
+const [accountInitHex, creationCodeHash, profileName] = process.argv.slice(2);
+if (profileName !== undefined && profileName !== '--proxy')
+  throw new Error('Unknown native account fixture profile');
+const proxy = profileName === '--proxy';
 if (!accountInitHex || !creationCodeHash) {
   throw new Error(
-    'Usage: node eip8141-native-account-fixture.mjs ACCOUNT_INIT_HEX CREATION_CODE_HASH'
+    'Usage: node eip8141-native-account-fixture.mjs ACCOUNT_INIT_HEX CREATION_CODE_HASH [--proxy]'
   );
 }
 const code = readFileSync(accountInitHex, 'utf8').trim();
@@ -20,9 +23,13 @@ const creationCode = code.startsWith('0x') ? code : '0x' + code;
 const profile = { creationCode, creationCodeHash };
 const userSalt = '0x' + '44'.repeat(32);
 const limits = {
-  deploy: { execution: 1200000n, state: 3200000n },
-  proof: { execution: 500000n, state: 0n },
-  verify: { execution: 65536n, state: 183600n },
+  // The prefunded sender in this reference block deploys its ERC-1167
+  // account before payment approval, which therefore allocates no new state.
+  deploy: proxy
+    ? { execution: 64000n, state: 300000n }
+    : { execution: 1200000n, state: 3200000n },
+  proof: { execution: proxy ? 250100n : 500000n, state: 0n },
+  verify: { execution: 65536n, state: proxy ? 0n : 183600n },
   rotate: { execution: 64000n, state: 100000n },
   send: { execution: 120000n, state: 250000n },
 };
