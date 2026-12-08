@@ -141,6 +141,7 @@ test('private RPC obtains the deployment state, signs a reviewed spend and check
       blockNumber: header.number,
       gasUsed: '0x4',
       effectiveGasPrice: '0x2',
+      frameFeePaid: '0x9',
       frameReceipts: [1, 1, 1, 1, 0].map((s) => ({ status: '0x' + s })),
       transactionIndex: '0x0',
     },
@@ -167,7 +168,10 @@ test('private RPC obtains the deployment state, signs a reviewed spend and check
   } = await client.lookupSaved(JSON.parse(JSON.stringify(saved)));
   assert.equal(stored.transactionHash, signed.id);
   assert.equal(action, '0x0');
-  assert.equal(fee, 8n);
+  assert.equal(fee, 9n);
+  state.receipt.frameFeePaid = '0xc';
+  await assert.rejects(client.lookupSaved(saved), /gas price disagree/);
+  state.receipt.frameFeePaid = '0x9';
   await assert.rejects(
     client.lookupSaved({ ...saved, genesis: block }),
     /different private frame/

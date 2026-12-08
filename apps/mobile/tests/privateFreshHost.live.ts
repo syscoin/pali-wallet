@@ -167,6 +167,7 @@ try {
       frameReceipts: [1, 1, 1, 0].map((s) => ({ status: '0x' + s })),
       gasUsed: '0x61c4c',
       effectiveGasPrice: '0x2',
+      frameFeePaid: '0xc3898',
     },
   });
   const [reopened] = await openJournal().list();

@@ -177,13 +177,19 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
       throw new Error('Invalid native frame application status');
     if (getAddress(receipt.payer) !== getAddress(review.sender))
       throw new Error('Unexpected private native transaction payer');
-    if (
-      typeof receipt.effectiveGasPrice !== 'string' ||
-      !/^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/i.test(receipt.effectiveGasPrice)
-    )
-      throw new Error('Invalid native frame gas price');
-    const fee =
-      ethQuantity(receipt.gasUsed) * BigInt(receipt.effectiveGasPrice);
+    function feeQuantity(value) {
+      if (
+        typeof value !== 'string' ||
+        !/^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/i.test(value)
+      )
+        throw new Error('Invalid native frame fee quantity');
+      return BigInt(value);
+    }
+    const gas = ethQuantity(receipt.gasUsed);
+    const fee = feeQuantity(receipt.frameFeePaid);
+    // A total fee cap can leave a remainder when converted to a unit price.
+    if (gas === 0n || fee / gas !== feeQuantity(receipt.effectiveGasPrice))
+      throw new Error('Native frame fee and effective gas price disagree');
     if (fee > review.maxFee)
       throw new Error('Native frame receipt exceeds the reviewed fee');
     const rotation = await confirmNativeAccountRotation(
