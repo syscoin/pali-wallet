@@ -1,5 +1,5 @@
+import { isP2MRPaymentRegistration } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { isMnemonicPaymentAccount, isPendingShrincsAccount } from '../../../../source/wallet/accountRecords.ts';
-import { assertSupportedSyscoinNetwork } from '../../../../source/shared/syscoinNetworkPolicy.ts';
 import { getAddress } from 'ethers/address';
 import { computeAddress } from 'ethers/transaction';
 import { parseUtxoPublicIdentifier } from '../core/utxoIdentifier.ts';
@@ -443,6 +443,8 @@ function decode(value: unknown, binding: string): NativeAccountRecord {
           (utxo && type !== 'HDAccount' && type !== 'Imported' && type !== 'Ledger' && type !== 'Trezor' && Object.keys(accounts).length))
         return invalid();
       for (const [id, account] of Object.entries(accounts)) {
+        if ((account.paymentProfile || account.paymentSuite) &&
+            (!utxo || !isP2MRPaymentRegistration(utxo))) return invalid();
         const pending = utxo && type === 'HDAccount' && isPendingShrincsAccount(account);
         if (
           !Number.isSafeInteger(account.id) ||
@@ -872,7 +874,6 @@ export class NativeWalletCatalogue {
       } else if (mutation.kind === 'save-network') {
         const registration = snapshotNativeNetwork(mutation.registration),
           same = networks.find((network) => network.id === registration.id);
-        assertSupportedSyscoinNetwork(registration);
         if (
           (same && (same.kind !== 'evm' || same.chainId !== registration.chainId)) ||
           networks.some(
@@ -890,7 +891,6 @@ export class NativeWalletCatalogue {
         ];
       } else if (mutation.kind === 'add-utxo-network') {
         const network = projectUtxoRegistration(mutation.registration);
-        assertSupportedSyscoinNetwork(network);
         const existing = catalogueUtxoNetworks(networks);
         if (!isCustomUtxoNetworkId(network.id) || !supportsUtxoSoftwareCustody(network) ||
             networks.length >= 256 || networks.some(({ id }) => id === network.id) ||
@@ -899,7 +899,6 @@ export class NativeWalletCatalogue {
         networks.push(Object.freeze({ kind: 'utxo', ...utxoRegistrationData(network) }));
       } else if (mutation.kind === 'edit-utxo-network') {
         const network = projectUtxoRegistration(mutation.registration);
-        assertSupportedSyscoinNetwork(network);
         const index = networks.findIndex(({ id }) => id === network.id);
         const saved = findUtxoNetwork(network.id, catalogueUtxoNetworks(networks));
         if (!saved || (index >= 0 && networks[index]?.kind !== 'utxo') ||
@@ -921,7 +920,7 @@ export class NativeWalletCatalogue {
         networks = networks.filter((network) => network.id !== mutation.id);
       } else if (mutation.kind === 'select-network') {
         const utxo = findUtxoNetwork(mutation.id, catalogueUtxoNetworks(networks));
-        assertSupportedSyscoinNetwork(utxo ?? getNativeNetwork(mutation.id, catalogueEvmNetworks(next)));
+        if (!utxo) getNativeNetwork(mutation.id, catalogueEvmNetworks(next));
         let target = catalogueAccountGroup(next, mutation.id);
         if (mutation.initialGroup) {
           if (target || !utxo || mutation.initialGroup.key !== String(utxo.slip44) ||

@@ -1,4 +1,3 @@
-import { isSupportedSyscoinNetwork } from '../../../../source/shared/syscoinNetworkPolicy.ts';
 import type { EvmAutoNonceSnapshot } from '../../../../source/shared/evmAutoNonce.ts';
 import { AUTOMATIC_FEE, snapshotEvmFeeChoice, type EvmFeeChoice, type EvmFeeRates } from '../../../../source/shared/transactionFeeChoice.ts';
 import { Transaction } from 'ethers/transaction';
@@ -401,11 +400,7 @@ export class NativeTransfers {
     )
       return Promise.reject(new NativeTransferError('NOT_READY'));
     let context: NativeSendContext;
-    try {
-      const registration = getNativeNetwork(captured.account.network, this.source.getCatalogue?.()?.networks);
-      if (!isSupportedSyscoinNetwork(registration)) throw new Error('Unsupported wallet network');
-      context = getNativeSendContext(registration);
-    }
+    try { context = getNativeSendContext(captured.account.network, this.source.getCatalogue?.()?.networks); }
     catch { return Promise.reject(new NativeTransferError('NOT_READY')); }
     let rpc = this.rpc ?? this.rpcs.get(context.registrationHash);
     if (!rpc) { const registration = this.source.getCatalogue?.()?.networks.find((network) => network.id === context.networkId); rpc = new NativeTransferRpc({ networkId: context.networkId, registration, fetch: this.fetcher, monotonicMilliseconds: () => Math.floor(this.now()) }); this.rpcs.set(context.registrationHash, rpc); }

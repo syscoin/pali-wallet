@@ -1,5 +1,5 @@
 import { utils as syscoinUtils } from 'syscoinjs-lib';
-import { p2mrPaymentNetwork } from '../../../../source/utils/syscoinPsbtReview.ts';
+import { isP2MRPaymentRegistration } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { supportsUtxoSoftwareSpend } from '../../../../source/shared/utxoSoftwareCustody.ts';
 import { resolveUtxoNetwork, supportsUtxoSoftwareCustody, type UtxoNetwork, type UtxoNetworkId } from './utxoNetworks.ts';
 
@@ -19,7 +19,7 @@ export function normalizeUtxoAddress(value: unknown, scope: UtxoNetworkId | Utxo
 }
 
 export function isP2MRPaymentAddress(address: string, network: UtxoNetwork): boolean {
-  if (!p2mrPaymentNetwork(network)) return false;
+  if (!isP2MRPaymentRegistration(network)) return false;
   try {
     const decoded = syscoinUtils.bitcoinjs.address.fromBech32(address);
     return decoded.prefix === network.addressNetwork.bech32 && decoded.version === 2 && decoded.data.length === 32;

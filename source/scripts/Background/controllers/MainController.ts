@@ -129,6 +129,7 @@ import {
 } from '../../../shared/p2mrPaymentAddress';
 import {
   REGTEST_SHRINCS_GENESIS,
+  isP2MRPaymentRegistration,
   p2mrPaymentNetwork,
   p2mrPaymentParameters,
 } from '../../../shared/p2mrPaymentAddress';
@@ -147,7 +148,6 @@ import {
   filterSmartAccountNativeRecipientOperations,
   isSmartAccountNativeRecipient,
 } from '../../../shared/smartAccountExecutions';
-import { assertSupportedSyscoinNetwork } from '../../../shared/syscoinNetworkPolicy';
 import { utxoFeeRateUnits } from '../../../shared/transactionFeeChoice';
 import {
   boundUtxoActivityParticipants,
@@ -6733,7 +6733,6 @@ class MainController {
     syncUpdates = false,
     expectedRegistration?: string
   ): Promise<{ chainId: string; networkVersion: number }> {
-    assertSupportedSyscoinNetwork(network);
     if (this.isRemovingNetwork) {
       throw new Error(NETWORK_SWITCH_REMOVAL_ERROR);
     }
@@ -7315,7 +7314,6 @@ class MainController {
   }
 
   public async addCustomRpc(network: INetwork): Promise<INetwork> {
-    assertSupportedSyscoinNetwork(network);
     const generation = this.walletStateGeneration;
     if (this.isRemovingNetwork) {
       throw new Error(NETWORK_REMOVAL_IN_PROGRESS_ERROR);
@@ -15771,7 +15769,6 @@ class MainController {
     const networkGeneration = this.networkRequestGeneration;
     const keyring = this.getActiveKeyring();
     const { vault, vaultGlobal } = store.getState();
-    assertSupportedSyscoinNetwork(vault.activeNetwork);
     const { currency } = vault.activeNetwork;
     const pin = resolvePinnedUtxoBackendChain(
       vault.activeNetwork,
@@ -15780,6 +15777,21 @@ class MainController {
     const selected = { ...vault.activeAccount };
     const account = vault.accounts[selected.type]?.[selected.id];
     if (!vault.isBitcoinBased || !account)
+      throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
+    if (
+      (account.paymentProfile ||
+        account.paymentSuite ||
+        p2mrAddressChain(account.address, vault.activeNetwork.chainId)) &&
+      (!isP2MRPaymentRegistration({
+        ...vault.activeNetwork,
+        utxoBackendChain: pin,
+      }) ||
+        !isAccountCompatibleWithNetwork(
+          account,
+          selected.type,
+          vault.activeNetwork
+        ))
+    )
       throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
     const context: IUtxoSigningContext = {
       account: {
@@ -15837,6 +15849,8 @@ class MainController {
         current.vault.activeAccount.type !== selected.type ||
         currentAccount?.address !== context.account.address ||
         currentAccount?.xpub !== context.account.xpub ||
+        currentAccount?.paymentProfile !== account.paymentProfile ||
+        currentAccount?.paymentSuite !== account.paymentSuite ||
         current.vault.activeNetwork.chainId !== context.chainId ||
         current.vault.activeNetwork.kind !== context.kind ||
         current.vault.activeNetwork.url !== context.rpcUrl ||
@@ -16360,7 +16374,8 @@ class MainController {
     const network = {
       ...(configuredNetwork ?? store.getState().vault.activeNetwork),
     };
-    assertSupportedSyscoinNetwork(network);
+    if (network.kind !== INetworkType.Ethereum)
+      throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
     const keyring = this.getActiveKeyring();
     const session = this.walletSessionGeneration;
     const generation = this.walletStateGeneration;

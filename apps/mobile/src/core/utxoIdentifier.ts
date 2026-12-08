@@ -1,3 +1,4 @@
+import { isP2MRPaymentRegistration } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
 import { deriveDescriptorAddress } from '@sidhujag/sysweb3-keyring/cjs/utils/watch-descriptor.js';
 import { convertExtendedKeyVersion } from '@sidhujag/sysweb3-keyring/cjs/utils/derivation-paths.js';
@@ -10,6 +11,7 @@ export type UtxoPublicIdentifier = Readonly<{ kind: 'address' | 'account'; ident
 export function parseUtxoPublicIdentifier(value: unknown, scope: UtxoNetworkId | UtxoNetwork): UtxoPublicIdentifier {
   const network = resolveUtxoNetwork(scope);
   if (typeof value === 'string' && value.startsWith('p2mrw1:')) {
+    if (!isP2MRPaymentRegistration(network)) throw new Error('Invalid P2MR network');
     const window = parsePaymentWindow(value, network.genesisHash, network.addressNetwork.bech32);
     if (window.receive[0]?.index !== 0 || window.change[0]?.index !== 0)
       throw new Error('Expected the initial P2MR account window');

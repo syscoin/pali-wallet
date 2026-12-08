@@ -1,5 +1,5 @@
 import { openUtxoReadSession } from '../core/utxoReadSession.ts';
-import { readPaymentWindowBalance, requiredPaymentWatchRange } from '../../../../source/shared/p2mrPaymentAddress.ts';
+import { isP2MRPaymentRegistration, readPaymentWindowBalance, requiredPaymentWatchRange } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { isMnemonicPaymentAccount, isPendingShrincsAccount } from '../../../../source/wallet/accountRecords.ts';
 import {createFreshP2mrCustody} from '../../../../source/wallet/freshP2mrCustody.ts';
 import {createNativeFreshP2mr} from '../crypto/freshP2mrFactory.ts';
@@ -456,7 +456,7 @@ export function createKeyringRuntimeFactory(
           compareAndSetMany: (...args: Parameters<typeof storage.keyringStorage.compareAndSetMany>) => commitPublicCheckpoint(...args),
         });
         const host = sdk.createKeyringHost(checkpointStorage);
-        const initialEvmNetwork = getNativeNetwork('syscoin-nevm');
+        const initialEvmNetwork = getNativeNetwork('ethereum');
         const sdkEvmNetwork = (network: NativeNetworkRegistration): SdkNetwork => ({
           kind: sdk.INetworkType.Ethereum, chainId: Number(network.chainId), slip44: network.slip44,
           url: network.rpcUrl, currency: network.symbol, label: network.name,
@@ -1071,7 +1071,10 @@ export function createKeyringRuntimeFactory(
           if (!account || account.id !== index || account.isImported || account.isLedgerWallet ||
               account.isTrezorWallet || account.isSmartAccount) throw new Error('UNAVAILABLE');
           if (!isPendingShrincsAccount(account)) normalizePublicAddress(account.address, networkId, utxos);
-          else if (!findUtxoNetwork(networkId, utxos)) throw new Error('UNAVAILABLE');
+          else {
+            const network = findUtxoNetwork(networkId, utxos);
+            if (!network || !isP2MRPaymentRegistration(network)) throw new Error('UNAVAILABLE');
+          }
           return account;
         };
         // Adding a private watch page does not change the account, its address, or any site grant.
@@ -2625,7 +2628,7 @@ export function createKeyringRuntimeFactory(
                     mutation = { kind: 'import-trezor', account: derived } as const;
                   } else if ((request.kind === 'create-p2mr' || request.kind==='create-fresh-p2mr')) {
                     const network = findUtxoNetwork(before.active.networkId, before.utxoNetworks);
-                    if (!network || !p2mrPaymentNetwork(network) || !utxoRecords || !dependencies.utxoFetch || !dependencies.readUtxoBalance)
+                    if (!network || !isP2MRPaymentRegistration(network) || !utxoRecords || !dependencies.utxoFetch || !dependencies.readUtxoBalance)
                       throw new KeyringRuntimeError('NOT_READY');
                     const read = createOwnedUtxoBlockbookRead({ kind: 'status', url: network.endpoint },
                       cancellation.signal, guard, dependencies.utxoFetch);
@@ -2819,7 +2822,7 @@ export function createKeyringRuntimeFactory(
               const { privateKey, utxoAddressType } = normalizeUtxoImport(input);
               if (!supportsUtxoSoftwareCustody(network, utxoAddressType === 'p2tr' ? 1 : 0))
                 throw new KeyringRuntimeError('INVALID_INPUT');
-              if (isP2MRPaymentBackup(privateKey) && !p2mrPaymentNetwork(network))
+              if (isP2MRPaymentBackup(privateKey) && !isP2MRPaymentRegistration(network))
                 throw new KeyringRuntimeError('INVALID_INPUT');
               guard();
               const account = await withSoftwareSecret('account-change', signal, guard,
@@ -2861,7 +2864,7 @@ export function createKeyringRuntimeFactory(
               const key = utxo
                 ? normalizeUtxoImport({ privateKey: request.privateKey, utxoAddressType: request.utxoAddressType }).privateKey
                 : normalizeImportedKey(request.privateKey);
-              if (utxo && isP2MRPaymentBackup(key) && !p2mrPaymentNetwork(utxo)) throw new KeyringRuntimeError('INVALID_INPUT');
+              if (utxo && isP2MRPaymentBackup(key) && !isP2MRPaymentRegistration(utxo)) throw new KeyringRuntimeError('INVALID_INPUT');
               const address = utxo ? normalizeUtxoAddress(request.expectedAddress, utxo) : importedKeyIdentity(key, 0).address;
               if (request.expectedAddress !== address) throw new Error('INVALID_INPUT');
               request = Object.freeze({ ...request, privateKey: key });

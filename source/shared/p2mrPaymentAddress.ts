@@ -30,6 +30,28 @@ export const p2mrPaymentNetwork = (network?: {
     ? 'regtest'
     : undefined;
 
+/** Only native Syscoin registrations may supply P2MR accounts or payment signatures. */
+export function isP2MRPaymentRegistration(network: {
+  backendChain?: string;
+  chainId: number;
+  genesisHash?: string;
+  kind?: string;
+  slip44: number;
+  utxoBackendChain?: string;
+}): boolean {
+  if (network.kind !== 'utxo' && network.kind !== 'syscoin') return false;
+  const chain = p2mrPaymentNetwork(network);
+  if (!chain) return false;
+  const pin =
+    chain === 'mainnet' ? 'main' : chain === 'testnet' ? 'test' : 'regtest';
+  return (
+    (network.utxoBackendChain ?? network.backendChain) === pin &&
+    (network.backendChain === undefined || network.backendChain === pin) &&
+    (network.genesisHash === undefined ||
+      network.genesisHash === p2mrPaymentParameters(chain).genesisHash)
+  );
+}
+
 export function usesP2MRPaymentSigner(
   type: string,
   account:
