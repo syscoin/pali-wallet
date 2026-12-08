@@ -8,7 +8,9 @@ jobs:
   reviewed-sdk:
     if: >-
       github.event_name == 'pull_request' &&
-      (github.head_ref == 'codex/p2mr-sentry-wallet' || github.base_ref == 'codex/p2mr-sentry-wallet')
+      (github.head_ref == 'codex/p2mr-sentry-wallet' || github.base_ref == 'codex/p2mr-sentry-wallet' ||
+       (github.event.pull_request.head.repo.full_name == github.repository &&
+        github.head_ref == 'codex/eip8141-native-wallet'))
     uses: ./.github/workflows/reviewed-sdk.yml
     permissions:
       contents: read
