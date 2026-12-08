@@ -156,6 +156,8 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
                   : 'ID only'}
               </Text>
               {action('Check stored receipt', () => void s.lookup(ref))}
+              {s.canRetry(ref) &&
+                action('Retry signed payment', () => void s.retry(ref))}
             </Card>
           ))}
           {s.lookupResult && <Text selectable>{s.lookupResult}</Text>}

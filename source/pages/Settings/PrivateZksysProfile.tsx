@@ -147,6 +147,8 @@ export default function PrivateZksysProfile({
                   : 'ID only'}
               </p>
               {action('Check stored receipt', () => void s.lookup(ref))}
+              {s.canRetry(ref) &&
+                action('Retry signed payment', () => void s.retry(ref))}
             </div>
           ))}
           {s.lookupResult && <output>{s.lookupResult}</output>}

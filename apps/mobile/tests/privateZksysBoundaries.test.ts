@@ -68,3 +68,47 @@ test('concurrent wallet approval, restart, explicit replacement and late origina
  await assert.rejects(a.coordinate(genesis,expected,[first.id],async()=>assert.fail()),PendingPayments);
  await restored.signed(first);assert.equal((await restored.list())[0]?.sealed,true);
 });
+
+test('a receive address requires a complete descriptor for the selected account profile', async () => {
+  const { privateFrameGenesis } = await import(
+    '../../../source/wallet/privateNativeFrameProfile.ts'
+  );
+  const { usesOrdinaryNode } = await import(
+    '../../../source/wallet/ordinaryZksysProfile.ts'
+  );
+  const { usesPrivateWalletManifest } = await import(
+    '../../../source/wallet/privateZksysProfile.ts'
+  );
+  const native = {
+    schema: 'private-native-frame-v1',
+    chainId: '0x7a69',
+    genesisBlockHash: hex('ab'),
+  };
+  assert.equal(privateFrameGenesis(JSON.stringify(native)), hex('ab'));
+  for (const text of [
+    '{',
+    '{}',
+    JSON.stringify(manifest),
+    JSON.stringify({ ...native, chainId: '0x1' }),
+    JSON.stringify({ ...native, genesisBlockHash: hex('00') }),
+    JSON.stringify({ ...native, genesisBlockHash: '0x3' }),
+  ]) {
+    assert.equal(privateFrameGenesis(text), undefined);
+  }
+  assert.equal(
+    usesOrdinaryNode(JSON.stringify({ schema: 'ordinary-private-v1' })),
+    false
+  );
+  assert.equal(
+    usesPrivateWalletManifest(JSON.stringify(manifest), sender),
+    true
+  );
+  assert.equal(
+    usesPrivateWalletManifest(JSON.stringify(manifest), '0x' + '55'.repeat(20)),
+    false
+  );
+  assert.equal(
+    usesPrivateWalletManifest(JSON.stringify(native), sender),
+    false
+  );
+});

@@ -434,6 +434,30 @@ export async function preparePrivateOwnerSignature(
     },
   };
 }
+function matchesPrivateManifest(
+  manifest: ReturnType<typeof JSON.parse>,
+  sender: string
+) {
+  return (
+    JSON.stringify(Object.keys(manifest).sort()) === JSON.stringify(fields) &&
+    manifest.profile === profile &&
+    manifest.chain_id === Number(chain) &&
+    manifest.sender === sender &&
+    uint(manifest.balance) &&
+    [
+      manifest.guest_sha256,
+      manifest.native_sha256,
+      manifest.network_salt,
+    ].every((v) => typeof v === 'string' && word.test(v))
+  );
+}
+export function usesPrivateWalletManifest(text: string, sender: string) {
+  try {
+    return matchesPrivateManifest(JSON.parse(text), sender);
+  } catch {
+    return false;
+  }
+}
 export function pairPrivateProfile(
   host: PrivateWalletHost,
   account: PrivateWalletAccount,
@@ -443,19 +467,7 @@ export function pairPrivateProfile(
 ) {
   const manifest = JSON.parse(manifestText);
   check(
-    JSON.stringify(Object.keys(manifest).sort()) === JSON.stringify(fields),
-    'Invalid operator genesis fields.'
-  );
-  check(
-    manifest.profile === profile &&
-      manifest.chain_id === Number(chain) &&
-      manifest.sender === account.sender &&
-      uint(manifest.balance) &&
-      [
-        manifest.guest_sha256,
-        manifest.native_sha256,
-        manifest.network_salt,
-      ].every((v) => typeof v === 'string' && word.test(v)),
+    matchesPrivateManifest(manifest, account.sender),
     'Operator genesis does not match this wallet.'
   );
   check(

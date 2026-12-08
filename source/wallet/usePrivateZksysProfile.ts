@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { pairOrdinaryProfile, usesOrdinaryNode } from './ordinaryZksysProfile';
-import { privateWalletFrameAddress } from './privateFrameSigning';
+import {
+  privateWalletFrameAddress,
+  retryPrivateWalletFrame,
+} from './privateFrameSigning';
 import {
   pairNativeFrameNode,
   reviewPrivateFramePayment,
-  usesNativeFrameNode,
+  privateFrameGenesis,
 } from './privateNativeFrameProfile';
 import {
   PendingPayments,
@@ -15,6 +18,7 @@ import {
 import {
   pairPrivateProfile,
   unlockPrivateProfile,
+  usesPrivateWalletManifest,
 } from './privateZksysProfile';
 import type { RunSentryCrypto } from './sentryCryptoJobs';
 type Account = Awaited<ReturnType<typeof unlockPrivateProfile>>;
@@ -169,7 +173,7 @@ export function usePrivateZksysProfile(
     }
   };
   const ordinary = usesOrdinaryNode(fields.manifest);
-  const native = usesNativeFrameNode(fields.manifest);
+  const native = privateFrameGenesis(fields.manifest);
   const [nativeSender, setNativeSender] = useState<{
     address: string;
     backup: string;
@@ -204,7 +208,8 @@ export function usePrivateZksysProfile(
       ? nativeSender?.backup === account?.backup
         ? nativeSender?.address
         : undefined
-      : fields.manifest.trim()
+      : ordinary ||
+        (account && usesPrivateWalletManifest(fields.manifest, account.sender))
       ? account?.sender
       : undefined,
     connectionFields: (native
@@ -231,6 +236,33 @@ export function usePrivateZksysProfile(
         setEntries(records);
       }),
     legacyId,
+    canRetry: (ref: PrivateReceiptRef) =>
+      Boolean(
+        native &&
+          !review &&
+          !ref.sealed &&
+          ref.encryptedFrame &&
+          ref.frame &&
+          nativeSender?.backup === account?.backup &&
+          nativeSender?.address.toLowerCase() ===
+            ref.frame.sender.toLowerCase() &&
+          ref.genesis === native
+      ),
+    retry: (ref: PrivateReceiptRef) =>
+      operation(async (host) => {
+        if (!account || !native || review || !ref.frame || ref.sealed) return;
+        const rpc = pairNativeFrameNode(host, fields.manifest, fields.port);
+        await retryPrivateWalletFrame(host, account, rpc, storage, ref);
+        const records = await storage.list();
+        host.current();
+        setEntries(records);
+        const sealed = records.some(
+          (r) => r.id === ref.id && r.genesis === ref.genesis && r.sealed
+        );
+        setLookupResult(
+          ref.id + (sealed ? ' · Included' : ' · Awaiting inclusion')
+        );
+      }),
     lookup: (ref: PrivateReceiptRef | 'legacy') =>
       operation(async (host) => {
         if (!account) return;

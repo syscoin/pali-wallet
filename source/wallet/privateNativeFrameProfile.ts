@@ -9,31 +9,33 @@ import type {
 } from './privateZksysProfile.ts';
 
 const schema = 'private-native-frame-v1';
-export function usesNativeFrameNode(manifest: string) {
+export function privateFrameGenesis(manifest: string): string | undefined {
   try {
-    return JSON.parse(manifest)?.schema === schema;
+    const pins = JSON.parse(manifest);
+    if (
+      pins?.schema === schema &&
+      pins.chainId === '0x7a69' &&
+      typeof pins.genesisBlockHash === 'string' &&
+      /^0x[0-9a-f]{64}$/i.test(pins.genesisBlockHash) &&
+      !/^0x0{64}$/i.test(pins.genesisBlockHash)
+    )
+      return pins.genesisBlockHash.toLowerCase();
   } catch {
-    return false;
+    // The settings field also contains partially entered descriptors.
   }
+  return undefined;
 }
 export function pairNativeFrameNode(
   host: PrivateWalletHost,
   manifest: string,
   port: string
 ) {
-  const pins = JSON.parse(manifest);
-  if (
-    pins?.schema !== schema ||
-    pins.chainId !== '0x7a69' ||
-    typeof pins.genesisBlockHash !== 'string'
-  )
+  const genesis = privateFrameGenesis(manifest);
+  if (!genesis)
     throw Error(
       'Enter the private frame descriptor and its approved genesis block hash.'
     );
-  return pairPrivateFrameRpc(
-    privateLoopbackRpc(host, port),
-    pins.genesisBlockHash
-  );
+  return pairPrivateFrameRpc(privateLoopbackRpc(host, port), genesis);
 }
 function integer(text: string) {
   if (
