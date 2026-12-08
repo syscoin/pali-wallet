@@ -136,8 +136,90 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
     });
   }
 
+  async function lookup(review, signed) {
+    const receipt = await request('eth_getTransactionReceipt', [signed.id]);
+    if (receipt === null) return null;
+    if (
+      receipt.type !== '0x6' ||
+      getAddress(receipt.from) !== getAddress(review.sender) ||
+      !['0x0', '0x1'].includes(receipt.status)
+    )
+      throw new Error('Unexpected private native transaction receipt');
+    const index = ethQuantity(receipt.transactionIndex);
+    const header = await request('eth_getBlockByHash', [
+      word(receipt.blockHash, 'receipt block hash'),
+      false,
+    ]);
+    if (
+      word(header?.hash, 'included block hash') !== receipt.blockHash ||
+      ethQuantity(header.number) !== ethQuantity(receipt.blockNumber) ||
+      !Array.isArray(header.transactions) ||
+      index >= BigInt(header.transactions.length) ||
+      word(header.transactions[Number(index)], 'included transaction ID') !==
+        signed.id
+    )
+      throw new Error('Private frame transaction missing at its receipt index');
+    const frames = receipt.frameReceipts;
+    const frameCount = review.factory === null ? 4 : 5;
+    if (
+      !Array.isArray(frames) ||
+      frames.length !== frameCount ||
+      !frames.slice(0, -1).every((f) => f?.status === '0x1')
+    )
+      throw new Error(
+        'Native frame authorization or rotation was not successful'
+      );
+    const action = frames.at(-1)?.status;
+    if (
+      !['0x0', '0x1', '0x2'].includes(action) ||
+      receipt.status !== (action === '0x1' ? '0x1' : '0x0')
+    )
+      throw new Error('Invalid native frame application status');
+    if (getAddress(receipt.payer) !== getAddress(review.sender))
+      throw new Error('Unexpected private native transaction payer');
+    if (
+      typeof receipt.effectiveGasPrice !== 'string' ||
+      !/^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/i.test(receipt.effectiveGasPrice)
+    )
+      throw new Error('Invalid native frame gas price');
+    const fee =
+      ethQuantity(receipt.gasUsed) * BigInt(receipt.effectiveGasPrice);
+    if (fee > review.maxFee)
+      throw new Error('Native frame receipt exceeds the reviewed fee');
+    const rotation = await confirmNativeAccountRotation(
+      review,
+      signed,
+      receipt,
+      readAccount
+    );
+    return { receipt, rotation, fee, action };
+  }
+
   return {
+    genesis,
     readAccount,
+    async lookupSaved(ref) {
+      if (ref.genesis !== genesis || !ref.frame)
+        throw new Error('Receipt belongs to a different private frame profile');
+      const f = ref.frame;
+      // Saved authorizations contain only the fields needed to verify inclusion
+      // and the resulting ownership change. No signing operation is necessary.
+      return lookup(
+        {
+          sender: getAddress(f.sender),
+          nonce: BigInt(f.nonce),
+          maxFee: BigInt(f.maxFee),
+          rotation: BigInt(f.rotation),
+          factory: f.deployment ? NATIVE_ACCOUNT_FACTORY : null,
+          nextOwner: word(f.successor, 'successor commitment'),
+          signingHash: word(f.signingHash, 'signing hash'),
+          action: f.validator
+            ? { kind: 'setValidator', module: getAddress(f.validator) }
+            : { kind: 'execute' },
+        },
+        { id: word(ref.id, 'transaction ID'), digest: f.signingHash }
+      );
+    },
     async prepare(options) {
       const profile = privateFrameAccountProfile;
       const { sender } = prepareNativeAccountDeployment(
@@ -175,8 +257,7 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
             throw new Error(
               'Broadcast requires this wallet authorization and a receipt journal'
             );
-          // Saving must finish before network I/O. On timeout, the wallet can
-          // look up or retransmit these exact bytes without signing again.
+          // Persist approval before sending so a timeout can be reconciled by ID.
           await saveSigned(authorized);
           const accepted = await request('eth_sendRawTransaction', [
             authorized.raw,
@@ -185,41 +266,7 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
             throw new Error('RPC returned a different frame transaction ID');
           return authorized.id;
         },
-        async lookup(signed) {
-          const receipt = await request('eth_getTransactionReceipt', [
-            signed.id,
-          ]);
-          if (receipt === null) return null;
-          if (
-            receipt.type !== '0x6' ||
-            getAddress(receipt.from) !== sender ||
-            !['0x0', '0x1'].includes(receipt.status)
-          )
-            throw new Error('Unexpected private native transaction receipt');
-          const index = ethQuantity(receipt.transactionIndex);
-          const header = await request('eth_getBlockByHash', [
-            word(receipt.blockHash, 'receipt block hash'),
-            false,
-          ]);
-          if (
-            !Array.isArray(header?.transactions) ||
-            index >= BigInt(header.transactions.length) ||
-            word(
-              header.transactions[Number(index)],
-              'included transaction ID'
-            ) !== signed.id
-          )
-            throw new Error(
-              'Private frame transaction missing at its receipt index'
-            );
-          const rotation = await confirmNativeAccountRotation(
-            prepared.review,
-            signed,
-            receipt,
-            readAccount
-          );
-          return { receipt, rotation };
-        },
+        lookup: (signed) => lookup(prepared.review, signed),
         confirm: (signed, receipt) =>
           confirmNativeAccountRotation(
             prepared.review,

@@ -1,12 +1,44 @@
+import { isAddress } from 'ethers';
+
 import type { OrdinaryApproval } from './ordinaryZksysProfile';
+export type PrivateFrameApproval = {
+  deployment: boolean;
+  maxFee: string;
+  nonce: string;
+  rotation: number;
+  sender: string;
+  signingHash: string;
+  successor: string;
+  validator?: string;
+};
 export type PrivateReceiptRef = {
   expected?: OrdinaryApproval;
+  frame?: PrivateFrameApproval;
   genesis: string;
   id: string;
   sealed?: true;
 };
 const prefix = 'pali.privatePayment.v1.';
 const hash = /^0x[0-9a-f]{64}$/;
+function isFrameApproval(value: PrivateFrameApproval) {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      typeof value.deployment === 'boolean' &&
+      typeof value.nonce === 'string' &&
+      /^(0|[1-9][0-9]{0,19})$/.test(value.nonce) &&
+      BigInt(value.nonce) < BigInt(1) << BigInt(64) &&
+      typeof value.maxFee === 'string' &&
+      /^(0|[1-9][0-9]{0,77})$/.test(value.maxFee) &&
+      BigInt(value.maxFee) < BigInt(1) << BigInt(256) &&
+      Number.isSafeInteger(value.rotation) &&
+      value.rotation >= 0 &&
+      isAddress(value.sender) &&
+      hash.test(value.signingHash) &&
+      hash.test(value.successor) &&
+      (value.validator === undefined || isAddress(value.validator))
+  );
+}
 export function receiptStorageKey(ref: PrivateReceiptRef) {
   if (!hash.test(ref.genesis) || !hash.test(ref.id))
     throw Error('Invalid private receipt identity.');
@@ -68,7 +100,22 @@ export function privateReceiptJournal(
         records.push({ genesis, id });
         continue;
       }
-      const { expected, sealed } = JSON.parse(value);
+      const { expected, frame, sealed } = JSON.parse(value);
+      if (frame !== undefined) {
+        if (
+          expected !== undefined ||
+          !isFrameApproval(frame) ||
+          (sealed !== undefined && sealed !== true)
+        )
+          throw Error('Invalid stored private frame approval.');
+        records.push({
+          genesis,
+          id,
+          frame,
+          ...(sealed ? { sealed: true as const } : {}),
+        });
+        continue;
+      }
       if (
         !expected ||
         !hash.test(expected.guestSha256) ||
@@ -101,19 +148,27 @@ export function privateReceiptJournal(
       if ((await read(key)) === null)
         await write(
           key,
-          ref.expected ? JSON.stringify({ expected: ref.expected }) : '1'
+          ref.frame
+            ? JSON.stringify({ frame: ref.frame })
+            : ref.expected
+            ? JSON.stringify({ expected: ref.expected })
+            : '1'
         );
     },
     async settled(ref: PrivateReceiptRef) {
-      if (ref.expected)
+      if (ref.expected || ref.frame)
         await write(
           receiptStorageKey(ref),
-          JSON.stringify({ expected: ref.expected, sealed: true })
+          JSON.stringify({
+            expected: ref.expected,
+            frame: ref.frame,
+            sealed: true,
+          })
         );
     },
     async coordinate<T>(
       genesis: string,
-      expected: OrdinaryApproval,
+      expected: Pick<OrdinaryApproval, 'sender' | 'rotation'>,
       replacements: readonly string[],
       task: () => Promise<T>
     ): Promise<T> {
@@ -128,9 +183,9 @@ export function privateReceiptJournal(
           const pending = (await list()).filter(
             (r) =>
               r.genesis === genesis &&
-              r.expected?.sender.toLowerCase() ===
+              (r.frame ?? r.expected)?.sender.toLowerCase() ===
                 expected.sender.toLowerCase() &&
-              r.expected?.rotation === expected.rotation &&
+              (r.frame ?? r.expected)?.rotation === expected.rotation &&
               !r.sealed
           );
           if (pending.some((r) => !replacements.includes(r.id)))

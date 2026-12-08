@@ -137,11 +137,51 @@ test('private RPC obtains the deployment state, signs a reviewed spend and check
       ...receipt,
       type: '0x6',
       from: prepared.review.sender,
+      payer: prepared.review.sender,
+      blockNumber: header.number,
+      gasUsed: '0x4',
+      effectiveGasPrice: '0x2',
+      frameReceipts: [1, 1, 1, 1, 0].map((s) => ({ status: '0x' + s })),
       transactionIndex: '0x0',
     },
     transactions: [signed.id],
   });
   assert.equal((await prepared.lookup(signed)).rotation, 1n);
+  const saved = {
+    genesis,
+    id: signed.id,
+    frame: {
+      sender: prepared.review.sender,
+      deployment: true,
+      nonce: '0',
+      rotation: 0,
+      signingHash: signed.digest,
+      successor: prepared.review.nextOwner,
+      maxFee: '20',
+    },
+  };
+  const {
+    receipt: stored,
+    action,
+    fee,
+  } = await client.lookupSaved(JSON.parse(JSON.stringify(saved)));
+  assert.equal(stored.transactionHash, signed.id);
+  assert.equal(action, '0x0');
+  assert.equal(fee, 8n);
+  await assert.rejects(
+    client.lookupSaved({ ...saved, genesis: block }),
+    /different private frame/
+  );
+  await assert.rejects(
+    client.lookupSaved({ ...saved, frame: { ...saved.frame, maxFee: '7' } }),
+    /reviewed fee/
+  );
+  state.receipt.frameReceipts[3].status = '0x0';
+  await assert.rejects(
+    client.lookupSaved(saved),
+    /rotation was not successful/
+  );
+  state.receipt.frameReceipts[3].status = '0x1';
   state.transactions = [];
   await assert.rejects(prepared.lookup(signed), /missing at its receipt index/);
   assert.equal(await prepared.confirm(signed, receipt), 1n);

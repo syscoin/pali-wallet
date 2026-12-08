@@ -3,6 +3,10 @@ import { ZeroHash, dataSlice, hexlify } from 'ethers';
 import { prepareNativeAccountDeployment } from './eip8141NativeAccount.mjs';
 import { privateFrameAccountProfile } from './eip8141PrivateRpc.mjs';
 import type {
+  privateReceiptJournal,
+  PrivateFrameApproval,
+} from './privateReceiptJournal';
+import type {
   PrivateWalletAccount,
   PrivateWalletHost,
 } from './privateZksysProfile.ts';
@@ -62,7 +66,19 @@ export async function preparePrivateWalletFrame(
     signatureBytes,
   });
   host.current();
-  return {
+  const approval: PrivateFrameApproval = {
+    sender,
+    deployment: prepared.review.factory !== null,
+    rotation: index,
+    nonce: prepared.review.nonce.toString(),
+    signingHash: prepared.review.signingHash,
+    successor: prepared.review.nextOwner,
+    maxFee: prepared.review.maxFee.toString(),
+    ...(options.action.kind === 'setValidator'
+      ? { validator: options.action.module }
+      : {}),
+  };
+  const wallet = {
     review: prepared.review,
     confirm: prepared.confirm,
     lookup: prepared.lookup,
@@ -122,5 +138,20 @@ export async function preparePrivateWalletFrame(
           return verified;
         },
       }),
+  };
+  return {
+    ...wallet,
+    async submit(
+      journal: ReturnType<typeof privateReceiptJournal>,
+      approve: Parameters<typeof wallet.authorize>[0]
+    ) {
+      return journal.coordinate(rpc.genesis, approval, [], async () => {
+        host.current();
+        const signed = await wallet.authorize(approve);
+        const record = { genesis: rpc.genesis, id: signed.id, frame: approval };
+        await wallet.broadcast(signed, async () => journal.signed(record));
+        return record;
+      });
+    },
   };
 }

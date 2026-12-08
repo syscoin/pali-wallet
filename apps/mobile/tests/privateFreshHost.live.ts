@@ -1,3 +1,7 @@
+import {
+  localPaymentLock,
+  privateReceiptJournal,
+} from '../../../source/wallet/privateReceiptJournal.ts';
 import { createRequire } from 'node:module';
 import { createFreshP2mrCustody } from '../../../source/wallet/freshP2mrCustody.ts';
 import { bindRegtestShrincsPayment } from '../../../source/wallet/p2mrPaymentSigner.ts';
@@ -56,7 +60,29 @@ try {
     (await liveFrame.frameOwner(0)).publicKey,
     (await liveFrame.owner(0)).publicKey
   );
-  const pair = privateRpc();
+  const disk = new Map<string, string>();
+  const sharedLock = localPaymentLock();
+  const openJournal = () =>
+    privateReceiptJournal(
+      async () => [...disk.keys()],
+      async (key, value) => {
+        disk.set(key, value);
+      },
+      async (key) => disk.get(key) ?? null,
+      sharedLock
+    );
+  const pair = privateRpc({
+    async onSubmit(raw: string) {
+      const [saved] = await openJournal().list();
+      assert.ok(saved?.frame);
+      assert.equal(saved.frame.sender, nativeAddress);
+      assert.equal(saved.frame.rotation, 1);
+      assert.equal(saved.frame.nonce, '2');
+      assert.ok(raw.startsWith('0x06'));
+      assert.ok(![...disk.values()].some((v) => v.includes(raw.slice(2))));
+      return saved.id;
+    },
+  });
   const intent = {
     action: {
       kind: 'execute' as const,
@@ -112,7 +138,44 @@ try {
   assert.equal(recoveredSpend.review.signatureBytes, 5777);
   assert.equal(recoveredSpend.review.nonce, 2n);
   assert.equal(recoveredSpend.review.rotation, 1n);
-  await recoveredSpend.authorize((r) => r.sender === nativeAddress);
+  const record = await recoveredSpend.submit(
+    openJournal(),
+    (r) => r.sender === nativeAddress
+  );
+  assert.deepEqual(await openJournal().list(), [record]);
+  await assert.rejects(
+    openJournal().coordinate(record.genesis, record.frame, [], async () =>
+      assert.fail('pending rotation signed twice')
+    ),
+    /already uses this rotation/
+  );
+  Object.assign(pair.state, {
+    nonce: '0x3',
+    rotation: 2n,
+    commitment: recoveredSpend.review.nextOwner,
+    accepted: record.id,
+    transactions: [record.id],
+    receipt: {
+      blockNumber: '0x4',
+      blockHash: frameBlock,
+      transactionHash: record.id,
+      transactionIndex: '0x0',
+      from: nativeAddress,
+      payer: nativeAddress,
+      type: '0x6',
+      status: '0x0',
+      frameReceipts: [1, 1, 1, 0].map((s) => ({ status: '0x' + s })),
+      gasUsed: '0x61c4c',
+      effectiveGasPrice: '0x2',
+    },
+  });
+  const [reopened] = await openJournal().list();
+  const included = await pair.client.lookupSaved(reopened);
+  assert.equal(included?.rotation, 2n);
+  assert.equal(included?.action, '0x0');
+  assert.equal(included?.fee, 800920n);
+  await openJournal().settled(reopened);
+  assert.equal((await openJournal().list())[0].sealed, true);
   assert.deepEqual(frameCalls, []);
   console.log(
     'Private frame custody verified a 548-byte fresh authorization and a 5777-byte restored authorization at the same native address; the altered review used no fresh leaf.'

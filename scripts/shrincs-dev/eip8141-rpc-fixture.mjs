@@ -33,6 +33,8 @@ export function privateRpc(bad = {}) {
   };
   async function request(method, params) {
     if (method === 'eth_sendRawTransaction') {
+      if (typeof state.onSubmit === 'function')
+        return state.onSubmit(params[0]);
       assert.equal(params[0], state.raw);
       state.sent = (state.sent ?? 0) + 1;
       return state.accepted;
