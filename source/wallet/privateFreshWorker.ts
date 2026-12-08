@@ -8,6 +8,8 @@ import {
   ownerCommitment,
 } from '../../scripts/shrincs-dev/payment-frame.mjs';
 
+import { prepareNativeAccountAction } from './eip8141NativeAccount.mjs';
+import { privateFrameAccountProfile } from './eip8141PrivateRpc.mjs';
 import { generateFreshP2mrHost, type FreshP2mrChannel } from './freshP2mrHost';
 
 const profile = 'shrincs-private-v1';
@@ -27,15 +29,16 @@ let modulePromise: Promise<WebAssembly.Module> | undefined,
   root: Uint8Array | undefined,
   used = 0,
   created = false;
-const signers = new Map<number, Core>();
+const signers = new Map<string, Core>();
 let reservation:
   | { core: Core; digest: string; length: number; token: string }
   | undefined;
 function ensure(value: unknown): asserts value {
   if (!value) throw Error('Invalid retained private signer request.');
 }
-async function core(n: number, portable = false) {
-  let c = portable ? undefined : signers.get(n);
+async function core(n: number, portable = false, frame = false) {
+  const ownerLabel = (frame ? 'frame/owner/' : 'owner/') + n;
+  let c = portable ? undefined : signers.get(ownerLabel);
   if (c) return c;
   ensure(root && Number.isSafeInteger(n) && n >= 0);
   modulePromise ??= (async () => {
@@ -53,12 +56,28 @@ async function core(n: number, portable = false) {
   })();
   const wasm = await WebAssembly.instantiate(await modulePromise);
   c = wasm.exports as unknown as Core;
-  const seed = hkdf(sha, root, profile, 'owner/' + n, 48);
+  const seed = hkdf(sha, root, profile, ownerLabel, 48);
   new Uint8Array(c.memory.buffer).set(seed, c.input());
   seed.fill(0);
   ensure(c.initialize(portable ? 0 : 1, 0, 8) === 1);
-  if (!portable) signers.set(n, c);
+  if (!portable) signers.set(ownerLabel, c);
   return c;
+}
+async function opening(n: number, frame: boolean) {
+  ensure(root);
+  const c = await core(n, n > 2, frame);
+  return {
+    nextSignatureBytes: used >= 3 ? 5777 : c.next_signature_length(),
+    publicKey: hexlify(new Uint8Array(c.memory.buffer, c.public_key(), 48)),
+    salt: hexlify(
+      hkdf(sha, root, profile, (frame ? 'frame/salt/' : 'salt/') + n, 32)
+    ),
+  };
+}
+
+function frameAmount(input: unknown) {
+  ensure(typeof input === 'string' && /^(0|[1-9][0-9]{0,77})$/.test(input));
+  return BigInt(input);
 }
 let payment: FreshP2mrChannel | undefined;
 async function handle(m: any) {
@@ -88,14 +107,70 @@ async function handle(m: any) {
     return hexlify(concat([salt, iv, new Uint8Array(sealed)])).slice(2);
   }
   ensure(root);
-  if (m.op === 'owner') {
-    const n = m.rotation;
-    const c = await core(n, n > 2);
-    return {
-      nextSignatureBytes: used >= 3 ? 5777 : c.next_signature_length(),
-      publicKey: hexlify(new Uint8Array(c.memory.buffer, c.public_key(), 48)),
-      salt: hexlify(hkdf(sha, root, profile, 'salt/' + n, 32)),
-    };
+  if (m.op === 'owner' || m.op === 'frameOwner')
+    return opening(m.rotation, m.op === 'frameOwner');
+  if (m.op === 'reserveFrame') {
+    reservation = undefined;
+    const { review, userSalt } = m;
+    const n = Number(frameAmount(review.rotation));
+    ensure(Number.isSafeInteger(n) && n >= 0 && n < Number.MAX_SAFE_INTEGER);
+    const owner = await opening(n, true);
+    const initialOwner = n === 0 ? owner : await opening(0, true);
+    const nextOwner = await opening(n + 1, true);
+    const deployed = review.factory === null;
+    const frameNames = deployed
+      ? ['proof', 'verify', 'rotate', 'send']
+      : ['proof', 'deploy', 'verify', 'rotate', 'send'];
+    ensure(
+      Array.isArray(review.gasBudgets) &&
+        review.gasBudgets.length === frameNames.length
+    );
+    const limits = Object.fromEntries(
+      frameNames.map((name, index) => [
+        name,
+        {
+          execution: frameAmount(review.gasBudgets[index].executionGas),
+          state: frameAmount(review.gasBudgets[index].stateGas),
+        },
+      ])
+    );
+    const checked = prepareNativeAccountAction({
+      profile: privateFrameAccountProfile,
+      userSalt,
+      initialOwner,
+      owner,
+      nextOwner,
+      state: {
+        nonce: frameAmount(review.nonce),
+        rotation: BigInt(n),
+        deployed,
+        commitment: deployed ? review.currentOwner : null,
+      },
+      fees: {
+        maxFee: frameAmount(review.maxFee),
+        tip: frameAmount(review.tip),
+      },
+      limits,
+      signatureBytes: owner.nextSignatureBytes,
+      action: { ...review.action, value: frameAmount(review.action.value) },
+    }).review;
+    // The mobile bridge transports JSON. Rebuild the approved transaction from
+    // locally derived owners before committing a one-use leaf to its digest.
+    ensure(
+      checked.signingHash === review.signingHash &&
+        checked.sender === review.sender &&
+        checked.nextOwner === review.nextOwner &&
+        checked.signatureBytes === review.signatureBytes
+    );
+    const portable = n > 2 || used >= 3;
+    const c = await core(n, portable, true);
+    if (!portable) used++;
+    const length = c.reserve_signature();
+    ensure(length === checked.signatureBytes);
+    const token = hexlify(random(32));
+    const digest = checked.signingHash.slice(2);
+    reservation = { core: c, token, digest, length };
+    return { token, digest, length };
   }
   if (m.op === 'reserve') {
     // Discard an outstanding capability even when its replacement request fails.

@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { pairOrdinaryProfile, usesOrdinaryNode } from './ordinaryZksysProfile';
+import { privateWalletFrameAddress } from './privateFrameSigning';
+import {
+  pairNativeFrameNode,
+  reviewPrivateFramePayment,
+  usesNativeFrameNode,
+} from './privateNativeFrameProfile';
 import {
   PendingPayments,
   type privateReceiptJournal,
@@ -28,6 +34,7 @@ export type PrivateFields = {
   password: string;
   port: string;
   recipient: string;
+  tip: string;
 };
 export const privateLabels: Record<keyof PrivateFields, string> = {
   backup: 'Encrypted backup (hex)',
@@ -39,6 +46,7 @@ export const privateLabels: Record<keyof PrivateFields, string> = {
   amount: 'Amount (base units)',
   calldata: 'Contract call data (hex)',
   feeCap: 'Maximum total fee (base units)',
+  tip: 'Priority fee per gas (base units)',
 };
 const empty: PrivateFields = {
   backup: '',
@@ -50,6 +58,7 @@ const empty: PrivateFields = {
   amount: '',
   calldata: '0x',
   feeCap: '',
+  tip: '',
 };
 export function usePrivateZksysProfile(
   ports: () => Promise<{
@@ -69,7 +78,9 @@ export function usePrivateZksysProfile(
 ) {
   const [fields, setFields] = useState<PrivateFields>(empty),
     [account, setAccount] = useState<Account>(),
-    [review, setReview] = useState<Review>(),
+    [review, setReview] = useState<
+      Review | Awaited<ReturnType<typeof reviewPrivateFramePayment>>
+    >(),
     [receipt, setReceipt] = useState<Receipt & { genesis: string }>(),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
@@ -108,6 +119,7 @@ export function usePrivateZksysProfile(
     lifetime.current = new AbortController();
     owned.current?.close();
     owned.current = undefined;
+    setNativeSender(undefined);
     running.current = false;
     setReplacements([]);
     setAccount(undefined);
@@ -157,6 +169,27 @@ export function usePrivateZksysProfile(
     }
   };
   const ordinary = usesOrdinaryNode(fields.manifest);
+  const native = usesNativeFrameNode(fields.manifest);
+  const [nativeSender, setNativeSender] = useState<{
+    address: string;
+    backup: string;
+  }>();
+  useEffect(() => {
+    let current = true;
+    if (native && account) {
+      void privateWalletFrameAddress(account).then(
+        (address) => {
+          if (current) setNativeSender({ backup: account.backup, address });
+        },
+        () => {
+          if (current) setError('Could not derive the native frame address.');
+        }
+      );
+    }
+    return () => {
+      current = false;
+    };
+  }, [native, account]);
   const pairWithNode = (
     host: Parameters<typeof unlockPrivateProfile>[0],
     a: Account
@@ -167,7 +200,16 @@ export function usePrivateZksysProfile(
   return {
     fields,
     replacements,
-    connectionFields: (ordinary
+    sender: native
+      ? nativeSender?.backup === account?.backup
+        ? nativeSender?.address
+        : undefined
+      : fields.manifest.trim()
+      ? account?.sender
+      : undefined,
+    connectionFields: (native
+      ? ['manifest', 'port', 'recipient', 'amount', 'calldata', 'feeCap', 'tip']
+      : ordinary
       ? ['manifest', 'port', 'recipient', 'amount', 'calldata', 'feeCap']
       : [
           'manifest',
@@ -193,6 +235,38 @@ export function usePrivateZksysProfile(
       operation(async (host) => {
         if (!account) return;
         setLookupResult('');
+        if (native || (ref !== 'legacy' && ref.frame)) {
+          if (!native || ref === 'legacy' || !ref.frame)
+            throw Error('Select the frame payment and its paired genesis.');
+          const rpc = pairNativeFrameNode(host, fields.manifest, fields.port);
+          if (
+            (await privateWalletFrameAddress(account)).toLowerCase() !==
+            ref.frame.sender.toLowerCase()
+          )
+            throw Error('Unlock the wallet that authorized this frame.');
+          const result = await rpc.lookupSaved(ref);
+          if (result) await storage.settled(ref);
+          const records = await storage.list();
+          host.current();
+          setEntries(records);
+          setLookupResult(
+            result
+              ? ref.id +
+                  ' · ' +
+                  (result.action === '0x1'
+                    ? 'Application succeeded'
+                    : result.action === '0x0'
+                    ? 'Application reverted'
+                    : 'Application skipped') +
+                  ' · Owner rotation ' +
+                  result.rotation +
+                  ' · Fee ' +
+                  result.fee
+              : ref.id + ' · Awaiting inclusion'
+          );
+          if (result) setReceipt(undefined);
+          return;
+        }
         const pair = pairWithNode(host, account);
         const selected: PrivateReceiptRef =
           ref === 'legacy' ? { genesis: pair.genesis, id: legacyId } : ref;
@@ -269,6 +343,13 @@ export function usePrivateZksysProfile(
         if (!account) return;
         setReceipt(undefined);
         setLookupResult('');
+        if (native) {
+          const frame = await reviewPrivateFramePayment(host, account, fields);
+          host.current();
+          setReplacements([]);
+          setReview(frame);
+          return;
+        }
         const pair = pairWithNode(host, account);
         const r = await pair.review(
           fields.recipient,
@@ -295,6 +376,28 @@ export function usePrivateZksysProfile(
     confirm: (replace = false) =>
       operation(async (host) => {
         if (!review) return;
+        if ('prepared' in review) {
+          try {
+            const record = await review.prepared.submit(
+              storage,
+              (approved) =>
+                approved === review.prepared.review &&
+                approved.signingHash === review.summary.signingHash
+            );
+            host.current();
+            setReceipt({
+              genesis: record.genesis,
+              id: record.id,
+              pending: true,
+            });
+          } finally {
+            const records = await storage.list();
+            host.current();
+            setEntries(records);
+            setReview(undefined);
+          }
+          return;
+        }
         const summary = review.summary;
         const expected =
           'guestSha256' in summary
