@@ -257,7 +257,18 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
       )
         throw new Error('Private frame state changed before resubmission');
       current();
-      const accepted = await request('eth_sendRawTransaction', [raw]);
+      let accepted;
+      try {
+        accepted = await request('eth_sendRawTransaction', [raw]);
+      } catch (error) {
+        // The response can be lost after admission, or a duplicate can be refused.
+        // A matching pool or repository entry acknowledges only the original bytes.
+        const known = await request('eth_getRawTransactionByHash', [ref.id]);
+        current();
+        if (typeof known === 'string' && known.toLowerCase() === raw)
+          return ref.id;
+        throw error;
+      }
       if (word(accepted, 'returned transaction ID') !== ref.id)
         throw new Error('RPC returned a different frame transaction ID');
       return ref.id;

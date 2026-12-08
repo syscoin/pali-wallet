@@ -6,6 +6,7 @@ import {
   pairNativeFrameNode,
   reviewPrivateFramePayment,
 } from '../../../source/wallet/privateNativeFrameProfile.ts';
+import { pairPrivateFrameRpc } from '../../../source/wallet/eip8141PrivateRpc.mjs';
 import { createRequire } from 'node:module';
 import { createFreshP2mrCustody } from '../../../source/wallet/freshP2mrCustody.ts';
 import { bindRegtestShrincsPayment } from '../../../source/wallet/p2mrPaymentSigner.ts';
@@ -228,6 +229,7 @@ try {
     },
   });
   const [reopened] = await openJournal().list();
+  assert.ok(reopened);
   const included = await pairNativeFrameNode(
     profileHost,
     fields.manifest,
@@ -237,7 +239,7 @@ try {
   assert.equal(included?.action, '0x0');
   assert.equal(included?.fee, 800920n);
   await openJournal().settled(reopened);
-  assert.equal((await openJournal().list())[0].sealed, true);
+  assert.equal((await openJournal().list())[0]?.sealed, true);
   assert.deepEqual(frameCalls, []);
   console.log(
     'Private frame custody verified a 548-byte fresh authorization and a 5777-byte restored authorization at the same native address; the altered review used no fresh leaf.'
@@ -258,7 +260,7 @@ try {
   const dropped = privateRpc({
     onSubmit: async (raw: string) => {
       const [saved] = await retryJournal().list();
-      assert.ok(saved.encryptedFrame);
+      assert.ok(saved?.encryptedFrame);
       assert.ok(![...retryDisk.values()].some((v) => v.includes(raw.slice(2))));
       attempts.push(raw);
       if (attempts.length === 1) throw Error('simulated lost submission');
@@ -276,7 +278,7 @@ try {
     /lost submission/
   );
   const [pending] = await retryJournal().list();
-  assert.ok(pending.frame && pending.encryptedFrame);
+  assert.ok(pending?.frame && pending.encryptedFrame);
   Object.assign(dropped.state, { accepted: pending.id });
   liveFrame.close();
   const retry = (account: typeof recoveredFrame = recoveredFrame) =>
@@ -289,7 +291,9 @@ try {
     );
   await assert.rejects(retry(restored)); // Different encrypted backup.
   const [retryEntry] = retryDisk.keys();
-  const pristine = retryDisk.get(retryEntry)!;
+  assert.ok(retryEntry);
+  const pristine = retryDisk.get(retryEntry);
+  assert.ok(pristine);
   const changed = JSON.parse(pristine);
   changed.encryptedFrame =
     changed.encryptedFrame.slice(0, -2) +
@@ -324,6 +328,32 @@ try {
   );
   assert.equal(attempts.length, 2);
   assert.equal(attempts[0], attempts[1]);
+  let rawPending = '0x';
+  const uncertain = pairPrivateFrameRpc(
+    async (method: string, params: unknown[]) => {
+      if (method === 'eth_sendRawTransaction') throw Error('Already imported');
+      if (method === 'eth_getRawTransactionByHash') {
+        assert.deepEqual(params, [pending.id]);
+        return rawPending;
+      }
+      return dropped.request(method, params);
+    },
+    pending.genesis
+  );
+  const retryUncertain = () =>
+    retryPrivateWalletFrame(
+      host,
+      recoveredFrame,
+      uncertain,
+      retryJournal(),
+      pending
+    );
+  await assert.rejects(retryUncertain(), /Already imported/);
+  assert.ok(attempts[0]);
+  rawPending = attempts[0];
+  assert.equal(await retryUncertain(), pending.id);
+  assert.equal((await retryJournal().list())[0]?.sealed, undefined);
+
   await assert.rejects(
     retryJournal().coordinate(pending.genesis, pending.frame, [], async () =>
       assert.fail('unexpected new signature')
@@ -339,6 +369,25 @@ try {
       record
     ),
     record.id
+  );
+  // A late receipt must not recreate ciphertext retired after later rotations.
+  const old = record;
+  for (const rotation of [old.frame.rotation + 1, old.frame.rotation + 2]) {
+    const synthetic = {
+      ...old,
+      id: '0x' + rotation.toString(16).padStart(64, '0'),
+      frame: { ...old.frame, rotation },
+    };
+    await openJournal().signed(synthetic);
+    await openJournal().settled(synthetic);
+  }
+  await openJournal().settled(old);
+  const history = await openJournal().list();
+  assert.equal(history[0]?.sealed, true);
+  assert.equal(history[0]?.encryptedFrame, undefined);
+  assert.deepEqual(
+    history.slice(1).map((r) => Boolean(r.encryptedFrame)),
+    [true, true]
   );
   recoveredFrame.close();
   const owner = await restored.owner(0);
