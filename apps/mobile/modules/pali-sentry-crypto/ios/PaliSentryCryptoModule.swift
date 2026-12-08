@@ -320,16 +320,7 @@ final class PaliSentryHost: SharedObject {
           self.fail(self.submitted ? (self.sdkStarted ? .sdkJobTimeout : .jobTimeout) : .readinessTimeout)
         }
         self.deadline = timeout
-        var jobSeconds = 120
-        #if targetEnvironment(simulator)
-        // The qualification simulator shares CPU with WebKit and SHAKE service signing can exceed two minutes.
-        if let job = envelope["job"] as? [String: Any], let type = job["type"] as? String,
-           ["sign", "signManagement"].contains(type), let key = job["key"] as? [String: Any],
-           key["scheme"] as? String == "slh-dsa-shake-128s" {
-          jobSeconds = 240
-        }
-        #endif
-        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(jobSeconds), execute: timeout)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120, execute: timeout)
       } catch { self.fail() }
     }
   }

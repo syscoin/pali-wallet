@@ -21,7 +21,7 @@ const contract = '0x3333333333333333333333333333333333333333';
 const password = (page: Page) =>
   deviceAuthorizationPrompt(page);
 async function prepare(page: Page, amount = '2.5') {
-  await page.getByLabel('Ethereum address', { exact: true }).fill(recipient);
+  await page.getByLabel('Syscoin NEVM address', { exact: true }).fill(recipient);
   await page.getByLabel('Amount in FIX', { exact: true }).fill(amount);
   await page.getByTestId('native-send-review').click();
   await expect(page.getByTestId('native-send-confirm')).toBeVisible();
@@ -37,7 +37,7 @@ for (const [kind, amount] of [
     page,
   }) => {
     await page.goto('/?erc20-send');
-    const recipientInput = page.getByLabel('Ethereum address', { exact: true });
+    const recipientInput = page.getByLabel('Syscoin NEVM address', { exact: true });
     const amountInput = page.getByLabel('Amount in FIX', { exact: true });
     await recipientInput.fill(recipient);
     await amountInput.fill(amount);
@@ -47,7 +47,7 @@ for (const [kind, amount] of [
     await page.getByTestId('native-send-review').click();
     await expect(
       page.getByText(
-        'Enter an address on Ethereum and an amount greater than zero.',
+        'Enter an address on Syscoin NEVM and an amount greater than zero.',
         { exact: true }
       )
     ).toBeVisible();
@@ -111,7 +111,7 @@ test('real ERC20 controller shows the approved asset and links uncertain submiss
   );
   await expect(page.getByTestId('native-send-token-decimals')).toHaveText('6');
   await expect(page.getByTestId('native-send-recipient')).toHaveText(recipient);
-  await expect(page.getByTestId('native-send-fee')).toContainText('ETH');
+  await expect(page.getByTestId('native-send-fee')).toContainText('SYS');
   await expect(page.getByText('MAXIMUM TOTAL', { exact: true })).toHaveCount(0);
   await page
     .getByRole('heading', { name: 'Review transfer', exact: true })
@@ -158,7 +158,7 @@ test('a fresh token send reserves the pending debit and queues an affordable tra
 
   await page.getByRole('button', { name: 'Send token', exact: true }).click();
   const amount = page.getByLabel('Amount in FIX', { exact: true });
-  const address = page.getByLabel('Ethereum address', { exact: true });
+  const address = page.getByLabel('Syscoin NEVM address', { exact: true });
   await expect(amount).toBeEditable();
   await expect(hash).toHaveCount(0);
   expect(await page.evaluate(() => window.__erc20SendFixture.rpcMethods())).toEqual(callsBefore);
@@ -271,7 +271,7 @@ test('network A-B-A rejects a held ERC20 quote before a new review', async ({
 }) => {
   await page.goto('/?erc20-send');
   await page.evaluate(() => window.__erc20SendFixture.holdQuote());
-  await page.getByLabel('Ethereum address', { exact: true }).fill(recipient);
+  await page.getByLabel('Syscoin NEVM address', { exact: true }).fill(recipient);
   await page.getByLabel('Amount in FIX', { exact: true }).fill('2.5');
   await page.getByTestId('native-send-review').click();
   await expect(

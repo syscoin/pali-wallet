@@ -32,7 +32,7 @@ for (const smart of [false, true]) {
     await page.getByRole('button', { name: 'MAX', exact: true }).click();
     await expect(amount).toHaveValue(dust);
     await page
-      .getByLabel(smart ? 'Recipient address' : 'Ethereum address', {
+      .getByLabel(smart ? 'Recipient address' : 'Syscoin NEVM address', {
         exact: true,
       })
       .fill(to);
@@ -84,7 +84,7 @@ for (const smart of [false, true]) {
       page.getByRole('button', { name: 'MAX', exact: true })
     ).toBeVisible();
     await page
-      .getByLabel(smart ? 'Recipient address' : 'Ethereum address', {
+      .getByLabel(smart ? 'Recipient address' : 'Syscoin NEVM address', {
         exact: true,
       })
       .fill(to);
