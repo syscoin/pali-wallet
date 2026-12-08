@@ -87,7 +87,7 @@ export async function preparePrivateWalletFrame(
       saveSigned: (record: typeof signed) => Promise<void>
     ) => {
       host.current();
-      return prepared.broadcast(signed, async (record) => {
+      return prepared.broadcast(signed, async (record: typeof signed) => {
         await saveSigned(record);
         host.current();
       });
@@ -96,7 +96,7 @@ export async function preparePrivateWalletFrame(
       approve: (review: typeof prepared.review) => Promise<boolean> | boolean
     ) =>
       prepared.authorize({
-        approve: async (review) => {
+        approve: async (review: typeof prepared.review) => {
           host.current();
           const ok = await approve(review);
           host.current();

@@ -227,6 +227,7 @@ try {
     },
   });
   const [reopened] = await openJournal().list();
+  assert.ok(reopened);
   const included = await pairNativeFrameNode(
     profileHost,
     fields.manifest,
@@ -236,7 +237,7 @@ try {
   assert.equal(included?.action, '0x0');
   assert.equal(included?.fee, 800920n);
   await openJournal().settled(reopened);
-  assert.equal((await openJournal().list())[0].sealed, true);
+  assert.equal((await openJournal().list())[0]?.sealed, true);
   assert.deepEqual(frameCalls, []);
   console.log(
     'Private frame custody verified a 548-byte fresh authorization and a 5777-byte restored authorization at the same native address; the altered review used no fresh leaf.'
