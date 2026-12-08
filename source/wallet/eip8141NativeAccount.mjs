@@ -38,7 +38,7 @@ function fixedBytes(value, length, field) {
   return hexlify(bytes);
 }
 
-function checkOwnerOpening(owner, nonce) {
+function checkOwnerOpening(chainId, owner, nonce) {
   const publicKey = fixedBytes(owner.publicKey, 48, 'SHRINCS public key');
   const salt = fixedBytes(owner.salt, 32, 'owner salt');
   if (publicKey === '0x' + '00'.repeat(48))
@@ -46,16 +46,24 @@ function checkOwnerOpening(owner, nonce) {
   return {
     publicKey,
     salt,
-    commitment: ownerCommitment(PRIVATE_CHAIN_ID, nonce, salt, publicKey),
+    commitment: ownerCommitment(chainId, nonce, salt, publicKey),
   };
 }
 
 /**
  * The profile supplies profile-approved creation bytecode and its pinned hash. The
- * constructor's sole argument is the initial owner commitment, so the
- * permissionless factory cannot install a different owner at this address.
+ * constructor installs the full owner commitment. Before deployment, a
+ * payment to the predicted address is bound only by CREATE2's 160-bit output.
  */
-export function prepareNativeAccountDeployment(profile, userSalt, owner) {
+export function prepareNativeAccountDeployment(
+  profile,
+  userSalt,
+  owner,
+  chainId = PRIVATE_CHAIN_ID
+) {
+  // Network selection is local. RPC-supplied account profiles cannot choose a signing domain.
+  if (chainId !== PRIVATE_CHAIN_ID && chainId !== 5757n)
+    throw new Error('Unsupported native account chain');
   const creationCode = hexlify(profile.creationCode);
   if (
     creationCode === '0x' ||
@@ -65,7 +73,7 @@ export function prepareNativeAccountDeployment(profile, userSalt, owner) {
     throw new Error('Account creation code does not match the pinned artifact');
   }
   const salt = fixedBytes(userSalt, 32, 'deployment salt');
-  const initialOwner = checkOwnerOpening(owner, 0n).commitment;
+  const initialOwner = checkOwnerOpening(chainId, owner, 0n).commitment;
   const initCode = concat([
     creationCode,
     AbiCoder.defaultAbiCoder().encode(['bytes32'], [initialOwner]),
@@ -136,7 +144,7 @@ function actionReview(action, sender) {
 }
 
 /**
- * Prepare a single private-profile action at a stable contract address.
+ * Prepare a single frame action for the locally selected chain.
  * The caller provides the commitment and nonce read at the reviewed block.
  * A contract action is executed only after the opening authorizes the frame
  * and stages the successor, so every action binds the same rotation.
@@ -152,16 +160,17 @@ export function prepareNativeAccountAction({
   fees,
   limits,
   signatureBytes,
-}) {
+}, chainId = PRIVATE_CHAIN_ID) {
   const { nonce, rotation, commitment, deployed } = state;
   const deployment = prepareNativeAccountDeployment(
     profile,
     userSalt,
-    initialOwner
+    initialOwner,
+    chainId
   );
   const sender = deployment.sender;
-  const opening = checkOwnerOpening(owner, rotation);
-  const next = checkOwnerOpening(nextOwner, rotation + 1n);
+  const opening = checkOwnerOpening(chainId, owner, rotation);
+  const next = checkOwnerOpening(chainId, nextOwner, rotation + 1n);
   if (
     (!deployed &&
       (nonce !== 0n ||
@@ -242,7 +251,7 @@ export function prepareNativeAccountAction({
     )
   );
   const tx = Object.freeze({
-    chainId: PRIVATE_CHAIN_ID,
+    chainId,
     nonce,
     sender,
     frames: Object.freeze(frames),

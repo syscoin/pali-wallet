@@ -10,21 +10,26 @@ import {
 import { createFixtureSigner } from './development-signer.mjs';
 
 const [accountInitHex, creationCodeHash, profileName] = process.argv.slice(2);
-const pricedValue = profileName === '--proxy-priced-value';
+const mainnetDomain = profileName === '--proxy-priced-value-5757';
+const chainId = mainnetDomain ? 5757n : 31337n;
+const pricedValue = mainnetDomain || profileName === '--proxy-priced-value';
 const valueTransfers = pricedValue || profileName === '--proxy-value';
 const priced = pricedValue || profileName === '--proxy-priced';
-if (
-  profileName !== undefined &&
-  !['--proxy', '--proxy-value', '--proxy-priced', '--proxy-priced-value'].includes(profileName)
-)
-  throw new Error('Unknown native account fixture profile');
+// Each fixture signs different messages and needs a distinct one-time tree.
+const seedTags = new Map([
+  [undefined, 0x80],
+  ['--proxy', 0xa0],
+  ['--proxy-value', 0xc0],
+  ['--proxy-priced', 0xe0],
+  ['--proxy-priced-value', 0x20],
+  ['--proxy-priced-value-5757', 0x40],
+]);
+const seedTag = seedTags.get(profileName);
+if (seedTag === undefined) throw new Error('Unknown native account fixture profile');
 const proxy = profileName !== undefined;
-// The canonical reference retains its existing keys. Each other suite signs
-// different messages and must draw its one-time leaves from a separate tree.
-const seedTag = pricedValue ? 0x20 : priced ? 0xe0 : valueTransfers ? 0xc0 : proxy ? 0xa0 : 0x80;
 if (!accountInitHex || !creationCodeHash) {
   throw new Error(
-    'Usage: node eip8141-native-account-fixture.mjs ACCOUNT_INIT_HEX CREATION_CODE_HASH [--proxy|--proxy-value|--proxy-priced|--proxy-priced-value]'
+    'Usage: node eip8141-native-account-fixture.mjs ACCOUNT_INIT_HEX CREATION_CODE_HASH [--proxy|--proxy-value|--proxy-priced|--proxy-priced-value|--proxy-priced-value-5757]'
   );
 }
 const code = readFileSync(accountInitHex, 'utf8').trim();
@@ -68,7 +73,8 @@ const initialOwner = owners[0].opening;
 const deployment = prepareNativeAccountDeployment(
   profile,
   userSalt,
-  initialOwner
+  initialOwner,
+  chainId
 );
 let commitment = null;
 const valueRecipient = '0xaaaa000000000000000000000000000000000070';
@@ -122,7 +128,7 @@ for (const [index, spec] of specs.entries()) {
     fees,
     limits,
     ...spec,
-  });
+  }, chainId);
   const signed = await preparation.authorize({
     approve: (review) =>
       review.sender === deployment.sender &&
@@ -159,7 +165,7 @@ process.stdout.write(
         : valueTransfers
         ? { suite: 'value-transfer' }
         : {}),
-      chainId: 31337,
+      chainId: Number(chainId),
       creationCodeHash,
       factory: deployment.factory,
       initialCommitment: deployment.initialOwner,
