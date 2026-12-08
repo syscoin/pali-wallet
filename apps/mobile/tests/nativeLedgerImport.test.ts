@@ -476,18 +476,18 @@ test('UTXO Ledger import uses the shared SDK network and BIP84 account conversio
   const f = await fixture();
   try {
     await f.owner.selectNetwork(
-      'syscoin',
+      'bitcoin',
       f.owner.getSnapshot().revision,
       f.owner.getCatalogue()!.revision
     , () => {});
     await f.view.start();
     await f.view.select(f.view.getSnapshot().devices[0]!.id);
-    await f.view.importAccount('Syscoin Ledger');
+    await f.view.importAccount('Bitcoin Ledger');
     const account = f.owner
       .getCatalogue()!
       .accounts.find((entry) => entry.type === 'Ledger');
-    assert.equal(account?.id, 'ledger:57:0');
-    assert.match(account!.address, /^sys1/);
+    assert.equal(account?.id, 'ledger:0:0');
+    assert.match(account!.address, /^bc1/);
     f.owner.lock();
     await f.owner.unlock();
     assert.equal(f.owner.getCatalogue()!.active.accountId, account!.id);
@@ -552,7 +552,7 @@ test('Ledger connection reuses the saved public identity and shared EVM signing'
       const transaction = {
         from: deviceWallet.address,
         to: '0x' + '22'.repeat(20),
-        chainId: '57',
+        chainId: '1',
         nonce: '7',
         value: '123',
         gasLimit: '25200',
@@ -586,14 +586,14 @@ test('Ledger connection reuses the saved public identity and shared EVM signing'
 });
 
 test('Ledger dapp host signs messages and journals the reviewed transaction before a lost reply', async () => {
-  const f = await fixture(), rpc = hardwareDappRpc(57);
+  const f = await fixture(), rpc = hardwareDappRpc();
   f.setConnectionFetch(rpc.fetch);
   try {
     await importAndConnect(f);
     const host = await f.runtime.openConnectionHost();
     assert.equal(host.context().accounts.find(account => account.id === host.context().activeAccountId)?.type, 'Ledger');
     const typed = { types: { EIP712Domain: [{ name: 'chainId', type: 'uint256' }], Message: [{ name: 'text', type: 'string' }] },
-      primaryType: 'Message', domain: { chainId: 57 }, message: { text: 'Public Ledger dapp fixture' } };
+      primaryType: 'Message', domain: { chainId: 1 }, message: { text: 'Public Ledger dapp fixture' } };
     for (const method of ['personal_sign', 'eth_signTypedData_v3', 'eth_signTypedData_v4'] as const) {
       const request = readDappMessageRequest(method, method === 'personal_sign' ? ['0x6162', deviceWallet.address] : [deviceWallet.address, typed], deviceWallet.address)!;
       const input = approveHardwareDappRequest(f.owner, host, request);
@@ -620,7 +620,7 @@ test('Ledger dapp host signs messages and journals the reviewed transaction befo
       assert.equal(transaction.from, deviceWallet.address);
       assert.equal(transaction.to?.toLowerCase(), '0x' + '22'.repeat(20));
       assert.equal(transaction.data, '0x6000');
-      assert.equal(transaction.chainId, 57n);
+      assert.equal(transaction.chainId, 1n);
       const retained = await (await f.runtime.transfers!.journal(() => undefined)).load(keccak256(raw));
       assert.equal(retained?.rawTransaction, raw);
       await assert.rejects(review.submit(() => undefined, () => assert.fail('cannot resend retired review'), { kind: 'transaction' }), /REVIEW_REQUIRED/);
@@ -631,7 +631,7 @@ test('Ledger dapp host signs messages and journals the reviewed transaction befo
 });
 
 test('Ledger EOA batch uses the shared nonce and durable submission paths with separate device consent', async () => {
-  const f = await fixture(), rpc = hardwareDappRpc(57);
+  const f = await fixture(), rpc = hardwareDappRpc();
   f.setConnectionFetch(rpc.fetch);
   let operation: ReturnType<typeof createNativeEoaCalls> | undefined;
   try {
@@ -640,10 +640,10 @@ test('Ledger EOA batch uses the shared nonce and durable submission paths with s
     const request = readDappMessageRequest('personal_sign', ['batch owner', deviceWallet.address], deviceWallet.address)!;
     const input = approveHardwareDappRequest(f.owner, host, request);
     try {
-      const calls = normalizeDappCallsRequest({ version: '2.0.0', chainId: '0x39', from: deviceWallet.address, atomicRequired: false,
+      const calls = normalizeDappCallsRequest({ version: '2.0.0', chainId: '0x1', from: deviceWallet.address, atomicRequired: false,
         calls: [{ to: '0x' + '22'.repeat(20), value: '0x1' }, { to: '0x' + '33'.repeat(20), value: '0x2' }] });
       const origin = 'https://hardware-dapp.example', bundleId = '0x1234', reservationId = '0x4567';
-      assert(await host.calls.reserveSendCallsBundle(origin, bundleId, { atomic: false, smartAccount: false, chainId: 57 }, reservationId, deviceWallet.address));
+      assert(await host.calls.reserveSendCallsBundle(origin, bundleId, { atomic: false, smartAccount: false, chainId: 1 }, reservationId, deviceWallet.address));
       operation = createNativeEoaCalls({ calls, origin, bundleId, reservationId, expiresAt: Date.now() + 60_000,
         continuation: createNativeEoaCallsContinuation({ calls, origin, bundleId, reservationId }), registry: host.calls,
         assertCurrent: input.approval.assertCurrent, onBroadcast: hash => rpc.reports.push(hash),
@@ -717,9 +717,9 @@ for (const changedChain of [false, true])
       try {
         await importAndConnect(f);
         let broadcasts = 0;
-        let chainId = '0x39';
+        let chainId = '0x1';
         const rpc = new NativeTransferRpc({
-          networkId: 'syscoin-nevm',
+          networkId: 'ethereum',
           fetch: async function fixtureFetch(_url, init): Promise<Response> {
       const payload = JSON.parse(String(init.body));
       if (Array.isArray(payload)) return Response.json(await Promise.all(payload.map(async row =>
@@ -844,7 +844,7 @@ test('cancellation during a Ledger prompt rejects its late signature', async () 
         accessList: [],
         from: deviceWallet.address,
         to: '0x' + '22'.repeat(20),
-        chainId: '57',
+        chainId: '1',
         nonce: '7',
         value: '123',
         gasLimit: '25200',
@@ -868,18 +868,18 @@ test('cancellation during a Ledger prompt rejects its late signature', async () 
 test('Ledger UTXO review uses its saved xpub before connection and the shared signing path after consent', async () => {
   const f = await fixture();
   try {
-    const network = getUtxoNetwork('syscoin');
+    const network = getUtxoNetwork('bitcoin');
     await f.owner.selectNetwork(
-      'syscoin',
+      'bitcoin',
       f.owner.getSnapshot().revision,
       f.owner.getCatalogue()!.revision
     , () => {});
     await f.view.start();
     await f.view.select(f.view.getSnapshot().devices[0]!.id);
-    await f.view.importAccount('Syscoin Ledger');
+    await f.view.importAccount('Bitcoin Ledger');
     const account = f.owner
       .getCatalogue()!
-      .accounts.find((value) => value.id === 'ledger:57:0')!;
+      .accounts.find((value) => value.id === 'ledger:0:0')!;
     const bitcoin = syscoinUtils.bitcoinjs;
     const previous = new bitcoin.Transaction();
     previous.addInput(Buffer.alloc(32, 7), 0);
@@ -910,7 +910,7 @@ test('Ledger UTXO review uses its saved xpub before connection and the shared si
             value: '100000',
             address: account.address,
             confirmations: 10,
-            path: "m/84'/57'/0'/0/0",
+            path: "m/84'/0'/0'/0/0",
           },
         ];
       else if (route === '/api/v2/tx/' + previous.getId())
@@ -982,7 +982,7 @@ test('Ledger signs the same reviewed ERC20 and collectible envelopes through the
       contract = '0x' + '33'.repeat(20);
     const token = snapshotErc20TransferIntent({
       kind: 'erc20-transfer',
-      chainId: '57',
+      chainId: '1',
       token: {
         contractAddress: contract,
         decimals: 6,
@@ -995,7 +995,7 @@ test('Ledger signs the same reviewed ERC20 and collectible envelopes through the
     const nft = (standard: 'ERC-721' | 'ERC-1155') =>
       snapshotNftTransferIntent({
         kind: 'nft-transfer',
-        chainId: '57',
+        chainId: '1',
         from: deviceWallet.address,
         contractAddress: contract,
         recipient,
@@ -1016,7 +1016,7 @@ test('Ledger signs the same reviewed ERC20 and collectible envelopes through the
       const unsigned = {
         type: 2 as const,
         accessList: [],
-        chainId: '57',
+        chainId: '1',
         from: deviceWallet.address,
         to: contract,
         value: '0',
@@ -1094,7 +1094,7 @@ test('account-group transfer waits for a retired pending native Ledger creation'
     let published = false;
     switching = f.owner
       .selectNetwork(
-        'syscoin',
+        'bitcoin',
         f.owner.getSnapshot().revision,
         f.owner.getCatalogue()!.revision
       , () => {})
@@ -1111,7 +1111,7 @@ test('account-group transfer waits for a retired pending native Ledger creation'
     await scanning.catch(() => undefined);
     assert.equal(f.disposedCount, 1);
     assert.equal(f.sessionTransfers, 1);
-    assert.equal(f.owner.getCatalogue()!.active.networkId, 'syscoin');
+    assert.equal(f.owner.getCatalogue()!.active.networkId, 'bitcoin');
     assert.equal(f.owner.getSnapshot().phase, 'ready');
   } finally {
     release.resolve();

@@ -126,7 +126,7 @@ async function fixture(
     } };
     let closed = false;
     return { credential: local.credential,
-      keyringStorage: local.keyringStorage, signedRecords: local.signedRecords, utxoSignedRecords: local.utxoSignedRecords, authGuard: local.authGuard, recovery, removal: local.removal, sentryKeys: local.sentryKeys,
+      keyringStorage: local.keyringStorage, signedRecords: local.signedRecords, utxoSignedRecords: local.utxoSignedRecords, authGuard: local.authGuard, recovery, removal: local.removal, sentryKeys: local.sentryKeys, sentryNodes: local.sentryNodes,
       readState: () => local.readState(), getWalletFingerprint: () => local.getWalletFingerprint(), confirmBackup: (fp) => local.confirmBackup(fp),
       async close() { if (!closed) { await local.close(); if (closeFailure) throw new Error('synthetic close acknowledgement failure'); closed = true; leased = false; } } };
   };
@@ -1870,10 +1870,16 @@ test('UTXO custody uses SDK groups, preserves EVM selection and survives real ph
       const group = (await accountRecord(f)).groups.find((value) => value.key === String(network.slip44))!;
       const first = group.accounts.HDAccount[0]!;
       assert.equal(group.activeNetwork.chainId, network.chainId);
-      assert.equal(parseUtxoPublicIdentifier(first.xpub, id).address, account.address);
       assert.equal(first.address, account.address);
-      assert(!JSON.stringify(f.owner.getCatalogue()).includes(first.xpub));
-      assert(!JSON.stringify(f.owner.getSnapshot()).includes(first.xpub));
+      if (id === 'bitcoin') {
+        assert.equal(parseUtxoPublicIdentifier(first.xpub, id).address, account.address);
+        assert(!JSON.stringify(f.owner.getCatalogue()).includes(first.xpub));
+        assert(!JSON.stringify(f.owner.getSnapshot()).includes(first.xpub));
+      } else {
+        assert.equal(first.paymentProfile, 'shrincs-pending');
+        assert.equal(first.xpub, '');
+        assert.equal(first.address, '');
+      }
     }
     await manage({ kind: 'create', label: 'Bitcoin account two',});
     const gap = f.owner.getSnapshot().account!;
@@ -2104,6 +2110,7 @@ test('UTXO custody reopens and recovers using current defaults when saved endpoi
   let recovery: NativeRecoveryCoordinator | undefined;
   try {
     await selectNetwork(f, 'syscoin');
+    await f.owner.manageAccounts({ kind: 'create-legacy', label: 'BIP84 recovery' }, f.owner.getSnapshot().revision, f.owner.getCatalogue()!.revision);
     await selectNetwork(f, bitcoin.id);
     const account = f.owner.getSnapshot().account!;
     const root = (await f.store.recovery.readIdentity())!.root;

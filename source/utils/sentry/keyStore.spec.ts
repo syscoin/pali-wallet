@@ -158,17 +158,10 @@ it('does not overwrite a replaced Chrome bucket after its first read', async () 
   expect(chromeStorage.setItem).toHaveBeenCalledTimes(1);
 });
 
-it('preserves older stored metadata while rejecting newly disallowed role and scheme pairs', async () => {
+it('rejects a disallowed role on save and refuses to list or overwrite a tampered key store', async () => {
   const vaultId = await getSentryVaultId('xpub-one');
   const scope = { vaultId, network: 'mainnet' as const, seed, assertCurrent };
-  await saveSentryKey({ ...scope, label: 'Stored key', key });
-  const stored = [...records.values()][0] as {
-    keys: Array<{ summary: { role: string } }>;
-  };
-  stored.keys[0]!.summary.role = 'voting';
-  await expect(listSentryKeys(vaultId, 'mainnet')).resolves.toEqual([
-    expect.objectContaining({ role: 'voting', scheme: 'bls-basic' }),
-  ]);
+  const original = await saveSentryKey({ ...scope, label: 'Stored key', key });
   await expect(
     saveSentryKey({
       ...scope,
@@ -176,14 +169,25 @@ it('preserves older stored metadata while rejecting newly disallowed role and sc
       key: { ...key, role: 'voting' },
     })
   ).rejects.toThrow('invalid key metadata');
+  expect(await listSentryKeys(vaultId, 'mainnet')).toEqual([original]);
+  const stored = [...records.values()][0] as {
+    keys: Array<{ summary: { role: string } }>;
+  };
+  stored.keys[0]!.summary.role = 'voting';
+  await expect(listSentryKeys(vaultId, 'mainnet')).rejects.toThrow(
+    'Invalid Sentry key storage'
+  );
+  await expect(loadSentryKey({ ...scope, id: original.id })).rejects.toThrow(
+    'Invalid Sentry key storage'
+  );
   await expect(
     saveSentryKey({
       ...scope,
       label: 'Valid new key',
       key: { ...key, publicKey: '56'.repeat(48) },
     })
-  ).resolves.toMatchObject({ role: 'operator' });
-  expect(await listSentryKeys(vaultId, 'mainnet')).toHaveLength(2);
+  ).rejects.toThrow('Invalid Sentry key storage');
+  expect(chromeStorage.setItem).toHaveBeenCalledTimes(1);
 });
 
 it('isolates identical operator keys across networks and wallet vaults', async () => {

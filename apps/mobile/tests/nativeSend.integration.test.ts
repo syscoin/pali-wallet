@@ -106,14 +106,14 @@ test('shared SDK and SQLite admit a different pending nonce and retain both sign
     });
     await authority.initialize();
     const rpc = new NativeTransferRpc({
-      networkId: 'syscoin-nevm',
+      networkId: 'ethereum',
       fetch: async function fixtureFetch(_url, init): Promise<Response> {
       const payload = JSON.parse(String(init.body));
       if (Array.isArray(payload)) return Response.json(await Promise.all(payload.map(async row =>
         (await fixtureFetch(_url, {...init, body: JSON.stringify(row)})).json())));
         const b = JSON.parse(String(init.body));
         let result: unknown;
-        if (b.method === 'eth_chainId') result = '0x39';
+        if (b.method === 'eth_chainId') result = '0x1';
         else if (b.method === 'eth_getTransactionCount') result = b.params[1] === 'pending' ? pendingNonce : latestNonce;
         else if (b.method === 'eth_getBalance') result = '0x10000000000000000';
         else if (b.method === 'eth_gasPrice') result = '0x2';
@@ -388,7 +388,7 @@ async function cancellationFixture(type: 0 | 2 = 2, backupConfirmed = true, star
   let httpRequests = 0;
   const requests: { method: string; params: unknown[] }[] = [];
   const rpc = new NativeTransferRpc({
-    networkId: 'syscoin-nevm',
+    networkId: 'ethereum',
     fetch: async function fixtureFetch(_url, init, member = false): Promise<Response> {
       if (!member) httpRequests++;
       const payload = JSON.parse(String(init.body));
@@ -397,7 +397,7 @@ async function cancellationFixture(type: 0 | 2 = 2, backupConfirmed = true, star
       const request = JSON.parse(String(init.body));
       requests.push(request);
       let result: unknown;
-      if (request.method === 'eth_chainId') result = '0x39';
+      if (request.method === 'eth_chainId') result = '0x1';
       else if (request.method === 'eth_getTransactionByHash') {
         if (signatures > 1) await pause('cancellation-original');
         const matched = broadcasts.find(raw => Transaction.from(raw).hash === request.params[0]);
@@ -539,16 +539,16 @@ async function cancellationFixture(type: 0 | 2 = 2, backupConfirmed = true, star
       const wallet = Wallet.fromPhrase(PHRASE);
       const selected = runtime.catalogue.getSnapshot()!.accounts.find(account => account.id === runtime.catalogue.getSnapshot()!.active.accountId)!;
       assert.equal(wallet.address, selected.address);
-      const rawTransaction = await wallet.signTransaction({ type, chainId: 57, nonce: 0, to: input.to, value: 0,
+      const rawTransaction = await wallet.signTransaction({ type, chainId: 1, nonce: 0, to: input.to, value: 0,
         data: input.data, gasLimit: 100_000, ...(type === 2 ? { maxFeePerGas: 2, maxPriorityFeePerGas: 1, accessList: input.accessList ?? [] } : { gasPrice: 2 }) });
       const tx = Transaction.from(rawTransaction);
       const ring = sdkInstances.find(instance => instance.hasPublicSession())!;
       assert(ring);
       const session = { keyring: createTestCredentialRecordKeyring(storage.credential, credentialPort, ring, () => assert(ring.hasPublicSession())), assertCurrent: () => assert(ring.hasPublicSession()) };
       const records = new EvmSignedRecords(storage.signedRecords);
-      await records.append(session, { rawTransaction, hash: tx.hash!, from: tx.from!, chainId: '57', nonce: 0, type,
-        context: { account: { id: selected.index, type: selected.type, address: selected.address }, network: { kind: 'ethereum', chainId: 57, slip44: 60, url: 'https://rpc.syscoin.org' }, operation: input.operation ?? 'send' } }, input.metadata);
-      await records.updatePhase(session, '57', tx.from!, tx.hash!, 'submitted');
+      await records.append(session, { rawTransaction, hash: tx.hash!, from: tx.from!, chainId: '1', nonce: 0, type,
+        context: { account: { id: selected.index, type: selected.type, address: selected.address }, network: { kind: 'ethereum', chainId: 1, slip44: 60, url: 'https://ethereum-rpc.publicnode.com' }, operation: input.operation ?? 'send' } }, input.metadata);
+      await records.updatePhase(session, '1', tx.from!, tx.hash!, 'submitted');
       broadcasts.push(rawTransaction);
       replacement.pending = true;
       return tx;
@@ -902,7 +902,7 @@ for (const kind of ['contract', 'erc20', 'erc721', 'erc1155'] as const) test(`si
       : kind === 'erc1155' ? ['safeTransferFrom(address,address,uint256,uint256,bytes)', [from, RECIPIENT, 7, 1, '0x']] as const
       : undefined;
     const data = call ? new Interface([`function ${call[0]}`]).encodeFunctionData(call[0], [...call[1]]) : '0x12345678';
-    const intent = { kind: 'erc20-transfer' as const, chainId: '57', recipient: RECIPIENT, amountUnits: '1',
+    const intent = { kind: 'erc20-transfer' as const, chainId: '1', recipient: RECIPIENT, amountUnits: '1',
       token: { contractAddress: TOKEN_CONTRACT, symbol: 'FIX', name: 'Fixture', decimals: 0 } };
     const original = await f.seedOriginal({ to, data, operation: kind === 'contract' ? 'send' : kind,
       ...(kind === 'erc20' ? { metadata: { intent } } : {}) });
@@ -998,7 +998,7 @@ for (const scenario of ['contract-call', 'contract-creation', 'access-list', 'er
         : `0x${'ab'.repeat(scenario === 'contract-creation' ? 5000 : 32)}`;
       const original = await f.seedOriginal({ to: scenario === 'contract-creation' ? null : RECIPIENT, data,
         ...(scenario === 'erc721' || scenario === 'erc1155' ? { operation: scenario } : {}),
-        ...(scenario === 'erc20-transferFrom' ? { metadata: { nftTransfer: { kind: 'nft-transfer', chainId: '57', from: sender,
+        ...(scenario === 'erc20-transferFrom' ? { metadata: { nftTransfer: { kind: 'nft-transfer', chainId: '1', from: sender,
           contractAddress: RECIPIENT, recipient: RECIPIENT, tokenStandard: 'ERC-721', tokenId: '7', amountUnits: '1' } } } : {}),
         ...(scenario === 'access-list' ? { accessList: [{ address: RECIPIENT, storageKeys: [`0x${'01'.repeat(32)}`] }] } : {}) });
       await f.transfers.prepareSpeedUp(original.hash!);

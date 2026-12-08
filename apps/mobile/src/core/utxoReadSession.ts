@@ -1,7 +1,7 @@
+import { isP2MRPaymentRegistration } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import type { NetworkId } from './types.ts';
 import type { WatchOnlyAuthority } from './watchOnlyAuthority.ts';
 import { createOwnedUtxoBlockbookRead } from '../../../../source/wallet/utxoBlockbookReads.ts';
-import { p2mrPaymentNetwork } from '../../../../source/utils/syscoinPsbtReview.ts';
 import { p2mrAddressChain } from '../../../../source/shared/p2mrPublication.ts';
 import { observeFirstUseUtxoRpc, verifyOwnedUtxoRpc } from '@sidhujag/sysweb3-network/cjs/ownedUtxoRpc.js';
 import { utxoRegistrationDisplayName } from '../../../../source/shared/utxoChainCatalogue.ts';
@@ -25,7 +25,7 @@ export function exactUtxoResponseFetch(fetch: UtxoFetch): UtxoFetch {
 export function readNativeP2MRPaymentActive(network: UtxoNetwork, address: string | undefined,
   signal: AbortSignal, guard: () => void, fetch: UtxoFetch): Promise<boolean> {
   guard();
-  if (!p2mrPaymentNetwork(network) || (address !== undefined && p2mrAddressChain(address, network.chainId) !== network.chainId))
+  if (!isP2MRPaymentRegistration(network) || (address !== undefined && p2mrAddressChain(address, network.chainId) !== network.chainId))
     return Promise.resolve(false);
   const exactFetch = exactUtxoResponseFetch(fetch);
   const reader = createOwnedUtxoBlockbookRead({ kind: 'status', url: network.endpoint }, signal, guard, (url, init) => {

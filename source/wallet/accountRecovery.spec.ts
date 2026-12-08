@@ -497,6 +497,10 @@ it('preserves sparse imported IDs while the scratch SDK importer allocates its o
 });
 
 it('restores a regtest SHRINCS key and its account identity without a signing port or network', async () => {
+  jest.replaceProperty(process, 'env', {
+    ...process.env,
+    EXPO_PUBLIC_PALI_SHRINCS_REGTEST: '1',
+  });
   const f = await fixture('syscoin', true);
   const { encodeRegtestShrincsBackup } = jest.requireActual(
     '@sidhujag/sysweb3-sentry/p2mr'

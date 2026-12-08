@@ -183,12 +183,14 @@ const SysTransactionController = (): ISysTransactionsController => {
   const readAccountPage = async (
     identifier: string,
     networkUrl: string,
-    page: number,
+    page: number | undefined,
     pageSize: number,
     signal?: AbortSignal
   ) => {
     const { activeAccount, accounts, activeNetwork } = store.getState().vault;
-    const account = accounts[activeAccount.type]?.[activeAccount.id];
+    const account = identifier.startsWith('p2mrw1:')
+      ? accounts[activeAccount.type]?.[activeAccount.id]
+      : undefined;
     const pages =
       account?.xpub === identifier && account.paymentProfile === 'p2mr-hd-v1'
         ? account.paymentWatchPages
@@ -207,13 +209,13 @@ const SysTransactionController = (): ISysTransactionsController => {
           throw new Error('HD history account changed');
       }
     };
-    const fetch = (descriptor: string, cursor: number) =>
+    const fetch = (descriptor: string, cursor?: number) =>
       fetchAccountHistory(
         networkUrl,
         descriptor,
         getHistoryRequestOptions(networkUrl, descriptor, cursor, pageSize),
-        cursor > 1,
-        {
+        (cursor ?? 1) > 1,
+        (signal || pages) && {
           assertCurrent: check,
           fetch: (url, target, options, parseData) =>
             fetchBackendAccountCached(url, target, options, parseData, signal),
@@ -222,7 +224,7 @@ const SysTransactionController = (): ISysTransactionsController => {
     return pages?.length
       ? readPaymentWindowHistory(
           [identifier, ...pages],
-          page,
+          page ?? 1,
           pageSize,
           fetch,
           check
@@ -238,7 +240,7 @@ const SysTransactionController = (): ISysTransactionsController => {
     const accountData = await readAccountPage(
       xpubOrAddress,
       networkUrl,
-      1,
+      undefined,
       30,
       signal
     );

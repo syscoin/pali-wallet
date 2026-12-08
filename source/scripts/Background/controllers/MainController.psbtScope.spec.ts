@@ -389,6 +389,27 @@ describe('PSBT approval context', () => {
   });
   afterEach(() => jest.restoreAllMocks());
 
+  it('keeps ordinary Bitcoin signing available and confines a Syscoin payment account to its registered chain', () => {
+    selectUtxoNetwork(0, 0, 'btc');
+    expect(wallet.captureUtxoSigningContext().context.chainId).toBe(0);
+    const account = state.vault.accounts.HDAccount[0];
+    account.address = syscoinUtils.bitcoinjs.address.toBech32(
+      Buffer.alloc(32, 7),
+      2,
+      'sys'
+    );
+    account.paymentProfile = 'p2mr-hd-v1';
+    account.slip44 = 57;
+    expect(() => wallet.captureUtxoSigningContext()).toThrow();
+    selectUtxoNetwork(57, 57, 'sys');
+    const approved = wallet.captureUtxoSigningContext();
+    expect(approved.context.chainId).toBe(57);
+    state.vaultGlobal.networks.syscoin[57].utxoBackendChain = 'test';
+    expect(() => approved.assertCurrent()).toThrow();
+    expect(() => wallet.captureUtxoSigningContext()).toThrow();
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   it('retains the replacement binding under its wallet scope after the quote document closes', async () => {
     const document = new AbortController();
     const authority = {

@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 
-import { isSupportedSyscoinNetwork } from '../../shared/syscoinNetworkPolicy';
 import { Button } from 'components/Button';
 import { ChainIcon } from 'components/ChainIcon';
 import { useQueryData } from 'hooks/index';
@@ -185,10 +184,9 @@ export const NetworkList = ({
   const newNetworks = useMemo(
     () =>
       // Always show networks based on selectedNetwork to allow switching between UTXO and EVM
-      (selectedNetwork === INetworkType.Syscoin
+      selectedNetwork === INetworkType.Syscoin
         ? Object.values(networks.syscoin)
-        : Object.values(networks.ethereum)
-      ).filter(isSupportedSyscoinNetwork),
+        : Object.values(networks.ethereum),
     [selectedNetwork, networks]
   );
 
