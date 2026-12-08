@@ -1,0 +1,173 @@
+import {
+  ZeroAddress,
+  ZeroHash,
+  getAddress,
+  getBytes,
+  hexlify,
+  keccak256,
+} from 'ethers';
+
+import {
+  NATIVE_ACCOUNT_FACTORY,
+  confirmNativeAccountRotation,
+  prepareNativeAccountAction,
+  prepareNativeAccountDeployment,
+} from './eip8141NativeAccount.mjs';
+
+const implementation = '0x9571232F062B6661F4259779cDDB58654FD36469';
+const implementationHash =
+  '0xe0181c093c88f00be399db05206c60f93acc6309a2170d1de5ca1794a8c51c17';
+const factoryHash =
+  '0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989';
+const proxyHash =
+  '0x576c641141cf760a2a9eb138f0f322b0ff8b1d0e4be7f8090071657b110e366d';
+const bootloader = '0x0000000000000000000000000000000000008001';
+const markerSlot =
+  '0x0678b576bbd3b9af1682ceb1adf154bbfad21b773c6a087fc156df41ec0645fc';
+const canonicalMarker =
+  '0x9ce093d8469aca33737fb3f9d194c4e982319de91dc4f86237560fa12fd25662';
+
+// solc 0.8.28 optimized the CREATE2 template on Server #423. Its final two
+// words commit to the immutable implementation and the implementation's code.
+export const privateFrameAccountProfile = Object.freeze({
+  creationCode:
+    '0x6071606081013803606d576060905f395f5160205160405190823b158360a01c17606d57823f1415811517606d575f908155600160801b60015569363d3d373d3d3d363d7360b01b815260609190911b600a526e5af43d82803e903d91602b57fd5bf360881b601e52602d90f35b5f80fd0000000000000000000000009571232f062b6661f4259779cddb58654fd36469e0181c093c88f00be399db05206c60f93acc6309a2170d1de5ca1794a8c51c17',
+  creationCodeHash:
+    '0x7e5dceaf8261197b5bd8126aabe15484c33651912ad23a608e1820b3ab8222ca',
+});
+
+function word(value, name) {
+  const bytes = getBytes(value);
+  if (bytes.length !== 32) throw new Error('Invalid native frame ' + name);
+  return hexlify(bytes);
+}
+
+function ethQuantity(value) {
+  if (
+    typeof value !== 'string' ||
+    !/^0x(?:0|[1-9a-f][0-9a-f]{0,15})$/i.test(value)
+  )
+    throw new Error('Invalid native account nonce');
+  return BigInt(value);
+}
+
+// The caller supplies the expected genesis hash from its trusted pairing
+// descriptor. Every state query then refers to one canonical block.
+export function pairPrivateFrameRpc(request, expectedGenesisHash) {
+  const genesis = word(expectedGenesisHash, 'genesis hash');
+  if (genesis === ZeroHash)
+    throw new Error('Invalid native frame genesis hash');
+
+  async function readAccount(senderAddress, blockHash) {
+    const sender = getAddress(senderAddress);
+    const [chain, first] = await Promise.all([
+      request('eth_chainId', []),
+      request('eth_getBlockByNumber', ['0x0', false]),
+    ]);
+    if (chain !== '0x7a69' || word(first?.hash, 'genesis hash') !== genesis)
+      throw new Error('RPC endpoint does not match the paired private chain');
+    const header =
+      blockHash === undefined
+        ? await request('eth_getBlockByNumber', ['latest', false])
+        : await request('eth_getBlockByHash', [
+            word(blockHash, 'block hash'),
+            false,
+          ]);
+    const hash = word(header?.hash, 'block hash');
+    if (blockHash !== undefined && hash !== word(blockHash, 'block hash'))
+      throw new Error('Receipt block does not match the requested hash');
+    const height = ethQuantity(header.number);
+    async function canonical(state) {
+      // Some clients resolve a block hash to its height internally. Recheck
+      // after all reads so a reorg cannot mix policy and nonce across forks.
+      const end = await request('eth_getBlockByNumber', [header.number, false]);
+      if (
+        word(end?.hash, 'canonical block hash') !== hash ||
+        ethQuantity(end.number) !== height
+      )
+        throw new Error('Native frame block changed during account reads');
+      return state;
+    }
+    const at = { blockHash: hash, requireCanonical: true };
+    const [marker, factoryCode, implCode, code, count] = await Promise.all([
+      request('eth_getStorageAt', [bootloader, markerSlot, at]),
+      request('eth_getCode', [NATIVE_ACCOUNT_FACTORY, at]),
+      request('eth_getCode', [implementation, at]),
+      request('eth_getCode', [sender, at]),
+      request('eth_getTransactionCount', [sender, at]),
+    ]);
+    if (
+      word(marker, 'profile marker') !== canonicalMarker ||
+      keccak256(factoryCode) !== factoryHash ||
+      keccak256(implCode) !== implementationHash
+    )
+      throw new Error('Pinned native frame profile is unavailable');
+    const nonce = ethQuantity(count);
+    if (code === '0x') {
+      if (nonce !== 0n)
+        throw new Error('The counterfactual account address is occupied');
+      return canonical({
+        blockHash: hash,
+        deployed: false,
+        nonce,
+        rotation: 0n,
+        commitment: null,
+        validator: ZeroAddress,
+      });
+    }
+    if (keccak256(code) !== proxyHash)
+      throw new Error('Unexpected native account bytecode');
+    const [commitment, epoch, policy] = await Promise.all(
+      ['0x91ee7961', '0xc5dbd5a7', '0x3a5381b5'].map((data) =>
+        request('eth_call', [{ to: sender, data }, at])
+      )
+    );
+    const rotation = BigInt(word(epoch, 'owner rotation'));
+    const validator = word(policy, 'validator');
+    if (rotation >= 1n << 64n || !validator.startsWith('0x' + '00'.repeat(12)))
+      throw new Error('Malformed native account policy');
+    return canonical({
+      blockHash: hash,
+      deployed: true,
+      nonce,
+      rotation,
+      commitment: word(commitment, 'commitment'),
+      validator: getAddress('0x' + validator.slice(26)),
+    });
+  }
+
+  return {
+    readAccount,
+    async prepare(options) {
+      const profile = privateFrameAccountProfile;
+      const { sender } = prepareNativeAccountDeployment(
+        profile,
+        options.userSalt,
+        options.initialOwner
+      );
+      const observe = async (address) => {
+        const state = await readAccount(address);
+        if (state.validator !== ZeroAddress)
+          throw new Error('Account uses an installed custom validator');
+        return state;
+      };
+      const state = await observe(sender);
+      const prepared = prepareNativeAccountAction({
+        ...options,
+        state,
+        profile,
+      });
+      return {
+        review: prepared.review,
+        authorize: (callbacks) => prepared.authorize({ ...callbacks, observe }),
+        confirm: (signed, receipt) =>
+          confirmNativeAccountRotation(
+            prepared.review,
+            signed,
+            receipt,
+            readAccount
+          ),
+      };
+    },
+  };
+}
