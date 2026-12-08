@@ -95,6 +95,7 @@ export function usePrivateZksysProfile(
   const [replacements, setReplacements] = useState<string[]>([]);
   const [lookupResult, setLookupResult] = useState('');
   const [legacyId, setLegacyId] = useState('');
+  const [showEnrollment, setShowEnrollment] = useState(false);
   const saved = useRef(''),
     [loaded, setLoaded] = useState(false),
     [entries, setEntries] = useState<PrivateReceiptRef[]>([]);
@@ -124,6 +125,7 @@ export function usePrivateZksysProfile(
     owned.current?.close();
     owned.current = undefined;
     setNativeSender(undefined);
+    setShowEnrollment(false);
     running.current = false;
     setReplacements([]);
     setAccount(undefined);
@@ -204,6 +206,12 @@ export function usePrivateZksysProfile(
   return {
     fields,
     replacements,
+    canShowEnrollment: Boolean(
+      account && !fields.manifest.trim() && !showEnrollment
+    ),
+    enrollmentSender:
+      !fields.manifest.trim() && showEnrollment ? account?.sender : undefined,
+    showLegacyEnrollment: () => setShowEnrollment(true),
     sender: native
       ? nativeSender?.backup === account?.backup
         ? nativeSender?.address
@@ -240,7 +248,6 @@ export function usePrivateZksysProfile(
       Boolean(
         native &&
           !review &&
-          !ref.sealed &&
           ref.encryptedFrame &&
           ref.frame &&
           nativeSender?.backup === account?.backup &&
@@ -250,17 +257,16 @@ export function usePrivateZksysProfile(
       ),
     retry: (ref: PrivateReceiptRef) =>
       operation(async (host) => {
-        if (!account || !native || review || !ref.frame || ref.sealed) return;
+        if (!account || !native || review || !ref.frame) return;
         const rpc = pairNativeFrameNode(host, fields.manifest, fields.port);
         await retryPrivateWalletFrame(host, account, rpc, storage, ref);
+        const receipt = await rpc.lookupSaved(ref);
+        if (receipt) await storage.settled(ref);
         const records = await storage.list();
         host.current();
         setEntries(records);
-        const sealed = records.some(
-          (r) => r.id === ref.id && r.genesis === ref.genesis && r.sealed
-        );
         setLookupResult(
-          ref.id + (sealed ? ' · Included' : ' · Awaiting inclusion')
+          ref.id + (receipt ? ' · Included' : ' · Awaiting inclusion')
         );
       }),
     lookup: (ref: PrivateReceiptRef | 'legacy') =>
@@ -332,6 +338,7 @@ export function usePrivateZksysProfile(
       if (!running.current && !review) {
         setLookupResult('');
         setReceipt(undefined);
+        if (k === 'manifest') setShowEnrollment(false);
         setFields((old) => ({ ...old, [k]: v }));
       }
     },
@@ -393,7 +400,6 @@ export function usePrivateZksysProfile(
               await storage.list()
             ).flatMap((ref) =>
               ref.genesis === genesis &&
-              !ref.sealed &&
               ref.expected?.sender.toLowerCase() === sender.toLowerCase() &&
               ref.expected.rotation === rotation
                 ? [{ id: ref.id, expected: ref.expected }]
