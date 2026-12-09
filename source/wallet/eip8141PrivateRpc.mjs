@@ -202,7 +202,25 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
       review,
       signed,
       receipt,
-      readAccount
+      async (sender, blockHash) => {
+        const state = await readAccount(sender, blockHash);
+        const expectedNonce = review.nonce + (review.factory === null ? 1n : 2n);
+        if (
+          state.deployed &&
+          state.nonce > expectedNonce &&
+          state.rotation > review.rotation + 1n
+        ) {
+          // The receipt proves inclusion, but the end-of-block state cannot
+          // confirm this transaction's intermediate owner. Throw rather than
+          // settle the journal or enter the exact-resubmission path.
+          throw new Error(
+            'Transaction included in a block where the account advanced again. ' +
+              'Its owner rotation cannot be verified at this transaction position. ' +
+              'The signed record is kept; do not resend or sign it again.'
+          );
+        }
+        return state;
+      }
     );
     return { receipt, rotation, fee, action };
   }

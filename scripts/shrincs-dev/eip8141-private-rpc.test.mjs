@@ -169,6 +169,31 @@ test('private RPC obtains the deployment state, signs a reviewed spend and check
   assert.equal(stored.transactionHash, signed.id);
   assert.equal(action, '0x0');
   assert.equal(fee, 9n);
+  // A later rollover in this block is not evidence for this one's owner.
+  Object.assign(state, {
+    nonce: '0x3',
+    rotation: 2n,
+    commitment: '0x' + '35'.repeat(32),
+  });
+  await assert.rejects(
+    client.lookupSaved(saved),
+    /Transaction included.*owner rotation cannot be verified.*do not resend or sign it again/
+  );
+  // One higher counter is not sufficient to explain the mismatch.
+  state.rotation = 1n;
+  await assert.rejects(
+    client.lookupSaved(saved),
+    /Cannot reconcile native transaction at the receipt block/
+  );
+  state.rotation = 2n;
+  state.canonical = { ...header, hash: genesis };
+  await assert.rejects(client.lookupSaved(saved), /block changed/);
+  delete state.canonical;
+  Object.assign(state, {
+    nonce: '0x2',
+    rotation: 1n,
+    commitment: prepared.review.nextOwner,
+  });
   state.receipt.frameFeePaid = '0xc';
   await assert.rejects(client.lookupSaved(saved), /gas price disagree/);
   state.receipt.frameFeePaid = '0x9';
