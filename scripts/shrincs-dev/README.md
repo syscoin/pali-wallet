@@ -24,6 +24,31 @@ They persist an encrypted recovery backup before revealing a fresh address.
 Short-signature reservations live only in the original signing host.
 These development profiles use SHA-256 SHRINCS throughout.
 
+The WASM build applies a separate prefix-cache patch after the grinding-vector
+correction. It reuses only the SHA-256 state for `PK.seed || zero(48)` within a
+single key generation, signing, or verification call. The compression function,
+domain separation, key derivation, public keys and signature bytes are unchanged.
+The frame worker also retains at most three openings in memory (birth plus two
+recent rotations). An opening is only metadata for review; authorization still
+requires the matching fresh signer and the existing one-use slot reservation.
+
+Build with Rust 1.97.1 and its `wasm32-unknown-unknown` target. After a WASM change,
+regenerate the committed signer and embedded payment worker, update the signer
+hash pins, and regenerate the mobile HTML:
+
+```sh
+export RUSTUP_TOOLCHAIN=1.97.1
+sh scripts/shrincs-dev/build.sh scripts/shrincs-dev/signer.rs scripts/shrincs-dev/private-signer.wasm
+sh scripts/shrincs-dev/build-worker.sh
+node scripts/shrincs-dev/build-fresh-native.cjs
+node scripts/shrincs-dev/check.mjs scripts/shrincs-dev/private-signer.wasm
+node scripts/shrincs-dev/frame-opening-cache.test.mjs
+```
+
+Use `node scripts/shrincs-dev/compare-wasm.mjs OLD.wasm NEW.wasm 15` for paired
+synthetic differential checks and timing. The results measure WASM operations
+only, not end-to-end wallet or hardware-device latency.
+
 ## EIP-8141 development payment template
 
 The same command tests two type-`0x06` wire transactions against ethereum/EIPs
