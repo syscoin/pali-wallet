@@ -31,7 +31,9 @@ and account. There is no fallback to `personal_sign`, ECDSA or ERC-1271.
 - Pali Mobile uses the same contract with an explicitly approved
   WalletConnect method for the selected imported payment account. A successful
   pairing is not enough: the sign-in request must be live and have a
-  WalletConnect-verified HTTPS origin matching its session. A changed grant,
+  WalletConnect-verified HTTPS origin matching its session. Set the SDK
+  request TTL explicitly to 300 seconds. The wallet enforces the shorter
+  signed challenge deadline. A changed grant,
   lock, network, account or expired request retires consent. The isolated
   native worker accepts only the purpose-bound 5,777-byte stateless proof.
 - Do not advertise on production networks until the matching native SHRINCS

@@ -300,6 +300,7 @@ test('direct and WalletConnect send identical typed requests, only if that accou
   grant.methods = [PALI_PQ_SIGN_IN];
   assert.deepEqual(await requestPqSignIn(wc, evm, now), evmProof);
   assert.deepEqual(wire.request, direct);
+  assert.equal(wire.expiry, 300);
   grant.accounts = [evm.chainId + ':0x' + 'aa'.repeat(20)];
   await assert.rejects(requestPqSignIn(wc, evm, now));
 });

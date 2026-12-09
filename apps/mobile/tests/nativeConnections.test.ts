@@ -6792,11 +6792,11 @@ for (const windowAccount of [false, true]) test(`a connected regtest imported ${
   const seed = '7d'.repeat(48), backup = encodeRegtestShrincsBackup(Buffer.from(seed, 'hex'));
   const profile = async (secret: string) => regtestShrincsPaymentOpening(REGTEST_SHRINCS_GENESIS, (await regtestShrincsPaymentInWorker(secret)).publicKey);
   const root = await profile(seed), baseAddress = sentryP2MRAddress(root.scriptPubKey.slice(4), 'bcrt');
-  const childSeed = (branch: 0 | 1) => Buffer.from(decodeRegtestShrincsBackup(
-    deriveP2MRPaymentChildBackup(backup, REGTEST_SHRINCS_GENESIS, branch, 0))).toString('hex');
-  const signerSeed = windowAccount ? childSeed(0) : seed;
+  const childSeed = async (branch: 0 | 1) => Buffer.from(decodeRegtestShrincsBackup(
+    await deriveP2MRPaymentChildBackup(backup, REGTEST_SHRINCS_GENESIS, branch, 0))).toString('hex');
+  const signerSeed = windowAccount ? await childSeed(0) : seed;
   const receive = windowAccount ? await profile(signerSeed) : root;
-  const change = windowAccount ? await profile(childSeed(1)) : undefined;
+  const change = windowAccount ? await profile(await childSeed(1)) : undefined;
   const watchDescriptor = change && `p2mrw1:${REGTEST_SHRINCS_GENESIS}:0:0:${receive.scriptPubKey.slice(4)}:${change.scriptPubKey.slice(4)}`;
   const address = sentryP2MRAddress(receive.scriptPubKey.slice(4), 'bcrt');
   const { publicKey } = await regtestShrincsPaymentInWorker(signerSeed);

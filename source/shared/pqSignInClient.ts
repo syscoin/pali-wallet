@@ -1,5 +1,6 @@
 import {
   PALI_PQ_SIGN_IN,
+  PQ_SIGN_IN_MAX_AGE_SECONDS,
   readPqSignInProof,
   readPqSignInChallenge,
   type PqSignInChallenge,
@@ -60,6 +61,9 @@ export async function requestPqSignIn(
   const proof = await connection.request({
     topic,
     chainId: challenge.chainId,
+    // Sign Client's minimum TTL is five minutes. The wallet still enforces
+    // the earlier signed challenge deadline, including a challenge already in flight.
+    expiry: PQ_SIGN_IN_MAX_AGE_SECONDS,
     request,
   });
   if (identity() !== topic) throw new Error('WalletConnect session changed');
