@@ -19,6 +19,8 @@ import {
 import { checkPrivateReceipt } from '../../scripts/shrincs-dev/payment-receipt.mjs';
 import { boundedStreamResponseText } from '../shared/boundedHttp.ts';
 
+import type { FrameSignerOptions } from './privateFreshCapability';
+import type { PrivateFrameSlots } from './privateFrameSlots';
 import type { RunSentryCrypto } from './sentryCryptoJobs.ts';
 
 const profile = 'shrincs-private-v1',
@@ -41,7 +43,11 @@ export type PrivateNativePost = (
   body: string
 ) => Promise<{ auth: string; raw: string }>;
 export type PrivateWalletHost = {
-  createFresh?: (password: string) => Promise<Fresh>;
+  createFresh?: (
+    password: string,
+    options?: FrameSignerOptions
+  ) => Promise<Fresh>;
+  frameSlots?: PrivateFrameSlots;
   crypto: Crypto;
   current: () => void;
   fetch: typeof fetch;
@@ -247,8 +253,15 @@ export async function unlockPrivateProfile(
   let live: Fresh | undefined;
   const retire = () => live?.close();
   try {
-    if (!backup && host.createFresh) {
-      live = await host.createFresh(password);
+    if (
+      host.createFresh &&
+      (!backup || (await host.frameSlots?.isEnrolled(backup)))
+    ) {
+      host.current();
+      live = await host.createFresh(password, {
+        backup: backup || undefined,
+        slots: host.frameSlots,
+      });
       host.current();
       host.signal?.addEventListener('abort', retire, { once: true });
     }
@@ -286,6 +299,11 @@ export async function unlockPrivateProfile(
     }
     return {
       ...account,
+      async noteCanonicalFrameOwner(rotation: number) {
+        host.current();
+        await host.frameSlots?.observe(account.backup, rotation);
+        host.current();
+      },
       sealFrame: cipher.sealFrame,
       openFrame: cipher.openFrame,
       close() {

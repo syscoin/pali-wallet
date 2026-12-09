@@ -9,6 +9,7 @@ import {
 } from '../../scripts/shrincs-dev/payment-frame.mjs';
 
 import { prepareNativeAccountAction } from './eip8141NativeAccount.mjs';
+import { frameSlotSize } from './privateFrameSlots.ts';
 import { privateFrameAccountProfile } from './eip8141PrivateRpc.mjs';
 import { generateFreshP2mrHost, type FreshP2mrChannel } from './freshP2mrHost';
 
@@ -28,11 +29,18 @@ type Core = {
 let modulePromise: Promise<WebAssembly.Module> | undefined,
   root: Uint8Array | undefined,
   used = 0,
-  created = false;
+  created = false,
+  restored = false;
 const signers = new Map<string, Core>();
-let frameSigner: { core: Core; rotation: number } | undefined;
+let lastFrameUse: { rotation: number; index: number } | undefined;
 let reservation:
-  | { core: Core; digest: string; length: number; token: string }
+  | {
+      core: Core;
+      digest: string;
+      length: number;
+      token: string;
+      frame?: { rotation: number; index: number };
+    }
   | undefined;
 function ensure(value: unknown): asserts value {
   if (!value) throw Error('Invalid retained private signer request.');
@@ -66,13 +74,9 @@ async function core(n: number, portable = false, frame = false) {
 }
 async function opening(n: number, frame: boolean) {
   ensure(root);
-  // Looking up a successor during review must not retire the current leaf allocator.
-  const currentFrame =
-    frame && frameSigner?.rotation === n ? frameSigner : undefined;
-  const c = currentFrame?.core ?? (await core(n, frame || n > 2, frame));
-  let nextSignatureBytes = c.next_signature_length();
-  if (frame && n > (frameSigner?.rotation ?? -1)) nextSignatureBytes = 548;
-  if (!frame && used >= 3) nextSignatureBytes = 5777;
+  const c = await core(n, frame || restored || n > 2, frame);
+  const nextSignatureBytes =
+    !frame && used >= 3 ? 5777 : c.next_signature_length();
   return {
     nextSignatureBytes,
     publicKey: hexlify(new Uint8Array(c.memory.buffer, c.public_key(), 48)),
@@ -99,31 +103,47 @@ async function handle(m: any) {
     return payment.sign(m.digest);
   }
 
-  if (m.op === 'create') {
+  if (m.op === 'create' || m.op === 'restore') {
     ensure(!created && typeof m.password === 'string');
     created = true;
+    restored = m.op === 'restore';
+    if (restored)
+      ensure(typeof m.backup === 'string' && /^[0-9a-f]{216}$/.test(m.backup));
     const pass = toUtf8Bytes(m.password);
-    ensure(pass.length >= 16 && pass.length <= 4096);
-    root = random(48);
-    const salt = random(32),
-      iv = random(12);
-    const derived = getBytes(await scrypt(pass, salt, 16384, 8, 1, 32));
-    pass.fill(0);
-    const sealed = gcm(derived, iv, toUtf8Bytes(profile)).encrypt(root);
-    derived.fill(0);
-    return hexlify(concat([salt, iv, new Uint8Array(sealed)])).slice(2);
+    try {
+      ensure(pass.length >= 16 && pass.length <= 4096);
+      const backup = restored ? getBytes('0x' + m.backup) : undefined;
+      const salt = backup?.slice(0, 32) ?? random(32);
+      const iv = backup?.slice(32, 44) ?? random(12);
+      const derived = getBytes(await scrypt(pass, salt, 16384, 8, 1, 32));
+      try {
+        const cipher = gcm(derived, iv, toUtf8Bytes(profile));
+        if (backup) {
+          root = cipher.decrypt(backup.slice(44));
+          return m.backup;
+        }
+        root = random(48);
+        return hexlify(concat([salt, iv, cipher.encrypt(root)])).slice(2);
+      } finally {
+        derived.fill(0);
+      }
+    } finally {
+      pass.fill(0);
+    }
   }
   ensure(root);
   if (m.op === 'owner' || m.op === 'frameOwner')
     return opening(m.rotation, m.op === 'frameOwner');
   if (m.op === 'reserveFrame') {
     reservation = undefined;
-    const { review, userSalt } = m;
+    const { review, userSalt, index } = m;
+    const expectedLength = frameSlotSize(index);
     const n = Number(frameAmount(review.rotation));
     ensure(Number.isSafeInteger(n) && n >= 0 && n < Number.MAX_SAFE_INTEGER);
     const owner = await opening(n, true);
     const initialOwner = n === 0 ? owner : await opening(0, true);
     const nextOwner = await opening(n + 1, true);
+    ensure(owner.publicKey !== nextOwner.publicKey);
     const deployed = review.factory === null;
     const frameNames = deployed
       ? ['proof', 'verify', 'rotate', 'send']
@@ -158,7 +178,7 @@ async function handle(m: any) {
         tip: frameAmount(review.tip),
       },
       limits,
-      signatureBytes: owner.nextSignatureBytes,
+      signatureBytes: expectedLength,
       action: { ...review.action, value: frameAmount(review.action.value) },
     }).review;
     // The mobile bridge transports JSON. Rebuild the approved transaction from
@@ -166,21 +186,28 @@ async function handle(m: any) {
     ensure(
       checked.signingHash === review.signingHash &&
         checked.sender === review.sender &&
+        checked.currentOwner === review.currentOwner &&
         checked.nextOwner === review.nextOwner &&
         checked.signatureBytes === review.signatureBytes
     );
-    // Keep one frame key's allocator. A reorg to any retired rotation can only
-    // use its stateless signer, even after the previous leaf state is discarded.
-    if (!frameSigner || n > frameSigner.rotation) {
-      frameSigner = { rotation: n, core: await core(n, false, true) };
+    // The host commits this exact index before handing out the token.
+    // Skip the previous leaves inside this fresh, isolated WASM instance.
+    const c = await core(n, index === null, true);
+    if (index !== null) {
+      for (let i = 0; i < index; i++)
+        ensure(c.reserve_signature() === frameSlotSize(i));
     }
-    const c =
-      frameSigner.rotation === n ? frameSigner.core : await core(n, true, true);
     const length = c.reserve_signature();
     ensure(length === checked.signatureBytes);
     const token = hexlify(random(32));
     const digest = checked.signingHash.slice(2);
-    reservation = { core: c, token, digest, length };
+    reservation = {
+      core: c,
+      token,
+      digest,
+      length,
+      ...(index === null ? {} : { frame: { rotation: n, index } }),
+    };
     return { token, digest, length };
   }
   if (m.op === 'reserve') {
@@ -193,7 +220,7 @@ async function handle(m: any) {
         m.tx.chainId === BigInt(31337) &&
         m.tx.nonce === BigInt(n)
     );
-    const portable = n > 2 || used >= 3;
+    const portable = restored || n > 2 || used >= 3;
     const c = await core(n, portable);
     const pk = hexlify(new Uint8Array(c.memory.buffer, c.public_key(), 48));
     ensure(pk === m.publicKey);
@@ -223,6 +250,15 @@ async function handle(m: any) {
     ensure(r && m.token === r.token);
     reservation = undefined;
     ensure(m.digest === r.digest);
+    if (r.frame) {
+      ensure(
+        !lastFrameUse ||
+          r.frame.rotation > lastFrameUse.rotation ||
+          (r.frame.rotation === lastFrameUse.rotation &&
+            r.frame.index > lastFrameUse.index)
+      );
+      lastFrameUse = r.frame;
+    }
     new Uint8Array(r.core.memory.buffer).set(
       getBytes('0x' + r.digest),
       r.core.input()

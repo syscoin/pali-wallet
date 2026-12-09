@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { pairOrdinaryProfile, usesOrdinaryNode } from './ordinaryZksysProfile';
 import {
+  lookupPrivateWalletFrame,
   privateWalletFrameAddress,
   retryPrivateWalletFrame,
 } from './privateFrameSigning';
@@ -96,7 +97,8 @@ export function usePrivateZksysProfile(
     legacy(): Promise<string | undefined>;
     list(): Promise<PrivateReceiptRef[]>;
     read(): Promise<string | undefined>;
-    save(backup: string): Promise<void>;
+    save(backup: string, locallyGenerated?: boolean): Promise<void>;
+    frameSlots?: import('./privateFrameSlots').PrivateFrameSlots;
   } & ReturnType<typeof privateReceiptJournal>
 ) {
   const [fields, setFields] = useState<PrivateFields>(empty),
@@ -187,7 +189,12 @@ export function usePrivateZksysProfile(
     try {
       const host = await ports();
       current();
-      await fn({ ...host, current, signal: lifetime.current.signal });
+      await fn({
+        ...host,
+        frameSlots: storage.frameSlots,
+        current,
+        signal: lifetime.current.signal,
+      });
       current();
     } catch (e) {
       if (generation.current === token)
@@ -328,7 +335,12 @@ export function usePrivateZksysProfile(
         if (!account || !canUseFrameRecord(ref)) return;
         const rpc = pairNativeFrameNode(host, fields.manifest, fields.port);
         await retryPrivateWalletFrame(host, account, rpc, storage, ref);
-        const included = await rpc.lookupSaved(ref);
+        const included = await lookupPrivateWalletFrame(
+          host,
+          account,
+          rpc,
+          ref
+        );
         if (included) await storage.settled(ref);
         const records = await storage.list();
         host.current();
@@ -350,7 +362,12 @@ export function usePrivateZksysProfile(
             ref.frame.sender.toLowerCase()
           )
             throw Error('Unlock the wallet that authorized this frame.');
-          const result = await rpc.lookupSaved(ref);
+          const result = await lookupPrivateWalletFrame(
+            host,
+            account,
+            rpc,
+            ref
+          );
           if (result) await storage.settled(ref);
           const records = await storage.list();
           host.current();
@@ -443,7 +460,7 @@ export function usePrivateZksysProfile(
         try {
           host.current();
           if (!saved.current) {
-            await storage.save(a.backup);
+            await storage.save(a.backup, create && !!host.createFresh);
             saved.current = a.backup;
           }
           host.current();

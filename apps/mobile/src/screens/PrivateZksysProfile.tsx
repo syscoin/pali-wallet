@@ -3,6 +3,7 @@ import {
   localPaymentLock,
   privateReceiptJournal,
 } from '../../../../source/wallet/privateReceiptJournal';
+import { privateFrameSlots } from '../../../../source/wallet/privateFrameSlots';
 import React from 'react';
 import { usePrivateFreshSigner } from '../crypto/usePrivateFreshSigner';
 import * as SecureStore from 'expo-secure-store';
@@ -21,8 +22,19 @@ const storeKey = 'privateZksysEncryptedAccount.v1';
 const prefs = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
-let registering = false;
+const localLock = localPaymentLock();
+// Independent from the decrypted WebView signer and from restorable disk
+// storage. Lock/unmount closes the signer, not this process-local ledger.
+let frameRecord: string | null = null;
+const frameSlots = privateFrameSlots({
+  read: async () => frameRecord,
+  write: async (value) => {
+    frameRecord = value;
+  },
+  lock: (task) => localLock(storeKey + '.frame-slots', task),
+});
 const storage = {
+  frameSlots,
   legacy: async () =>
     (await SecureStore.getItemAsync(storeKey + '.lastId')) ?? undefined,
   async read() {
@@ -34,17 +46,16 @@ const storage = {
     (key) => AsyncStorage.getItem(key),
     localPaymentLock()
   ),
-  async save(value: string) {
-    if (registering) throw Error('Another profile is being enrolled.');
-    registering = true;
-    try {
+  async save(value: string, locallyGenerated = false) {
+    await localLock(storeKey, async () => {
       const prior = await SecureStore.getItemAsync(storeKey);
       if (prior && prior !== value)
         throw Error('Another private profile is already enrolled.');
-      await SecureStore.setItemAsync(storeKey, value, prefs);
-    } finally {
-      registering = false;
-    }
+      if (!prior) {
+        await SecureStore.setItemAsync(storeKey, value, prefs);
+        if (locallyGenerated) await frameSlots.save(value, true);
+      }
+    });
   },
 };
 const ports = async () => ({

@@ -9,6 +9,7 @@ import { encodeBase64, toUtf8Bytes } from 'ethers';
 import {
   createRetainedPrivateSigner,
   type PrivateChannel,
+  type FrameSignerOptions,
 } from '../../../../source/wallet/privateFreshCapability';
 import { privateFreshUri } from './privateFreshPage.generated';
 
@@ -110,8 +111,8 @@ export function usePrivateFreshSigner(ownedPrompt: () => boolean = noPrompt) {
     />
   ) : null;
   const createFresh = useCallback(
-    async (password: string) =>
-      createRetainedPrivateSigner(password, await open()),
+    async (password: string, options?: FrameSignerOptions) =>
+      createRetainedPrivateSigner(password, await open(), options),
     [open]
   );
   const createP2mr = useCallback(

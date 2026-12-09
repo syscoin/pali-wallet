@@ -31,6 +31,7 @@ import {
   recipient as frameRecipient,
   block as frameBlock,
 } from '../../../scripts/shrincs-dev/eip8141-rpc-fixture.mjs';
+import { privateFrameSlots } from '../../../source/wallet/privateFrameSlots.ts';
 import { createRetainedPrivateSigner } from '../../../source/wallet/privateFreshCapability.ts';
 import {
   preparePrivateOwnerSignature,
@@ -53,9 +54,21 @@ try {
   const { channel: frameChannel, calls: frameCalls } = await openFreshChannel(
     browser
   );
-  const frameHost = await createRetainedPrivateSigner(password, frameChannel);
-  const liveFrame = await unlockPrivateProfile(
-    { ...host, createFresh: async () => frameHost },
+  let installedFrame: string | null = null;
+  const allocationLock = localPaymentLock();
+  const frameSlots = privateFrameSlots({
+    read: async () => installedFrame,
+    write: async (value) => {
+      installedFrame = value;
+    },
+    lock: (task) => allocationLock('frame-allocator', task),
+  });
+  let frameHost = await createRetainedPrivateSigner(password, frameChannel, {
+    slots: frameSlots,
+  });
+  await frameSlots.save(frameHost.backup, true);
+  let liveFrame = await unlockPrivateProfile(
+    { ...host, frameSlots, createFresh: async () => frameHost },
     password,
     ''
   );
@@ -133,6 +146,48 @@ try {
   const signedFrame = await planned.authorize(
     (r) => r.sender === nativeAddress && r.action.value === 1n
   );
+  const storedFrameBackup = liveFrame.backup;
+  const originalFrameKey = (await liveFrame.frameOwner(0)).publicKey;
+  liveFrame.close();
+  const resumed = await openFreshChannel(browser);
+  liveFrame = await unlockPrivateProfile(
+    {
+      ...host,
+      frameSlots,
+      createFresh: async (pass, options) => {
+        frameHost = await createRetainedPrivateSigner(
+          pass,
+          resumed.channel,
+          options
+        );
+        return frameHost;
+      },
+    },
+    password,
+    storedFrameBackup
+  );
+  assert.equal((await liveFrame.frameOwner(0)).publicKey, originalFrameKey);
+  assert.equal((await liveFrame.frameOwner(0)).nextSignatureBytes, 564);
+  const falseRotation = privateRpc({
+    deployed: true,
+    nonce: '0x2',
+    rotation: 1n,
+    commitment: '0x' + '7e'.repeat(32),
+  });
+  await assert.rejects(
+    preparePrivateWalletFrame(host, liveFrame, falseRotation.client, intent),
+    /Owner opening does not match/
+  );
+  assert.equal((await liveFrame.frameOwner(0)).nextSignatureBytes, 564);
+
+  assert.equal(
+    (await recoveredFrame.frameOwner(0)).publicKey,
+    originalFrameKey
+  );
+  assert.equal(
+    'nextSignatureBytes' in (await recoveredFrame.frameOwner(0)),
+    false
+  );
   Object.assign(pair.state, {
     deployed: true,
     nonce: '0x2',
@@ -182,7 +237,7 @@ try {
   const oldSlot = await frameHost.reserveFrame(ZeroHash, reorg.review);
   assert.equal(oldSlot.length, 5777);
   assert.equal((await frameHost.sign(oldSlot)).length, 5777 * 2);
-  assert.equal((await frameHost.owner(0)).nextSignatureBytes, 548);
+  assert.equal((await frameHost.owner(0)).nextSignatureBytes, 5777);
   {
     // Keep all three competitors pending while exercising the real signing page.
     const poolState = privateRpc({
@@ -256,12 +311,19 @@ try {
     assert.equal(speedUp.review.signatureBytes, 564);
     assert.deepEqual(speedUp.review.action, original.review.action);
     const staleCancel = await preparePrivateFrameReplacement(
-      host, liveFrame, poolRpc, familyJournal, source, 'cancel',
+      host,
+      liveFrame,
+      poolRpc,
+      familyJournal,
+      source,
+      'cancel',
       { maxFee: 3000000000n, tip: 3n }
     );
     const spedUp = await speedUp.submit(familyJournal, () => true);
     await assert.rejects(
-      staleCancel.submit(familyJournal, () => assert.fail('stale candidate reached signing')),
+      staleCancel.submit(familyJournal, () =>
+        assert.fail('stale candidate reached signing')
+      ),
       /already uses this rotation/
     );
     const cancel = await preparePrivateFrameReplacement(
@@ -406,7 +468,7 @@ try {
   assert.equal(included?.fee, 800920n);
   await openJournal().settled(reopened);
   assert.equal((await openJournal().list())[0]?.sealed, true);
-  assert.deepEqual(frameCalls, []);
+  assert.deepEqual([...frameCalls, ...resumed.calls], []);
   console.log(
     'Private frame custody verified a 548-byte fresh authorization and a 5777-byte restored authorization at the same native address; the altered review used no fresh leaf.'
   );

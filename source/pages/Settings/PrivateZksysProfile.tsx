@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { runBackgroundPaymentWorker } from '../../utils/sentry/backgroundPaymentWorker';
 import { createFreshPrivateSigner } from '../../wallet/privateFreshClient';
+import { privateFrameSlots } from '../../wallet/privateFrameSlots';
 import { privateReceiptJournal } from '../../wallet/privateReceiptJournal';
 import {
   privateLabels,
@@ -13,7 +14,17 @@ import {
 const storeKey = 'privateZksysEncryptedAccount.v1';
 const read = async (k: string) =>
   (await chrome.storage.local.get(k))[k] as string | undefined;
+// Browser-session memory, shared by every extension page. Never trust disk
+// snapshots or synced wallet data to establish unused one-time indexes.
+const frameSlotKey = storeKey + '.session-frame-slots';
+const frameSlots = privateFrameSlots({
+  read: async () =>
+    (await chrome.storage.session.get(frameSlotKey))[frameSlotKey] ?? null,
+  write: (value) => chrome.storage.session.set({ [frameSlotKey]: value }),
+  lock: async (task) => await navigator.locks.request(frameSlotKey, task),
+});
 const storage = {
+  frameSlots,
   legacy: () => read(storeKey + '.lastId'),
   read: () => read(storeKey),
   ...privateReceiptJournal(
@@ -24,12 +35,15 @@ const storage = {
     async (key) => localStorage.getItem(key),
     async (key, task) => await navigator.locks.request(key, task)
   ),
-  async save(value: string) {
+  async save(value: string, locallyGenerated = false) {
     await navigator.locks.request(storeKey, async () => {
       const prev = await read(storeKey);
       if (prev && prev !== value)
         throw Error('Another private profile is already enrolled.');
-      await chrome.storage.local.set({ [storeKey]: value });
+      if (!prev) {
+        await chrome.storage.local.set({ [storeKey]: value });
+        if (locallyGenerated) await frameSlots.save(value, true);
+      }
     });
   },
 };

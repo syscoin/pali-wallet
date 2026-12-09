@@ -1,5 +1,7 @@
 import { ZeroHash, dataSlice, hexlify } from 'ethers';
 
+import { ownerCommitment } from '../../scripts/shrincs-dev/payment-frame.mjs';
+
 import { prepareNativeAccountDeployment } from './eip8141NativeAccount.mjs';
 import {
   privateFrameAccountProfile,
@@ -87,6 +89,10 @@ async function prepareFrame(
     signatureBytes,
   });
   host.current();
+  // prepare binds the local key to the actual owner at a canonical block.
+  // Quoting a possible successor or receiving a pool ID does not do this.
+  await account.noteCanonicalFrameOwner?.(Number(prepared.review.rotation));
+  host.current();
   const approval: PrivateFrameApproval = {
     sender,
     deployment: prepared.review.factory !== null,
@@ -103,8 +109,19 @@ async function prepareFrame(
   };
   const wallet = {
     review: prepared.review,
-    confirm: prepared.confirm,
-    lookup: prepared.lookup,
+    async confirm(...args: Parameters<typeof prepared.confirm>) {
+      const rotation = await prepared.confirm(...args);
+      host.current();
+      await account.noteCanonicalFrameOwner?.(Number(rotation));
+      return rotation;
+    },
+    async lookup(...args: Parameters<typeof prepared.lookup>) {
+      const result = await prepared.lookup(...args);
+      host.current();
+      if (result)
+        await account.noteCanonicalFrameOwner?.(Number(result.rotation));
+      return result;
+    },
     broadcast: (
       signed: Awaited<ReturnType<typeof prepared.authorize>>,
       saveSigned: (record: typeof signed) => Promise<void>
@@ -324,6 +341,29 @@ export async function preparePrivateFrameReplacement(
   };
 }
 
+export async function lookupPrivateWalletFrame(
+  host: PrivateWalletHost,
+  account: PrivateWalletAccount,
+  rpc: Rpc,
+  ref: PrivateReceiptRef
+) {
+  const result = await rpc.lookupSaved(ref);
+  host.current();
+  if (result && ref.frame) {
+    const rotation = Number(result.rotation);
+    if (!Number.isSafeInteger(rotation) || rotation < 1)
+      throw Error('Unsupported private wallet key rotation.');
+    const owner = await account.frameOwner(rotation);
+    if (
+      ownerCommitment(31337n, result.rotation, owner.salt, owner.publicKey) !==
+      ref.frame.successor
+    )
+      throw Error('Confirmed frame successor differs from this wallet.');
+    await account.noteCanonicalFrameOwner?.(rotation);
+  }
+  return result;
+}
+
 export async function retryPrivateWalletFrame(
   host: PrivateWalletHost,
   account: PrivateWalletAccount,
@@ -345,7 +385,7 @@ export async function retryPrivateWalletFrame(
     [ref.id, ...(approval.replaces ?? [])],
     async () => {
       host.current();
-      if (await rpc.lookupSaved(saved)) {
+      if (await lookupPrivateWalletFrame(host, account, rpc, saved)) {
         host.current();
         await journal.settled(saved);
         return saved.id;
