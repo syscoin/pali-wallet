@@ -3,12 +3,14 @@ import {
   localPaymentLock,
   privateReceiptJournal,
 } from '../../../../source/wallet/privateReceiptJournal';
+import { privateFrameSlots } from '../../../../source/wallet/privateFrameSlots';
 import React from 'react';
 import { usePrivateFreshSigner } from '../crypto/usePrivateFreshSigner';
 import * as SecureStore from 'expo-secure-store';
-import { AppState, TextInput } from 'react-native';
+import { AppState, Platform, TextInput } from 'react-native';
 import {
   privateLabels,
+  frameReplacementLabels,
   usePrivateZksysProfile,
   type PrivateFields,
 } from '../../../../source/wallet/usePrivateZksysProfile';
@@ -20,8 +22,21 @@ const storeKey = 'privateZksysEncryptedAccount.v1';
 const prefs = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
-let registering = false;
+const localLock = localPaymentLock();
+// Only iOS has a device-local write acknowledgment for these one-time slots.
+// Android SecureStore can resolve even if its preferences commit failed.
+// Android and web must never grant compact signing via this adapter.
+const frameSlotKey = storeKey + '.local-frame-slots.v1';
+const frameSlots =
+  Platform.OS === 'ios'
+    ? privateFrameSlots({
+        read: () => SecureStore.getItemAsync(frameSlotKey, prefs),
+        write: (value) => SecureStore.setItemAsync(frameSlotKey, value, prefs),
+        lock: (task) => localLock(frameSlotKey, task),
+      })
+    : undefined;
 const storage = {
+  frameSlots,
   legacy: async () =>
     (await SecureStore.getItemAsync(storeKey + '.lastId')) ?? undefined,
   async read() {
@@ -33,17 +48,17 @@ const storage = {
     (key) => AsyncStorage.getItem(key),
     localPaymentLock()
   ),
-  async save(value: string) {
-    if (registering) throw Error('Another profile is being enrolled.');
-    registering = true;
-    try {
+  async save(value: string, locallyGenerated = false) {
+    await localLock(storeKey, async () => {
       const prior = await SecureStore.getItemAsync(storeKey);
       if (prior && prior !== value)
         throw Error('Another private profile is already enrolled.');
-      await SecureStore.setItemAsync(storeKey, value, prefs);
-    } finally {
-      registering = false;
-    }
+      if (!prior) {
+        if (!locallyGenerated) await frameSlots?.save(value, false);
+        await SecureStore.setItemAsync(storeKey, value, prefs);
+        if (locallyGenerated) await frameSlots?.save(value, true);
+      }
+    });
   },
 };
 const ports = async () => ({
@@ -113,7 +128,19 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
           <Text selectable>Encrypted backup {s.account.backup}</Text>
           {s.review ? (
             <>
-              <Text>Review private payment</Text>
+              <Text>
+                {s.reviewedReplacement
+                  ? frameReplacementLabels[s.reviewedReplacement.kind].review
+                  : 'Review private payment'}
+              </Text>
+              {s.reviewedReplacement && (
+                <Text>
+                  {
+                    frameReplacementLabels[s.reviewedReplacement.kind]
+                      .description
+                  }
+                </Text>
+              )}
               {Object.entries(s.review.summary).map(([k, v]) => (
                 <Text key={k}>
                   {k} {v}
@@ -127,19 +154,42 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
                     {s.replacements.join(', ')}
                   </Text>
                   {action(
-                    'Approve replacement payment',
+                    s.reviewedReplacement
+                      ? frameReplacementLabels[s.reviewedReplacement.kind]
+                          .approve
+                      : 'Approve replacement payment',
                     () => void s.confirm(true)
                   )}
                 </>
               ) : (
                 action('Approve payment', () => void s.confirm())
               )}
-              {action('Cancel', s.cancel)}
+              {action(
+                s.reviewedReplacement ? 'Discard review' : 'Cancel',
+                s.cancel
+              )}
             </>
           ) : (
             <>
+              {s.replacementDraft && (
+                <>
+                  <Text>
+                    {
+                      frameReplacementLabels[s.replacementDraft.kind]
+                        .description
+                    }
+                  </Text>
+                  <Text>Signed payment {s.replacementDraft.selected.id}</Text>
+                </>
+              )}
               {s.connectionFields.map(field)}
-              {action('Review payment', () => void s.prepare())}
+              {action(
+                s.replacementDraft
+                  ? frameReplacementLabels[s.replacementDraft.kind].review
+                  : 'Review payment',
+                () => void s.prepare()
+              )}
+              {s.replacementDraft && action('Back to payments', s.cancel)}
             </>
           )}
           {action('Refresh signed payments', () => void s.refresh())}
@@ -163,6 +213,16 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
                   : 'ID only'}
               </Text>
               {action('Check stored receipt', () => void s.lookup(ref))}
+              {s.canReplace(ref) && (
+                <>
+                  {action('Speed up payment', () =>
+                    s.beginReplacement(ref, 'speed-up')
+                  )}
+                  {action('Cancel payment', () =>
+                    s.beginReplacement(ref, 'cancel')
+                  )}
+                </>
+              )}
               {s.canRetry(ref) &&
                 action(
                   ref.sealed

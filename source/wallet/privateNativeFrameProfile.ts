@@ -1,8 +1,15 @@
 import { getAddress } from 'ethers';
 
 import { pairPrivateFrameRpc } from './eip8141PrivateRpc.mjs';
-import { preparePrivateWalletFrame } from './privateFrameSigning.ts';
+import {
+  preparePrivateFrameReplacement,
+  preparePrivateWalletFrame,
+} from './privateFrameSigning.ts';
 import { privateLoopbackRpc } from './privateLoopbackRpc.ts';
+import type {
+  privateReceiptJournal,
+  PrivateReceiptRef,
+} from './privateReceiptJournal.ts';
 import type {
   PrivateWalletAccount,
   PrivateWalletHost,
@@ -78,25 +85,69 @@ export async function reviewPrivateFramePayment(
       send: { execution: BigInt(120000), state: BigInt(250000) },
     },
   });
-  const review = prepared.review;
   return {
     kind: 'native-frame' as const,
+    summary: frameSummary(rpc.genesis, prepared.review),
+    prepared,
+  };
+}
+
+export async function reviewPrivateFrameReplacement(
+  host: PrivateWalletHost,
+  account: PrivateWalletAccount,
+  fields: { feeCap: string; manifest: string; port: string; tip: string },
+  journal: ReturnType<typeof privateReceiptJournal>,
+  selected: Pick<PrivateReceiptRef, 'genesis' | 'id'>,
+  kind: 'speed-up' | 'cancel'
+) {
+  const rpc = pairNativeFrameNode(host, fields.manifest, fields.port);
+  const prepared = await preparePrivateFrameReplacement(
+    host,
+    account,
+    rpc,
+    journal,
+    selected,
+    kind,
+    { maxFee: integer(fields.feeCap), tip: integer(fields.tip) }
+  );
+  const { replacement } = prepared;
+  return {
+    kind: 'native-frame-replacement' as const,
+    replacement,
     summary: {
-      genesis: rpc.genesis,
-      sender: review.sender,
-      recipient: review.action.target,
-      amount: review.action.value.toString(),
-      calldata: review.action.data,
-      totalFeeCap: review.maxFee.toString(),
-      priorityFeePerGas: review.tip.toString(),
-      nonce: review.nonce.toString(),
-      rotation: review.rotation.toString(),
-      successor: review.nextOwner,
-      executionAndStateGas: review.gasBudgets
-        .map((frame) => frame.executionGas + '/' + frame.stateGas)
-        .join(', '),
-      signingHash: review.signingHash,
+      originalTransaction: replacement.originalId,
+      ...(kind === 'cancel' && {
+        originalRecipient: replacement.originalAction.target,
+        originalAmount: replacement.originalAction.value.toString(),
+        originalCalldata: replacement.originalAction.data,
+      }),
+      previousTotalFeeCap: replacement.previousMaxFee.toString(),
+      previousPriorityFeePerGas: replacement.previousTip.toString(),
+      ...frameSummary(rpc.genesis, prepared.review),
     },
     prepared,
+  };
+}
+
+function frameSummary(
+  genesis: string,
+  review: Awaited<ReturnType<typeof preparePrivateWalletFrame>>['review']
+) {
+  return {
+    genesis,
+    sender: review.sender,
+    recipient: review.action.target,
+    amount: review.action.value.toString(),
+    calldata: review.action.data,
+    signatureBytes: review.signatureBytes.toString(),
+    totalFeeCap: review.maxFee.toString(),
+    priorityFeePerGas: review.tip.toString(),
+    nonce: review.nonce.toString(),
+    rotation: review.rotation.toString(),
+    successor: review.nextOwner,
+    executionAndStateGas: review.gasBudgets
+      .map((frame) => frame.executionGas + '/' + frame.stateGas)
+      .join(', '),
+    signingHash: review.signingHash,
   };
 }

@@ -6,6 +6,7 @@ export type PrivateFrameApproval = {
   deployment: boolean;
   maxFee: string;
   nonce: string;
+  replaces?: readonly string[];
   rotation: number;
   sender: string;
   signingHash: string;
@@ -27,6 +28,13 @@ function isFrameApproval(value: PrivateFrameApproval) {
     value &&
       typeof value === 'object' &&
       typeof value.deployment === 'boolean' &&
+      (value.replaces === undefined ||
+        (Array.isArray(value.replaces) &&
+          value.replaces.length > 0 &&
+          value.replaces.every(
+            (id) => typeof id === 'string' && hash.test(id)
+          ) &&
+          new Set(value.replaces).size === value.replaces.length)) &&
       (value.currentOwner === undefined || hash.test(value.currentOwner)) &&
       typeof value.nonce === 'string' &&
       /^(0|[1-9][0-9]{0,19})$/.test(value.nonce) &&

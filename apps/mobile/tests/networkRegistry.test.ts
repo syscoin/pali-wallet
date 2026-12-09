@@ -8,6 +8,7 @@ import { notificationCapabilities } from '../src/notifications/capabilities.ts';
 
 test('extension defaults and all eight mobile read identities share one pure registry', () => {
   const extension = createExtensionEvmNetworks();
+  const signingChains = new Set([57, 570, 5700, 5757, 57057]);
   assert.deepEqual(NATIVE_NETWORKS.map((network) => Number(network.chainId)).sort((a, b) => a - b), [1, 57, 570, 5700, 5757, 8453, 42161, 57057]);
   for (const definition of EVM_NETWORK_DEFINITIONS) {
     const native = NATIVE_NETWORKS.find((network) => network.id === definition.id)!;
@@ -20,7 +21,7 @@ test('extension defaults and all eight mobile read identities share one pure reg
     assert.equal(native.symbol, definition.network.currency.toUpperCase());
     assert.match(native.registrationHash, /^0x[0-9a-f]{64}$/);
     if (definition.testnet) assert.match(publicNetwork.name, /testnet/i);
-    assert.equal(nativeSigningEnabled(native.id), true);
+    assert.equal(nativeSigningEnabled(native.id), signingChains.has(Number(native.chainId)));
   }
   assert.equal(new Set(NATIVE_NETWORKS.map((network) => network.registrationHash)).size, 8);
   assert.equal(NATIVE_NETWORKS.some(({ chainId }) => chainId === '57570'), false);

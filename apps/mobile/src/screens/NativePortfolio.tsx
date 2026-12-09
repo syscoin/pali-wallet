@@ -140,19 +140,30 @@ function NativePortfolioContent({ issueReceivingAddress, getP2MRPaymentActive, n
   const publication = useNativeP2MRPublication(account?.address, JSON.stringify([scope, receiveScope, nativeDetail]), getP2MRPaymentActive);
   const canReceive = !!account && publication.canShow(account.address) && (!utxo || canUseUtxoCustodyAddress(account.address, utxo));
   const receiving = canReceive && receiveScope === scope && (!backupRequired || acknowledgedReceiveScope?.scope === scope && acknowledgedReceiveScope.model === model);
-  const [issued, setIssued] = useState<{scope: string; address?: string; failed?: true}>();
+  type Issuance = Readonly<{scope: string; issue: NonNullable<typeof issueReceivingAddress>}>;
+  const [lastIssuance, setIssuance] = useState<Issuance | null>(null);
+  const activeIssue = receiving && scope ? issueReceivingAddress : undefined;
+  if (activeIssue && scope) {
+    if (lastIssuance?.scope !== scope || lastIssuance.issue !== activeIssue)
+      setIssuance({scope, issue: activeIssue});
+  } else if (lastIssuance !== null) {
+    setIssuance(null);
+  }
+  const issuance = lastIssuance;
+  const [issued, setIssued] = useState<{issuance: Issuance; address?: string; failed?: true}>();
   useLayoutEffect(() => {
-    setIssued(undefined);
-    if (!receiving || !scope || !issueReceivingAddress) return;
+    if (!issuance) return;
     const cancellation = new AbortController();
-    void issueReceivingAddress(cancellation.signal).then(address => {
-      if (!cancellation.signal.aborted) setIssued({scope, address});
+    const issue = issuance.issue;
+    void issue(cancellation.signal).then(address => {
+      if (!cancellation.signal.aborted) setIssued({issuance, address});
     }, () => {
-      if (!cancellation.signal.aborted) setIssued({scope, failed: true});
+      if (!cancellation.signal.aborted) setIssued({issuance, failed: true});
     });
     return () => cancellation.abort();
-  }, [receiving, scope, issueReceivingAddress]);
-  const displayedAddress = receiving && issueReceivingAddress ? (issued?.scope === scope ? issued?.address : undefined) : account?.address;
+  }, [issuance]);
+  const currentIssuance = issuance && issued?.issuance === issuance ? issued : undefined;
+  const displayedAddress = issuance ? currentIssuance?.address : account?.address;
   const warning = receiveWarning?.scope === scope && receiveWarning.model === model ? receiveWarning : null;
   useLayoutEffect(() => {
     if (!warning) return;
@@ -312,7 +323,7 @@ function NativePortfolioContent({ issueReceivingAddress, getP2MRPaymentActive, n
         {displayedAddress ? <><View style={s.qr} accessible accessibilityRole="image" accessibilityLabel={t('mobile.portfolioViews.qrLabel', { network: networkName, address: displayedAddress })} testID="native-receive-qr">
           <QRCode value={displayedAddress} size={receiveQrSize} quietZone={16} backgroundColor="#ffffff" color={colors.bg} ecl="M" />
         </View>
-        <CopyableAddress address={displayedAddress} label={`${networkName} ${displayedAddress}`} style={s.receiveAddress} disabled={!!pendingAction} onCopy={() => void publicAction('copy')} testID="native-receive-address" /></> : issued?.failed ? <Text accessibilityRole="alert">{t('settings.unavailable')}</Text> : <ActivityIndicator />}
+        <CopyableAddress address={displayedAddress} label={`${networkName} ${displayedAddress}`} style={s.receiveAddress} disabled={!!pendingAction} onCopy={() => void publicAction('copy')} testID="native-receive-address" /></> : currentIssuance?.failed ? <Text accessibilityRole="alert">{t('settings.unavailable')}</Text> : <ActivityIndicator />}
         {feedbackView}
         <Notice title={t('mobile.activityViews.watchAccountPortfolio.checkTheNetwork')} body={t('mobile.portfolioViews.checkNetworkBody', { network: `${networkName}${network.testnet ? ` (${t('mobile.portfolioViews.testNetwork')})` : ''}` })} />
         {faucetCard}

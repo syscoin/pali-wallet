@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { pairOrdinaryProfile, usesOrdinaryNode } from './ordinaryZksysProfile';
 import {
+  lookupPrivateWalletFrame,
   privateWalletFrameAddress,
   retryPrivateWalletFrame,
 } from './privateFrameSigning';
 import {
   pairNativeFrameNode,
   reviewPrivateFramePayment,
+  reviewPrivateFrameReplacement,
   privateFrameGenesis,
 } from './privateNativeFrameProfile';
 import {
@@ -28,6 +30,24 @@ type Review = Awaited<
   >
 >;
 type Receipt = Awaited<ReturnType<Review['confirm']>>;
+type FrameReplacement = {
+  fees: Pick<PrivateFields, 'feeCap' | 'tip'>;
+  kind: 'speed-up' | 'cancel';
+  selected: Pick<PrivateReceiptRef, 'id' | 'genesis'>;
+};
+export const frameReplacementLabels = {
+  'speed-up': {
+    review: 'Review speed-up',
+    approve: 'Approve speed-up',
+    description: 'Keep the signed payment and offer a higher fee.',
+  },
+  cancel: {
+    review: 'Review cancellation',
+    approve: 'Approve cancellation',
+    description:
+      'Send zero value in place of the signed payment. If included, this uses the nonce, pays the fee, and rotates the owner.',
+  },
+};
 export type PrivateFields = {
   amount: string;
   backup: string;
@@ -77,13 +97,20 @@ export function usePrivateZksysProfile(
     legacy(): Promise<string | undefined>;
     list(): Promise<PrivateReceiptRef[]>;
     read(): Promise<string | undefined>;
-    save(backup: string): Promise<void>;
+    save(backup: string, locallyGenerated?: boolean): Promise<void>;
+    frameSlots?: import('./privateFrameSlots').PrivateFrameSlots;
   } & ReturnType<typeof privateReceiptJournal>
 ) {
   const [fields, setFields] = useState<PrivateFields>(empty),
     [account, setAccount] = useState<Account>(),
     [review, setReview] = useState<
-      Review | Awaited<ReturnType<typeof reviewPrivateFramePayment>>
+      | Review
+      | Awaited<
+          ReturnType<
+            | typeof reviewPrivateFramePayment
+            | typeof reviewPrivateFrameReplacement
+          >
+        >
     >(),
     [receipt, setReceipt] = useState<Receipt & { genesis: string }>(),
     [error, setError] = useState(''),
@@ -92,7 +119,8 @@ export function usePrivateZksysProfile(
   const generation = useRef(0),
     owned = useRef<Account | undefined>(undefined),
     running = useRef(false);
-  const [replacements, setReplacements] = useState<string[]>([]);
+  const [replacements, setReplacements] = useState<readonly string[]>([]);
+  const [replacementDraft, setReplacementDraft] = useState<FrameReplacement>();
   const [lookupResult, setLookupResult] = useState('');
   const [legacyId, setLegacyId] = useState('');
   const [showEnrollment, setShowEnrollment] = useState(false);
@@ -126,6 +154,7 @@ export function usePrivateZksysProfile(
     owned.current = undefined;
     setNativeSender(undefined);
     setShowEnrollment(false);
+    setReplacementDraft(undefined);
     running.current = false;
     setReplacements([]);
     setAccount(undefined);
@@ -160,7 +189,12 @@ export function usePrivateZksysProfile(
     try {
       const host = await ports();
       current();
-      await fn({ ...host, current, signal: lifetime.current.signal });
+      await fn({
+        ...host,
+        frameSlots: storage.frameSlots,
+        current,
+        signal: lifetime.current.signal,
+      });
       current();
     } catch (e) {
       if (generation.current === token)
@@ -203,9 +237,56 @@ export function usePrivateZksysProfile(
     ordinary
       ? pairOrdinaryProfile(host, a, fields.manifest, fields.port)
       : pairPrivateProfile(host, a, fields.manifest, fields.port, fields.key);
+  const senderAddress = nativeSender?.address.toLowerCase();
+  const supersededIds = useMemo(
+    () =>
+      new Set(
+        entries.flatMap((ref) =>
+          ref.genesis === native &&
+          ref.frame?.sender.toLowerCase() === senderAddress
+            ? ref.frame?.replaces ?? []
+            : []
+        )
+      ),
+    [entries, native, senderAddress]
+  );
+  const canUseFrameRecord = (ref: PrivateReceiptRef) =>
+    Boolean(
+      account &&
+        native &&
+        !review &&
+        !replacementDraft &&
+        ref.frame &&
+        ref.encryptedFrame &&
+        nativeSender?.backup === account.backup &&
+        senderAddress === ref.frame.sender.toLowerCase() &&
+        ref.genesis === native &&
+        !supersededIds.has(ref.id)
+    );
+  const reviewedReplacement =
+    review && 'replacement' in review ? review.replacement : undefined;
+  const displayedFields = replacementDraft
+    ? { ...fields, ...replacementDraft.fees }
+    : fields;
   return {
-    fields,
+    fields: displayedFields,
     replacements,
+    replacementDraft,
+    reviewedReplacement,
+    beginReplacement: (
+      ref: PrivateReceiptRef,
+      kind: FrameReplacement['kind']
+    ) => {
+      if (running.current || ref.sealed || !canUseFrameRecord(ref)) return;
+      setError('');
+      setLookupResult('');
+      setReceipt(undefined);
+      setReplacementDraft({
+        fees: { feeCap: '', tip: '' },
+        selected: { id: ref.id, genesis: ref.genesis },
+        kind,
+      });
+    },
     canShowEnrollment: Boolean(
       account && !fields.manifest.trim() && !showEnrollment
     ),
@@ -220,7 +301,9 @@ export function usePrivateZksysProfile(
         (account && usesPrivateWalletManifest(fields.manifest, account.sender))
       ? account?.sender
       : undefined,
-    connectionFields: (native
+    connectionFields: (replacementDraft
+      ? ['feeCap', 'tip']
+      : native
       ? ['manifest', 'port', 'recipient', 'amount', 'calldata', 'feeCap', 'tip']
       : ordinary
       ? ['manifest', 'port', 'recipient', 'amount', 'calldata', 'feeCap']
@@ -244,29 +327,26 @@ export function usePrivateZksysProfile(
         setEntries(records);
       }),
     legacyId,
-    canRetry: (ref: PrivateReceiptRef) =>
-      Boolean(
-        native &&
-          !review &&
-          ref.encryptedFrame &&
-          ref.frame &&
-          nativeSender?.backup === account?.backup &&
-          nativeSender?.address.toLowerCase() ===
-            ref.frame.sender.toLowerCase() &&
-          ref.genesis === native
-      ),
+    canRetry: canUseFrameRecord,
+    canReplace: (ref: PrivateReceiptRef) =>
+      !ref.sealed && canUseFrameRecord(ref),
     retry: (ref: PrivateReceiptRef) =>
       operation(async (host) => {
-        if (!account || !native || review || !ref.frame) return;
+        if (!account || !canUseFrameRecord(ref)) return;
         const rpc = pairNativeFrameNode(host, fields.manifest, fields.port);
         await retryPrivateWalletFrame(host, account, rpc, storage, ref);
-        const receipt = await rpc.lookupSaved(ref);
-        if (receipt) await storage.settled(ref);
+        const included = await lookupPrivateWalletFrame(
+          host,
+          account,
+          rpc,
+          ref
+        );
+        if (included) await storage.settled(ref);
         const records = await storage.list();
         host.current();
         setEntries(records);
         setLookupResult(
-          ref.id + (receipt ? ' · Included' : ' · Awaiting inclusion')
+          ref.id + (included ? ' · Included' : ' · Awaiting inclusion')
         );
       }),
     lookup: (ref: PrivateReceiptRef | 'legacy') =>
@@ -282,7 +362,12 @@ export function usePrivateZksysProfile(
             ref.frame.sender.toLowerCase()
           )
             throw Error('Unlock the wallet that authorized this frame.');
-          const result = await rpc.lookupSaved(ref);
+          const result = await lookupPrivateWalletFrame(
+            host,
+            account,
+            rpc,
+            ref
+          );
           if (result) await storage.settled(ref);
           const records = await storage.list();
           host.current();
@@ -335,12 +420,22 @@ export function usePrivateZksysProfile(
     entries,
     lock,
     set: (k: keyof PrivateFields, v: string) => {
-      if (!running.current && !review) {
-        setLookupResult('');
-        setReceipt(undefined);
-        if (k === 'manifest') setShowEnrollment(false);
-        setFields((old) => ({ ...old, [k]: v }));
+      if (running.current || review) return;
+      if (replacementDraft) {
+        if (k === 'feeCap' || k === 'tip')
+          setReplacementDraft(
+            (draft) =>
+              draft && {
+                ...draft,
+                fees: { ...draft.fees, [k]: v },
+              }
+          );
+        return;
       }
+      setLookupResult('');
+      setReceipt(undefined);
+      if (k === 'manifest') setShowEnrollment(false);
+      setFields((old) => ({ ...old, [k]: v }));
     },
     unlock: (create: boolean) =>
       operation(async (host) => {
@@ -358,14 +453,17 @@ export function usePrivateZksysProfile(
             'A different encrypted wallet is already stored in this profile.'
           );
         const a = await unlockPrivateProfile(
-          host,
+          {
+            ...host,
+            frameSlots: create || saved.current ? host.frameSlots : undefined,
+          },
           fields.password,
           create ? '' : fields.backup
         );
         try {
           host.current();
           if (!saved.current) {
-            await storage.save(a.backup);
+            await storage.save(a.backup, create && !!host.createFresh);
             saved.current = a.backup;
           }
           host.current();
@@ -383,9 +481,20 @@ export function usePrivateZksysProfile(
         setReceipt(undefined);
         setLookupResult('');
         if (native) {
-          const frame = await reviewPrivateFramePayment(host, account, fields);
+          const frame = replacementDraft
+            ? await reviewPrivateFrameReplacement(
+                host,
+                account,
+                displayedFields,
+                storage,
+                replacementDraft.selected,
+                replacementDraft.kind
+              )
+            : await reviewPrivateFramePayment(host, account, fields);
           host.current();
-          setReplacements([]);
+          setReplacements(
+            'replacement' in frame ? frame.replacement.competingIds : []
+          );
           setReview(frame);
           return;
         }
@@ -410,11 +519,21 @@ export function usePrivateZksysProfile(
         setReplacements('replacementIds' in r ? r.replacementIds : []);
         setReview(r);
       }),
-    cancel: () => setReview(undefined),
+    cancel: () => {
+      if (running.current) return;
+      setReview(undefined);
+      setReplacementDraft(undefined);
+      setReplacements([]);
+      setError('');
+    },
     confirm: (replace = false) =>
       operation(async (host) => {
         if (!review) return;
         if ('prepared' in review) {
+          if (Boolean(reviewedReplacement) !== replace)
+            throw Error(
+              'Review and explicitly approve the selected payment replacement.'
+            );
           try {
             const record = await review.prepared.submit(
               storage,
@@ -433,6 +552,8 @@ export function usePrivateZksysProfile(
             host.current();
             setEntries(records);
             setReview(undefined);
+            setReplacementDraft(undefined);
+            setReplacements([]);
           }
           return;
         }

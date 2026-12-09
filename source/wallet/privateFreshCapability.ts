@@ -1,3 +1,4 @@
+import { frameSlotSize, type PrivateFrameSlots } from './privateFrameSlots.ts';
 import type { FreshP2mrChannel } from './freshP2mrHost';
 export type FreshReservation = {
   digest: string;
@@ -29,9 +30,11 @@ export type PrivateChannel = {
   postMessage(input: unknown): void;
   terminate(): void;
 };
+export type FrameSignerOptions = { backup?: string; slots?: PrivateFrameSlots };
 export function createRetainedPrivateSigner(
   password: string,
-  worker: PrivateChannel
+  worker: PrivateChannel,
+  options?: FrameSignerOptions
 ): Promise<RetainedPrivateSigner>;
 export function createRetainedPrivateSigner(
   key: string,
@@ -41,7 +44,7 @@ export function createRetainedPrivateSigner(
 export async function createRetainedPrivateSigner(
   password: string,
   worker: PrivateChannel,
-  payment = false
+  mode: true | FrameSignerOptions = {}
 ): Promise<RetainedPrivateSigner | FreshP2mrChannel> {
   let serial = 0,
     closed = false;
@@ -82,7 +85,7 @@ export async function createRetainedPrivateSigner(
     });
   }
   try {
-    if (payment) {
+    if (mode === true) {
       const record = await request<{ publicKey: string; wrapped: string }>(
         'createP2mr',
         { wrappingKey: password }
@@ -106,20 +109,53 @@ export async function createRetainedPrivateSigner(
         close,
       };
     }
-    const backup = await request<string>('create', { password });
+    const backup = await request<string>(mode.backup ? 'restore' : 'create', {
+      password,
+      backup: mode.backup,
+    });
+    if (mode.backup !== undefined && mode.backup !== backup)
+      throw Error('Private signing profile differs from installed wallet.');
+    const frameIndex = async (rotation: number) =>
+      (await mode.slots?.next(backup, rotation)) ?? null;
     return {
       backup,
       owner: (rotation) => request('owner', { rotation }),
-      frameOwner: (rotation) => request('frameOwner', { rotation }),
-      reserveFrame: (userSalt, review) =>
-        request('reserveFrame', {
+      async frameOwner(rotation) {
+        const key = await request<
+          Awaited<ReturnType<RetainedPrivateSigner['frameOwner']>>
+        >('frameOwner', { rotation });
+        return {
+          ...key,
+          nextSignatureBytes: frameSlotSize(await frameIndex(rotation)),
+        };
+      },
+      async reserveFrame(userSalt, review) {
+        const encoded = JSON.parse(
+          JSON.stringify(review, (_, value) =>
+            typeof value === 'bigint' ? value.toString() : value
+          )
+        );
+        const rotation = Number(encoded.rotation);
+        const index = await frameIndex(rotation);
+        const expected = frameSlotSize(index);
+        if (encoded.signatureBytes !== expected)
+          throw Error('Compact frame index changed. Review the payment again.');
+        const reserved = await request<FreshReservation>('reserveFrame', {
           userSalt,
-          review: JSON.parse(
-            JSON.stringify(review, (_, value) =>
-              typeof value === 'bigint' ? value.toString() : value
-            )
-          ),
-        }),
+          review: encoded,
+          index,
+        });
+        if (
+          reserved.length !== expected ||
+          '0x' + reserved.digest !== encoded.signingHash
+        )
+          throw Error(
+            'Native signer reservation differs from the reviewed transaction.'
+          );
+        if (index !== null) await mode.slots!.consume(backup, rotation, index);
+        if (closed) throw Error('Private signing session ended.');
+        return reserved;
+      },
       reserve: (rotation, publicKey, installed, tx, expectedLength) =>
         request('reserve', {
           rotation,

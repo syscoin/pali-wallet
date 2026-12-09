@@ -43,11 +43,14 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test('Receive keeps the full address and its copy icon inside a narrow screen', async ({ page, context }) => {
+test('Read-only Ethereum Receive keeps the full address and copy icon inside a narrow screen', async ({ page, context }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
-  await openNative(page);
+  await page.getByRole('button', { name: 'Accounts', exact: true }).click();
+  await page.getByRole('button', { name: 'Open wallet', exact: true }).click();
+  await expect(page.getByText('Balance and receive only', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Receive', exact: true }).click();
   const address = page.getByTestId('native-receive-address');
   const copy = page.getByTestId('native-receive-address-copy');
