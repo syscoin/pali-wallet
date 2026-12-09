@@ -1,0 +1,174 @@
+diff --git a/src/hash.rs b/src/hash.rs
+index 8a6505f..817dcc2 100644
+--- a/src/hash.rs
++++ b/src/hash.rs
+@@ -30,8 +30,42 @@
+ use crate::adrs::Adrs;
+ use crate::params::N;
+
++use sha2::{Digest, Sha256 as Sha256Hasher};
++use std::cell::RefCell;
++
+ pub type Hash = [u8; N];
+
++struct SeedPrefix {
++    seed: [u8; N],
++    hasher: Sha256Hasher,
++}
++
++enum SeedCache {
++    Disabled,
++    Empty,
++    Ready(SeedPrefix),
++}
++
++thread_local! {
++    static SEED_CACHE: RefCell<SeedCache> = const { RefCell::new(SeedCache::Disabled) };
++}
++
++/// Cache only the public seed block, for the duration of one synchronous call.
++/// The cloned digest retains the byte count, so SHA-256 padding stays identical.
++pub(crate) fn with_seed_cache<R>(f: impl FnOnce() -> R) -> R {
++    struct Restore(Option<SeedCache>);
++    impl Drop for Restore {
++        fn drop(&mut self) {
++            if let Some(previous) = self.0.take() {
++                SEED_CACHE.with(|cache| cache.replace(previous));
++            }
++        }
++    }
++
++    let _restore = Restore(Some(SEED_CACHE.with(|cache| cache.replace(SeedCache::Empty))));
++    f()
++}
++
+ /// The primitives a hash suite must supply. Everything else is derived.
+ pub trait HashSuite {
+     /// Named in error messages and test output, so a mismatch is legible.
+@@ -53,18 +87,22 @@ pub trait HashSuite {
+     /// primitive with a native keyed mode should use that instead.
+     fn mac(key: &[u8], parts: &[&[u8]]) -> [u8; 32];
+
++    /// Hash the tweakable-hash prefix and the supplied suffix. A suite can
++    /// reuse its prefix state without changing any input or domain.
++    fn seed_digest(pk_seed: &[u8], adrs: &[u8], suffix: &[&[u8]]) -> [u8; 32] {
++        const ZEROS: [u8; 64] = [0u8; 64];
++        let mut parts = Vec::with_capacity(3 + suffix.len());
++        parts.extend_from_slice(&[pk_seed, &ZEROS[..Self::SEED_PAD], adrs]);
++        parts.extend_from_slice(suffix);
++        Self::digest(&parts)
++    }
++
+     // --- derived: the nine named functions of the draft -------------------
+
+     /// The tweakable hash. `F`, `H`, `T_sl`, `T_sf` and `T_k` are all this
+     /// function, separated only by the address handed to them.
+     fn t(pk_seed: &[u8], adrs: &Adrs, m: &[&[u8]]) -> Hash {
+-        const ZEROS: [u8; 64] = [0u8; 64];
+-        let mut parts: Vec<&[u8]> = Vec::with_capacity(3 + m.len());
+-        parts.push(pk_seed);
+-        parts.push(&ZEROS[..Self::SEED_PAD]);
+-        parts.push(adrs.as_bytes());
+-        parts.extend_from_slice(m);
+-        truncate(Self::digest(&parts))
++        truncate(Self::seed_digest(pk_seed, adrs.as_bytes(), m))
+     }
+
+     /// One step of a Winternitz chain.
+@@ -82,27 +120,17 @@ pub trait HashSuite {
+     /// signature, which is why it is the one function that does not take the
+     /// full address.
+     fn h_grind(pk_seed: &[u8], adrs: &Adrs, digest: &[u8], counter: u16) -> Hash {
+-        const ZEROS: [u8; 64] = [0u8; 64];
+-        truncate(Self::digest(&[
++        truncate(Self::seed_digest(
+             pk_seed,
+-            &ZEROS[..Self::SEED_PAD],
+             &adrs.as_bytes()[..10],
+-            digest,
+-            &[0u8; 8],
+-            &counter.to_be_bytes(),
+-        ]))
++            &[digest, &[0u8; 8], &counter.to_be_bytes()],
++        ))
+     }
+
+     /// Derives a chain or FORS secret. Consumes the whole 22-byte address,
+     /// which is how an FXMSS tree shape reaches every secret it owns.
+     fn prf(pk_seed: &[u8], sk_seed: &[u8], adrs: &Adrs) -> Hash {
+-        const ZEROS: [u8; 64] = [0u8; 64];
+-        truncate(Self::digest(&[
+-            pk_seed,
+-            &ZEROS[..Self::SEED_PAD],
+-            adrs.as_bytes(),
+-            sk_seed,
+-        ]))
++        truncate(Self::seed_digest(pk_seed, adrs.as_bytes(), &[sk_seed]))
+     }
+
+     /// Message randomiser for the stateless path.
+@@ -185,6 +213,36 @@ impl HashSuite for Sha256 {
+         h.finalize().into()
+     }
+
++    fn seed_digest(pk_seed: &[u8], adrs: &[u8], suffix: &[&[u8]]) -> [u8; 32] {
++        fn prefix(seed: &[u8]) -> Sha256Hasher {
++            let mut hasher = Sha256Hasher::new();
++            hasher.update(seed);
++            hasher.update([0u8; 48]);
++            hasher
++        }
++
++        let mut hasher = match <&[u8; N]>::try_from(pk_seed) {
++            Ok(seed) => SEED_CACHE.with_borrow_mut(|cache| {
++                match cache {
++                    SeedCache::Ready(entry) if &entry.seed == seed => entry.hasher.clone(),
++                    SeedCache::Disabled => prefix(seed),
++                    _ => {
++                        let hasher = prefix(seed);
++                        *cache = SeedCache::Ready(SeedPrefix { seed: *seed, hasher: hasher.clone() });
++                        hasher
++                    }
++                }
++            }),
++            // Preserve the generic trait behavior outside a full seed block.
++            Err(_) => prefix(pk_seed),
++        };
++        hasher.update(adrs);
++        for part in suffix {
++            hasher.update(part);
++        }
++        hasher.finalize().into()
++    }
++
+     /// HMAC-SHA256, as the draft writes it out.
+     fn mac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+         debug_assert!(key.len() <= 64);
+diff --git a/src/lib.rs b/src/lib.rs
+index c76eca7..c66dc9b 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -341,7 +341,7 @@ impl<S: HashSuite> Shrincs<S> {
+ /// Key generation for SHRINCS as specified. `None` above
+ /// [`DEFAULT_MAX_LEAVES`]; see [`Shrincs::keygen_with_limit`].
+ pub fn keygen(seed: &[u8; SEED_SIZE], structure: Structure) -> Option<(SecretKey, PublicKey)> {
+-    Shrincs256::keygen(seed, structure)
++    hash::with_seed_cache(|| Shrincs256::keygen(seed, structure))
+ }
+
+ /// Signing for SHRINCS as specified. See [`Shrincs::sign`] for the counter rules.
+@@ -352,12 +352,12 @@ pub fn sign(
+     state_ctr: Option<u64>,
+     opt_rand: Option<&[u8]>,
+ ) -> Option<Vec<u8>> {
+-    Shrincs256::sign(message, ctx, sk, state_ctr, opt_rand)
++    hash::with_seed_cache(|| Shrincs256::sign(message, ctx, sk, state_ctr, opt_rand))
+ }
+
+ /// Verification for SHRINCS as specified.
+ pub fn verify(message: &[u8], sig: &[u8], ctx: &[u8], pk: &PublicKey) -> bool {
+-    Shrincs256::verify(message, sig, ctx, pk)
++    hash::with_seed_cache(|| Shrincs256::verify(message, sig, ctx, pk))
+ }
+
+ /// Re-derives every size the draft states, from the defining equations.

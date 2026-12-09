@@ -1,0 +1,142 @@
+// Exercise the actual bundled native signer and count key initializations.
+// Node exercises the shipped HTML/bytecode and bridge; hosted Chromium covers the real page.
+import assert from 'node:assert/strict';
+import { createHash, webcrypto } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
+import { ZeroHash } from 'ethers';
+import { privateFreshUri } from '../../apps/mobile/src/crypto/privateFreshPage.generated.ts';
+import { prepareNativeAccountAction } from '../../source/wallet/eip8141NativeAccount.mjs';
+import { privateFrameAccountProfile } from '../../source/wallet/eip8141PrivateRpc.mjs';
+
+const html = Buffer.from(privateFreshUri.split(',')[1], 'base64').toString();
+const script = html.match(/<script>([\s\S]*)<\/script>$/)?.[1];
+assert.ok(script);
+const hash = createHash('sha256').update(script).digest('base64');
+assert.ok(html.includes(`script-src &#39;sha256-${hash}&#39;`));
+
+let instances = 0;
+let booted = false;
+let pending;
+const context = {
+  AbortController,
+  TextDecoder,
+  TextEncoder,
+  Uint8Array,
+  URL,
+  atob,
+  crypto: webcrypto,
+  document: { baseURI: privateFreshUri },
+  fetch(url, opts) {
+    assert.equal(new URL(url).protocol, 'data:');
+    return fetch(url, opts);
+  },
+  WebAssembly: Object.assign(Object.create(WebAssembly), {
+    instantiate(...args) {
+      instances++;
+      return WebAssembly.instantiate(...args);
+    },
+  }),
+  ReactNativeWebView: {
+    postMessage(encoded) {
+      const reply = JSON.parse(encoded);
+      if (reply.ready) {
+        booted = true;
+        return;
+      }
+      const { id, resolve, reject } = pending;
+      assert.equal(reply.id, id);
+      pending = undefined;
+      if (reply.error) reject(Error('Signer refused request'));
+      else resolve(reply.value);
+    },
+  },
+};
+context.self = context;
+runInNewContext(script, context);
+assert.ok(booted);
+let serial = 0;
+const request = (msg) =>
+  new Promise((resolve, reject) => {
+    const id = ++serial;
+    assert.equal(pending, undefined);
+    pending = { id, resolve, reject };
+    context.paliFreshInput(
+      Buffer.from(
+        JSON.stringify({ id, ...msg }, (_, value) =>
+          typeof value === 'bigint' ? value.toString() : value
+        )
+      ).toString('base64')
+    );
+  });
+const count = () => instances;
+const opening = (rotation) => request({ op: 'frameOwner', rotation });
+await request({
+  op: 'create',
+  password: 'public test wallet only - never reuse',
+});
+const birth = await opening(0);
+const next = await opening(1);
+assert.notEqual(birth.publicKey, next.publicKey);
+assert.equal(await count(), 2);
+assert.deepEqual(await opening(0), birth);
+assert.deepEqual(await opening(1), next);
+assert.equal(await count(), 2);
+
+const review = prepareNativeAccountAction({
+  profile: privateFrameAccountProfile,
+  userSalt: ZeroHash,
+  initialOwner: birth,
+  owner: birth,
+  nextOwner: next,
+  state: { nonce: 0n, rotation: 0n, commitment: null, deployed: false },
+  signatureBytes: 548,
+  action: {
+    kind: 'execute',
+    target: '0x' + '66'.repeat(20),
+    value: 42n,
+    data: '0x',
+  },
+  limits: {
+    deploy: { execution: 64000n, state: 300000n },
+    proof: { execution: 250100n, state: 0n },
+    verify: { execution: 65536n, state: 0n },
+    rotate: { execution: 64000n, state: 100000n },
+    send: { execution: 120000n, state: 250000n },
+  },
+  fees: { maxFee: 1000000000n, tip: 1n },
+}).review;
+const reserve = (r) =>
+  request({ op: 'reserveFrame', review: r, userSalt: ZeroHash, index: 0 });
+await assert.rejects(reserve({ ...review, nextOwner: ZeroHash }), /refused/);
+assert.equal(await count(), 2);
+const reservation = await reserve(review);
+assert.equal(
+  await count(),
+  3,
+  'review reuses both openings but creates a fresh signing instance'
+);
+const signed = await request({
+  op: 'sign',
+  token: reservation.token,
+  digest: reservation.digest,
+});
+assert.equal(signed.length, 548 * 2);
+await assert.rejects(
+  request({ op: 'sign', token: reservation.token, digest: reservation.digest }),
+  /refused/
+);
+
+const two = await opening(2);
+await opening(3);
+assert.deepEqual(await opening(0), birth, 'birth opening stays cached');
+assert.deepEqual(await opening(2), two, 'recent rotation stays cached');
+assert.equal(await count(), 5);
+assert.deepEqual(
+  await opening(1),
+  next,
+  'evicted opening is re-derived identically'
+);
+assert.equal(await count(), 6);
+console.log(
+  'Native bundle: bounded opening cache, tampered review refusal, and one-use compact signing passed.'
+);

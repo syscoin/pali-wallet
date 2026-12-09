@@ -59,7 +59,7 @@ async function core(n: number, portable = false, frame = false) {
     const bytes = new Uint8Array(await r.arrayBuffer());
     ensure(
       sha256(bytes) ===
-        '0xf64e216d9bf76a961507b1524d617e6eea2c65d59765aff8e69aa7f3ce0a119e'
+        '0xd36a88f85b59db09f7607192a9de6ed2c805262c835ee8421e317146cda958aa'
     );
     return WebAssembly.compile(bytes);
   })();
@@ -72,18 +72,51 @@ async function core(n: number, portable = false, frame = false) {
   if (!portable && !frame) signers.set(ownerLabel, c);
   return c;
 }
-async function opening(n: number, frame: boolean) {
+type Opening = {
+  publicKey: string;
+  salt: string;
+  nextSignatureBytes: number;
+};
+// Store only the opening already returned to the wallet, never an executable
+// WASM instance, signature, or slot grant. This worker unlocks one root and is
+// destroyed on lock. Keep birth plus the two most recently used rotation keys.
+const frameOpenings = new Map<number, Opening>();
+
+async function opening(n: number, frame: boolean): Promise<Opening> {
   ensure(root);
+  if (frame) {
+    const cached = frameOpenings.get(n);
+    if (cached) {
+      frameOpenings.delete(n);
+      frameOpenings.set(n, cached);
+      return cached;
+    }
+  }
   const c = await core(n, frame || restored || n > 2, frame);
-  const nextSignatureBytes =
-    !frame && used >= 3 ? 5777 : c.next_signature_length();
-  return {
-    nextSignatureBytes,
-    publicKey: hexlify(new Uint8Array(c.memory.buffer, c.public_key(), 48)),
-    salt: hexlify(
-      hkdf(sha, root, profile, (frame ? 'frame/salt/' : 'salt/') + n, 32)
-    ),
-  };
+  try {
+    const result = {
+      nextSignatureBytes:
+        !frame && used >= 3 ? 5777 : c.next_signature_length(),
+      publicKey: hexlify(new Uint8Array(c.memory.buffer, c.public_key(), 48)),
+      salt: hexlify(
+        hkdf(sha, root, profile, (frame ? 'frame/salt/' : 'salt/') + n, 32)
+      ),
+    };
+    if (frame) {
+      frameOpenings.set(n, result);
+      if (frameOpenings.size > 3) {
+        for (const key of frameOpenings.keys()) {
+          if (key === 0) continue;
+          frameOpenings.delete(key);
+          break;
+        }
+      }
+    }
+    return result;
+  } finally {
+    // Rotation openings never retain a signing key in an idle WASM instance.
+    if (frame) new Uint8Array(c.memory.buffer).fill(0);
+  }
 }
 
 function frameAmount(input: unknown) {
@@ -193,6 +226,12 @@ async function handle(m: any) {
     // The host commits this exact index before handing out the token.
     // Skip the previous leaves inside this fresh, isolated WASM instance.
     const c = await core(n, index === null, true);
+    // A cached opening is only a performance hint. Require the fresh signer
+    // that will reserve the slot to bind the same key as the reviewed opening.
+    ensure(
+      hexlify(new Uint8Array(c.memory.buffer, c.public_key(), 48)) ===
+        owner.publicKey
+    );
     if (index !== null) {
       for (let i = 0; i < index; i++)
         ensure(c.reserve_signature() === frameSlotSize(i));
