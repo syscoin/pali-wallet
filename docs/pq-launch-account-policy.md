@@ -17,7 +17,7 @@ Acceptance must demonstrate the same flow from extension and mobile:
 3. Close and reopen the enrolled wallet with the same intact journal. Persist reservations before signing and show that no consumed slot is reclaimed by failure, cancellation, replacement or rollback. Before canonical successor confirmation, or after a disagreement, never enable compact on an unknown key.
 4. Restore the successor on a second device and spend it without the journal. Restore must find and sign its stateless recovery path, but it must not use the first device's slots.
 
-This account-creation change does not implement compact successor enrollment or public spend qualification.
+The [byte-level acceptance fixture](../scripts/shrincs-dev/p2mr-successor.test.mjs) signs both transactions with the pinned WASM and rederives the same successor on a second simulated device. It models canonical observations and journal writes and uses a test-only recovery marker. It does not select a public recovery format, implement wallet enrollment or replace paired Core/Blockbook and device qualification.
 
 ## NEVM
 
