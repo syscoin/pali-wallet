@@ -15,9 +15,9 @@ Acceptance must demonstrate the same flow from extension and mobile:
 1. Recover an already-used wallet without the old device journal. The first signed input uses the `ff` stateless proof, and installs an independently fresh change commitment.
 2. Confirm the exact change output and open the successor's first slot. The **next spend of that output** must use the valid compact proof (`fe` for the initial depth-one profile). A successful rotation alone does not pass.
 3. Close and reopen the enrolled wallet with the same intact journal. Persist reservations before signing and show that no consumed slot is reclaimed by failure, cancellation, replacement or rollback. Before canonical successor confirmation, or after a disagreement, never enable compact on an unknown key.
-4. Restore the successor on a second device and spend it without the journal. Restore must find and sign its stateless recovery path, but it must not use the first device's slots.
+4. Restore from the phrase on a second device with no old journal or supplied txid. Find the current change through canonical transaction history, including replaced sends and spent addresses with zero balance. The second device must sign stateless and never use the first device's slots.
 
-The [byte-level acceptance fixture](../scripts/shrincs-dev/p2mr-successor.test.mjs) signs both transactions with the pinned WASM and rederives the same successor on a second simulated device. It models canonical observations and journal writes and uses a test-only recovery marker. It does not select a public recovery format, implement wallet enrollment or replace paired Core/Blockbook and device qualification.
+The [byte-level acceptance fixture](../scripts/shrincs-dev/p2mr-successor.test.mjs) signs both transactions with the pinned WASM and rederives the current successor on a second simulated device using phrase-derived address history, not a supplied transaction ID. It models canonical observations and journal writes and uses a test-only recovery marker. It does not select a public recovery format, implement wallet enrollment or replace paired Core/Blockbook and device qualification.
 
 ## NEVM
 

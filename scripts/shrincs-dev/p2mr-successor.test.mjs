@@ -14,7 +14,16 @@ const keyInfo = Buffer.from('Pali UTXO successor fixture v1');
 const changeIndex = 1;
 const full = 5777;
 const compact = 548;
-const masterChangeSeed = Buffer.alloc(48, 0x35);
+const initialSeed = () =>
+  bytes(
+    hkdfSync(
+      'sha256',
+      phraseSeed,
+      genesis,
+      'Pali UTXO initial fixture key v1',
+      48
+    )
+  );
 const nonce = (i) => Buffer.alloc(16, i);
 const opReturn = (salt) => Buffer.concat([Buffer.of(0x6a, 16), salt]);
 const bytes = (buf) => Buffer.from(buf);
@@ -44,7 +53,7 @@ function nextSeed(predecessor, vout, salt) {
 function spend(predecessor, vout, successor, salt) {
   const tx = new Transaction();
   tx.version = 2;
-  tx.addInput(predecessor, vout);
+  tx.addInput(predecessor, vout, 0xfffffffd);
   tx.addOutput(Buffer.of(0x51), 6000n);
   tx.addOutput(
     paymentOpening(genesis, successor.publicKey).scriptPubKey,
@@ -132,15 +141,20 @@ const load = async () =>
   WebAssembly.compile(
     await readFile(new URL('./private-signer.wasm', import.meta.url))
   );
-const old = Buffer.from('3a' + '00'.repeat(31), 'hex');
 
 async function rotationFixture(module) {
   const imported = await createFixtureSigner(
     module,
-    bytes(masterChangeSeed),
+    initialSeed(),
     false,
     'p2mr'
   );
+  const funding = new Transaction();
+  funding.version = 2;
+  funding.addInput(Buffer.alloc(32, 0x3a), 0);
+  const startScript = paymentOpening(genesis, imported.publicKey).scriptPubKey;
+  funding.addOutput(startScript, 36000n);
+  const old = bytes(funding.getHash());
   const successor = await createFixtureSigner(
     module,
     nextSeed(old, 0, nonce(1)),
@@ -154,7 +168,15 @@ async function rotationFixture(module) {
     'p2mr'
   );
   const planned = spend(old, 0, successor, nonce(1));
-  const competing = spend(old, 0, other, nonce(2));
+  const alternative = spend(old, 0, other, nonce(2));
+  alternative.outs[changeIndex].value = 27500n; // Earlier, lower-fee attempt.
+  const competing = signP2mrPayment(
+    alternative,
+    0,
+    [{ script: startScript, value: 36000n }],
+    genesis,
+    imported
+  ).transaction;
   assert.notEqual(planned.getId(), competing.getId());
   assert.notDeepEqual(successor.publicKey, other.publicKey);
   const first = signP2mrPayment(
@@ -163,7 +185,7 @@ async function rotationFixture(module) {
     [
       {
         script: paymentOpening(genesis, imported.publicKey).scriptPubKey,
-        value: 30000n,
+        value: 36000n,
       },
     ],
     genesis,
@@ -186,7 +208,7 @@ async function rotationFixture(module) {
   // The follow-up may choose its own distribution; spend less than its parent.
   follow.outs[changeIndex].value = 16000n;
   const prevouts = [{ script: bytes(canonical.outs[1].script), value: 23000n }];
-  return { canonical, competing, planned, follow, prevouts };
+  return { funding, canonical, competing, planned, follow, prevouts };
 }
 
 test('restored P2MR spend is stateless; confirmed locally generated change opens a new compact slot', async () => {
@@ -213,7 +235,7 @@ test('restored P2MR spend is stateless; confirmed locally generated change opens
   const salt = bytes(canonical.outs[2].script.subarray(2));
   const enrolled = await createFixtureSigner(
     module,
-    nextSeed(old, 0, salt),
+    nextSeed(bytes(canonical.ins[0].hash), canonical.ins[0].index, salt),
     true,
     'p2mr'
   );
@@ -264,4 +286,105 @@ test('restoring the same confirmed change reconstructs its key without opening c
   assert.equal(originalDevice.observe(competing, true), false);
   assert.equal(originalDevice.observe(canonical, true), false);
   assert.equal(originalDevice.reserve(follow, 0), null);
+});
+
+// The scanner below is fixture-only. Its view represents already verified
+// canonical history; a backend confirmation number is not that verification.
+async function restoreFromHistory(module, history) {
+  let signer = await createFixtureSigner(module, initialSeed(), false, 'p2mr');
+  for (let hops = 0; hops < 3; hops++) {
+    const script = paymentOpening(genesis, signer.publicKey).scriptPubKey;
+    const { funding, spending } = await history(script.toString('hex'));
+    const parent = Transaction.fromHex(funding.raw);
+    assert.equal(parent.getId(), funding.id);
+    assert.deepEqual(bytes(parent.outs[funding.vout].script), script);
+    // A mempool or replaced attempt is never a recovery edge.
+    const mined = spending.filter((row) => row.canonical);
+    assert.ok(mined.length <= 1);
+    if (!mined.length) {
+      assert.ok(funding.unspent);
+      return { signer, parent, vout: funding.vout };
+    }
+    assert.equal(funding.unspent, false);
+    const child = Transaction.fromHex(mined[0].raw);
+    assert.equal(child.getId(), mined[0].id);
+    assert.equal(child.ins.length, 1);
+    assert.deepEqual(bytes(child.ins[0].hash), bytes(parent.getHash()));
+    assert.equal(child.ins[0].index, funding.vout);
+    signer = await recover(module, child);
+  }
+  throw Error('Fixture recovery traversal exceeded its bound');
+}
+
+test('clean phrase-only restore follows confirmed replacements through two spent addresses', async () => {
+  const module = await load();
+  const { funding, canonical, competing, follow, prevouts } =
+    await rotationFixture(module);
+  const middleSigner = await recover(module, canonical);
+  const terminal = signP2mrPayment(
+    follow,
+    0,
+    prevouts,
+    genesis,
+    middleSigner
+  ).transaction;
+  const row = (tx, vout, unspent) => ({
+    id: tx.getId(),
+    raw: tx.toHex(),
+    vout,
+    unspent,
+  });
+  const seen = [];
+  const history = new Map([
+    [
+      bytes(funding.outs[0].script).toString('hex'),
+      {
+        funding: row(funding, 0, false),
+        spending: [
+          { ...row(competing, 0, false), canonical: false },
+          { ...row(canonical, 0, false), canonical: true },
+        ],
+      },
+    ],
+    [
+      bytes(canonical.outs[1].script).toString('hex'),
+      {
+        funding: row(canonical, 1, false),
+        spending: [{ ...row(terminal, 1, false), canonical: true }],
+      },
+    ],
+    [
+      bytes(terminal.outs[1].script).toString('hex'),
+      {
+        funding: row(terminal, 1, true),
+        spending: [],
+      },
+    ],
+  ]);
+  // No supplied txid, account journal, old balance, or change address.
+  // Recovery begins with the phrase-derived root script and asks for history.
+  const recovered = await restoreFromHistory(module, async (script) => {
+    seen.push(script);
+    return history.get(script);
+  });
+  assert.deepEqual(seen, [...history.keys()]);
+  assert.equal(recovered.parent.getId(), terminal.getId());
+  assert.equal(recovered.vout, 1);
+  const withdraw = new Transaction();
+  withdraw.version = 2;
+  withdraw.addInput(bytes(recovered.parent.getHash()), recovered.vout);
+  withdraw.addOutput(Buffer.of(0x51), 15000n);
+  const result = signP2mrPayment(
+    withdraw,
+    0,
+    [terminal.outs[1]],
+    genesis,
+    recovered.signer
+  );
+  const [sig, key] = result.transaction.ins[0].witness;
+  assert.equal(sig[0], 0xff);
+  assert.equal(sig.length, full);
+  assert.ok(
+    recovered.signer.verifyProof(result.digest, Buffer.concat([key, sig]))
+  );
 });
