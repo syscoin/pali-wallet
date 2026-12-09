@@ -12,6 +12,7 @@ import {
 import { requestPqSignIn } from '../../source/shared/pqSignInClient.ts';
 import {
   handlePqSignIn,
+  signShrincsSignIn,
   verifyShrincsSignIn,
 } from '../../source/wallet/pqSignInApproval.ts';
 import {
@@ -331,4 +332,112 @@ test('never consumes a failed challenge and rejects two competing uses of a vali
   assert.equal(results.filter(Boolean).length, 1);
   assert.equal(consumed, 1);
   assert.equal(await accept(evm, evmProof), false);
+});
+
+test('a rotation during review requires fresh approval before signing', async () => {
+  let current = evmAuthority;
+  let signed = false;
+  await assert.rejects(
+    handlePqSignIn(
+      PALI_PQ_SIGN_IN,
+      [evm],
+      {
+        origin,
+        assertCurrent() {},
+        async readAuthority() {
+          return current;
+        },
+        async requestConsent() {
+          current = { ...current, rotation: '5' };
+          return true;
+        },
+        async signStateless() {
+          signed = true;
+          return evmProof;
+        },
+      },
+      now
+    ),
+    /authority changed/
+  );
+  assert.equal(signed, false);
+});
+
+test('both request adapters compose wallet consent, stateless WASM and server nonce consumption', async () => {
+  for (const [index, kind] of ['direct', 'walletconnect'].entries()) {
+    const state = index ? utxoAuthority : evmAuthority;
+    const opening = index ? utxoProof.opening : evmProof.opening;
+    const challenge = {
+      ...(index ? utxo : evm),
+      nonce: (index ? '36' : '23').repeat(32),
+    };
+    const issued = new Set([challenge.nonce]);
+    const live = () => {};
+    let calls = 0;
+    const dispatch = ({ method, params }) =>
+      handlePqSignIn(
+        method,
+        params,
+        {
+          origin,
+          assertCurrent: live,
+          async readAuthority() {
+            return state;
+          },
+          async requestConsent(request) {
+            assert.deepEqual(request, challenge);
+            return true;
+          },
+          async signStateless(request, digest) {
+            assert.deepEqual(request, challenge);
+            const run = async (job, guard) => {
+              guard();
+              assert.equal(job.type, 'signRegtestShrincsPayment');
+              assert.equal(job.domain, 'pq-signin');
+              calls++;
+              return regtestShrincsPaymentInWorker(
+                job.secretKey,
+                job.digest,
+                job.domain
+              );
+            };
+            return {
+              opening,
+              signature: await signShrincsSignIn(run, seed, digest, live),
+            };
+          },
+        },
+        now
+      );
+    const connection =
+      kind === 'direct'
+        ? { kind, request: dispatch }
+        : {
+            kind,
+            approval: () => ({
+              topic: '96'.repeat(32),
+              expiry: timestamp + 300,
+              methods: [PALI_PQ_SIGN_IN],
+              accounts: [challenge.chainId + ':' + challenge.address],
+            }),
+            request(input) {
+              return dispatch(input.request);
+            },
+          };
+    const signed = await requestPqSignIn(connection, challenge, now);
+    assert.equal(calls, 1);
+    assert.equal(
+      await acceptPqSignIn(
+        challenge,
+        signed,
+        origin,
+        async () => state,
+        verifyShrincsSignIn,
+        async (value) => issued.delete(value.nonce),
+        now
+      ),
+      true
+    );
+    assert.equal(issued.size, 0);
+  }
 });

@@ -1,6 +1,7 @@
 import {
   PALI_PQ_SIGN_IN,
   readPqSignInProof,
+  readPqSignInChallenge,
   type PqSignInChallenge,
 } from './pqSignIn.ts';
 
@@ -32,6 +33,7 @@ export async function requestPqSignIn(
   challenge: PqSignInChallenge,
   now = () => Math.floor(Date.now() / 1000)
 ) {
+  challenge = readPqSignInChallenge(challenge, challenge.origin, now());
   const request: Wire = {
     method: PALI_PQ_SIGN_IN,
     params: [challenge] as const,

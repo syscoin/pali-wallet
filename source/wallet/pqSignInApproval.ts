@@ -54,6 +54,7 @@ export async function handlePqSignIn(
   };
   check();
   // Confirm both the wallet's selected account and the trusted network before the prompt.
+  let approvedAuthority: PqSignInAuthority | undefined;
   const readAuthority = async () => {
     const value = await host.readAuthority(challenge);
     check();
@@ -63,9 +64,21 @@ export async function handlePqSignIn(
       challenge.genesisHash !== value.genesisHash
     )
       throw new Error('PQ sign-in account changed');
+    if (
+      approvedAuthority &&
+      (value.kind !== approvedAuthority.kind ||
+        (value.kind === 'zksys-owner-v1' &&
+          approvedAuthority.kind === 'zksys-owner-v1' &&
+          (value.commitment !== approvedAuthority.commitment ||
+            value.rotation !== approvedAuthority.rotation)) ||
+        (value.kind === 'syscoin-shrincs-payment-dev' &&
+          approvedAuthority.kind === 'syscoin-shrincs-payment-dev' &&
+          value.hrp !== approvedAuthority.hrp))
+    )
+      throw new Error('PQ sign-in authority changed; request fresh approval');
     return value;
   };
-  await readAuthority();
+  approvedAuthority = Object.freeze({ ...(await readAuthority()) });
   if (!(await host.requestConsent(challenge)))
     throw new Error('User rejected the request.');
   await readAuthority();
