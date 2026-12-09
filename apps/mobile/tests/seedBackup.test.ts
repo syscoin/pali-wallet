@@ -24,6 +24,9 @@ async function fixture() {
   const refusals = new WeakSet<object>();
   const refuse = (code: KeyringRuntimeError['code']) => { const error = new KeyringRuntimeError(code); refusals.add(error); return error; };
   const runtime: KeyringRuntime = {
+    async verifyConnectionPq() { throw Error('PQ sign-in is outside this fixture'); },
+    async readConnectionPqAuthority() { throw Error('PQ sign-in is outside this fixture'); },
+    async signConnectionPq() { throw Error('PQ sign-in is outside this fixture'); },
     async openResumedSmartInfrastructure() { throw Error('Infrastructure resume is outside this fixture'); },
     async resumeSmartAccountOperation() { throw Error('Smart resume is outside this fixture'); },
     trezor: { background() {}, getSnapshot: () => ({ phase: 'idle', operation: null, networkLabel: '', accountLabel: '', address: null, signer: null, error: null }),

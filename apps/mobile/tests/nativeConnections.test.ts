@@ -6853,7 +6853,7 @@ for (const windowAccount of [false, true]) test(`a connected regtest imported ${
     assert(fresh);
     assert.throws(() => f.view.decidePqSignIn!(review.id, review.revision, true));
     f.view.decidePqSignIn!(fresh.id, fresh.revision, true);
-    for (let count = 0; f.responses.at(-1)?.id !== 33 && count < 10; count++)
+    for (let count = 0; (f.responses.at(-1) as { id: number } | undefined)?.id !== 33 && count < 10; count++)
       await new Promise(resolve => setTimeout(resolve, 100));
     assert.equal(attempted.length, 1);
     const reply = f.responses.at(-1) as { id: number; result: { result: { opening: unknown; signature: string } } };

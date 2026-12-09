@@ -19,7 +19,7 @@ import { createNativeWalletReadHost, walletTokenScope } from '../custody/dappWal
 import { projectWalletTokenBalanceUnits, projectWalletTokens, type DappWalletTokens } from '../../../../source/shared/dappWalletReads';
 import { formatTokenUnits } from '../../../../source/shared/erc20';
 import { sptBalanceTotalUnits } from '../../../../source/shared/sptInventory';
-import type { NativeConnectionAccount } from '../connections/host';
+import type { NativeConnectionAccount, NativeConnectionHost } from '../connections/host';
 import type { UtxoBalance } from '../core/utxoBalanceReader';
 import { createNativeDappSentryHost } from '../custody/dappSentry';
 import { createNativeDappSyscoinHost } from '../custody/dappSyscoin';
@@ -301,7 +301,7 @@ export function createNativeWalletControllers() {
             check();
             if (runtime !== captured) throw new CustodyOperationError('CANCELLED');
           }, authentication),
-        },
+        } satisfies NonNullable<NativeConnectionHost['pqSignIn']>,
         psbt: { cancelHandoff: (job: object) => {
           return connection.cancelSigningHandoff(job);
         }, prepare: (request: NativePsbtRequest, signal: AbortSignal, check: () => void, handoff: import('../connections/signingHandoff.ts').NativeSigningHandoff, authentication: import('../custody/privateAuthentication.ts').NativePrivateAuthentication | null) => {
