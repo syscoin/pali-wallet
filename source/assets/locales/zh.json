@@ -1,7 +1,6 @@
 {
   "privatePayment": {
     "title": "私有 zkSYS 支付",
-    "freshWarning": "使用新的随机密钥生成短签名。请单独导出此支付密钥。钱包助记词无法恢复它。",
     "sender": "发送方 {{sender}}",
     "backup": "加密备份",
     "review": "核对私有支付",
@@ -699,7 +698,9 @@
     "paymentAccountType": "账户类型",
     "p2mrRecommended": "P2MR（推荐）",
     "p2mrInactive": "此网络尚未启用 P2MR 付款。",
-    "legacySyscoinAccountIndex": "要恢复现有的 ECDSA 账户，请输入其派生索引（第一个账户为 0）。留空可创建新账户。",
+    "phraseDerivedPaymentBackup": "此账户由您现有的恢复短语派生。请离线备份该短语。",
+    "recoverLegacySyscoinAccount": "恢复旧版 Syscoin 账户",
+    "legacySyscoinAccountIndex": "输入已有账户的索引（首个账户为 0）。",
     "p2mrAvailabilityUnknown": "Pali 无法确认 P2MR 是否已启用。你现在就可以创建 HD 账户。收款和付款需要先确认网络已启用此功能。",
     "regtestShrincsFeeBasis": "预估手续费按完整长度的签名计算。使用短签名时，总手续费不变，每虚拟字节的实际费率会更高。",
     "p2mrSigningConsent": "批准此交易即授权 Pali 使用您的 P2MR 付款密钥（SLH-DSA）在本地签名。",
@@ -2094,7 +2095,6 @@
       "managed": "由您的钱包管理",
       "derived": "同一恢复短语，另一个地址",
       "smartBody": "在此网络上创建由账户 1 管理的智能账户。创建后可接收资金；发送前需要部署。",
-      "derivedBody": "此账户由您现有的恢复短语派生。请离线备份该短语。",
       "subtitle": "{{network}} · 钱包账户",
       "select": "选择 {{name}}",
       "removeHardware": "移除此本地账户后，密钥仍保留在您的 {{device}} 上。重新添加时请连接同一设备。",

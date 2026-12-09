@@ -1,7 +1,6 @@
 {
   "privatePayment": {
     "title": "プライベート zkSYS 決済",
-    "freshWarning": "短い署名には新しいランダム鍵を使用します。この決済鍵は個別にエクスポートしてください。ウォレットの復元フレーズでは復元できません。",
     "sender": "送信元 {{sender}}",
     "backup": "暗号化バックアップ",
     "review": "プライベート決済を確認",
@@ -699,7 +698,9 @@
     "paymentAccountType": "アカウントの種類",
     "p2mrRecommended": "P2MR（推奨）",
     "p2mrInactive": "このネットワークではまだ P2MR 決済が有効になっていません。",
-    "legacySyscoinAccountIndex": "既存の ECDSA アカウントを復元するには派生インデックスを入力してください（最初のアカウントは 0）。新規作成する場合は空欄にしてください。",
+    "phraseDerivedPaymentBackup": "このアカウントは既存のリカバリーフレーズから派生します。そのフレーズをオフラインでバックアップしてください。",
+    "recoverLegacySyscoinAccount": "従来の Syscoin アカウントを復元",
+    "legacySyscoinAccountIndex": "既存のアカウントのインデックスを入力してください（最初のアカウントは 0）。",
     "p2mrAvailabilityUnknown": "Pali は P2MR の有効化を確認できませんでした。HDアカウントは今すぐ作成できます。送受信には有効化の確認が必要です。",
     "regtestShrincsFeeBasis": "表示される手数料はフルサイズの署名を前提としています。短い署名でも手数料は変わらず、仮想バイトあたりの単価が高くなります。",
     "p2mrSigningConsent": "この取引を承認すると、Pali は P2MR 決済鍵（SLH-DSA）を使って端末内で署名します。",
@@ -2094,7 +2095,6 @@
       "managed": "ウォレットで管理",
       "derived": "同じリカバリーフレーズ、別のアドレス",
       "smartBody": "このネットワーク上に、アカウント1が管理するスマートアカウントを作成します。作成後は資金を受け取れますが、送金にはデプロイが必要です。",
-      "derivedBody": "このアカウントは既存のリカバリーフレーズから派生します。そのフレーズをオフラインでバックアップしてください。",
       "subtitle": "{{network}} · ウォレットアカウント",
       "select": "{{name}}を選択",
       "removeHardware": "このローカルアカウントを削除しても、鍵は{{device}}に残ります。再追加するには同じ端末を接続してください。",

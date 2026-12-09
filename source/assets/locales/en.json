@@ -1,7 +1,6 @@
 {
   "privatePayment": {
     "title": "Private zkSYS payments",
-    "freshWarning": "Use a fresh random key for short signatures. Export this payment key separately. Your wallet phrase cannot recover it.",
     "sender": "Sender {{sender}}",
     "backup": "Encrypted backup",
     "review": "Review private payment",
@@ -699,7 +698,9 @@
     "paymentAccountType": "Account type",
     "p2mrRecommended": "P2MR (recommended)",
     "p2mrInactive": "P2MR payments are not active on this network yet.",
-    "legacySyscoinAccountIndex": "To recover an existing ECDSA account, enter its derivation index (first account: 0). Leave blank to create a new one.",
+    "phraseDerivedPaymentBackup": "This account is derived from your existing recovery phrase. Keep that phrase backed up offline.",
+    "recoverLegacySyscoinAccount": "Recover a legacy Syscoin account",
+    "legacySyscoinAccountIndex": "Enter the index of your existing account (first account: 0).",
     "p2mrAvailabilityUnknown": "Pali could not verify P2MR activation. You can create the HD account now. Receiving and sending require verified activation.",
     "regtestShrincsFeeBasis": "The quoted fee assumes a full-size signature. A short signature pays the same fee at a higher rate per virtual byte.",
     "p2mrSigningConsent": "Approving this transaction authorizes Pali to sign locally with your P2MR payment key (SLH-DSA).",
@@ -2094,7 +2095,6 @@
       "managed": "Managed by your wallet",
       "derived": "One recovery phrase, another address",
       "smartBody": "Create a smart account managed by Account 1 on this network. It can receive funds after creation; deployment is required before sending.",
-      "derivedBody": "This account is derived from your existing recovery phrase. Keep that phrase backed up offline.",
       "subtitle": "{{network}} · Wallet accounts",
       "select": "Select {{name}}",
       "removeHardware": "Removing this local account keeps its keys on your {{device}}. Connect the same device to add it again.",

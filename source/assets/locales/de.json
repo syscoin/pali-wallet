@@ -1,7 +1,6 @@
 {
   "privatePayment": {
     "title": "Private zkSYS-Zahlungen",
-    "freshWarning": "Verwende einen neuen Zufallsschlüssel für kurze Signaturen. Exportiere diesen Zahlungsschlüssel separat. Er lässt sich mit deiner Wallet-Phrase nicht wiederherstellen.",
     "sender": "Absender {{sender}}",
     "backup": "Verschlüsselte Sicherung",
     "review": "Private Zahlung prüfen",
@@ -699,7 +698,9 @@
     "paymentAccountType": "Kontotyp",
     "p2mrRecommended": "P2MR (empfohlen)",
     "p2mrInactive": "P2MR-Zahlungen sind in diesem Netzwerk noch nicht aktiv.",
-    "legacySyscoinAccountIndex": "Zum Wiederherstellen eines ECDSA-Kontos den Ableitungsindex eingeben (erstes Konto: 0). Für ein neues Konto leer lassen.",
+    "phraseDerivedPaymentBackup": "Dieses Konto wird aus deiner vorhandenen Wiederherstellungsphrase abgeleitet. Bewahre diese Phrase als Offline-Sicherung auf.",
+    "recoverLegacySyscoinAccount": "Ein älteres Syscoin-Konto wiederherstellen",
+    "legacySyscoinAccountIndex": "Gib den Index deines bestehenden Kontos ein (erstes Konto: 0).",
     "p2mrAvailabilityUnknown": "Pali konnte die P2MR-Aktivierung nicht bestätigen. Du kannst das HD-Konto jetzt erstellen. Empfangen und Senden erfordern eine bestätigte Aktivierung.",
     "regtestShrincsFeeBasis": "Die Gebühr wird für eine Signatur voller Länge berechnet. Bei einer kurzen Signatur bleibt die Gebühr gleich, der Gebührensatz pro virtuellem Byte steigt.",
     "p2mrSigningConsent": "Mit der Freigabe dieser Transaktion erlaubst du Pali, lokal mit deinem P2MR-Zahlungsschlüssel (SLH-DSA) zu signieren.",
@@ -2094,7 +2095,6 @@
       "managed": "Von deiner Wallet verwaltet",
       "derived": "Eine Wiederherstellungsphrase, eine weitere Adresse",
       "smartBody": "Erstelle in diesem Netzwerk ein Smart-Konto, das von Konto 1 verwaltet wird. Es kann nach dem Erstellen Guthaben empfangen; vor dem Senden muss es bereitgestellt werden.",
-      "derivedBody": "Dieses Konto wird aus deiner vorhandenen Wiederherstellungsphrase abgeleitet. Bewahre diese Phrase als Offline-Sicherung auf.",
       "subtitle": "{{network}} · Wallet-Konten",
       "select": "{{name}} auswählen",
       "removeHardware": "Beim Entfernen dieses lokalen Kontos bleiben die Schlüssel auf deinem {{device}}. Verbinde dasselbe Gerät, um das Konto erneut hinzuzufügen.",

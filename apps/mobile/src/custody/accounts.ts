@@ -20,7 +20,6 @@ export type NativeAccountRequest =
   | Readonly<{ kind: 'refresh-payment'; id: string }>
   | Readonly<{ kind: 'create-legacy'; label: string }>
   | Readonly<{ kind: 'create-p2mr'; label: string }>
-  | Readonly<{kind:'create-fresh-p2mr';label:string}>
   | Readonly<{ kind: 'create-smart'; label: string }>
   | Readonly<{ kind: 'import-ledger'; label: string }>
   | Readonly<{ kind: 'import-trezor'; label: string }>

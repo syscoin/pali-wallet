@@ -202,7 +202,6 @@ import {
   observeRetainedEvmTransaction,
   projectSavedEvmTransaction,
 } from '../../../wallet/evmSignedReplay';
-import { createFreshP2mrCustody } from '../../../wallet/freshP2mrCustody';
 import {
   assertImportedRecoveryAccount,
   importAccountWithRecovery,
@@ -791,10 +790,6 @@ class MainController {
     string,
     { kind: 'edit' | 'switch'; pending: number }
   >;
-  private freshP2mrState?: ReturnType<typeof createFreshP2mrCustody>;
-  private get freshP2mr() {
-    return (this.freshP2mrState ??= createFreshP2mrCustody());
-  }
   private walletSessionGeneration = 0;
   private extensionActivityNotifications?: ExtensionActivityNotifications;
   private guardianNotificationScan?: Promise<void>;
@@ -3383,9 +3378,6 @@ class MainController {
     ));
     let controls: DeviceUnlockControls | undefined;
     const keyring = new KeyringManager(host, {
-      ...(process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
-        ? { signFreshRegtestShrincsPayment: this.freshP2mr.sign }
-        : {}),
       signP2MRPayment: bindP2MRPaymentSigner(runSentryCrypto),
       ...bindRegtestShrincsPayment(runSentryCrypto, async (network, check) => {
         const guard = () => {
@@ -4440,7 +4432,6 @@ class MainController {
   }
 
   private advanceWalletSession(): void {
-    this.freshP2mrState?.clear();
     this.walletSessionGeneration += 1;
     this.activeSelectedBalanceReads?.forEach((owner) => owner.abort());
     this.activeFiatReads?.forEach((owner) => owner.abort());
@@ -7957,6 +7948,8 @@ class MainController {
   }
 
   public async createP2MRPaymentAccount(label?: string, fresh = false) {
+    if (fresh !== false)
+      throw new Error('Standalone payment key creation is no longer supported.');
     const { keyring, assertCurrent } = this.accountMutationContext();
     const network = store.getState().vault.activeNetwork;
     const checkImportContext = () => {
@@ -8016,23 +8009,6 @@ class MainController {
       );
       return account;
     };
-    if (fresh) {
-      if (
-        process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST !== '1' ||
-        fresh !== true ||
-        p2mrPaymentNetwork(network) !== 'regtest'
-      )
-        throw Error('Fresh payment accounts require Syscoin regtest.');
-      // MV3 cannot load a new script chunk after the service worker is installed.
-      const { generateFreshP2mrHost } =
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        require('../../../wallet/freshP2mrHost') as typeof import('../../../wallet/freshP2mrHost');
-      return this.freshP2mr.enroll(
-        generateFreshP2mrHost,
-        checkImportContext,
-        persist
-      );
-    }
     const generated =
       p2mrPaymentNetwork(network) === 'regtest'
         ? await keyring.generateRegtestShrincsPaymentBackup()
