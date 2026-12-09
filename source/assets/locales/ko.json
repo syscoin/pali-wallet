@@ -294,6 +294,13 @@
     "speedTx": "거래 가속"
   },
   "connections": {
+    "pqSignIn": {
+      "title": "양자내성 로그인",
+      "approve": "로그인 승인",
+      "publicKey": "로그인하면 이 사이트에 결제 승인에 사용되는 공개 키가 공개됩니다. 개인 키가 공유되거나 거래가 승인되거나 자금이 사용되지는 않습니다.",
+      "expired": "이 요청은 더 이상 유효하지 않습니다. 사이트에서 새 로그인을 시작하세요.",
+      "failed": "로그인할 수 없습니다. 이 창을 닫고 새 로그인을 요청하세요."
+    },
     "connectRequest": "연결 요청",
     "currentActiveAccount": "현재 활성 계정",
     "noAccountsAvailable": "사용 가능한 계정이 없습니다",
@@ -911,6 +918,7 @@
     "password": "비밀번호",
     "importAccountsWont": "가져온 계정은 초기 Pali 계정 비밀 복구 구문에 연결되지 않습니다.",
     "yourPrivateKey": "개인 키",
+    "derivedAccountRecovery": "이 계정은 기존 복구 문구에서 파생됩니다. 해당 문구를 오프라인으로 백업하세요.",
     "hardwareWalletPrivateKeyUnavailable": "하드웨어 지갑 계정: 개인 키는 Ledger/Trezor 기기 밖으로 절대 나가지 않으므로 Pali에서 내보낼 수 없습니다.",
     "utxoKeyOnEvmError": "이것은 UTXO 개인 키로 보입니다. 가져오려면 UTXO 네트워크(Bitcoin/Syscoin)로 전환하세요.",
     "evmKeyOnUtxoError": "이것은 EVM 개인 키로 보입니다. 가져오려면 EVM 네트워크로 전환하세요.",

@@ -31,13 +31,13 @@ export default function PqSignIn() {
           if (current && value?.origin === host) setApproval(value);
         })
         .catch(() => {
-          if (current) setError('This sign-in request is no longer available.');
+          if (current) setError(t('connections.pqSignIn.expired'));
         });
     return () => {
       current = false;
       alive.current = false;
     };
-  }, [controllerEmitter, host, id]);
+  }, [controllerEmitter, host, id, t]);
 
   const confirm = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -65,10 +65,7 @@ export default function PqSignIn() {
       dispatchBackgroundEvent(`${eventName}.${host}`, { approved: true });
       window.close();
     } catch {
-      if (alive.current)
-        setError(
-          'Could not sign in. Close this window and request a new sign-in.'
-        );
+      if (alive.current) setError(t('connections.pqSignIn.failed'));
     } finally {
       if (alive.current) {
         setBusy(false);
@@ -84,14 +81,11 @@ export default function PqSignIn() {
     >
       {approval && (
         <section className="space-y-3 rounded-xl border border-brand-blue600 bg-bkg-2 p-4">
-          <h2 className="font-medium">Post-quantum sign-in</h2>
+          <h2 className="font-medium">{t('connections.pqSignIn.title')}</h2>
           <p className="break-all font-medium">{approval.origin}</p>
           <p className="break-all font-mono text-xs">{approval.address}</p>
           <p>Syscoin regtest</p>
-          <p className="text-sm">
-            This reveals the account public key to this site. It does not spend
-            funds or authorize a transaction.
-          </p>
+          <p className="text-sm">{t('connections.pqSignIn.publicKey')}</p>
           <label className="block text-sm" htmlFor="pq-sign-in-password">
             {t('sentry.walletPassword')}
           </label>
@@ -128,7 +122,7 @@ export default function PqSignIn() {
               connectionUnavailable
             }
           >
-            {t('buttons.confirm')}
+            {t('connections.pqSignIn.approve')}
           </Button>
         </div>
       </PageActionFooter>

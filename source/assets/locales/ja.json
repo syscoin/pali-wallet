@@ -294,6 +294,13 @@
     "speedTx": "取引をスピードアップ"
   },
   "connections": {
+    "pqSignIn": {
+      "title": "耐量子ログイン",
+      "approve": "ログインを承認",
+      "publicKey": "ログインすると、支払いの承認に使う公開鍵がこのサイトに開示されます。秘密鍵は共有されず、取引の承認や資金の支払いも行われません。",
+      "expired": "このリクエストはもう利用できません。サイトでログインをやり直してください。",
+      "failed": "ログインできませんでした。このウィンドウを閉じて、ログインをやり直してください。"
+    },
     "connectRequest": "接続リクエスト",
     "currentActiveAccount": "現在のアクティブアカウント",
     "noAccountsAvailable": "利用可能なアカウントがありません",
@@ -911,6 +918,7 @@
     "password": "パスワード",
     "importAccountsWont": "インポートされたアカウントは、初期のPaliアカウント秘密リカバリーフレーズにリンクされません。",
     "yourPrivateKey": "あなたの秘密鍵",
+    "derivedAccountRecovery": "このアカウントは既存のリカバリーフレーズから派生します。そのフレーズをオフラインでバックアップしてください。",
     "hardwareWalletPrivateKeyUnavailable": "ハードウェアウォレットアカウント: 秘密鍵は Ledger/Trezor デバイスから決して外部に出ないため、Pali ではエクスポートできません。",
     "utxoKeyOnEvmError": "これはUTXO秘密鍵のようです。インポートするにはUTXOネットワーク（Bitcoin/Syscoin）に切り替えてください。",
     "evmKeyOnUtxoError": "これはEVM秘密鍵のようです。インポートするにはEVMネットワークに切り替えてください。",

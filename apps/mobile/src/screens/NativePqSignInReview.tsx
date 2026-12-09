@@ -24,10 +24,10 @@ export function NativePqSignInReview({ review, controller }: Props) {
     const back = WalletBackHandler.addEventListener('hardwareBackPress', () => { reject(); return true; });
     return () => back.remove();
   }, [reject]);
-  const title = t('mobile.pqSignIn.title', { defaultValue: 'Post-quantum sign-in' });
+  const title = t('connections.pqSignIn.title');
   return <SafeAreaView style={{ flex: 1 }}>
     <Screen gap={14} footer={<>
-      <Button title={review.busy ? t('mobile.security.confirming') : t('mobile.pqSignIn.approve', { defaultValue: 'Approve sign-in' })} disabled={review.busy} onPress={() => decide(true)} />
+      <Button title={review.busy ? t('mobile.security.confirming') : t('connections.pqSignIn.approve')} disabled={review.busy} onPress={() => decide(true)} />
       <Button title={t('buttons.reject')} variant="secondary" disabled={review.busy} onPress={reject} />
     </>}>
       <Header title={title} onBack={reject} />
@@ -36,8 +36,8 @@ export function NativePqSignInReview({ review, controller }: Props) {
         <Text>{review.networkLabel}</Text>
         <Text selectable>{review.address}</Text>
       </Card>
-      <Text>{t('mobile.pqSignIn.publicKey', { defaultValue: 'Signing in reveals your payment spending public key to this site. It does not share your private key, authorize a transaction, or spend funds.' })}</Text>
-      {failed && <Text>{t('mobile.pqSignIn.expired', { defaultValue: 'This request is no longer available. Start a new sign-in on the site.' })}</Text>}
+      <Text>{t('connections.pqSignIn.publicKey')}</Text>
+      {failed && <Text>{t('connections.pqSignIn.expired')}</Text>}
     </Screen>
   </SafeAreaView>;
 }

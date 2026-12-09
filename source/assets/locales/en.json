@@ -294,6 +294,13 @@
     "speedTx": "Speed Up Transaction"
   },
   "connections": {
+    "pqSignIn": {
+      "title": "Post-quantum sign-in",
+      "approve": "Approve sign-in",
+      "publicKey": "Signing in reveals your payment spending public key to this site. It does not share your private key, authorize a transaction, or spend funds.",
+      "expired": "This request is no longer available. Start a new sign-in on the site.",
+      "failed": "Could not sign in. Close this window and request a new sign-in."
+    },
     "connectRequest": "Connect Request",
     "currentActiveAccount": "Current Active Account",
     "noAccountsAvailable": "No accounts available",
@@ -911,6 +918,7 @@
     "password": "Password",
     "importAccountsWont": "Imported accounts won't link to your initial Pali account Secret Recovery Phrase.",
     "yourPrivateKey": "Your Private Key",
+    "derivedAccountRecovery": "This account is derived from your existing recovery phrase. Keep that phrase backed up offline.",
     "hardwareWalletPrivateKeyUnavailable": "Hardware wallet account: Private keys never leave Ledger/Trezor devices, so Pali cannot export them.",
     "utxoKeyOnEvmError": "This appears to be a UTXO private key. Please switch to a UTXO network (Bitcoin/Syscoin) to import it.",
     "evmKeyOnUtxoError": "This appears to be an EVM private key. Please switch to an EVM network to import it.",

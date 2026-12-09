@@ -294,6 +294,13 @@
     "speedTx": "加速交易"
   },
   "connections": {
+    "pqSignIn": {
+      "title": "后量子登录",
+      "approve": "批准登录",
+      "publicKey": "登录会向此网站披露用于授权付款的公钥。此操作不会共享私钥、授权交易或花费资金。",
+      "expired": "此请求已失效。请在网站上发起新的登录请求。",
+      "failed": "无法登录。请关闭此窗口并发起新的登录请求。"
+    },
     "connectRequest": "连接请求",
     "currentActiveAccount": "当前活动账户",
     "noAccountsAvailable": "没有可用账户",
@@ -911,6 +918,7 @@
     "password": "密码",
     "importAccountsWont": "导入的账户不会链接到您初始的Pali账户密钥恢复短语。",
     "yourPrivateKey": "您的私钥",
+    "derivedAccountRecovery": "此账户由您现有的恢复短语派生。请离线备份该短语。",
     "hardwareWalletPrivateKeyUnavailable": "硬件钱包账户：私钥永远不会离开 Ledger/Trezor 设备，因此 Pali 无法导出它们。",
     "utxoKeyOnEvmError": "这似乎是一个UTXO私钥。请切换到UTXO网络（Bitcoin/Syscoin）以导入它。",
     "evmKeyOnUtxoError": "这似乎是一个EVM私钥。请切换到EVM网络以导入它。",

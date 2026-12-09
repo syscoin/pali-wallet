@@ -294,6 +294,13 @@
     "speedTx": "Transaktion beschleunigen"
   },
   "connections": {
+    "pqSignIn": {
+      "title": "Postquanten-Anmeldung",
+      "approve": "Anmeldung bestätigen",
+      "publicKey": "Bei der Anmeldung erhält diese Website den öffentlichen Schlüssel, mit dem Sie Zahlungen autorisieren. Ihr privater Schlüssel wird nicht weitergegeben, und es werden keine Transaktionen autorisiert oder Guthaben ausgegeben.",
+      "expired": "Diese Anfrage ist nicht mehr verfügbar. Starten Sie eine neue Anmeldung auf der Website.",
+      "failed": "Anmeldung fehlgeschlagen. Schließen Sie dieses Fenster und starten Sie eine neue Anmeldung."
+    },
     "connectRequest": "Verbindungsanfrage",
     "currentActiveAccount": "Derzeit aktives Konto",
     "noAccountsAvailable": "Keine Konten verfügbar",
@@ -911,6 +918,7 @@
     "password": "Passwort",
     "importAccountsWont": "Importierte Konten werden nicht mit Ihrer ursprünglichen Pali-Konto-Geheimen Wiederherstellungsphrase verknüpft.",
     "yourPrivateKey": "Ihr privater Schlüssel",
+    "derivedAccountRecovery": "Dieses Konto wird aus deiner vorhandenen Wiederherstellungsphrase abgeleitet. Bewahre diese Phrase als Offline-Sicherung auf.",
     "hardwareWalletPrivateKeyUnavailable": "Hardware-Wallet-Konto: Private Schlüssel verlassen Ledger/Trezor-Geräte nie, daher kann Pali sie nicht exportieren.",
     "utxoKeyOnEvmError": "Dies scheint ein UTXO-Privatschlüssel zu sein. Bitte wechseln Sie zu einem UTXO-Netzwerk (Bitcoin/Syscoin), um ihn zu importieren.",
     "evmKeyOnUtxoError": "Dies scheint ein EVM-Privatschlüssel zu sein. Bitte wechseln Sie zu einem EVM-Netzwerk, um ihn zu importieren.",

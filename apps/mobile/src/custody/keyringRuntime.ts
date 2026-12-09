@@ -1,11 +1,9 @@
 import { signImportedRegtestPqSignIn } from '../../../../source/wallet/pqSignInPaymentCustody.ts';
 import type { PqSignInAuthority, PqSignInChallenge, PqSignInOpening } from '../../../../source/shared/pqSignIn.ts';
-import { openUtxoReadSession } from '../core/utxoReadSession.ts';
-import { isP2MRPaymentRegistration, readPaymentWindowBalance, requiredPaymentWatchRange } from '../../../../source/shared/p2mrPaymentAddress.ts';
+import { isP2MRPaymentRegistration, readPaymentWindowBalance, REGTEST_SHRINCS_GENESIS, requiredPaymentWatchRange } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { isMnemonicPaymentAccount, isPendingShrincsAccount } from '../../../../source/wallet/accountRecords.ts';
 import {createFreshP2mrCustody} from '../../../../source/wallet/freshP2mrCustody.ts';
 import {createNativeFreshP2mr} from '../crypto/freshP2mrFactory.ts';
-import { REGTEST_SHRINCS_GENESIS } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import isEqual from 'lodash/isEqual.js';
 import { createBoundedRpcFetch } from './boundedRpcFetch.ts';
 import { createSmartAccountInfrastructureReader } from '../../../../source/utils/smartAccount/infrastructureObservation.ts';
@@ -163,7 +161,7 @@ import { snapshotRecordEncryption, snapshotRecordDecryption } from './recordCode
 import type { IKeyringAccountState, INetwork as SdkNetwork } from '@sidhujag/sysweb3-keyring/cjs/software.js';
 import { normalizePublicAddress } from '../core/addresses.ts';
 import { canonicalUtxoEndpoint, findUtxoNetwork, getUtxoSdkNetwork, hasUtxoEndpointOverride, isCustomUtxoNetworkId, projectUtxoRegistration, supportsUtxoSoftwareCustody, UTXO_NETWORKS, utxoRegistrationData, type UtxoNetwork, type UtxoNetworkId } from '../core/utxoNetworks.ts';
-import { exactUtxoResponseFetch, verifySavedUtxoEndpoint, verifyUtxoRegistration } from '../core/utxoReadSession.ts';
+import { exactUtxoResponseFetch, openUtxoReadSession, verifySavedUtxoEndpoint, verifyUtxoRegistration } from '../core/utxoReadSession.ts';
 import { createOwnedUtxoBlockbookRead } from '../../../../source/wallet/utxoBlockbookReads.ts';
 import type { UtxoActivityContext, UtxoActivitySource } from '../core/utxoActivity.ts';
 import type { UtxoBalance } from '../core/utxoBalanceReader.ts';

@@ -294,6 +294,13 @@
     "speedTx": "Acelerar Transação"
   },
   "connections": {
+    "pqSignIn": {
+      "title": "Login pós-quântico",
+      "approve": "Aprovar login",
+      "publicKey": "Ao entrar, você revela a este site a chave pública que autoriza seus pagamentos. Isso não compartilha sua chave privada, autoriza transações nem gasta fundos.",
+      "expired": "Esta solicitação não está mais disponível. Inicie um novo login no site.",
+      "failed": "Não foi possível entrar. Feche esta janela e solicite um novo login."
+    },
     "connectRequest": "Solicitação de conexão",
     "currentActiveAccount": "Conta ativa atual",
     "noAccountsAvailable": "Nenhuma conta disponível",
@@ -911,6 +918,7 @@
     "password": "Senha",
     "importAccountsWont": "As contas importadas não se vincularão à sua Frase de Recuperação Secreta inicial da conta Pali.",
     "yourPrivateKey": "Sua Chave Privada",
+    "derivedAccountRecovery": "Esta conta é derivada da sua frase de recuperação existente. Guarde uma cópia dessa frase offline.",
     "hardwareWalletPrivateKeyUnavailable": "Conta de carteira de hardware: As chaves privadas nunca saem dos dispositivos Ledger/Trezor, portanto o Pali não pode exportá-las.",
     "utxoKeyOnEvmError": "Isso parece ser uma chave privada UTXO. Por favor, mude para uma rede UTXO (Bitcoin/Syscoin) para importá-la.",
     "evmKeyOnUtxoError": "Isso parece ser uma chave privada EVM. Por favor, mude para uma rede EVM para importá-la.",
