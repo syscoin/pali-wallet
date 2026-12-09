@@ -390,41 +390,76 @@ it('reads usage and balance in one bounded GET for the selected P2MR wallet', as
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
-it('bounds each balance reply independently and keeps one discovery budget for the account', async () => {
+it('charges all payment summary bytes against one account budget', async () => {
   const genesis =
     '28a2c2d251f46fac05ade79085cbcb2ae4ec67ea24f1f1c7b40a348c00521194';
   const page = (start: number) =>
     `p2mrw1:${genesis}:${start}:${start}:${'11'.repeat(32)}:${'22'.repeat(32)}`;
-  const mib = 1024 * 1024;
-  let fields = {};
+  let padding = 'x'.repeat(120 * 1024);
   const fetch = jest.fn(async (source: string) => {
     const address = decodeURIComponent(
       new URL(source).pathname.split('/').at(-1)!
     );
-    return reply(source, JSON.stringify({ address, ...fields }));
+    return reply(source, JSON.stringify({ address, tokensAsset: [padding] }));
   });
-  const read = createOwnedUtxoBlockbookRead(
-    { ...scope, xpub: page(0) },
-    new AbortController().signal,
-    () => undefined,
-    fetch
-  );
-  fields = { tokensAsset: ['a'.repeat(mib)] };
-  for (const start of [0, 20]) {
+  const makeRead = () =>
+    createOwnedUtxoBlockbookRead(
+      { ...scope, xpub: page(0) },
+      new AbortController().signal,
+      () => undefined,
+      fetch
+    );
+  const read = makeRead();
+  for (let index = 0; index < 17; index++) {
     await expect(
-      read.readPaymentWindowSummary(page(start))
-    ).resolves.toHaveProperty('address', page(start));
+      read.readPaymentWindowSummary(page(index * 20))
+    ).resolves.toHaveProperty('address', page(index * 20));
   }
-  fields = { tokensAsset: ['b'.repeat(2 * mib)] };
-  await expect(read.readPaymentWindowSummary(page(40))).rejects.toMatchObject({
+  await expect(read.readPaymentWindowSummary(page(340))).rejects.toMatchObject({
     name: 'ResponseSizeLimitError',
   });
-  fields = { tokens: [{ name: 'c'.repeat(768 * 1024) }] };
-  await read.readPaymentWindowSummary(page(60));
-  await read.readPaymentWindowSummary(page(80));
-  await expect(read.readPaymentWindowSummary(page(100))).rejects.toMatchObject({
-    name: 'ResponseSizeLimitError',
-  });
+  padding = 'x'.repeat(128 * 1024);
+  await expect(
+    makeRead().readPaymentWindowSummary(page(0))
+  ).rejects.toMatchObject({ name: 'ResponseSizeLimitError' });
+});
+
+it('shares a payment window deadline without charging time between network reads', async () => {
+  const genesis =
+    '28a2c2d251f46fac05ade79085cbcb2ae4ec67ea24f1f1c7b40a348c00521194';
+  const page = (start: number) =>
+    `p2mrw1:${genesis}:${start}:${start}:${'11'.repeat(32)}:${'22'.repeat(32)}`;
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(100);
+  try {
+    const fetch = jest
+      .fn()
+      .mockImplementationOnce(async (source: string) => {
+        clock.mockReturnValue(11100);
+        return reply(source, '{}');
+      })
+      .mockImplementationOnce(async (source: string) => {
+        clock.mockReturnValue(25100);
+        return reply(source, '{}');
+      });
+    const read = createOwnedUtxoBlockbookRead(
+      { ...scope, xpub: page(0) },
+      new AbortController().signal,
+      () => undefined,
+      fetch
+    );
+    await read.readPaymentWindowSummary(page(0));
+    // A long local derivation happens between requests, not on the network.
+    clock.mockReturnValue(24100);
+    await expect(read.readPaymentWindowSummary(page(20))).rejects.toThrow(
+      'Blockbook payment summary timed out'
+    );
+    await expect(read.readPaymentWindowSummary(page(40))).rejects.toThrow(
+      'Blockbook payment summary timed out'
+    );
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it('requires the explicit SHRINCS capability on the next regtest block', async () => {

@@ -5,7 +5,6 @@ import {
   cancelResponseBody,
   checkAborted,
   ResponseSizeLimitError,
-  utf8ByteLength,
 } from '../shared/boundedHttp.ts';
 import {
   PAYMENT_WINDOW_SUMMARY_QUERY,
@@ -32,7 +31,8 @@ export type UtxoBlockbookReadScope =
     }>;
 
 const RESPONSE_BYTES = 1024 * 1024;
-const PAYMENT_SUMMARY_RESPONSE_BYTES = 2 * 1024 * 1024;
+// Match the mobile watch-session cap for a single summary response.
+const PAYMENT_SUMMARY_RESPONSE_BYTES = 128 * 1024;
 const OPERATION_BYTES = RESPONSE_BYTES * 2;
 const READ_TIMEOUT_MS = 12_000;
 const FEE = '/api/v2/estimatefee/1';
@@ -142,14 +142,32 @@ export function createOwnedUtxoBlockbookRead(
   };
   check();
 
+  // Share the network-work budget across windows, as mobile does. Local key
+  // derivation between sequential requests does not consume that budget.
+  let paymentSummaryRemaining = READ_TIMEOUT_MS;
+  let paymentSummaryInFlight = false;
   async function read(url: string, purpose?: 'funding' | 'payment-summary') {
+    check();
+    const summary = purpose === 'payment-summary';
+    const remaining = summary ? paymentSummaryRemaining : READ_TIMEOUT_MS;
+    if (remaining <= 0) throw new Error('Blockbook payment summary timed out');
+    if (summary && paymentSummaryInFlight)
+      throw new Error('Blockbook payment summary already in flight');
+    const started = Date.now();
+    const deadline = started + remaining;
     const controller = new AbortController();
     const cancel = () => controller.abort();
     signal.addEventListener('abort', cancel, { once: true });
-    const timeout = setTimeout(cancel, READ_TIMEOUT_MS);
-    const deadline = Date.now() + READ_TIMEOUT_MS;
-    try {
+    const timeout = setTimeout(cancel, remaining);
+    const checkRead = () => {
       check();
+      checkAborted(controller.signal);
+      if (purpose === 'payment-summary' && Date.now() >= deadline)
+        throw new Error('Blockbook payment summary timed out');
+    };
+    if (summary) paymentSummaryInFlight = true;
+    try {
+      checkRead();
       const response = await fetchUtxoRead(
         transport,
         url,
@@ -161,13 +179,18 @@ export function createOwnedUtxoBlockbookRead(
           referrerPolicy: 'no-referrer',
           signal: controller.signal,
         },
-        check,
+        checkRead,
         deadline,
         true,
         purpose === 'funding',
         wallet
       );
-      check();
+      try {
+        checkRead();
+      } catch (error) {
+        cancelResponseBody(response);
+        throw error;
+      }
       if (response.redirected || response.url !== url) {
         cancelResponseBody(response);
         throw new Error('Blockbook response does not match the owned endpoint');
@@ -193,14 +216,18 @@ export function createOwnedUtxoBlockbookRead(
           : scope.kind === 'asset'
           ? 64 * 1024
           : RESPONSE_BYTES,
-        purpose === 'payment-summary' ? undefined : charge
+        charge
       );
-      check();
+      checkRead();
       return { body, status: response.status };
     } finally {
       clearTimeout(timeout);
       signal.removeEventListener('abort', cancel);
       controller.abort();
+      if (summary) {
+        paymentSummaryRemaining -= Math.max(0, Date.now() - started);
+        paymentSummaryInFlight = false;
+      }
     }
   }
 
@@ -288,15 +315,7 @@ export function createOwnedUtxoBlockbookRead(
       check();
       if (status !== 200 || body === null)
         throw new Error('Blockbook payment window unavailable');
-      const summary = JSON.parse(body);
-      // Balance replies are bounded per page. Discovery also bounds the
-      // address and child records cumulatively across the account.
-      const discoveryBytes = utf8ByteLength(
-        JSON.stringify({ address: summary?.address, tokens: summary?.tokens })
-      );
-      if (discoveryBytes > RESPONSE_BYTES) throw new ResponseSizeLimitError();
-      charge(discoveryBytes);
-      return summary;
+      return JSON.parse(body);
     },
     paymentWatchPages: () => Array.from(paymentPages),
     ownsPaymentScript(script: Uint8Array, change = false) {
