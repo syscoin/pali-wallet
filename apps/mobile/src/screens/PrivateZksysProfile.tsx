@@ -7,7 +7,7 @@ import { privateFrameSlots } from '../../../../source/wallet/privateFrameSlots';
 import React from 'react';
 import { usePrivateFreshSigner } from '../crypto/usePrivateFreshSigner';
 import * as SecureStore from 'expo-secure-store';
-import { AppState, TextInput } from 'react-native';
+import { AppState, Platform, TextInput } from 'react-native';
 import {
   privateLabels,
   frameReplacementLabels,
@@ -23,13 +23,18 @@ const prefs = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
 const localLock = localPaymentLock();
-// Android excludes app data from backup; iOS keeps this key device-only.
+// Only iOS has a device-local write acknowledgment for these one-time slots.
+// Android SecureStore can resolve even if its preferences commit failed.
+// Android and web must never grant compact signing via this adapter.
 const frameSlotKey = storeKey + '.local-frame-slots.v1';
-const frameSlots = privateFrameSlots({
-  read: () => SecureStore.getItemAsync(frameSlotKey, prefs),
-  write: (value) => SecureStore.setItemAsync(frameSlotKey, value, prefs),
-  lock: (task) => localLock(frameSlotKey, task),
-});
+const frameSlots =
+  Platform.OS === 'ios'
+    ? privateFrameSlots({
+        read: () => SecureStore.getItemAsync(frameSlotKey, prefs),
+        write: (value) => SecureStore.setItemAsync(frameSlotKey, value, prefs),
+        lock: (task) => localLock(frameSlotKey, task),
+      })
+    : undefined;
 const storage = {
   frameSlots,
   legacy: async () =>
@@ -49,9 +54,9 @@ const storage = {
       if (prior && prior !== value)
         throw Error('Another private profile is already enrolled.');
       if (!prior) {
-        if (!locallyGenerated) await frameSlots.save(value, false);
+        if (!locallyGenerated) await frameSlots?.save(value, false);
         await SecureStore.setItemAsync(storeKey, value, prefs);
-        if (locallyGenerated) await frameSlots.save(value, true);
+        if (locallyGenerated) await frameSlots?.save(value, true);
       }
     });
   },
