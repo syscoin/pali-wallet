@@ -84,7 +84,8 @@ jobs:
          github.head_ref == 'codex/v33-5757-frame-vector' ||
          github.head_ref == 'codex/frame-key-slots-replacements' ||
          github.head_ref == 'codex/shrincs-wasm-prefix-cache' ||
-         github.head_ref == 'codex/pali-noble-ciphers-250')))
+         github.head_ref == 'codex/pali-noble-ciphers-250' ||
+         github.head_ref == 'codex/pali-noble-sdk-backport-250')))
     uses: ./.github/workflows/reviewed-sdk.yml
     permissions:
       contents: read
