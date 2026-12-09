@@ -61,7 +61,7 @@ const uint = (x: unknown, bits: number): x is string =>
   typeof x === 'string' &&
   x.length <= 78 &&
   /^(0|[1-9][0-9]*)$/.test(x) &&
-  BigInt(x) < 1n << BigInt(bits);
+  BigInt(x) < BigInt(1) << BigInt(bits);
 const clock = () => Math.floor(Date.now() / 1000);
 function invalid(): never {
   throw new Error('Invalid or expired Pali PQ sign-in');

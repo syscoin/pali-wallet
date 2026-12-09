@@ -24,7 +24,12 @@ export type PqSignInConnection =
           }>
         | undefined;
       request(
-        input: Readonly<{ topic: string; chainId: string; request: Wire }>
+        input: Readonly<{
+          topic: string;
+          chainId: string;
+          expiry: number;
+          request: Wire;
+        }>
       ): Promise<unknown>;
     };
 
