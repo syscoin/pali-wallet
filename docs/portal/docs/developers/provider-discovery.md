@@ -2,7 +2,7 @@
 title: Provider discovery
 ---
 
-Use EIP-6963 for EVM provider discovery and `window.pali` for UTXO/Syscoin discovery.
+Use one Connect Wallet picker with two transports: the injected Pali extension and WalletConnect for Pali mobile. Keep the network and authorized account explicit regardless of how the user connected.
 
 ## EIP-6963 discovery
 
@@ -27,17 +27,14 @@ export async function getPaliEthereumProvider(timeoutMs = 300) {
   await new Promise((resolve) => setTimeout(resolve, timeoutMs));
   window.removeEventListener('eip6963:announceProvider', onProvider);
 
-  const match = providers.find(({ info }) => {
-    const name = String(info.name || '').toLowerCase();
-    const rdns = String(info.rdns || '').toLowerCase();
-    return name.includes('pali') || rdns.includes('pali');
-  });
-
-  return match?.provider || window.ethereum;
+  const match = providers.find(({ info, provider }) =>
+    info?.rdns === 'com.paliwallet' && typeof provider?.request === 'function'
+  );
+  return match?.provider ?? null;
 }
 ```
 
-Pali announces as an EIP-6963 provider and also keeps `window.ethereum` compatible for existing MetaMask-style dapps.
+The stable Pali extension announces `com.paliwallet`. This identifies a picker entry, not a trusted account. For generic EVM compatibility, offer `window.ethereum` as a separate, user-selected fallback. Do not silently substitute it if the user specifically chose Pali.
 
 ## UTXO provider discovery
 
@@ -50,8 +47,42 @@ export function getPaliUtxoProvider() {
 }
 ```
 
+## WalletConnect with Pali mobile
+
+Offer Pali Mobile in the same picker. On desktop, display a WalletConnect QR code. On a phone with Pali installed, use `pali://wc?uri=<percent-encoded WalletConnect URI>` to hand off to the app. The URI is temporary. Do not put it in logs, analytics, or backend requests.
+
+Ask for only the chain and methods the current flow needs. Check the approved session rather than assuming the wallet granted everything. Names and icons are display metadata, not capability or identity checks.
+
+| Chain family | Extension | WalletConnect | Example methods |
+| --- | --- | --- | --- |
+| EVM, including NEVM and zkSYS | The selected EIP-6963 provider, using [EIP-1193](https://eips.ethereum.org/EIPS/eip-1193) requests | `eip155:<chain-id>` | `eth_chainId`, `eth_accounts`, `eth_sendTransaction` |
+| Native Syscoin UTXO | `window.pali` | `bip122:<first-32-hex-characters-of-genesis>` | `wallet_getAccount`, `sys_getNetwork`, `sys_sign`, `sys_signAndSend` |
+
+For native Syscoin, bind the abbreviated WalletConnect chain ID to the full genesis from your verified network configuration. Do not assume every `sys_getNetwork` response includes the full genesis. For a bridge, track the UTXO and EVM accounts separately. Changing either must invalidate any approval or preview that depends on it.
+
+## Use the same request contract
+
+Normalize the two transports at the dapp boundary. A request should reach the same method with the same parameters after account and network approval. Here `approvedSession` is the WalletConnect session you have verified for this account, chain and method:
+
+```js
+// Direct connection:
+await selectedProvider.request({ method, params });
+
+// WalletConnect:
+await signClient.request({
+  topic: approvedSession.topic,
+  chainId: approvedChainId,
+  request: { method, params },
+});
+```
+
+An EVM connection does not authorize UTXO signing. WalletConnect pairing also does not prove support for Pali's chain-specific PQ transaction formats. Check capability and supported wallet version before showing a PQ signing action, and do not fall back to a different account, chain, or signature scheme when it is missing.
+
 ## Practical recommendation
 
-- EVM dapp: prefer EIP-6963, fallback to `window.ethereum`.
-- UTXO dapp: require `window.pali`.
-- Dual-mode dapp: keep both providers and route methods by account/network type.
+- Offer one picker with injected Pali and Pali Mobile. Retain the selected connection until the user changes it.
+- Bind each review to its origin, network, account, and exact request. Invalidate on account or chain changes, WalletConnect session changes or expiry, and disconnect.
+- Test discovery, approval, rejection, signing, cancellation, and reconnect on both platforms. Test same-phone app switching separately from a desktop QR workflow. If a wallet locks and a grant expires, start a fresh review.
+- If a send has an unknown outcome, check its transaction or operation status before requesting another signature. Treat a successful pairing as a connection result, not as signing or deployment qualification.
+
+See [EIP-6963](https://eips.ethereum.org/EIPS/eip-6963), [WalletConnect usage](https://docs.walletconnect.com/wallets/web/usage), and [mobile linking](https://docs.walletconnect.com/wallets/flutter/mobile-linking).
