@@ -173,6 +173,7 @@ export type NativeConnectionsSnapshot = Readonly<{
     returnTarget: NativeDappReturnTarget | null;
   }>[];
   signingReview: NativeSigningReview | null;
+  pqSignInReview?: Readonly<{ id: string; revision: number; origin: string; address: string; networkLabel: string; busy: boolean }>;
   error: NativeConnectionError | null;
 }>;
 
@@ -187,6 +188,7 @@ export type NativeConnectionsView = Readonly<{
   confirmSmartPreparationPayer(id: string, revision: number, payerId: number): Promise<void>;
   retrySmartPreparationMetadata(id: string, revision: number): Promise<void>;
   rejectSmartPreparation(id: string): Promise<void>;
+  decidePqSignIn?(id: string, revision: number, accept: boolean): void;
   approvePsbt(id: string, revision: number): Promise<void>;
   rejectPsbt(id: string): Promise<void>;
   backgroundSigning(): void;

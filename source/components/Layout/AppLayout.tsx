@@ -127,6 +127,7 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
       '/external/switch-UtxoEvm',
       '/external/sentry-operation',
       '/external/sentry-link',
+      '/external/pq-sign-in',
       '/external/sentry-vote',
       // External transaction routes should also be title-only
       '/external/tx/ethSign',

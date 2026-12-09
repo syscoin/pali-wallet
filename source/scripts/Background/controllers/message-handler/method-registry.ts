@@ -1309,6 +1309,22 @@ export const METHOD_REGISTRY: MethodRegistry = {
     isBlocking: true,
   },
 
+  pali_signInWithPQ: {
+    name: 'pali_signInWithPQ',
+    handlerType: MethodHandlerType.Sys,
+    requiresTabId: true,
+    requiresAuth: true,
+    requiresConnection: true,
+    requiresActiveAccount: true,
+    allowHardwareWallet: false,
+    networkPreference: NetworkPreference.Any,
+    networkEnforcement: NetworkEnforcement.Never,
+    hasPopup: true,
+    popupRoute: MethodRoute.PqSignIn,
+    popupEventName: 'pqSignInApproved',
+    isBlocking: true,
+  },
+
   sys_getSentryCapabilities: {
     name: 'sys_getSentryCapabilities',
     handlerType: MethodHandlerType.Sys,

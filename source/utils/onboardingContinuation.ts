@@ -6,7 +6,7 @@ export type OnboardingContinuation = Readonly<{
 }>;
 
 const approvalRoutes = new Set(
-  'add-EthChain|change-account|change-active-connected-account|connect-wallet|login|sentry-link|sentry-operation|sentry-vote|smart-account|smart-account-modules|switch-EthChain|switch-network|switch-UtxoEvm|tx/calls-status|tx/decrypt|tx/encryptKey|tx/ethSign|tx/send/calls|tx/send/ethTx|tx/sign|tx/sign-psbt|watch-asset'.split(
+  'add-EthChain|change-account|change-active-connected-account|connect-wallet|login|pq-sign-in|sentry-link|sentry-operation|sentry-vote|smart-account|smart-account-modules|switch-EthChain|switch-network|switch-UtxoEvm|tx/calls-status|tx/decrypt|tx/encryptKey|tx/ethSign|tx/send/calls|tx/send/ethTx|tx/sign|tx/sign-psbt|watch-asset'.split(
     '|'
   )
 );

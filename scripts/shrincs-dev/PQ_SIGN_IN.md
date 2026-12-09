@@ -21,10 +21,24 @@ and account. There is no fallback to `personal_sign`, ECDSA or ERC-1271.
 - `SYS_PALI_PQ_SIGNIN_V1` is a separate SHRINCS signing context. The worker
   accepts only the stateless `ff` signature of exactly 5,777 bytes for sign-in.
   Signing does not reserve compact leaves or rotate keys.
-- This branch implements the request, approval and verification core. It does
-  not advertise the method in shipped injected or WalletConnect sessions.
-  Existing native PQ accounts are regtest/private-development profiles; they
-  are not yet ordinary selectable dapp accounts on production networks.
+- The extension accepts the method only for an already-connected, selected
+  software-imported SHRINCS payment account in an
+  opt-in regtest build. It confirms the full genesis and positive next-block
+  SHRINCS payment capability via its registered backend before review and
+  again across signing. The popup returns only a consent decision; the
+  approved proof stays in the background until the originating request
+  receives it. No HD/watch-only, hardware, Sentry, or ECDSA fallback.
+- Pali Mobile uses the same contract with an explicitly approved
+  WalletConnect method for the selected imported payment account. A successful
+  pairing is not enough: the sign-in request must be live and have a
+  WalletConnect-verified HTTPS origin matching its session. A changed grant,
+  lock, network, account or expired request retires consent. The isolated
+  native worker accepts only the purpose-bound 5,777-byte stateless proof.
+- Do not advertise on production networks until the matching native SHRINCS
+  account profile and release activation are actually present. Ordinary EVM
+  injected account selection does not expose the isolated zkSYS owner;
+  the shared verifier can validate an authenticated current-owner commitment
+  but does not provide that deployment wiring.
 
 ## Challenge and verification
 
@@ -53,3 +67,8 @@ This proof cannot be used for payments or Sentry owner authentication. Do not
 accept a cold Sentry key or a signature from an unrecognized account template.
 Native EVM transaction authorization, Bridge transfer authorization and
 account migration remain separate interfaces.
+
+For imported accounts with a watch window, the signer reconstructs only the exact
+approved address from a locally held root or matching local window entry. It
+never signs using an address or derivation path discovered from site input. Use
+the address exposed by the connected provider or approved CAIP-10 namespace.

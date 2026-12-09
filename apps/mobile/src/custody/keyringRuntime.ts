@@ -1,3 +1,5 @@
+import { signImportedRegtestPqSignIn } from '../../../../source/wallet/pqSignInPaymentCustody.ts';
+import type { PqSignInAuthority, PqSignInChallenge, PqSignInOpening } from '../../../../source/shared/pqSignIn.ts';
 import { openUtxoReadSession } from '../core/utxoReadSession.ts';
 import { isP2MRPaymentRegistration, readPaymentWindowBalance, requiredPaymentWatchRange } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { isMnemonicPaymentAccount, isPendingShrincsAccount } from '../../../../source/wallet/accountRecords.ts';
@@ -334,6 +336,9 @@ export interface KeyringRuntime extends CustodyRuntime {
   openSlhDsaInstallation(keyId: string, purpose: SmartAccountAuthenticatorPurpose, signal: AbortSignal, assertCurrent: () => void, authentication: NativePrivateAuthentication | null): Promise<NativeSmartAccountOperation>;
   prepareConnectionPsbt(request: import('../connections/psbtRequests.ts').NativePsbtRequest,
     signal: AbortSignal, assertCurrent: () => void, handoff: import('../connections/signingHandoff.ts').NativeSigningHandoff, authentication: NativePrivateAuthentication | null): Promise<import('../../../../source/wallet/psbtApprovals.ts').PreparedPsbtApproval>;
+  verifyConnectionPq(publicKey: string, digest: string, signature: string, check: () => void): Promise<boolean>;
+  readConnectionPqAuthority(owner: string, challenge: PqSignInChallenge, signal: AbortSignal, assertCurrent: () => void): Promise<PqSignInAuthority>;
+  signConnectionPq(owner: string, challenge: PqSignInChallenge, digest: string, signal: AbortSignal, assertCurrent: () => void, authentication: NativePrivateAuthentication): Promise<{ opening: PqSignInOpening; signature: string }>;
   readConnectionUtxoPublic(method: 'issueReceivingAddress' | 'getChangeAddress' | 'getCurrentAddressPubkey' | 'getBip32Path',
     owner: Readonly<{ accountId: string; xpub?: string }>, isChangeAddress: boolean,
     signal: AbortSignal, assertCurrent: () => void): Promise<string>;
@@ -500,6 +505,48 @@ export function createKeyringRuntimeFactory(
         let preparedLedger: { account: IKeyringAccountState; generation: number; snapshot: NativeWalletCatalogueSnapshot } | undefined;
         const ledgerHost = createNativeLedgerHost(() => ledgerTransport);
         const freshP2mr = createFreshP2mrCustody();
+        const capturePqPayment = (owner: string, challenge: PqSignInChallenge, signal: AbortSignal, assertOwner: () => void) => {
+          const captured = generation, ring = keyring, snapshot = catalogueSnapshot;
+          const selected = selectedAccount();
+          const network = snapshot && findUtxoNetwork(snapshot.active.networkId, snapshot.utxoNetworks);
+          const account = state.accounts.Imported[selected.index];
+          const worker = dependencies.runSentryCrypto;
+          const fetch = dependencies.utxoFetch;
+          if (process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST !== '1' || !snapshot || !network || !worker || !fetch ||
+              network.genesisHash !== REGTEST_SHRINCS_GENESIS || network.backendChain !== 'regtest' || network.addressNetwork.bech32 !== 'bcrt' ||
+              network.chainId !== 31337 || network.slip44 !== 1 || selected.id !== owner ||
+              selected.type !== 'Imported' || !account || account.paymentSuite !== 'regtest-shrincs' || account.paymentKeyDerivation ||
+              account.isLedgerWallet || account.isTrezorWallet || account.address !== selected.address ||
+              !isP2MRPaymentAddress(selected.address, network) ||
+              challenge.genesisHash !== network.genesisHash || challenge.chainId !== `bip122:${network.genesisHash.slice(0, 32)}`)
+            throw new KeyringRuntimeError('INVALID_INPUT');
+          const watchDescriptor = account.paymentProfile === 'p2mr-hd-v1' && account.xpub.startsWith('p2mrw1:') ? account.xpub : undefined;
+          const address = watchDescriptor ? parseUtxoPublicIdentifier(watchDescriptor, network).address : selected.address;
+          if (challenge.address !== address || !isP2MRPaymentAddress(address, network) ||
+              (!watchDescriptor && (account.paymentProfile !== undefined || account.xpub !== address)))
+            throw new KeyringRuntimeError('INVALID_INPUT');
+          const watchPages = watchDescriptor ? account.paymentWatchPages : undefined;
+          const sdkNetwork = getUtxoSdkNetwork(network);
+          const check = () => {
+            current(captured); checkGuard(assertOwner); current(captured);
+            if (signal.aborted || keyring !== ring || !ring.hasPublicSession() || catalogueSnapshot !== snapshot ||
+                selectedAccount() !== selected || state.accounts.Imported[selected.index] !== account ||
+                state.activeAccount.id !== selected.index || state.activeAccount.type !== 'Imported' ||
+                state.activeNetwork.kind !== 'syscoin' || state.activeNetwork.chainId !== network.chainId ||
+                state.activeNetwork.slip44 !== network.slip44 || state.activeNetwork.url !== sdkNetwork.url)
+              throw new KeyringRuntimeError('CANCELLED');
+          };
+          check();
+          const verify = async () => {
+            check();
+            await createOwnedUtxoBlockbookRead({ kind: 'status', url: network.endpoint }, signal, check, fetch)
+              .assertP2MRPaymentActive(REGTEST_SHRINCS_GENESIS);
+            check();
+            return Object.freeze({ kind: 'syscoin-shrincs-payment-dev' as const, address,
+              chainId: challenge.chainId, genesisHash: network.genesisHash, hrp: 'bcrt' });
+          };
+          return { captured, ring, selected, address, watchDescriptor, watchPages, worker, check, verify };
+        };
         const openKeyring = (scope: State, trezorHost?: TrezorHost) => {
           const options = { captureEvmSubmission: null, secretLifetime: 'operation' as const,
             ...(process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST==='1'?{signFreshRegtestShrincsPayment:freshP2mr.sign}:{}),
@@ -6268,6 +6315,7 @@ export function createKeyringRuntimeFactory(
                   throw new KeyringRuntimeError('NOT_READY');
                 const selectedNetwork = connectionNetwork;
                 const snapshot = catalogueSnapshot;
+                const pqNetwork = snapshot && findUtxoNetwork(connectionNetworkId, snapshot.utxoNetworks);
                 const unlocked = keyring.hasPublicSession() && snapshot !== null;
                 const accounts = unlocked
                   ? snapshot.accounts.flatMap((account) => {
@@ -6292,6 +6340,15 @@ export function createKeyringRuntimeFactory(
                           address: account.address,
                           xpub: source.xpub,
                           ...(source.paymentCommitment && { paymentCommitment: source.paymentCommitment }),
+                          ...(process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' && dependencies.runSentryCrypto && dependencies.utxoFetch &&
+                            type === 'Imported' && account.id === snapshot.active.accountId && selectedNetwork.kind === 'syscoin' &&
+                            pqNetwork?.genesisHash === REGTEST_SHRINCS_GENESIS && pqNetwork.backendChain === 'regtest' &&
+                            pqNetwork.chainId === 31337 && pqNetwork.slip44 === 1 && pqNetwork.addressNetwork.bech32 === 'bcrt' &&
+                            source.paymentSuite === 'regtest-shrincs' && !source.paymentKeyDerivation &&
+                            !source.isLedgerWallet && !source.isTrezorWallet &&
+                            ((source.paymentProfile === undefined && source.xpub === account.address) ||
+                             (source.paymentProfile === 'p2mr-hd-v1' && source.xpub.startsWith('p2mrw1:'))) &&
+                            isP2MRPaymentAddress(account.address, pqNetwork) && { pqSignInCapable: true as const }),
                           label: account.label,
                         }),
                       ];
@@ -6578,6 +6635,34 @@ export function createKeyringRuntimeFactory(
               return normalizePublicAddress(selected.address, catalogueSnapshot!.active.networkId, catalogueSnapshot!.utxoNetworks);
             },
             lock,
+          },
+          async verifyConnectionPq(publicKey, digest, signature, check) {
+            check();
+            const worker = dependencies.runSentryCrypto;
+            if (!worker || !/^ff[0-9a-f]{11552}$/.test(signature)) return false;
+            const result = await worker<{ verified: boolean }>({
+              type: 'verifyRegtestShrincsPayment', domain: 'pq-signin', publicKey, digest, signature,
+            }, check);
+            check();
+            return result.verified === true;
+          },
+          async readConnectionPqAuthority(owner, challenge, signal, assertOwner) {
+            return capturePqPayment(owner, challenge, signal, assertOwner).verify();
+          },
+          async signConnectionPq(owner, challenge, digest, signal, assertOwner, authentication) {
+            return run(async captured => {
+              const scope = capturePqPayment(owner, challenge, signal, assertOwner);
+              if (captured !== scope.captured) throw new KeyringRuntimeError('CANCELLED');
+              await scope.verify();
+              const { ring, selected, address, watchDescriptor, watchPages, worker, check } = scope;
+              return withSoftwareSecret('message', signal, check, async credential => {
+                const backup = await ring.getPrivateKeyByAccountId(selected.index, sdk.KeyringAccountType.Imported, credential);
+                check();
+                if (typeof backup !== 'string' || !backup.startsWith('sysshrincsdev1:'))
+                  throw new KeyringRuntimeError('INVALID_INPUT');
+                return signImportedRegtestPqSignIn({ backup, address, watchDescriptor, watchPages, digest, run: worker, check });
+              }, null, null, { authentication, assertCurrent: check });
+            });
           },
           async readConnectionUtxoPublic(method, owner, isChangeAddress, signal, assertOwner) {
             const captured = generation, ring = keyring, snapshot = catalogueSnapshot;

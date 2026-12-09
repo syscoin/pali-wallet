@@ -150,6 +150,10 @@ const SentryOperation = lazy(
   () => import('pages/Transactions/SentryOperation')
 );
 const SentryLink = lazy(() => import('pages/Transactions/SentryLink'));
+const PqSignIn =
+  process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
+    ? lazy(() => import('pages/Transactions/PqSignIn'))
+    : null;
 const SentryVote = lazy(() => import('pages/Transactions/SentryVote'));
 const SmartAccountHub = lazy(() => import('pages/SmartAccount/Hub'));
 const EditAccount = lazy(() => import('pages/Settings/EditAccount'));
@@ -362,6 +366,7 @@ export const Router = () => {
               <Route path="sentry-operation" element={<SentryOperation />} />
               <Route path="sentry-link" element={<SentryLink />} />
               <Route path="sentry-vote" element={<SentryVote />} />
+              {PqSignIn && <Route path="pq-sign-in" element={<PqSignIn />} />}
               <Route
                 path="smart-account-modules"
                 element={<SmartAccountModuleConsent />}

@@ -8,9 +8,9 @@ import {
   type PqSignInAuthority,
   type PqSignInChallenge,
   type PqSignInOpening,
+  type PqSignInVerify,
 } from '../shared/pqSignIn.ts';
-import { verifyRegtestShrincsInWorker } from './regtestShrincsPayment.ts';
-type RunPqSignInWorker = <T>(
+type RunPqSignInWorker = (
   job: {
     type: 'signRegtestShrincsPayment';
     domain: 'pq-signin';
@@ -18,7 +18,7 @@ type RunPqSignInWorker = <T>(
     digest: string;
   },
   assertCurrent: () => void
-) => Promise<T>;
+) => Promise<{ signature: string }>;
 
 /** The transport provides only the attested site and current approval scope.
  * The wallet host owns the selected custody capability and all consent UI.
@@ -28,6 +28,7 @@ export type PqSignInHost = Readonly<{
   assertCurrent(): void;
   readAuthority(challenge: PqSignInChallenge): Promise<PqSignInAuthority>;
   requestConsent(challenge: PqSignInChallenge): Promise<boolean>;
+  verifyProof?: PqSignInVerify;
   signStateless(
     challenge: PqSignInChallenge,
     digest: string
@@ -95,7 +96,7 @@ export async function handlePqSignIn(
       proof,
       host.origin,
       readAuthority,
-      verifyShrincsSignIn,
+      host.verifyProof ?? verifyShrincsSignIn,
       now
     ))
   )
@@ -103,11 +104,21 @@ export async function handlePqSignIn(
   check();
   return proof;
 }
-export const verifyShrincsSignIn = (
+export const verifyShrincsSignIn = async (
   publicKey: string,
   digest: string,
   signature: string
-) => verifyRegtestShrincsInWorker(publicKey, digest, signature, 'pq-signin');
+) => {
+  const { verifyRegtestShrincsInWorker } = await import(
+    './regtestShrincsPayment.ts'
+  );
+  return verifyRegtestShrincsInWorker(
+    publicKey,
+    digest,
+    signature,
+    'pq-signin'
+  );
+};
 
 /** For custody code only: the seed never crosses the dapp/provider boundary. */
 export async function signShrincsSignIn(
@@ -117,7 +128,7 @@ export async function signShrincsSignIn(
   assertCurrent: () => void
 ): Promise<string> {
   assertCurrent();
-  const result = await run<{ signature: string }>(
+  const result = await run(
     {
       type: 'signRegtestShrincsPayment',
       domain: 'pq-signin',

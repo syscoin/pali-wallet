@@ -26,7 +26,7 @@ export type SentryCryptoJob =
       type: 'verifyRegtestShrincsPayment';
     }
   | {
-      domain?: 'private-zksys' | 'pq-signin';
+      domain?: 'private-zksys';
       secretKey: string;
       type: 'deriveRegtestShrincsPayment';
     }

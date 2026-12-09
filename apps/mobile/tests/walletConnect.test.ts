@@ -1,3 +1,4 @@
+import { PALI_PQ_SIGN_IN } from '../../../source/shared/pqSignIn.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -248,7 +249,7 @@ function fixture() {
     projectId: 'explicit-project-id',
     metadata,
     repository,
-    supportedMethods: ['personal_sign', 'eth_chainId'],
+    supportedMethods: ['personal_sign', 'eth_chainId', PALI_PQ_SIGN_IN],
     supportedEvents: ['accountsChanged', 'chainChanged'],
     async preparePlatform() {},
     assertOwner() {
@@ -1767,5 +1768,35 @@ for (const utxo of [false, true]) test(`explicit ${utxo ? 'bip122' : 'eip155'} a
     assert.deepEqual(updated.namespaces.other, base.namespaces.other);
     assert.equal(f.updates.length, 1);
     assert.equal(updated.expiry, base.expiry);
+  } finally { await transport.close(); }
+});
+
+test('PQ transport attaches only a same-origin WalletConnect service attestation to the exact event', async () => {
+  const f = fixture(), transport = await openWalletConnectTransport(f.options);
+  try {
+    for (const [id, claims, expected] of [
+      [41, verification(), 'https://reported.example'],
+      [42, verification({ origin: 'https://different.example' }), undefined],
+      [43, verification({ verifyUrl: 'https://untrusted.example' }), undefined],
+      [44, verification({ isScam: true }), undefined],
+      [45, undefined, undefined],
+    ] as const) {
+      const params = { chainId: 'eip155:1', request: { method: PALI_PQ_SIGN_IN, params: [{}] } };
+      const sdk = { id, topic: TOPIC, params, verifyContext: claims };
+      f.setPending(id, sdk); f.emit('session_request', sdk); await settle();
+      const event = f.events.find(value => value.type === 'request' && value.request.id === id);
+      assert(event?.type === 'request');
+      assert.equal(event.request.pqVerifiedOrigin, expected);
+      if (id === 41) {
+        f.setPending(id, { ...sdk, verifyContext: verification({ verifyUrl: 'https://untrusted.example' }) });
+        await assert.rejects(transport.respond(event.request.session.binding, id, { result: 'not a proof' }, () => {}, () => {}));
+      } else {
+        // Close each negative event so the fixture remains within the real
+        // transport's four pending requests per topic.
+        await transport.respond(event.request.session.binding, id, {
+          error: { code: 4100, message: 'Unverified site' },
+        }, () => {}, () => {});
+      }
+    }
   } finally { await transport.close(); }
 });

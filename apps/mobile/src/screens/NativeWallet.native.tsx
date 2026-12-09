@@ -11,6 +11,7 @@ import { NativeEncryptionReviewScreen } from './NativeEncryptionReview';
 import { NativeSlhDsaManagementScreen } from './NativeSlhDsaManagement';
 import { NativeSmartAccountModulesScreen } from './NativeSmartAccountModules';
 import { NativeSentryHub } from './NativeSentryHub';
+import { NativePqSignInReview } from './NativePqSignInReview';
 import { NativeSentryReview } from './NativeSentryReview';
 import { NativeSmartPreparationReview } from './NativeSmartPreparationReview';
 import { NativePsbtReview } from './NativePsbtReview';
@@ -151,7 +152,7 @@ export type NativeWalletProps = { onExit(): void; accounts?: WatchWalletBridge; 
 function connectionsBlockNotificationNavigation(connections: NativeConnectionsSnapshot) {
   return (connections.status !== 'ready' && connections.status !== 'unavailable') || connections.proposals.length > 0 ||
     !!connections.accountChangeReview || !!connections.preparationReview || !!connections.controlReview ||
-    !!connections.sentryReview || !!connections.psbtReview || !!connections.signingReview || !!connections.callsStatus;
+    !!connections.sentryReview || !!connections.pqSignInReview || !!connections.psbtReview || !!connections.signingReview || !!connections.callsStatus;
 }
 
 export function NativeWalletScreen(props: NativeWalletProps) {
@@ -1015,7 +1016,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     if (AppState.currentState !== 'active' || !protectedScreen || busy ||
         snapshot.phase !== 'ready' || stage !== 'choose' || shell.immersive ||
         !connectionView || connectionSnapshot?.status !== 'ready' ||
-        connectionSnapshot.proposals.length || connectionSnapshot.accountChangeReview || connectionSnapshot.preparationReview || connectionSnapshot.controlReview || connectionSnapshot.sentryReview || connectionSnapshot.psbtReview || signingReview) return;
+        connectionSnapshot.proposals.length || connectionSnapshot.accountChangeReview || connectionSnapshot.preparationReview || connectionSnapshot.controlReview || connectionSnapshot.sentryReview || connectionSnapshot.pqSignInReview || connectionSnapshot.psbtReview || signingReview) return;
     const current = readyContext();
     if (!current) return;
     const capturedEpoch = epoch.current;
@@ -1026,7 +1027,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       const scanCurrent = scanIntentExpiresAt !== null && scanIntentExpiresAt > Date.now();
       if ((!linkCurrent && !scanCurrent) || !active || !mounted.current || rootOrigin.current || epoch.current !== capturedEpoch ||
           AppState.currentState !== 'active' || readyContext()?.context !== current.context ||
-          connections.status !== 'ready' || connections.proposals.length || connections.accountChangeReview || connections.preparationReview || connections.controlReview || connections.sentryReview || connections.psbtReview || connections.signingReview) return;
+          connections.status !== 'ready' || connections.proposals.length || connections.accountChangeReview || connections.preparationReview || connections.controlReview || connections.sentryReview || connections.pqSignInReview || connections.psbtReview || connections.signingReview) return;
       rootOrigin.current = { tab: shell.tab, stage: 'connections', ...current, epoch: capturedEpoch };
       setStage('connections');
     });
@@ -1362,7 +1363,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
         return true;
       }
       // Full-screen leaf flows own their Back behavior regardless of listener order.
-      if (snapshot.phase === 'ready' && (stage === 'choose' || stage === 'connections') && (signingReview || connectionSnapshot?.accountChangeReview || connectionSnapshot?.preparationReview || connectionSnapshot?.controlReview || connectionSnapshot?.sentryReview || connectionSnapshot?.psbtReview)) return false;
+      if (snapshot.phase === 'ready' && (stage === 'choose' || stage === 'connections') && (signingReview || connectionSnapshot?.accountChangeReview || connectionSnapshot?.preparationReview || connectionSnapshot?.controlReview || connectionSnapshot?.sentryReview || connectionSnapshot?.pqSignInReview || connectionSnapshot?.psbtReview)) return false;
       if (stage === 'connections' && snapshot.phase === 'ready') {
         if (stage === 'connections') {
           scanFinished();
@@ -1674,7 +1675,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   const recoveryNotice = recoveryOutcome && <Notice title={recoveryOutcome.kind === 'success' ? t("mobile.walletViews.walletRestored") : recoveryOutcome.kind === 'uncertain' ? t("mobile.walletViews.checkYourWallet") : t("mobile.walletViews.recoveryUpdate")} body={recoveryOutcomeText(recoveryOutcome, t) + (recoveryOutcome.cleanupFailed ? " " + t("mobile.walletViews.theWalletCouldNotBeReopenedCloseAndReopenPaliToUnlock") : '')} tone={recoveryOutcome.kind === 'success' ? undefined : 'amber'} />;
   const smartMetadataScope = !updatePhase && !locked && stage === 'choose' && shell.tab === 'wallet' && snapshot.phase === 'ready' &&
     selectedCatalogueAccount?.smartAccount && !signingReview && !connectionSnapshot?.accountChangeReview && !connectionSnapshot?.preparationReview &&
-    !connectionSnapshot?.psbtReview && !connectionSnapshot?.sentryReview && !connectionSnapshot?.controlReview && !connectionSnapshot?.callsStatus
+    !connectionSnapshot?.psbtReview && !connectionSnapshot?.sentryReview && !connectionSnapshot?.pqSignInReview && !connectionSnapshot?.controlReview && !connectionSnapshot?.callsStatus
     ? JSON.stringify([selectedCatalogueAccount.id, snapshot.account?.address, snapshot.account?.network,
       catalogue?.networks.find(network => network.id === snapshot.account?.network)]) : null;
   const metadataDetail = portfolioDetail?.owner === controllerOwner && portfolioDetail.detail.accountId === selectedCatalogueAccount?.id &&
@@ -1839,6 +1840,8 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     return <NativeSmartPreparationReview key={connectionSnapshot.preparationReview.id} review={connectionSnapshot.preparationReview} controller={connectionView} />;
   if ((stage === 'choose' || stage === 'connections') && snapshot.phase === 'ready' && connectionSnapshot?.psbtReview && connectionView)
     return <NativePsbtReview key={connectionSnapshot.psbtReview.id} review={connectionSnapshot.psbtReview} p2mrAccount={selectedAccountType === 'Imported' && !!utxo && isP2MRPaymentAddress(connectionSnapshot.psbtReview.address, utxo)} controller={connectionView} ledgerConnection={selectedAccountType === 'Ledger' ? ledgerConnection ?? undefined : undefined} />;
+  if ((stage === 'choose' || stage === 'connections') && snapshot.phase === 'ready' && connectionSnapshot?.pqSignInReview && connectionView)
+    return <NativePqSignInReview key={connectionSnapshot.pqSignInReview.id} review={connectionSnapshot.pqSignInReview} controller={connectionView} />;
   if ((stage === 'choose' || stage === 'connections') && snapshot.phase === 'ready' && connectionSnapshot?.sentryReview && connectionView)
     return <NativeSentryReview key={connectionSnapshot.sentryReview.id} review={connectionSnapshot.sentryReview} controller={connectionView} />;
   if ((stage === 'choose' || stage === 'connections') && snapshot.phase === 'ready' && connectionSnapshot?.controlReview && connectionView) {

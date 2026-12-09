@@ -288,6 +288,20 @@ export function createNativeWalletControllers() {
             assertSynchronousEvmFeeGuard(check); if (runtime !== captured) throw new CustodyOperationError('CANCELLED');
           }, committed, authentication);
         },
+        pqSignIn: {
+          verify: (publicKey, digest, signature, check) => captured.verifyConnectionPq(publicKey, digest, signature, () => {
+            check();
+            if (runtime !== captured) throw new CustodyOperationError('CANCELLED');
+          }),
+          read: (owner, challenge, signal, check) => captured.readConnectionPqAuthority(owner, challenge, signal, () => {
+            check();
+            if (runtime !== captured) throw new CustodyOperationError('CANCELLED');
+          }),
+          sign: (owner, challenge, digest, signal, check, authentication) => captured.signConnectionPq(owner, challenge, digest, signal, () => {
+            check();
+            if (runtime !== captured) throw new CustodyOperationError('CANCELLED');
+          }, authentication),
+        },
         psbt: { cancelHandoff: (job: object) => {
           return connection.cancelSigningHandoff(job);
         }, prepare: (request: NativePsbtRequest, signal: AbortSignal, check: () => void, handoff: import('../connections/signingHandoff.ts').NativeSigningHandoff, authentication: import('../custody/privateAuthentication.ts').NativePrivateAuthentication | null) => {

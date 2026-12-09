@@ -55,6 +55,10 @@ import { assertSupportedEvmFees } from '../../../shared/dappTransaction.ts';
 import { readStoredDappPermissions } from '../../../shared/dappTypes';
 import { readWalletFee } from '../../../shared/dappWalletReads';
 import {
+  readPqSignInChallenge,
+  type PqSignInAuthority,
+} from '../../../shared/pqSignIn';
+import {
   ENS_RESOLUTION_CHAIN_ID,
   isEnsRecipientName,
   resolveEnsRecipientName,
@@ -229,6 +233,8 @@ import {
   type PsbtSigningPorts,
   type VerifiedSigningPsbt,
 } from '../../../wallet/psbtApprovals';
+import { createExtensionPqSignInApprovals } from '../../../wallet/pqSignInExtensionApprovals';
+import { signImportedRegtestPqSignIn } from '../../../wallet/pqSignInPaymentCustody';
 import { createSlhDsaProfileStateCrypto } from '../../../wallet/slhDsaStateCrypto';
 import {
   decodeSmartAccountOperations,
@@ -754,6 +760,8 @@ type NativeBalanceUpdate =
   | { error?: unknown; status: 'superseded' };
 
 class MainController {
+  private readonly pqSignInApprovals = createExtensionPqSignInApprovals();
+
   // Map of keyrings indexed by slip44
   private keyrings: Map<number, KeyringManager> = new Map();
   private keyringHost?: KeyringHost;
@@ -4151,6 +4159,122 @@ class MainController {
   }) {
     return (await this.getSentryController()).releaseCollateral(params);
   }
+  public async preparePqSignInApproval(
+    input: unknown,
+    origin: string,
+    authority: UtxoDappSigningAuthority
+  ) {
+    const challenge = readPqSignInChallenge(input, origin);
+    const owner = this.captureUtxoSigningContext(undefined, authority);
+    const { chainId, rpcUrl, slip44, account } = owner.context;
+    const selected =
+      store.getState().vault.accounts[account.type]?.[account.id];
+    if (
+      process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST !== '1' ||
+      chainId !== 31337 ||
+      slip44 !== 1 ||
+      account.type !== KeyringAccountType.Imported ||
+      !selected ||
+      selected.isLedgerWallet ||
+      selected.isTrezorWallet ||
+      selected.paymentSuite !== 'regtest-shrincs' ||
+      (selected.paymentProfile === 'p2mr-hd-v1'
+        ? !account.xpub.startsWith('p2mrw1:')
+        : account.xpub !== account.address) ||
+      challenge.address !== account.address ||
+      challenge.chainId !== 'bip122:' + REGTEST_SHRINCS_GENESIS.slice(0, 32) ||
+      challenge.genesisHash !== REGTEST_SHRINCS_GENESIS
+    )
+      throw new Error(
+        'The selected account does not support stateless PQ sign-in'
+      );
+
+    const watchPages = [...(selected.paymentWatchPages ?? [])];
+    const capturedPages = JSON.stringify(watchPages);
+    const assertCurrent = () => {
+      owner.assertWalletReviewCurrent();
+      const current =
+        store.getState().vault.accounts[account.type]?.[account.id];
+      if (
+        !current ||
+        JSON.stringify(current.paymentWatchPages ?? []) !== capturedPages
+      )
+        throw new Error('The selected SHRINCS payment account changed');
+    };
+    const checkCapability = (guard: () => void) =>
+      this.withOwnedUtxoRead(
+        { kind: 'status', url: rpcUrl },
+        guard,
+        (read) => read.assertP2MRPaymentActive(REGTEST_SHRINCS_GENESIS),
+        authority.signal
+      );
+    // Do not offer an approval when the paired network cannot prove activation.
+    await checkCapability(assertCurrent);
+    assertCurrent();
+    return this.pqSignInApprovals.prepare(
+      challenge,
+      origin,
+      authority.signal,
+      assertCurrent,
+      (password, live) => ({
+        async readAuthority(): Promise<PqSignInAuthority> {
+          live();
+          return {
+            kind: 'syscoin-shrincs-payment-dev',
+            chainId: challenge.chainId,
+            genesisHash: REGTEST_SHRINCS_GENESIS,
+            address: account.address,
+            hrp: 'bcrt',
+          };
+        },
+        async verifyProof(publicKey, digest, signature) {
+          const value = await runSentryCrypto<{ verified: boolean }>(
+            {
+              type: 'verifyRegtestShrincsPayment',
+              domain: 'pq-signin',
+              publicKey,
+              digest,
+              signature,
+            },
+            live
+          );
+          return value.verified === true;
+        },
+        signStateless: async (_approved, digest) => {
+          await checkCapability(live);
+          const backup = await this.getPrivateKeyByAccountId(
+            account.id,
+            account.type,
+            password
+          );
+          live();
+          const result = await signImportedRegtestPqSignIn({
+            backup,
+            address: account.address,
+            watchDescriptor:
+              selected.paymentProfile === 'p2mr-hd-v1'
+                ? account.xpub
+                : undefined,
+            watchPages,
+            digest,
+            run: runSentryCrypto,
+            check: live,
+          });
+          await checkCapability(live);
+          return result;
+        },
+      })
+    );
+  }
+
+  public getPqSignInApproval(id: string) {
+    return this.pqSignInApprovals.review(id);
+  }
+
+  public approvePqSignIn(id: string, password: string) {
+    return this.pqSignInApprovals.approve(id, password);
+  }
+
   public async prepareSentryOperation(
     request: unknown,
     origin: string,

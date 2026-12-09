@@ -53,6 +53,16 @@ test('isolated regtest SHRINCS accepts the fixed stateless profile', async () =>
   const verify = { type: 'verifyRegtestShrincsPayment', publicKey, digest: job.digest, signature } as const;
   assert.deepEqual(await execute(verify), { verified: true });
   assert.deepEqual(await execute({ ...verify, domain:'private-zksys' }), { verified: false });
+  const login = await execute<{ signature: string }>({ ...job, domain: 'pq-signin' });
+  assert.match(login.signature, /^ff[0-9a-f]{11552}$/);
+  assert.deepEqual(await execute({ ...verify, signature: login.signature, domain: 'pq-signin' }), { verified: true });
+  assert.deepEqual(await execute({ ...verify, signature: login.signature }), { verified: false });
+  assert.deepEqual(await execute({ ...verify, domain: 'pq-signin' }), { verified: false });
+  for (const invalid of [
+    { type: 'deriveRegtestShrincsPayment', secretKey, domain: 'pq-signin' },
+    { ...verify, domain: 'pq-signin', signature: 'a5'.repeat(548) },
+    { ...verify, domain: 'pq-signin', signature: '00' + login.signature.slice(2) },
+  ]) assert.throws(() => captureNativeSentryInput(JSON.stringify({ version: 1, kind: 'sentry', job: invalid })));
   const zksys=await execute<{signature:string}>({...job, domain:'private-zksys'});
   assert.deepEqual(await execute({...verify,signature:zksys.signature,domain:'private-zksys'}),{verified:true});
   assert.deepEqual(await execute({...verify,signature:zksys.signature}),{verified:false});

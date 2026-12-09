@@ -35,7 +35,8 @@ export function assertWalletControllerRoute(
     member === 'captureSavedEvmActivity' ||
     member === 'observeCapturedRetainedUtxo' ||
     member === 'readUtxoReplacementCandidate' ||
-    member === 'signReviewedSyscoinPsbt'
+    member === 'signReviewedSyscoinPsbt' ||
+    member === 'preparePqSignInApproval'
   )
     throw new Error('Use the approved wallet operation');
   if (methods.length === 2 && member !== 'getActiveKeyring') return;

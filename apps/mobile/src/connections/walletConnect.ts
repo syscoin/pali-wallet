@@ -1,3 +1,4 @@
+import { PALI_PQ_SIGN_IN } from '../../../../source/shared/pqSignIn.ts';
 import {
   assertJsonWorkBudget,
   assertPublicResponseBudget,
@@ -53,6 +54,8 @@ export type WalletConnectSession = Readonly<{
 export type WalletConnectRequest = Readonly<{
   /** Derived only by this SDK adapter; omission never grants hardware admission. */
   freshness: 'fresh' | 'unproven';
+  /** This is the SDK VerifyContext origin, never the peer metadata URL. */
+  pqVerifiedOrigin?: string;
   id: number;
   expiresAt: number;
   session: WalletConnectSession;
@@ -296,6 +299,16 @@ function readVerification(
   if (validShape && verified.validation === 'VALID')
     validation = origin === getDappOrigin(metadataUrl) ? 'VALID' : 'INVALID';
   return Object.freeze({ validation, isScam });
+}
+function readPqVerifiedOrigin(method: unknown, value: unknown, metadataUrl: string) {
+  if (method !== PALI_PQ_SIGN_IN) return undefined;
+  const result = readVerification(value, metadataUrl);
+  if (result.validation !== 'VALID' || result.isScam) return undefined;
+  const verified = record(record(value).verified);
+  // Restrict this key-disclosing request to WalletConnect's own verifier.
+  if (!['https://verify.walletconnect.com', 'https://verify.walletconnect.org'].includes(getDappOrigin(verified.verifyUrl as string) ?? '')) return undefined;
+  const origin = verified.origin;
+  return typeof origin === 'string' && origin.startsWith('https://') ? origin : undefined;
 }
 function namespaces(value: unknown): WalletConnectNamespaces {
   const data = record(copy(value));
@@ -598,7 +611,8 @@ export async function openWalletConnectTransport(options: {
       const current = readSession(binding), pending = record(client!.pendingRequest.get(id));
       return JSON.stringify(current) === admitted.session && pending.topic === binding.topic &&
         JSON.stringify({ params: copy(pending.params, DAPP_REQUEST_LIMITS.bytes + 1024),
-          verification: readVerification(pending.verifyContext, current.metadata.url) }) === admitted.serialized;
+          verification: readVerification(pending.verifyContext, current.metadata.url),
+          pqVerifiedOrigin: readPqVerifiedOrigin(admitted.wire.method, pending.verifyContext, current.metadata.url) }) === admitted.serialized;
     } catch { return false; }
   };
   const retireRequest = (key: string, admitted: AdmittedRequest) => {
@@ -749,8 +763,9 @@ export async function openWalletConnectTransport(options: {
             data.verifyContext,
             current.metadata.url
           );
+          const pqVerifiedOrigin = readPqVerifiedOrigin(request.method, data.verifyContext, current.metadata.url);
           const key = `${current.binding.topic}:${id}`,
-            serialized = JSON.stringify({ params: payload, verification });
+            serialized = JSON.stringify({ params: payload, verification, pqVerifiedOrigin });
           if (requests.has(key)) return;
           const peerRequests = [...requests.keys()].filter((key) =>
             key.startsWith(`${current.binding.topic}:`)
@@ -783,6 +798,7 @@ export async function openWalletConnectTransport(options: {
                   ? undefined
                   : immutable(copy(request.params, DAPP_REQUEST_LIMITS.bytes)),
               verification,
+              ...(pqVerifiedOrigin && { pqVerifiedOrigin }),
             });
           requests.set(key, Object.freeze({ serialized, wire, session: JSON.stringify(current), history: historical }));
           event = { type: 'request', request: wire };
@@ -1179,7 +1195,8 @@ export async function openWalletConnectTransport(options: {
                 const current = readSession(binding), pending = record(client!.pendingRequest.get(id));
                 return JSON.stringify(current) === expectedSerialized && pending.topic === binding.topic &&
                   JSON.stringify({ params: copy(pending.params, DAPP_REQUEST_LIMITS.bytes + 1024),
-                    verification: readVerification(pending.verifyContext, current.metadata.url) }) === admitted.serialized;
+                    verification: readVerification(pending.verifyContext, current.metadata.url),
+          pqVerifiedOrigin: readPqVerifiedOrigin(admitted.wire.method, pending.verifyContext, current.metadata.url) }) === admitted.serialized;
               } catch { return false; }
             };
             if (!matchesExpected() || typeof update.acknowledged !== 'function') return fail();

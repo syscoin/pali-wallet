@@ -6,7 +6,11 @@ concurrency:
   cancel-in-progress: true
 jobs:
   reviewed-sdk:
-    if: github.event_name == 'pull_request' && github.head_ref == 'codex/p2mr-sentry-wallet'
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.head_ref == 'codex/p2mr-sentry-wallet' ||
+       (github.head_ref == 'codex/pali-stateless-pq-signin' && github.base_ref == 'codex/p2mr-sentry-wallet'))
     uses: ./.github/workflows/reviewed-sdk.yml
     permissions:
       contents: read
@@ -28,6 +32,7 @@ jobs:
           manager: yarn
       - run: yarn install --frozen-lockfile
       - run: yarn type-check
+      - run: yarn test:pq-signin
       - run: yarn test-all
       - name: Validate CI helper admission
         run: node --test .github/scripts/tests/*.test.cjs

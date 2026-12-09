@@ -1,3 +1,4 @@
+import { createExtensionPqSignInApprovals } from '../../source/wallet/pqSignInExtensionApprovals.ts';
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 import { bech32m } from 'bech32';
@@ -440,4 +441,121 @@ test('both request adapters compose wallet consent, stateless WASM and server no
     );
     assert.equal(issued.size, 0);
   }
+});
+
+test('extension keeps proof in background and releases it only once after trusted approval', async () => {
+  const store = createExtensionPqSignInApprovals(
+    () => 'trusted-popup-ref',
+    now
+  );
+  const controller = new AbortController();
+  let signCalls = 0;
+  const begin = () =>
+    store.prepare(
+      evm,
+      origin,
+      controller.signal,
+      () => {},
+      (password, guard) => ({
+        async readAuthority() {
+          guard();
+          return evmAuthority;
+        },
+        async signStateless() {
+          guard();
+          assert.equal(password, 'test-password');
+          signCalls++;
+          return evmProof;
+        },
+      })
+    );
+  const pending = begin();
+  assert.deepEqual(store.review(pending.id), evm);
+  assert.equal('signature' in store.review(pending.id), false);
+  assert.throws(() => pending.take(), /no longer available/);
+  assert.equal(await store.approve(pending.id, 'test-password'), true);
+  await assert.rejects(store.approve(pending.id, 'test-password'));
+  assert.deepEqual(pending.take(), evmProof);
+  assert.throws(() => pending.take(), /no longer available/);
+  assert.equal(signCalls, 1);
+  const closed = begin();
+  controller.abort();
+  assert.throws(() => store.review(closed.id));
+  await assert.rejects(store.approve(closed.id, 'test-password'));
+});
+
+test('imported watch-window login signs only for an address reconstructed from the imported backup', async () => {
+  const { bytesToHex } = await import('@noble/hashes/utils');
+  const {
+    decodeRegtestShrincsBackup,
+    deriveP2MRPaymentChildBackup,
+    encodeRegtestShrincsBackup,
+    regtestShrincsPaymentOpening,
+    sentryP2MRAddress,
+  } = await import('@sidhujag/sysweb3-sentry/p2mr');
+  const { REGTEST_SHRINCS_GENESIS: genesis } = await import(
+    '../../source/shared/p2mrPaymentAddress.ts'
+  );
+  const { signImportedRegtestPqSignIn } = await import(
+    '../../source/wallet/pqSignInPaymentCustody.ts'
+  );
+  const backup = encodeRegtestShrincsBackup(Buffer.from(seed, 'hex'));
+  const child = await deriveP2MRPaymentChildBackup(backup, genesis, 0, 3);
+  const childSeed = decodeRegtestShrincsBackup(child);
+  const { publicKey } = await regtestShrincsPaymentInWorker(
+    bytesToHex(childSeed)
+  );
+  childSeed.fill(0);
+  const root = regtestShrincsPaymentOpening(
+    genesis,
+    publicKey
+  ).scriptPubKey.slice(4);
+  const address = sentryP2MRAddress(root, 'bcrt');
+  const watch = `p2mrw1:${genesis}:3:0:${root}:${'b3'.repeat(32)}`;
+  const challenge = {
+    ...base,
+    address,
+    chainId: 'bip122:' + genesis.slice(0, 32),
+    genesisHash: genesis,
+  };
+  const state = {
+    kind: 'syscoin-shrincs-payment-dev',
+    address,
+    chainId: challenge.chainId,
+    genesisHash: genesis,
+    hrp: 'bcrt',
+  };
+  let signCalls = 0;
+  const run = async (job, check) => {
+    check();
+    if (job.type === 'signRegtestShrincsPayment') signCalls++;
+    return regtestShrincsPaymentInWorker(job.secretKey, job.digest, job.domain);
+  };
+  const args = {
+    backup,
+    address,
+    digest: pqSignInDigest(challenge),
+    run,
+    check() {},
+  };
+  const claimed = await signImportedRegtestPqSignIn({
+    ...args,
+    watchDescriptor: watch,
+  });
+  assert.ok(
+    await verify(challenge, proof(claimed.opening, claimed.signature), state)
+  );
+  assert.equal(signCalls, 1);
+  await assert.rejects(
+    signImportedRegtestPqSignIn({
+      ...args,
+      watchDescriptor: watch.replace(':3:0:', ':4:0:'),
+    }),
+    /does not match/
+  );
+  await assert.rejects(
+    signImportedRegtestPqSignIn({ ...args, watchDescriptor: undefined }),
+    /does not match/
+  );
+  assert.equal(signCalls, 1);
 });

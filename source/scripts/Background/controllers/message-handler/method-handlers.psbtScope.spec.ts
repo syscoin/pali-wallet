@@ -174,6 +174,89 @@ describe('extension-owned PSBT approval context', () => {
     expect(mockSubscribe.mock.results[0].value).toHaveBeenCalledTimes(1);
   });
 
+  describe('PQ sign-in provider approval', () => {
+    const origin = 'https://app.example';
+    const methodConfig = {
+      hasPopup: true,
+      popupRoute: 'pq-sign-in',
+      popupEventName: 'pqSignInApproved',
+    };
+    const input = { version: 'pali-pq-signin-v1' };
+    const proof = { signature: 'proof stays in background' };
+    const request = () =>
+      ({
+        originalRequest: {
+          host: origin,
+          method: 'pali_signInWithPQ',
+          params: [input],
+        },
+        methodConfig,
+      } as any);
+    let take: jest.Mock;
+    let cancel: jest.Mock;
+    beforeEach(() => {
+      take = jest.fn().mockReturnValue(proof);
+      cancel = jest.fn();
+      mockController().dapp.captureApproval = jest.fn(() => () => undefined);
+      mockController().wallet.preparePqSignInApproval = jest
+        .fn()
+        .mockResolvedValue({
+          id: 'background-approval',
+          take,
+          cancel,
+        });
+    });
+    it('prompts for the background-owned id, then releases only its approved proof', async () => {
+      (popupPromise as jest.Mock).mockResolvedValueOnce({
+        approved: true,
+        signature: 'ignored',
+      });
+      await expect(new SysMethodHandler().handle(request())).resolves.toBe(
+        proof
+      );
+      expect(
+        mockController().wallet.preparePqSignInApproval
+      ).toHaveBeenCalledWith(
+        input,
+        origin,
+        expect.objectContaining({
+          assertCurrent: expect.any(Function),
+          signal: expect.anything(),
+        })
+      );
+      expect(popupPromise).toHaveBeenCalledWith(
+        expect.objectContaining({
+          host: origin,
+          data: { pqSignInApprovalId: 'background-approval' },
+        })
+      );
+      expect(take).toHaveBeenCalledTimes(1);
+      expect(cancel).toHaveBeenCalledTimes(1);
+    });
+    it('does not release a proof after the selected grant changes during approval', async () => {
+      (popupPromise as jest.Mock).mockImplementationOnce(async () => {
+        currentGrant = undefined;
+        mockSubscribe.mock.calls[0][0]();
+        currentGrant = grant;
+        return { approved: true };
+      });
+      await expect(
+        new SysMethodHandler().handle(request())
+      ).rejects.toMatchObject({ code: 4001 });
+      expect(take).not.toHaveBeenCalled();
+      expect(cancel).toHaveBeenCalledTimes(1);
+    });
+    it('does not open a popup for an account without the configured capability', async () => {
+      mockController().wallet.preparePqSignInApproval.mockRejectedValueOnce(
+        new Error('Account does not support PQ sign-in')
+      );
+      await expect(new SysMethodHandler().handle(request())).rejects.toThrow(
+        /does not support/
+      );
+      expect(popupPromise).not.toHaveBeenCalled();
+    });
+  });
+
   describe('Sentry request and response lifetime', () => {
     const methods = [
       [
