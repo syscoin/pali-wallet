@@ -1,9 +1,12 @@
 name: Install reviewed SDK tarballs
-description: Verify the PR SDK packages against the consumer lock before dependency installation.
+description: Verify the reviewed SDK packages against the consumer lock before dependency installation.
 inputs:
   manager:
     description: Package manager used by the consumer job.
     default: npm
+  yarn-rc:
+    description: Optional absolute path to an isolated Yarn config for a clean release checkout.
+    default: ''
 runs:
   using: composite
   steps:
@@ -15,4 +18,5 @@ runs:
       working-directory: ${{ github.workspace }}
       env:
         SDK_MANAGER: ${{ inputs.manager }}
+        SDK_YARN_RC: ${{ inputs.yarn-rc }}
       run: node .github/scripts/cache-reviewed-native-sdk.cjs "$RUNNER_TEMP/reviewed-sdk" "$SDK_MANAGER"

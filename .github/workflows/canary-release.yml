@@ -7,11 +7,8 @@ permissions:
   contents: read
 
 jobs:
-  canary:
+  branch-guard:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: write
     steps:
       - name: Require the merged master branch
         env:
@@ -21,14 +18,30 @@ jobs:
             echo "::error::Run this workflow from master after required checks and reviews pass."
             exit 1
           fi
+  reviewed-sdk:
+    needs: branch-guard
+    uses: ./.github/workflows/reviewed-sdk.yml
+    permissions:
+      contents: read
+  canary:
+    needs: reviewed-sdk
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@v7
         with:
           node-version: '26.12.1'
+      - uses: ./.github/actions/install-reviewed-sdk
+        with:
+          manager: yarn
+          yarn-rc: ${{ runner.temp }}/reviewed-sdk.yarnrc
       - name: Install pinned dependencies
-        run: yarn install --frozen-lockfile
+        run: yarn --use-yarnrc "$RUNNER_TEMP/reviewed-sdk.yarnrc" install --frozen-lockfile
       - name: Build numbered Canary for the Web Store
         run: yarn build:canary:store
       - name: Verify the build receipt
