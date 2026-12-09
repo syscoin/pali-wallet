@@ -140,13 +140,22 @@ function NativePortfolioContent({ issueReceivingAddress, getP2MRPaymentActive, n
   const publication = useNativeP2MRPublication(account?.address, JSON.stringify([scope, receiveScope, nativeDetail]), getP2MRPaymentActive);
   const canReceive = !!account && publication.canShow(account.address) && (!utxo || canUseUtxoCustodyAddress(account.address, utxo));
   const receiving = canReceive && receiveScope === scope && (!backupRequired || acknowledgedReceiveScope?.scope === scope && acknowledgedReceiveScope.model === model);
-  const issuance = useMemo(() => receiving && scope && issueReceivingAddress
-    ? { issue: issueReceivingAddress } : null, [receiving, scope, issueReceivingAddress]);
-  const [issued, setIssued] = useState<{issuance: NonNullable<typeof issuance>; address?: string; failed?: true}>();
+  type Issuance = Readonly<{scope: string; issue: NonNullable<typeof issueReceivingAddress>}>;
+  const [lastIssuance, setIssuance] = useState<Issuance | null>(null);
+  const activeIssue = receiving && scope ? issueReceivingAddress : undefined;
+  if (activeIssue && scope) {
+    if (lastIssuance?.scope !== scope || lastIssuance.issue !== activeIssue)
+      setIssuance({scope, issue: activeIssue});
+  } else if (lastIssuance !== null) {
+    setIssuance(null);
+  }
+  const issuance = lastIssuance;
+  const [issued, setIssued] = useState<{issuance: Issuance; address?: string; failed?: true}>();
   useLayoutEffect(() => {
     if (!issuance) return;
     const cancellation = new AbortController();
-    void issuance.issue(cancellation.signal).then(address => {
+    const issue = issuance.issue;
+    void issue(cancellation.signal).then(address => {
       if (!cancellation.signal.aborted) setIssued({issuance, address});
     }, () => {
       if (!cancellation.signal.aborted) setIssued({issuance, failed: true});

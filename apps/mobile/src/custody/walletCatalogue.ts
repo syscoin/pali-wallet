@@ -1,4 +1,3 @@
-import { isMnemonicPaymentAccount, isPendingShrincsAccount } from '../../../../source/wallet/accountRecords.ts';
 import { assertSupportedSyscoinNetwork } from '../../../../source/shared/syscoinNetworkPolicy.ts';
 import { getAddress } from 'ethers/address';
 import { computeAddress } from 'ethers/transaction';
@@ -32,6 +31,8 @@ import {
   assertCompleteHDAccountData,
   assertAccountCreationAvailable,
   createAccountRecord,
+  isMnemonicPaymentAccount,
+  isPendingShrincsAccount,
   removeAccountRecord,
   setAccountRecordLabel,
   setActiveAccountRecord,
