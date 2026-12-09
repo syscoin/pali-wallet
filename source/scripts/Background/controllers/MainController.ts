@@ -15806,6 +15806,11 @@ class MainController {
     const keyring = this.getActiveKeyring();
     const { vault, vaultGlobal } = store.getState();
     const { currency } = vault.activeNetwork;
+    const paymentNetwork = registeredPaymentNetwork(vault.activeNetwork);
+    const shrincsPaymentNetwork =
+      paymentNetwork === 'mainnet' || paymentNetwork === 'testnet'
+        ? paymentNetwork
+        : undefined;
     const pin = resolvePinnedUtxoBackendChain(
       vault.activeNetwork,
       vaultGlobal.networks?.syscoin?.[vault.activeNetwork.chainId]
@@ -15891,6 +15896,9 @@ class MainController {
         current.vault.activeNetwork.kind !== context.kind ||
         current.vault.activeNetwork.url !== context.rpcUrl ||
         current.vault.activeNetwork.currency !== currency ||
+        (shrincsPaymentNetwork !== undefined &&
+          registeredPaymentNetwork(current.vault.activeNetwork) !==
+            shrincsPaymentNetwork) ||
         resolvePinnedUtxoBackendChain(
           current.vault.activeNetwork,
           current.vaultGlobal.networks?.syscoin?.[context.chainId]
@@ -15989,6 +15997,7 @@ class MainController {
             url: context.rpcUrl,
             xpub: context.account.xpub,
             address: context.account.address,
+            ...(shrincsPaymentNetwork && { shrincsPaymentNetwork }),
           },
           assertWalletReviewCurrent,
           (read) =>

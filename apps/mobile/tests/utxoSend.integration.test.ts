@@ -216,6 +216,7 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       Object.defineProperty(response, 'url', { value: url });
       return response;
     };
+    let includeShrincsStatus = false;
     const fetcher: typeof globalThis.fetch = async (input, init) => {
       assert.equal(typeof input, 'string');
       const url = String(input);
@@ -232,6 +233,19 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
         const status = metadata(network);
         if (identityMismatch === 'coin') status.blockbook.coin = 'Wrong coin';
         if (identityMismatch === 'backend') status.backend.chain = network.backendChain === 'main' ? 'test' : 'main';
+        if (includeShrincsStatus) {
+          const blocks = status.blockbook.bestHeight;
+          return reply(url, {
+            ...status,
+            backend: { ...status.backend, blocks, p2mr: {
+              genesisHash: network.genesisHash,
+              nextBlockHeight: blocks + 1,
+              preparationActive: true,
+              shrincsPaymentActive: true,
+              paymentSignatureSuite: 'shrincs-sha256-v1',
+            } },
+          });
+        }
         return reply(url, status);
       }
       if (path === '/api/v2/block-index/0') return reply(url, { blockHash: identityMismatch === 'genesis' ? 'c'.repeat(64) : network.genesisHash });
@@ -374,6 +388,41 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       () => performance.now() + clockOffset,
     );
     const send = openSend(assertCurrent);
+    if (network.id === 'syscoin' && type === 'HDAccount' && !assetSpec) {
+      includeShrincsStatus = true;
+      let capturedStatus: unknown;
+      const quote = t.mock.method(ring.syscoinTransaction, 'getEstimateSysTransactionFee',
+        async (_input, ownedRead) => {
+          const read = ownedRead as typeof ownedRead & {
+            readShrincsPaymentStatus: () => Promise<unknown>;
+          };
+          capturedStatus = await read.readShrincsPaymentStatus();
+          throw new Error('STOP_AT_QUOTE');
+        });
+      try {
+        await assert.rejects(send.prepare({
+          amount: asset ? assetAmount : '0.0004', recipient, ...(asset ? { asset } : {}),
+        }), /STOP_AT_QUOTE/);
+        assert.deepEqual(capturedStatus, {
+          backend: {
+            chain: network.backendChain,
+            blocks: metadata(network).blockbook.bestHeight,
+            p2mr: {
+              genesisHash: network.genesisHash,
+              nextBlockHeight: metadata(network).blockbook.bestHeight + 1,
+              preparationActive: true,
+              shrincsPaymentActive: true,
+              paymentSignatureSuite: 'shrincs-sha256-v1',
+            },
+          },
+        });
+        assert.equal(posted.length, 0);
+      } finally {
+        includeShrincsStatus = false;
+        quote.mock.restore();
+        calls.length = 0;
+      }
+    }
     async function cancelThrottledReview(expectedParents: number,
       prepare: (onProgress: (completed: number, total: number) => void) => Promise<unknown>) {
       const firstRead = Promise.withResolvers<void>();

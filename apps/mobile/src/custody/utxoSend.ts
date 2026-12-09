@@ -1,5 +1,10 @@
 import { readPublicSyscoinFee } from '@sidhujag/sysweb3-keyring/cjs/transactions/syscoin-core.js';
 import { AUTOMATIC_FEE, chooseUtxoFeeRate, snapshotUtxoFeeChoice, utxoFeeRateUnits, type UtxoFeeChoice } from '../../../../source/shared/transactionFeeChoice.ts';
+import {
+  isP2MRPaymentRegistration,
+  p2mrPaymentNetwork,
+  p2mrPaymentParameters,
+} from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { SENTRY_NETWORKS } from '../../../../source/shared/sentryNetworks.ts';
 import { classifyUtxoQuoteFundingError } from '../../../../source/shared/utxoSendErrors.ts';
 import { unionUtxoExclusions } from '../../../../source/shared/utxoExclusions.ts';
@@ -105,6 +110,17 @@ export function createNativeUtxoSend(
   }>,
   now = () => performance.now()
 ) {
+  const paymentNetwork = p2mrPaymentNetwork(network);
+  const shrincsPaymentNetwork =
+    (paymentNetwork === 'mainnet' || paymentNetwork === 'testnet') &&
+    isP2MRPaymentRegistration(network) &&
+    scope.network.genesisHash === network.genesisHash &&
+    scope.network.chainId === network.chainId &&
+    scope.network.slip44 === network.slip44 &&
+    network.addressNetwork.bech32 ===
+      p2mrPaymentParameters(paymentNetwork).encoding.bech32Hrp
+      ? paymentNetwork
+      : undefined;
   const sentryChain = Object.values(SENTRY_NETWORKS).some(item=>
     item.chainId===scope.network.chainId && item.genesisHash===scope.network.genesisHash);
   const supplied = collateral !== null && typeof collateral === 'object' && !!collateral?.registry && !!collateral?.scope;
@@ -210,6 +226,7 @@ export function createNativeUtxoSend(
         xpub: scope.account.xpub,
         url: scope.network.url,
         ...(reuseAddressDiscovery ? { reuseAddressDiscovery: true } : {}),
+        ...(shrincsPaymentNetwork && { shrincsPaymentNetwork }),
       },
       controller.signal,
       assertCurrent,
