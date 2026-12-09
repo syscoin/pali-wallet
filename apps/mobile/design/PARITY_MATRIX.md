@@ -193,3 +193,23 @@ This is an engineering order, not a reduced parity target. Native qualification 
 ### Wallet backup policy
 
 A verified, durably initialized wallet is ready whether its recovery-phrase backup is confirmed or not. The Home/Settings reminder and removal warning remain until explicit phrase verification; choosing Later does not restrict ordinary EVM, smart-account or UTXO sends. Each sensitive action still requires fresh OS authorization.
+
+### Sentry and connected app gaps
+
+- Sysnode uses the extension provider or a dedicated Syscoin UTXO WalletConnect
+  session for the same typed role approval and fee PSBT. A deployed project ID
+  and exact browser origins are required. Test full registration, fee approval,
+  rollover, confirmation and linking with both platforms and exact release
+  candidates. Do not infer device qualification from protocol fixtures.
+- Keep Pali foregrounded on the phone for two-device approvals. Same-phone
+  browser switching is not equivalent: a custody lock retires an in-flight
+  request or its fee grant. A future continuation needs fresh authentication
+  and exact session, account, network and transaction binding.
+- Both interfaces show linked Sentries whose cold keys are elsewhere. Mobile
+  can link an existing node by typing its registration ID inside Pali; the
+  extension still starts linking from a connected dapp such as Sysnode.
+- Browser HID and mobile BLE Ledger transports are not interchangeable for
+  USB-only devices. Qualify the physical model, OS and request type separately.
+- Portal EVM WalletConnect is separate from native Sysnode pairing. Test Pali
+  connection, transaction signing, rejection and return on the deployed Portal
+  before treating its wallet compatibility warning as resolved.

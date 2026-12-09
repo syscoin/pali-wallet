@@ -68,7 +68,7 @@ test('both Syscoin account reads expose only the registered ordinary payment com
   const f = fixture(), signal = new AbortController().signal;
   for (const method of ['sys_getAccount', 'wallet_getAccount']) {
     const result = await f.host.read(normalizeDappSyscoinRead(method, []), owner, signal, f.check);
-    assert.deepEqual(result, { id: owner.index, label: owner.label, address, xpub: address, paymentCommitment });
+    assert.deepEqual(result, { id: owner.index, label: owner.label, address, isImported: true, xpub: address, paymentCommitment });
   }
 });
 

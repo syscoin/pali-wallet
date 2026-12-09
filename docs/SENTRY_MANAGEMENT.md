@@ -5,6 +5,31 @@ manages the node lifecycle. Hosting providers are optional adapters: neither
 operator private keys nor wallet recovery phrases are sent to the dapp or its
 backend.
 
+## Add a Sentry
+
+Open **Add a Sentry** in Pali's Sentry settings. In Sysnode, connect the Pali
+extension or Pali mobile via WalletConnect to the payment account that funds
+the node. Both use the same Sentry and network-fee approvals. For the mobile
+flow, open Sysnode in another browser/device, scan its QR code with Pali and
+keep Pali open for the role and fee approvals. Switching away from Pali on a
+single phone can lock the wallet and retire that approval. The mobile option
+requires a configured Sysnode WalletConnect project. Link each confirmed node
+to the wallet's Sentry manager.
+
+- For a new PQ Sentry, choose **Fund & Register**. In the cold Core wallet,
+  run `protx_generate_collateral_key` and back up that wallet. Paste only the
+  public JSON result into Sysnode. The destination and commitment are checked
+  together. Do not upload a private key, wallet backup, or recovery phrase.
+- To start another Sentry, repeat with a new cold key. The same payment
+  account can fund multiple nodes. Link each confirmed registration to Pali.
+  Use the normal Receive address for everyday funds, not a collateral address.
+- Advanced registration can use an owner-bound output already funded for this
+  purpose, or spend a specific PQ payment outpoint to create new collateral.
+  Owners of an eligible legacy P2WPKH Sentry can use the existing rollover to
+  move the 100,000 SYS without losing seniority. A normal withdrawal must be
+  signed in the cold wallet and retires the Sentry; removing a local
+  reservation does not sign or broadcast a withdrawal.
+
 ## Keys and roles
 
 Open **Sentry operators** in the wallet menu. The key-import form keeps owner,

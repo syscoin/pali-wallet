@@ -618,3 +618,52 @@ it('requires explicit stop-node acknowledgement and password before releasing on
     )
   );
 });
+
+it('links to the public Sysnode setup only for its pinned mainnet service', async () => {
+  mockState.vault.activeNetwork.chainId = 57;
+  mockState.vault.activeNetwork.label = 'Syscoin';
+  mockEmitter.mockResolvedValue({
+    ...settings,
+    network: 'mainnet',
+    serviceUrl: 'https://sysnode.info',
+  });
+  render(<SentryKeys />);
+  expect(
+    await screen.findByRole('link', { name: 'Start in Sysnode' })
+  ).toHaveAttribute('href', 'https://sysnode.info/nodes?setup=register');
+  expect(screen.getByText(/normal|ever[y]day SYS/i)).toBeInTheDocument();
+});
+
+it('does not link to the unconfigured dashboard on testnet', async () => {
+  render(<SentryKeys />);
+  expect(
+    await screen.findByText(
+      'Open the Sysnode dashboard for this network to start.'
+    )
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('link', { name: 'Start in Sysnode' })
+  ).not.toBeInTheDocument();
+});
+
+it('shows a linked cold Sentry even when this wallet has no local reservation', async () => {
+  const proTxHash = '45'.repeat(32);
+  const collateralTxid = '67'.repeat(32);
+  mockEmitter.mockResolvedValue({
+    ...settings,
+    collateral: [],
+    linkedNodes: [
+      {
+        service: '192.0.2.7:8369',
+        proTxHash,
+        collateralOutpoint: { txid: collateralTxid, vout: 1 },
+      },
+    ],
+  });
+  render(<SentryKeys />);
+  expect(await screen.findByText(proTxHash)).toBeInTheDocument();
+  expect(screen.getByText(`${collateralTxid}:1`)).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Unlock collateral' })
+  ).not.toBeInTheDocument();
+});
