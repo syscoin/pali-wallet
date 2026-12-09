@@ -355,8 +355,12 @@ export async function lookupPrivateWalletFrame(
       throw Error('Unsupported private wallet key rotation.');
     const owner = await account.frameOwner(rotation);
     if (
-      ownerCommitment(31337n, result.rotation, owner.salt, owner.publicKey) !==
-      ref.frame.successor
+      ownerCommitment(
+        BigInt(31337),
+        result.rotation,
+        owner.salt,
+        owner.publicKey
+      ) !== ref.frame.successor
     )
       throw Error('Confirmed frame successor differs from this wallet.');
     await account.noteCanonicalFrameOwner?.(rotation);
