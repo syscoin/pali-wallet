@@ -1918,11 +1918,6 @@
     hey-listen "^1.0.8"
     tslib "^2.3.1"
 
-"@noble/ciphers@2.4.0":
-  version "2.4.0"
-  resolved "https://registry.npmjs.org/@noble/ciphers/-/ciphers-2.4.0.tgz#04cf9e0f1cd3d521e8e5ca92dc0c02238180f676"
-  integrity sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw==
-
 "@noble/ciphers@2.5.0":
   version "2.5.0"
   resolved "https://registry.npmjs.org/@noble/ciphers/-/ciphers-2.5.0.tgz#375b8d9c5fb73c2d7a7333d4ed3f942ef193ee46"
@@ -1949,12 +1944,12 @@
   dependencies:
     "@noble/hashes" "1.8.0"
 
-"@noble/curves@2.4.0":
-  version "2.4.0"
-  resolved "https://registry.npmjs.org/@noble/curves/-/curves-2.4.0.tgz#367c869bfd790c3a2248152562f255b5f8898b74"
-  integrity sha512-P4/62zrgfH33CneE3Dn4WhJVA22YUU0eR51wKIan4NVRvwsA0YnPTwWGpNbpuacSujmSFLvyzpyuR30+fbq2Ew==
+"@noble/curves@2.5.0":
+  version "2.5.0"
+  resolved "https://registry.npmjs.org/@noble/curves/-/curves-2.5.0.tgz#ce6cc6fb66e846f7093632fac8428e692004c33f"
+  integrity sha512-5PmvPl+TYtKIANX9oGbLxmwjRI2LDwO4jtu5KdHZxm+jVKpRcs8BGlBj3kZjIPkYnVMyEzEzdSXHtsuhcMuidQ==
   dependencies:
-    "@noble/hashes" "2.4.0"
+    "@noble/hashes" "2.5.0"
 
 "@noble/hashes@1.3.2":
   version "1.3.2"
@@ -1971,19 +1966,18 @@
   resolved "https://registry.yarnpkg.com/@noble/hashes/-/hashes-1.8.0.tgz#cee43d801fcef9644b11b8194857695acd5f815a"
   integrity sha512-jCs9ldd7NwzpgXDIf6P3+NrHh9/sD6CQdxHyjQI+h/6rDNo88ypBxxz45UDuZHz9r3tNz7N/VInSVoVdtXEI4A==
 
-"@noble/hashes@2.4.0":
-  version "2.4.0"
-  resolved "https://registry.npmjs.org/@noble/hashes/-/hashes-2.4.0.tgz#e6a3e98edbed3c8659b28bb8f9b18ca02ec8ea4b"
-  integrity sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==
+"@noble/hashes@2.5.0":
+  version "2.5.0"
+  resolved "https://registry.npmjs.org/@noble/hashes/-/hashes-2.5.0.tgz#c427384e9fd0a766ae8861c7576efeb565dc75a2"
+  integrity sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA==
 
-"@noble/post-quantum@0.7.1":
-  version "0.7.1"
-  resolved "https://registry.npmjs.org/@noble/post-quantum/-/post-quantum-0.7.1.tgz#b57156fab2b4661f965d3d2d9776a7dbd1310ff8"
-  integrity sha512-+P9981IiAnVh+rmcubozzVwrEy3XsN/tMhTnvsjV9VDaYpOnNCqWqKo2FLWxbu92YHfjGIlE5XnW175UK+ln+Q==
+"@noble/post-quantum@0.8.0":
+  version "0.8.0"
+  resolved "https://registry.npmjs.org/@noble/post-quantum/-/post-quantum-0.8.0.tgz#531187af573dc2f6e6429bbb7a7c2513d97e7146"
+  integrity sha512-9ce7fJde2iItyW7zUS4GH3d3xhOshmLs9+a7Lv1nKyNELuLs0ylq9+wT6ASuERGjac0wH0MqaNlMcCAJRDYAtw==
   dependencies:
-    "@noble/ciphers" "2.4.0"
-    "@noble/curves" "2.4.0"
-    "@noble/hashes" "2.4.0"
+    "@noble/curves" "2.5.0"
+    "@noble/hashes" "2.5.0"
 
 "@nodelib/fs.scandir@2.1.5":
   version "2.1.5"
@@ -2750,12 +2744,12 @@
 
 "@sidhujag/sysweb3-sentry@0.1.4":
   version "0.1.4"
-  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-sentry/-/sysweb3-sentry-0.1.4.tgz#9513245a04ea142d37834659bfcfb87eb02b4a65"
-  integrity sha512-TfQHX7C0nw18zewJar5+O2Si1ZFBSwnDbMcl7BfLkhsNE5746MyCSSzGF73ockGcCuNgRRhTsUgNu8YHD83bIQ==
+  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-sentry/-/sysweb3-sentry-0.1.4.tgz#336b24a4ea1a4cd8376700c4b0c0af7c5fbe86e2"
+  integrity sha512-8kyvRabC2dkW+RHqnTXyhAhNoa77p1U5/7OwHIbuxYMET1qdq7SDP02SjB3+eeHky8u+XvvAK4mEWnIwYqWI5A==
   dependencies:
-    "@noble/curves" "2.4.0"
-    "@noble/hashes" "2.4.0"
-    "@noble/post-quantum" "0.7.1"
+    "@noble/curves" "2.5.0"
+    "@noble/hashes" "2.5.0"
+    "@noble/post-quantum" "0.8.0"
     "@scure/base" "2.4.0"
 
 "@sidhujag/sysweb3-utils@1.1.284":
