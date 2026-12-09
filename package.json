@@ -53,7 +53,7 @@
     "*.@(ts|tsx|js|jsx)": "eslint --fix"
   },
   "dependencies": {
-    "@noble/ciphers": "2.4.0",
+    "@noble/ciphers": "2.5.0",
     "@ant-design/icons": "^6.0.0",
     "@babel/preset-react": "^7.25.9",
     "@babel/preset-typescript": "^7.25.9",
