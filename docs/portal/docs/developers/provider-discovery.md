@@ -34,7 +34,7 @@ export async function getPaliEthereumProvider(timeoutMs = 300) {
 }
 ```
 
-The stable Pali extension announces `com.paliwallet`. This identifies a picker entry, not a trusted account. For generic EVM compatibility, offer `window.ethereum` as a separate, user-selected fallback. Do not silently substitute it if the user specifically chose Pali.
+The stable Pali extension announces `com.paliwallet`. This identifies a picker entry, not a trusted account. For a network that explicitly supports legacy signing, offer `window.ethereum` as a separate, user-selected option. Do not silently substitute it if the user chose Pali or if the flow requires PQ signing.
 
 ## UTXO provider discovery
 
@@ -76,7 +76,11 @@ await signClient.request({
 });
 ```
 
-An EVM connection does not authorize UTXO signing. WalletConnect pairing also does not prove support for Pali's chain-specific PQ transaction formats. Check capability and supported wallet version before showing a PQ signing action, and do not fall back to a different account, chain, or signature scheme when it is missing.
+An EVM connection does not authorize UTXO signing. The example methods above describe how to send a request, not which signature scheme the wallet will use.
+
+## Require PQ capability on upgraded networks
+
+On a PQ-required network, enable a signing action only when the selected account and transport support the exact PQ transaction or authorization format that the network requires. Apply this rule to EVM and UTXO on both extension and mobile. Pairing, a connected address, and approval of a generic signing method are not evidence of PQ capability. If support is absent or unknown, stop before asking the user to sign. Do not substitute ECDSA, another account or chain, or another transport.
 
 ## Practical recommendation
 
