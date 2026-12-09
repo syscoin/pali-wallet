@@ -1,4 +1,12 @@
 import {
+  boundCollateralP2MRRoot,
+  sentryColdKeyCommitment,
+  sentryCollateralRootFromCommitment,
+  sentryP2MRAddress,
+} from '@sidhujag/sysweb3-sentry/p2mr';
+
+import { REGTEST_SHRINCS_GENESIS } from '../shared/p2mrPaymentAddress';
+import {
   classifyUtxoQuoteFundingError,
   UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED,
 } from '../shared/utxoSendErrors';
@@ -452,4 +460,122 @@ it('attributes an ordinary native shortfall only to qualifying reservations in t
     classifyUtxoQuoteFundingError(shortfall, overlap, fixed)
   ).not.toHaveProperty('txid');
   expect(transport).toHaveBeenCalledTimes(1);
+});
+
+const receiveRoot = '11'.repeat(32);
+const changeRoot = '22'.repeat(32);
+const receiveAddress = sentryP2MRAddress(receiveRoot, 'bcrt');
+const changeAddress = sentryP2MRAddress(changeRoot, 'bcrt');
+const coldCommitment = sentryColdKeyCommitment(
+  REGTEST_SHRINCS_GENESIS,
+  '33'.repeat(32)
+);
+const boundAddress = sentryP2MRAddress(
+  boundCollateralP2MRRoot(
+    REGTEST_SHRINCS_GENESIS,
+    coldCommitment,
+    '44'.repeat(32)
+  ),
+  'bcrt'
+);
+const unboundAddress = sentryP2MRAddress(
+  sentryCollateralRootFromCommitment(REGTEST_SHRINCS_GENESIS, coldCommitment),
+  'bcrt'
+);
+const paymentDescriptor = `p2mrw1:${REGTEST_SHRINCS_GENESIS}:3:9:${receiveRoot}:${changeRoot}`;
+const utxo = (tag: string, address?: string, path?: string) => ({
+  txid: tag.repeat(64),
+  vout: 0,
+  value: '10000000000000', // A normal payment can also be exactly 100,000 SYS.
+  ...(address && { address }),
+  ...(path && { path }),
+});
+const outpoint = ({ txid, vout }: ReturnType<typeof utxo>) => `${txid}:${vout}`;
+
+it('filters bound and rolled-over collateral out of restored payment funding and confirmation', async () => {
+  const { signal } = new AbortController();
+  const paymentPath = `${url}/api/v2/utxo/${encodeURIComponent(
+    paymentDescriptor
+  )}`;
+  const receive = utxo('a', receiveAddress, 'p2mr/0/3');
+  const change = utxo('b', changeAddress, 'p2mr/1/9');
+  const bound = utxo('c', boundAddress, 'p2mr/0/3');
+  const rolledOver = utxo('d', unboundAddress, 'p2mr/1/9');
+  const rows = [bound, receive, rolledOver, change];
+  const fetch = jest.fn(async (source: string) =>
+    reply(source, JSON.stringify(rows))
+  );
+  // Fresh reader: no saved reservations, no node link and no role from Blockbook.
+  const read = createOwnedUtxoBlockbookRead(
+    { ...scope, address: receiveAddress, xpub: paymentDescriptor },
+    signal,
+    () => undefined,
+    fetch
+  );
+
+  const result = await read.fetch(paymentPath, { method: 'GET', signal });
+  await expect(result.json()).resolves.toEqual([receive, change]);
+  expect(read.quotedNativeValue(outpoint(bound))).toBe(BigInt(0));
+  expect(read.quotedNativeValue(outpoint(receive))).toBe(BigInt(receive.value));
+  await expect(
+    read.assertReviewedInputsAvailable([outpoint(receive), outpoint(change)])
+  ).resolves.toBeUndefined();
+  await expect(
+    read.assertReviewedInputsAvailable([outpoint(rolledOver)])
+  ).rejects.toMatchObject({ code: 'UTXO_REVIEW_FUNDING_CHANGED' });
+});
+
+it('keeps the Blockbook funding envelope and ordinary coins but drops P2MR rows on a classical account', async () => {
+  const { signal } = new AbortController();
+  const ordinary = utxo('a', 'ordinary-address');
+  const body = { utxos: [utxo('b', boundAddress), ordinary], assets: [] };
+  const read = createOwnedUtxoBlockbookRead(
+    scope,
+    signal,
+    () => undefined,
+    async (source) => reply(String(source), JSON.stringify(body))
+  );
+  const result = await read.fetch(funding, { method: 'GET', signal });
+  await expect(result.json()).resolves.toEqual({ ...body, utxos: [ordinary] });
+});
+
+it('preserves addressless single-payment reads while excluding foreign P2MR candidates', async () => {
+  const { signal } = new AbortController();
+  const implicit = utxo('a');
+  const explicit = utxo('b', receiveAddress);
+  const read = createOwnedUtxoBlockbookRead(
+    { ...scope, address: receiveAddress, xpub: receiveAddress },
+    signal,
+    () => undefined,
+    async (source) =>
+      reply(
+        String(source),
+        JSON.stringify([implicit, utxo('c', boundAddress), explicit])
+      )
+  );
+  const result = await read.fetch(`${url}/api/v2/utxo/${receiveAddress}`, {
+    method: 'GET',
+    signal,
+  });
+  await expect(result.json()).resolves.toEqual([implicit, explicit]);
+});
+
+it('still rejects a mismatched payment path before the builder can use it', async () => {
+  const { signal } = new AbortController();
+  const read = createOwnedUtxoBlockbookRead(
+    { ...scope, address: receiveAddress, xpub: paymentDescriptor },
+    signal,
+    () => undefined,
+    async (source) =>
+      reply(
+        String(source),
+        JSON.stringify([utxo('a', receiveAddress, 'p2mr/0/4')])
+      )
+  );
+  await expect(
+    read.fetch(`${url}/api/v2/utxo/${encodeURIComponent(paymentDescriptor)}`, {
+      method: 'GET',
+      signal,
+    })
+  ).rejects.toMatchObject({ code: 'UTXO_FUNDING_UNAVAILABLE' });
 });

@@ -99,9 +99,15 @@ across this wallet's accounts, including when linked from a reward account.
 Other outputs at the same address are unaffected. Linking does not sign or send
 a blockchain transaction.
 
-Linked nodes and collateral protection are local wallet metadata, not recovered
-from the seed. After restoring on a new device, link your nodes again before
-spending from collateral accounts.
+Linked nodes and exact-outpoint reservations are local wallet metadata, not
+recovered from the seed. After restoring on a new device, link your nodes again
+before spending from legacy collateral accounts.
+
+Dedicated P2MR collateral is not a payment input. Ordinary Send and Max only
+admit P2MR candidates for the selected payment account, including after restore.
+Blockbook supplies addresses and watch paths, not a collateral type flag. Pali
+filters the funding list against its payment roots and still verifies the actual
+previous outputs before signing. This does not add a collateral reclaim flow.
 
 Protected collateral can only be unlocked through the wallet's explicit
 stop-node acknowledgement and reauthentication. The warning makes clear that
