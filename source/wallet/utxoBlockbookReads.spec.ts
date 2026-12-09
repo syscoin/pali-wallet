@@ -492,6 +492,62 @@ it('requires the explicit SHRINCS capability on the next regtest block', async (
   }
 });
 
+it.each([
+  ['mainnet', 'main', '0000022642db0346b6e01c2a397471f4f12e65d4f4251ec96c1f85367a61a7ab'],
+  ['testnet', 'test', '0000066e1a6b9cfeac8295dce0cc8d9170690a74bc4878cf8a0b412554f5c222'],
+] as const)('projects only the exact owned %s SHRINCS status', async (network, chain, genesisHash) => {
+  const rules = {
+    genesisHash,
+    nextBlockHeight: 20,
+    preparationActive: true,
+    shrincsPaymentActive: true,
+    paymentSignatureSuite: 'shrincs-sha256-v1',
+  };
+  let backend: unknown = {
+    chain, blocks: 19, p2mr: { ...rules, untrusted: 'drop' }, untrusted: 'drop',
+  };
+  const controller = new AbortController();
+  const transport = jest.fn(async (input: string) =>
+    reply(input, JSON.stringify({ backend, untrusted: 'drop' }))
+  );
+  const read = createOwnedUtxoBlockbookRead(
+    { ...scope, shrincsPaymentNetwork: network },
+    controller.signal,
+    () => undefined,
+    transport
+  );
+  await expect(read.readShrincsPaymentStatus!()).resolves.toEqual({
+    backend: { chain, blocks: 19, p2mr: rules },
+  });
+  expect(transport).toHaveBeenLastCalledWith(
+    url + '/api/v2/', expect.objectContaining({ method: 'GET', redirect: 'error' })
+  );
+  for (const contradictory of [
+    { chain: 'regtest' },
+    { blocks: '19' },
+    { blocks: Number.MAX_SAFE_INTEGER },
+    { p2mr: { ...rules, nextBlockHeight: 19 } },
+    { p2mr: { ...rules, genesisHash: '00'.repeat(32) } },
+    { p2mr: { ...rules, preparationActive: false } },
+    { p2mr: { ...rules, shrincsPaymentActive: 'true' } },
+    { p2mr: { ...rules, paymentSignatureSuite: 'unknown' } },
+    { p2mr: undefined },
+  ]) {
+    backend = { chain, blocks: 19, p2mr: rules, ...contradictory };
+    await expect(read.readShrincsPaymentStatus!()).rejects.toThrow(
+      'Invalid wallet-owned SHRINCS payment status'
+    );
+  }
+  const unqualified = createOwnedUtxoBlockbookRead(
+    scope, controller.signal, () => undefined, transport
+  );
+  expect(unqualified).not.toHaveProperty('readShrincsPaymentStatus');
+  const spent = transport.mock.calls.length;
+  controller.abort();
+  await expect(read.readShrincsPaymentStatus!()).rejects.toThrow();
+  expect(transport).toHaveBeenCalledTimes(spent);
+});
+
 it('attributes an ordinary native shortfall only to qualifying reservations in the current quote', async () => {
   const { signal } = new AbortController();
   const txid = '42'.repeat(32);

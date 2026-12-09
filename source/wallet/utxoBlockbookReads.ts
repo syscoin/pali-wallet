@@ -8,6 +8,7 @@ import {
 } from '../shared/boundedHttp.ts';
 import {
   PAYMENT_WINDOW_SUMMARY_QUERY,
+  p2mrPaymentParameters,
   REGTEST_SHRINCS_GENESIS,
 } from '../shared/p2mrPaymentAddress.ts';
 import {
@@ -26,6 +27,7 @@ export type UtxoBlockbookReadScope =
       address: string;
       kind: 'wallet';
       reuseAddressDiscovery?: true;
+      shrincsPaymentNetwork?: 'mainnet' | 'testnet';
       url: string;
       xpub: string;
     }>;
@@ -131,6 +133,9 @@ export function createOwnedUtxoBlockbookRead(
     }
   }
   const wallet = scope.kind === 'wallet';
+  const shrincsPaymentNetwork = wallet
+    ? scope.shrincsPaymentNetwork
+    : undefined;
   let consumed = 0;
   const charge = (bytes: number) => {
     consumed += bytes;
@@ -275,6 +280,50 @@ export function createOwnedUtxoBlockbookRead(
     return rules.preparationActive;
   }
 
+  const readShrincsPaymentStatus =
+    shrincsPaymentNetwork === 'mainnet' || shrincsPaymentNetwork === 'testnet'
+      ? async () => {
+          const expected = p2mrPaymentParameters(shrincsPaymentNetwork);
+          const chain = shrincsPaymentNetwork === 'mainnet' ? 'main' : 'test';
+          const { body, status } = await read(base + '/api/v2/');
+          check();
+          const payload = status === 200 && body ? JSON.parse(body) : undefined;
+          const backend = payload?.backend;
+          const rules = backend?.p2mr;
+          const blocks = backend?.blocks;
+          if (
+            payload?.blockbook?.error ||
+            backend?.error ||
+            backend?.chain !== chain ||
+            typeof blocks !== 'number' ||
+            !Number.isSafeInteger(blocks) ||
+            blocks < 0 ||
+            blocks >= Number.MAX_SAFE_INTEGER ||
+            rules?.genesisHash !== expected.genesisHash ||
+            rules?.nextBlockHeight !== blocks + 1 ||
+            rules?.preparationActive !== true ||
+            rules?.shrincsPaymentActive !== true ||
+            rules?.paymentSignatureSuite !== 'shrincs-sha256-v1'
+          )
+            throw new Error('Invalid wallet-owned SHRINCS payment status');
+          // Do not pass through untrusted extra fields or any user fee hints.
+          // This projection identifies the fee template, not a qualified signer.
+          return Object.freeze({
+            backend: Object.freeze({
+              chain,
+              blocks,
+              p2mr: Object.freeze({
+                genesisHash: expected.genesisHash,
+                nextBlockHeight: blocks + 1,
+                preparationActive: true,
+                shrincsPaymentActive: true,
+                paymentSignatureSuite: 'shrincs-sha256-v1',
+              }),
+            }),
+          });
+        }
+      : undefined;
+
   const quotedPages = new Map<string, Map<string, unknown>>();
   function authorizeP2MRWatchPage(descriptor: string) {
     check();
@@ -339,6 +388,7 @@ export function createOwnedUtxoBlockbookRead(
     },
     assertCurrent: check,
     getP2MRPaymentActive,
+    ...(readShrincsPaymentStatus && { readShrincsPaymentStatus }),
     async getShrincsOwnerAndPaymentActive() {
       if (process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST !== '1') return false;
       const [status, genesis] = await Promise.all([

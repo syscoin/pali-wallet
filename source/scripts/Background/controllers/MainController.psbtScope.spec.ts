@@ -621,6 +621,36 @@ describe('PSBT approval context', () => {
     expect(keyring.syscoinTransaction.signPSBT).not.toHaveBeenCalled();
   });
 
+  it('passes a live selected-network status only through the owned extension quote', async () => {
+    const backend = {
+      chain: 'main',
+      blocks: 19,
+      p2mr: {
+        genesisHash: '0000022642db0346b6e01c2a397471f4f12e65d4f4251ec96c1f85367a61a7ab',
+        nextBlockHeight: 20,
+        preparationActive: true,
+        shrincsPaymentActive: true,
+        paymentSignatureSuite: 'shrincs-sha256-v1',
+      },
+    };
+    jest.mocked(globalThis.fetch).mockImplementationOnce(async (input) =>
+      jsonFrom(input, { backend })
+    );
+    const quote = keyring.syscoinTransaction.getEstimateSysTransactionFee;
+    let retiredRead!: () => Promise<unknown>;
+    quote.mockImplementationOnce(async (_params: unknown, read: {
+      readShrincsPaymentStatus: () => Promise<unknown>;
+    }) => {
+      retiredRead = read.readShrincsPaymentStatus;
+      await expect(retiredRead()).resolves.toEqual({ backend });
+      return undefined;
+    });
+    await expect(wallet.getEstimateSysTransactionFee({ amount: '1' })).resolves.toBeUndefined();
+    expect(quote).toHaveBeenCalledTimes(1);
+    await expect(retiredRead()).rejects.toThrow();
+    expect(keyring.syscoinTransaction.signPSBT).not.toHaveBeenCalled();
+  });
+
   it('does not let an allocation callback outlive its owned read', async () => {
     const select = jest.fn();
     let allocate!: (choose: unknown) => Promise<unknown>;
