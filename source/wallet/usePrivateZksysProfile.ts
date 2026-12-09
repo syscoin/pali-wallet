@@ -453,7 +453,10 @@ export function usePrivateZksysProfile(
             'A different encrypted wallet is already stored in this profile.'
           );
         const a = await unlockPrivateProfile(
-          host,
+          {
+            ...host,
+            frameSlots: create || saved.current ? host.frameSlots : undefined,
+          },
           fields.password,
           create ? '' : fields.backup
         );

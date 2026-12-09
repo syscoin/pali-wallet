@@ -1,9 +1,12 @@
+import { sha256 as hash } from '@noble/hashes/sha256';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
+
 // A frame seed derives a key by rotation, not by RPC endpoint. Share the
-// counter across all views of that seed. Keep it outside reloadable disk
-// state: authenticating a record cannot detect replay of a valid snapshot.
+// counter across all views of that seed. This local journal is never part of
+// a wallet backup. It assumes the local journal itself is not rolled back.
 type RecordV1 = {
   v: 1;
-  backup: string;
+  wallet: string;
   cursor: { rotation: number; next: number } | null;
 };
 type Storage = {
@@ -12,6 +15,8 @@ type Storage = {
   lock<T>(task: () => Promise<T>): Promise<T>;
 };
 const backupFormat = /^[0-9a-f]{216}$/;
+const walletId = (backup: string) =>
+  backupFormat.test(backup) ? bytesToHex(hash(hexToBytes(backup))) : null;
 const validRotation = (value: number) =>
   Number.isSafeInteger(value) && value >= 0 && value < Number.MAX_SAFE_INTEGER;
 
@@ -30,8 +35,8 @@ export function privateFrameSlots(storage: Storage) {
     const c = r?.cursor;
     if (
       r?.v !== 1 ||
-      typeof r.backup !== 'string' ||
-      !backupFormat.test(r.backup) ||
+      typeof r.wallet !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(r.wallet) ||
       (c !== null &&
         (!c ||
           !validRotation(c.rotation) ||
@@ -45,7 +50,7 @@ export function privateFrameSlots(storage: Storage) {
 
   function next(r: RecordV1 | null, backup: string, rotation: number) {
     if (!validRotation(rotation)) throw Error('Invalid frame rotation.');
-    const c = r && r.backup === backup ? r.cursor : null;
+    const c = r && r.wallet === walletId(backup) ? r.cursor : null;
     if (!c || rotation < c.rotation) return null;
     if (rotation > c.rotation) return 0;
     return c.next === 3 ? null : c.next;
@@ -54,17 +59,25 @@ export function privateFrameSlots(storage: Storage) {
   return {
     async isEnrolled(backup: string) {
       const r = await read();
-      return r !== null && r.backup === backup && r.cursor !== null;
+      return r !== null && r.wallet === walletId(backup) && r.cursor !== null;
     },
     async save(backup: string, locallyGenerated: boolean) {
-      if (!backupFormat.test(backup)) throw Error('Invalid encrypted wallet.');
+      const wallet = walletId(backup);
+      if (!wallet) throw Error('Invalid encrypted wallet.');
       await storage.lock(async () => {
         const prior = await read();
-        if (prior?.backup === backup) return;
-        if (prior) throw Error('Another private profile is already enrolled.');
+        if (prior?.wallet === wallet) {
+          if (!locallyGenerated && prior.cursor !== null) {
+            prior.cursor = null;
+            await storage.write(JSON.stringify(prior));
+          }
+          return;
+        }
+        // A different imported wallet cannot match the existing grant.
+        if (prior && !locallyGenerated) return;
         const r: RecordV1 = {
           v: 1,
-          backup,
+          wallet,
           cursor: locallyGenerated ? { rotation: 0, next: 0 } : null,
         };
         await storage.write(JSON.stringify(r));
@@ -77,7 +90,11 @@ export function privateFrameSlots(storage: Storage) {
       if (!validRotation(rotation)) throw Error('Invalid frame rotation.');
       await storage.lock(async () => {
         const r = await read();
-        if (r?.backup !== backup || !r.cursor || rotation <= r.cursor.rotation)
+        if (
+          r?.wallet !== walletId(backup) ||
+          !r.cursor ||
+          rotation <= r.cursor.rotation
+        )
           return;
         // Caller checked the actual installed owner, not a predicted successor.
         // A reorg after this point never revives the previous owner's slots.

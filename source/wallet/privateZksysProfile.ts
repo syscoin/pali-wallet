@@ -255,7 +255,8 @@ export async function unlockPrivateProfile(
   try {
     if (
       host.createFresh &&
-      (!backup || (await host.frameSlots?.isEnrolled(backup)))
+      (!backup ||
+        (await host.frameSlots?.isEnrolled(backup).catch(() => false)))
     ) {
       host.current();
       live = await host.createFresh(password, {
@@ -301,7 +302,7 @@ export async function unlockPrivateProfile(
       ...account,
       async noteCanonicalFrameOwner(rotation: number) {
         host.current();
-        await host.frameSlots?.observe(account.backup, rotation);
+        if (live) await host.frameSlots?.observe(account.backup, rotation);
         host.current();
       },
       sealFrame: cipher.sealFrame,

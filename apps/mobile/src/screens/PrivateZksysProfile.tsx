@@ -23,15 +23,12 @@ const prefs = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
 const localLock = localPaymentLock();
-// Independent from the decrypted WebView signer and from restorable disk
-// storage. Lock/unmount closes the signer, not this process-local ledger.
-let frameRecord: string | null = null;
+// Android excludes app data from backup; iOS keeps this key device-only.
+const frameSlotKey = storeKey + '.local-frame-slots.v1';
 const frameSlots = privateFrameSlots({
-  read: async () => frameRecord,
-  write: async (value) => {
-    frameRecord = value;
-  },
-  lock: (task) => localLock(storeKey + '.frame-slots', task),
+  read: () => SecureStore.getItemAsync(frameSlotKey, prefs),
+  write: (value) => SecureStore.setItemAsync(frameSlotKey, value, prefs),
+  lock: (task) => localLock(frameSlotKey, task),
 });
 const storage = {
   frameSlots,
@@ -52,6 +49,7 @@ const storage = {
       if (prior && prior !== value)
         throw Error('Another private profile is already enrolled.');
       if (!prior) {
+        if (!locallyGenerated) await frameSlots.save(value, false);
         await SecureStore.setItemAsync(storeKey, value, prefs);
         if (locallyGenerated) await frameSlots.save(value, true);
       }
