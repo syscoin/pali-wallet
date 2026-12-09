@@ -1857,7 +1857,7 @@ test('opt-in native HD wallet activates its pending account and spends receive a
   const directory = await mkdtemp(join(tmpdir(), 'pali-native-hd-payment-'));
   const file = join(directory, 'wallet.sqlite');
   let active = false;
-  let rows: Array<{path: string; address: string; value: string; vout: number; confirmations: number; txid: string}> = [];
+  let rows: {path: string; address: string; value: string; vout: number; confirmations: number; txid: string}[] = [];
   let initial = '', previous: InstanceType<typeof bitcoin.Transaction> | undefined;
   let signed: InstanceType<typeof bitcoin.Transaction> | undefined;
   const fetcher: typeof fetch = async (input, init) => {
