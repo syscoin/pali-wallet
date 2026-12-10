@@ -95,10 +95,19 @@ describe.each([
         isBitcoinBased: false,
         activeAccount: { id: 0, type: TYPE },
         accounts: {
-          [TYPE]: { 0: { address: ADDRESS, xpub: PUBLIC_KEY, xprv: 'fixture ciphertext' }, 1: { address: RECEIVER } },
+          [TYPE]: {
+            0: {
+              address: ADDRESS,
+              xpub: PUBLIC_KEY,
+              xprv: 'fixture ciphertext',
+            },
+            1: { address: RECEIVER },
+          },
         },
         activeNetwork: {
-          ...EVM_NETWORK_DEFINITIONS.find(({ network }) => network.chainId === 57057)!.network,
+          ...EVM_NETWORK_DEFINITIONS.find(
+            ({ network }) => network.chainId === 57057
+          )!.network,
         },
       },
       vaultGlobal: { activeSlip44: 60 },
@@ -215,7 +224,9 @@ describe.each([
 
   it('will not use an old token approval when a nonlegacy account is selected', async () => {
     mockState.vault.accounts[TYPE][0].paymentProfile = 'shrincs-pending';
-    await expect(send()).rejects.toMatchObject({ transactionNotBroadcast: true });
+    await expect(send()).rejects.toMatchObject({
+      transactionNotBroadcast: true,
+    });
     expect(sdk).not.toHaveBeenCalled();
   });
 

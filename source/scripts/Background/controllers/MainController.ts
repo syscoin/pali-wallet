@@ -12,9 +12,7 @@ import {
   getEvmFeeData,
   parseEvmFeeQuantity,
 } from '@sidhujag/sysweb3-keyring/cjs/evm-fees.js';
-import {
-  snapshotPreparedEvmTransaction,
-} from '@sidhujag/sysweb3-keyring/cjs/transactions/evm-envelope.js';
+import { snapshotPreparedEvmTransaction } from '@sidhujag/sysweb3-keyring/cjs/transactions/evm-envelope.js';
 import { evmSubmissionFailure } from '@sidhujag/sysweb3-keyring/cjs/transactions/evm-submission.js';
 import { createTrezorWebExtensionHost } from '@sidhujag/sysweb3-keyring/cjs/trezor/webextension-host';
 import {
@@ -5897,16 +5895,23 @@ class MainController {
     const { keyring, assertCurrent } = this.accountMutationContext();
     const { vault, vaultGlobal } = store.getState();
     const network = vault.activeNetwork;
-    if (vault.isBitcoinBased || vaultGlobal.activeSlip44 !== 60 ||
-        !supportsLegacyEvmWalletAccount(network))
+    if (
+      vault.isBitcoinBased ||
+      vaultGlobal.activeSlip44 !== 60 ||
+      !supportsLegacyEvmWalletAccount(network)
+    )
       return rejectLegacyEvmSigning(network);
     const { chainId, url } = network;
     const check = () => {
       assertCurrent();
       const live = store.getState();
-      if (live.vault.activeNetwork !== network || network.chainId !== chainId ||
-          network.url !== url || live.vault.isBitcoinBased ||
-          live.vaultGlobal.activeSlip44 !== 60)
+      if (
+        live.vault.activeNetwork !== network ||
+        network.chainId !== chainId ||
+        network.url !== url ||
+        live.vault.isBitcoinBased ||
+        live.vaultGlobal.activeSlip44 !== 60
+      )
         throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
     };
     const account = await keyring.addNewAccount(label);
@@ -5994,7 +5999,8 @@ class MainController {
     return newAccount;
   }
 
-  public async createSmartAccount(_params?: { label?: string }) {
+  public createSmartAccount(params?: { label?: string }): Promise<void>;
+  public async createSmartAccount() {
     rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
   }
 
@@ -6256,9 +6262,10 @@ class MainController {
     );
   }
 
-  public async submitSmartAccountExecution(
-    ..._legacyRequest: unknown[]
-  ): Promise<never> {
+  public submitSmartAccountExecution(
+    ...legacyRequest: unknown[]
+  ): Promise<never>;
+  public async submitSmartAccountExecution(): Promise<never> {
     return rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
   }
 
@@ -8212,30 +8219,34 @@ class MainController {
     return this.recordEvmReplacement(oldTxHash, chainID, newTxValue, false);
   }
 
-  public async speedUpEvmTransaction(
-    _txHash: string,
-    _isLegacy: boolean,
-    _chainId: number,
-    _signerAddress: string | undefined,
-    _options: EvmReplacementFeeApproval & { walletScope: IWalletNavigationScope }
+  public speedUpEvmTransaction(
+    txHash: string,
+    isLegacy: boolean,
+    chainId: number,
+    signerAddress: string | undefined,
+    options: EvmReplacementFeeApproval & { walletScope: IWalletNavigationScope }
   ): ReturnType<
+    KeyringManager['ethereumTransaction']['sendTransactionWithEditedFee']
+  >;
+  public async speedUpEvmTransaction(): ReturnType<
     KeyringManager['ethereumTransaction']['sendTransactionWithEditedFee']
   > {
     this.assertWalletReadyForSigning();
     return rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
   }
 
-  public async cancelEvmTransaction(
-    _txHash: string,
-    _isLegacy: boolean | undefined,
-    _fallbackNonce: number | undefined,
-    _signerAddress: string,
-    _expectedContext: {
+  public cancelEvmTransaction(
+    txHash: string,
+    isLegacy: boolean | undefined,
+    fallbackNonce: number | undefined,
+    signerAddress: string,
+    expectedContext: {
       chainId: number;
       walletScope: IWalletNavigationScope;
     },
-    _options: EvmReplacementFeeApproval
-  ): ReturnType<
+    options: EvmReplacementFeeApproval
+  ): ReturnType<KeyringManager['ethereumTransaction']['cancelSentTransaction']>;
+  public async cancelEvmTransaction(): ReturnType<
     KeyringManager['ethereumTransaction']['cancelSentTransaction']
   > {
     this.assertWalletReadyForSigning();
@@ -9591,9 +9602,12 @@ class MainController {
     const { vault, vaultGlobal } = store.getState();
     const { activeAccount, activeNetwork } = vault;
     const account = vault.accounts[activeAccount.type]?.[activeAccount.id];
-    if (vault.isBitcoinBased || vaultGlobal.activeSlip44 !== 60 ||
-        !supportsLegacyEvmWalletAccount(activeNetwork) ||
-        !isLegacyEvmWalletKey(activeAccount.type, account))
+    if (
+      vault.isBitcoinBased ||
+      vaultGlobal.activeSlip44 !== 60 ||
+      !supportsLegacyEvmWalletAccount(activeNetwork) ||
+      !isLegacyEvmWalletKey(activeAccount.type, account)
+    )
       return rejectLegacyEvmSigning(activeNetwork);
     const { chainId, url } = activeNetwork;
     const xpub = account.xpub;

@@ -16,7 +16,6 @@ import { useUtils } from 'hooks/useUtils';
 import { RootState } from 'state/store';
 import { getWalletNavigationScope, navigateBack } from 'utils/navigationState';
 
-
 const Advanced = () => {
   const { advancedSettings } = useSelector(
     (state: RootState) => state.vaultGlobal

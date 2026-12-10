@@ -1458,7 +1458,10 @@ export const blacklistCheckingMiddleware: Middleware = async (
 };
 
 /** This release has no wallet-owned legacy EVM signing fallback. */
-export const frameLaunchSigningMiddleware: Middleware = async (context, next) => {
+export const frameLaunchSigningMiddleware: Middleware = async (
+  context,
+  next
+) => {
   if (isLegacyEvmDappSigningMethod(context.originalRequest.method)) {
     throw cleanErrorStack(
       ethErrors.provider.unsupportedMethod(

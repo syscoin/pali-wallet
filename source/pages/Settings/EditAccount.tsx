@@ -15,10 +15,7 @@ import { HardWallets } from 'scripts/Background/controllers/message-handler/type
 import { RootState } from 'state/store';
 import { KeyringAccountType } from 'types/network';
 import { ellipsis } from 'utils/format';
-import {
-  getWalletNavigationScope,
-  navigateBack,
-} from 'utils/navigationState';
+import { getWalletNavigationScope, navigateBack } from 'utils/navigationState';
 import { canPublishAccountAddress } from 'utils/smartAccount/addressIdentity';
 
 const EditAccountView = () => {

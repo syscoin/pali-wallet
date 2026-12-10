@@ -230,8 +230,7 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
         return t('settings.manageAccounts');
       if (path === '/settings/edit-account') return t('settings.editAccount');
 
-      if (path === '/settings/account/new')
-        return t('settings.createAccount');
+      if (path === '/settings/account/new') return t('settings.createAccount');
       if (path === '/settings/account/import')
         return t('header.importAccount').toUpperCase();
       if (path === '/settings/account/private-key')

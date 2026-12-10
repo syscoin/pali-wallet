@@ -131,11 +131,14 @@ describe('wallet setup signing capability admission', () => {
     const submit = jest.fn();
     wallet.smartAccount = { submitSmartAccountExecution: submit };
     await expect(
-      wallet.submitSmartAccountExecution({}, {
-        kind: 'document',
-        signal: new AbortController().signal,
-        assertCurrent,
-      })
+      wallet.submitSmartAccountExecution(
+        {},
+        {
+          kind: 'document',
+          signal: new AbortController().signal,
+          assertCurrent,
+        }
+      )
     ).rejects.toMatchObject({ transactionNotBroadcast: true });
     expect(assertCurrent).not.toHaveBeenCalled();
     expect(wallet.getActiveKeyring).not.toHaveBeenCalled();

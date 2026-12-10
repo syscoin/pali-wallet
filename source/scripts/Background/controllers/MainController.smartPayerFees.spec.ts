@@ -57,7 +57,6 @@ import {
 } from '../../../shared/evmFeeApproval';
 import { getSmartAccountUserOpHash } from '../../../utils/smartAccount/userOperationHash';
 import { EvmSignedRecords } from '../../../wallet/evmSignedRecords';
-import { decodeRetainedSmartAccountOperations } from '../../../wallet/smartAccountActivity';
 import {
   inspectSmartAccountCancellationPayer,
   smartAccountCancellationMetadata,
@@ -69,8 +68,6 @@ import { EVM_TRANSACTION_CONTEXT_CHANGED } from 'utils/evmTransactionContext';
 import {
   buildSmartAccountUserOperation,
   encodeERC7579Executions,
-  encodeSmartAccountGasFees,
-  encodeSmartAccountGasLimits,
   encodeSmartAccountValidatorNonceKey,
 } from 'utils/smartAccount/account';
 import {
@@ -79,9 +76,7 @@ import {
   paliSmartAccountInterface,
 } from 'utils/smartAccount/contracts';
 import { ExecutionSimulationEvidenceError } from 'utils/smartAccount/executionSimulationError';
-import {
-  createSmartAccountGasTankFunding,
-} from 'utils/smartAccount/payerPolicy';
+import { createSmartAccountGasTankFunding } from 'utils/smartAccount/payerPolicy';
 import { createSmartAccountPendingState } from 'utils/smartAccount/pendingState';
 
 import MainController from './MainController';
