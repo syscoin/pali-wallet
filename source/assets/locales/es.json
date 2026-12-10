@@ -1,7 +1,6 @@
 {
   "privatePayment": {
     "title": "Pagos privados de zkSYS",
-    "freshWarning": "Usa una clave aleatoria nueva para firmas cortas. Exporta esta clave de pago por separado. La frase de tu cartera no permite recuperarla.",
     "sender": "Remitente {{sender}}",
     "backup": "Copia cifrada",
     "review": "Revisar pago privado",
@@ -699,7 +698,9 @@
     "paymentAccountType": "Tipo de cuenta",
     "p2mrRecommended": "P2MR (recomendado)",
     "p2mrInactive": "Los pagos P2MR aún no están activos en esta red.",
-    "legacySyscoinAccountIndex": "Para recuperar una cuenta ECDSA existente, introduce su índice de derivación (primera cuenta: 0). Déjalo vacío para crear una nueva.",
+    "phraseDerivedPaymentBackup": "Esta cuenta se deriva de tu frase de recuperación actual. Guarda una copia de esa frase sin conexión.",
+    "recoverLegacySyscoinAccount": "Recuperar una cuenta antigua de Syscoin",
+    "legacySyscoinAccountIndex": "Ingresa el índice de tu cuenta existente (primera cuenta: 0).",
     "p2mrAvailabilityUnknown": "Pali no pudo verificar la activación de P2MR. Puedes crear la cuenta HD ahora. Para recibir y enviar fondos es necesario verificar la activación.",
     "regtestShrincsFeeBasis": "La comisión se calcula con una firma de tamaño completo. Con una firma corta se paga la misma comisión y aumenta el coste por byte virtual.",
     "p2mrSigningConsent": "Al aprobar esta transacción, autorizas a Pali a firmarla localmente con tu clave de pagos P2MR (SLH-DSA).",
@@ -2094,7 +2095,6 @@
       "managed": "Gestionada por tu cartera",
       "derived": "Una frase de recuperación, otra dirección",
       "smartBody": "Crea una cuenta inteligente en esta red, gestionada por la cuenta 1. Puede recibir fondos después de crearla; debe desplegarse antes de enviar.",
-      "derivedBody": "Esta cuenta se deriva de tu frase de recuperación actual. Guarda una copia de esa frase sin conexión.",
       "subtitle": "{{network}} · Cuentas de la cartera",
       "select": "Seleccionar {{name}}",
       "removeHardware": "Al eliminar esta cuenta local, sus claves permanecen en tu {{device}}. Conecta el mismo dispositivo para volver a añadirla.",

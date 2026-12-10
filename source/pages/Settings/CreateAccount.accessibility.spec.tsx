@@ -14,6 +14,13 @@ let mockLocation: any;
 let mockChainId: number;
 let mockKind: INetworkType;
 let mockOfficialEvm: boolean;
+let mockSyscoinPayment: boolean;
+const mockPaymentNetwork = {
+  kind: INetworkType.Syscoin,
+  chainId: 57,
+  slip44: 57,
+  url: 'https://fixture.invalid',
+};
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: mockT }),
 }));
@@ -25,6 +32,8 @@ jest.mock('react-redux', () => ({
           ? EVM_NETWORK_DEFINITIONS.find(
               ({ network }) => network.chainId === mockChainId
             )?.network
+          : mockSyscoinPayment
+          ? mockPaymentNetwork
           : { kind: mockKind, chainId: mockChainId },
       },
     }),
@@ -80,6 +89,7 @@ beforeEach(() => {
   mockLocation = { state: {} };
   mockChainId = 57;
   mockOfficialEvm = false;
+  mockSyscoinPayment = false;
   mockKind = INetworkType.Syscoin;
 });
 
@@ -154,5 +164,45 @@ it('recreates the next ECDSA account only after choosing Legacy on an official E
   expect(mockEmitter).toHaveBeenCalledWith(
     ['wallet', 'createLegacyEvmAccount'],
     ['Old savings']
+  );
+});
+
+it('creates phrase-backed Syscoin accounts without a random payment option', async () => {
+  mockSyscoinPayment = true;
+  render(<CreateAccount />);
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(
+    screen.getByRole('radio', { name: 'settings.p2mrRecommended' })
+  ).toHaveProperty('checked', true);
+  fireEvent.click(screen.getByRole('button', { name: 'buttons.create' }));
+  await waitFor(() =>
+    expect(mockEmitter).toHaveBeenCalledWith(
+      ['wallet', 'createAccount'],
+      [undefined]
+    )
+  );
+});
+
+it('requires an explicit native legacy account index instead of creating a legacy key', async () => {
+  mockSyscoinPayment = true;
+  render(<CreateAccount />);
+  const label = 'settings.recoverLegacySyscoinAccount';
+  fireEvent.click(screen.getByRole('radio', { name: label }));
+  const recover = screen.getByRole('button', { name: label });
+  expect(recover).toHaveProperty('disabled', true);
+  fireEvent.click(recover);
+  expect(mockEmitter).not.toHaveBeenCalled();
+  fireEvent.change(
+    screen.getByRole('spinbutton', {
+      name: 'settings.legacySyscoinAccountIndex',
+    }),
+    { target: { value: '2' } }
+  );
+  fireEvent.click(recover);
+  await waitFor(() =>
+    expect(mockEmitter).toHaveBeenCalledWith(
+      ['wallet', 'restoreLegacySyscoinAccount'],
+      [undefined, 2]
+    )
   );
 });

@@ -1,7 +1,6 @@
 {
   "privatePayment": {
     "title": "비공개 zkSYS 결제",
-    "freshWarning": "짧은 서명에는 새 무작위 키를 사용합니다. 이 결제 키를 별도로 내보내세요. 지갑 복구 문구로는 복구할 수 없습니다.",
     "sender": "보낸 사람 {{sender}}",
     "backup": "암호화된 백업",
     "review": "비공개 결제 검토",
@@ -699,7 +698,9 @@
     "paymentAccountType": "계정 유형",
     "p2mrRecommended": "P2MR (권장)",
     "p2mrInactive": "이 네트워크에서는 아직 P2MR 결제가 활성화되지 않았습니다.",
-    "legacySyscoinAccountIndex": "기존 ECDSA 계정을 복구하려면 파생 인덱스를 입력하세요(첫 계정은 0). 새 계정을 만들려면 비워 두세요.",
+    "phraseDerivedPaymentBackup": "이 계정은 기존 복구 문구에서 파생됩니다. 해당 문구를 오프라인으로 백업하세요.",
+    "recoverLegacySyscoinAccount": "기존 Syscoin 계정 복구",
+    "legacySyscoinAccountIndex": "기존 계정의 인덱스를 입력하세요(첫 번째 계정: 0).",
     "p2mrAvailabilityUnknown": "Pali가 P2MR 활성화를 확인할 수 없습니다. HD 계정은 지금 만들 수 있습니다. 송수신하려면 활성화가 확인되어야 합니다.",
     "regtestShrincsFeeBasis": "표시된 수수료는 전체 길이의 서명을 기준으로 합니다. 짧은 서명을 사용해도 총수수료는 같으며 가상 바이트당 수수료율은 높아집니다.",
     "p2mrSigningConsent": "거래를 승인하면 Pali가 기기에서 P2MR 결제 키(SLH-DSA)로 서명합니다.",
@@ -2094,7 +2095,6 @@
       "managed": "지갑에서 관리됨",
       "derived": "하나의 복구 문구, 또 하나의 주소",
       "smartBody": "이 네트워크에서 계정 1이 관리하는 스마트 계정을 만듭니다. 생성 후 자금을 받을 수 있으며, 전송하려면 배포가 필요합니다.",
-      "derivedBody": "이 계정은 기존 복구 문구에서 파생됩니다. 해당 문구를 오프라인으로 백업하세요.",
       "subtitle": "{{network}} · 지갑 계정",
       "select": "{{name}} 선택",
       "removeHardware": "이 로컬 계정을 제거해도 키는 {{device}}에 남아 있습니다. 다시 추가하려면 같은 기기를 연결하세요.",
