@@ -1,6 +1,7 @@
 import { networkSelectionReceiptFixture } from './networkSelectionReceiptFixture.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { isSupportedSyscoinNetwork } from '../../../source/shared/syscoinNetworkPolicy.ts';
 import { createNativeNetworkView } from '../src/custody/networkView.ts';
 import { UTXO_NETWORKS } from '../src/core/utxoNetworks.ts';
 import { createNativeNetwork, NATIVE_NETWORKS } from '../src/custody/networkContext.ts';
@@ -9,9 +10,10 @@ import type { CustodySnapshot } from '../src/custody/types.ts';
 import type { NativeNetworkSelectionProof } from '../src/custody/accounts.ts';
 
 const address = '0x52908400098527886E0F7030069857D2E4169EE7';
+const legacyAccount = { id: 'hd:60:0', index: 0, type: 'HDAccount', slip44: 60, label: 'Legacy', address, legacyEvmWalletKey: true } as const;
 function fixture(utxoSendAvailable = false, removeUtxoNetwork?: (id: string, context: number, revision: number, signal: AbortSignal) => Promise<void>) {
   let state: CustodySnapshot = { phase: 'ready', revision: 12, presence: 'existing', backup: 'confirmed', account: { network: 'syscoin-nevm', address }, error: null };
-  let catalogue: NativeWalletCatalogueSnapshot | null = Object.freeze<NativeWalletCatalogueSnapshot>({ revision: 3, accounts: [], networks: NATIVE_NETWORKS, utxoNetworks: UTXO_NETWORKS, active: { accountId: 'hd:60:0', networkId: 'syscoin-nevm' } });
+  let catalogue: NativeWalletCatalogueSnapshot | null = Object.freeze<NativeWalletCatalogueSnapshot>({ revision: 3, accounts: [legacyAccount], networks: NATIVE_NETWORKS, utxoNetworks: UTXO_NETWORKS, active: { accountId: 'hd:60:0', networkId: 'syscoin-nevm' } });
   const listeners = new Set<(value: CustodySnapshot) => void>();
   const requests: unknown[][] = [];
   let cancels = 0;
@@ -38,8 +40,8 @@ test('network projection is stable, frozen, public-only and projects all saved E
   assert.equal(Object.isFrozen(first.networks), true);
   assert.equal(first.selectedId, 'syscoin-nevm');
   assert.equal(first.revision, 3);
-  const activeEvm = NATIVE_NETWORKS.filter(network => !['ethereum','base','arbitrum'].includes(network.id));
-  const activeUtxo = UTXO_NETWORKS.filter(network => network.slip44 === 57 || network.slip44 === 1);
+  const activeEvm = NATIVE_NETWORKS.filter(isSupportedSyscoinNetwork);
+  const activeUtxo = UTXO_NETWORKS.filter(isSupportedSyscoinNetwork);
   assert.equal(first.networks.length, activeEvm.length + activeUtxo.length);
   assert.deepEqual(first.networks.filter(network => network.canSign).map(network => network.id), activeEvm.map((network) => network.id));
   assert.deepEqual(first.networks.filter((network) => !network.canSign).map((network) => network.id), activeUtxo.map((network) => network.id));
@@ -53,6 +55,21 @@ test('network projection is stable, frozen, public-only and projects all saved E
   const capable = fixture(true).view.getSnapshot()!;
   assert.deepEqual(capable.networks.filter(network => !network.registration && network.canSign).map(network => network.id),
     activeUtxo.filter(network => network.decimals === 8).map(network => network.id));
+});
+
+test('send network selection follows the active key record and never borrows another account', () => {
+  const f = fixture();
+  const state: CustodySnapshot = { phase: 'ready', revision: 13, presence: 'existing', backup: 'confirmed', account: { network: 'syscoin-nevm', address }, error: null };
+  const pending = { id: 'hd:60:1', index: 1, type: 'HDAccount', slip44: 60, label: 'PQ', address, paymentProfile: 'shrincs-pending' } as const;
+  for (const accountId of [legacyAccount.id, pending.id, 'missing']) {
+    f.set(state, { revision: 4, active: { accountId, networkId: 'syscoin-nevm' }, accounts: [legacyAccount, pending], networks: NATIVE_NETWORKS, utxoNetworks: [] });
+    const networks = f.view.getSnapshot()!.networks;
+    for (const chainId of ['57', '5757']) {
+      const projected = networks.find(network => network.registration?.chainId === chainId);
+      assert.ok(projected);
+      assert.equal(projected.canSign, accountId === legacyAccount.id);
+    }
+  }
 });
 
 test('older saved networks are preserved while Add offers absent bundled networks without remote entries', async () => {

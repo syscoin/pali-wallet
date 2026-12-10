@@ -92,6 +92,7 @@ test('new wallet catalogue creation is durable, idempotent and exposes no key or
     const before = await f.storage.keyringStorage.get('vault');
     const snapshot = await new NativeWalletCatalogue(f.storage.keyringStorage).reconcile(f.identity, current);
     assert.equal(snapshot.accounts[0]?.address, ADDRESS);
+    assert.equal(snapshot.accounts[0]?.legacyEvmWalletKey, true);
     assert.deepEqual(snapshot.active, { accountId: 'hd:60:0', networkId: 'ethereum' });
     assert.equal(Object.isFrozen(snapshot), true);
     assert.equal(Object.isFrozen(snapshot.accounts[0]), true);
