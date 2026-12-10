@@ -21,7 +21,6 @@ export type NativeAccountRequest =
   | Readonly<{ kind: 'create-legacy'; label: string }>
   | Readonly<{ kind: 'create-p2mr'; label: string }>
   | Readonly<{kind:'create-fresh-p2mr';label:string}>
-  | Readonly<{ kind: 'create-smart'; label: string }>
   | Readonly<{ kind: 'import-ledger'; label: string }>
   | Readonly<{ kind: 'import-trezor'; label: string }>
   | Readonly<{ kind: 'select'; id: string }>
@@ -37,7 +36,6 @@ export interface NativeAccountRuntime {
     cancel(): void;
   };
   supported(): boolean;
-  supportsSmartAccounts?(): boolean;
   getSnapshot(): NativeWalletCatalogueSnapshot | null;
 }
 
@@ -49,7 +47,6 @@ export interface NativeAccountView {
   cancel(): void;
   issueReceivingAddress?(signal: AbortSignal): Promise<string>;
   getP2MRPaymentActive?(signal: AbortSignal, address?: string): Promise<boolean>;
-  supportsSmartAccounts?(): boolean;
 }
 
 /** Verified registration conflicts are distinct from malformed or unavailable endpoints. */

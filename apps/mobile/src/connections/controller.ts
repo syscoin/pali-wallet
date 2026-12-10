@@ -1,15 +1,12 @@
 import { p2mrAddressChain, publishedP2MRAccountResponse, publishedP2MRAddress } from '../../../../source/shared/p2mrPublication.ts';
+import { isLegacyEvmDappSigningMethod, legacyEvmSigningDisabledReason } from '../../../../source/shared/syscoinNetworkPolicy.ts';
 import { abortable } from '../../../../source/shared/boundedHttp.ts';
 import { EvmTransferReadError } from '../custody/evmFeeContracts.ts';
 import { isAccountCompatibleWithNetwork } from '../../../../source/utils/accountCompatibility.ts';
 import { NativeAccountChangeRequests } from './accountChangeRequests.ts';
 import { createNativePrivateAuthenticationScope, type NativePrivateAuthenticationScope, type NativePrivateAuthentication } from '../custody/privateAuthentication.ts';
-import { NativeSmartPreparationRequests } from './smartPreparationRequests.ts';
-import { getRequestedSmartAccountAuthenticator, validateSmartAccountPreparationRequest, type SmartAccountPreparationRequest } from '../../../../source/shared/smartAccountPreparation.ts';
 import { SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED } from '../../../../source/shared/smartAccountFeeQuote.ts';
-import type { NativeSmartCreationAllocation } from '../smartAccount/preparation.ts';
-import { SmartAccountModulesProjectionError } from '../../../../source/shared/smartAccountModules.ts';
-import { SMART_ACCOUNT_MODULE_REQUEST_METHODS, isSmartAccountModuleRequestMethod, normalizeSmartAccountModuleRequest, SmartAccountModuleRequestError, type SmartAccountModuleRequest } from '../../../../source/shared/smartAccountModuleRequest.ts';
+import { isSmartAccountModuleRequestMethod, normalizeSmartAccountModuleRequest, SmartAccountModuleRequestError, type SmartAccountModuleRequest } from '../../../../source/shared/smartAccountModuleRequest.ts';
 import { NativeSigningHandoffs, captureNativeSigningContinuation, completeNativeSigningOwnerStep, retireNativeSigningHandoff, sameSigningResumeOwner, type NativeSigningHandoff, type SigningResumeScope, type SigningHandoffDescriptor } from './signingHandoff.ts';
 import { isDappEncryptionMethod, readDappEncryptionRequest, supportsDappEncryptionAccount, type DappEncryptionRequest } from '../../../../source/shared/dappEncryptionRequest.ts';
 import { prepareDappEncryptionApproval } from '../../../../source/wallet/dappEncryptionApproval.ts';
@@ -110,10 +107,7 @@ const METHODS = Object.freeze([
   ...SENTRY_DAPP_METHODS,
   ...PSBT_DAPP_METHODS,
   'wallet_getCapabilities',
-  'wallet_getSmartAccountModules',
-  'wallet_prepareSmartAccount',
   'wallet_changeAccount',
-  ...SMART_ACCOUNT_MODULE_REQUEST_METHODS,
   'eth_sendTransaction',
   'wallet_sendCalls',
   'wallet_getCallsStatus',
@@ -314,8 +308,6 @@ export class NativeConnectionsController {
   private readonly accountChanges: NativeAccountChangeRequests;
   private readonly accountTransitions = new Map<string, { wire: WalletConnectRequest; done: Promise<void>; finish(): void }>();
   private readonly accountChangeOwners = new WeakMap<WalletConnectRequest, { connection: Connected; session: WalletConnectSession; grant: NonNullable<ReturnType<Engine['get']>>; staged?: NonNullable<ReturnType<Engine['get']>>; updating: boolean; check(): void }>();
-  private readonly preparations: NativeSmartPreparationRequests;
-  private readonly preparationOwners = new WeakMap<WalletConnectRequest, { connection: Connected; session: WalletConnectSession; updating: boolean; check(): void }>();
   private readonly sentry: NativeSentryRequests;
   private readonly psbt: NativePsbtRequests;
   private readonly handoffs: NativeSigningHandoffs;
@@ -333,7 +325,7 @@ export class NativeConnectionsController {
     this.handoffs = new NativeSigningHandoffs({ cancel: job => this.host!.cancelSigningHandoff(job),
       changed: () => { this.publish(); void this.controls?.prepare(); void this.sentry?.prepare(); void this.psbt?.prepare(); void this.prepareForegroundRequest(); } });
     this.accountChanges = new NativeAccountChangeRequests({
-      foreground: order => order < Math.min(this.handoffs.firstOrder, this.requests.values().next().value?.queueOrder ?? Infinity, this.controls?.firstOrder ?? Infinity, this.sentry?.firstOrder ?? Infinity, this.psbt?.firstOrder ?? Infinity, this.preparations?.firstOrder ?? Infinity),
+      foreground: order => order < Math.min(this.handoffs.firstOrder, this.requests.values().next().value?.queueOrder ?? Infinity, this.controls?.firstOrder ?? Infinity, this.sentry?.firstOrder ?? Infinity, this.psbt?.firstOrder ?? Infinity),
       changed: () => { this.publish(); void this.controls?.prepare(); void this.sentry?.prepare(); void this.psbt?.prepare(); void this.prepareForegroundRequest(); },
       checkSite: options.checkSite,
       commit: (wire, account, signal, check) => this.commitAccountChange(wire, account, signal, check),
@@ -341,7 +333,7 @@ export class NativeConnectionsController {
     });
     this.controls = new NativeDappControlRequests({
       host: () => this.host!.controls,
-      foreground: order => order < Math.min(this.accountChanges?.firstOrder ?? Infinity, this.handoffs.firstOrder, this.requests.values().next().value?.queueOrder ?? Infinity, this.sentry?.firstOrder ?? Infinity, this.psbt?.firstOrder ?? Infinity, this.preparations?.firstOrder ?? Infinity),
+      foreground: order => order < Math.min(this.accountChanges?.firstOrder ?? Infinity, this.handoffs.firstOrder, this.requests.values().next().value?.queueOrder ?? Infinity, this.sentry?.firstOrder ?? Infinity, this.psbt?.firstOrder ?? Infinity),
       changed: () => { this.publish(); void this.prepareForegroundRequest(); },
       checkSite: options.checkSite,
       respond: (wire, response, check) => this.transport!.respond(wire.session.binding, wire.id, response, check, () => {
@@ -351,7 +343,7 @@ export class NativeConnectionsController {
     });
     this.sentry = new NativeSentryRequests({
       host: () => this.host!.sentry,
-      foreground: order => order < Math.min(this.accountChanges?.firstOrder ?? Infinity, this.handoffs.firstOrder, this.requests.values().next().value?.queueOrder ?? Infinity, this.controls.firstOrder, this.psbt?.firstOrder ?? Infinity, this.preparations?.firstOrder ?? Infinity),
+      foreground: order => order < Math.min(this.accountChanges?.firstOrder ?? Infinity, this.handoffs.firstOrder, this.requests.values().next().value?.queueOrder ?? Infinity, this.controls.firstOrder, this.psbt?.firstOrder ?? Infinity),
       changed: () => { this.publish(); void this.prepareForegroundRequest(); },
       checkSite: options.checkSite,
       respond: (wire, response, check, handedOff) => this.transport!.respond(wire.session.binding, wire.id, response, check, handedOff),
@@ -359,19 +351,10 @@ export class NativeConnectionsController {
     this.psbt = new NativePsbtRequests({
       bindAuthentication: options.bindAuthentication,
       host: () => this.host!.psbt,
-      foreground: order => order < Math.min(this.accountChanges?.firstOrder ?? Infinity, this.handoffs.firstOrder, this.requests.values().next().value?.queueOrder ?? Infinity, this.controls.firstOrder, this.sentry.firstOrder, this.preparations?.firstOrder ?? Infinity),
+      foreground: order => order < Math.min(this.accountChanges?.firstOrder ?? Infinity, this.handoffs.firstOrder, this.requests.values().next().value?.queueOrder ?? Infinity, this.controls.firstOrder, this.sentry.firstOrder),
       changed: () => { this.publish(); void this.prepareForegroundRequest(); },
       checkSite: options.checkSite,
       respond: (wire, response, check, handedOff) => this.transport!.respond(wire.session.binding, wire.id, response, check, handedOff),
-    });
-    this.preparations = new NativeSmartPreparationRequests({
-      bindAuthentication: options.bindAuthentication,
-      host: () => this.host!,
-      foreground: order => order < Math.min(this.accountChanges?.firstOrder ?? Infinity, this.handoffs.firstOrder, this.requests.values().next().value?.queueOrder ?? Infinity, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder),
-      changed: () => { this.publish(); void this.controls.prepare(); void this.sentry.prepare(); void this.psbt.prepare(); void this.prepareForegroundRequest(); },
-      checkSite: options.checkSite,
-      connect: (wire, allocation, signal, check) => this.connectPreparedAccount(wire, allocation, signal, check),
-      respond: (wire, response, check, dispatched) => this.transport!.respond(wire.session.binding, wire.id, response, check, dispatched),
     });
     this.snapshot = this.project();
     this.view = Object.freeze({
@@ -385,26 +368,13 @@ export class NativeConnectionsController {
         await this.perform(() => this.accountChanges.approve(id));
       },
       rejectAccountChange: id => this.accountChanges.reject(id),
-      approveSmartPreparation: async (id, revision, acknowledged) => {
-        if (revision !== this.revision) return failure('REQUEST_EXPIRED');
-        await this.preparations.approve(id, acknowledged);
-      },
-      confirmSmartPreparationPayer: async (id, revision, payerId) => {
-        if (revision !== this.revision) return failure('REQUEST_EXPIRED');
-        await this.preparations.confirmPayer(id, payerId);
-      },
-      retrySmartPreparationMetadata: async (id, revision) => {
-        if (revision !== this.revision) return failure('REQUEST_EXPIRED');
-        await this.preparations.retryMetadata(id);
-      },
-      rejectSmartPreparation: id => this.preparations.reject(id),
       approvePsbt: async (id, revision) => {
         if (revision !== this.revision) return failure('REQUEST_EXPIRED');
         await this.psbt.approve(id);
       },
       rejectPsbt: async id => { this.psbt.reject(id); },
       backgroundSigning: () => {
-        this.accountChanges.clear(); this.preparations.clear();
+        this.accountChanges.clear();
         this.psbt.background();
         const message = this.requests.values().next().value;
         if (message && !this.handoffs.background(message.handoff)) void this.retireRequest(message);
@@ -535,7 +505,7 @@ export class NativeConnectionsController {
             if (
               !message ||
               revision !== this.revision ||
-              (this.requests.values().next().value !== message || Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder, this.preparations.firstOrder) < message.queueOrder) ||
+              (this.requests.values().next().value !== message || Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder) < message.queueOrder) ||
               message.review.kind !== 'smart-transaction' ||
               message.review.error ||
               message.dispatched ||
@@ -581,7 +551,7 @@ export class NativeConnectionsController {
       if (phase !== 'ready') this.dismissStatus();
       if (phase !== 'ready' && (this.action || this.pairing)) this.cancel();
       this.revalidateSigningRequests();
-      this.accountChanges.revalidate(); this.controls.revalidate(); this.sentry.revalidate(); this.psbt.revalidate(); this.preparations.revalidate(); this.revalidatePsbtHandoff();
+      this.accountChanges.revalidate(); this.controls.revalidate(); this.sentry.revalidate(); this.psbt.revalidate(); this.revalidatePsbtHandoff();
       this.revalidateReads();
       const previous = this.publishedScope;
       const current = this.publicScope();
@@ -628,7 +598,7 @@ export class NativeConnectionsController {
     if (!this.disposed) {
       this.host?.reads.reset?.();
       for (const read of this.reads.values()) read.lifetime.abort();
-      this.accountChanges.clear(); this.controls.clear(); this.sentry.clear(); this.psbt.clear(); this.preparations.clear(); this.handoffs.cancelDapp();
+      this.accountChanges.clear(); this.controls.clear(); this.sentry.clear(); this.psbt.clear(); this.handoffs.cancelDapp();
       this.restored = false;
       this.actionEpoch++;
       this.action?.abort();
@@ -681,11 +651,12 @@ export class NativeConnectionsController {
   ): readonly string[] {
     const scope = this.host && this.options.source.getSnapshot().phase === 'ready' ? this.chainScope() : undefined;
     return METHODS.filter((method) => {
+      if (isLegacyEvmDappSigningMethod(method)) return false;
       if (method === 'wallet_changeAccount') return true;
       if (isDappWalletRead(method)) return !!this.host?.walletReads;
       const hardware = accountType === 'Ledger' || accountType === 'Trezor';
       if (isDappEncryptionMethod(method) && !supportsDappEncryptionAccount({ type: accountType })) return false;
-      if (hardware && (method === 'eth_signTypedData' || method === 'wallet_getSmartAccountModules' || isSmartAccountModuleRequestMethod(method))) return false;
+      if (hardware && (method === 'eth_signTypedData' || isSmartAccountModuleRequestMethod(method))) return false;
       if (scope?.kind === 'syscoin') {
         if ((SENTRY_DAPP_METHODS as readonly string[]).includes(method)) return Object.values(SENTRY_NETWORKS).some(network => network.chainId === scope.chainId && network.genesisHash === scope.genesisHash);
         return isDappSyscoinRead(method) || (DAPP_MODE_METHODS as readonly string[]).includes(method) || isDappPermissionMethod(method) || (PSBT_DAPP_METHODS as readonly string[]).includes(method);
@@ -788,7 +759,6 @@ export class NativeConnectionsController {
     const evm = context?.network.kind === 'ethereum' || context?.network.kind === 'syscoin';
     return Object.freeze({
       accountChangeReview: ready ? this.accountChanges.review(this.revision) : null,
-      preparationReview: ready ? this.preparations?.review(this.revision) ?? null : null,
       controlReview: ready ? this.controls.review(this.revision) : null,
       psbtReview: ready ? this.psbt?.review(this.revision) ?? null : null,
       sentryReview: ready ? this.sentry?.review(this.revision) ?? null : null,
@@ -1156,7 +1126,7 @@ export class NativeConnectionsController {
         }
     } else if (event.type === 'request-expired') {
       for (const read of this.reads.values()) if (read.wire.id === event.id) read.lifetime.abort();
-      this.accountChanges.expire(event.id); this.controls.expire(event.id); this.preparations.expire(event.id); this.sentry.expire(event.id); this.psbt.expire(event.id); this.handoffs.expire(event.id);
+      this.accountChanges.expire(event.id); this.controls.expire(event.id); this.sentry.expire(event.id); this.psbt.expire(event.id); this.handoffs.expire(event.id);
       for (const message of this.requests.values())
         if (message.wire.id === event.id) this.retireRequest(message, false);
     } else if (event.type === 'request')
@@ -1170,7 +1140,7 @@ export class NativeConnectionsController {
       });
     else if (event.type === 'unavailable') this.unavailable();
     this.revalidateSigningRequests();
-    this.accountChanges.revalidate(); this.controls.revalidate(); this.sentry.revalidate(); this.psbt.revalidate(); this.preparations.revalidate(); this.revalidatePsbtHandoff();
+    this.accountChanges.revalidate(); this.controls.revalidate(); this.sentry.revalidate(); this.psbt.revalidate(); this.revalidatePsbtHandoff();
     this.revalidateReads();
     this.publish();
   }
@@ -1512,7 +1482,7 @@ export class NativeConnectionsController {
     if (pairing) this.canceledPairings.set(pairing.topic, pairing);
     this.activeProposalId = undefined;
     for (const read of this.reads.values()) read.lifetime.abort();
-    this.accountChanges.clear(); this.controls.clear(); this.sentry.clear(); this.psbt.clear(); this.preparations.clear(); this.handoffs.cancelDapp();
+    this.accountChanges.clear(); this.controls.clear(); this.sentry.clear(); this.psbt.clear(); this.handoffs.cancelDapp();
     for (const request of [...this.requests.values()]) void this.retireRequest(request, false);
     this.error = null; this.publish();
     let resuming = false;
@@ -1583,7 +1553,7 @@ export class NativeConnectionsController {
     const revoking = connected.engine.revoke(session.binding.origin, {
       allowAlreadyDisconnected: true,
     });
-    this.accountChanges.revalidate(); this.controls.revalidate(); this.sentry.revalidate(); this.psbt.revalidate(); this.preparations.revalidate(); this.revalidatePsbtHandoff(); this.revalidateReads();
+    this.accountChanges.revalidate(); this.controls.revalidate(); this.sentry.revalidate(); this.psbt.revalidate(); this.revalidatePsbtHandoff(); this.revalidateReads();
     await revoking;
     if (this.connections.get(key) !== connected || (connected.session !== session && (!transition || this.accountTransitions.get(key) !== transition)) || connected.engine.get(session.binding.origin)) return false;
     this.connections.delete(key);
@@ -1621,11 +1591,11 @@ export class NativeConnectionsController {
     return this.accountChanges.count(connection?.session.binding.topic ?? '') + (connection ? 0 : this.accountChanges.size) + [...this.permissionRequests.values()].filter(value => !connection || value === connection).length +
       [...this.reads.values()].filter(value => !connection || value.connection === connection).length +
       [...this.requests.values()].filter(value => !connection || value.connection === connection).length +
-      (connection ? this.preparations.count(connection.session.binding.topic) + this.controls.count(connection.session.binding.topic) + this.sentry.count(connection.session.binding.topic) + this.psbt.count(connection.session.binding.topic) + this.handoffs.count(connection.session.binding.topic) : this.preparations.size + this.controls.size + this.sentry.size + this.psbt.size + this.handoffs.size);
+      (connection ? this.controls.count(connection.session.binding.topic) + this.sentry.count(connection.session.binding.topic) + this.psbt.count(connection.session.binding.topic) + this.handoffs.count(connection.session.binding.topic) : this.controls.size + this.sentry.size + this.psbt.size + this.handoffs.size);
   }
   private hasPendingWire(wire: WalletConnectRequest): boolean {
     const key = `${sessionKey(wire.session)}:${wire.id}`;
-    return this.accountChanges.has(wire) || this.permissionRequests.has(key) || this.reads.has(key) || this.preparations.has(wire) || this.controls.has(wire) || this.sentry.has(wire) || this.psbt.has(wire) || this.handoffs.has(wire) ||
+    return this.accountChanges.has(wire) || this.permissionRequests.has(key) || this.reads.has(key) || this.controls.has(wire) || this.sentry.has(wire) || this.psbt.has(wire) || this.handoffs.has(wire) ||
       [...this.requests.values()].some(value => value.wire.id === wire.id && value.session.binding.topic === wire.session.binding.topic);
   }
   private async queueAccountChange(wire: WalletConnectRequest) {
@@ -1689,7 +1659,7 @@ export class NativeConnectionsController {
     let finish!: () => void;
     const transition = { wire, done: new Promise<void>(resolve => { finish = resolve; }), finish: () => finish() };
     this.accountTransitions.set(key, transition);
-    this.revalidateSigningRequests(); this.revalidateReads(); this.controls.revalidate(); this.sentry.revalidate(); this.psbt.revalidate(); this.preparations.revalidate();
+    this.revalidateSigningRequests(); this.revalidateReads(); this.controls.revalidate(); this.sentry.revalidate(); this.psbt.revalidate();
     let cleanup: Promise<unknown> | undefined;
     const revoke = () => {
       cleanup ??= Promise.resolve().then(() => this.retireConnection(connection)).then(() => this.notifyRetiredConnection(connection));
@@ -1720,98 +1690,6 @@ export class NativeConnectionsController {
       if (this.accountTransitions.get(key) === transition) this.accountTransitions.delete(key);
       transition.finish();
     }
-  }
-  private async queueSmartPreparation(wire: WalletConnectRequest) {
-    const connection = this.connections.get(sessionKey(wire.session)), host = this.host!, transport = this.transport!;
-    const context = host.context(), source = this.options.source.getSnapshot(), session = connection?.session;
-    const reject = (code: number, message: string) => transport.respond(wire.session.binding, wire.id, { error: { code, message } }, () => this.check(), () => {});
-    if (!connection || !session || source.phase !== 'ready' || !context.unlocked || context.network.kind !== 'ethereum' ||
-        JSON.stringify(session) !== JSON.stringify(wire.session) || wire.chainId !== `eip155:${context.network.chainId}` ||
-        !Object.values(session.namespaces).some(namespace => namespace.methods.includes(wire.method) && namespace.accounts.some(account => account.startsWith(`${wire.chainId}:`))))
-      return reject(4100, 'Smart account creation is not authorized for this session');
-    const selected = context.accounts.find(account => account.id === context.activeAccountId);
-    if (selected?.type === 'Ledger' || selected?.type === 'Trezor')
-      return reject(4874, 'Hardware wallets cannot interact with this request. Please switch to a different account.');
-    if (wire.freshness !== 'fresh') return reject(4001, 'Reissue a fresh smart account creation request');
-    assertProviderRequestBudget({ method: wire.method, params: wire.params });
-    if (this.hasPendingWire(wire)) return;
-    if (this.pendingCount() >= DAPP_REQUEST_LIMITS.pendingRequests || this.pendingCount(connection) >= DAPP_REQUEST_LIMITS.requestsPerOrigin)
-      return reject(-32005, 'Too many requests');
-    const params = wire.params;
-    if (Array.isArray(params) && params.length > 1)
-      return reject(-32602, 'Invalid smart account creation request');
-    let request: SmartAccountPreparationRequest;
-    try {
-      const input = Array.isArray(params) ? (params.length ? params[0] : {}) : params === undefined ? {} : params;
-      request = validateSmartAccountPreparationRequest(input);
-    } catch {
-      return reject(-32602, 'Invalid smart account creation request');
-    }
-    const fallbackLabel = `${new URL(session.binding.origin).hostname} Smart Account`.slice(0, 64);
-    const label = typeof request.label === 'string' && request.label.trim() ? request.label.trim() : fallbackLabel;
-    const network = JSON.stringify(context.network), generation = this.transportGeneration, wallet = host.walletBindingId;
-    const identity = (value: WalletConnectSession) => { const { namespaces: _namespaces, ...rest } = value; return JSON.stringify(rest); };
-    const owner = { connection, session, updating: false, check: () => {
-      this.check();
-      const next = host.context(), live = connection.session;
-      if (this.host !== host || this.transport !== transport || this.transportGeneration !== generation || host.walletBindingId !== wallet ||
-          this.options.source.getSnapshot().phase !== 'ready' || !next.unlocked || next.networkId !== context.networkId || JSON.stringify(next.network) !== network ||
-          this.connections.get(sessionKey(wire.session)) !== connection || this.accountTransitions.has(sessionKey(wire.session)) || wire.expiresAt <= Date.now() || live.expiry * 1000 <= Date.now() ||
-          (owner.updating ? identity(live) !== identity(owner.session) : JSON.stringify(live) !== JSON.stringify(owner.session)))
-        failure('CONTEXT_CHANGED');
-    } };
-    this.preparationOwners.set(wire, owner);
-    this.preparations.enqueue(wire, { label, authenticator: getRequestedSmartAccountAuthenticator(request) }, {
-      order: ++this.serial, networkId: context.networkId, networkLabel: context.networkLabel, chainId: String(context.network.chainId),
-      assertSessionCurrent: owner.check,
-      assertCurrent: () => {
-        owner.check();
-        if (this.options.source.getSnapshot().revision !== source.revision || host.context().activeAccountId !== context.activeAccountId)
-          failure('CONTEXT_CHANGED');
-      },
-    });
-  }
-  private async connectPreparedAccount(wire: WalletConnectRequest, allocation: NativeSmartCreationAllocation, signal: AbortSignal, assertCurrent: () => void): Promise<void> {
-    const owner = this.preparationOwners.get(wire), transport = this.transport!, host = this.host!;
-    if (!owner) return failure('REQUEST_EXPIRED');
-    const origin = wire.session.binding.origin, connection = owner.connection;
-    let grantRevocation: Promise<void> | undefined;
-    const cancelGrant = () => {
-      // The shared engine synchronously invalidates its pending grant before
-      // joining the durable revocation; a held write cannot publish it later.
-      grantRevocation ??= connection.engine.revoke(origin, { allowAlreadyDisconnected: true });
-      void grantRevocation.catch(() => this.unavailable());
-    };
-    const check = () => { if (signal.aborted) return failure('REQUEST_EXPIRED'); assertCurrent(); owner.check(); allocation.assertCurrent(); };
-    check();
-    owner.updating = true;
-    try {
-      // Revoke before the protocol mutation. A lost update acknowledgement must
-      // never leave the original account grant active or authorize the new one.
-      await connection.engine.revoke(origin, { allowAlreadyDisconnected: true });
-      check();
-      const session = await transport.updateSessionAccount(wire.session.binding, wire.id, allocation.account.address, signal, check, current => {
-        owner.session = current;
-        if (this.connections.get(sessionKey(wire.session)) === connection) connection.session = current;
-      });
-      owner.updating = false;
-      check();
-      if (JSON.stringify(connection.session) !== JSON.stringify(session)) return failure('CONTEXT_CHANGED');
-      const context = host.context(), account = allocation.account;
-      signal.addEventListener('abort', cancelGrant, { once: true });
-      try {
-        check();
-        await connection.engine.connect({ host: origin, accountId: account.index, accountType: account.type as KeyringAccountType,
-          chain: context.network.kind, chainId: allocation.chainId, date: Date.now() },
-        { address: account.address, xpub: account.xpub, network: context.network });
-        check();
-      } finally { signal.removeEventListener('abort', cancelGrant); }
-    } catch (error) {
-      cancelGrant();
-      await grantRevocation;
-      this.notifyRemoteDisconnect(connection);
-      throw error;
-    } finally { owner.updating = false; }
   }
   private async queueControlRequest(wire: WalletConnectRequest) {
     const connection = this.connections.get(sessionKey(wire.session));
@@ -1970,7 +1848,7 @@ export class NativeConnectionsController {
         const revoking = connection.engine.revoke(origin, { allowAlreadyDisconnected: true });
         for (const message of [...this.requests.values()]) if (message.connection === connection) void this.retireRequest(message, false);
         for (const read of this.reads.values()) if (read.connection === connection) read.lifetime.abort();
-        this.accountChanges.revalidate(); this.controls.revalidate(); this.sentry.revalidate(); this.psbt.revalidate(); this.preparations.revalidate(); this.revalidatePsbtHandoff();
+        this.accountChanges.revalidate(); this.controls.revalidate(); this.sentry.revalidate(); this.psbt.revalidate(); this.revalidatePsbtHandoff();
         if (this.statusSession === session) this.dismissStatus();
         this.publish();
         try { await revoking; }
@@ -2075,8 +1953,20 @@ export class NativeConnectionsController {
       finally { await this.retireConnection(grantedConnection); this.notifyRetiredConnection(grantedConnection); }
       return;
     }
+    if (!METHODS.includes(request.method)) {
+      await this.transport!.respond(request.session.binding, request.id, {
+        error: { code: 4200, message: 'Unsupported method' },
+      }, () => this.check(), () => {});
+      return;
+    }
     if (request.method === 'wallet_changeAccount') { await this.queueAccountChange(request); return; }
-    if (request.method === 'wallet_prepareSmartAccount') { await this.queueSmartPreparation(request); return; }
+    if (isLegacyEvmDappSigningMethod(request.method)) {
+      const network = this.host!.context().network;
+      await this.transport!.respond(request.session.binding, request.id, {
+        error: { code: 4200, message: legacyEvmSigningDisabledReason(network) },
+      }, () => this.check(), () => {});
+      return;
+    }
     if ((PSBT_DAPP_METHODS as readonly string[]).includes(request.method)) { await this.queuePsbtRequest(request); return; }
     if (isDappPermissionMethod(request.method)) {
       await this.respondPermissions(request);
@@ -2120,13 +2010,9 @@ export class NativeConnectionsController {
     let result: unknown, error: { code: number; message: string } | undefined;
     if (!connected?.engine.isConnected(request.session.binding.origin))
       error = { code: 4100, message: 'Not connected' };
-    else if (request.method === 'wallet_getCapabilities' || request.method === 'wallet_getSmartAccountModules') {
+    else if (request.method === 'wallet_getCapabilities') {
       try {
-        if (request.method === 'wallet_getSmartAccountModules') responseGuard = () => {
-          guard();
-          if (!Number.isSafeInteger(request.expiresAt) || request.expiresAt <= Date.now() || this.options.source.getSnapshot().phase !== 'ready' || !this.host!.context().unlocked) failure('REQUEST_EXPIRED');
-        };
-        const query = request.method === 'wallet_getCapabilities' ? normalizeDappCapabilitiesRequest(request.params) : null;
+        const query = normalizeDappCapabilitiesRequest(request.params);
         const account = connected.engine.getAccount(
           request.session.binding.origin
         );
@@ -2160,26 +2046,21 @@ export class NativeConnectionsController {
           };
         } else {
           responseGuard();
-          result = query === null ? this.host!.readSmartAccountModules(nativeAccount!.id, context.networkId, responseGuard) : projectDappCapabilities(query, {
+          result = projectDappCapabilities(query, {
             accountAddress: account.address,
             chain:
               context.network.kind === 'ethereum' &&
               context.network.chainId === grant.chainId
                 ? {
                     chainId: context.network.chainId,
-                    batchSupported:
-                      nativeAccount!.type === 'HDAccount' || nativeAccount!.type === 'Imported' || nativeAccount!.type === 'Ledger' || nativeAccount!.type === 'Trezor' ||
-                      nativeAccount!.type === 'SmartAccount' && this.host!.supportsAtomicCalls(nativeAccount!.id),
-                    atomicSupported:
-                      nativeAccount!.type === 'SmartAccount' &&
-                      this.host!.supportsAtomicCalls(nativeAccount!.id),
+                    batchSupported: false,
+                    atomicSupported: false,
                   }
                 : null,
           });
         }
       } catch (cause) {
         if (cause instanceof EthereumRpcErrorHandler) error = { code: cause.code, message: cause.message };
-        else if (request.method === 'wallet_getSmartAccountModules') error = { code: -32600, message: cause instanceof SmartAccountModulesProjectionError ? cause.message : 'Smart account modules are unavailable' };
         else throw cause;
       }
     } else if (
@@ -2344,7 +2225,7 @@ export class NativeConnectionsController {
     const message = this.requests.values().next().value as
       | PendingSigning
       | undefined;
-    if (!message || Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder, this.preparations.firstOrder) < message.queueOrder) return null;
+    if (!message || Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder) < message.queueOrder) return null;
     try {
       return Object.freeze({
         ...message.review,
@@ -2360,9 +2241,9 @@ export class NativeConnectionsController {
   }
   private isRequestAuthenticating(id: string): boolean {
     const message = this.requests.get(id);
-    if (!message) return this.psbt.isRequestAuthenticating(id) || this.preparations.isRequestAuthenticating(id);
+    if (!message) return this.psbt.isRequestAuthenticating(id);
     if (this.requests.values().next().value !== message ||
-        Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder, this.preparations.firstOrder) < message.queueOrder) return false;
+        Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder) < message.queueOrder) return false;
     try {
       if (!this.requestConnectionCurrent(message)) return false;
       message.approval?.assertCurrent();
@@ -2588,6 +2469,8 @@ export class NativeConnectionsController {
         )
     );
     if (!permitted) return reject(4100, 'Method or account is not authorized');
+    if (isLegacyEvmDappSigningMethod(wire.method))
+      return reject(4200, legacyEvmSigningDisabledReason(context.network));
     let signing: ReturnType<NativeConnectionHost['signingContext']>;
     try { signing = this.host!.signingContext(account.id); } catch { return reject(4200, 'Account signing is unavailable'); }
     if (signing.trezor && wire.freshness !== 'fresh')
@@ -2854,7 +2737,7 @@ export class NativeConnectionsController {
         message.approval.assertCurrent();
         if (
           this.requests.values().next().value === message &&
-          Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder, this.preparations.firstOrder) > message.queueOrder &&
+          Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder) > message.queueOrder &&
           context.activeAccountId === account.id &&
           !message.review.error
         )
@@ -2937,7 +2820,7 @@ export class NativeConnectionsController {
     const message = this.requests.values().next().value;
     if (
       !message ||
-      Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder, this.preparations.firstOrder) < message.queueOrder ||
+      Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder) < message.queueOrder ||
       message.busy ||
       message.prepared ||
       message.smart ||
@@ -3282,7 +3165,7 @@ export class NativeConnectionsController {
     if (
       !message ||
       revision !== this.revision ||
-      (this.requests.values().next().value !== message || Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder, this.preparations.firstOrder) < message.queueOrder) ||
+      (this.requests.values().next().value !== message || Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder) < message.queueOrder) ||
       message.review.kind !== 'transaction' ||
       message.dispatched ||
       (message.broadcastHash && !message.eoa)
@@ -3363,7 +3246,7 @@ export class NativeConnectionsController {
     if (
       !message ||
       revision !== this.revision ||
-      (this.requests.values().next().value !== message || Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder, this.preparations.firstOrder) < message.queueOrder) ||
+      (this.requests.values().next().value !== message || Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder) < message.queueOrder) ||
       message.request.method !== 'eth_sendTransaction' ||
       message.review.kind === 'message' ||
       message.dispatched ||
@@ -3447,7 +3330,7 @@ export class NativeConnectionsController {
   private async previewEncryption(id: string, revision: number): Promise<string> {
     const message = this.requests.get(id);
     if (!message || revision !== this.revision || this.requests.values().next().value !== message ||
-      Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder, this.preparations.firstOrder) < message.queueOrder ||
+      Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder) < message.queueOrder ||
       message.review.error || message.dispatched || this.host!.context().activeAccountId !== message.accountId) return failure('REQUEST_EXPIRED');
     if (message.busy || this.action) return failure('BUSY');
     message.busy = true;
@@ -3515,7 +3398,7 @@ export class NativeConnectionsController {
   private async performRetrySmartMetadata(id: string, revision: number): Promise<void> {
     const message = this.requests.get(id);
     if (!message || revision !== this.revision || this.requests.values().next().value !== message ||
-        Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder, this.preparations.firstOrder) < message.queueOrder ||
+        Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder) < message.queueOrder ||
         !isModuleRequest(message.request) || message.dispatched || message.resultReady || message.review.error ||
         this.host!.context().activeAccountId !== message.accountId || !message.smart || message.smart.getSnapshot().phase !== 'complete')
       return failure('REQUEST_EXPIRED');
@@ -3550,7 +3433,7 @@ export class NativeConnectionsController {
     if (
       !message ||
       revision !== this.revision ||
-      (this.requests.values().next().value !== message || Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder, this.preparations.firstOrder) < message.queueOrder)
+      (this.requests.values().next().value !== message || Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder) < message.queueOrder)
     )
       return failure('REQUEST_EXPIRED');
     if (message.dispatched) return failure('REQUEST_EXPIRED');
@@ -3720,7 +3603,7 @@ export class NativeConnectionsController {
     if (
       !message ||
       revision !== this.revision ||
-      (this.requests.values().next().value !== message || Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder, this.preparations.firstOrder) < message.queueOrder)
+      (this.requests.values().next().value !== message || Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder) < message.queueOrder)
     )
       return failure('REQUEST_EXPIRED');
     if (message.dispatched) return failure('REQUEST_EXPIRED');
@@ -3804,7 +3687,7 @@ export class NativeConnectionsController {
       this.disposed = true;
       this.clearDeadlines(); this.canceledPairings.clear();
       for (const read of this.reads.values()) read.lifetime.abort();
-      this.accountChanges.clear(); this.controls.clear(); this.sentry.clear(); this.psbt.clear(); this.preparations.clear(); this.handoffs.cancelDapp();
+      this.accountChanges.clear(); this.controls.clear(); this.sentry.clear(); this.psbt.clear(); this.handoffs.cancelDapp();
       for (const message of [...this.requests.values()])
         void this.retireRequest(message, false);
       this.transportOwner = undefined;
@@ -3813,7 +3696,7 @@ export class NativeConnectionsController {
       this.unsubscribe();
       this.publish();
     }, [async () => {
-      await Promise.all([this.accountChanges.dispose(), this.controls.dispose(), this.sentry.dispose(), this.psbt.dispose(), this.preparations.dispose(), this.handoffs.retired()]);
+      await Promise.all([this.accountChanges.dispose(), this.controls.dispose(), this.sentry.dispose(), this.psbt.dispose(), this.handoffs.retired()]);
       await this.requestRetirement;
       await this.opening?.catch(() => undefined);
       await this.openingTransport?.catch(() => undefined);

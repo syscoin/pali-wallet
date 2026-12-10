@@ -107,6 +107,11 @@ const review = prepareNativeAccountAction({
 }).review;
 const reserve = (r) =>
   request({ op: 'reserveFrame', review: r, userSalt: ZeroHash, index: 0 });
+// A differently labeled chain is refused before another WASM instance is
+// created, even if all the other inputs describe the existing private review.
+await assert.rejects(reserve({ ...review, chainId: 5757n }), /refused/);
+await assert.rejects(reserve({ ...review, chainId: undefined }), /refused/);
+assert.equal(await count(), 2);
 await assert.rejects(reserve({ ...review, nextOwner: ZeroHash }), /refused/);
 assert.equal(await count(), 2);
 const reservation = await reserve(review);

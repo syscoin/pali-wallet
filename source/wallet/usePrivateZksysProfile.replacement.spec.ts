@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { lookupPrivateWalletFrame } from './privateFrameSigning';
 import { reviewPrivateFrameReplacement } from './privateNativeFrameProfile';
 import type { PrivateReceiptRef } from './privateReceiptJournal';
 import { usePrivateZksysProfile } from './usePrivateZksysProfile';
@@ -10,11 +11,13 @@ const mockGenesis = '0x' + '22'.repeat(32);
 const mockBackup = '33'.repeat(108);
 jest.mock('./privateFrameSigning', () => ({
   privateWalletFrameAddress: async () => mockAddress,
+  lookupPrivateWalletFrame: jest.fn(),
 }));
 jest.mock('./privateNativeFrameProfile', () => ({
   privateFrameGenesis: (manifest: string) =>
     manifest === 'frames' ? mockGenesis : undefined,
   reviewPrivateFrameReplacement: jest.fn(),
+  pairNativeFrameNode: jest.fn(),
 }));
 jest.mock('./privateZksysProfile', () => ({
   unlockPrivateProfile: async () => ({ backup: mockBackup, close: jest.fn() }),
@@ -120,5 +123,59 @@ test.each(['speed-up', 'cancel'] as const)(
     expect(state().receipt?.id).toBe('replacementId');
     expect(state().replacementDraft).toBeUndefined();
     expect(state().fields.feeCap).toBe('90');
+  }
+);
+
+test.each([
+  ['zkSYS', 'Fee 0.000000000000000009 zkSYS'],
+  ['SYS', 'Fee 0.000000000000000009 SYS'],
+  [null, 'Fee not verified'],
+] as const)(
+  'both Frame views share the confirmed fee presentation for %s',
+  async (paidAsset, feeText) => {
+    const signed: PrivateReceiptRef = {
+      genesis: mockGenesis,
+      id: '0x' + '77'.repeat(32),
+      frame: {
+        sender: mockAddress,
+        deployment: true,
+        signingHash: '0x' + '55'.repeat(32),
+        successor: '0x' + '88'.repeat(32),
+        maxFee: '20',
+        rotation: 0,
+        nonce: '0',
+      },
+    };
+    const storage = {
+      legacy: jest.fn(),
+      list: async () => [signed],
+      read: async () => mockBackup,
+      save: jest.fn(),
+      coordinate: jest.fn(),
+      pendingFrame: jest.fn(),
+      settled: jest.fn(),
+      signed: jest.fn(),
+    };
+    (lookupPrivateWalletFrame as jest.Mock).mockResolvedValue({
+      fee: 9n,
+      paidAsset,
+      rotation: 1n,
+      action: '0x0',
+    });
+    const { result } = renderHook(() =>
+      usePrivateZksysProfile(
+        async () => ({ crypto, fetch: jest.fn(), run: jest.fn() }),
+        () => jest.fn(),
+        storage
+      )
+    );
+    await waitFor(() => expect(result.current.busy).toBe(false));
+    await act(async () => result.current.unlock(false));
+    act(() => result.current.set('manifest', 'frames'));
+    await act(async () => result.current.lookup(signed));
+    expect(storage.settled).toHaveBeenCalledWith(signed);
+    expect(result.current.lookupResult).toBe(
+      signed.id + ' · Application reverted · Owner rotation 1 · ' + feeText
+    );
   }
 );

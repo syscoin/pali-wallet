@@ -19,12 +19,14 @@ import {
 import { checkPrivateReceipt } from '../../scripts/shrincs-dev/payment-receipt.mjs';
 import { boundedStreamResponseText } from '../shared/boundedHttp.ts';
 
+import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
+
 import type { FrameSignerOptions } from './privateFreshCapability';
 import type { PrivateFrameSlots } from './privateFrameSlots';
 import type { RunSentryCrypto } from './sentryCryptoJobs.ts';
 
 const profile = 'shrincs-private-v1',
-  chain = BigInt(31337);
+  chain = PRIVATE_FRAME_CHAIN_ID;
 const address = /^0x[0-9a-f]{40}$/,
   word = /^0x[0-9a-f]{64}$/;
 const decimal = /^(0|[1-9][0-9]{0,77})$/;
@@ -312,6 +314,14 @@ export async function unlockPrivateProfile(
         account.close();
       },
       async reserveFrame(userSalt: string, review: unknown) {
+        host.current();
+        if (
+          !review ||
+          typeof review !== 'object' ||
+          !('chainId' in review) ||
+          review.chainId !== PRIVATE_FRAME_CHAIN_ID
+        )
+          throw Error('This signer requires its paired private Frame profile.');
         if (!live) return null;
         const signer = live;
         const r = await signer.reserveFrame(userSalt, review);

@@ -142,16 +142,12 @@ const CreatePasswordImport = lazy(() =>
   }))
 );
 const ManageAccounts = lazy(() => import('pages/Settings/ManageAccounts'));
-const SmartAccountPolicy = lazy(
-  () => import('pages/Settings/SmartAccountPolicy')
-);
 const SentryKeys = lazy(() => import('pages/Settings/SentryKeys'));
 const SentryOperation = lazy(
   () => import('pages/Transactions/SentryOperation')
 );
 const SentryLink = lazy(() => import('pages/Transactions/SentryLink'));
 const SentryVote = lazy(() => import('pages/Transactions/SentryVote'));
-const SmartAccountHub = lazy(() => import('pages/SmartAccount/Hub'));
 const EditAccount = lazy(() => import('pages/Settings/EditAccount'));
 const Advanced = lazy(() => import('pages/Settings/Advanced'));
 const Languages = lazy(() => import('pages/Settings/Languages'));
@@ -184,16 +180,6 @@ const ChangeAccount = lazy(() =>
 const ChangeConnectedAccount = lazy(() =>
   import('pages/Connections/ChangeConnectedAccount').then((m) => ({
     default: m.ChangeConnectedAccount,
-  }))
-);
-const PrepareSmartAccount = lazy(() =>
-  import('pages/Connections/PrepareSmartAccount').then((m) => ({
-    default: m.PrepareSmartAccount,
-  }))
-);
-const SmartAccountModuleConsent = lazy(() =>
-  import('pages/Connections/SmartAccountModuleConsent').then((m) => ({
-    default: m.SmartAccountModuleConsent,
   }))
 );
 const ExternalWatchAsset = lazy(
@@ -322,11 +308,7 @@ export const Router = () => {
 
             {/* Account sub-routes */}
             <Route path="/settings/account/new" element={<CreateAccount />} />
-            <Route path="/home/smart-account" element={<SmartAccountHub />} />
-            <Route
-              path="/settings/account/smart-account-policy"
-              element={<SmartAccountPolicy />}
-            />
+
             <Route
               path="/settings/account/import"
               element={<ImportAccount />}
@@ -358,14 +340,9 @@ export const Router = () => {
               <Route path="login" element={<Start isExternal={true} />} />
               <Route path="connect-wallet" element={<ConnectWallet />} />
               <Route path="change-account" element={<ChangeAccount />} />
-              <Route path="smart-account" element={<PrepareSmartAccount />} />
               <Route path="sentry-operation" element={<SentryOperation />} />
               <Route path="sentry-link" element={<SentryLink />} />
               <Route path="sentry-vote" element={<SentryVote />} />
-              <Route
-                path="smart-account-modules"
-                element={<SmartAccountModuleConsent />}
-              />
               <Route
                 path="change-active-connected-account"
                 element={<ChangeConnectedAccount />}

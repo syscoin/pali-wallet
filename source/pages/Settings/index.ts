@@ -9,7 +9,6 @@ export { default as CustomRPCExternal } from './ExternalAddRPC';
 export { default as ForgetWallet } from './ForgetWallet';
 export { default as ManageAccounts } from './ManageAccounts';
 export { default as ManageNetwork } from './ManageNetwork';
-export { default as SmartAccountPolicy } from './SmartAccountPolicy';
 export { default as Phrase } from './Phrase';
 export { default as PrivateKey } from './PrivateKey';
 export { default as TrustedSites } from './TrustedSites';

@@ -9,6 +9,7 @@ import {
 } from '../../scripts/shrincs-dev/payment-frame.mjs';
 
 import { prepareNativeAccountAction } from './eip8141NativeAccount.mjs';
+import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
 import { frameSlotSize } from './privateFrameSlots.ts';
 import { privateFrameAccountProfile } from './eip8141PrivateRpc.mjs';
 import { generateFreshP2mrHost, type FreshP2mrChannel } from './freshP2mrHost';
@@ -170,6 +171,7 @@ async function handle(m: any) {
   if (m.op === 'reserveFrame') {
     reservation = undefined;
     const { review, userSalt, index } = m;
+    ensure(frameAmount(review.chainId) === PRIVATE_FRAME_CHAIN_ID);
     const expectedLength = frameSlotSize(index);
     const n = Number(frameAmount(review.rotation));
     ensure(Number.isSafeInteger(n) && n >= 0 && n < Number.MAX_SAFE_INTEGER);
@@ -256,7 +258,7 @@ async function handle(m: any) {
     ensure(
       Number.isSafeInteger(n) &&
         n >= 0 &&
-        m.tx.chainId === BigInt(31337) &&
+        m.tx.chainId === PRIVATE_FRAME_CHAIN_ID &&
         m.tx.nonce === BigInt(n)
     );
     const portable = restored || n > 2 || used >= 3;

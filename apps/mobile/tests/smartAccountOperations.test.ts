@@ -11,9 +11,8 @@ import { encodeEcdsaValidatorInitData, getPaliSmartAccountDescriptor , getConfig
 import { derivePaliSmartAccountDeployment } from '../../../source/utils/smartAccount/counterfactual.ts';
 import { getPaliSmartAccountFactoryAddress, PALI_SMART_ACCOUNT_VERSION, paliSmartAccountInterface } from '../../../source/utils/smartAccount/contracts.ts';
 import { prepareSmartAccountOperation } from '../../../source/utils/smartAccount/prepareOperation.ts';
-import { getSmartAccountGasPayerCandidates, selectSmartAccountGasPayer, ensureSmartAccountDeploymentPrefund } from '../../../source/utils/smartAccount/payerPolicy.ts';
+import { getSmartAccountGasPayerCandidates, selectSmartAccountGasPayer } from '../../../source/utils/smartAccount/payerPolicy.ts';
 import { signSmartAccountEcdsaOperation } from '../../../source/utils/smartAccount/signOperation.ts';
-import { submitSmartAccountOperation } from '../../../source/utils/smartAccount/submitOperation.ts';
 import { assertSmartAccountNativeSpendability } from '../../../source/utils/smartAccount/nativeSpendability.ts';
 import type { IKeyringAccountState, KeyringAccountType } from '../../../source/types/network.ts';
 
@@ -97,46 +96,6 @@ async function nativeSubmitHost(f: ReturnType<typeof fixture>, prepared: Awaited
   };
 }
 
-test('shared asset preparation and the separate late dispatch check reject a changed ERC1155 balance', async () => {
-  const f = fixture(), token = '0x3333333333333333333333333333333333333333';
-  const abi = new Interface(['function balanceOf(address,uint256) view returns(uint256)', 'function balanceOfBatch(address[],uint256[]) view returns(uint256[])', 'function safeTransferFrom(address,address,uint256,uint256,bytes)']);
-  let balance = 12n;
-  const originalRead = f.rawProvider.send;
-  f.rawProvider.send = async (method, params) => {
-    if (method === 'eth_getCode' && params[0] === token) return '0x6000';
-    if (method === 'eth_call' && params[0].to === token) {
-      assert.equal(params[1], 'pending');
-      if (params[0].data.startsWith('0x01ffc9a7')) return AbiCoder.defaultAbiCoder().encode(['bool'], [true]);
-      const parsed = abi.parseTransaction({ data: params[0].data }); assert(parsed);
-      if (parsed.name === 'balanceOf') return AbiCoder.defaultAbiCoder().encode(['uint256'], [parsed.args[1] === 7n ? balance : 0]);
-      if (parsed.name === 'balanceOfBatch') return abi.encodeFunctionResult(parsed.fragment, [[balance]]);
-      return '0x';
-    }
-    return originalRead(method, params);
-  };
-  const prepare = (amount: string) => prepareSmartAccountOperation({ account: f.account as IKeyringAccountState & { smartAccount: typeof f.metadata }, chainId,
-    executions: [{ target: token, value: '0', data: abi.encodeFunctionData('safeTransferFrom', [f.account.address, nativeRecipient, 7, amount, '0x']) }],
-    knownDeployed: true, provider: f.provider, pending: f.pending, async selectGasPayer() { return { gasPayer: payer, useGasTank: false }; }, assertCurrent() {} });
-  f.funds.failEstimate = true;
-  await prepare('5'); balance = 7n;
-  await assert.rejects(prepare('8'), /Insufficient token or collectible balance/);
-  const prepared = await prepare('7');
-  f.funds.failEstimate = false;
-  let dispatched = 0;
-  const host = await nativeSubmitHost(f, prepared, async (...args) => {
-    // The outer record is now reserved: its own nonce cannot be checked again.
-    balance = 6n;
-    await args[4].assertAssetState();
-    dispatched++;
-    return { hash: '0x' + 'aa'.repeat(32), async wait() {} };
-  });
-  await assert.rejects(submitSmartAccountOperation({ ...prepared, accountId: 0, executionContextId: 'fixture', signature: '0x1234' }, host, () => {}), /Insufficient token or collectible balance/);
-  assert.equal(dispatched, 0);
-  balance = 6n;
-  host.sendTransaction = async (...args) => { await args[4].assertPendingState(); assert.fail('Changed post-authentication asset balance reached sender'); };
-  await assert.rejects(submitSmartAccountOperation({ ...prepared, accountId: 0, executionContextId: 'fixture', signature: '0x1234' }, host, () => {}), /Insufficient token or collectible balance/);
-});
-
 test('shared preparation rejects excess native value despite a failed execution estimate, with exact units', async () => {
   const f = fixture();
   f.funds.balance = BigInt('9007199254740992');
@@ -165,60 +124,6 @@ test('shared preparation reserves only the prefund shortfall after the EntryPoin
   await assert.rejects(prepareNative(f, '123'), /Insufficient funds/);
   f.funds.balance = BigInt(133);
   await prepareNative(f, '123');
-});
-
-test('shared submission rechecks Smart balance after authenticator signing and ignores forged execution metadata', async () => {
-  const f = fixture();
-  f.funds.balance = BigInt(10000000);
-  const prepared = await prepareNative(f, '123');
-  f.funds.balance = BigInt(122);
-  let sends = 0;
-  await assert.rejects(submitSmartAccountOperation({ ...prepared, executions: [], accountId: 0, executionContextId: 'fixture', signature: '0x1234' },
-    await nativeSubmitHost(f, prepared, async (...args) => { await args[4].assertPendingState(); sends++; throw new Error('Unexpected send'); }), () => {}),
-    (error: any) => error.transactionNotBroadcast === true);
-  assert.equal(sends, 0);
-});
-
-test('ordinary native submission succeeds and rechecks balance at the payer authorization boundary', async () => {
-  const f = fixture();
-  f.funds.balance = BigInt(10000000);
-  const prepared = await prepareNative(f, '123');
-  assert.equal(f.funds.balanceReads, 1);
-  assert.equal(f.funds.depositReads, 1);
-  let sends = 0;
-  const host = await nativeSubmitHost(f, prepared, async (...args) => {
-    await args[4].assertPendingState();
-    sends++;
-    return { hash: '0x' + 'ab'.repeat(32), async wait() {} };
-  });
-  const params = { ...prepared, accountId: 0, executionContextId: 'fixture', signature: '0x1234' };
-  const response = await submitSmartAccountOperation(params, host, () => {});
-  // Preparation and the fresh payer authorization each check spendability.
-  // The lane delegates its nonce check to that same owned authorization.
-  assert.equal(f.funds.balanceReads, 2);
-  assert.equal(f.funds.depositReads, 2);
-  assert.match(response.hash, /^0x[0-9a-f]{64}$/);
-  assert.equal(sends, 1);
-  host.sendTransaction = async (...args) => {
-    f.funds.balance = BigInt(122);
-    await args[4].assertPendingState();
-    sends++;
-    return response;
-  };
-  await assert.rejects(submitSmartAccountOperation(params, host, () => {}));
-  assert.equal(sends, 1);
-});
-
-test('cancelled native authorization cannot submit', async () => {
-  const f = fixture();
-  f.funds.balance = BigInt(10000000);
-  let current = true;
-  const prepared = await prepareNative(f, '123');
-  let sends = 0;
-  current = false;
-  await assert.rejects(submitSmartAccountOperation({ ...prepared, accountId: 0, executionContextId: 'fixture', signature: '0x1234' },
-    await nativeSubmitHost(f, prepared, async () => { sends++; throw new Error('Unexpected send'); }), () => { assert(current, 'cancelled'); }), /cancelled/);
-  assert.equal(sends, 0);
 });
 
 test('cancellation while a balance read is outstanding cannot release a spendability approval', async () => {
@@ -423,56 +328,4 @@ test('preferred hardware payers do not require a software private key', async ()
   const preferred = { id: 3, type: 'Ledger' as KeyringAccountType, address: hardware.address };
   const wallet = { ...f.wallet, accounts: { ...f.wallet.accounts, Ledger: { 3: hardware } } };
   assert.deepEqual(await selectSmartAccountGasPayer(wallet, {}, preferred, undefined, { requirePreferred: true }), preferred);
-});
-
-test('portable deployment preserves prefund acknowledgement if handleOps submission fails', async () => {
-  const f = fixture();
-  const prepared = await prepareSmartAccountOperation({ account: f.account as IKeyringAccountState & { smartAccount: typeof f.metadata }, chainId,
-    executions: [{ target: f.account.address, value: '0x0', data: '0x' }], knownDeployed: false, provider: f.provider, pending: f.pending,
-    async selectGasPayer() { return { gasPayer: payer, useGasTank: false }; }, assertCurrent() {} });
-  const sends: unknown[] = [];
-  const send = async (...args: any[]) => {
-    sends.push(args[0]);
-    if (sends.length > 1) throw Object.assign(new Error('handleOps refused'), { transactionNotBroadcast: true });
-    await args[4]?.onBroadcast?.({ hash: '0x' + 'ab'.repeat(32) });
-    return { hash: '0x' + 'ab'.repeat(32), async wait() {} };
-  };
-  const host = await nativeSubmitHost(f, prepared, send);
-  await assert.rejects(submitSmartAccountOperation({ ...prepared, accountId: 0, executionContextId: 'fixture', signature: '0x1234' }, {
-    ...host,
-    ensureDeploymentPrefund: (...args) => ensureSmartAccountDeploymentPrefund(host.provider, send, ...args),
-  }, () => undefined), (error: any) => error.transactionNotBroadcast === false && error.transactionHash === undefined);
-  assert.equal(sends.length, 2);
-});
-
-
-test('shared submission refuses omitted or asynchronous approval guards before host access', async () => {
-  let touched = false;
-  const host = new Proxy({}, { get() { touched = true; throw new Error('host touched'); } });
-  for (const guard of [undefined, async () => undefined]) {
-    await assert.rejects(submitSmartAccountOperation({} as never, host as never, guard as never), (error: any) => error.transactionNotBroadcast === true);
-    assert.equal(touched, false);
-  }
-});
-
-test('shared submission requires the exact issued account and operation before any payer work', async () => {
-  const f = fixture();
-  const prepared = await prepareSmartAccountOperation({ account: f.account as IKeyringAccountState & { smartAccount: typeof f.metadata }, chainId,
-    executions: [{ target: f.account.address, value: '0x0', data: '0x' }], knownDeployed: false, provider: f.provider, pending: f.pending,
-    async selectGasPayer() { return { gasPayer: payer, useGasTank: false }; }, assertCurrent() {} });
-  const params = { ...prepared, accountId: 0, executionContextId: 'issued', signature: '0x1234' };
-  const contexts = [undefined, { accountId: 1, userOperation: prepared.userOperation },
-    { accountId: 0, userOperation: { ...prepared.userOperation, nonce: '1' } }];
-  for (const context of contexts) {
-    let payerRead = false;
-    const host = {
-      pending: f.pending,
-      assertSmartAccountExecutionContext(id: string) { assert.equal(id, 'issued'); },
-      getExecutionContext() { return context; },
-      getSmartAccountById() { payerRead = true; throw new Error('account accessed'); },
-    };
-    await assert.rejects(submitSmartAccountOperation(params, host as never, () => undefined),
-      (error: any) => error.transactionNotBroadcast === true);
-    assert.equal(payerRead, false);
-  }
 });

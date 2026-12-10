@@ -51,9 +51,9 @@ jest.mock('pages/Transactions/SignEth', () => ({
   __esModule: true,
   default: () => <span>Sign fixture</span>,
 }));
-jest.mock('pages/Settings/SmartAccountPolicy', () => ({
+jest.mock('pages/Settings/Languages', () => ({
   __esModule: true,
-  default: () => <span>Policy fixture</span>,
+  default: () => <span>Languages fixture</span>,
 }));
 
 const Probe = () => {
@@ -83,7 +83,7 @@ it('opens a protected popup deep link without changing the extension document pa
   window.history.replaceState(
     null,
     '',
-    '/app.html#/settings/account/smart-account-policy?tab=limits'
+    '/app.html#/settings/languages?tab=limits'
   );
   render(
     <HashRouter useTransitions={false}>
@@ -91,8 +91,8 @@ it('opens a protected popup deep link without changing the extension document pa
       <Router />
     </HashRouter>
   );
-  await screen.findByText('Policy fixture');
-  expect(location().pathname).toBe('/settings/account/smart-account-policy');
+  await screen.findByText('Languages fixture');
+  expect(location().pathname).toBe('/settings/languages');
   expect(location().search).toBe('?tab=limits');
   expect(window.location.pathname).toBe('/app.html');
 });

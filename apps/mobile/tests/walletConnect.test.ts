@@ -404,7 +404,7 @@ for (const invalid of ['bytes', 'depth', 'nodes'] as const) test(`public respons
   } finally { await transport.close(); }
 });
 
-const PREPARE_SMART_ACCOUNT = 'wallet_prepareSmartAccount';
+const PREPARE_SMART_ACCOUNT = 'wallet_changeAccount';
 const PREPARED_ADDRESS = '0x' + '22'.repeat(20);
 function enableSmartPreparation(f: ReturnType<typeof fixture>) {
   f.options.supportedMethods.push(PREPARE_SMART_ACCOUNT);

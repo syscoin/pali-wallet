@@ -19,12 +19,13 @@ import {
   frameSigningHash,
   frameTransactionId,
 } from './eip8141Frame.mjs';
+import { projectNativeFrameIntent } from './nativeFrameIntent.mjs';
+import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
 
 export const NATIVE_ACCOUNT_FACTORY =
   '0x4e59b44847b379578588920cA78FbF26c0B4956C';
 export const PRIVATE_SHRINCS_VERIFIER =
   '0x0000000000000000000000000000000000000102';
-const PRIVATE_CHAIN_ID = 31337n;
 const KNOWN_SIGNATURE_BYTES = [548, 564, 580, 5777];
 const nativeAccount = new Interface([
   'function rotateCommitment(bytes32 successor)',
@@ -59,10 +60,10 @@ export function prepareNativeAccountDeployment(
   profile,
   userSalt,
   owner,
-  chainId = PRIVATE_CHAIN_ID
+  chainId = PRIVATE_FRAME_CHAIN_ID
 ) {
   // Network selection is local. RPC-supplied account profiles cannot choose a signing domain.
-  if (chainId !== PRIVATE_CHAIN_ID && chainId !== 5757n)
+  if (chainId !== PRIVATE_FRAME_CHAIN_ID && chainId !== 5757n)
     throw new Error('Unsupported native account chain');
   const creationCode = hexlify(profile.creationCode);
   if (
@@ -160,7 +161,7 @@ export function prepareNativeAccountAction({
   fees,
   limits,
   signatureBytes,
-}, chainId = PRIVATE_CHAIN_ID) {
+}, chainId = PRIVATE_FRAME_CHAIN_ID) {
   const { nonce, rotation, commitment, deployed } = state;
   const deployment = prepareNativeAccountDeployment(
     profile,
@@ -271,6 +272,16 @@ export function prepareNativeAccountAction({
     currentOwner: opening.commitment,
     nextOwner: next.commitment,
     action: reviewedAction,
+    intent: projectNativeFrameIntent({
+      transaction: tx,
+      account: sender,
+      profile: {
+        chainId,
+        verifier: PRIVATE_SHRINCS_VERIFIER,
+        factory: NATIVE_ACCOUNT_FACTORY,
+        creationCode: profile.creationCode,
+      },
+    }),
     maxFee: tx.maxFee,
     tip: tx.tip,
     gasBudgets: Object.freeze(

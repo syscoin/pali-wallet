@@ -1,5 +1,4 @@
 import {
-  NATIVE_EVM_FEE_FUNDING,
   createOwnedEvmFeeFunding,
   type EvmFeeFunding,
 } from '../../shared/evmFeeApproval.ts';
@@ -17,11 +16,6 @@ import {
 import { getZkSysGasTankAddress } from './deploymentMetadata.ts';
 import type { SmartAccountUserOpGasEstimate } from './gas.ts';
 import { hasNativeGasFailure } from './operationErrors.ts';
-import type {
-  SmartAccountSubmissionChecks,
-  SmartAccountSubmitHost,
-} from './submitOperation.ts';
-import type { SmartAccountFeeOverrides } from '../../shared/smartAccountFeeQuote';
 import type {
   IKeyringAccountState,
   KeyringAccountType,
@@ -224,92 +218,6 @@ export function createSmartAccountGasTankFunding(
       return BigInt(approval.maximumFeeUnits);
     }
   );
-}
-
-export type SmartAccountPrefundOptions = SmartAccountSubmissionChecks & {
-  assertBeforeSign(): void;
-  assertCurrentContext(): void;
-  onAcknowledged(): void;
-  onSubmissionAttempt(): void;
-  reconcileMinedTransaction?(hash: string): Promise<void>;
-  reviewedPayerFees?: SmartAccountFeeOverrides & { gasLimit?: string };
-};
-
-export async function waitForSmartAccountTransaction(
-  transaction: { hash: string; wait(): Promise<unknown> },
-  reconcile?: SmartAccountPrefundOptions['reconcileMinedTransaction']
-) {
-  try {
-    await transaction.wait();
-  } finally {
-    // A reverted receipt can also end the wait. A history read must not
-    // delay or change the outcome of the original send.
-    void reconcile?.(transaction.hash).catch(() => undefined);
-  }
-}
-
-export async function ensureSmartAccountDeploymentPrefund<
-  TResponse extends { hash: string; wait(): Promise<unknown> }
->(
-  provider: any,
-  send: SmartAccountSubmitHost<TResponse>['sendTransaction'],
-  accountAddress: string,
-  userOperation: SmartAccountPackedUserOperation,
-  entryPointAddress: string,
-  gasPayer: { address: string; id: number; type: KeyringAccountType },
-  chainId: number,
-  options: SmartAccountPrefundOptions
-): Promise<void> {
-  const assertCurrent = () => {
-    assertSynchronousEvmFeeGuard(options.assertBeforeSign);
-    assertSynchronousEvmFeeGuard(options.assertCurrentContext);
-  };
-  assertCurrent();
-  const shortfall = await readSmartAccountDeploymentShortfall(
-    provider,
-    accountAddress,
-    entryPointAddress,
-    userOperation,
-    assertCurrent
-  );
-  if (shortfall.lte(0)) {
-    return;
-  }
-  options.onSubmissionAttempt();
-  const response = await send(
-    {
-      ...options.reviewedPayerFees,
-      chainId,
-      from: gasPayer.address,
-      to: getAddress(accountAddress),
-      value: shortfall.toHexString(),
-    },
-    options.reviewedPayerFees?.gasPrice !== undefined,
-    { id: gasPayer.id, type: gasPayer.type },
-    {
-      smartAccountAddress: getAddress(accountAddress),
-      smartAccountDeploymentPrefund: true,
-    },
-    {
-      feeFunding: NATIVE_EVM_FEE_FUNDING,
-      assertBeforeSign: options.assertBeforeSign,
-      assertCurrentContext: options.assertCurrentContext,
-      assertPendingState: options.assertPendingState,
-      prepareReadPhase: options.prepareReadPhase,
-      assertPendingStateIncludesAssets:
-        options.assertPendingStateIncludesAssets,
-      assertAssetState: options.assertAssetState,
-      clearNavigation: false,
-      onBroadcast: async () => options.onAcknowledged(),
-      persist: true,
-      skipRapidPolling: true,
-    }
-  );
-  await waitForSmartAccountTransaction(
-    response,
-    options.reconcileMinedTransaction
-  );
-  assertCurrent();
 }
 
 export async function selectSmartAccountGasPayer(

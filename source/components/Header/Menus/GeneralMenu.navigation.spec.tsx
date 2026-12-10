@@ -147,7 +147,6 @@ const Layout = () => {
 const destinations = [
   ['settings.connectedSites', '/settings/networks/connected-sites'],
   ['Manage Ethereum provider', '/settings/remove-eth'],
-  ['smartAccountHub.menuEntry', '/home/smart-account'],
   ['sentry.sentryOperators', '/settings/sentry'],
   ['generalMenu.walletSeedPhrase', '/settings/seed'],
   ['localPasskey.title', '/settings/local-passkey'],

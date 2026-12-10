@@ -1,11 +1,13 @@
-import { ZeroHash, dataSlice, hexlify } from 'ethers';
+import { ZeroHash, dataSlice, getAddress, hexlify } from 'ethers';
 
 import { ownerCommitment } from '../../scripts/shrincs-dev/payment-frame.mjs';
 
 import { prepareNativeAccountDeployment } from './eip8141NativeAccount.mjs';
+import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
 import {
   privateFrameAccountProfile,
   recoverSignedFrame,
+  requirePrivateFrameCustodyClient,
 } from './eip8141PrivateRpc.mjs';
 import {
   cancelFrameAction,
@@ -32,21 +34,45 @@ type Options = {
     | { data: string; kind: 'execute'; target: string; value: bigint }
     | { kind: 'setValidator' | 'setRecoveryModule'; module: string };
   fees: { maxFee: bigint; tip: bigint };
+  expectedSender?: string;
+  checkRequest?: () => void;
   limits: Record<
     'deploy' | 'proof' | 'verify' | 'rotate' | 'send',
     { execution: bigint; state: bigint }
   >;
 };
 
-export async function privateWalletFrameAddress(account: PrivateWalletAccount) {
+async function privateFrameBirth(account: PrivateWalletAccount) {
   const initialOwner = await account.frameOwner(0);
   // The CREATE2 init code already binds the initial owner. A fixed salt makes
   // the native address recoverable from the account backup alone.
-  return prepareNativeAccountDeployment(
+  const { sender } = prepareNativeAccountDeployment(
     privateFrameAccountProfile,
     ZeroHash,
     initialOwner
-  ).sender;
+  );
+  return { initialOwner, sender };
+}
+
+export async function privateWalletFrameAddress(account: PrivateWalletAccount) {
+  return (await privateFrameBirth(account)).sender;
+}
+
+async function requirePrivateFrameRecord(
+  host: PrivateWalletHost,
+  account: PrivateWalletAccount,
+  rpc: Rpc,
+  ref: PrivateReceiptRef
+) {
+  host.current();
+  requirePrivateFrameCustodyClient(rpc);
+  if (ref.genesis !== rpc.genesis || !ref.frame)
+    throw Error('Receipt belongs to a different private Frame profile.');
+  const birth = await privateFrameBirth(account);
+  host.current();
+  if (getAddress(ref.frame.sender) !== birth.sender)
+    throw Error('Unlock the wallet that authorized this Frame.');
+  return { approval: ref.frame, birth };
 }
 
 export async function preparePrivateWalletFrame(
@@ -63,15 +89,22 @@ async function prepareFrame(
   account: PrivateWalletAccount,
   rpc: Rpc,
   options: Options,
-  replaces?: readonly string[]
+  replaces?: readonly string[],
+  verifiedBirth?: Awaited<ReturnType<typeof privateFrameBirth>>
 ) {
   host.current();
-  const initialOwner = await account.frameOwner(0);
-  const { sender } = prepareNativeAccountDeployment(
-    privateFrameAccountProfile,
-    ZeroHash,
-    initialOwner
-  );
+  requirePrivateFrameCustodyClient(rpc);
+  const checkRequest = options.checkRequest;
+  checkRequest?.();
+  const { initialOwner, sender } =
+    verifiedBirth ?? (await privateFrameBirth(account));
+  host.current();
+  checkRequest?.();
+  if (
+    options.expectedSender !== undefined &&
+    sender.toLowerCase() !== options.expectedSender.toLowerCase()
+  )
+    throw Error('Selected Frame account does not match this wallet.');
   const state = await rpc.readAccount(sender);
   if (state.rotation >= BigInt(Number.MAX_SAFE_INTEGER))
     throw Error('Unsupported private wallet key rotation.');
@@ -91,8 +124,10 @@ async function prepareFrame(
   host.current();
   // prepare binds the local key to the actual owner at a canonical block.
   // Quoting a possible successor or receiving a pool ID does not do this.
+  checkRequest?.();
   await account.noteCanonicalFrameOwner?.(Number(prepared.review.rotation));
   host.current();
+  checkRequest?.();
   const approval: PrivateFrameApproval = {
     sender,
     deployment: prepared.review.factory !== null,
@@ -138,8 +173,10 @@ async function prepareFrame(
       prepared.authorize({
         approve: async (review: typeof prepared.review) => {
           host.current();
+          checkRequest?.();
           const ok = await approve(review);
           host.current();
+          checkRequest?.();
           return ok;
         },
         sign: async (digest: string, size: number) => {
@@ -152,16 +189,19 @@ async function prepareFrame(
             );
             host.current();
           }
+          checkRequest?.();
           const reserved = await account.reserveFrame(
             ZeroHash,
             prepared.review
           );
+          checkRequest?.();
           if (reserved) {
             if (reserved.length !== size || '0x' + reserved.digest !== digest)
               throw Error(
                 'Native signer reservation differs from the reviewed transaction.'
               );
             host.current();
+            checkRequest?.();
             return '0x' + (await reserved.sign());
           }
           if (!('sign' in owner) || size !== 5777)
@@ -250,15 +290,21 @@ export async function preparePrivateFrameReplacement(
   fees: Options['fees']
 ) {
   host.current();
+  requirePrivateFrameCustodyClient(rpc);
   if (ref.genesis !== rpc.genesis || (kind !== 'cancel' && kind !== 'speed-up'))
     throw Error('Invalid private frame replacement.');
   const records = await journal.list();
   const original = records.find(
     (r) => r.genesis === ref.genesis && r.id === ref.id
   );
-  const f = original?.frame;
-  if (!original || !f?.currentOwner)
+  if (!original?.frame?.currentOwner)
     throw Error('No recoverable signed frame for this replacement.');
+  const { approval: f, birth } = await requirePrivateFrameRecord(
+    host,
+    account,
+    rpc,
+    original
+  );
   const family = records.filter((r) => {
     const prior = r.frame ?? r.expected;
     return (
@@ -311,7 +357,8 @@ export async function preparePrivateFrameReplacement(
       fees,
       limits: terms.limits,
     },
-    ids
+    ids,
+    birth
   );
   const review = prepared.review;
   if (
@@ -347,20 +394,32 @@ export async function lookupPrivateWalletFrame(
   rpc: Rpc,
   ref: PrivateReceiptRef
 ) {
+  const { approval } = await requirePrivateFrameRecord(host, account, rpc, ref);
+  return lookupVerifiedPrivateWalletFrame(host, account, rpc, ref, approval);
+}
+
+async function lookupVerifiedPrivateWalletFrame(
+  host: PrivateWalletHost,
+  account: PrivateWalletAccount,
+  rpc: Rpc,
+  ref: PrivateReceiptRef,
+  approval: PrivateFrameApproval
+) {
   const result = await rpc.lookupSaved(ref);
   host.current();
-  if (result && ref.frame) {
+  if (result) {
     const rotation = Number(result.rotation);
     if (!Number.isSafeInteger(rotation) || rotation < 1)
       throw Error('Unsupported private wallet key rotation.');
     const owner = await account.frameOwner(rotation);
+    host.current();
     if (
       ownerCommitment(
-        BigInt(31337),
+        PRIVATE_FRAME_CHAIN_ID,
         result.rotation,
         owner.salt,
         owner.publicKey
-      ) !== ref.frame.successor
+      ) !== approval.successor
     )
       throw Error('Confirmed frame successor differs from this wallet.');
     await account.noteCanonicalFrameOwner?.(rotation);
@@ -376,6 +435,7 @@ export async function retryPrivateWalletFrame(
   ref: Pick<PrivateReceiptRef, 'genesis' | 'id'>
 ) {
   host.current();
+  requirePrivateFrameCustodyClient(rpc);
   if (ref.genesis !== rpc.genesis)
     throw Error('Receipt belongs to a different private frame profile');
   const saved = (await journal.list()).find(
@@ -383,24 +443,42 @@ export async function retryPrivateWalletFrame(
   );
   if (!saved?.frame) throw Error('Unknown private frame approval.');
   const approval = saved.frame;
+  if (!saved.encryptedFrame || !approval.currentOwner)
+    throw Error('No recoverable signed envelope for this approval.');
+  // Authentication binds the exact signed bytes to this wallet and record.
+  // A pending retry must not derive an opening or reserve another slot.
+  let raw: string;
+  try {
+    raw = await account.openFrame(
+      frameCipherIdentity({ ...saved, frame: approval }),
+      saved.encryptedFrame
+    );
+  } catch {
+    host.current();
+    throw Error(
+      'Unlock the wallet that authorized this Frame, or use an intact saved transaction.'
+    );
+  }
+  host.current();
   return journal.coordinate(
     ref.genesis,
     approval,
     [ref.id, ...(approval.replaces ?? [])],
     async () => {
       host.current();
-      if (await lookupPrivateWalletFrame(host, account, rpc, saved)) {
+      if (
+        await lookupVerifiedPrivateWalletFrame(
+          host,
+          account,
+          rpc,
+          saved,
+          approval
+        )
+      ) {
         host.current();
         await journal.settled(saved);
         return saved.id;
       }
-      if (!saved.encryptedFrame || !approval.currentOwner)
-        throw Error('No recoverable signed envelope for this approval.');
-      const raw = await account.openFrame(
-        frameCipherIdentity({ ...saved, frame: approval }),
-        saved.encryptedFrame
-      );
-      host.current();
       const id = await rpc.resubmitExact(saved, raw, host.current);
       await journal.pendingFrame(saved);
       return id;

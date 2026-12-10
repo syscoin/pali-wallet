@@ -11,6 +11,10 @@ import {
 } from '../../../../shared/dappEncryptionRequest';
 import { projectDappPermissions } from '../../../../shared/dappPermissions.ts';
 import { projectWalletAccount } from '../../../../shared/dappWalletReads';
+import {
+  isLegacyEvmDappSigningMethod,
+  legacyEvmSigningDisabledReason,
+} from '../../../../shared/syscoinNetworkPolicy';
 import { DAPP_REQUEST_LIMITS } from '../../../../utils/requestPayloadBudget';
 import {
   getMessageSignGrantReplacement,
@@ -1453,11 +1457,24 @@ export const blacklistCheckingMiddleware: Middleware = async (
   return next();
 };
 
+/** This release has no wallet-owned legacy EVM signing fallback. */
+export const frameLaunchSigningMiddleware: Middleware = async (context, next) => {
+  if (isLegacyEvmDappSigningMethod(context.originalRequest.method)) {
+    throw cleanErrorStack(
+      ethErrors.provider.unsupportedMethod(
+        legacyEvmSigningDisabledReason(store.getState().vault.activeNetwork)
+      )
+    );
+  }
+  return next();
+};
+
 // Create the default pipeline
 export function createDefaultPipeline(): RequestPipeline {
   return new RequestPipeline()
     .use(networkStatusMiddleware) // Check network status first
     .use(spamFilterMiddleware) // Check spam filter early to block spam requests
+    .use(frameLaunchSigningMiddleware) // Do not prompt for a legacy signature
     .use(hardwareWalletMiddleware)
     .use(networkCompatibilityMiddleware)
     .use(utxoEvmSwitchMiddleware) // Handle network switching

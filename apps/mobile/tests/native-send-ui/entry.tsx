@@ -27,7 +27,6 @@ import { NativeMessageReviewFixture } from './nativeMessageReviewFixture';
 import { NativeTransactionReviewFixture } from './nativeTransactionReviewFixture';
 import { NativeSmartAccountOperationFixture } from './nativeSmartAccountDeploymentFixture';
 import { NativeSmartManagementFixture } from './nativeSmartManagementFixture';
-import { NativeSmartPreparationFixture } from './nativeSmartPreparationFixture';
 import { NativeInfrastructureFixture } from './nativeInfrastructureFixture';
 import { registerRootComponent } from 'expo';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -438,8 +437,6 @@ function Fixture() {
         <NativeSmartManagementFixture kind="modules" />
       ) : route.has('smart-authenticator') ? (
         <NativeSmartManagementFixture kind="authenticator" />
-      ) : route.has('smart-preparation') ? (
-        <NativeSmartPreparationFixture />
       ) : route.has('smart-infrastructure') ? (
         <NativeInfrastructureFixture />
       ) : new URLSearchParams(window.location.search).has('guardian-recovery') ? (

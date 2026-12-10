@@ -226,11 +226,7 @@ const openApprovalPopup = async (
     'submitSmartAccountExecution',
   ];
   const smartMethods: readonly DappSmartAccountMethod[] | undefined =
-    route === MethodRoute.SmartAccount
-      ? ['registerSmartAccountOnChain', ...executionMethods]
-      : route === MethodRoute.SendEthTx ||
-        route === MethodRoute.SendCalls ||
-        route === MethodRoute.SmartAccountModules
+    route === MethodRoute.SendEthTx || route === MethodRoute.SendCalls
       ? executionMethods
       : undefined;
   const tracksTransactionDocument = Boolean(
@@ -418,8 +414,6 @@ const openApprovalPopup = async (
         if (
           (route === MethodRoute.SendEthTx ||
             route === MethodRoute.SendCalls ||
-            route === MethodRoute.SmartAccount ||
-            route === MethodRoute.SmartAccountModules ||
             route === MethodRoute.SignTx ||
             utxoReview) &&
           approvalDocumentId &&

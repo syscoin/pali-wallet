@@ -211,25 +211,6 @@ export const GeneralMenu: React.FC<IGeneralMenuProps> = ({
                   </Menu.Item>
 
                   <Menu.Item>
-                    <li
-                      onClick={() =>
-                        handleSettingsNavigation('/home/smart-account')
-                      }
-                      className={MENU_ITEM_CLASS_NAME}
-                    >
-                      <Icon
-                        name="wallet"
-                        className="text-brand-white"
-                        size={16}
-                      />
-
-                      <span id="smart-account-hub-btn">
-                        {t('smartAccountHub.menuEntry')}
-                      </span>
-                    </li>
-                  </Menu.Item>
-
-                  <Menu.Item>
                     <button
                       type="button"
                       onClick={() =>

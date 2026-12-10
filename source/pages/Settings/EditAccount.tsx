@@ -6,7 +6,6 @@ import { useSelector } from 'react-redux';
 import { useLocation } from 'react-router-dom';
 
 import { p2mrAddressChain } from '../../shared/p2mrPublication';
-import { LockIconSvg } from 'components/Icon/Icon';
 import { Button, Icon, PageActionFooter } from 'components/index';
 import { useUtils } from 'hooks/index';
 import { useController } from 'hooks/useController';
@@ -17,10 +16,8 @@ import { RootState } from 'state/store';
 import { KeyringAccountType } from 'types/network';
 import { ellipsis } from 'utils/format';
 import {
-  createBrowsingNavigationContext,
   getWalletNavigationScope,
   navigateBack,
-  navigateWithContext,
 } from 'utils/navigationState';
 import { canPublishAccountAddress } from 'utils/smartAccount/addressIdentity';
 
@@ -191,15 +188,6 @@ const EditAccountView = () => {
       void copyText(state.address);
   };
 
-  const openSmartAccountPolicy = () => {
-    navigateWithContext(
-      navigate,
-      '/settings/account/smart-account-policy',
-      { id: state.id, accountType },
-      createBrowsingNavigationContext(location, { id: state.id, accountType })
-    );
-  };
-
   if (!account) return null;
 
   return (
@@ -283,27 +271,6 @@ const EditAccountView = () => {
             disabled={loading}
           />
         </Form.Item>
-
-        {isSmartAccount && (
-          <button
-            type="button"
-            className="mb-4 flex w-full cursor-pointer items-center justify-between rounded-lg bg-alpha-whiteAlpha100 px-4 py-4 text-left text-sm hover:bg-brand-blue500 hover:bg-opacity-20"
-            onClick={openSmartAccountPolicy}
-          >
-            <span className="flex min-w-0 items-center gap-3">
-              <LockIconSvg className="shrink-0 w-6 h-6 text-white opacity-90" />
-              <span className="min-w-0">
-                <span className="block text-sm font-medium text-white">
-                  {t('settings.smartAccountAccountPolicy')}
-                </span>
-                <span className="mt-1 block text-xs text-brand-graylight">
-                  {t('settings.smartAccountAccountPolicySummary')}
-                </span>
-              </span>
-            </span>
-            <Icon name="arrowright" isSvg size={24} className="shrink-0" />
-          </button>
-        )}
 
         <PageActionFooter>
           <Button

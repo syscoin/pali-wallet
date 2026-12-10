@@ -1,7 +1,5 @@
 import type { NativePrivateAuthentication, NativePrivateAuthenticationScope } from '../custody/privateAuthentication.ts';
-import type { SmartAccountModulesProjection } from '../../../../source/shared/smartAccountModules.ts';
 import type { SmartAccountModuleRequest } from '../../../../source/shared/smartAccountModuleRequest.ts';
-import type { NativeSmartCreationAllocation, NativeSmartCreationRequest } from '../smartAccount/preparation.ts';
 import type { NativeSigningHandoff } from './signingHandoff.ts';
 import type { NativeNetworkRegistration } from '../custody/networkContext.ts';
 import type { DappEncryptionSdk } from '../../../../source/wallet/dappEncryptionApproval.ts';
@@ -73,23 +71,8 @@ export type NativeConnectionSigningHost = Readonly<{
   cancelSigningHandoff(job: object): Promise<void>;
   verifyPersonalMessage(message: string, signature: string): string;
   supportsAtomicCalls(accountId: string): boolean;
-  readSmartAccountModules(accountId: string, networkId: string, assertCurrent: () => void): SmartAccountModulesProjection;
   readWalletTokenInventory?(accountId: string, networkId: string, assertCurrent: () => void): Promise<NativeTokenInventory>;
   supportsSmartAccountMessages(accountId: string): boolean;
-  allocateSmartAccount(
-    input: NativeSmartCreationRequest,
-    signal: AbortSignal,
-    assertRequestCurrent: () => void,
-    onCommitted: (allocation: NativeSmartCreationAllocation) => void,
-    authentication: NativePrivateAuthentication | null
-  ): Promise<NativeSmartCreationAllocation>;
-  /** Deploy and configure the requested target using the same durable allocation. */
-  prepareSmartAccountCreationOperation(
-    allocation: NativeSmartCreationAllocation,
-    handoff: NativeSigningHandoff,
-    assertCurrent: () => void,
-    authentication: NativePrivateAuthentication | null
-  ): Promise<NativeSmartAccountOperation>;
   /** Caller proves that the per-call consent sequence no longer exists. */
   recoverStoppedEoaCalls(origin: string, id: string, assertStopped: () => void): Promise<void>;
   readCallsStatus(

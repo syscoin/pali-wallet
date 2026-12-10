@@ -174,47 +174,25 @@ describe('malformed transaction requests settle before admission', () => {
   );
 });
 
-describe('smart account preparation admission', () => {
-  afterEach(() => jest.restoreAllMocks());
-  const method = 'wallet_prepareSmartAccount';
-  const host = 'https://requester.example';
-  const removed = { id: 'p256-webauthn' };
-
+describe('retired ERC-4337 wallet RPC methods', () => {
   it.each([
-    { authenticator: removed },
-    { initialAuthenticator: removed },
-    { authenticator: { id: 'slh-dsa' }, initialAuthenticator: { id: 'ecdsa' } },
-    { authenticator: { id: 'ecdsa' }, policy: { authenticator: removed } },
-    { policy: { authenticator: [] } },
-    { policy: false },
-    { initialAuthenticator: null },
-    { authenticator: { id: 'ecdsa', config: { owners: [] } } },
-    null,
-  ])('rejects %p before opening any approval', async (request) => {
+    'wallet_prepareSmartAccount',
+    'wallet_getSmartAccountModules',
+    'wallet_requestSmartAccountModuleInstall',
+    'wallet_requestSmartAccountModuleUninstall',
+  ])('rejects %s before an approval or wallet lookup', async (method) => {
     jest.mocked(getController).mockClear();
     const execute = jest.spyOn(getPipelineInstance()!, 'execute');
-    await expect(
-      methodRequest(host, { method, params: [request] })
-    ).rejects.toMatchObject({
-      code: -32602,
-      message: expect.stringContaining('Supported authenticators'),
-    });
-    expect(execute).not.toHaveBeenCalled();
-    expect(getController).not.toHaveBeenCalled();
-  });
-
-  it.each([{}, { authenticator: { id: 'slh-dsa' } }])(
-    'forwards valid requests %p',
-    async (request) => {
-      const execute = jest
-        .spyOn(getPipelineInstance()!, 'execute')
-        .mockResolvedValue({});
-      await methodRequest(host, { method, params: [request] });
-      expect(execute.mock.calls[0][0].originalRequest.params).toEqual([
-        request,
-      ]);
+    try {
+      await expect(
+        methodRequest('https://requester.example', { method, params: [{}] })
+      ).rejects.toMatchObject({ code: -32601 });
+      expect(execute).not.toHaveBeenCalled();
+      expect(getController).not.toHaveBeenCalled();
+    } finally {
+      execute.mockRestore();
     }
-  );
+  });
 });
 
 describe('malformed signing/network requests settle before admission', () => {

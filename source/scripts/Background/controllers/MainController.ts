@@ -147,7 +147,10 @@ import {
   filterSmartAccountNativeRecipientOperations,
   isSmartAccountNativeRecipient,
 } from '../../../shared/smartAccountExecutions';
-import { assertSupportedSyscoinNetwork } from '../../../shared/syscoinNetworkPolicy';
+import {
+  assertSupportedSyscoinNetwork,
+  rejectLegacyEvmSigning,
+} from '../../../shared/syscoinNetworkPolicy';
 import { utxoFeeRateUnits } from '../../../shared/transactionFeeChoice';
 import {
   boundUtxoActivityParticipants,
@@ -448,16 +451,13 @@ import {
 import type { SLHDSADispatchApproval } from 'utils/slhDsa/types';
 import type {
   PaliRecoveryTarget,
-  PaliSmartAccountAuthenticatorSetup,
   SmartAccountPackedUserOperation,
   SmartAccountGuardianRecoveryOperation,
 } from 'utils/smartAccount';
-import { requireSmartAccountAddressIdentity } from 'utils/smartAccount/addressIdentity';
 import {
   getPaliEntryPointAddress,
   paliEntryPointInterface,
 } from 'utils/smartAccount/contracts';
-import type { SmartAccountSubmitParams } from 'utils/smartAccount/submitOperation';
 import { chromeStorage } from 'utils/storageAPI';
 import {
   assertUtxoBuilderFee,
@@ -2507,6 +2507,7 @@ class MainController {
     context: EvmSubmissionContext
   ) {
     this.assertWalletReadyForSigning();
+    rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
     const generation = this.walletSessionGeneration;
     const networkRequest = this.networkRequestGeneration;
     const navigation = getWalletNavigationScope();
@@ -5902,10 +5903,12 @@ class MainController {
     accountType: KeyringAccountType = KeyringAccountType.HDAccount,
     legacySyscoin = false
   ): Promise<IKeyringAccountState> {
+    const network = store.getState().vault.activeNetwork;
+    if (
+      network.kind === INetworkType.Ethereum ||
+      accountType === KeyringAccountType.SmartAccount
+    ) rejectLegacyEvmSigning(network);
     const { keyring, assertCurrent } = this.accountMutationContext();
-    if (accountType === KeyringAccountType.SmartAccount) {
-      return this.createSmartAccountRecord({ label });
-    }
 
     assertCompleteHDAccountData(store.getState().vault.accounts.HDAccount);
     const newAccount = legacySyscoin
@@ -5967,96 +5970,8 @@ class MainController {
     return newAccount;
   }
 
-  public async createSmartAccount(params?: { label?: string }) {
-    if (params && ('address' in params || 'metadata' in params))
-      throw new Error(
-        'Smart account creation does not accept an address or metadata'
-      );
-    return this.createSmartAccountRecord({ label: params?.label });
-  }
-
-  private async createSmartAccountRecord(params: {
-    label?: string;
-  }): Promise<IKeyringAccountState> {
-    const { keyring, assertCurrent: assertWallet } =
-      this.accountMutationContext();
-    const networkRequest = this.networkRequestGeneration;
-    const assertWalletCurrent = () => {
-      assertWallet();
-      if (
-        !keyring.isUnlocked() ||
-        this.isNetworkSwitching ||
-        this.isAccountSwitching ||
-        this.networkRequestGeneration !== networkRequest
-      )
-        throw new Error(WALLET_SESSION_CHANGED_ERROR);
-    };
-    const bootstrap =
-      this.smartAccount.captureSmartAccountBootstrap(assertWalletCurrent);
-    const { assertCurrent } = bootstrap;
-    const chainId = store.getState().vault.activeNetwork.chainId;
-    assertCurrent();
-    const account = await keyring.createSmartAccount({
-      deriveAccount: bootstrap.deriveAccount,
-      label: params.label,
-    });
-    assertCurrent();
-    requireSmartAccountAddressIdentity(account, chainId);
-
-    await this.storeCreatedAccount(
-      account,
-      KeyringAccountType.SmartAccount,
-      assertCurrent
-    );
-
-    setTimeout(() => {
-      this.refreshActiveAccountLightweight('smart account creation');
-      store.dispatch(setIsPollingUpdate(false));
-      store.dispatch(setPostNetworkSwitchLoading(false));
-    }, 10);
-
-    return account;
-  }
-
-  public async prepareSmartAccount(params: {
-    accountIndex?: number;
-    authenticator: PaliSmartAccountAuthenticatorSetup;
-    label?: string;
-  }): Promise<{
-    address: string;
-    deploymentActionHash?: string;
-    deploymentExecution?: {
-      data: string;
-      deadline: number;
-      nonce: string;
-      target: string;
-      value: string;
-    };
-    deploymentExecutions?: Array<{
-      data: string;
-      deadline: number;
-      nonce: string;
-      target: string;
-      value: string;
-    }>;
-    factoryAddress: string;
-    metadata: ISmartAccountMetadata;
-  }> {
-    this.assertWalletReadyForSigning();
-    return this.smartAccount.prepareSmartAccount(params);
-  }
-
-  public async registerSmartAccountOnChain(
-    params: { accountId: number; expectedContext?: IEvmTransactionContext },
-    authority: SmartAccountControllerAuthority
-  ) {
-    this.assertWalletReadyForSigning();
-    if (authority?.kind !== 'document' || !authority.signal)
-      throw new Error('Owned document authority is required');
-    assertSynchronousEvmFeeGuard(authority.assertCurrent);
-    if (authority.signal.aborted)
-      throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-    return this.smartAccount.registerSmartAccountOnChain(params, authority);
+  public async createSmartAccount(_params?: { label?: string }) {
+    rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
   }
 
   public async hydrateSmartAccount(
@@ -6114,9 +6029,8 @@ class MainController {
     return this.smartAccount.getSmartAccountInfrastructureStatus(forceRefresh);
   }
 
-  public deploySmartAccountInfrastructure(params?: { feeReviewId?: string }) {
-    this.assertWalletReadyForSigning();
-    return this.smartAccount.deploySmartAccountInfrastructure(params);
+  public deploySmartAccountInfrastructure() {
+    rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
   }
 
   public async prepareSmartAccountExecution(params: {
@@ -6319,34 +6233,9 @@ class MainController {
   }
 
   public async submitSmartAccountExecution(
-    params: SmartAccountSubmitParams,
-    authority: SmartAccountControllerAuthority
-  ) {
-    this.assertWalletReadyForSigning();
-    if (authority?.kind !== 'document' || !authority.signal)
-      throw new Error('Owned document authority is required');
-    const generation = this.walletSessionGeneration;
-    const assertCurrent = () => {
-      this.assertWalletReadyForSigning();
-      this.assertCurrentWalletSession(generation);
-      assertSynchronousEvmFeeGuard(authority.assertCurrent);
-      if (authority.signal.aborted)
-        throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-    };
-    assertCurrent();
-    return this.smartAccount.submitSmartAccountExecution(
-      params,
-      assertCurrent,
-      authority.confirmFee
-        ? async (review) => {
-            assertCurrent();
-            const id = await authority.confirmFee!(review);
-            assertCurrent();
-            return id;
-          }
-        : undefined,
-      authority.allowInlinePayerBudget === true
-    );
+    ..._legacyRequest: unknown[]
+  ): Promise<never> {
+    return rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
   }
 
   public async prepareSmartAccountGuardianRegistration(params: {
@@ -8308,6 +8197,7 @@ class MainController {
   ) {
     this.assertWalletReadyForSigning();
     const { vault } = store.getState();
+    rejectLegacyEvmSigning(vault.activeNetwork);
     const accountInfo = { ...vault.activeAccount };
     const account = { ...vault.accounts[accountInfo.type]?.[accountInfo.id] };
     const network = { ...vault.activeNetwork };
@@ -8658,6 +8548,7 @@ class MainController {
   ) {
     this.assertWalletReadyForSigning();
     const vault = store.getState().vault;
+    rejectLegacyEvmSigning(vault.activeNetwork);
     const { accounts, activeNetwork, isBitcoinBased } = vault;
     const activeAccount = { ...vault.activeAccount };
     const account = accounts[activeAccount.type]?.[activeAccount.id];
@@ -10304,6 +10195,7 @@ class MainController {
       transactionAccounts?: Array<{ id: number; type: KeyringAccountType }>;
     }
   ): Promise<IEvmTransactionResponse> {
+    rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
     let txResponse: IEvmTransactionResponse | undefined;
     let submissionStarted = false;
     const expectedContext = saveOptions?.expectedContext;
@@ -13109,6 +13001,7 @@ class MainController {
     authority: IReviewedEvmTokenApproval
   ): Promise<IEvmTransactionResponse> {
     this.assertWalletReadyForSigning();
+    rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
     if (!authority || typeof authority.assertCurrent !== 'function')
       throw walletTokenReviewError();
     authority.assertCurrent();

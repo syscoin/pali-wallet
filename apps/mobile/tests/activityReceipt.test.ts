@@ -539,6 +539,26 @@ test('Base details and retained observations include verified L1 fee without ext
   }
 });
 
+test('unpaired Frame activity never claims an exact or native-denominated fee', async () => {
+  const network = getNativeNetwork('ethereum');
+  for (const [status, outcome] of [['0x1', 'confirmed'], ['0x0', 'reverted']] as const) {
+    const f = fixture(call => call.method === 'eth_getTransactionReceipt'
+      ? receipt({
+        type: '0x6', status, gasUsed: '0x4', effectiveGasPrice: '0x2',
+        frameFeePaid: '0x9', frameFeeAsset: { kind: 'prepaidZkSys', tank: TOKEN },
+      }) : undefined);
+    const detail = await f.reader.read(HASH, OWNER, signal(), () => {}, network);
+    assert.equal(detail?.status, outcome);
+    assert.equal(detail?.feeUnits, null);
+    const observed = await f.reader.observe({ chainId: network.chainId, from: OWNER,
+      to: OTHER, hash: HASH, nonce: '1' }, signal(), () => {}, network, 'owner');
+    assert.equal(observed.status, 'mined');
+    if (observed.status !== 'mined') assert.fail('Expected canonical outcome');
+    assert.equal(observed.outcome, outcome);
+    assert.equal(observed.feeUnits, undefined);
+  }
+});
+
 test('actual receipt details include blob charges on success and revert with the ordinary five-method graph', async () => {
   for (const [status, gasUsed, expectedFee] of [
     ['0x1', '0x5208', '152072000000000'],

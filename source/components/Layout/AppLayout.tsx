@@ -10,7 +10,6 @@ import React, {
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { v4 as uuidv4 } from 'uuid';
 
 import dotsImage from 'assets/all_assets/dotsHeader.png';
 import { CanaryBadge } from 'components/CanaryBadge';
@@ -168,8 +167,6 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
         return t('titles.assetDetails');
       return t('titles.transactionDetails');
     }
-    if (path === '/home/smart-account')
-      return t('smartAccountHub.menuEntry').toUpperCase();
     if (path === '/receive')
       return `${t('receive.receiveTitle')} ${
         activeNetwork?.currency?.toUpperCase() || ''
@@ -234,11 +231,7 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
       if (path === '/settings/edit-account') return t('settings.editAccount');
 
       if (path === '/settings/account/new')
-        return locationState?.smartAccountOnly === true
-          ? t('settings.createSmartAccount')
-          : t('settings.createAccount');
-      if (path === '/settings/account/smart-account-policy')
-        return t('settings.smartAccountAccountPolicy');
+        return t('settings.createAccount');
       if (path === '/settings/account/import')
         return t('header.importAccount').toUpperCase();
       if (path === '/settings/account/private-key')
@@ -348,42 +341,6 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
 
   // Back navigation handler
   const handleBackNavigation = useCallback(() => {
-    if (
-      location.pathname === '/settings/account/smart-account-policy' &&
-      location.state?.smartAccountPolicyView === 'recovery'
-    ) {
-      const { policyParentScroll, policyParentScrollPositions, ...state } =
-        location.state;
-      delete state.smartAccountPolicyView;
-      navigate(`${location.pathname}${location.search}${location.hash}`, {
-        replace: true,
-        state: {
-          ...state,
-          scrollPositions: {
-            ...policyParentScrollPositions,
-            'smart-account-policy': policyParentScroll || 0,
-          },
-          scrollRestorationKey: uuidv4(),
-        },
-      });
-      return;
-    }
-    if (
-      location.pathname === '/home/smart-account' &&
-      location.state?.smartAccountPicker?.open
-    ) {
-      navigate(`${location.pathname}${location.search}${location.hash}`, {
-        replace: true,
-        state: {
-          ...location.state,
-          smartAccountPicker: {
-            ...location.state.smartAccountPicker,
-            open: false,
-          },
-        },
-      });
-      return;
-    }
     // First check for navigation context
     const hasNavigationContext = location.state?.returnContext;
 

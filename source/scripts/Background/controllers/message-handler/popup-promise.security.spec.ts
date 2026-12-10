@@ -172,12 +172,6 @@ describe('approval popup boundary', () => {
     { method: 'submitSmartAccountExecution', route: MethodRoute.SendEthTx },
     { method: 'sendAndSaveEthTransaction', route: MethodRoute.SendCalls },
     { method: 'submitSmartAccountExecution', route: MethodRoute.SendCalls },
-    { method: 'registerSmartAccountOnChain', route: MethodRoute.SmartAccount },
-    { method: 'submitSmartAccountExecution', route: MethodRoute.SmartAccount },
-    {
-      method: 'submitSmartAccountExecution',
-      route: MethodRoute.SmartAccountModules,
-    },
     { method: 'signSendAndSaveTransaction', route: MethodRoute.SignTx },
   ];
 
@@ -196,8 +190,6 @@ describe('approval popup boundary', () => {
     ...[
       MethodRoute.SendEthTx,
       MethodRoute.SendCalls,
-      MethodRoute.SmartAccount,
-      MethodRoute.SmartAccountModules,
     ].flatMap((route) =>
       [
         'approveSmartAccountExecutionFeeQuote',

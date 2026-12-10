@@ -18,10 +18,7 @@ import { createNativeInfrastructure, getNativeInfrastructureContinuation, type N
 import { isOperationAuthenticationCancellation } from '../core/operationAuthentication.ts';
 import { NativeCredentialAction } from './credentialAction.ts';
 import type { NativeInfrastructureController } from '../smartAccount/infrastructure.ts';
-import { getSmartAccountModulesProjection } from '../../../../source/shared/smartAccountModules.ts';
 import { normalizeSmartAccountModuleRequest } from '../../../../source/shared/smartAccountModuleRequest.ts';
-import { resolveSmartAccountPreparationTarget } from '../../../../source/shared/smartAccountPreparation.ts';
-import type { NativeSmartCreationAllocation, NativeSmartCreationRequest } from '../smartAccount/preparation.ts';
 import { buildNativeSmartModuleCommand, snapshotNativeSmartModuleDraft, assertNativeSmartModuleCommandApplied, type NativeSmartModuleDraft, type NativeSmartModuleDeploymentAdmission } from '../smartAccount/modules.ts';
 import { preflightCustomValidatorInstall, type CustomValidatorPreflightResult } from '../../../../source/utils/smartAccount/custom.ts';
 import { NativeSigningHandoffs, captureNativeSigningContinuation, completeNativeSigningOwnerStep, retireNativeSigningHandoff, sameSigningResumeOwner, type NativeSigningHandoff, type LocalSigningResumeScope, type LocalSigningHandoffDescriptor, type LocalInfrastructureHandoffDescriptor, requireNativeSigningHandoff } from '../connections/signingHandoff.ts';
@@ -263,7 +260,6 @@ export type KeyringRuntimeDependencies = Readonly<{
   readUtxoBalance?: (network: UtxoNetwork, address: string, signal: AbortSignal, guard: () => void) => Promise<UtxoBalance>;
   readUtxoAccount?: (network: UtxoNetwork, xpub: string, signal: AbortSignal, guard: () => void) => Promise<UtxoBalance>;
   utxoFetch?: typeof globalThis.fetch;
-  prepareSmartAccount?: (network: NativeNetworkRegistration, accountIndex: number, managementAddress: string, signal: AbortSignal, guard: () => void) => Promise<{ address: string; metadata: NonNullable<IKeyringAccountState['smartAccount']> }>;
   /** Only a separately qualified host can install the Sentry derivation executor. */
   deriveSentryPublicKey?: DeriveSentryPublicKey;
   /** Signing execution is qualified separately from public-key import. */
@@ -2457,55 +2453,6 @@ export function createKeyringRuntimeFactory(
             { keyring: transactionRecordKeyring(keyring, owner.check), assertCurrent: owner.check }, previous, utxoSubmissionUrl(previous.endpoint), () => approve(network)
           );
         };
-        const allocateSmartAccountRecord = async (label: string, expectedRevision: number, lifetime: AbortSignal | null,
-          assertOwner: () => void, onCommitted: (next: NativeWalletCatalogueSnapshot, created: IKeyringAccountState) => void,
-          credential: NativeOperationCredential | null, beforeCommit: () => void, authentication: NativePrivateAuthentication | null) => {
-            checkGuard(assertOwner);
-            const before = catalogueSnapshot, ring = keyring, selected = selectedAccount(), captured = generation;
-            const prepare = dependencies.prepareSmartAccount, managementOwner = state.accounts.HDAccount[0];
-            if (!before || before.revision !== expectedRevision || !ring.hasPublicSession() || !prepare ||
-                findUtxoNetwork(before.active.networkId, before.utxoNetworks) || !managementOwner?.address)
-              throw new KeyringRuntimeError('NOT_READY');
-            const network = getNativeNetwork(before.active.networkId, before.networks), signal = new AbortController();
-            const abort = () => signal.abort();
-            lifetime?.addEventListener('abort', abort, { once: true });
-            pendingRegistration = signal;
-            const check = () => {
-              checkGuard(assertOwner);
-              if (signal.signal.aborted || lifetime?.aborted || keyring !== ring || !ring.hasPublicSession() ||
-                  catalogueSnapshot !== before || selectedAccount() !== selected || state.accounts.HDAccount[0] !== managementOwner)
-                throw new KeyringRuntimeError('CANCELLED');
-            };
-            try {
-              check();
-              const created = await ring.createSmartAccount({ label,
-                deriveAccount: accountIndex => prepare(network, accountIndex, managementOwner.address, signal.signal, check) });
-              check();
-              if (!created.isSmartAccount || created.isImported || created.isLedgerWallet || created.isTrezorWallet || created.xprv !== '')
-                throw new KeyringRuntimeError('OPERATION_FAILED');
-              requireSmartAccountAddressIdentity({ address: created.address, xpub: created.xpub, smartAccount: created.smartAccount }, Number(network.chainId));
-              const next = await withSoftwareSecret('account-change', signal.signal, check, async () => {
-                beforeCommit(); check();
-                return catalogue.mutate(expectedRevision, { kind: 'create-smart', account: created }, check);
-              }, credential, null, authentication ? { authentication, assertCurrent() {
-                current(captured); if (keyring !== ring || !ring.hasPublicSession()) throw new KeyringRuntimeError('CANCELLED');
-              } } : null);
-              check();
-              // The request records its durable allocation before publication
-              // invalidates observers of the previous selected account.
-              try { checkGuard(() => onCommitted(next, created)); }
-              finally { publishAccounts(next); }
-              return created;
-            } finally {
-              lifetime?.removeEventListener('abort', abort);
-              if (pendingRegistration === signal) pendingRegistration = null;
-              signal.abort();
-            }
-        };
-        const smartCreationAllocations = new WeakMap<NativeSmartCreationAllocation, Readonly<{
-          signal: AbortSignal; target: NativeSmartCreationAllocation['target']; ring: IndexedKeyring; generation: number; bootstrapAuthHash: string;
-          slh?: { prepared?: Readonly<{ keyId: string; target: SmartAccountAuthenticatorBuildResult }> };
-        }>>();
         const reserveContext = (input:
             | NativeAccountRequest | import('./accounts.ts').NativeNetworkRequest, expectedRevision: number, networkSelection: boolean) => {
             if (closed || !keyring.hasPublicSession() || !catalogueSnapshot) throw new KeyringRuntimeError('NOT_READY');
@@ -2516,14 +2463,12 @@ export function createKeyringRuntimeFactory(
             const accountTarget = 'id' in request && !['select-network', 'remove-network'].includes(request.kind);
             const requiresUtxoApproval = request.kind === 'add-utxo-network' ||
               request.kind === 'edit-utxo-network' || request.kind === 'remove-utxo-network';
-            const fields = request.kind === 'import-ledger' || request.kind === 'import-trezor' || (request.kind === 'create' || request.kind === 'create-legacy') || (request.kind === 'create-p2mr' || request.kind==='create-fresh-p2mr') || request.kind === 'create-smart' ? ['kind', 'label'] : request.kind === 'rename' ? ['kind', 'id', 'label']
+            const fields = request.kind === 'import-ledger' || request.kind === 'import-trezor' || (request.kind === 'create' || request.kind === 'create-legacy') || (request.kind === 'create-p2mr' || request.kind==='create-fresh-p2mr') ? ['kind', 'label'] : request.kind === 'rename' ? ['kind', 'id', 'label']
               : (request.kind === 'remove' || request.kind === 'refresh-payment') ? ['kind', 'id'] : request.kind === 'save-network' ? ['kind', 'registration'] : requiresUtxoApproval ? ['kind'] : request.kind === 'select' || request.kind === 'select-network' || request.kind === 'remove-network' ? ['kind', 'id'] : [];
             if (!fields.length || Object.keys(request).sort().join(',') !== fields.sort().join(',') ||
                 (accountTarget && (typeof request.id !== 'string' || (() => { try { parseNativeAccountId(request.id); return false; } catch { return true; } })())) ||
                 ('label' in request && (typeof request.label !== 'string' || !request.label.isWellFormed() || !request.label || request.label.trim() !== request.label || request.label.length > 64 || /[\u0000-\u001f\u007f-\u009f]/.test(request.label))))
               throw new KeyringRuntimeError('INVALID_INPUT');
-            if (request.kind === 'create-smart' && (!dependencies.prepareSmartAccount || findUtxoNetwork(catalogueSnapshot.active.networkId, catalogueSnapshot.utxoNetworks)))
-              throw new KeyringRuntimeError('NOT_READY');
             // Expected eligibility failures leave the current authority/reviews intact.
             if (request.kind === 'remove-network' ||
                 (request.kind === 'select-network' && !findUtxoNetwork(request.id, catalogueSnapshot.utxoNetworks)))
@@ -2552,7 +2497,7 @@ export function createKeyringRuntimeFactory(
             const generationAtAdmission = revokeGeneration();
             let used = false;
             const cancellation = new AbortController();
-            const protectedAccount = request.kind === 'refresh-payment' || (request.kind === 'create' || request.kind === 'create-legacy') || (request.kind === 'create-p2mr' || request.kind==='create-fresh-p2mr') || request.kind === 'create-smart' || request.kind === 'remove';
+            const protectedAccount = request.kind === 'refresh-payment' || (request.kind === 'create' || request.kind === 'create-legacy') || (request.kind === 'create-p2mr' || request.kind==='create-fresh-p2mr') || request.kind === 'remove';
             let committing = false;
             return {
               cancel() { cancellation.abort(); if (!used && reserved === token) reserved = null; used = true; },
@@ -2700,10 +2645,6 @@ export function createKeyringRuntimeFactory(
                     guard();
                     state.accounts.HDAccount[created.derived.id] = created.derived;
                     publishAccounts(created.next);
-                    return null;
-                  } else if (request.kind === 'create-smart') {
-                    await allocateSmartAccountRecord(request.label, expectedRevision, cancellation.signal,
-                      guard, () => undefined, null, () => { guard(); committing = true; }, null);
                     return null;
                   } else if (requiresUtxoApproval) {
                     if (!approval || approval.signal.aborted || approval.snapshot !== before)
@@ -2926,7 +2867,6 @@ export function createKeyringRuntimeFactory(
         const accounts: NativeAccountRuntime = {
           isAuthenticationRefusal: error => !!error && typeof error === 'object' && secretAuthenticationRefusals.has(error),
           supported: () => typeof keyring.addNewAccount === 'function',
-          supportsSmartAccounts: () => !!dependencies.prepareSmartAccount && !!catalogueSnapshot && !findUtxoNetwork(catalogueSnapshot.active.networkId, catalogueSnapshot.utxoNetworks),
           getSnapshot: () => closed || requiresReopen() || !keyring.hasPublicSession() ? null : catalogueSnapshot,
           reserve: (input, expectedRevision) => {
             const admitted = reserveContext(input, expectedRevision, false);
@@ -5631,129 +5571,6 @@ export function createKeyringRuntimeFactory(
               calls: repository.calls,
               supportsAtomicCalls: supportsLocalSmartAccount,
               supportsSmartAccountMessages: supportsLocalSmartAccount,
-              async allocateSmartAccount(input, signal, assertRequestCurrent, onCommitted, authentication) {
-                if (authentication !== null) assertNativePrivateAuthentication(authentication);
-                assertOwner(); checkGuard(assertRequestCurrent);
-                if (typeof onCommitted !== 'function' || !signal || typeof signal.addEventListener !== 'function' || signal.aborted)
-                  throw new KeyringRuntimeError('INVALID_INPUT');
-                if (!input || typeof input !== 'object') throw new KeyringRuntimeError('INVALID_INPUT');
-                const fields = Object.getOwnPropertyDescriptors(input);
-                if (Reflect.ownKeys(fields).sort().join(',') !== 'externalOwnersAcknowledged,label,networkId,target' ||
-                    Object.values(fields).some(field => !Object.hasOwn(field, 'value'))) throw new KeyringRuntimeError('INVALID_INPUT');
-                const request = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.value])) as NativeSmartCreationRequest;
-                if (
-                    typeof request.networkId !== 'string' || typeof request.externalOwnersAcknowledged !== 'boolean' ||
-                    typeof request.label !== 'string' || !request.label.isWellFormed() || !request.label || request.label.trim() !== request.label ||
-                    request.label.length > 64 || /[\u0000-\u001f\u007f-\u009f]/.test(request.label))
-                  throw new KeyringRuntimeError('INVALID_INPUT');
-                if (!request.target || typeof request.target !== 'object') throw new KeyringRuntimeError('INVALID_INPUT');
-                const targetFields = Object.getOwnPropertyDescriptors(request.target);
-                if (!targetFields.id || Reflect.ownKeys(targetFields).some(key => key !== 'id' && key !== 'config') ||
-                    Object.values(targetFields).some(field => !Object.hasOwn(field, 'value'))) throw new KeyringRuntimeError('INVALID_INPUT');
-                const config = targetFields.config?.value;
-                const target = resolveSmartAccountPreparationTarget({ id: targetFields.id.value,
-                  config: config === undefined ? undefined : decodeStorageValue(encodeStorageValue(config)) }, { slhDsaSupported: slhCapability !== null });
-                if (target.id !== 'ecdsa' && (!authentication || (target.id !== 'slh-dsa' || !slhCapability)))
-                  throw new KeyringRuntimeError('NOT_READY');
-                const before = catalogueSnapshot, ring = keyring, captured = generation;
-                if (!before || !ring.hasPublicSession() || before.active.networkId !== request.networkId ||
-                    findUtxoNetwork(request.networkId, before.utxoNetworks) || !dependencies.prepareSmartAccount)
-                  throw new KeyringRuntimeError('NOT_READY');
-                const network = getNativeNetwork(request.networkId, before.networks), selected = selectedAccount();
-                const management = state.accounts.HDAccount[0];
-                if (!management?.address || !management.xpub) throw new KeyringRuntimeError('NOT_READY');
-                const managementIdentity = JSON.stringify([management.address, management.xpub]);
-                if (target.id === 'ecdsa' && target.config) {
-                  buildECDSAAuthenticator({ chainId: Number(network.chainId), config: { owners: [...target.config.owners], threshold: target.config.threshold } });
-                  const local = (['HDAccount', 'Imported', 'Ledger', 'Trezor'] as const).flatMap(type => Object.values(state.accounts[type]).map(account => account.address.toLowerCase()));
-                  if (target.config.owners.some(owner => !local.includes(owner.toLowerCase())) && !request.externalOwnersAcknowledged)
-                    throw new KeyringRuntimeError('INVALID_INPUT');
-                }
-                const check = () => {
-                  assertOwner(); current(captured); checkGuard(assertRequestCurrent);
-                  if (signal.aborted || keyring !== ring || !ring.hasPublicSession() || catalogueSnapshot !== before || selectedAccount() !== selected)
-                    throw new KeyringRuntimeError('CANCELLED');
-                };
-                const slh: { prepared?: Readonly<{ keyId: string; target: SmartAccountAuthenticatorBuildResult }> } | undefined = target.id === 'slh-dsa' ? {} : undefined;
-                let allocation: NativeSmartCreationAllocation | undefined, publishing = true;
-                await run(async () => {
-                  check();
-                  await allocateSmartAccountRecord(request.label, before.revision, signal, check, (next, created) => {
-                    const saved = next.accounts.find(account => account.type === 'SmartAccount' && account.index === created.id);
-                    if (!saved || !created.smartAccount?.auth) throw new KeyringRuntimeError('OPERATION_FAILED');
-                    const identity = (metadata: ISmartAccountMetadata | undefined) => metadata && JSON.stringify({
-                      chainId: metadata.chainId, descriptor: metadata.descriptor, deploymentAuth: metadata.deploymentAuth,
-                      deploymentSalt: metadata.deploymentSalt, factoryAddress: metadata.factoryAddress,
-                    });
-                    const expectedIdentity = identity(created.smartAccount);
-                    const receipt: NativeSmartCreationAllocation = Object.freeze({
-                      account: Object.freeze({ id: saved.id, index: saved.index, type: 'SmartAccount', address: saved.address, xpub: created.xpub, label: saved.label }),
-                      networkId: request.networkId, chainId: Number(network.chainId), target,
-                      get targetAuth() { return slh?.prepared?.target.auth; },
-                      assertCurrent() {
-                        assertOwner(); current(captured); checkGuard(assertRequestCurrent);
-                        const snapshot = catalogueSnapshot, provisional = publishing && snapshot === before;
-                        const record = provisional ? created : state.accounts.SmartAccount[saved.index];
-                        if (signal.aborted || keyring !== ring || !ring.hasPublicSession() || !snapshot ||
-                            (!provisional && snapshot.active.accountId !== saved.id) || snapshot.active.networkId !== request.networkId ||
-                            getNativeNetwork(request.networkId, snapshot.networks).registrationHash !== network.registrationHash ||
-                            record?.address !== saved.address || record.xpub !== created.xpub || identity(record.smartAccount) !== expectedIdentity ||
-                            JSON.stringify([state.accounts.HDAccount[0]?.address, state.accounts.HDAccount[0]?.xpub]) !== managementIdentity)
-                          throw new KeyringRuntimeError('CANCELLED');
-                        requireSmartAccountAddressIdentity(record, Number(network.chainId));
-                      },
-                    });
-                    smartCreationAllocations.set(receipt, Object.freeze({ signal, target, slh, ring, generation: captured,
-                      bootstrapAuthHash: getSmartAccountAuthHash(created.smartAccount.auth) }));
-                    allocation = receipt;
-                    checkGuard(() => onCommitted(receipt));
-                  }, null, () => undefined, authentication);
-                  publishing = false;
-                });
-                if (!allocation) throw new KeyringRuntimeError('OPERATION_FAILED');
-                allocation.assertCurrent();
-                allocation.assertCurrent(); return allocation;
-              },
-              async prepareSmartAccountCreationOperation(allocation, handoff, assertRequestCurrent, authentication) {
-                if (authentication !== null) assertNativePrivateAuthentication(authentication);
-                const owned = smartCreationAllocations.get(allocation);
-                if (!owned || (owned.target.id === 'ecdsa' ? !owned.target.config : owned.target.id !== 'slh-dsa' || !owned.slh || !authentication))
-                  throw new KeyringRuntimeError('INVALID_INPUT');
-                requireNativeSigningHandoff(handoff);
-                const check = () => {
-                  current(owned.generation); allocation.assertCurrent(); checkGuard(assertRequestCurrent);
-                  if (keyring !== owned.ring || allocation.target !== owned.target) throw new KeyringRuntimeError('CANCELLED');
-                };
-                check();
-                if (owned.slh && !owned.slh.prepared) {
-                  const facade = await openSlhDsaAccount(check, owned.signal, authentication); check();
-                  const existing = await facade.readPrepared(); check();
-                  if (existing.length > 1) throw new KeyringRuntimeError('NOT_READY');
-                  const key = existing[0] ?? await facade.prepareFresh(() => undefined); check();
-                  const prepared = Object.freeze({ keyId: key.keyId, target: Object.freeze(buildSLHDSAAuthenticator({ chainId: allocation.chainId, config: {
-                    keyId: key.keyId, parameterSet: key.parameterSet, pkRoot: key.pkRoot, pkSeed: key.pkSeed, signatureLimit: key.signatureLimit,
-                  } })) });
-                  Object.freeze(prepared.target.auth);
-                  const concurrent = smartCreationAllocations.get(allocation)?.slh?.prepared;
-                  if (concurrent && concurrent.keyId !== prepared.keyId) throw new KeyringRuntimeError('CANCELLED');
-                  owned.slh.prepared = prepared;
-                }
-                const target = owned.target.id === 'ecdsa' && owned.target.config
-                    ? buildECDSAAuthenticator({ chainId: allocation.chainId, config: { owners: [...owned.target.config.owners], threshold: owned.target.config.threshold } })
-                    : owned.slh?.prepared?.target ?? (() => { throw new KeyringRuntimeError('INVALID_INPUT'); })();
-                const assertSource = () => {
-                  check();
-                  const metadata = state.accounts.SmartAccount[allocation.account.index]?.smartAccount;
-                  if (!metadata?.auth || ![owned.bootstrapAuthHash, getSmartAccountAuthHash(target.auth)].includes(getSmartAccountAuthHash(metadata.auth)))
-                    throw new KeyringRuntimeError('CANCELLED');
-                };
-                await refreshSmartAccountMetadata(owned.signal, check); assertSource();
-                if (!state.accounts.SmartAccount[allocation.account.index]!.smartAccount!.isDeployed)
-                  return openSmartAccountOperation({ kind: 'deploy' }, assertSource, { kind: 'dapp', handoff }, authentication);
-                if (owned.slh?.prepared)
-                  return openSlhDsaInstallation(owned.slh.prepared.keyId, 'replace', owned.signal, assertSource, { kind: 'dapp', handoff }, authentication);
-                return openSmartAccountAuthenticator(target, 'replace', owned.signal, assertSource, { kind: 'dapp', handoff }, authentication);
-              },
               async prepareModuleChange(input, assertRequestCurrent, authentication) {
                 if (authentication !== null) assertNativePrivateAuthentication(authentication);
                 assertOwner(); input.approval.assertCurrent(); checkGuard(assertRequestCurrent);
@@ -5783,22 +5600,6 @@ export function createKeyringRuntimeFactory(
                 const operation = await openSmartAccountModuleChange(draft, input.approval.signal, check, { kind: 'dapp', handoff: input.handoff }, authentication);
                 try { check(); return { operation, approval: null }; }
                 catch (error) { await operation.dispose(); throw error; }
-              },
-              readSmartAccountModules(accountId, networkId, assertRequestCurrent) {
-                assertOwner(); checkGuard(assertRequestCurrent);
-                const snapshot = catalogueSnapshot;
-                if (!snapshot || !keyring.hasPublicSession() || snapshot.active.networkId !== networkId)
-                  throw new KeyringRuntimeError('CANCELLED');
-                const selected = snapshot.accounts.find(account => account.id === accountId && account.slip44 === 60);
-                if (!selected) throw new KeyringRuntimeError('INVALID_INPUT');
-                const account = state.accounts[selected.type]?.[selected.index];
-                const network = getNativeNetwork(networkId, snapshot.networks);
-                if (!account) throw new KeyringRuntimeError('INVALID_INPUT');
-                const result = getSmartAccountModulesProjection(account, Number(network.chainId));
-                requireSmartAccountAddressIdentity(account, Number(network.chainId));
-                assertOwner(); checkGuard(assertRequestCurrent);
-                if (snapshot !== catalogueSnapshot || !keyring.hasPublicSession()) throw new KeyringRuntimeError('CANCELLED');
-                return result;
               },
               async readCallsStatus(origin, id, assertRequestCurrent) {
                 const snapshot = catalogueSnapshot;
