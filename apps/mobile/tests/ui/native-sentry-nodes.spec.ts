@@ -29,13 +29,13 @@ test('linked-node review and release remain reachable on a narrow, short screen'
     page.getByText('Collateral protected', { exact: true })
   ).toBeVisible();
   await page
-    .getByRole('button', { name: 'Release collateral', exact: true })
+    .getByRole('button', { name: 'Remove wallet protection', exact: true })
     .click();
   await expect(
-    page.getByRole('heading', { name: 'Release collateral', exact: true })
+    page.getByRole('heading', { name: 'Remove wallet protection', exact: true })
   ).toBeInViewport({ ratio: 1 });
   const release = page.getByRole('button', {
-    name: 'Release collateral',
+    name: 'Remove wallet protection',
     exact: true,
   });
   await expect(release).toBeDisabled();

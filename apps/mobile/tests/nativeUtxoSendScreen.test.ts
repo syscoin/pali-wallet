@@ -581,7 +581,7 @@ test('P2MR sends show local signing consent before authorization and progress wh
     Object.assign(f.reviews[0]!, { signsP2MRInputs: true });
     const pending = () => all(f.render()).some(node => node.type === 'P2MRSigningProgress');
     assert(!pending());
-    assert(all(f.render()).some(node => node.children.includes('Approving this transaction authorizes Pali to sign locally with your P2MR payment key (SLH-DSA).')));
+    assert(all(f.render()).some(node => node.children.includes('Pali will sign this transaction on this device with this account’s payment key.')));
     f.holdConfirmation(new Promise(resolve => { finish = resolve; }));
     f.press('Confirm and send'); await tick(); assert(pending());
     finish(); await tick(); assert(!pending());

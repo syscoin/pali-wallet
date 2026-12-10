@@ -1,3 +1,4 @@
+import { isLegacyEvmWalletKey } from '../../../../source/wallet/legacyEvmWalletKey.ts';
 import { p2mrPaymentNetwork } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { assertSupportedSyscoinNetwork } from '../../../../source/shared/syscoinNetworkPolicy.ts';
 import { getAddress } from 'ethers/address';
@@ -64,6 +65,7 @@ export type NativeCatalogueAccount = Readonly<{
   address: string;
   label: string;
   utxoExtended?: true;
+  legacyEvmWalletKey?: true;
   paymentProfile?: IKeyringAccountState['paymentProfile'];
   paymentDerivationIndex?: number;
 }>;
@@ -604,6 +606,7 @@ function publicAccounts(group: RecoveryAccountGroup, chainId?: number): NativeCa
     Object.values(group.accounts[type]).map((account) => Object.freeze({
       id: nativeAccountId(type, account.id, slip44), type, index: account.id, slip44,
       address: account.address, label: account.label,
+      ...(group.activeNetwork.kind === 'ethereum' && isLegacyEvmWalletKey(type, account) && { legacyEvmWalletKey: true as const }),
       ...(account.paymentProfile && { paymentProfile: account.paymentProfile }),
       ...(group.activeNetwork.kind === 'syscoin' && type === 'Imported' && Number.isSafeInteger(account.paymentDerivationIndex) && { paymentDerivationIndex: account.paymentDerivationIndex }),
       ...(group.activeNetwork.kind === 'syscoin' && type === 'Imported' && account.xpub !== account.address ? { utxoExtended: true as const } : {}),

@@ -367,12 +367,7 @@ it('bounds the actual pending menu while preserving Escape and safe Details navi
   expect(menu).toHaveClass('w-[23rem]', 'max-w-[calc(100vw-2rem)]');
   expect(
     screen.getAllByRole('menuitem').map((item) => item.textContent)
-  ).toEqual([
-    'transactions.seeDetails',
-    'transactions.seeOnBlockExplorer',
-    'header.speedUp',
-    'buttons.cancel',
-  ]);
+  ).toEqual(['transactions.seeDetails', 'transactions.seeOnBlockExplorer']);
   await waitFor(() => expect(menu).toHaveFocus());
   await userEvent.keyboard('{Escape}');
   expect(screen.queryByRole('menu')).toBeNull();
@@ -380,8 +375,7 @@ it('bounds the actual pending menu while preserving Escape and safe Details navi
   expect(mockNavigate).not.toHaveBeenCalled();
   expect(opened).not.toHaveBeenCalled();
 
-  // Reopen and activate only the existing read-only first action. Never
-  // activate Speed Up, Cancel or the external explorer action.
+  // Keyboard activation of Details stays inside the wallet.
   await userEvent.keyboard('{Enter}');
   menu = await screen.findByRole('menu');
   expect(menu).toHaveClass('w-[23rem]', 'max-w-[calc(100vw-2rem)]');
