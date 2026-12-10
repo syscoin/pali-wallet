@@ -15,7 +15,6 @@ import { INetworkType } from 'types/network';
 import { navigateBack } from 'utils/navigationState';
 
 const CreateAccount = () => {
-  const [fresh, setFresh] = useState(false);
   const [address, setAddress] = useState<string | undefined>();
   const [loading, setLoading] = useState<boolean>(false);
   const [accountName, setAccountName] = useState<string>('');
@@ -49,8 +48,20 @@ const CreateAccount = () => {
     checkActivation
   );
 
+  const recoveringLegacy = isP2MRPaymentSupported && payment.type === 'ecdsa';
+  const legacyAccountIndex =
+    /^(0|[1-9][0-9]{0,9})$/.test(legacyIndex) &&
+    Number(legacyIndex) < 0x80000000
+      ? Number(legacyIndex)
+      : undefined;
+
   const onSubmit = async ({ label }: { label?: string }) => {
-    if (creationPending.current || isContextChanging || !payment.type) return;
+    if (
+      creationPending.current ||
+      isContextChanging ||
+      (recoveringLegacy && legacyAccountIndex === undefined)
+    )
+      return;
     creationPending.current = true;
     setLoading(true);
     setError('');
@@ -59,25 +70,11 @@ const CreateAccount = () => {
       const { address: newAddress } = (await controllerEmitter(
         [
           'wallet',
-          payment.type === 'ecdsa' && legacyIndex !== ''
-            ? 'restoreLegacySyscoinAccount'
-            : fresh &&
-              payment.type === 'p2mr' &&
-              p2mrPaymentNetwork(activeNetwork) === 'regtest'
-            ? 'createP2MRPaymentAccount'
-            : 'createAccount',
+          recoveringLegacy ? 'restoreLegacySyscoinAccount' : 'createAccount',
         ],
         [
-          label?.trim() ? label : undefined,
-          ...(payment.type === 'ecdsa' && legacyIndex !== ''
-            ? [Number(legacyIndex)]
-            : fresh &&
-              payment.type === 'p2mr' &&
-              p2mrPaymentNetwork(activeNetwork) === 'regtest'
-            ? [true]
-            : isP2MRPaymentSupported && payment.type === 'ecdsa'
-            ? ['HDAccount', true]
-            : []),
+          label?.trim() || undefined,
+          ...(recoveringLegacy ? [legacyAccountIndex] : []),
         ]
       )) as any;
 
@@ -229,7 +226,9 @@ const CreateAccount = () => {
                     checked={payment.type === type}
                     onChange={() => payment.select(type)}
                   />
-                  {type === 'p2mr' ? t('settings.p2mrRecommended') : 'ECDSA'}
+                  {type === 'p2mr'
+                    ? t('settings.p2mrRecommended')
+                    : t('settings.recoverLegacySyscoinAccount')}
                 </label>
               ))}
               {payment.type === 'ecdsa' && (
@@ -257,24 +256,11 @@ const CreateAccount = () => {
                   )}
                 </p>
               )}
-              {payment.type === 'p2mr' &&
-                p2mrPaymentNetwork(activeNetwork) === 'regtest' &&
-                payment.activation === 'active' && (
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={fresh}
-                      onChange={(e) => setFresh(e.target.checked)}
-                    />
-                    {t('privatePayment.freshWarning')}
-                  </label>
-                )}
-              {payment.type === 'p2mr' &&
-                !(fresh && p2mrPaymentNetwork(activeNetwork) === 'regtest') && (
-                  <p className="text-sm text-brand-graylight">
-                    {t('settings.createP2MRPaymentAccountDescription')}
-                  </p>
-                )}
+              {payment.type === 'p2mr' && (
+                <p className="text-sm text-brand-graylight">
+                  {t('settings.createP2MRPaymentAccountDescription')}
+                </p>
+              )}
             </fieldset>
           )}
 
@@ -286,7 +272,7 @@ const CreateAccount = () => {
               disabled={
                 loading ||
                 isContextChanging ||
-                !payment.type ||
+                (recoveringLegacy && legacyAccountIndex === undefined) ||
                 (smartAccountOnly && !isSmartAccountSupported)
               }
               loading={loading}
@@ -295,6 +281,8 @@ const CreateAccount = () => {
             >
               {smartAccountOnly
                 ? t('settings.createSmartAccount')
+                : recoveringLegacy
+                ? t('settings.recoverLegacySyscoinAccount')
                 : t('buttons.create')}
             </Button>
           </PageActionFooter>

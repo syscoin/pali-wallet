@@ -1,7 +1,5 @@
 import { REGTEST_SHRINCS_GENESIS, readPaymentWindowBalance, requiredPaymentWatchRange } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { isMnemonicPaymentAccount, isPendingShrincsAccount } from '../../../../source/wallet/accountRecords.ts';
-import {createFreshP2mrCustody} from '../../../../source/wallet/freshP2mrCustody.ts';
-import {createNativeFreshP2mr} from '../crypto/freshP2mrFactory.ts';
 import isEqual from 'lodash/isEqual.js';
 import { createBoundedRpcFetch } from './boundedRpcFetch.ts';
 import { createSmartAccountInfrastructureReader } from '../../../../source/utils/smartAccount/infrastructureObservation.ts';
@@ -497,10 +495,8 @@ export function createKeyringRuntimeFactory(
         };
         let preparedLedger: { account: IKeyringAccountState; generation: number; snapshot: NativeWalletCatalogueSnapshot } | undefined;
         const ledgerHost = createNativeLedgerHost(() => ledgerTransport);
-        const freshP2mr = createFreshP2mrCustody();
         const openKeyring = (scope: State, trezorHost?: TrezorHost) => {
           const options = { captureEvmSubmission: null, secretLifetime: 'operation' as const,
-            ...(process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST==='1'?{signFreshRegtestShrincsPayment:freshP2mr.sign}:{}),
             signP2MRPayment: bindP2MRPaymentSigner(dependencies.runSentryCrypto),
             ...bindRegtestShrincsPayment(dependencies.runSentryCrypto, async (network, check) => {
               const guard = () => {
@@ -943,7 +939,6 @@ export function createKeyringRuntimeFactory(
           if (value.ring !== keyring || value.snapshot !== catalogueSnapshot || value.target !== target) throw new KeyringRuntimeError('CANCELLED');
         };
         const revokeCustody = (): Promise<void> => {
-          freshP2mr.clear();
           clearCredentialMaterial();
           for (const operation of secretOperations.keys()) operation.abort();
           secretOperations.clear();
@@ -2516,7 +2511,7 @@ export function createKeyringRuntimeFactory(
             const accountTarget = 'id' in request && !['select-network', 'remove-network'].includes(request.kind);
             const requiresUtxoApproval = request.kind === 'add-utxo-network' ||
               request.kind === 'edit-utxo-network' || request.kind === 'remove-utxo-network';
-            const fields = request.kind === 'import-ledger' || request.kind === 'import-trezor' || (request.kind === 'create' || request.kind === 'create-legacy') || (request.kind === 'create-p2mr' || request.kind==='create-fresh-p2mr') || request.kind === 'create-smart' ? ['kind', 'label'] : request.kind === 'rename' ? ['kind', 'id', 'label']
+            const fields = request.kind === 'import-ledger' || request.kind === 'import-trezor' || (request.kind === 'create' || request.kind === 'create-legacy') || request.kind === 'create-p2mr' || request.kind === 'create-smart' ? ['kind', 'label'] : request.kind === 'rename' ? ['kind', 'id', 'label']
               : (request.kind === 'remove' || request.kind === 'refresh-payment') ? ['kind', 'id'] : request.kind === 'save-network' ? ['kind', 'registration'] : requiresUtxoApproval ? ['kind'] : request.kind === 'select' || request.kind === 'select-network' || request.kind === 'remove-network' ? ['kind', 'id'] : [];
             if (!fields.length || Object.keys(request).sort().join(',') !== fields.sort().join(',') ||
                 (accountTarget && (typeof request.id !== 'string' || (() => { try { parseNativeAccountId(request.id); return false; } catch { return true; } })())) ||
@@ -2552,7 +2547,7 @@ export function createKeyringRuntimeFactory(
             const generationAtAdmission = revokeGeneration();
             let used = false;
             const cancellation = new AbortController();
-            const protectedAccount = request.kind === 'refresh-payment' || (request.kind === 'create' || request.kind === 'create-legacy') || (request.kind === 'create-p2mr' || request.kind==='create-fresh-p2mr') || request.kind === 'create-smart' || request.kind === 'remove';
+            const protectedAccount = request.kind === 'refresh-payment' || (request.kind === 'create' || request.kind === 'create-legacy') || request.kind === 'create-p2mr' || request.kind === 'create-smart' || request.kind === 'remove';
             let committing = false;
             return {
               cancel() { cancellation.abort(); if (!used && reserved === token) reserved = null; used = true; },
@@ -2621,7 +2616,7 @@ export function createKeyringRuntimeFactory(
                     if (!trezor || trezor.snapshot !== before) throw new KeyringRuntimeError('CANCELLED');
                     derived = { ...trezor.account, label: request.label };
                     mutation = { kind: 'import-trezor', account: derived } as const;
-                  } else if ((request.kind === 'create-p2mr' || request.kind==='create-fresh-p2mr')) {
+                  } else if (request.kind === 'create-p2mr') {
                     const network = findUtxoNetwork(before.active.networkId, before.utxoNetworks);
                     if (!network || !p2mrPaymentNetwork(network) || !utxoRecords || !dependencies.utxoFetch || !dependencies.readUtxoBalance)
                       throw new KeyringRuntimeError('NOT_READY');
@@ -2665,19 +2660,11 @@ export function createKeyringRuntimeFactory(
                         );
                         return account;
                       };
-                      if (request.kind === 'create-fresh-p2mr') {
-                        if (p2mrPaymentNetwork(network) !== 'regtest')
-                          throw new KeyringRuntimeError('NOT_READY');
-                        await freshP2mr.enroll(createNativeFreshP2mr, guard, save, () =>
-                          current(captured)
-                        );
-                      } else {
-                        const generated =
-                          p2mrPaymentNetwork(network) === 'regtest'
-                            ? await keyring.generateRegtestShrincsPaymentBackup()
-                            : await keyring.generateP2MRPaymentBackup();
-                        await save(generated.backup, undefined, generated.paymentDerivationIndex);
-                      }
+                      const generated =
+                        p2mrPaymentNetwork(network) === 'regtest'
+                          ? await keyring.generateRegtestShrincsPaymentBackup()
+                          : await keyring.generateP2MRPaymentBackup();
+                      await save(generated.backup, undefined, generated.paymentDerivationIndex);
                       if (!updated) throw new KeyringRuntimeError('NOT_READY');
                       return updated;
                     }, null, null);

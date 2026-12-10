@@ -259,7 +259,18 @@ test('account management retains access to the last row in short windows', async
     for (let n = 0; n < 5; n++) {
       await wallet.gotoRoute('#/settings/account/new');
       await page.locator('#account-name-input').fill('Layout Account ' + n);
-      await page.getByRole('radio', { name: 'ECDSA', exact: true }).check();
+      // Restore deterministic fixture addresses so this layout test has
+      // address-bearing rows without creating new legacy accounts.
+      await page
+        .getByRole('radio', {
+          name: en.settings.recoverLegacySyscoinAccount,
+        })
+        .check();
+      await page
+        .getByRole('spinbutton', {
+          name: en.settings.legacySyscoinAccountIndex,
+        })
+        .fill(String(n + 1));
       await page.locator('#create-btn').click();
       await page.getByRole('button', { name: 'Ok', exact: true }).click();
       await wallet.ensureOnHome();
@@ -372,7 +383,9 @@ test('account creation errors keep the action and error exposed in short windows
       await wallet.gotoRoute('#/home');
       await wallet.gotoRoute('#/settings/account/new');
       await page.locator('#account-name-input').fill('Layout test account');
-      await page.getByRole('radio', { name: 'ECDSA', exact: true }).check();
+      await expect(
+        page.getByRole('radio', { name: en.settings.p2mrRecommended })
+      ).toBeChecked();
       const action = page.locator('#create-btn');
       await wheelTo(page, action);
       await action.click();

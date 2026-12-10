@@ -1,7 +1,6 @@
 {
   "privatePayment": {
     "title": "Paiements zkSYS privés",
-    "freshWarning": "Utilisez une nouvelle clé aléatoire pour les signatures courtes. Exportez cette clé de paiement séparément. La phrase de votre portefeuille ne permet pas de la récupérer.",
     "sender": "Expéditeur {{sender}}",
     "backup": "Sauvegarde chiffrée",
     "review": "Vérifier le paiement privé",
@@ -699,7 +698,9 @@
     "paymentAccountType": "Type de compte",
     "p2mrRecommended": "P2MR (recommandé)",
     "p2mrInactive": "Les paiements P2MR ne sont pas encore actifs sur ce réseau.",
-    "legacySyscoinAccountIndex": "Pour récupérer un compte ECDSA existant, saisissez son indice de dérivation (premier compte : 0). Laissez vide pour créer un compte.",
+    "phraseDerivedPaymentBackup": "Ce compte est dérivé de votre phrase de récupération existante. Conservez une sauvegarde hors ligne de cette phrase.",
+    "recoverLegacySyscoinAccount": "Récupérer un ancien compte Syscoin",
+    "legacySyscoinAccountIndex": "Saisissez l’indice de votre compte existant (premier compte : 0).",
     "p2mrAvailabilityUnknown": "Pali n’a pas pu vérifier l’activation de P2MR. Vous pouvez créer le compte HD dès maintenant. Les envois et les réceptions nécessitent une activation vérifiée.",
     "regtestShrincsFeeBasis": "Les frais affichés supposent une signature de taille complète. Avec une signature courte, le montant reste identique et le coût par octet virtuel augmente.",
     "p2mrSigningConsent": "En approuvant cette transaction, vous autorisez Pali à la signer localement avec votre clé de paiement P2MR (SLH-DSA).",
@@ -2094,7 +2095,6 @@
       "managed": "Géré par votre portefeuille",
       "derived": "Une phrase de récupération, une adresse supplémentaire",
       "smartBody": "Créez sur ce réseau un compte intelligent géré par le compte 1. Il peut recevoir des fonds dès sa création ; son déploiement est nécessaire avant tout envoi.",
-      "derivedBody": "Ce compte est dérivé de votre phrase de récupération existante. Conservez une sauvegarde hors ligne de cette phrase.",
       "subtitle": "{{network}} · Comptes du portefeuille",
       "select": "Sélectionner {{name}}",
       "removeHardware": "La suppression de ce compte local laisse ses clés sur votre {{device}}. Connectez le même appareil pour l’ajouter à nouveau.",
