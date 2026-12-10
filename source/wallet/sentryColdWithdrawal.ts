@@ -149,9 +149,12 @@ export function createSentryColdWithdrawal<Scope>(
       scriptHash: chain.encoding.scriptHash,
     });
 
-    async function plan() {
+    async function plan(ownAttemptRecorded = false) {
       check();
-      if (await host.hasPendingAttempt(scope, selection))
+      if (
+        !ownAttemptRecorded &&
+        (await host.hasPendingAttempt(scope, selection))
+      )
         throw new Error('An exact withdrawal attempt is already pending');
       check();
       const m = await host.readMaterial(scope, selection);
@@ -239,8 +242,8 @@ export function createSentryColdWithdrawal<Scope>(
       amountSatoshis: initial.tx.outs[0].value.toString(),
       txid: initial.tx.getId(),
     });
-    const samePlan = async () => {
-      const current = await plan();
+    const samePlan = async (ownAttemptRecorded = false) => {
+      const current = await plan(ownAttemptRecorded);
       if (
         current.digest !== initial.digest ||
         current.tx.toHex() !== initial.tx.toHex() ||
@@ -308,6 +311,9 @@ export function createSentryColdWithdrawal<Scope>(
             ))
           )
             throw new Error('An exact withdrawal attempt is already pending');
+          // The durable commit can take time. Never dispatch after proof,
+          // policy or wallet authority changed while committing the record.
+          await samePlan(true);
           check();
           try {
             const returned = await host.broadcast(scope, signedHex);
@@ -414,5 +420,117 @@ export function createSentryColdReviewSession<Scope>(
       disposed = true;
       entry = undefined;
     },
+  };
+}
+
+/** Requalify persisted exact bytes against the original cold leaf and fresh unspent evidence.
+ * Does not mint approval, read signing keys, rebuild outputs, or call the signer. */
+export function createSentryColdReplayVerifier<Scope>(
+  host: Pick<
+    SentryColdWithdrawalHost<Scope>,
+    'network' | 'assertCurrent' | 'readMaterial' | 'verifyStateless'
+  >
+) {
+  return async (scope: Scope, candidate: SentryColdWithdrawalAttempt) => {
+    const chain = SENTRY_NETWORKS[host.network(scope)];
+    const check = () => {
+      assertSynchronousEvmFeeGuard(() => host.assertCurrent(scope));
+      if (SENTRY_NETWORKS[host.network(scope)] !== chain)
+        throw new Error('Cold withdrawal replay network changed');
+    };
+    const { txid, signedHex, genesisHash } = candidate;
+    const selection = Object.freeze({ ...candidate.selection });
+    if (
+      genesisHash !== chain.genesisHash ||
+      !hash.test(txid) ||
+      !hash.test(selection.txid) ||
+      !hash.test(selection.proTxHash) ||
+      !validIndex(selection.vout) ||
+      typeof signedHex !== 'string' ||
+      signedHex.length > 13000 ||
+      signedHex.length % 2 !== 0 ||
+      !hex.test(signedHex)
+    )
+      return false;
+    check();
+    const material = await host.readMaterial(scope, selection);
+    check();
+    if (
+      material?.suite !== SENTRY_COLD_WITHDRAWAL_SUITE ||
+      material.unspent !== true ||
+      material.genesisHash !== genesisHash ||
+      material.reservation?.txid !== selection.txid ||
+      material.reservation.vout !== selection.vout ||
+      material.reservation.proTxHash !== selection.proTxHash ||
+      material.reservation.pendingRegistration !== undefined ||
+      material.reservation.rolloverFor !== undefined ||
+      typeof material.parentHex !== 'string' ||
+      material.parentHex.length > 2_000_000
+    )
+      return false;
+    const previous = readSentryCollateralOutput(material.parentHex, selection);
+    const opening = shrincsBoundCollateralOpening(
+      genesisHash,
+      material.bootstrapOwnerRoot,
+      material.publicKey
+    );
+    if (
+      previous.valueSatoshis !== chain.collateralSatoshis ||
+      previous.scriptHex !== '5220' + opening.root
+    )
+      return false;
+    const tx = Transaction.fromHex(signedHex);
+    const prevout = tx.ins[0];
+    const value = BigInt(previous.valueSatoshis);
+    if (
+      tx.getId() !== txid ||
+      tx.toHex() !== signedHex ||
+      tx.version !== 2 ||
+      tx.locktime !== 0 ||
+      tx.ins.length !== 1 ||
+      tx.outs.length !== 1 ||
+      prevout.sequence !== Transaction.DEFAULT_SEQUENCE ||
+      prevout.script.length ||
+      Buffer.from(prevout.hash).reverse().toString('hex') !== selection.txid ||
+      prevout.index !== selection.vout ||
+      tx.outs[0].value <= BigInt(0) ||
+      tx.outs[0].value >= value ||
+      value - tx.outs[0].value > parseFee(material.maxFeeSatoshis) ||
+      Buffer.from(tx.outs[0].script).toString('hex') === previous.scriptHex ||
+      prevout.witness.length !== 4
+    )
+      return false;
+    const [proof, key, leaf, control] = prevout.witness.map((item) =>
+      Buffer.from(item)
+    );
+    if (
+      proof.length !== 5777 ||
+      proof[0] !== 0xff ||
+      key.toString('hex') !== material.publicKey ||
+      leaf.toString('hex') !== opening.leafScript ||
+      control.toString('hex') !== opening.controlBlock
+    )
+      return false;
+    const tapleaf = crypto.taggedHash(
+      'TapLeaf',
+      Buffer.concat([Buffer.from([0xc4, 101]), leaf])
+    );
+    const digest = Buffer.from(
+      tx.hashForWitnessV1(
+        0,
+        [Buffer.from(previous.scriptHex, 'hex')],
+        [value],
+        Transaction.SIGHASH_DEFAULT,
+        tapleaf
+      )
+    ).toString('hex');
+    const verified = await host.verifyStateless(
+      material.publicKey,
+      digest,
+      proof.toString('hex'),
+      CONTEXT
+    );
+    check();
+    return verified === true;
   };
 }
