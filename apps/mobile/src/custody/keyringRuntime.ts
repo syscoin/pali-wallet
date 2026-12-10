@@ -2531,7 +2531,7 @@ export function createKeyringRuntimeFactory(
                     if (!network || selected.id !== request.id || p2mrPaymentNetwork(network) !== 'regtest' ||
                         !previous || !dependencies.utxoFetch || !utxoRecords) throw new KeyringRuntimeError('NOT_READY');
                     const read = createOwnedUtxoBlockbookRead({kind: 'wallet', url: network.endpoint,
-                      xpub: previous.xpub, address: previous.address}, cancellation.signal, guard, dependencies.utxoFetch);
+                      xpub: previous.xpub, address: previous.address, paymentNetwork: p2mrPaymentNetwork(network)}, cancellation.signal, guard, dependencies.utxoFetch);
                     await read.assertP2MRPaymentActive(network.genesisHash);
                     const next = await withSoftwareSecret('account-change', cancellation.signal, guard, async () => {
                       const account = previous.paymentProfile === 'shrincs-pending' ? await keyring.activateP2MRPaymentAccount()
@@ -6401,7 +6401,7 @@ export function createKeyringRuntimeFactory(
               await verifySavedUtxoEndpoint(network, { fetch: dependencies.utxoFetch, timeoutMs: 10_000 }, signal, check);
             check();
             const transport = createOwnedUtxoBlockbookRead({ kind: 'wallet', url: sdkNetwork.url,
-              address: selected.address, xpub, reuseAddressDiscovery: true },
+              address: selected.address, xpub, paymentNetwork: p2mrPaymentNetwork(network), reuseAddressDiscovery: true },
               signal, check, dependencies.utxoFetch);
             const read = Object.freeze({ ...transport, ...utxoRecords.addressDiscovery({
               keyring: transactionRecordKeyring(ring, transport.assertCurrent), assertCurrent: transport.assertCurrent,
@@ -6492,7 +6492,7 @@ export function createKeyringRuntimeFactory(
               const { type, index } = selectedAccount();
               const account = state.accounts[type][index]!, xpub = account.xpub;
               if (account.paymentProfile === 'p2mr-hd-v1' && dependencies.utxoFetch && utxoRecords) {
-                const owned = createOwnedUtxoBlockbookRead({kind: 'wallet', url: network.endpoint, xpub, address},
+                const owned = createOwnedUtxoBlockbookRead({kind: 'wallet', url: network.endpoint, xpub, address, paymentNetwork: p2mrPaymentNetwork(network)},
                   controller.signal, guard, dependencies.utxoFetch);
                 const journal = utxoRecords.addressDiscovery({keyring: transactionRecordKeyring(keyring, guard), assertCurrent: guard},
                   {chainId: network.chainId, slip44: network.slip44, genesisHash: network.genesisHash, account: {id:index, type, xpub}});

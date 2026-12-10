@@ -3940,7 +3940,13 @@ class MainController {
     const { id, type } = owner.context.account;
     const hd = owner.context.account.xpub.startsWith('p2mrw1:');
     const { address, pages } = await owner.withRead(async (read) => {
-      if (hd) await read.assertP2MRPaymentActive(REGTEST_SHRINCS_GENESIS);
+      if (hd) {
+        const selected = p2mrPaymentNetwork(owner.context);
+        if (!selected) throw new Error('Unrecognized payment network.');
+        await read.assertP2MRPaymentActive(
+          p2mrPaymentParameters(selected).genesisHash
+        );
+      }
       const address = await owner.keyring.updateReceivingAddress(read);
       return { address, pages: hd ? read.paymentWatchPages() : [] };
     });
@@ -14612,7 +14618,7 @@ class MainController {
         const paymentNetwork = p2mrPaymentNetwork(context);
         const ordinaryInputs = inputScripts.filter((script) => {
           if (
-            paymentNetwork === 'regtest' &&
+            paymentNetwork &&
             selectedAccount?.paymentProfile === 'p2mr-hd-v1' &&
             (ownsPaymentScript?.(script) ||
               ownsCachedPaymentScript(selectedAccount, script))
@@ -14666,6 +14672,7 @@ class MainController {
             url: context.rpcUrl,
             xpub: context.account.xpub,
             address: context.account.address,
+            paymentNetwork: p2mrPaymentNetwork(context),
           },
           assertWalletReviewCurrent,
           (read) =>

@@ -7,7 +7,10 @@ import {
   ResponseSizeLimitError,
 } from '../shared/boundedHttp.ts';
 import { REGTEST_SHRINCS_GENESIS } from '../shared/p2mrPaymentAddress.ts';
-import { SENTRY_NETWORKS } from '../shared/sentryNetworks.ts';
+import {
+  SENTRY_NETWORKS,
+  type SentryNetwork,
+} from '../shared/sentryNetworks.ts';
 import {
   UTXO_FUNDING_UNAVAILABLE,
   UTXO_REVIEW_FUNDING_CHANGED,
@@ -23,6 +26,7 @@ export type UtxoBlockbookReadScope =
   | Readonly<{
       address: string;
       kind: 'wallet';
+      paymentNetwork?: SentryNetwork;
       reuseAddressDiscovery?: true;
       url: string;
       xpub: string;
@@ -301,10 +305,12 @@ export function createOwnedUtxoBlockbookRead(
     if (scope.kind !== 'wallet' || !scope.xpub.startsWith('p2mrw1:'))
       throw new Error('Select a P2MR HD wallet');
     if (paymentPages.has(descriptor)) return;
+    // Select the captured wallet network, not the descriptor being read.
+    const selected = SENTRY_NETWORKS[scope.paymentNetwork ?? 'regtest'];
     const page = parsePaymentWindow(
       descriptor,
-      REGTEST_SHRINCS_GENESIS,
-      'bcrt'
+      selected.genesisHash,
+      selected.encoding.bech32Hrp
     );
     paymentPages.add(descriptor);
     for (const child of [...page.receive, ...page.change])

@@ -525,3 +525,36 @@ it.each([
     ).resolves.toBe(false);
   }
 );
+
+it('will only read public HD payment windows on the captured network', async () => {
+  const main =
+    '0000022642db0346b6e01c2a397471f4f12e65d4f4251ec96c1f85367a61a7ab';
+  const testnet =
+    '0000066e1a6b9cfeac8295dce0cc8d9170690a74bc4878cf8a0b412554f5c222';
+  const page = (genesis: string) =>
+    ['p2mrw1', genesis, '0', '0', '3'.repeat(64), '4'.repeat(64)].join(':');
+  const fetch = jest.fn(async (source: string) => reply(source, '[]'));
+  const read = createOwnedUtxoBlockbookRead(
+    { ...scope, xpub: page(main), paymentNetwork: 'mainnet' },
+    new AbortController().signal,
+    () => undefined,
+    fetch
+  );
+  expect(() => read.authorizeP2MRWatchPage(page(testnet))).toThrow();
+  expect(read.paymentWatchPages()).toEqual([page(main)]);
+  const change = Uint8Array.from(Buffer.from('5220' + '4'.repeat(64), 'hex'));
+  expect(read.ownsPaymentScript(change, true)).toBe(true);
+  await expect(
+    read.fetch(url + '/api/v2/utxo/' + encodeURIComponent(page(testnet)), {
+      method: 'GET',
+      signal: read.signal,
+    })
+  ).rejects.toThrow('route');
+  expect(fetch).not.toHaveBeenCalled();
+  await expect(
+    read.fetch(url + '/api/v2/utxo/' + encodeURIComponent(page(main)), {
+      method: 'GET',
+      signal: read.signal,
+    })
+  ).resolves.toBeDefined();
+});
