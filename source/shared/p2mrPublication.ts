@@ -1,3 +1,8 @@
+// Only offline wallet tests can opt into the historical private payment fixture.
+export const usesRegtestPaymentFixture = () =>
+  process.env.NODE_ENV === 'test' &&
+  process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1';
+
 // All native Syscoin witness-v2 addresses start with the Bech32m version symbol z.
 // Gate the whole prefix, including malformed stored addresses, before disclosure.
 export function p2mrAddressChain(
@@ -8,7 +13,7 @@ export function p2mrAddressChain(
   // Bitcoin and Syscoin regtest share bcrt. Unscoped publication events in
   // the isolated regtest build are candidates for a host registration check.
   if (/^bcrt1z/i.test(address))
-    return process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' &&
+    return usesRegtestPaymentFixture() &&
       (selectedChain === undefined || selectedChain === 31337)
       ? 31337
       : undefined;

@@ -438,7 +438,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
         setNotice({
           text:
             step.kind === 'import'
-              ? t("mobile.sentryViews.sentryKeySaved")
+              ? t("sentry.keySaved")
               : t("mobile.sentryViews.sentryKeyRemoved"),
         });
       },
@@ -581,7 +581,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
                       const key = await owner.manager!.generateOwner(t('sentry.shrincsOwnerLabel'));
                       check();
                       setKeys(before => [...(before ?? []), key]);
-                      setNotice({ text: t('mobile.sentryViews.sentryKeySaved') });
+                      setNotice({ text: t('sentry.keySaved') });
                     })}
                   />
                   <Button icon="plus"

@@ -1,6 +1,6 @@
 import { regtestShrincsPaymentInWorker } from '../../../source/wallet/regtestShrincsPayment.ts';
-import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
-import { REGTEST_SHRINCS_GENESIS } from '../../../source/shared/p2mrPaymentAddress.ts';
+import { createKeyringHost, SoftwareKeyring } from '@sidhujag/sysweb3-keyring/cjs/software.js';
+import { SENTRY_NETWORKS } from '../../../source/shared/sentryNetworks.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { stageAccountRecovery, stageInitialWallet } from '../../../source/wallet/accountRecovery.ts';
@@ -29,31 +29,61 @@ for (const network of [getSyscoinUTXOMainnetNetwork(), getSyscoinUTXOTestnetNetw
 }
 
 
-test('offline regtest restore reproduces the full receive and change watch page', async () => {
-  const prior = process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
-  process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = '1';
-  try {
-    const network = { ...getSyscoinUTXOTestnetNetwork(), chainId: 31337, currency: 'rsys', utxoBackendChain: 'regtest' as const, url: 'http://127.0.0.1:9130' };
-    const opts = { ...options, deriveRegtestShrincsPaymentPublicKey: async (secret: string, guard: () => void) => {
-      const key = await regtestShrincsPaymentInWorker(secret);
+for (const network of [getSyscoinUTXOMainnetNetwork(), getSyscoinUTXOTestnetNetwork()]) {
+  test(`offline recovery on ${network.chainId} verifies both branches and the current receiving address`, async t => {
+    const registered = network.chainId === 57 ? SENTRY_NETWORKS.mainnet : SENTRY_NETWORKS.testnet;
+    const deriveRegtestShrincsPaymentPublicKey = async (secret: string, guard: () => void) => {
       guard();
-      return key.publicKey;
-    } };
-    const first = await stageInitialWallet({ key: '1', network, password, phrase }, opts);
-    const root = first.groups[0]!.accounts.HDAccount[0]!;
-    assert.equal(root.paymentProfile, 'shrincs-pending');
-    assert.equal(root.address, '');
-    const window = parsePaymentWindow(root.xpub, REGTEST_SHRINCS_GENESIS, 'bcrt');
-    assert.equal(new Set([...window.receive,...window.change].map(child => child.address)).size, 40);
-    const restored = await stageAccountRecovery({groups:first.groups, imported:[], password:password+'2', phrase}, opts);
-    const recovered = restored.groups[0]!.accounts.HDAccount[0]!;
-    assert.equal(recovered.xpub, root.xpub);
-    assert.equal(recovered.paymentIdentity, root.paymentIdentity);
-    assert.equal(recovered.paymentKeyDerivation, 'slip27-shrincs-v1');
-    assert.equal(recovered.xprv, '');
-    assert.equal(root.xprv, '');
-  } finally {
-    if (prior === undefined) delete process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
-    else process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = prior;
-  }
-});
+      const {publicKey} = await regtestShrincsPaymentInWorker(secret);
+      guard();
+      return publicKey;
+    };
+    const first = await stageInitialWallet({key:String(network.slip44), network, password, phrase}, options);
+    const group = first.groups[0]!;
+    const data = new Map<string,unknown>();
+    const wallet = new SoftwareKeyring(createKeyringHost({
+      async get(key) { return data.get(key); },
+      async set(key,value) { data.set(key,value); },
+      async deleteItem(key) { data.delete(key); },
+      async createManyIfAbsent(items) { for (const [key,value] of Object.entries(items)) data.set(key,value); return true; },
+    }), {
+      captureEvmSubmission: null, deriveRegtestShrincsPaymentPublicKey,
+      async readPublicShrincsPaymentStatus() {
+        return {chain: network.chainId === 57 ? 'main' : 'test', blocks: 123, p2mr: {
+          genesisHash: registered.genesisHash, nextBlockHeight: 124, preparationActive: true,
+          shrincsPaymentActive: true, paymentSignatureSuite: 'shrincs-sha256-v1',
+        }};
+      }
+    });
+    let extra;
+    try {
+      wallet.setVaultStateGetter(() => group);
+      await wallet.initializeSession(phrase,password);
+      group.accounts.HDAccount[0] = await wallet.activateP2MRPaymentAccount();
+      extra = await wallet.deriveP2MRPaymentWindow({receiveStart:20,changeStart:20,count:2});
+    } finally { await wallet.destroy(); }
+    const active = group.accounts.HDAccount[0]!;
+    active.address = extra.receive[1]!.address;
+    active.paymentWatchPages = [extra.descriptor];
+    const restore = (record = active, words = phrase) => stageAccountRecovery({
+      groups: [{ ...group, accounts: { ...group.accounts, HDAccount: { 0: record } } }],
+      imported: [], phrase: words, password: password + '2',
+    }, {...options, deriveRegtestShrincsPaymentPublicKey});
+    const requests = t.mock.method(globalThis, 'fetch', () => { throw Error('Recovery must remain offline'); });
+    const recovered = await restore();
+    assert.deepEqual(recovered.groups[0]!.accounts.HDAccount[0], active);
+    assert.equal(requests.mock.callCount(),0);
+    const corrupt = (descriptor: string, field: number) => {
+      const parts = descriptor.split(':');
+      const roots = parts[field]!;
+      parts[field] = (roots[0] === 'a' ? 'b' : 'a') + roots.slice(1);
+      return parts.join(':');
+    };
+    await assert.rejects(restore(active,'legal winner thank year wave sausage worth useful legal winner thank yellow'));
+    await assert.rejects(restore({...active,xpub:corrupt(active.xpub,5)}));
+    await assert.rejects(restore({...active,paymentWatchPages:[corrupt(extra.descriptor,4)]}));
+    await assert.rejects(restore({...active,address:extra.change[0]!.address}));
+    await assert.rejects(restore({...active,xpub:extra.descriptor}));
+    assert.equal(requests.mock.callCount(),0);
+  });
+}

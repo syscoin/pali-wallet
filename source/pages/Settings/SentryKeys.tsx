@@ -202,7 +202,7 @@ const SentryKeys = () => {
       active.current && owner.current === current && inFlight.current === job;
     const completionNotice = () =>
       mode === 'generate'
-        ? t('mobile.sentryViews.sentryKeySaved')
+        ? t('sentry.keySaved')
         : isImport
         ? isBatchImport
           ? t('sentry.batchImported', { count: batch.entries.length })

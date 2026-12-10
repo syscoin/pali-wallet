@@ -228,7 +228,7 @@ export function createNativeWalletControllers() {
           async execute(check) {
             const guard = () => { check(); if (cancellation.signal.aborted) throw refused('CANCELLED'); };
             guard();
-            if (request.kind === 'create' || request.kind === 'remove' || request.kind === 'create-smart') {
+            if (request.kind === 'create' || request.kind === 'remove') {
               await authenticateOperation({ method: 'device' }, guard, cancellation.signal);
               guard();
             }

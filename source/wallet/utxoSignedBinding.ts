@@ -25,6 +25,10 @@ import {
 } from '../utils/syscoinPsbtValues.ts';
 import { utxoInputOutpoints } from '../utils/utxoAcknowledgedInputs.ts';
 
+import {
+  assertPaymentSuccessorQuote,
+  type UtxoCompactOutput,
+} from './utxoCompactSuccessor.ts';
 import type { Psbt, Transaction } from 'bitcoinjs-lib';
 
 export type UtxoSignedScope = Readonly<{
@@ -306,6 +310,7 @@ export async function prepareUtxoSignedBinding(
     fetchPreviousTransaction: (txid: string) => Promise<unknown>;
     onFundingProgress?: (completed: number, total: number) => void;
     ownsPaymentScript?: (script: Uint8Array, change?: boolean) => boolean;
+    successor?: UtxoCompactOutput;
   }>
 ) {
   const { assertCurrent, fetchPreviousTransaction, onFundingProgress } = ports;
@@ -368,7 +373,23 @@ export async function prepareUtxoSignedBinding(
     Buffer.from(
       syscoinUtils.bitcoinjs.address.toOutputScript(address, addressNetwork)
     );
-  const outputs = parsed.txOutputs;
+  const { successor } = ports;
+  if (successor) {
+    if (
+      intent.kind !== 'native' ||
+      successor.genesisHash !== scope.network.genesisHash
+    )
+      throw new Error(
+        'Wallet change network or payment type differs from the review.'
+      );
+    assertPaymentSuccessorQuote(
+      syscoinUtils.bitcoinjs.Transaction.fromBuffer(
+        parsed.data.globalMap.unsignedTx.toBuffer()
+      ),
+      successor
+    );
+  }
+  const outputs = successor ? parsed.txOutputs.slice(0, 2) : parsed.txOutputs;
   const recipient = outputs[0];
   if (intent.kind === 'native') {
     // The existing single-recipient native builder retains the explicit output first.
@@ -436,9 +457,12 @@ export async function prepareUtxoSignedBinding(
       if (
         hd
           ? inputs.some((script) => !ports.ownsPaymentScript?.(script)) ||
-            outputs
-              .slice(1)
-              .some((output) => !ports.ownsPaymentScript?.(output.script, true))
+            (!successor &&
+              outputs
+                .slice(1)
+                .some(
+                  (output) => !ports.ownsPaymentScript?.(output.script, true)
+                ))
           : scope.account.type !== 'Imported' ||
             scope.account.xpub !== scope.account.address ||
             inputs.some((script) => !Buffer.from(script).equals(selectedScript))

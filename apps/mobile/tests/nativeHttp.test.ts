@@ -333,12 +333,14 @@ test('native factory explicitly wires one owned transport to all network consume
       }
     };
   const routes: string[] = [];
+  const target = NATIVE_NETWORKS.find(network => network.id === 'syscoin-nevm')!;
+  const targetId = '0x' + BigInt(target.chainId).toString(16);
   const fetcher: WalletHttpFetch = async (url, init) => {
     routes.push('configured');
-    assert.equal(url, 'https://approved-network.example/rpc');
+    assert.equal(url, target.rpcUrl);
     const request = JSON.parse(String(init.body));
     assert.equal(request.method, 'eth_chainId');
-    return Response.json({ jsonrpc: '2.0', id: request.id, result: '0x89' });
+    return Response.json({ jsonrpc: '2.0', id: request.id, result: targetId });
   };
   const balance = { readBalance() {} };
   const prepareWalletConnectRuntime = () => {
@@ -540,7 +542,7 @@ test('native factory explicitly wires one owned transport to all network consume
   const address = '0x1111111111111111111111111111111111111111';
   const account = { id: 'hd:60:0', type: 'HDAccount' as const, index: 0, slip44: 60, address, label: 'Account' };
   let revision = 1;
-  let catalogue: NativeWalletCatalogueSnapshot = { revision: 1, networks: NATIVE_NETWORKS, utxoNetworks: [],
+  let catalogue: NativeWalletCatalogueSnapshot = { revision: 1, networks: NATIVE_NETWORKS.filter(network => network.id !== target.id), utxoNetworks: [],
     accounts: [account], active: { accountId: account.id, networkId: 'ethereum' } };
   const authority = {
     getSnapshot: (): CustodySnapshot => ({ phase: 'ready', revision, presence: 'existing', backup: 'confirmed', account: { network: 'ethereum', address }, error: null }),
@@ -562,17 +564,17 @@ test('native factory explicitly wires one owned transport to all network consume
   globalThis.fetch = async () => { routes.push('ambient'); throw Error('Ambient HTTP is forbidden'); };
   try {
     const prepared = await controls.prepare(normalizeDappWalletControl('wallet_addEthereumChain', [{
-      chainId: '0x89', chainName: 'Approved network', rpcUrls: ['https://approved-network.example/rpc'],
-      nativeCurrency: { name: 'POL', symbol: 'POL', decimals: 18 },
+      chainId: targetId, chainName: target.name, rpcUrls: [target.rpcUrl],
+      nativeCurrency: { name: target.symbol, symbol: target.symbol, decimals: 18 },
     }]), { accountId: account.id, networkId: 'ethereum', address }, new AbortController().signal, () => {});
     try {
       assert.deepEqual(routes, ['configured']);
       let committed = 0;
-      const result = await prepared.commit(() => {}, () => { committed++; }).catch(error => error);
+      const result = await prepared.commit(() => {}, () => { committed++; });
       assert.deepEqual(routes, ['configured', 'configured']);
       assert.equal(result.result, null);
       result.assertCurrent();
-      assert.equal(catalogue.networks.at(-1)!.chainId, '137');
+      assert.equal(catalogue.networks.at(-1)!.chainId, target.chainId);
       assert.equal(committed, 1);
     } finally { prepared.dispose(); }
   } finally { globalThis.fetch = ambient; }

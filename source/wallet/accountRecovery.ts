@@ -203,7 +203,18 @@ async function stageWallet(
     type: 'HDAccount' | 'Imported'
   ) => {
     const chain = p2mrPaymentNetwork(state.activeNetwork);
-    if (!chain || saved.xpub !== restored.xpub) return invalid();
+    const canonicalMnemonic =
+      type === 'HDAccount' && (chain === 'mainnet' || chain === 'testnet');
+    if (
+      !chain ||
+      (!canonicalMnemonic && saved.xpub !== restored.xpub) ||
+      (canonicalMnemonic &&
+        (!isMnemonicPaymentAccount(saved) ||
+          !isPendingShrincsAccount(restored))) ||
+      (saved.paymentWatchPages !== undefined &&
+        !Array.isArray(saved.paymentWatchPages))
+    )
+      return invalid();
     const params = p2mrPaymentParameters(chain);
     const parse = (descriptor: string) =>
       parsePaymentWindow(
@@ -218,19 +229,40 @@ async function stageWallet(
       accounts: { ...state.accounts, [type]: { [restored.id]: restored } },
     };
     try {
-      let ownsReceive = parse(restored.xpub).receive.some(
-        (child) => child.address === saved.address
-      );
-      for (const descriptor of saved.paymentWatchPages ?? []) {
+      let ownsReceive = false;
+      for (const descriptor of new Set([
+        saved.xpub,
+        ...(saved.paymentWatchPages ?? []),
+      ])) {
         const page = parse(descriptor);
-        const verified = await keyring.deriveP2MRPaymentWindow({
-          receiveStart: page.receive[0]!.index,
-          changeStart: page.change[0]!.index,
-          count: page.receive.length,
-        });
-        check();
-        if (verified.descriptor !== descriptor) return invalid();
-        ownsReceive ||= verified.receive.some(
+        if (canonicalMnemonic) {
+          if (
+            descriptor === saved.xpub &&
+            (page.receive[0]?.index !== 0 ||
+              page.change[0]?.index !== 0 ||
+              page.receive.length !== 20 ||
+              page.change.length !== 20)
+          )
+            return invalid();
+          if (
+            !(await keyring.verifySavedShrincsPaymentWindow(
+              descriptor,
+              restored.id,
+              check
+            ))
+          )
+            return invalid();
+          check();
+        } else if (descriptor !== restored.xpub) {
+          const verified = await keyring.deriveP2MRPaymentWindow({
+            receiveStart: page.receive[0]!.index,
+            changeStart: page.change[0]!.index,
+            count: page.receive.length,
+          });
+          check();
+          if (verified.descriptor !== descriptor) return invalid();
+        }
+        ownsReceive ||= page.receive.some(
           (child) => child.address === saved.address
         );
       }
@@ -361,13 +393,17 @@ async function stageWallet(
               if (
                 !derived.paymentIdentity ||
                 derived.paymentIdentity !== account.paymentIdentity ||
-                derived.xpub !== account.xpub ||
                 derived.paymentSuite !== account.paymentSuite
               )
                 invalid();
               if (account.paymentProfile === 'p2mr-hd-v1') {
                 await verifyPaymentPages(account, derived, 'HDAccount');
-              } else if (!isPendingShrincsAccount(account)) invalid();
+              } else if (
+                !isPendingShrincsAccount(account) ||
+                derived.xpub !== account.xpub ||
+                account.paymentWatchPages?.length
+              )
+                invalid();
               account.xprv = derived.xprv;
             } else {
               // These are the existing extension recovery proof and SDK

@@ -1,0 +1,625 @@
+import { readPaymentSuccessor } from '@sidhujag/sysweb3-keyring/cjs/payment-successor.js';
+import { sentryP2MRAddress } from '@sidhujag/sysweb3-sentry/p2mr';
+import { Transaction } from 'bitcoinjs-lib';
+import { Buffer } from 'buffer';
+
+import type { UtxoCompactOutput } from './utxoCompactSuccessor.ts';
+
+export type VerifiedCompactOutput = UtxoCompactOutput &
+  Readonly<{ address: string; origin?: Point; value: string }>;
+type Proof = Readonly<{ hex: string; vout: number }>;
+type Funding = Proof &
+  Readonly<{ confirmations: number; origin?: Proof; txid: string }>;
+type Derive = (
+  hex: string,
+  vout: number
+) => Promise<VerifiedCompactOutput | undefined>;
+type JsonRead = (path: string) => Promise<any>;
+type Point = Readonly<{ txid: string; vout: number }>;
+const id = /^[a-f0-9]{64}$/;
+const amount = /^(0|[1-9][0-9]{0,19})$/;
+const point = (o: Point) => o.txid + ':' + o.vout;
+const pageSize = 100;
+
+// Progress contains only authenticated public transaction IDs and output descriptors.
+// Every borrow rechecks spendability; a scan checkpoint never creates a signing grant.
+type HistoryIndex = {
+  checked: Set<string>;
+  cursors: Map<
+    string,
+    { head: string; next: number; pair?: readonly string[] }
+  >;
+  found: Map<string, VerifiedCompactOutput>;
+  scan?: Promise<void>;
+  seen: Set<string>;
+  settled: Set<string>;
+  tip?: { hash: string; height: number };
+};
+const indexes = new Map<string, HistoryIndex>();
+class HistoryUnavailable extends Error {}
+const recoveryPending = () =>
+  Object.assign(Error('Checking SYS change history. Refresh to continue.'), {
+    code: 'PAYMENT_HISTORY_PENDING',
+  });
+function historyIndex(key: string) {
+  const index = indexes.get(key) ?? {
+    seen: new Set<string>(),
+    found: new Map(),
+    cursors: new Map(),
+    checked: new Set<string>(),
+    settled: new Set<string>(),
+  };
+  indexes.delete(key);
+  indexes.set(key, index);
+  if (indexes.size > 8) indexes.delete(indexes.keys().next().value!);
+  return index as HistoryIndex;
+}
+
+function rawTransaction(detail: any, txid: string) {
+  if (
+    !detail ||
+    detail.txid !== txid ||
+    typeof detail.hex !== 'string' ||
+    !/^(?:[a-fA-F0-9]{2})+$/.test(detail.hex)
+  )
+    throw new HistoryUnavailable('Invalid SYS transaction detail');
+  let tx: Transaction;
+  try {
+    tx = Transaction.fromHex(detail.hex);
+  } catch {
+    throw new HistoryUnavailable('Invalid SYS transaction detail');
+  }
+  if (tx.getId() !== txid)
+    throw new HistoryUnavailable('SYS transaction ID mismatch');
+  return tx;
+}
+
+function markerVout(tx: Transaction, genesis: string): number | undefined {
+  const script = Buffer.from(tx.outs.at(-1)?.script ?? []);
+  if (
+    tx.version !== 2 ||
+    script.length !== 26 ||
+    script.readUInt16BE(0) !== 0x6a18 ||
+    script.toString('ascii', 2, 6) !== 'PSR1'
+  )
+    return;
+  const vout = script.readUInt32LE(6);
+  return readPaymentSuccessor(tx, { txid: tx.getId(), vout }, genesis)
+    ?.changeVout;
+}
+
+function matchingRow(rows: unknown, output: VerifiedCompactOutput) {
+  if (!Array.isArray(rows))
+    throw new HistoryUnavailable('Invalid SYS successor funding response');
+  const matches = rows.filter(
+    (row) => row?.txid === output.txid && row.vout === output.vout
+  );
+  if (matches.length > 1)
+    throw new HistoryUnavailable('Duplicate SYS successor funding');
+  const row = matches[0];
+  if (!row || row.assetInfo != null) return;
+  if (
+    row.value !== output.value ||
+    !Number.isSafeInteger(row.confirmations) ||
+    row.confirmations < 0 ||
+    (row.address !== undefined && row.address !== output.address)
+  )
+    throw new HistoryUnavailable('SYS successor funding mismatch');
+  return row;
+}
+
+export function createCompactDiscovery(
+  genesis: string,
+  hrp: string,
+  descriptors: () => string[],
+  fetchJson: JsonRead,
+  assertCurrent: () => void,
+  checkedTip: () => Promise<{ hash: string; height: number } | undefined>,
+  scopeKey: string
+) {
+  const index = historyIndex(scopeKey);
+  let complete = false;
+  let started = false;
+  let available = new Map<string, VerifiedCompactOutput>();
+  let balance = { confirmedUnits: '0', pendingDeltaUnits: '0' };
+
+  async function read(path: string) {
+    try {
+      return await fetchJson(path);
+    } catch {
+      assertCurrent();
+      throw new HistoryUnavailable('SYS change history is unavailable');
+    }
+  }
+
+  function addressFor(output: UtxoCompactOutput) {
+    if (
+      output.genesisHash !== genesis ||
+      !id.test(output.txid) ||
+      !Number.isSafeInteger(output.vout) ||
+      output.vout < 0 ||
+      output.vout >= 0xffffffff ||
+      !/^[0-9a-f]{96}$/.test(output.publicKey) ||
+      !/^5220[0-9a-f]{64}$/.test(output.script)
+    )
+      throw Error('Invalid SYS successor identity');
+    return sentryP2MRAddress(output.script.slice(4), hrp);
+  }
+
+  function validate(output: VerifiedCompactOutput) {
+    if (
+      output.address !== addressFor(output) ||
+      (output.origin
+        ? !id.test(output.origin.txid) ||
+          !Number.isSafeInteger(output.origin.vout) ||
+          output.origin.vout < 1 ||
+          output.origin.vout >= 0xffffffff ||
+          point(output.origin) === point(output)
+        : output.vout < 1) ||
+      typeof output.value !== 'string' ||
+      !amount.test(output.value) ||
+      BigInt(output.value) <= BigInt(0) ||
+      BigInt(output.value) > BigInt('18446744073709551615')
+    )
+      throw Error('Invalid SYS successor');
+  }
+
+  async function proof(
+    output: VerifiedCompactOutput,
+    origin: Point,
+    check: () => void
+  ): Promise<Proof> {
+    const detail = await read('/api/v2/tx/' + origin.txid);
+    check();
+    const tx = rawTransaction(detail, origin.txid);
+    if (
+      markerVout(tx, genesis) !== origin.vout ||
+      Buffer.from(tx.outs[origin.vout]!.script).toString('hex') !==
+        output.script
+    )
+      throw new HistoryUnavailable('Invalid SYS change origin');
+    return { hex: detail.hex, vout: origin.vout };
+  }
+
+  async function settle(output: VerifiedCompactOutput, check: () => void) {
+    // Two transactions can prove an address was emptied. A larger history can
+    // contain later deposits, so continue checking the UTXO sets for it.
+    const pair = index.cursors.get('/api/v2/address/' + output.address)?.pair;
+    if (!pair?.includes(output.txid)) return;
+    const detail = await read('/api/v2/tx/' + output.txid + '?spending=true');
+    check();
+    const spendingId = detail?.vout?.[output.vout]?.spentTxId;
+    if (
+      detail?.txid === output.txid &&
+      typeof spendingId === 'string' &&
+      pair.includes(spendingId) &&
+      index.seen.has(spendingId) &&
+      typeof detail.hex === 'string' &&
+      rawTransaction(detail, output.txid).outs.filter(
+        (o) => Buffer.from(o.script).toString('hex') === output.script
+      ).length === 1
+    ) {
+      const spender = await read('/api/v2/tx/' + spendingId);
+      check();
+      const spendingTx = spender && rawTransaction(spender, spendingId);
+      if (
+        spender &&
+        Number.isSafeInteger(spender.confirmations) &&
+        spender.confirmations > 0 &&
+        id.test(spender.blockHash) &&
+        Number.isSafeInteger(spender.blockHeight) &&
+        spender.blockHeight > 0 &&
+        spender.blockHeight <= index.tip!.height &&
+        !spendingTx.outs.some(
+          (o: Transaction['outs'][number]) =>
+            Buffer.from(o.script).toString('hex') === output.script
+        ) &&
+        spendingTx.ins.some(
+          (input: Transaction['ins'][number]) =>
+            input.index === output.vout &&
+            Buffer.from(input.hash).reverse().toString('hex') === output.txid
+        ) &&
+        (await read('/api/v2/block-index/' + spender.blockHeight))
+          ?.blockHash === spender.blockHash
+      ) {
+        check();
+        index.settled.add(output.address);
+      }
+    }
+  }
+
+  async function refreshOutputs(check: () => void) {
+    const owned = new Map<string, VerifiedCompactOutput>();
+    const outputs: Funding[] = [];
+    const addresses = new Map(
+      Array.from(index.found.values(), (o) => [o.address, o])
+    );
+    // All amounts are taken from the actual funding transaction. The original
+    // marker provides the key derivation for a later refund to this address.
+    const parents = new Map<string, { hex: string; tx: Transaction }>();
+    const confirmed = new Map<string, bigint>();
+    let spendable = BigInt(0);
+    for (const [address, source] of addresses) {
+      if (index.settled.has(address)) continue;
+      const path = '/api/v2/utxo/' + address;
+      const current = await read(path);
+      const onChain = await read(path + '?confirmed=true');
+      check();
+      if (!Array.isArray(current) || !Array.isArray(onChain))
+        throw new HistoryUnavailable('Invalid SYS successor funding response');
+      if (!current.length && !onChain.length) {
+        await settle(source, check);
+        continue;
+      }
+      let originProof: Proof | undefined;
+      for (const [rows, confirmedOnly] of [
+        [current, false],
+        [onChain, true],
+      ] as const) {
+        const seen = new Set<string>();
+        for (const row of rows) {
+          if (row?.assetInfo != null || row?.value === '0') continue;
+          if (
+            !row ||
+            !id.test(row.txid) ||
+            !Number.isSafeInteger(row.vout) ||
+            row.vout < 0 ||
+            !Number.isSafeInteger(row.confirmations) ||
+            row.confirmations < (confirmedOnly ? 1 : 0) ||
+            (row.address !== undefined && row.address !== address)
+          )
+            throw new HistoryUnavailable('Invalid SYS successor funding');
+          const key = point(row);
+          if (seen.has(key))
+            throw new HistoryUnavailable('Duplicate SYS successor funding');
+          seen.add(key);
+          let parent = parents.get(row.txid);
+          if (!parent) {
+            const detail = await read('/api/v2/tx/' + row.txid);
+            check();
+            parent = { tx: rawTransaction(detail, row.txid), hex: detail.hex };
+            parents.set(row.txid, parent);
+          }
+          const actual = parent.tx.outs[row.vout];
+          if (
+            !actual ||
+            actual.value <= BigInt(0) ||
+            String(actual.value) !== row.value ||
+            Buffer.from(actual.script).toString('hex') !== source.script
+          )
+            throw new HistoryUnavailable('SYS successor output mismatch');
+          if (confirmedOnly) {
+            confirmed.set(key, actual.value);
+            continue;
+          }
+          const exact = index.found.get(key);
+          const origin = exact
+            ? undefined
+            : Object.freeze({ txid: source.txid, vout: source.vout });
+          const output = Object.freeze({
+            ...source,
+            txid: row.txid,
+            vout: row.vout,
+            value: row.value,
+            ...(origin && { origin }),
+          });
+          if (owned.has(key))
+            throw new HistoryUnavailable('Duplicate SYS successor funding');
+          owned.set(key, output);
+          if (origin && !originProof)
+            originProof = await proof(output, origin, check);
+          outputs.push({
+            txid: row.txid,
+            vout: row.vout,
+            hex: parent.hex,
+            confirmations: row.confirmations,
+            ...(origin && { origin: originProof! }),
+          });
+          spendable += actual.value;
+        }
+      }
+    }
+    check();
+    available = owned;
+    const confirmedUnits = [...confirmed.values()].reduce(
+      (a, b) => a + b,
+      BigInt(0)
+    );
+    balance = {
+      confirmedUnits: String(confirmedUnits),
+      pendingDeltaUnits: String(spendable - confirmedUnits),
+    };
+    return outputs;
+  }
+
+  return {
+    paymentSuccessorAddresses() {
+      if (!complete) throw recoveryPending();
+      return [
+        ...new Set(
+          Array.from(index.found.values(), (output) => output.address)
+        ),
+      ];
+    },
+    paymentSuccessors: () => Array.from(available.values()),
+    compactDiscoveryPending: () => started && !complete,
+    successorBalance() {
+      if (!complete) throw recoveryPending();
+      return { ...balance };
+    },
+    async getPaymentSuccessorOrigin(txid: string, vout: number) {
+      assertCurrent();
+      const output = available.get(point({ txid, vout }));
+      return output?.origin && proof(output, output.origin, assertCurrent);
+    },
+    ownsScript: (script: string) =>
+      Array.from(available.values()).some((output) => output.script === script),
+    authorizeReviewedPaymentSuccessors(
+      outputs: readonly VerifiedCompactOutput[]
+    ) {
+      assertCurrent();
+      if (outputs.length > 252) throw Error('Too many reviewed SYS successors');
+      for (const output of outputs) {
+        validate(output);
+        available.set(
+          point(output),
+          Object.freeze({
+            ...output,
+            ...(output.origin && {
+              origin: Object.freeze({ ...output.origin }),
+            }),
+          })
+        );
+      }
+    },
+    async freshReviewedPoints(requested: readonly string[]) {
+      const points: string[] = [];
+      for (const key of new Set(requested)) {
+        const output = available.get(key);
+        if (!output) continue;
+        const rows = await read('/api/v2/utxo/' + output.address);
+        assertCurrent();
+        if (matchingRow(rows, output)) points.push(key);
+      }
+      return points;
+    },
+    async observeCompactOutput(
+      output: UtxoCompactOutput
+    ): Promise<'confirmed' | 'orphaned' | 'unknown'> {
+      const address = addressFor(output);
+      const tip = await checkedTip();
+      assertCurrent();
+      if (!tip) return 'unknown';
+      const detail = await read('/api/v2/tx/' + output.txid);
+      assertCurrent();
+      if (!detail) return 'unknown';
+      const tx = rawTransaction(detail, output.txid);
+      const vout = tx.outs[output.vout];
+      if (
+        !vout ||
+        Buffer.from(vout.script).toString('hex') !== output.script ||
+        markerVout(tx, genesis) !== output.vout
+      )
+        return 'orphaned';
+      if (
+        !Number.isSafeInteger(detail.confirmations) ||
+        detail.confirmations <= 0 ||
+        !id.test(detail.blockHash) ||
+        !Number.isSafeInteger(detail.blockHeight) ||
+        detail.blockHeight <= 0 ||
+        detail.blockHeight > tip.height
+      )
+        return 'unknown';
+      const rows = await read('/api/v2/utxo/' + address);
+      const current = await read('/api/v2/block-index/' + detail.blockHeight);
+      assertCurrent();
+      if (!current || !id.test(current.blockHash)) return 'unknown';
+      if (current.blockHash !== detail.blockHash) return 'orphaned';
+      if (!Array.isArray(rows)) return 'unknown';
+      const row = matchingRow(rows, {
+        ...output,
+        address,
+        value: String(vout.value),
+      });
+      return row && row.confirmations > 0 && row.height === detail.blockHeight
+        ? 'confirmed'
+        : 'unknown';
+    },
+    async discoverCompactOutputs(
+      derive: Derive,
+      guard: () => void = assertCurrent
+    ) {
+      const check = () => {
+        assertCurrent();
+        guard();
+      };
+      check();
+      started = true;
+      // A balance poll and a quote can open together. Each keeps its own guard
+      // and never publishes or advances another borrower's unfinished scan.
+      const previous = index.scan;
+      let release!: () => void;
+      index.scan = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      try {
+        await previous;
+        check();
+        const tip = await checkedTip();
+        check();
+        if (!tip)
+          throw Error('Public SYS change requires the active indexed network');
+        if (index.tip && index.tip.hash !== tip.hash) {
+          const previous = await read(
+            '/api/v2/block-index/' + index.tip.height
+          );
+          check();
+          if (previous?.blockHash !== index.tip.hash) {
+            index.cursors.clear();
+            index.checked.clear();
+            index.settled.clear();
+          }
+        }
+        index.tip = tip;
+        let detailBudget = 32,
+          pageBudget = 64;
+        complete = false;
+        const paths = new Set(
+          descriptors().map((d) => '/api/v2/xpub/' + encodeURIComponent(d))
+        );
+        const addresses = new Map(
+          Array.from(index.found.values(), (o) => [
+            '/api/v2/address/' + o.address,
+            o.address,
+          ])
+        );
+        for (const path of addresses.keys()) paths.add(path);
+        for (const path of paths) {
+          if (index.checked.has(path)) continue;
+          let page = 1,
+            cursor = index.cursors.get(path);
+          while (pageBudget > 0) {
+            --pageBudget;
+            const summary = await read(
+              path + '?details=txids&page=' + page + '&pageSize=' + pageSize
+            );
+            check();
+            if (
+              summary &&
+              !summary.error &&
+              summary.txs === 0 &&
+              summary.unconfirmedTxs === 0 &&
+              (summary.txids === undefined ||
+                (Array.isArray(summary.txids) && !summary.txids.length))
+            ) {
+              index.cursors.set(path, { head: '', next: 0 });
+              index.checked.add(path);
+              break;
+            }
+            if (
+              !summary ||
+              summary.error ||
+              !Number.isSafeInteger(summary.totalPages) ||
+              summary.totalPages < -1 ||
+              summary.page !== page ||
+              !Array.isArray(summary.txids) ||
+              summary.txids.length > pageSize ||
+              !summary.txids.every(
+                (value: unknown) => typeof value === 'string' && id.test(value)
+              )
+            )
+              throw new HistoryUnavailable('Invalid SYS successor history');
+            if (page === 1) {
+              const head =
+                summary.txids.join(',') +
+                ':' +
+                summary.totalPages +
+                ':' +
+                summary.txs +
+                ':' +
+                summary.unconfirmedTxs;
+              if (cursor?.head === head && !cursor.next) {
+                index.checked.add(path);
+                break;
+              }
+              if (cursor?.head !== head) {
+                const address = addresses.get(path);
+                if (address) index.settled.delete(address);
+                cursor = {
+                  head,
+                  next: 1,
+                  ...(summary.totalPages === 1 &&
+                    summary.txids.length === 2 && { pair: [...summary.txids] }),
+                };
+                index.cursors.set(path, cursor);
+              }
+              if (cursor.next > 1) {
+                page = cursor.next;
+                continue;
+              }
+            }
+            for (const txid of summary.txids) {
+              if (index.seen.has(txid)) continue;
+              if (detailBudget === 0) break;
+              --detailBudget;
+              const detail = await read('/api/v2/tx/' + txid);
+              check();
+              const tx = rawTransaction(detail, txid);
+              const vout = markerVout(tx, genesis);
+              if (vout !== undefined) {
+                const found = await derive(detail.hex, vout);
+                check();
+                if (found) {
+                  validate(found);
+                  if (
+                    found.origin ||
+                    found.txid !== txid ||
+                    found.vout !== vout ||
+                    found.value !== String(tx.outs[vout]!.value) ||
+                    found.script !==
+                      Buffer.from(tx.outs[vout]!.script).toString('hex')
+                  )
+                    throw Error('SYS successor output mismatch');
+                  index.found.set(point(found), Object.freeze({ ...found }));
+                  const path = '/api/v2/address/' + found.address;
+                  paths.add(path);
+                  addresses.set(path, found.address);
+                }
+              }
+              index.seen.add(txid);
+              if (index.seen.size > 16384)
+                index.seen.delete(index.seen.values().next().value!);
+            }
+            if (summary.txids.some((txid: string) => !index.seen.has(txid)))
+              break;
+            if (
+              summary.totalPages === -1
+                ? summary.txids.length < pageSize
+                : page >= summary.totalPages
+            ) {
+              cursor!.next = 0;
+              index.checked.add(path);
+              break;
+            }
+            if (!summary.txids.length)
+              throw new HistoryUnavailable(
+                'Incomplete SYS successor history page'
+              );
+            cursor!.next = ++page;
+          }
+          if (!pageBudget) break;
+        }
+        complete = Array.from(paths).every((path) => index.checked.has(path));
+        if (complete) index.checked.clear();
+        return await refreshOutputs(check);
+      } catch (error) {
+        check();
+        if (!(error instanceof HistoryUnavailable)) throw error;
+        // Independent HD funding remains usable while the indexer is unavailable.
+        // The balance and a quote that needs these coins ask the caller to refresh.
+        complete = false;
+        available.clear();
+        return [];
+      } finally {
+        release();
+      }
+    },
+  };
+}
+
+/** A sweep must wait for every known change source before computing its recipient amount. */
+export function completePaymentHistoryForSweep<
+  T extends Pick<
+    ReturnType<typeof createCompactDiscovery>,
+    'discoverCompactOutputs' | 'compactDiscoveryPending'
+  >
+>(read: T) {
+  return {
+    ...read,
+    async discoverCompactOutputs(derive: Derive, guard?: () => void) {
+      const outputs = await read.discoverCompactOutputs(derive, guard);
+      if (read.compactDiscoveryPending()) throw recoveryPending();
+      return outputs;
+    },
+  };
+}

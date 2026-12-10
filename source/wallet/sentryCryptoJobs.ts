@@ -33,6 +33,8 @@ export type SentryCryptoJob =
   | {
       digest: string;
       domain?: 'private-zksys';
+      expectedPublicKey?: string;
+      reservedSlot?: 0;
       secretKey: string;
       type: 'signRegtestShrincsPayment';
     }

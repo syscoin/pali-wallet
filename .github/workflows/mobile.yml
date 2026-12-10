@@ -127,10 +127,6 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
-      - name: Exercise regtest creation, offline backup and signed payment
-        env:
-          EXPO_PUBLIC_PALI_SHRINCS_REGTEST: '1'
-        run: node --import ./scripts/register-shared-test-dependencies.mjs --test --test-name-pattern='native P2MR creation|opt-in native HD wallet' tests/utxoSend.integration.test.ts
       # These validate the platform dependency graphs, not native binaries or
       # device custody. Actual native custody is checked by its separate workflow.
       - run: npx --no-install expo export --platform android --max-workers 2 --output-dir dist-android

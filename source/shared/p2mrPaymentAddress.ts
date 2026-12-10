@@ -1,6 +1,7 @@
 import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
 import { bech32m } from 'bech32';
 
+import { usesRegtestPaymentFixture } from './p2mrPublication.ts';
 import { SENTRY_NETWORKS } from './sentryNetworks.ts';
 
 export const REGTEST_SHRINCS_GENESIS =
@@ -26,15 +27,15 @@ export const p2mrPaymentNetwork = (network?: {
     ? 'testnet'
     : network?.chainId === 31337 &&
       network.slip44 === 1 &&
-      process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
+      usesRegtestPaymentFixture()
     ? 'regtest'
     : undefined;
 
 export type PaymentNetwork = keyof typeof paymentNetworks;
 
 type PaymentStatusScope = Readonly<{
-  kind?: string;
   chainId: number;
+  kind?: string;
   slip44: number;
   url: string;
 }>;
@@ -114,7 +115,11 @@ export function ownsCachedPaymentScript(
   return [account.xpub, ...(account.paymentWatchPages ?? [])].some(
     (descriptor) => {
       const { genesisHash, encoding } = p2mrPaymentParameters(network);
-      const page = parsePaymentWindow(descriptor, genesisHash, encoding.bech32Hrp);
+      const page = parsePaymentWindow(
+        descriptor,
+        genesisHash,
+        encoding.bech32Hrp
+      );
       return [...page.receive, ...page.change].some(
         (child) => child.root === root
       );
@@ -136,7 +141,11 @@ export async function readPaymentWindowBalance(
   for (const descriptor of new Set(descriptors)) {
     check();
     const { genesisHash, encoding } = p2mrPaymentParameters(network);
-    const window = parsePaymentWindow(descriptor, genesisHash, encoding.bech32Hrp);
+    const window = parsePaymentWindow(
+      descriptor,
+      genesisHash,
+      encoding.bech32Hrp
+    );
     for (const child of [...window.receive, ...window.change]) {
       if (roots.has(child.root))
         throw new Error('Overlapping HD payment windows');

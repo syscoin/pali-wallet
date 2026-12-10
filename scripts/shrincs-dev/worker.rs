@@ -45,7 +45,8 @@ pub extern "C" fn run_payment(want_signature: u32, domain: u32) -> bool {
         let keys = keygen(&r.seed, Structure::unbalanced(8));
         r.seed.fill(0);
         let Some((sk, pk)) = keys else { return false };
-        // Owner compact jobs bind the reserved public key before using the leaf.
+        // Bind the host's durable reservation to the exact derived signing key before using index zero.
+        if want_signature == 2 && (domain != 0 || r.public != pk) { return false; }
         if want_signature == 3 && (domain != 2 || r.public != pk) { return false; }
         r.public = pk;
         match want_signature {

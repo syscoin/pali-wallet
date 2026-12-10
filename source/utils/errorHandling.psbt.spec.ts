@@ -34,6 +34,11 @@ describe('PSBT signing errors', () => {
       new Error('Wallet signing context changed'),
       'transactions.psbtSigningContextChanged',
     ],
+    [{ code: 'PAYMENT_HISTORY_PENDING' }, 'send.paymentHistoryPending'],
+    [
+      new Error('Checking SYS change history. Refresh to continue.'),
+      'send.paymentHistoryPending',
+    ],
     [{ code: 'UTXO_NETWORK_CATCHING_UP' }, 'send.networkCatchingUp'],
     [
       new Error(

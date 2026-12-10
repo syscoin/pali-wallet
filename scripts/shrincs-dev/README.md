@@ -106,16 +106,7 @@ The extension and mobile payment workers use the same pinned SHA256 upstream
 source. Run `sh scripts/shrincs-dev/build-worker.sh` to regenerate their
 embedded WASM with Rust 1.97.1 and the wasm32-unknown-unknown target. The
 worker derives the 48-byte public key from a 48-byte seed using depth 8. It
-signs the P2MR digest using the official 5777-byte fallback for portable accounts, verifies the signature and wipes the WASM memory after each job. Backups and seed-derived
-accounts can exist on several devices, so seed-based signing always uses the fallback. Fresh random enrollment can instead retain an original-session signer that consumes up to three leaves. Regtest creation, receive publication and signing require
-the selected endpoint to report active SHRINCS rules for the next block.
-
-For normal wallet testing, set `EXPO_PUBLIC_PALI_SHRINCS_REGTEST=1` before
-building an unpacked MV3 extension or an Expo native development binary.
-These builds use a separate extension ID or native application identifier.
-The test-coin registration is Syscoin regtest at `http://127.0.0.1:9130/`.
-Set its endpoint to your development Blockbook in the network editor if needed.
-The regular build uses Tanenbaum for that SLIP-44 account group.
+signs and verifies payment digests and wipes WASM memory after each job. Ordinary Send uses the registered Syscoin mainnet or Tanenbaum endpoint. See [compact SYS change tests](p2mr-compact-wallet.md) for phrase recovery, confirmation and one-use signing coverage. The private regtest vectors below are offline developer fixtures.
 
 The development harness's `--private-block-vectors` option prints the two
 metered owner payments with the parent and post-state roots, account reads

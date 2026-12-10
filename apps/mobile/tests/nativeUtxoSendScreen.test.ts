@@ -156,6 +156,19 @@ for (const failure of ['DEVICE_UNLOCK_UNAVAILABLE', 'CANCELLED']) test(`${failur
   } finally { f.close(); }
 });
 
+test('an incomplete restored wallet history leaves the draft ready to retry', async () => {
+  const f = fixture();
+  try {
+    f.render(); await tick();
+    f.edit('Recipient address', 'bc1qfixture'); f.press('MAX');
+    f.failPreparation(Object.assign(new Error(), { code: 'PAYMENT_HISTORY_PENDING' }));
+    f.review(); await tick();
+    assert(all(f.render()).some(node => node.props.title === nativeTranslationFixture.nativeI18n.t('send.paymentHistoryPending') ||
+      node.children.includes(nativeTranslationFixture.nativeI18n.t('send.paymentHistoryPending'))));
+    assert.equal(f.signatures(), 0);
+  } finally { f.close(); }
+});
+
 for (const txid of ['ab'.repeat(32), undefined]) test(`MAX opens Activity for uncertain funds with ${txid ? 'one prior transaction' : 'multiple prior transactions'}`, async () => {
   const f = fixture();
   try {

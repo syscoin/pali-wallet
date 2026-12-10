@@ -79,7 +79,7 @@ export function NativeAccounts({
   controller,
   onBack,
   onImport,
-  p2mrAvailable, freshRegtest,
+  p2mrAvailable,
   onLedger,
   onTrezor,
   networkLabel = 'EVM',
@@ -92,7 +92,7 @@ export function NativeAccounts({
   legacyEvmAvailable?: boolean;
   onBack(): void;
   onImport?(): void;
-  p2mrAvailable?: boolean; freshRegtest?:boolean;
+  p2mrAvailable?: boolean;
   onLedger?(): void;
   onTrezor?(): void;
 }) {
@@ -101,6 +101,7 @@ export function NativeAccounts({
   const [evmType, setEvmType] = useState<'pq' | 'legacy'>('pq');
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
+  const [legacyIndex, setLegacyIndex] = useState('0');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [removeAcknowledged, setRemoveAcknowledged] = useState(false);
@@ -143,10 +144,9 @@ export function NativeAccounts({
   const { canShow: mayShowAddress } = useNativeP2MRPublication(savedAddress, JSON.stringify([snapshot?.revision, controller.getContextRevision(), form?.kind]), controller.getP2MRPaymentActive);
   const showPaymentTypes = p2mrAvailable && form?.kind === 'create';
   const checkActivation = useCallback(async (signal: AbortSignal) => {
-    if (!freshRegtest) return false;
     if (!controller.getP2MRPaymentActive) throw new Error('NOT_READY');
     return controller.getP2MRPaymentActive(signal);
-  }, [controller, freshRegtest]);
+  }, [controller]);
   const payment = usePaymentAccountType(
     showPaymentTypes ? JSON.stringify([form.catalogueRevision, snapshot?.active.networkId]) : undefined,
     checkActivation
@@ -186,6 +186,7 @@ export function NativeAccounts({
     setError('');
     setAdding(false);
     setName(value.label);
+    setLegacyIndex('0');
     setEvmType('pq');
     setRemoveAcknowledged(false);
     formScope.current = { catalogue: snapshot, contextRevision: controller.getContextRevision() };
@@ -237,10 +238,13 @@ export function NativeAccounts({
       }
     }
   };
+  const recoveringLegacy = showPaymentTypes && payment.type === 'ecdsa';
+  const accountIndex = /^(0|[1-9][0-9]{0,9})$/.test(legacyIndex) && Number(legacyIndex) < 0x80000000
+    ? Number(legacyIndex) : undefined;
   const submit = () => {
     if (
       !form ||
-      busy ||
+      busy || (recoveringLegacy && accountIndex === undefined) ||
       (framesRequired && form.kind === 'create' && (!legacyEvmAvailable || evmType !== 'legacy')) ||
       (form.kind === 'create' && !framesRequired && !payment.type) ||
       (form.kind === 'remove' &&
@@ -249,6 +253,7 @@ export function NativeAccounts({
     )
       return;
     const request: NativeAccountRequest =
+      recoveringLegacy && accountIndex !== undefined ? { kind: 'restore-legacy-syscoin', index: accountIndex, label: name.trim() } :
       form.kind === 'create'
         ? { kind: framesRequired ? 'create-legacy-evm' : 'create', label: name.trim() }
         : form.kind === 'remove'
@@ -259,7 +264,8 @@ export function NativeAccounts({
   const field = (
     title: string,
     value: string,
-    change: (text: string) => void
+    change: (text: string) => void,
+    numeric = false
   ) => (
     <View style={s.field}>
       <Text style={s.label}>{title}</Text>
@@ -268,7 +274,8 @@ export function NativeAccounts({
         value={value}
         onChangeText={change}
         editable={!busy}
-        maxLength={64}
+        maxLength={numeric ? 10 : 64}
+        keyboardType={numeric ? 'number-pad' : 'default'}
         autoCapitalize="none"
         autoCorrect={false}
         spellCheck={false}
@@ -358,8 +365,7 @@ export function NativeAccounts({
               </IdlePressable>
               <View style={s.actions}>
                 {p2mrAvailable && account.id === snapshot.active.accountId &&
-                  ((account.type === 'HDAccount' && account.paymentProfile) ||
-                    (freshRegtest && account.type === 'Imported' && p2mrAddressChain(account.address))) &&
+                  (account.type === 'HDAccount' && account.paymentProfile) &&
                   <Button title={t('header.refresh')} onPress={() => void run(
                     {kind: 'refresh-payment', id: account.id}, controller.getContextRevision(), snapshot.revision)} />}
                 <IconButton
@@ -412,13 +418,13 @@ export function NativeAccounts({
             form ? (
               <Button
                 title={
-                  form.kind === 'create' ? t('mobile.accounts.create')
+                  recoveringLegacy ? t('settings.recoverLegacySyscoinAccount') : form.kind === 'create' ? t('mobile.accounts.create')
                     : form.kind === 'remove'
                     ? t('mobile.accounts.removeDevice')
                     : t('mobile.accounts.saveName')
                 }
                 disabled={
-                  busy ||
+                  busy || (recoveringLegacy && accountIndex === undefined) ||
                   (form.kind === 'create' && (framesRequired ? evmType !== 'legacy' : !payment.type)) ||
                   (form.kind !== 'remove' && !name.trim()) ||
                   (form.kind === 'remove' &&
@@ -500,8 +506,15 @@ export function NativeAccounts({
                   </Card>}
                   {showPaymentTypes && <Card style={s.identity}>
                     <Text style={s.label}>{t('settings.paymentAccountType')}</Text>
-                    <Text>{t('settings.p2mrRecommended')}</Text>
-                    {payment.activation !== 'active' && <Text accessibilityLiveRegion="polite" style={styles.muted}>
+                    {(['p2mr', 'ecdsa'] as const).map(type => {
+                      const label = t(type === 'p2mr' ? 'settings.p2mrRecommended' : 'settings.recoverLegacySyscoinAccount');
+                      return <IdlePressable key={type} accessibilityRole="radio" accessibilityLabel={label}
+                        accessibilityState={{checked: payment.type === type}} onPress={() => payment.select(type)} style={s.choice}>
+                        <Text>{payment.type === type ? '◉' : '○'} {label}</Text>
+                      </IdlePressable>;
+                    })}
+                    {recoveringLegacy && field(t('settings.legacySyscoinAccountIndex'), legacyIndex, setLegacyIndex, true)}
+                    {payment.type === 'p2mr' && payment.activation !== 'active' && <Text accessibilityLiveRegion="polite" style={styles.muted}>
                       {t(payment.activation === 'checking' ? 'buttons.loading' :
                         payment.activation === 'inactive' ? 'settings.p2mrInactive' : 'settings.p2mrAvailabilityUnknown')}
                     </Text>}

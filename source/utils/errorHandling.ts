@@ -235,6 +235,13 @@ export const handleTransactionError = (
     return true;
   }
   if (
+    error?.code === 'PAYMENT_HISTORY_PENDING' ||
+    error?.message === 'Checking SYS change history. Refresh to continue.'
+  ) {
+    alert.error(t('send.paymentHistoryPending'));
+    return true;
+  }
+  if (
     error?.code === 'UTXO_NETWORK_CATCHING_UP' ||
     error?.message === WALLET_NETWORK_CATCHING_UP_MESSAGE
   ) {

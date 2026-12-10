@@ -881,3 +881,23 @@ test('a local-only pending send becomes confirmed on the ordinary foreground pol
     assert.equal(f.calls.length, count);
   } finally { model.dispose(); }
 });
+
+test('restored SYS activity merges a spend funded solely by verified change and deduplicates the original payment', async () => {
+  const network = getUtxoNetwork('syscoin');
+  const descriptor = ['p2mrw1', network.genesisHash, '0', '0', '11'.repeat(32), '22'.repeat(32)].join(':');
+  const secondWindow = ['p2mrw1', network.genesisHash, '1', '1', '44'.repeat(32), '55'.repeat(32)].join(':');
+  const address = parseUtxoPublicIdentifier(descriptor.replace('11'.repeat(32), '44'.repeat(32)), network).address;
+  const change = parseUtxoPublicIdentifier(descriptor.replace('11'.repeat(32), '33'.repeat(32)), network).address;
+  const f = fixture({ network: 'syscoin', count: 1, replace(path, value) {
+    if (!value.transactions) return value;
+    if (path.includes(encodeURIComponent(secondWindow))) return {...value, txs: 0, transactions: []};
+    const original = {...tx(ID(10)), addressValueIn: '0', addressValueOut: '50'};
+    const spend = {...tx(ID(11)), addressValueIn: '50', addressValueOut: '0', blockHeight: 191};
+    return {...value, transactions: path.includes('/address/') ? [original, spend] :
+      [{...original, addressValueIn: '100', addressValueOut: '0'}]};
+  }});
+  const result = await read(f, 1, {context: {...owner, networkId: 'syscoin', address}, identifier: descriptor,
+    isAccount: true, paymentWatchPages: [secondWindow], readPaymentSuccessorAddresses: async () => [change, change]});
+  assert.deepEqual(result.rows.map(row => [row.txid, row.netUnits]), [[ID(11), '-50'], [ID(10), '-50']]);
+  assert.equal(f.calls.filter(path => path.startsWith('/api/v2/address/' + change)).length, 1);
+});

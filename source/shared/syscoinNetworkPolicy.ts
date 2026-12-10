@@ -121,11 +121,7 @@ export function isSupportedSyscoinNetwork(
     const chain = network.utxoBackendChain ?? network.backendChain;
     return (
       (id === 57 && network.slip44 === 57 && chain === 'main') ||
-      (id === 5700 && network.slip44 === 1 && chain === 'test') ||
-      (process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' &&
-        id === 31337 &&
-        network.slip44 === 1 &&
-        chain === 'regtest')
+      (id === 5700 && network.slip44 === 1 && chain === 'test')
     );
   }
   return getPqFrameLaunchNetworkMode(network) !== 'unsupported';

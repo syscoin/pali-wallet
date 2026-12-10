@@ -20,7 +20,7 @@ const CreateAccount = () => {
   const [address, setAddress] = useState<string | undefined>();
   const [loading, setLoading] = useState<boolean>(false);
   const [accountName, setAccountName] = useState<string>('');
-  const [legacyIndex, setLegacyIndex] = useState('');
+  const [legacyIndex, setLegacyIndex] = useState('0');
   const [error, setError] = useState<string>('');
   const creationPending = useRef(false);
   const { t } = useTranslation();

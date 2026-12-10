@@ -1,3 +1,4 @@
+import { nativeCompactStore } from '../custody/nativeCompactStore.ts';
 import { bindRegtestShrincsPublicKey } from '../../../../source/wallet/p2mrPaymentSigner.ts';
 import { nativeActivityNotifications } from '../notifications/service';
 import { parseNativeAccountId } from '../custody/accountIdentity';
@@ -96,6 +97,8 @@ function factory(onStorageOpened?: (storage: OpenWalletStorage) => void, assertA
     isAuthenticationActive: isNativeCredentialPromptActive,
     deriveSentryPublicKey: createNativeSentryPublicKeyDeriver(),
     runSentryCrypto: createNativeSentryCryptoExecutor(),
+    compactPaymentStore: nativeCompactStore('sys-payment-v1.'),
+    paymentWatchStore: nativeCompactStore('sys-payment-watch-v1.'),
     trezorSessions,
     async createLedgerTransport(owner) {
       const { createNativeLedgerTransport } = await import('../hardware/ledgerTransport.native');
@@ -485,7 +488,7 @@ export function createNativeWalletControllers() {
         throw new CustodyOperationError('CANCELLED');
       }
     };
-    const assertCurrent = () => { assertBindingCurrent(); return assertOwner(); };
+    const assertCurrent = () => { assertBindingCurrent(); assertSynchronousEvmFeeGuard(assertOwner); };
     async function observeFailure<T>(action: () => Promise<T>): Promise<T> {
       try { return await action(); }
       catch (cause) {

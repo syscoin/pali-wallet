@@ -1,5 +1,5 @@
 import { Wallet } from 'ethers/wallet';
-import { captureNativePublicSessionRecord, nativePublicRecordDomains, NATIVE_PUBLIC_SESSION_KEY } from '../src/custody/publicSession.ts';
+import { captureNativePublicSessionRecord, createNativePublicSessionRecord, nativePublicSessionSlhStates, nativePublicRecordDomains, NATIVE_PUBLIC_SESSION_KEY } from '../src/custody/publicSession.ts';
 import { serializePreparedEvmTransaction } from '@sidhujag/sysweb3-keyring/cjs/transactions/evm-envelope.js';
 import { createTrezorSessions } from '../src/hardware/trezorSessions.ts';
 import type { NativeTrezorClient } from '../src/hardware/trezorHost.ts';
@@ -10,7 +10,7 @@ import { createTestCredentialRecordKeyring, withTestCredentialOperation } from '
 import { createSlhDsaProfileStateCrypto } from '../../../source/wallet/slhDsaStateCrypto.ts';
 import { qualifyNativeHdAccounts } from '../qualification/hd-accounts.ts';
 import { createTestCredentialPort } from './fixtures/credential.ts';
-import type { NativeCredentialPort } from '../src/custody/credentialVault.ts';
+import { createNativeCredentialVault, type NativeCredentialPort } from '../src/custody/credentialVault.ts';
 import { normalizeSmartAccountModuleRequest } from '../../../source/shared/smartAccountModuleRequest.ts';
 import { nativeSmartTrezorDevice } from './nativeSmartTrezorDevice.ts';
 import { nonSuiteSigningHandoff } from './nonSuiteSigningHandoff.ts';
@@ -33,7 +33,7 @@ import { createDappSigningApproval } from '../../../source/wallet/dappSigningApp
 import { decodeNftSafeTransferData } from '../../../source/shared/nftTransfer.ts';
 import { decodeErc20Transfer } from '../../../source/shared/erc20.ts';
 import { getSmartAccountUserOpHash } from '../../../source/utils/smartAccount/userOperationHash.ts';
-import { encodeEcdsaValidatorInitData, encodeSmartAccountValidatorNonceKey, getConfiguredAuthenticatorAddress } from '../../../source/utils/smartAccount/account.ts';
+import { encodeEcdsaValidatorInitData, encodeSmartAccountValidatorNonceKey, getPaliSmartAccountDescriptor, getConfiguredAuthenticatorAddress } from '../../../source/utils/smartAccount/account.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -53,14 +53,16 @@ import { SqliteWalletStorage } from '../src/storage/sqlite.ts';
 import { NativeTransfers } from '../src/custody/transfers.ts';
 import { NativeTransferRpc } from '../src/custody/transferRpc.ts';
 import { NativeRecoveryCoordinator } from '../src/custody/recovery.ts';
-import { inspectRecoveryCatalogue, NativeWalletCatalogue, WALLET_CATALOGUE_KEY, type NativeInfrastructurePending } from '../src/custody/walletCatalogue.ts';
+import { inspectRecoveryCatalogue, NativeWalletCatalogue, WALLET_CATALOGUE_KEY, type NativeInfrastructurePending, type NativeAccountRecord } from '../src/custody/walletCatalogue.ts';
 import { NativePortfolioController } from '../src/portfolio/nativePortfolio.ts';
 import { ACTIVITY_STORAGE_KEY } from '../src/activity/historyStore.ts';
 import { digest, INSTALLATION, nodeConnection, type SqlHook } from './storageHelpers.ts';
 import { createGuardianRecoveryFixture } from './native-watch-ui/guardianRecoveryFixture.ts';
 import { GUARDIAN_FIXTURE_RUNTIME } from './guardianRecoveryRuntime.ts';
 import { importedKeyIdentity } from '../src/custody/importedAccounts.ts';
-import { getPaliEntryPointAddress, paliEntryPointInterface, paliEcdsaValidatorInterface, paliCompositeValidatorInterface, paliSlhDsaValidatorInterface, paliSmartAccountInterface, paliSmartAccountFactoryInterface, paliGuardianRecoveryModuleInterface } from '../../../source/utils/smartAccount/contracts.ts';
+import { derivePaliSmartAccountDeployment } from '../../../source/utils/smartAccount/counterfactual.ts';
+import { getAvailablePaliModules } from '../../../source/utils/smartAccount/capabilities.ts';
+import { PALI_SMART_ACCOUNT_VERSION, getPaliSmartAccountFactoryAddress, getPaliEntryPointAddress, paliEntryPointInterface, paliEcdsaValidatorInterface, paliCompositeValidatorInterface, paliSlhDsaValidatorInterface, paliSmartAccountInterface, paliSmartAccountFactoryInterface, paliGuardianRecoveryModuleInterface } from '../../../source/utils/smartAccount/contracts.ts';
 import { getZkSysGasTankAddress, PALI_ACCOUNT_PROXY_CREATION_CODE, PALI_CANONICAL_FACTORY_ADDRESS, PALI_INFRASTRUCTURE_METADATA_BY_ID, PALI_CREATE2_DEPLOYER_ADDRESS, type PaliInfrastructureContractId } from '../../../source/utils/smartAccount/deploymentMetadata.ts';
 import { getNativeNetwork } from '../src/custody/networkContext.ts';
 import { SMART_ACCOUNT_INFRASTRUCTURE_CODE_ADDRESSES } from '../../../source/utils/smartAccount/infrastructureObservation.ts';
@@ -77,7 +79,7 @@ delete process.env.SYSWEB3_PBKDF2_AUTH_ITERS;
 async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}, recordSignatures = false, slhFactory: NativeSlhExecutionCapability | null = null, ledgerFactory?: KeyringRuntimeDependencies['createLedgerTransport'], trezorSessions?: KeyringRuntimeDependencies['trezorSessions']) {
   const directory = await mkdtemp(path.join(tmpdir(), 'pali-smart-account-test-'));
   const file = path.join(directory, 'wallet.sqlite');
-  let initialized = false, substituteAddress = false, hold: (() => Promise<void>) | undefined;
+  let initialized = false;
   let runtime!: KeyringRuntime;
   let storage!: SqliteWalletStorage;
   const calls: string[] = [];
@@ -458,12 +460,10 @@ async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}, record
             result = paliSmartAccountFactoryInterface.encodeFunctionResult(parsed.fragment, [initCode]);
           } else {
             assert.equal(parsed.name, 'getAddress');
-            await hold?.();
             const initializer = new Interface(['function initializeAccount(bytes initCode)']).encodeFunctionData('initializeAccount', [parsed.args[1]]);
             const proxy = concat([PALI_ACCOUNT_PROXY_CREATION_CODE,
               coder.encode(['address', 'bytes'], [PALI_INFRASTRUCTURE_METADATA_BY_ID.accountImplementation.address, initializer])]);
-            const address = substituteAddress ? '0x' + 'aa'.repeat(20)
-              : getCreate2Address(PALI_CANONICAL_FACTORY_ADDRESS, parsed.args[0], keccak256(proxy));
+            const address = getCreate2Address(PALI_CANONICAL_FACTORY_ADDRESS, parsed.args[0], keccak256(proxy));
             result = paliSmartAccountFactoryInterface.encodeFunctionResult(parsed.fragment, [address]);
           }
           }
@@ -482,7 +482,7 @@ async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}, record
     },
   };
   const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort: protectedCredentials, slhExecution: slhFactory, ...(trezorSessions ? {trezorSessions} : {}), ...(ledgerFactory ? {createLedgerTransport: ledgerFactory} : {}),
-    ...(recordSignatures || slhFactory !== null ? { loadSdk: async () => {
+    loadSdk: async () => {
       const sdk = await loadNativeKeyringSdk();
       const Base = sdk.HostKeyring;
       return { ...sdk, createKeyringHost(...args: Parameters<typeof sdk.createKeyringHost>) {
@@ -504,6 +504,7 @@ async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}, record
           super(...args);
           sdkHost = this; sdkHostStorage = sdkHostStores.get(args[0]);
           sdkInstances.push(this);
+          if (!recordSignatures && slhFactory === null) return;
           const deriveSlh = this.deriveSLHDSASetupSecretForAccount.bind(this);
           this.deriveSLHDSASetupSecretForAccount = async (...input: Parameters<typeof deriveSlh>) => {
             slhDerivations.push(input[0].accountIndex);
@@ -561,7 +562,7 @@ async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}, record
           };
         }
       } };
-    } } : {}),
+    },
     async checkSmartAccountAddress() {
       await beforeRecipientPolicy?.();
       return { isBlacklisted: blockedRecipient, severity: 'high' };
@@ -681,12 +682,54 @@ async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}, record
     onSignature(hook: () => void | Promise<void>) { beforeSignature = hook; },
     onPayerSignature(hook: () => void) { afterPayerSignature = hook; },
     onBroadcast(hook: () => void | Promise<void>) { afterBroadcast = hook; },
-    substitute() { substituteAddress = true; }, hold(value: () => Promise<void>) { hold = value; },
     async change(request: Parameters<NativeCustodyAuthority['manageAccounts']>[0]) {
       await owner.manageAccounts(request, owner.getSnapshot().revision, owner.getCatalogue()!.revision);
     },
     async selectNetwork(id: string) {
       await owner.selectNetwork(id, owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => {});
+    },
+    async loadSavedSmartAccount(label: string) {
+      const ring = sdkHost;
+      assert(ring);
+      assert(ring.hasPublicSession());
+      const guard = ring.capturePublicSessionGuard();
+      const catalog = await storage.keyringStorage.get(WALLET_CATALOGUE_KEY) as NativeAccountRecord;
+      const group = catalog.groups.find(entry => entry.key === '60');
+      assert(group);
+      const index = Math.max(-1, ...Object.keys(group.accounts.SmartAccount).map(Number)) + 1;
+      const managementAddress = group.accounts.HDAccount[0]!.address;
+      const chainId = Number(getNativeNetwork(catalog.active.networkId, owner.getCatalogue()!.networks).chainId);
+      const factoryAddress = getPaliSmartAccountFactoryAddress(chainId);
+      const descriptor = getPaliSmartAccountDescriptor({ accountIndex: index, accountVersion: PALI_SMART_ACCOUNT_VERSION,
+        anchor: `pali:eip155:${chainId}:${managementAddress.toLowerCase()}:smart-account-v1`, chainId, factoryAddress });
+      const validator = getConfiguredAuthenticatorAddress(chainId, 'ecdsa');
+      const data = encodeEcdsaValidatorInitData([managementAddress], 1);
+      const { address } = derivePaliSmartAccountDeployment({ data, validator, deploySalt: descriptor.deploymentSalt, factoryAddress });
+      const previousCheckpoint = await storage.keyringStorage.get(NATIVE_PUBLIC_SESSION_KEY);
+      const checkpoint = captureNativePublicSessionRecord(previousCheckpoint);
+      const identity = await storage.recovery.readIdentity();
+      assert(identity?.root);
+      await withTestCredentialOperation(storage.credential, credentialPort, ring, guard, async () => {
+        const account = await ring.createSmartAccount({ address, label, metadata: {
+          auth: { module: 'ecdsa', data, validator }, installedModules: [{ id: 'ecdsa', type: 'validator', address: validator,
+            data, config: { owners: [managementAddress], threshold: 1 } }], availableModules: getAvailablePaliModules(chainId),
+          chainId, contractVersion: PALI_SMART_ACCOUNT_VERSION, deploymentAuth: { data, validator },
+          deploymentSalt: descriptor.deploymentSalt, descriptor, factoryAddress, isDeployed: false,
+        } });
+        assert.equal(account.id, index);
+        const restored: NativeAccountRecord = { ...catalog, revision: catalog.revision + 1, groups: catalog.groups.map(entry =>
+          entry === group ? { ...entry, accounts: { ...entry.accounts, SmartAccount: { ...entry.accounts.SmartAccount, [index]: account } } } : entry) };
+        const seal = await createNativeCredentialVault(storage.credential, credentialPort).withPublicKey(guard, key =>
+          createNativePublicSessionRecord(ring, restored, identity, nativePublicSessionSlhStates(checkpoint), key, guard, checkpoint.version));
+        assert.equal(await storage.keyringStorage.compareAndSetMany([
+          { key: WALLET_CATALOGUE_KEY, expected: catalog, value: restored },
+          { key: NATIVE_PUBLIC_SESSION_KEY, expected: previousCheckpoint, value: seal },
+        ], guard), true);
+      });
+      await owner.dispose();
+      owner = await open();
+      await owner.unlock();
+      await owner.manageAccounts({ kind: 'select', id: `smart:60:${index}` }, owner.getSnapshot().revision, owner.getCatalogue()!.revision);
     },
     async inspectRecovery() {
       const binding = (await storage.recovery.readIdentity())!.walletBindingId;
@@ -1117,13 +1160,13 @@ test('a failed main-catalogue adoption after detached cleanup quarantines custod
   } finally { controller?.dispose(); await f.close(); }
 });
 
-test('real SDK smart account creation, selection and cold unlock retain the original owner and receive address', async () => {
+test('a previously saved smart account retains its owner and address on selection and cold unlock', async () => {
   const f = await fixture();
   try {
     const ownerAddress = f.owner.getSnapshot().account!.address;
     await f.change({ kind: 'create', label: 'Other selected account',});
     assert.notEqual(f.owner.getSnapshot().account!.address, ownerAddress);
-    await f.change({ kind: 'create-smart', label: 'Smart savings',});
+    await f.loadSavedSmartAccount('Smart savings');
     const smart = f.owner.getCatalogue()!.accounts.find(account => account.type === 'SmartAccount')!;
     assert.equal(smart.id, 'smart:60:0');
     assert.equal(smart.smartAccount!.managementAddress.toLowerCase(), ownerAddress.toLowerCase());
@@ -1152,20 +1195,19 @@ test('real SDK smart account creation, selection and cold unlock retain the orig
   } finally { await f.close(); }
 });
 
-test('wallet authenticator recognizes an already configured owner without signing or submission', async () => {
+test('a saved funded Smart account remains readable while the retired native signing route is unavailable', async () => {
   const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Wallet authenticator',});
+    await f.loadSavedSmartAccount('Wallet authenticator');
+    f.fundedSmart();
     f.guardianStatus('no-policy');
-    operation = await f.runtime.openWalletAuthenticator('replace', new AbortController().signal, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'complete');
-    assert.equal(operation.getSnapshot().metadataRefresh, 'complete');
-    assert.equal(operation.getSnapshot().transactionHash, null);
+    const account = f.owner.getCatalogue()!.accounts.find(row => row.id === f.owner.getCatalogue()!.active.accountId);
+    assert.equal(account?.type, 'SmartAccount');
+    assert.equal(account.address, f.owner.getSnapshot().account!.address);
+    await assert.rejects(f.runtime.openWalletAuthenticator('replace', new AbortController().signal, () => undefined, null), { code: 'NOT_READY' });
     assert.equal(f.signatures.length, 0);
     assert.equal(f.submitted.length, 0);
-  } finally { operation?.dispose(); await f.close(); }
+  } finally { await f.close(); }
 });
 
 for (const delayedMetadata of [false, 'stale', 'unavailable'] as const) test(`wallet authenticator rotates the exact ECDSA owner and preserves confirmed state (delayed metadata ${delayedMetadata})`, async () => {
@@ -1175,7 +1217,7 @@ for (const delayedMetadata of [false, 'stale', 'unavailable'] as const) test(`wa
     const target = f.owner.getSnapshot().account!.address;
     await f.change({ kind: 'create', label: 'Previous owner',});
     const previous = f.owner.getSnapshot().account!.address;
-    await f.change({ kind: 'create-smart', label: 'Wallet authenticator',});
+    await f.loadSavedSmartAccount('Wallet authenticator');
     f.guardianStatus('no-policy');
     f.observedEcdsaOwners([previous], 1);
     f.fundedSmart();
@@ -1236,7 +1278,7 @@ for (const revoked of ['lifetime', 'selection', 'source-config'] as const) test(
     const target = f.owner.getSnapshot().account!.address;
     await f.change({ kind: 'create', label: 'Previous owner',});
     const previous = f.owner.getSnapshot().account!.address;
-    await f.change({ kind: 'create-smart', label: 'Wallet authenticator',});
+    await f.loadSavedSmartAccount('Wallet authenticator');
     f.guardianStatus('no-policy'); f.observedEcdsaOwners([previous], 1); f.fundedSmart();
     operation = await f.runtime.openWalletAuthenticator('replace', lifetime.signal, () => undefined, null);
     await operation.prepare();
@@ -1270,7 +1312,7 @@ test('wallet authenticator disposal drains held owner signing before another wal
   try {
     await f.change({ kind: 'create', label: 'Previous owner',});
     const previous = f.owner.getSnapshot().account!.address;
-    await f.change({ kind: 'create-smart', label: 'Wallet authenticator',});
+    await f.loadSavedSmartAccount('Wallet authenticator');
     f.guardianStatus('no-policy'); f.observedEcdsaOwners([previous], 1); f.fundedSmart();
     operation = await f.runtime.openWalletAuthenticator('replace', new AbortController().signal, () => undefined, null);
     await operation.prepare();
@@ -1295,10 +1337,10 @@ test('wallet authenticator disposal drains held owner signing before another wal
 test('a smart account remains selected on its chain and uses shared compatible-account fallback on another chain', async () => {
   const f = await fixture();
   try {
-    await f.change({ kind: 'create-smart', label: 'Chain account',});
+    await f.loadSavedSmartAccount('Chain account');
     await f.selectNetwork('syscoin-nevm');
     assert.equal(f.owner.getCatalogue()!.active.accountId, 'smart:60:0');
-    await f.selectNetwork('syscoin-nevm');
+    await f.selectNetwork('ethereum');
     assert.equal(f.owner.getCatalogue()!.active.accountId, 'hd:60:0');
     assert.equal(f.owner.getCatalogue()!.accounts.some(account => account.type === 'SmartAccount'), false);
     await f.selectNetwork('syscoin-nevm');
@@ -1307,39 +1349,13 @@ test('a smart account remains selected on its chain and uses shared compatible-a
   } finally { await f.close(); }
 });
 
-test('a substituted factory address cannot create a saved smart account', async () => {
-  const f = await fixture();
-  try {
-    f.substitute();
-    await assert.rejects(f.change({ kind: 'create-smart', label: 'Rejected account',}));
-    await f.owner.unlock();
-    assert.equal(f.owner.getCatalogue()!.accounts.length, 1);
-  } finally { await f.close(); }
-});
-
-test('lock while the owned factory read is pending prevents creation', async () => {
-  const f = await fixture();
-  let finish!: () => void, enter!: () => void;
-  const reached = new Promise<void>(resolve => { enter = resolve; });
-  const held = new Promise<void>(resolve => { finish = resolve; });
-  try {
-    f.hold(async () => { enter(); await held; });
-    const creating = f.change({ kind: 'create-smart', label: 'Cancelled account',});
-    await reached;
-    f.owner.lock(); finish();
-    await assert.rejects(creating, { code: 'CANCELLED' });
-    await f.owner.unlock();
-    assert.equal(f.owner.getCatalogue()!.accounts.length, 1);
-  } finally { finish(); await f.close(); }
-});
-
-
 test('recovery lists smart accounts on every saved chain and preserves their metadata through password reset', async () => {
   const f = await fixture();
   try {
-    await f.change({ kind: 'create-smart', label: 'Ethereum savings',});
+    await f.selectNetwork('ethereum');
+    await f.loadSavedSmartAccount('Ethereum savings');
     await f.selectNetwork('syscoin-nevm');
-    await f.change({ kind: 'create-smart', label: 'NEVM savings',});
+    await f.loadSavedSmartAccount('NEVM savings');
     const before = await f.inspectRecovery();
     const smart = before.accounts.filter(account => account.type === 'SmartAccount');
     assert.deepEqual(smart.map(account => account.smartAccount!.chainId).sort((a, b) => a - b), [1, 57]);
@@ -1350,7 +1366,7 @@ test('recovery lists smart accounts on every saved chain and preserves their met
     assert.deepEqual((after.record as any).groups[0].accounts.SmartAccount, smartRecords);
     assert.equal(f.owner.getCatalogue()!.active.accountId, 'smart:60:1');
     assert.equal(f.owner.getSnapshot().account!.address, smart.find(account => account.id === 'smart:60:1')!.address);
-    await f.selectNetwork('syscoin-nevm');
+    await f.selectNetwork('ethereum');
     await f.change({ kind: 'select', id: 'smart:60:0' });
     assert.equal(f.owner.getSnapshot().account!.address, smart.find(account => account.id === 'smart:60:0')!.address);
   } finally { await f.close(); }
@@ -1362,7 +1378,7 @@ test('real smart deployment reviews both payer costs once before durable SDK sub
   let deployment: Awaited<ReturnType<KeyringRuntime['openSmartAccountDeployment']>> | undefined;
   try {
     const owner = f.owner.getSnapshot().account!.address;
-    await f.change({ kind: 'create-smart', label: 'Deploy fixture',});
+    await f.loadSavedSmartAccount('Deploy fixture');
     const smart = f.owner.getCatalogue()!.accounts.find(account => account.type === 'SmartAccount')!;
     deployment = await f.runtime.openSmartAccountDeployment(() => undefined, null);
     const submissionAtWire: boolean[] = [];
@@ -1421,7 +1437,7 @@ for (const cancel of ['owner', 'lock'] as const) test(`real deployment ${cancel}
   let current = true;
   let deployment: Awaited<ReturnType<KeyringRuntime['openSmartAccountDeployment']>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Cancelled deployment',});
+    await f.loadSavedSmartAccount('Cancelled deployment');
     deployment = await f.runtime.openSmartAccountDeployment(() => { assert(current, 'owner retired'); }, null);
     await deployment.prepare();
     const ready = deployment.getSnapshot();
@@ -1439,7 +1455,7 @@ for (const failure of [null, 'invalid-code', 'owner-loss'] as const)
     let current = true;
     let deployment: Awaited<ReturnType<KeyringRuntime['openSmartAccountDeployment']>> | undefined;
     try {
-      await f.change({ kind: 'create-smart', label: 'Existing deployment',});
+      await f.loadSavedSmartAccount('Existing deployment');
       const before = f.owner.getCatalogue()!.accounts.find(account => account.type === 'SmartAccount')!;
       f.deployed(failure === 'invalid-code' ? '0x0' : '0x6000');
       if (failure === 'owner-loss') f.onSmartCodeRead(() => { current = false; });
@@ -1465,7 +1481,7 @@ test('restart after the deployment receipt refreshes metadata without another tr
   const f = await fixture();
   let deployment: Awaited<ReturnType<KeyringRuntime['openSmartAccountDeployment']>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Interrupted deployment',});
+    await f.loadSavedSmartAccount('Interrupted deployment');
     const smartId = f.owner.getCatalogue()!.active.accountId;
     deployment = await f.runtime.openSmartAccountDeployment(() => undefined, null);
     await deployment.prepare();
@@ -1495,7 +1511,7 @@ test('Smart Activity speeds up the exact outer transaction using its original lo
   let transfers: NativeTransfers | undefined;
   try {
     const payer = f.owner.getSnapshot().account!.address;
-    await f.change({ kind: 'create-smart', label: 'Smart sender' });
+    await f.loadSavedSmartAccount('Smart sender');
     const smart = f.owner.getCatalogue()!.accounts.find(account => account.type === 'SmartAccount')!;
     f.fundedSmart(); f.holdReceipts(); f.deployed();
     operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
@@ -1540,7 +1556,7 @@ test('native unhydrated preparations retain canonical infrastructure cache check
   const f = await fixture();
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Infrastructure cache' });
+    await f.loadSavedSmartAccount('Infrastructure cache');
     f.fundedSmart(); f.deployed();
     f.rpcBatches.length = 0;
     const prepare = async () => {
@@ -1565,7 +1581,7 @@ for (const deployed of [true, false]) for (const maximum of [true, false]) test(
   const f = await fixture();
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Infrastructure policy' });
+    await f.loadSavedSmartAccount('Infrastructure policy');
     f.fundedSmart(); f.guardianStatus('no-policy');
     const prepare = async () => {
       operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', maximum ? { kind: 'maximum' } : { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
@@ -1597,7 +1613,7 @@ for (const alreadyDeployed of [false, true]) test(`one Smart Send confirmation c
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
     const payer = f.owner.getSnapshot().account!.address;
-    await f.change({ kind: 'create-smart', label: 'Smart sender',});
+    await f.loadSavedSmartAccount('Smart sender');
     const smart = f.owner.getCatalogue()!.accounts.find(account => account.type === 'SmartAccount')!;
     f.fundedSmart(); f.holdReceipts();
     if (alreadyDeployed) f.deployed();
@@ -1647,7 +1663,7 @@ for (const fee of ['funding', 'submission'] as const) test(`standalone deploy ca
   const f = await fixture({}, true);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Deploy fee cap' });
+    await f.loadSavedSmartAccount('Deploy fee cap');
     operation = await f.runtime.openSmartAccountDeployment(() => undefined, null);
     await operation.prepare();
     assert(operation.getSnapshot().payerBudget);
@@ -1677,7 +1693,7 @@ test('Smart Send refuses an increased payer fee after combined confirmation', as
   const f = await fixture({}, true);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Payer cap' });
+    await f.loadSavedSmartAccount('Payer cap');
     f.fundedSmart(); f.deployed(); f.holdReceipts();
     operation = await f.runtime.openSmartAccountSend('0x' + '22'.repeat(20), { kind: 'exact', amount: '0.001' }, () => undefined, null);
     await operation.prepare();
@@ -1699,7 +1715,7 @@ for (const boundary of ['before-authentication', 'during-signing', 'payer-quote'
   const f = await fixture({}, true);
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Spendability sender',});
+    await f.loadSavedSmartAccount('Spendability sender');
     f.fundedSmart(); f.deployed(); f.holdReceipts();
     operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
     await operation.prepare();
@@ -1718,7 +1734,7 @@ test('smart native send can retry a preset fee when the fee endpoint recovers', 
   const f = await fixture();
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Smart sender' });
+    await f.loadSavedSmartAccount('Smart sender');
     const open = () => f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222',
       { kind: 'exact', amount: '1', feeChoice: { kind: 'high' } }, () => undefined, null);
     f.wrongChain();
@@ -1733,7 +1749,7 @@ test('smart native sends reject invalid input and blocked recipients before auth
   const f = await fixture();
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Smart sender',});
+    await f.loadSavedSmartAccount('Smart sender');
     for (const [recipient, amount] of [['bad', '1'], ['0x2222222222222222222222222222222222222222', '1e2'], ['0x2222222222222222222222222222222222222222', '0']])
       await assert.rejects(f.runtime.openSmartAccountSend(recipient!, { kind: 'exact', amount: amount! }, () => undefined, null), { code: 'INVALID_INPUT' });
     f.blockRecipient();
@@ -1753,7 +1769,7 @@ for (const outcome of ['allow', 'cancel'] as const) {
     const policyStarted = Promise.withResolvers<void>();
     const policyResult = Promise.withResolvers<void>();
     try {
-      await f.change({ kind: 'create-smart', label: 'Smart sender' });
+      await f.loadSavedSmartAccount('Smart sender');
       f.fundedSmart();
       f.onRecipientPolicy(() => {
         policyStarted.resolve();
@@ -1794,7 +1810,7 @@ test('locking a native Smart send during its payer quote stops broadcast', async
   const f = await fixture();
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Smart sender',});
+    await f.loadSavedSmartAccount('Smart sender');
     f.fundedSmart();
     operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.01' }, () => undefined, null);
     await operation.prepare();
@@ -1812,7 +1828,7 @@ test(`native Smart payer reservation distinguishes simulation refusal from a gat
   let transfers: NativeTransfers | undefined;
   try {
     const recipient = '0x' + '22'.repeat(20);
-    await f.change({ kind: 'create-smart', label: 'Smart payer refusal' });
+    await f.loadSavedSmartAccount('Smart payer refusal');
     f.fundedSmart(); f.deployed(); f.checkAuthorizationAtDisclosure();
     if (failure === 'simulation') f.rejectSimulationParent();
     else f.rejectSmartSendAcknowledgement(failure);
@@ -1852,7 +1868,7 @@ test('native deployment simulation refusal preserves its confirmed prefund and i
   const f = await fixture({}, true);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Deployment simulation refusal' });
+    await f.loadSavedSmartAccount('Deployment simulation refusal');
     operation = await f.runtime.openSmartAccountDeployment(() => undefined, null);
     await operation.prepare();
     const prepared = operation.getSnapshot();
@@ -1881,7 +1897,7 @@ test('native standalone authorization is encrypted before signed RPC disclosure 
  const f=await fixture({},true); let operation:NativeSmartAccountOperation|undefined;
  const held=f.holdNextPayerEstimate();
  try {
-  await f.change({kind:'create-smart',label:'Retention'}); f.fundedSmart(); f.deployed(); f.holdReceipts(); f.checkAuthorizationAtDisclosure();
+  await f.loadSavedSmartAccount('Retention'); f.fundedSmart(); f.deployed(); f.holdReceipts(); f.checkAuthorizationAtDisclosure();
   const smart=f.owner.getSnapshot().account!;
   operation=await f.runtime.openSmartAccountSend('0x'+'22'.repeat(20),{kind:'exact',amount:'0.000000000000000009'},()=>undefined,null);
   await operation.prepare(); const reviewed=operation.getSnapshot(), reads=f.credentialReads, leases=f.secretLeases;
@@ -1927,7 +1943,7 @@ for (const committed of [false,true]) test(`native standalone storage refusal pr
  const f=await fixture({before(kind,sql){if(armed&&!committed&&kind==='run'&&sql.startsWith('INSERT INTO evm_signed_records'))throw Error('Synthetic retention storage full');},after(kind,sql){if(!armed)return;if(kind==='run'&&sql.startsWith('INSERT INTO evm_signed_records'))wrote=true;if(committed&&wrote&&kind==='exec'&&sql==='COMMIT'){armed=false;throw Error('Synthetic lost retention acknowledgement');}}},true);
  let operation:NativeSmartAccountOperation|undefined;
  try{
-  await f.change({kind:'create-smart',label:'Retention failure'});f.fundedSmart();f.deployed();f.checkAuthorizationAtDisclosure();
+  await f.loadSavedSmartAccount('Retention failure');f.fundedSmart();f.deployed();f.checkAuthorizationAtDisclosure();
   operation=await f.runtime.openSmartAccountSend('0x'+'22'.repeat(20),{kind:'exact',amount:'0.000000000000000009'},()=>undefined,null);
   await operation.prepare();const reviewed=operation.getSnapshot(), estimates=f.estimatedSenders.length;
   armed=true; await operation.authorize(reviewed.revision);armed=false;
@@ -1945,7 +1961,7 @@ test('native standalone retention rechecks owner cancellation inside the held SQ
  const f=await fixture({async before(kind,sql){if(armed&&kind==='run'&&sql.startsWith('INSERT INTO evm_signed_records')){armed=false;entered.resolve();await release.promise;}}},true);
  let operation:NativeSmartAccountOperation|undefined;
  try{
-  await f.change({kind:'create-smart',label:'Retired retention'});f.fundedSmart();f.deployed();f.checkAuthorizationAtDisclosure();
+  await f.loadSavedSmartAccount('Retired retention');f.fundedSmart();f.deployed();f.checkAuthorizationAtDisclosure();
   operation=await f.runtime.openSmartAccountSend('0x'+'22'.repeat(20),{kind:'exact',amount:'0.000000000000000009'},()=>undefined,null);
   await operation.prepare();armed=true;const sending=operation.authorize(operation.getSnapshot().revision);
   await entered.promise; operation.cancel();release.resolve();await sending;
@@ -1975,7 +1991,7 @@ test('interrupted standalone registration cannot be cancelled and can be retried
   const f = await fixture({}, true);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Registration retry' });
+    await f.loadSavedSmartAccount('Registration retry');
     f.fundedSmart();
     operation = await f.runtime.openSmartAccountDeployment(() => undefined, null);
     await operation.prepare();
@@ -2013,7 +2029,7 @@ for(const path of ['standalone','pending-outer','consumed-outer','pending-counte
   const pending=operation.authorize(operation.getSnapshot().revision);await ready.promise;if(!confirm)operation.cancel();await pending;unwatch();
  };
  try{
-  await f.change({kind:'create-smart',label:'Revocation'});f.fundedSmart();if(path!=='pending-counterfactual')f.deployed();f.holdReceipts();f.checkAuthorizationAtDisclosure();
+  await f.loadSavedSmartAccount('Revocation');f.fundedSmart();if(path!=='pending-counterfactual')f.deployed();f.holdReceipts();f.checkAuthorizationAtDisclosure();
   const smart=f.owner.getSnapshot().account!,signal=new AbortController();
   original=await f.runtime.openSmartAccountSend('0x'+'22'.repeat(20),{kind:'exact',amount:'0.000000000000000009'},()=>undefined,null);
   await original.prepare();const first=original.getSnapshot();
@@ -2062,7 +2078,7 @@ for(const path of ['standalone','pending-outer','consumed-outer','pending-counte
 for(const change of ['inner nonce','current validator','wrong operation','cancelled owner'] as const)test(`native Smart cancellation refuses ${change} without a new private proof`,async()=>{
  const f=await fixture({},true);let original:NativeSmartAccountOperation|undefined,cancel:NativeSmartAccountOperation|undefined;
  try{
-  await f.change({kind:'create-smart',label:'Revocation guard'});f.fundedSmart();f.deployed();f.holdReceipts();
+  await f.loadSavedSmartAccount('Revocation guard');f.fundedSmart();f.deployed();f.holdReceipts();
   original=await f.runtime.openSmartAccountSend('0x'+'22'.repeat(20),{kind:'exact',amount:'0.000000000000000009'},()=>undefined,null);await original.prepare();
   const first=original.getSnapshot();await retireSmartSendAtPayerQuote(f,original);await original.dispose();original=undefined;
   const signed=f.signatures.length,reads=f.credentialReads;let current=true;
@@ -2084,7 +2100,7 @@ test('fresh absent code overrides saved deployed metadata for a Smart send', asy
   let deployment: Awaited<ReturnType<KeyringRuntime['openSmartAccountDeployment']>> | undefined;
   let send: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Reorg fixture',});
+    await f.loadSavedSmartAccount('Reorg fixture');
     f.deployed();
     deployment = await f.runtime.openSmartAccountDeployment(() => undefined, null);
     await deployment.prepare();
@@ -2105,7 +2121,7 @@ for (const change of ['deployed', 'malformed', 'account', 'network'] as const) t
   let operation: NativeSmartAccountOperation | undefined;
   let reads = 0;
   try {
-    await f.change({ kind: 'create-smart', label: 'Deployment race',});
+    await f.loadSavedSmartAccount('Deployment race');
     f.fundedSmart();
     f.onSmartCodeRead(async () => {
       reads++;
@@ -2139,7 +2155,7 @@ for (const point of ['before-commit', 'lost-ack'] as const) test(`deployment rac
   let operation: NativeSmartAccountOperation | undefined;
   let reads = 0;
   try {
-    await f.change({ kind: 'create-smart', label: 'Deployment persistence',});
+    await f.loadSavedSmartAccount('Deployment persistence');
     f.fundedSmart();
     f.onSmartCodeRead(() => {
       if (++reads === 1) { f.deployed(); armed = true; }
@@ -2163,7 +2179,7 @@ for (const loseCredit of [false, true]) test(`gas-tank deployment with zero paye
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountDeployment']>> | undefined;
   try {
     await f.selectNetwork('zksys-testnet');
-    await f.change({ kind: 'create-smart', label: 'Sponsored smart account',});
+    await f.loadSavedSmartAccount('Sponsored smart account');
     f.gasSponsored();
     operation = await f.runtime.openSmartAccountDeployment(() => undefined, null);
     await operation.prepare();
@@ -2184,7 +2200,7 @@ for (const success of [true, false]) test(`Smart Activity survives reopen and di
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
     const payer = f.owner.getSnapshot().account!.address;
-    await f.change({ kind: 'create-smart', label: 'Activity sender',});
+    await f.loadSavedSmartAccount('Activity sender');
     f.fundedSmart(); f.deployed(); f.holdReceipts();
     operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
     await operation.prepare();
@@ -2260,7 +2276,7 @@ for (const sponsored of [false, true]) test(`Smart native MAX uses the shared re
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
     if (sponsored) await f.selectNetwork('zksys-testnet');
-    await f.change({ kind: 'create-smart', label: 'MAX sender',});
+    await f.loadSavedSmartAccount('MAX sender');
     f.fundedSmart(); f.deployed(); f.holdReceipts();
     if (sponsored) f.gasSponsored();
     const recipient = '0x2222222222222222222222222222222222222222';
@@ -2290,7 +2306,7 @@ test('Smart native MAX refines when amount calldata raises the required prefund'
   let operation: NativeSmartAccountOperation | undefined;
   try {
     await f.selectNetwork('zksys-testnet');
-    await f.change({ kind: 'create-smart', label: 'MAX sender' });
+    await f.loadSavedSmartAccount('MAX sender');
     const balance = 75_295_480_000_000_000n;
     const reserve = 1_000_000_000_000n;
     const maxFeePerGas = 55_000_000_000n;
@@ -2360,7 +2376,7 @@ test('native Smart preparation batches all ten infrastructure reads', async () =
   const f = await fixture();
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Infrastructure batch' });
+    await f.loadSavedSmartAccount('Infrastructure batch');
     f.fundedSmart(); f.deployed();
     f.rpcBatches.length = 0;
     operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', {
@@ -2376,7 +2392,7 @@ test('Smart ERC20 send preserves 255-decimal base units through approval, signin
   const f = await fixture();
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Token sender',});
+    await f.loadSavedSmartAccount('Token sender');
     const metadata = { contractAddress: '0x5555555555555555555555555555555555555555', decimals: 255, name: 'Exact token', symbol: 'EXACT' };
     f.tokenBalance(metadata.contractAddress, 9n, metadata.decimals);
     const registry = await f.runtime.tokens!.load(() => undefined);
@@ -2418,7 +2434,7 @@ test('Smart ERC20 send preserves 255-decimal base units through approval, signin
 test('Smart ERC20 send requires the selected account owned token catalogue', async () => {
   const f = await fixture();
   try {
-    await f.change({ kind: 'create-smart', label: 'Token sender',});
+    await f.loadSavedSmartAccount('Token sender');
     await assert.rejects(f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', {
       kind: 'erc20', contractAddress: '0x5555555555555555555555555555555555555555', amount: '1',
     }, () => undefined, null), { code: 'NOT_READY' });
@@ -2430,7 +2446,7 @@ test('counterfactual Smart ERC20 balance loss after owner signing prevents deplo
   const f = await fixture({}, true);
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Token prefund guard' });
+    await f.loadSavedSmartAccount('Token prefund guard');
     const token = { contractAddress: '0x5555555555555555555555555555555555555555', decimals: 0, name: 'Token', symbol: 'TOKEN' };
     f.tokenBalance(token.contractAddress, 9n, token.decimals);
     const registry = await f.runtime.tokens!.load(() => undefined);
@@ -2463,7 +2479,7 @@ for (const boundary of ['payer-signing', 'payer-persistence'] as const) test(`co
   } }, true);
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Late token prefund guard' });
+    await f.loadSavedSmartAccount('Late token prefund guard');
     const token = { contractAddress: '0x5555555555555555555555555555555555555555', decimals: 0, name: 'Token', symbol: 'TOKEN' };
     f.tokenBalance(token.contractAddress, 9n, token.decimals);
     const registry = await f.runtime.tokens!.load(() => undefined);
@@ -2501,7 +2517,7 @@ for (const change of ['balance', 'nonce'] as const) for (const boundary of ['pay
   } }, true);
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Late native admission' });
+    await f.loadSavedSmartAccount('Late native admission');
     f.fundedSmart(); f.deployed(); f.holdReceipts();
     operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
     await operation.prepare();
@@ -2529,7 +2545,7 @@ for (const standard of ['ERC-721', 'ERC-1155'] as const) test(`Smart ${standard}
   const f = await fixture();
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Collectible sender',});
+    await f.loadSavedSmartAccount('Collectible sender');
     const smart = f.owner.getCatalogue()!.accounts.find(account => account.type === 'SmartAccount')!;
     const contractAddress = '0x5555555555555555555555555555555555555555', tokenId = ((1n << 256n) - 1n).toString();
     const collectible = standard === 'ERC-721' ? { contractAddress, tokenStandard: standard } : { contractAddress, tokenStandard: standard, tokenId };
@@ -2571,7 +2587,7 @@ for (const standard of ['ERC-721', 'ERC-1155'] as const) test(`Smart ${standard}
 test('Smart NFT requests cannot replace the owned contract, standard, fixed ID or network scope', async () => {
   const f = await fixture();
   try {
-    await f.change({ kind: 'create-smart', label: 'Collectible sender',});
+    await f.loadSavedSmartAccount('Collectible sender');
     const collectible = { contractAddress: '0x5555555555555555555555555555555555555555', tokenStandard: 'ERC-1155' as const, tokenId: '7' };
     const registry = await f.runtime.tokens!.load(() => undefined);
     await f.runtime.tokens!.addCollectible!(registry.revision, collectible, () => undefined);
@@ -2590,7 +2606,7 @@ for (const [data, self] of [['0x', false], ['0x12345678', false], ['0x', true]] 
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   let approval: ReturnType<typeof createDappSigningApproval> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Dapp account',});
+    await f.loadSavedSmartAccount('Dapp account');
     f.fundedSmart(); f.deployed();
     const host = await f.runtime.openConnectionHost();
     const selected = host.context().accounts.find(account => account.type === 'SmartAccount')!;
@@ -2641,7 +2657,7 @@ for (const existing of [false, true]) test(`a second real Smart send waits for c
   signal.addEventListener('abort', cancel, { once: true });
   try {
     signal.throwIfAborted();
-    await f.change({ kind: 'create-smart', label: 'Queued Smart',});
+    await f.loadSavedSmartAccount('Queued Smart');
     f.fundedSmart(); f.holdReceipts();
     if (existing) f.deployed();
     const nonces: bigint[] = [];
@@ -2693,7 +2709,7 @@ test('a changed pending nonce during payer quoting requires fresh Smart authoriz
   const f = await fixture();
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Fresh nonce',});
+    await f.loadSavedSmartAccount('Fresh nonce');
     f.fundedSmart(); f.deployed(); f.holdReceipts();
     operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
     await operation.prepare();
@@ -2713,7 +2729,7 @@ for (const phase of ['inner-sign', 'payer-quote']) test(`changed RPC chain refus
   const f = await fixture();
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Chain bound',});
+    await f.loadSavedSmartAccount('Chain bound');
     f.fundedSmart(); f.deployed(); f.holdReceipts();
     operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
     await operation.prepare();
@@ -2732,12 +2748,11 @@ for (const outcome of ['success', 'revert', 'lock-after-broadcast']) test(`real 
   let approval: ReturnType<typeof createDappSigningApproval> | undefined;
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Batch account',});
+    await f.loadSavedSmartAccount('Batch account');
     f.fundedSmart(); f.deployed(); f.holdReceipts();
     if (outcome === 'lock-after-broadcast') f.onBroadcast(() => f.owner.lock());
     const host = await f.runtime.openConnectionHost(), selected = host.context().accounts.find(account => account.type === 'SmartAccount')!;
-    assert.equal(host.supportsAtomicCalls(selected.id), true);
-    assert.equal(host.supportsAtomicCalls('hd:60:0'), false);
+    assert.equal('supportsAtomicCalls' in host, false);
     const origin = 'https://batch.example', bundleId = '0x0102', reservationId = 'reserved';
     const grant = { accountId: selected.index, accountType: selected.type as import('../../../source/types/network.ts').KeyringAccountType, chain: 'ethereum' as import('../../../source/types/network.ts').INetworkType, chainId: 57, host: origin, date: 1 };
     approval = createDappSigningApproval({ readScope: () => ({ account: { id: selected.index, type: selected.type, address: selected.address, xpub: selected.xpub }, grant, network: host.context().network, isBitcoinBased: false, sessionGeneration: host.sessionGeneration() }), subscribe: changed => f.owner.subscribe(() => changed()) });
@@ -2780,7 +2795,7 @@ test('an unchanged counterfactual metadata refresh keeps custody ready when leav
     }
   } });
   try {
-    await f.change({ kind: 'create-smart', label: 'Undeployed account' });
+    await f.loadSavedSmartAccount('Undeployed account');
     const before = f.owner.getCatalogue();
     armed = true;
     const observation = await f.runtime.refreshSmartAccountMetadata(view.signal, () => {
@@ -2801,7 +2816,7 @@ test('owned Smart metadata refresh commits shared observations and survives auth
     const privateKey = '0x' + '02'.repeat(32);
     await f.owner.importAccount({ privateKey, label: 'Independent imported key', expectedAddress: importedKeyIdentity(privateKey, 0).address },
       f.owner.getSnapshot().revision, f.owner.getCatalogue()!.revision, new AbortController().signal, createTestPrivateAuthentication(() => undefined));
-    await f.change({ kind: 'create-smart', label: 'Guardian account',});
+    await f.loadSavedSmartAccount('Guardian account');
     const before = (await f.inspectRecovery()).record;
     const accountBefore = savedSmartAccount(before);
     f.guardianStatus();
@@ -2845,7 +2860,7 @@ test('owned Smart metadata refresh commits shared observations and survives auth
 for (const mode of ['unsupported', 'unavailable'] as const) test(`a ${mode} guardian read preserves metadata and the unlocked wallet`, async () => {
   const f = await fixture();
   try {
-    await f.change({ kind: 'create-smart', label: 'Read failure',});
+    await f.loadSavedSmartAccount('Read failure');
     const before = (await f.inspectRecovery()).record;
     f.guardianStatus(mode);
     await assert.rejects(f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined));
@@ -2859,7 +2874,7 @@ for (const change of ['signal', 'owner', 'lock', 'account', 'network', 'account-
   const f = await fixture();
   let guardian: ReturnType<typeof f.guardianStatus> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Revoked read',});
+    await f.loadSavedSmartAccount('Revoked read');
     const before = savedSmartAccount((await f.inspectRecovery()).record);
     guardian = f.guardianStatus('hold');
     const signal = new AbortController();
@@ -2894,7 +2909,7 @@ for (const point of ['before-commit', 'lost-ack'] as const) test(`Smart metadata
   };
   const f = await fixture(point === 'before-commit' ? { before: fail } : { after: fail });
   try {
-    await f.change({ kind: 'create-smart', label: 'Interrupted metadata',});
+    await f.loadSavedSmartAccount('Interrupted metadata');
     const before = savedSmartAccount((await f.inspectRecovery()).record);
     f.guardianStatus(); armed = true;
     await assert.rejects(f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined));
@@ -2909,7 +2924,7 @@ for (const point of ['before-commit', 'lost-ack'] as const) test(`Smart metadata
 test('metadata CAS refuses immutable edits and non-Smart or stale selections', async () => {
   const f = await fixture();
   try {
-    await f.change({ kind: 'create-smart', label: 'Immutable identity',});
+    await f.loadSavedSmartAccount('Immutable identity');
     const record = (await f.inspectRecovery()).record as any;
     const account = savedSmartAccount(record);
     const root = (await f.storage.recovery.readIdentity())!.root!;
@@ -2936,7 +2951,7 @@ test('cancellation while metadata SQL is held cannot commit or publish the new p
     if (armed && kind === 'run' && sql.startsWith('UPDATE keyring_records')) { armed = false; entered(); await held; }
   } });
   try {
-    await f.change({ kind: 'create-smart', label: 'Cancelled metadata commit',});
+    await f.loadSavedSmartAccount('Cancelled metadata commit');
     const before = savedSmartAccount((await f.inspectRecovery()).record);
     const snapshot = f.owner.getCatalogue();
     f.guardianStatus(); armed = true;
@@ -2957,7 +2972,7 @@ test('observing an external ECDSA owner cannot grant native signing authority', 
   const f = await fixture();
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Externally controlled account',});
+    await f.loadSavedSmartAccount('Externally controlled account');
     f.guardianStatus(); f.externalOwner();
     await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
     const metadata = savedSmartAccount((await f.inspectRecovery()).record).smartAccount;
@@ -2977,7 +2992,7 @@ for (const existing of [false, true]) test(`guardian policy ${existing ? 'update
   const f = await fixture();
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Guardian policy',});
+    await f.loadSavedSmartAccount('Guardian policy');
     f.fundedSmart(); f.guardianStatus(existing ? 'installed' : 'no-policy');
     const guardian = '0x' + '77'.repeat(20), delaySeconds = 259200;
     f.onBroadcast(() => {
@@ -3011,7 +3026,7 @@ for (const mode of ['unavailable', 'stale'] as const) test(`guardian policy pres
   const f = await fixture();
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Guardian metadata retry',});
+    await f.loadSavedSmartAccount('Guardian metadata retry');
     f.fundedSmart(); f.guardianStatus('no-policy');
     const guardian = '0x' + '77'.repeat(20), delaySeconds = 259200;
     f.onBroadcast(() => { if (Transaction.from(f.submitted.at(-1)!).to === getPaliEntryPointAddress(57)) f.guardianStatus(mode === 'unavailable' ? 'unavailable' : 'installed'); });
@@ -3039,7 +3054,7 @@ test('guardian policy requires the current pending recovery acknowledgement and 
   const f = await fixture();
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Guardian pending change',});
+    await f.loadSavedSmartAccount('Guardian pending change');
     f.fundedSmart(); f.guardianStatus();
     const draft = { action: 'set' as const, guardian: '0x' + '77'.repeat(20), delaySeconds: 259200, acknowledgedPendingOperationId: null };
     await assert.rejects(f.runtime.openGuardianPolicy(draft, new AbortController().signal, () => undefined, null), /GUARDIAN_POLICY_CONFIRMATION_REQUIRED/);
@@ -3061,7 +3076,7 @@ test('guardian policy binds an acknowledged pending recovery and refuses a chang
   const f = await fixture();
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Bound guardian policy',});
+    await f.loadSavedSmartAccount('Bound guardian policy');
     f.fundedSmart();
     const fixture = f.guardianStatus();
     const observation = await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
@@ -3081,7 +3096,7 @@ test('an unsuccessful UserOperation cannot report a completed guardian policy fr
   const f = await fixture();
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Reverted guardian policy',});
+    await f.loadSavedSmartAccount('Reverted guardian policy');
     f.fundedSmart(); f.guardianStatus('no-policy'); f.showReceipts(false);
     operation = await f.runtime.openGuardianPolicy({ action: 'set', guardian: '0x' + '77'.repeat(20), delaySeconds: 259200,
       acknowledgedPendingOperationId: null }, signal, () => undefined, null);
@@ -3118,7 +3133,7 @@ for (const acknowledged of [false, true]) test(`guardian policy snapshots the dr
   let held: ReturnType<typeof f.guardianStatus> | undefined;
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Immutable guardian draft',});
+    await f.loadSavedSmartAccount('Immutable guardian draft');
     f.guardianStatus();
     const observation = await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
     assert(observation?.pending);
@@ -3169,7 +3184,7 @@ async function confirmPolicyOperation(operation: NativeSmartAccountOperation) {
 test('guardian removal requires explicit loss consent and the current pending recovery acknowledgement', async () => {
   const f = await fixture();
   try {
-    await f.change({ kind: 'create-smart', label: 'Remove consent',});
+    await f.loadSavedSmartAccount('Remove consent');
     f.fundedSmart(); f.guardianStatus();
     await assert.rejects(f.runtime.openGuardianPolicy({ ...removalDraft, recoveryLossAcknowledged: false } as never,
       new AbortController().signal, () => undefined, null), /INVALID_INPUT/);
@@ -3183,7 +3198,7 @@ for (const lag of [false, true]) test(`guardian removal commits canonical absenc
   const f = await fixture();
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Remove guardian',});
+    await f.loadSavedSmartAccount('Remove guardian');
     f.fundedSmart(); f.guardianStatus('installed');
     if (!lag) f.onBroadcast(() => { f.guardianStatus('no-policy'); });
     operation = await f.runtime.openGuardianPolicy(removalDraft, new AbortController().signal, () => undefined, null);
@@ -3220,7 +3235,7 @@ test('unresolved guardian removal is recovered from the signed journal after res
   const f = await fixture();
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Pending guardian removal',});
+    await f.loadSavedSmartAccount('Pending guardian removal');
     f.fundedSmart(); f.guardianStatus('installed'); f.holdReceipts();
     operation = await f.runtime.openGuardianPolicy(removalDraft, new AbortController().signal, () => undefined, null);
     await operation.prepare();
@@ -3249,7 +3264,7 @@ test('guardian removal inner failure never reports removal from a successful out
   const f = await fixture();
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Failed removal',});
+    await f.loadSavedSmartAccount('Failed removal');
     f.fundedSmart(); f.guardianStatus('installed'); f.showReceipts(false);
     operation = await f.runtime.openGuardianPolicy(removalDraft, new AbortController().signal, () => undefined, null);
     await confirmPolicyOperation(operation);
@@ -3266,7 +3281,7 @@ for (const cancel of ['owner', 'signal', 'lock'] as const) test(`guardian remova
   const f = await fixture();
   let held: ReturnType<typeof f.guardianStatus> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Bound removal read',});
+    await f.loadSavedSmartAccount('Bound removal read');
     held = f.guardianStatus('hold');
     let current = true;
     const abort = new AbortController();
@@ -3295,7 +3310,7 @@ test('guardian removal inspection rechecks the policy after a held retained-reco
     }
   } });
   try {
-    await f.change({ kind: 'create-smart', label: 'Policy race',});
+    await f.loadSavedSmartAccount('Policy race');
     const guardian = f.guardianStatus('installed');
     armed = true;
     const pending = f.runtime.inspectGuardianRemoval(new AbortController().signal, () => undefined);
@@ -3315,7 +3330,7 @@ for (const delayedMetadata of [false, true]) test(`native guardian recovery pers
     const privateKey = '0x' + '02'.repeat(32);
     await f.owner.importAccount({ privateKey, label: 'Replacement', expectedAddress: importedKeyIdentity(privateKey, 0).address },
       f.owner.getSnapshot().revision, f.owner.getCatalogue()!.revision, new AbortController().signal, createTestPrivateAuthentication(() => undefined));
-    await f.change({ kind: 'create-smart', label: 'Recoverable account',});
+    await f.loadSavedSmartAccount('Recoverable account');
     const accounts = f.owner.getCatalogue()!.accounts;
     const guardian = accounts.find(account => account.id === 'hd:60:0')!;
     const replacement = accounts.find(account => account.type === 'Imported')!;
@@ -3373,7 +3388,7 @@ async function startNativeRecovery() {
   const privateKey = '0x' + '03'.repeat(32);
   await f.owner.importAccount({ privateKey, label: 'Recovery replacement', expectedAddress: importedKeyIdentity(privateKey, 0).address },
     f.owner.getSnapshot().revision, f.owner.getCatalogue()!.revision, new AbortController().signal, createTestPrivateAuthentication(() => undefined));
-  await f.change({ kind: 'create-smart', label: 'Recovery target',});
+  await f.loadSavedSmartAccount('Recovery target');
   const guardian = f.owner.getCatalogue()!.accounts.find(account => account.id === 'hd:60:0')!;
   const replacement = f.owner.getCatalogue()!.accounts.find(account => account.type === 'Imported')!;
   const policy = f.guardianStatus('installed'); policy.configure(guardian.address, 600);
@@ -3387,11 +3402,11 @@ async function smartGuardianRecoveryFixture(composite = false, hooks: { before?:
     const privateKey = '0x' + '04'.repeat(32);
     await f.owner.importAccount({ privateKey, label: 'Smart guardian replacement', expectedAddress: importedKeyIdentity(privateKey, 0).address },
       f.owner.getSnapshot().revision, f.owner.getCatalogue()!.revision, new AbortController().signal, createTestPrivateAuthentication(() => undefined));
-    await f.change({ kind: 'create-smart', label: 'Smart guardian',});
+    await f.loadSavedSmartAccount('Smart guardian');
     const guardian = f.owner.getCatalogue()!.accounts.find(account => account.id === 'smart:60:0')!;
     await f.change({ kind: 'create', label: 'Separate recovery payer',});
     const payer = f.owner.getCatalogue()!.accounts.find(account => account.id === 'hd:60:1')!;
-    await f.change({ kind: 'create-smart', label: 'Smart recovery target',});
+    await f.loadSavedSmartAccount('Smart recovery target');
     const accounts = f.owner.getCatalogue()!.accounts;
     const owner = accounts.find(account => account.id === 'hd:60:0')!;
     const replacement = accounts.find(account => account.type === 'Imported')!;
@@ -3597,7 +3612,7 @@ test('locking during new recovery observation cannot persist an intent or sign',
   const f = await fixture({}, true);
   let held: ReturnType<typeof f.guardianStatus> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Held recovery',});
+    await f.loadSavedSmartAccount('Held recovery');
     held = f.guardianStatus('hold');
     const pending = f.runtime.openGuardianRecovery({ kind: 'start', guardianId: 'hd:60:0', replacement: { kind: 'software' as const, accountId: 'hd:60:0' }, payerId: 'hd:60:0' }, new AbortController().signal, () => undefined, null);
     const rejected = assert.rejects(pending);
@@ -3755,12 +3770,11 @@ for (const deployed of [false, true]) test(`real SDK Smart personal and V4 messa
   const f = await fixture({}, true);
   let connection: Awaited<ReturnType<typeof smartMessageApproval>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Message signer',});
+    await f.loadSavedSmartAccount('Message signer');
     if (deployed) f.deployed();
     connection = await smartMessageApproval(f);
     const { host, selected, approval } = connection;
     const owner = f.owner.getCatalogue()!.accounts.find(account => account.id === 'hd:60:0')!.address;
-    assert.equal(host.supportsSmartAccountMessages(selected.id), true);
     const requests: DappMessageRequest[] = [
       { method: 'personal_sign', address: selected.address, message: 'Hello Pali' },
       { method: 'personal_sign', address: selected.address, message: '0x48656c6c6f' },
@@ -3794,11 +3808,10 @@ test('Smart message signing refuses a freshly observed external validator owner'
   const f = await fixture({}, true);
   let connection: Awaited<ReturnType<typeof smartMessageApproval>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Changed owner',});
+    await f.loadSavedSmartAccount('Changed owner');
     f.deployed(); f.externalOwner();
     connection = await smartMessageApproval(f);
     const { host, selected, approval } = connection;
-    assert.equal(host.supportsSmartAccountMessages(selected.id), true, 'local capability is revalidated from the chain during signing');
     await assert.rejects(host.signMessage({ handoff: nonSuiteSigningHandoff, accountId: selected.id, networkId: 'syscoin-nevm', approval,
       request: { method: 'personal_sign', address: selected.address, message: 'Stale owner' } }, null));
     assert.equal(f.signatures.length, 0);
@@ -3813,7 +3826,7 @@ for (const phase of ['metadata', 'signing'] as const) test(`Smart message signin
   const held = new Promise<void>(resolve => { release = resolve; });
   let entered = false;
   try {
-    await f.change({ kind: 'create-smart', label: 'Revoked approval',});
+    await f.loadSavedSmartAccount('Revoked approval');
     f.deployed(); connection = await smartMessageApproval(f);
     const { host, selected, approval } = connection;
     const stop = async () => { entered = true; await held; };
@@ -3833,7 +3846,7 @@ for (const method of ['eth_signTypedData', 'eth_signTypedData_v3'] as const) tes
   const f = await fixture({}, true);
   let connection: Awaited<ReturnType<typeof smartMessageApproval>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'V4 only',});
+    await f.loadSavedSmartAccount('V4 only');
     connection = await smartMessageApproval(f);
     const { host, selected, approval } = connection;
     const request: DappMessageRequest = method === 'eth_signTypedData'
@@ -3854,7 +3867,7 @@ test('one Smart owner consent shares its OS read across two SDK leases; payer an
   let operation: NativeSmartAccountOperation | undefined;
   try {
     await f.change({ kind: 'create', label: 'Second transaction owner',});
-    await f.change({ kind: 'create-smart', label: 'Two transaction owners',});
+    await f.loadSavedSmartAccount('Two transaction owners');
     const owners = f.owner.getCatalogue()!.accounts.filter(account => account.type === 'HDAccount' && account.slip44 === 60);
     assert.equal(owners.length, 2);
     f.deployed(); f.fundedSmart(); f.holdReceipts();
@@ -3899,7 +3912,7 @@ test('Smart message signing assembles the configured local ECDSA threshold using
   let connection: Awaited<ReturnType<typeof smartMessageApproval>> | undefined;
   try {
     await f.change({ kind: 'create', label: 'Second owner',});
-    await f.change({ kind: 'create-smart', label: 'Two owners',});
+    await f.loadSavedSmartAccount('Two owners');
     const owners = f.owner.getCatalogue()!.accounts.filter(account => account.type === 'HDAccount' && account.slip44 === 60);
     assert.equal(owners.length, 2);
     f.deployed(); f.observedEcdsaOwners(owners.map(owner => owner.address), 2);
@@ -3922,7 +3935,7 @@ test('Smart message signing refuses an RPC chain change before signing', async (
   const f = await fixture({}, true);
   let connection: Awaited<ReturnType<typeof smartMessageApproval>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Chain-bound signer',});
+    await f.loadSavedSmartAccount('Chain-bound signer');
     connection = await smartMessageApproval(f);
     f.wrongChain();
     const { host, selected, approval } = connection;
@@ -4052,7 +4065,7 @@ test('revoking an executed recovery clear during its fresh observation preserves
 async function compositeMessageFixture(ownerThreshold = 2, childThreshold = 1, ecdsaFirst = false) {
   const f = await fixture({}, true);
   await f.change({ kind: 'create', label: 'Second message owner',});
-  await f.change({ kind: 'create-smart', label: 'Composite message owner',});
+  await f.loadSavedSmartAccount('Composite message owner');
   const owners = f.owner.getCatalogue()!.accounts.filter(account => account.type === 'HDAccount' && account.slip44 === 60);
   f.guardianStatus('no-policy'); f.observedEcdsaOwners(owners.map(owner => owner.address), ownerThreshold); f.observedComposite(childThreshold, ecdsaFirst);
   await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
@@ -4065,7 +4078,6 @@ for (const ecdsaFirst of [false, true]) test(`composite Smart messages preserve 
   const bound: string[] = [], bind = approval.bindSigner;
   approval.bindSigner = (key, current) => { bound.push(key); bind(key, current); };
   try {
-    assert.equal(host.supportsSmartAccountMessages(selected.id), true);
     const requests: DappMessageRequest[] = [
       { method: 'personal_sign', address: selected.address, message: 'Shared composite owner proof' },
       { method: 'eth_signTypedData_v4', address: selected.address, version: 'V4', typedData: {
@@ -4093,12 +4105,11 @@ for (const ecdsaFirst of [false, true]) test(`composite Smart messages preserve 
 test('composite Smart message capability refuses missing owner keys and unavailable child ports', async () => {
   const { f, connection } = await compositeMessageFixture(1, 2);
   try {
-    assert.equal(connection.host.supportsSmartAccountMessages(connection.selected.id), false);
+    assert.equal('supportsSmartAccountMessages' in connection.host, false);
     assert.equal(f.runtime.canSignSmartAccount(), false);
     f.observedComposite(1); f.observedEcdsaOwners(['0x' + '66'.repeat(20)], 1);
     await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
-    const next = await f.runtime.openConnectionHost();
-    assert.equal(next.supportsSmartAccountMessages(connection.selected.id), false);
+    assert.equal(f.runtime.canSignSmartAccount(), false);
     assert.equal(f.signatures.length, 0);
   } finally { connection.approval.dispose(); await f.close(); }
 });
@@ -4145,7 +4156,7 @@ for (const threshold of [1, 2]) test(`plain ECDSA Smart messages keep configured
   let connection: Awaited<ReturnType<typeof smartMessageApproval>> | undefined;
   try {
     await f.change({ kind: 'create', label: 'Configured first owner',});
-    await f.change({ kind: 'create-smart', label: 'Ordered message owners',});
+    await f.loadSavedSmartAccount('Ordered message owners');
     const owners = f.owner.getCatalogue()!.accounts.filter(account => account.type === 'HDAccount' && account.slip44 === 60).reverse();
     f.deployed(); f.observedEcdsaOwners(owners.map(owner => owner.address), threshold);
     connection = await smartMessageApproval(f);
@@ -4169,7 +4180,7 @@ test('plain ECDSA Smart transactions keep configured inverse owner order before 
   let operation: NativeSmartAccountOperation | undefined;
   try {
     await f.change({ kind: 'create', label: 'Configured first transaction owner',});
-    await f.change({ kind: 'create-smart', label: 'Ordered transaction owners',});
+    await f.loadSavedSmartAccount('Ordered transaction owners');
     const owners = f.owner.getCatalogue()!.accounts.filter(account => account.type === 'HDAccount' && account.slip44 === 60).reverse();
     f.deployed(); f.fundedSmart(); f.holdReceipts(); f.observedEcdsaOwners(owners.map(owner => owner.address), 2);
     operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
@@ -4187,7 +4198,7 @@ test('plain ECDSA Smart transactions keep configured inverse owner order before 
 test('native SLH stays explicitly unavailable until full primitive/cache qualification', async () => {
   const f = await fixture();
   try {
-    await f.change({ kind: 'create-smart', label: 'SLH qualification gate',});
+    await f.loadSavedSmartAccount('SLH qualification gate');
     await assert.rejects(f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null), { code: 'NOT_READY' });
   } finally { await f.close(); }
 });
@@ -4195,7 +4206,7 @@ test('native SLH stays explicitly unavailable until full primitive/cache qualifi
 test('native SLH management and send availability remain closed without the qualified execution port', async () => {
   const f = await fixture({}, true);
   try {
-    await f.change({ kind: 'create-smart', label: 'Capability-only admission',});
+    await f.loadSavedSmartAccount('Capability-only admission');
     assert.equal(f.runtime.canSignSmartAccount(), true); assert.equal(f.runtime.canManageSlhDsa(), false);
     f.guardianStatus('no-policy'); f.observedSlh({pkRoot:`0x${'44'.repeat(16)}${'00'.repeat(16)}`,pkSeed:`0x${'33'.repeat(16)}${'00'.repeat(16)}`});
     await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
@@ -4208,7 +4219,7 @@ test('real selected Smart metadata prevents fresh SLH setup over an installed ke
   let executionCalls = 0;
   const f = await fixture({}, false, { open() { executionCalls++; throw Error('native crypto must not start'); }, async purgePublicCache(_namespace, check) { check(); } });
   try {
-    await f.change({ kind: 'create-smart', label: 'Installed SLH',});
+    await f.loadSavedSmartAccount('Installed SLH');
     f.installSlh();
     const account = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null);
     assert.equal(account.installedKeys.length, 1);
@@ -4225,7 +4236,7 @@ test('fresh SLH setup derives only the verified descriptor index, independently 
   let executionCalls = 0;
   const f = await fixture({}, false, { open() { executionCalls++; throw Error('native crypto must not start'); }, async purgePublicCache(_namespace, check) { check(); } });
   try {
-    await f.change({ kind: 'create-smart', label: 'Explicit SLH descriptor index',});
+    await f.loadSavedSmartAccount('Explicit SLH descriptor index');
     f.mutateSelectedSmart(account => { assert.equal(account.smartAccount!.descriptor!.accountIndex, 0); account.id = 91; });
     const account = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null);
     await assert.rejects(account.prepareFresh(() => undefined));
@@ -4238,7 +4249,7 @@ for (const mutation of ['missing', 'index', 'anchor'] as const) test(`fresh SLH 
   let executionCalls = 0;
   const f = await fixture({}, false, { open() { executionCalls++; throw Error('native crypto must not start'); }, async purgePublicCache(_namespace, check) { check(); } });
   try {
-    await f.change({ kind: 'create-smart', label: 'Captured SLH descriptor',});
+    await f.loadSavedSmartAccount('Captured SLH descriptor');
     const account = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null);
     f.mutateSelectedSmart(selected => {
       if (mutation === 'missing') delete selected.smartAccount!.descriptor;
@@ -4255,7 +4266,7 @@ test('fresh SLH setup refuses a missing descriptor at facade admission before SD
   let executionCalls = 0;
   const f = await fixture({}, false, { open() { executionCalls++; throw Error('native crypto must not start'); }, async purgePublicCache(_namespace, check) { check(); } });
   try {
-    await f.change({ kind: 'create-smart', label: 'No inferred SLH index',});
+    await f.loadSavedSmartAccount('No inferred SLH index');
     f.mutateSelectedSmart(account => { delete account.smartAccount!.descriptor; });
     await assert.rejects(f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null), /Smart account address could not be verified/);
     assert.deepEqual(f.slhDerivations, []);
@@ -4301,7 +4312,7 @@ function slhSmartBackend(onRetire: () => Promise<void> = async () => undefined) 
   return { capability, actions, get opened() { return opened; }, get active() { return opened - closed; }, get setups() { return setups; }, get cacheLoads() { return cacheLoads; }, checkOperation(check: () => void) { assertOperation = check; }, forgetCache() { cached.clear(); } };
 }
 async function provisionSlhSmart(f: Awaited<ReturnType<typeof fixture>>) {
-  await f.change({ kind: 'create-smart', label: 'Owned SLH signer',});
+  await f.loadSavedSmartAccount('Owned SLH signer');
   const account = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null);
   const key = await account.prepareFresh(() => undefined);
   f.observedSlh(key); f.guardianStatus('no-policy');
@@ -4314,7 +4325,7 @@ test('prepared uninstalled SLH status survives cold unlock without rederivation 
   backend.checkOperation(() => f.assertOneSigningOperation());
   f.assertNoSigningKeys();
   try {
-    await f.change({ kind: 'create-smart', label: 'Prepared signer',});
+    await f.loadSavedSmartAccount('Prepared signer');
     let facade = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null);
     const beforeSetup = f.credentialReads;
     const key = await facade.prepareFresh(() => undefined);
@@ -4343,7 +4354,7 @@ test('prepared uninstalled SLH status survives cold unlock without rederivation 
 test('the fixed SDK host adapter checkpoints SLH writes before lock and HD journal qualification', async () => {
   const backend = slhSmartBackend(), f = await fixture({}, true, backend.capability);
   try {
-    await f.change({ kind: 'create-smart', label: 'Checkpointed SLH fixture' });
+    await f.loadSavedSmartAccount('Checkpointed SLH fixture');
     const facade = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null);
     const key = await facade.prepareFresh(() => undefined);
     const ring = f.sdkHost, adapter = f.sdkHostStorage, storageKey = getSLHDSAStateStorageKey(key.keyId);
@@ -4403,7 +4414,7 @@ test('SLH repeated signing and cold status retain only encrypted state and publi
 test('OS refusal prevents SLH setup without entering native crypto and an explicit retry succeeds', async () => {
   const backend = slhSmartBackend(), f = await fixture({}, true, backend.capability);
   try {
-    await f.change({ kind: 'create-smart', label: 'OS-protected SLH' });
+    await f.loadSavedSmartAccount('OS-protected SLH');
     const facade = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null);
     let refuse = true;
     f.onCredentialRequest(() => { if (refuse) throw Object.assign(Error('CREDENTIAL_CANCELLED'), { code: 'CREDENTIAL_CANCELLED' }); });
@@ -4446,7 +4457,7 @@ for (const delayedMetadata of [false, true]) test(`SLH installation uses exact p
   const backend = slhSmartBackend(), f = await fixture({}, true, backend.capability);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Install prepared signer',});
+    await f.loadSavedSmartAccount('Install prepared signer');
     const facade = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null), key = await facade.prepareFresh(() => undefined);
     f.guardianStatus('no-policy'); f.fundedSmart();
     operation = await f.runtime.openSlhDsaInstallation(key.keyId, 'replace', new AbortController().signal, () => undefined, null);
@@ -4482,7 +4493,7 @@ test('SLH installation refuses a missing saved key and retains uncertain submiss
   const backend = slhSmartBackend(), f = await fixture({}, true, backend.capability);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Uncertain signer installation',});
+    await f.loadSavedSmartAccount('Uncertain signer installation');
     const facade = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null), key = await facade.prepareFresh(() => undefined);
     f.guardianStatus('no-policy'); f.fundedSmart();
     const missing = getSLHDSAKeyId({ pkSeed: key.pkSeed, pkRoot: `0x${'55'.repeat(16)}${'00'.repeat(16)}` });
@@ -4576,7 +4587,6 @@ for (const method of ['personal_sign', 'eth_signTypedData_v4'] as const) test(`a
   try {
     const key = await provisionSlhSmart(f);
     connection = await smartMessageApproval(f);
-    assert.equal(connection.host.supportsSmartAccountMessages(connection.selected.id), true);
     const request: DappMessageRequest = method === 'personal_sign'
       ? { method, address: connection.selected.address, message: 'Original connected request' }
       : { method, address: connection.selected.address, version: 'V4', typedData: { domain: { name: 'Original dapp', chainId: 10 }, types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'chainId', type: 'uint256' }], Mail: [{ name: 'body', type: 'string' }] }, primaryType: 'Mail', message: { body: 'Original typed message' } } };
@@ -4631,7 +4641,7 @@ for (const method of ['message', 'operation'] as const) test(`actual Smart ${met
   let connection: Awaited<ReturnType<typeof smartMessageApproval>> | undefined;
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Missing SLH private state',});
+    await f.loadSavedSmartAccount('Missing SLH private state');
     f.observedSlh({ pkSeed: `0x${'33'.repeat(16)}${'00'.repeat(16)}`, pkRoot: `0x${'44'.repeat(16)}${'00'.repeat(16)}` });
     f.guardianStatus('no-policy'); f.fundedSmart();
     await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
@@ -4735,7 +4745,7 @@ async function readyLedgerSmartOwner(count = 1) {
     for (let index = 0; index < count; index++) {
       await picker.start(); await picker.select(picker.getSnapshot().devices[0]!.id); await picker.importAccount(`Ledger owner ${index}`);
     }
-    await f.change({kind: 'create-smart', label: 'Ledger Smart account',});
+    await f.loadSavedSmartAccount('Ledger Smart account');
     f.guardianStatus('no-policy'); f.fundedSmart(); f.observedEcdsaOwners(device.wallets.slice(0, count).map(wallet => wallet.address), count);
     await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
     const connection = new NativeLedgerAccounts(f.owner, () => f.runtime.ledger, 'connect');
@@ -4774,7 +4784,7 @@ test('Smart speed-up with no RPC body refuses a payer nonce consumed after revie
   const f = await fixture({}, true);
   let operation: NativeSmartAccountOperation | undefined, transfers: NativeTransfers | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Retained speed-up' });
+    await f.loadSavedSmartAccount('Retained speed-up');
     f.fundedSmart(); f.deployed(); f.holdReceipts();
     operation = await f.runtime.openSmartAccountSend('0x' + '55'.repeat(20), { kind: 'exact', amount: '0.000001' }, () => undefined, null);
     await operation.prepare();
@@ -5077,7 +5087,7 @@ async function readyTrezorSmartOwner(slhFactory: NativeSlhExecutionCapability | 
       await f.runtime.trezor.startImport(`Trezor owner ${index+1}`);
       await f.change({kind:'import-trezor',label:`Trezor owner ${index+1}`});
     }
-    await f.change({kind:'create-smart',label:'Trezor Smart account',});
+    await f.loadSavedSmartAccount('Trezor Smart account');
     f.guardianStatus('no-policy'); f.fundedSmart(); f.observedEcdsaOwners(device.wallets.slice(0,count).map(wallet=>wallet.address).reverse(),count);
     await f.runtime.refreshSmartAccountMetadata(new AbortController().signal,()=>undefined);
     return {f,device,async close(){await f.close();await device.dispose();}};
@@ -5106,7 +5116,7 @@ async function readyLedgerTrezorSmartOwners(ledgerFirst: boolean) {
     assert.equal(saved.groups.flatMap(group => Object.values(group.accounts.Ledger))[0]!.xpub, ledger.wallets[1]!.signingKey.publicKey.slice(2), 'exercise the actual SDK bare-SEC storage form');
     await f.runtime.trezor.startImport('Trezor owner');
     await f.change({kind:'import-trezor',label:'Trezor owner'});
-    await f.change({kind:'create-smart',label:'Mixed hardware Smart account'});f.guardianStatus('no-policy');f.fundedSmart();
+    await f.loadSavedSmartAccount('Mixed hardware Smart account');f.guardianStatus('no-policy');f.fundedSmart();
     // Both catalogue indices are zero, but the two physical-device fixtures
     // now have distinct public keys.
     const owners=ledgerFirst?[ledger.wallets[1]!.address,trezor.wallets[0]!.address]:[trezor.wallets[0]!.address,ledger.wallets[1]!.address];
@@ -5407,7 +5417,7 @@ test('native Smart Trezor dapp typed signing preserves selected Smart and the or
     connection = await smartMessageApproval(f);
     const selected = f.owner.getCatalogue()!.active.accountId, journal = await f.captureOriginalJournal();
     const host = connection.host, signing = host.signingContext(selected);
-    assert.equal(signing.trezor,true); assert.equal(host.supportsSmartAccountMessages(selected),true);
+    assert.equal(signing.trezor,true);
     continuation=ownedSmartSdkHandoff(connection,'fresh-smart-dapp',Date.now()+60000,'personal_sign');
     const handoff=continuation.handoff;
     const request = readDappMessageRequest('personal_sign',['0x6162',connection.selected.address],connection.selected.address)!;
@@ -5669,7 +5679,7 @@ for (const deployed of [false, true]) test(`dapp custom module consent uses the 
   let connection: Awaited<ReturnType<typeof smartMessageApproval>> | undefined;
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Dapp modules',});
+    await f.loadSavedSmartAccount('Dapp modules');
     if (deployed) f.guardianStatus('no-policy');
     f.fundedSmart(); f.customValidator(CUSTOM_MODULE);
     connection = await smartMessageApproval(f);
@@ -5741,7 +5751,7 @@ for (const delayed of [false, true]) test(`module management custom install surv
   const f = await fixture({}, true);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Modules',});
+    await f.loadSavedSmartAccount('Modules');
     f.guardianStatus('no-policy'); f.fundedSmart(); f.customValidator(CUSTOM_MODULE);
     operation = await f.runtime.openSmartAccountModuleChange(customModuleDraft(), new AbortController().signal, () => undefined, null);
     const before = savedSmartAccount((await f.inspectRecovery()).record).smartAccount;
@@ -5770,7 +5780,7 @@ test('module management rejects stale owner before signing and active-validator 
   const f = await fixture({}, true);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Modules',});
+    await f.loadSavedSmartAccount('Modules');
     f.guardianStatus('no-policy'); f.fundedSmart(); f.customValidator(CUSTOM_MODULE);
     await assert.rejects(f.runtime.openSmartAccountModuleChange({ kind: 'uninstall', address: getConfiguredAuthenticatorAddress(57, 'ecdsa') }, new AbortController().signal, () => undefined, null), /modules changed/);
     operation = await f.runtime.openSmartAccountModuleChange(customModuleDraft(), new AbortController().signal, () => undefined, null);
@@ -5786,7 +5796,7 @@ test('module management composite uses shared execution and reconciles its exact
   const f = await fixture({}, true);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Modules',});
+    await f.loadSavedSmartAccount('Modules');
     f.guardianStatus('no-policy'); f.fundedSmart();
     const children = [getConfiguredAuthenticatorAddress(57, 'ecdsa')];
     operation = await f.runtime.openSmartAccountModuleChange({ kind: 'composite', children, threshold: 1 }, new AbortController().signal, () => undefined, null);
@@ -5814,7 +5824,7 @@ test('combined rule reviews both fees before any proof and rejects an outer fee 
   const f = await fixture({}, true);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Combined fees' });
+    await f.loadSavedSmartAccount('Combined fees');
     f.guardianStatus('no-policy'); f.fundedSmart();
     const draft = { kind: 'composite' as const, children: [getConfiguredAuthenticatorAddress(57, 'ecdsa')], threshold: 1 };
     const open = () => f.runtime.openSmartAccountModuleChange(draft, new AbortController().signal, () => undefined, null);
@@ -5846,7 +5856,7 @@ test('module management cancellation while saving a discovery record rolls back 
     }
   } }, true);
   try {
-    await f.change({ kind: 'create-smart', label: 'Modules',});
+    await f.loadSavedSmartAccount('Modules');
     f.guardianStatus('no-policy'); f.customValidator(CUSTOM_MODULE);
     const operation = await f.runtime.openSmartAccountModuleChange(customModuleDraft(), lifetime.signal, () => undefined, null);
     try {
@@ -5869,7 +5879,7 @@ test('module management confirmed custom uninstall retires its discovery record'
   const f = await fixture({}, true);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Modules',});
+    await f.loadSavedSmartAccount('Modules');
     f.guardianStatus('no-policy'); f.fundedSmart(); f.customValidator(CUSTOM_MODULE);
     operation = await f.runtime.openSmartAccountModuleChange(customModuleDraft(), new AbortController().signal, () => undefined, null);
     f.onBroadcast(() => f.customValidator(CUSTOM_MODULE, true));
@@ -5889,7 +5899,7 @@ test('module management follows the extension self-target blacklist policy', asy
   const f = await fixture({}, true);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Modules',});
+    await f.loadSavedSmartAccount('Modules');
     f.guardianStatus('no-policy'); f.customValidator(CUSTOM_MODULE); f.blockRecipient();
     operation = await f.runtime.openSmartAccountModuleChange(customModuleDraft(), new AbortController().signal, () => undefined, null);
     await operation.prepare(); assert.equal(operation.getSnapshot().phase, 'failed');
@@ -5902,7 +5912,7 @@ for (const boundary of ['before-review', 'before-sign'] as const) test(`custom v
   const f = await fixture({}, true);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Modules',});
+    await f.loadSavedSmartAccount('Modules');
     f.guardianStatus('no-policy'); f.fundedSmart(); f.customValidator(CUSTOM_MODULE);
     operation = await f.runtime.openSmartAccountModuleChange(customModuleDraft(), new AbortController().signal, () => undefined, null);
     assert.equal(savedSmartAccount((await f.inspectRecovery()).record).smartAccount.customModules?.length ?? 0, 0);
@@ -5927,7 +5937,7 @@ test('a custom installation during payer review is refused before wire submissio
   const f = await fixture({}, true);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Modules',});
+    await f.loadSavedSmartAccount('Modules');
     f.guardianStatus('no-policy'); f.fundedSmart(); f.customValidator(CUSTOM_MODULE);
     operation = await f.runtime.openSmartAccountModuleChange(customModuleDraft(), new AbortController().signal, () => undefined, null);
     await operation.prepare(); assert.equal(operation.getSnapshot().phase, 'authorize');
@@ -5946,7 +5956,7 @@ for (const kind of ['exact', 'maximum'] as const) test(`ordinary Smart ${kind} s
   const f = await fixture({}, true);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Externally deployed account',});
+    await f.loadSavedSmartAccount('Externally deployed account');
     // Cached constructor metadata remains undeployed/ECDSA. Another client has
     // deployed the account and activated composite authentication on-chain.
     f.guardianStatus('no-policy'); f.fundedSmart();
@@ -5999,7 +6009,7 @@ test('owned smart authentication survives owner and payer prompt interruptions w
   const f = await fixture({}, true);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Owned authentication' });
+    await f.loadSavedSmartAccount('Owned authentication');
     const auth = ownedSmartAuthentication(f);
     operation = await f.runtime.openSmartAccountDeployment(auth.guard, auth.binding);
     await operation.prepare();
@@ -6015,7 +6025,7 @@ test('owned smart authentication rejects a retired scope before signing', async 
   const f = await fixture({}, true);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Retired authentication' });
+    await f.loadSavedSmartAccount('Retired authentication');
     const auth = ownedSmartAuthentication(f);
     operation = await f.runtime.openSmartAccountDeployment(auth.guard, auth.binding);
     await operation.prepare(); auth.scope.retire();
@@ -6044,7 +6054,7 @@ test('owned smart authentication also reaches infrastructure payer credentials',
 test('owned smart authentication reaches standalone SLH setup credentials', async () => {
   const backend = slhSmartBackend(), f = await fixture({}, true, backend.capability);
   try {
-    await f.change({ kind: 'create-smart', label: 'Owned SLH authentication' });
+    await f.loadSavedSmartAccount('Owned SLH authentication');
     const auth = ownedSmartAuthentication(f);
     const account = await f.runtime.openSlhDsaAccount(auth.guard, new AbortController().signal, auth.binding);
     const key = await account.prepareFresh(() => undefined);
@@ -6061,7 +6071,7 @@ test('owned smart authentication reaches both guardian recovery proofs', async (
     const privateKey = '0x' + '02'.repeat(32);
     await f.owner.importAccount({ privateKey, label: 'Replacement', expectedAddress: importedKeyIdentity(privateKey, 0).address },
       f.owner.getSnapshot().revision, f.owner.getCatalogue()!.revision, new AbortController().signal, createTestPrivateAuthentication(() => undefined));
-    await f.change({ kind: 'create-smart', label: 'Owned recovery authentication' });
+    await f.loadSavedSmartAccount('Owned recovery authentication');
     const accounts = f.owner.getCatalogue()!.accounts;
     const guardian = accounts.find(account => account.id === 'hd:60:0')!;
     const replacement = accounts.find(account => account.type === 'Imported')!;
@@ -6353,7 +6363,7 @@ test('cancelling a two-owner proof after its first SDK lease clears reuse before
   const f = await fixture({}, true); let operation: NativeSmartAccountOperation | undefined;
   try {
     await f.change({ kind: 'create', label: 'Second cancelled owner' });
-    await f.change({ kind: 'create-smart', label: 'Cancelled aggregate proof' });
+    await f.loadSavedSmartAccount('Cancelled aggregate proof');
     const owners = f.owner.getCatalogue()!.accounts.filter(account => account.type === 'HDAccount' && account.slip44 === 60);
     f.deployed(); f.fundedSmart(); f.observedEcdsaOwners(owners.map(owner => owner.address), 2);
     operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
@@ -6414,7 +6424,7 @@ test('Smart guardian aggregate proof shares one OS read but replacement and paye
 for (const kind of ['exact', 'maximum'] as const) test(`Smart ${kind} preserves custom UserOperation fees through MAX/review/signing`, async () => {
   const f = await fixture(); let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Custom fees' }); f.fundedSmart(); f.deployed(); f.holdReceipts();
+    await f.loadSavedSmartAccount('Custom fees'); f.fundedSmart(); f.deployed(); f.holdReceipts();
     const fees = { kind: 'custom' as const, type: 2 as const, maxFeePerGas: '7', maxPriorityFeePerGas: '2' };
     const opening = f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', kind === 'exact'
       ? { kind, amount: '0.000001', feeChoice: fees } : { kind, feeChoice: fees }, () => undefined, null);
@@ -6443,7 +6453,7 @@ for (const kind of ['exact', 'maximum'] as const) test(`Smart ${kind} preserves 
 test('Smart send refuses an EOA gas-limit override before any signing or fee read', async () => {
   const f = await fixture();
   try {
-    await f.change({ kind: 'create-smart', label: 'Invalid custom gas' });
+    await f.loadSavedSmartAccount('Invalid custom gas');
     const calls = f.calls.length, reads = f.credentialReads;
     await assert.rejects(f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222',
       { kind: 'exact', amount: '1', feeChoice: { kind: 'custom', type: 2, maxFeePerGas: '7', maxPriorityFeePerGas: '2', gasLimit: '30000' } },
@@ -6456,7 +6466,7 @@ test('Smart fee recommendations use the existing public read and resolve urgency
   const f = await fixture(); let operation: NativeSmartAccountOperation | undefined;
   const transfers = new NativeTransfers(f.owner, () => f.runtime.transfers, { rpc: f.transferRpc });
   try {
-    await f.change({ kind: 'create-smart', label: 'Urgency fees' }); f.fundedSmart(); f.deployed();
+    await f.loadSavedSmartAccount('Urgency fees'); f.fundedSmart(); f.deployed();
     const reads = f.credentialReads;
     const rates = await transfers.feeRecommendations(new AbortController().signal);
     assert.equal(rates.type, 2); assert.equal(f.credentialReads, reads);
@@ -6475,7 +6485,7 @@ for (const keepActive of [true, false]) test(`SLH additive setup retains the ori
   const backend = slhSmartBackend(), f = await fixture({}, true, backend.capability);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({kind:'create-smart',label:'Combined SLH setup'});
+    await f.loadSavedSmartAccount('Combined SLH setup');
     const facade = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null);
     const key = await facade.prepareFresh(() => undefined);
     f.guardianStatus('no-policy'); f.fundedSmart();
@@ -6514,7 +6524,7 @@ for (const boundary of ['payer-signing', 'payer-persistence'] as const) test(`sp
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
     await f.selectNetwork('zksys-testnet');
-    await f.change({ kind: 'create-smart', label: 'Late sponsored admission' });
+    await f.loadSavedSmartAccount('Late sponsored admission');
     f.fundedSmart(); f.deployed(); f.holdReceipts(); f.gasSponsored();
     operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
     await operation.prepare();
@@ -6534,7 +6544,7 @@ test('unknown pending payer transaction stops preparation before signing and can
   const f = await fixture({}, true);
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Pending payer' });
+    await f.loadSavedSmartAccount('Pending payer');
     f.fundedSmart(); f.deployed(); f.externalPayerPending(1);
     operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
     await operation.prepare();
@@ -6556,7 +6566,7 @@ for (const sponsored of [false, true]) test(`counted native warm Smart payer pha
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
     if (sponsored) await f.selectNetwork('zksys-testnet');
-    await f.change({ kind: 'create-smart', label: 'Counted payer phases' });
+    await f.loadSavedSmartAccount('Counted payer phases');
     f.fundedSmart(); f.deployed();
     f.mutateSelectedSmart(account => {
       account.smartAccount!.isDeployed = true;
@@ -6593,7 +6603,7 @@ for (const boundary of ['payer-signing', 'payer-persistence'] as const) test(`Sm
   let transfers: NativeTransfers | undefined;
   try {
     const recipient = '0x2222222222222222222222222222222222222222';
-    await f.change({ kind: 'create-smart', label: 'Inner gas admission' });
+    await f.loadSavedSmartAccount('Inner gas admission');
     f.fundedSmart(); f.deployed(); f.holdReceipts();
     f.mutateSelectedSmart(account => {
       account.smartAccount!.isDeployed = true;
@@ -6636,7 +6646,7 @@ for (const codeBytes of [1, 20 * 1024]) test(`counted native Smart asset payer p
   const f = await fixture({}, true);
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Counted asset' });
+    await f.loadSavedSmartAccount('Counted asset');
     const contractAddress = '0x5555555555555555555555555555555555555555';
     const registry = await f.runtime.tokens!.load(() => undefined);
     if (standard === 'ERC20') {
@@ -6683,7 +6693,7 @@ test(`deployed Smart ${standard} final admission rejects asset loss during ${bou
   } }, true);
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Late asset loss' });
+    await f.loadSavedSmartAccount('Late asset loss');
     const contractAddress = '0x5555555555555555555555555555555555555555';
     const registry = await f.runtime.tokens!.load(() => undefined);
     if (standard === 'ERC20') {
@@ -6767,7 +6777,7 @@ test(`Smart ERC20 reviewed precision rejects changes at ${boundary}`, async () =
   } }, true);
   let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Precision admission' });
+    await f.loadSavedSmartAccount('Precision admission');
     const token = { contractAddress: '0x5555555555555555555555555555555555555555', name: 'Token', symbol: 'TKN', decimals: 0 };
     f.tokenBalance(token.contractAddress, 9n, 0);
     const registry = await f.runtime.tokens!.load(() => undefined);
@@ -6801,7 +6811,7 @@ test('Smart approval display observes a repeated token contract once per request
   let approval: ReturnType<typeof createDappSigningApproval> | undefined;
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Repeated display metadata' });
+    await f.loadSavedSmartAccount('Repeated display metadata');
     const contract = '0x' + '66'.repeat(20);
     f.tokenBalance(contract, 9n, 18);
     const host = await f.runtime.openConnectionHost();
@@ -6839,7 +6849,7 @@ for (const count of [1, 10, 20]) test(`Smart ERC20 batch classification groups $
   let approval: ReturnType<typeof createDappSigningApproval> | undefined;
   let operation: NativeSmartAccountOperation | undefined;
   try {
-    await f.change({ kind: 'create-smart', label: 'Counted asset batch' });
+    await f.loadSavedSmartAccount('Counted asset batch');
     f.fundedSmart(); f.deployed(); f.holdReceipts();
     f.mutateSelectedSmart(account => {
       account.smartAccount!.isDeployed = true;

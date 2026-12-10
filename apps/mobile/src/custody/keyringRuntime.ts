@@ -1,3 +1,5 @@
+import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
+import { paymentSuccessorWatch } from './paymentSuccessorWatch.ts';
 import { REGTEST_SHRINCS_GENESIS, readPaymentWindowBalance, requiredPaymentWatchRange, scopedPublicShrincsGenesis } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { isMnemonicPaymentAccount, isPendingShrincsAccount } from '../../../../source/wallet/accountRecords.ts';
 import isEqual from 'lodash/isEqual.js';
@@ -264,6 +266,8 @@ export type KeyringRuntimeDependencies = Readonly<{
   deriveSentryPublicKey?: DeriveSentryPublicKey;
   /** Signing execution is qualified separately from public-key import. */
   runSentryCrypto?: RunSentryCrypto;
+  compactPaymentStore?: import('../../../../source/wallet/utxoCompactSuccessor.ts').UtxoCompactStore;
+  paymentWatchStore?: import('../../../../source/wallet/utxoCompactSuccessor.ts').UtxoCompactStore;
   observeActivity?: (network: NativeNetworkRegistration, expected: EvmObservationRequest, signal: AbortSignal, guard: () => void) => Promise<EvmTransactionObservation>;
 }>;
 
@@ -2479,12 +2483,18 @@ export function createKeyringRuntimeFactory(
             const accountTarget = 'id' in request && !['select-network', 'remove-network'].includes(request.kind);
             const requiresUtxoApproval = request.kind === 'add-utxo-network' ||
               request.kind === 'edit-utxo-network' || request.kind === 'remove-utxo-network';
-            const fields = request.kind === 'create-legacy-evm' || request.kind === 'import-ledger' || request.kind === 'import-trezor' || (request.kind === 'create' || request.kind === 'create-legacy') || request.kind === 'create-p2mr' ? ['kind', 'label'] : request.kind === 'rename' ? ['kind', 'id', 'label']
+            const fields = request.kind === 'restore-legacy-syscoin' ? ['kind', 'index', 'label'] : request.kind === 'create-legacy-evm' || request.kind === 'import-ledger' || request.kind === 'import-trezor' || (request.kind === 'create' || request.kind === 'create-legacy') || request.kind === 'create-p2mr' ? ['kind', 'label'] : request.kind === 'rename' ? ['kind', 'id', 'label']
               : (request.kind === 'remove' || request.kind === 'refresh-payment') ? ['kind', 'id'] : request.kind === 'save-network' ? ['kind', 'registration'] : requiresUtxoApproval ? ['kind'] : request.kind === 'select' || request.kind === 'select-network' || request.kind === 'remove-network' ? ['kind', 'id'] : [];
             if (!fields.length || Object.keys(request).sort().join(',') !== fields.sort().join(',') ||
                 (accountTarget && (typeof request.id !== 'string' || (() => { try { parseNativeAccountId(request.id); return false; } catch { return true; } })())) ||
                 ('label' in request && (typeof request.label !== 'string' || !request.label.isWellFormed() || !request.label || request.label.trim() !== request.label || request.label.length > 64 || /[\u0000-\u001f\u007f-\u009f]/.test(request.label))))
               throw new KeyringRuntimeError('INVALID_INPUT');
+            if (request.kind === 'restore-legacy-syscoin') {
+              const network = findUtxoNetwork(catalogueSnapshot.active.networkId, catalogueSnapshot.utxoNetworks);
+              const chain = p2mrPaymentNetwork(network);
+              if ((chain !== 'mainnet' && chain !== 'testnet') || !Number.isSafeInteger(request.index) ||
+                  request.index < 0 || request.index >= 0x80000000) throw new KeyringRuntimeError('INVALID_INPUT');
+            }
             if (request.kind === 'create-legacy-evm' && !legacyEvmWalletEnabled(catalogueSnapshot.active.networkId, catalogueSnapshot.networks, 'HDAccount'))
               throw new KeyringRuntimeError('INVALID_INPUT');
             // Expected eligibility failures leave the current authority/reviews intact.
@@ -2515,7 +2525,7 @@ export function createKeyringRuntimeFactory(
             const generationAtAdmission = revokeGeneration();
             let used = false;
             const cancellation = new AbortController();
-            const protectedAccount = request.kind === 'create-legacy-evm' || request.kind === 'refresh-payment' || (request.kind === 'create' || request.kind === 'create-legacy') || request.kind === 'create-p2mr' || request.kind === 'remove';
+            const protectedAccount = request.kind === 'restore-legacy-syscoin' || request.kind === 'create-legacy-evm' || request.kind === 'refresh-payment' || (request.kind === 'create' || request.kind === 'create-legacy') || request.kind === 'create-p2mr' || request.kind === 'remove';
             let committing = false;
             return {
               cancel() { cancellation.abort(); if (!used && reserved === token) reserved = null; used = true; },
@@ -2578,6 +2588,19 @@ export function createKeyringRuntimeFactory(
                         account: { ...account, paymentWatchPages: [...pages] } }, guard);
                     }, null, null);
                     guard(); publishAccounts(next);
+                    if (paymentNetwork !== 'regtest' && dependencies.paymentWatchStore) {
+                      const account = state.accounts[selected.type][selected.index]!;
+                      const owned = createOwnedUtxoBlockbookRead({ kind: 'wallet', url: network.endpoint, xpub: account.xpub,
+                        address: account.address, paymentNetwork }, cancellation.signal, guard, dependencies.utxoFetch);
+                      const watch = paymentSuccessorWatch(dependencies.paymentWatchStore, network.genesisHash, account.xpub, network.addressNetwork.bech32);
+                      await withPaymentWatchPages(async () => {
+                        const discovery = await keyring.discoverP2MRPaymentAccount(owned);
+                        for (const page of discovery.windows) owned.authorizeP2MRWatchPage(page.descriptor);
+                        await keyring.discoverPaymentSuccessorOutputs({ ...owned, discoverCompactOutputs: watch.track(owned.discoverCompactOutputs),
+                          withPaymentSuccessorDerivation: (work, check) => withSoftwareSecret('account-change', cancellation.signal, check, work, null, null) });
+                        for (const item of owned.paymentSuccessors()) await watch.remember(item, guard);
+                      }, cancellation.signal, guard);
+                    }
                     return null;
                   } else if (request.kind === 'import-ledger') {
                     if (!ledger || ledger.snapshot !== before) throw new KeyringRuntimeError('CANCELLED');
@@ -2641,6 +2664,24 @@ export function createKeyringRuntimeFactory(
                     }, null, null);
                     guard();
                     publishAccounts(next);
+                    return null;
+                  } else if (request.kind === 'restore-legacy-syscoin') {
+                    const network = findUtxoNetwork(before.active.networkId, before.utxoNetworks);
+                    if (!network) throw new KeyringRuntimeError('NOT_READY');
+                    const next = await withSoftwareSecret('account-change', cancellation.signal, guard, async () => {
+                      const restored = await keyring.restoreLegacySyscoinAccount(request.index, request.label).catch((error: unknown) => {
+                        guard();
+                        if (error instanceof Error && error.message === 'Legacy account already exists')
+                          throw new KeyringRuntimeError('DUPLICATE_ACCOUNT');
+                        throw error;
+                      });
+                      guard();
+                      const checked = checkedUtxoImport(restored, network, 'account');
+                      const account = { ...checked, legacySyscoinDerivationIndex: request.index };
+                      committing = true;
+                      return catalogue.mutate(expectedRevision, { kind: 'restore-legacy-syscoin', account }, guard);
+                    }, null, null);
+                    guard(); publishAccounts(next);
                     return null;
                   } else if (request.kind === 'create' || request.kind === 'create-legacy' || request.kind === 'create-legacy-evm') {
                     const created = await withSoftwareSecret('account-change', cancellation.signal, guard, async () => {
@@ -6429,7 +6470,11 @@ export function createKeyringRuntimeFactory(
             check();
             await dataBinding(captured, check);
             const parsed = parseUtxoPublicIdentifier(identifier, network);
-            if (parsed.identifier !== identifier || parsed.address !== address ||
+            const ownedReceive = parsed.address === address || (account.paymentProfile === 'p2mr-hd-v1' &&
+              [identifier, ...(account.paymentWatchPages ?? [])].some(descriptor =>
+                parsePaymentWindow(descriptor, network.genesisHash, network.addressNetwork.bech32)
+                  .receive.some(child => child.address === address)));
+            if (parsed.identifier !== identifier || !ownedReceive ||
                 (selected.type === 'HDAccount' && parsed.kind !== 'account'))
               throw new KeyringRuntimeError('CANCELLED');
             check();
@@ -6437,6 +6482,22 @@ export function createKeyringRuntimeFactory(
               account: { id: selected.index, type: selected.type, xpub: identifier } };
             const localRecords = refresh === 'local' ? utxoRecords : undefined;
             const records = refresh === 'page' ? utxoRecords : undefined;
+            const paymentNetwork = p2mrPaymentNetwork(network);
+            const watch = (paymentNetwork === 'mainnet' || paymentNetwork === 'testnet') &&
+              account.paymentKeyDerivation === 'slip27-shrincs-v1' && account.paymentProfile === 'p2mr-hd-v1' &&
+              dependencies.paymentWatchStore && paymentSuccessorWatch(dependencies.paymentWatchStore,
+                network.genesisHash,identifier,network.addressNetwork.bech32);
+            const readPaymentSuccessorAddresses = watch && dependencies.utxoFetch &&
+              (async (request: AbortSignal, assertCurrent: () => void) => {
+                const guard = () => { check(); assertCurrent(); if (request.aborted) throw new KeyringRuntimeError('CANCELLED'); };
+                guard();
+                const owned = createOwnedUtxoBlockbookRead({kind: 'wallet', url: network.endpoint,
+                  xpub: identifier, address, paymentNetwork}, request, guard, dependencies.utxoFetch!);
+                for (const descriptor of account.paymentWatchPages ?? []) owned.authorizeP2MRWatchPage(descriptor);
+                await owned.discoverCompactOutputs((hex,vout) => watch.lookup(hex,vout,guard),guard);
+                guard();
+                return owned.paymentSuccessorAddresses();
+              });
             const readReplacementKinds = records && (async (txids: readonly string[]) => {
               check();
               const { utxoSubmissionUrl } = await import('../../../../source/wallet/utxoSignedBinding.ts');
@@ -6450,6 +6511,7 @@ export function createKeyringRuntimeFactory(
               ...(account.paymentProfile === 'p2mr-hd-v1' && { paymentWatchPages: Object.freeze([...(account.paymentWatchPages ?? [])]) }),
               isAccount: parsed.kind === 'account', registration: network, assertCurrent: assertScope,
               ...(readReplacementKinds ? { readReplacementKinds } : {}),
+              ...(readPaymentSuccessorAddresses ? { readPaymentSuccessorAddresses } : {}),
               ...(localRecords ? { readUnconfirmedActivity: () => localRecords.unconfirmedActivity(
                 { keyring: transactionRecordKeyring(ring, check), assertCurrent: check }, owner,
               ) } : {}),
@@ -6492,6 +6554,13 @@ export function createKeyringRuntimeFactory(
                 try {
                   const balance = await readPaymentWindowBalance(found.windows.map(page => page.descriptor),
                     page => session.read('/api/v2/xpub/' + encodeURIComponent(page) + '?details=txids&page=1&pageSize=100'), guard, paymentNetwork);
+                  if (paymentNetwork !== 'regtest' && dependencies.paymentWatchStore) {
+                    const watch = paymentSuccessorWatch(dependencies.paymentWatchStore,network.genesisHash,xpub,network.addressNetwork.bech32);
+                    await owned.discoverCompactOutputs((hex,vout) => watch.lookup(hex,vout,guard),guard);
+                    const extra = owned.successorBalance();
+                    balance.confirmedUnits = (BigInt(balance.confirmedUnits) + BigInt(extra.confirmedUnits)).toString();
+                    balance.pendingDeltaUnits = (BigInt(balance.pendingDeltaUnits) + BigInt(extra.pendingDeltaUnits)).toString();
+                  }
                   await session.verifyAnchor(); guard();
                   reconcilePublicUtxo(network, { id: index, type, xpub }, assertScope);
                   return { networkId: network.id, kind: 'utxo' as const, chainId: network.chainId, genesisHash: network.genesisHash,
@@ -6703,7 +6772,21 @@ export function createKeyringRuntimeFactory(
             });
             const createOpened = () => createNativeUtxoSend(network, signingScope,
               { keyring: transactionRecordKeyring(ring, guard), assertCurrent: guard }, ring.syscoinTransaction, utxoRecords, dependencies.utxoFetch!, ring.getAddress, collateral, {
-              withPaymentWatchPages,
+              compactPaymentStore: dependencies.compactPaymentStore,
+              paymentWalletInstance: verifiedIdentity?.pairFingerprint,
+              paymentWatch: dependencies.paymentWatchStore && paymentSuccessorWatch(dependencies.paymentWatchStore,
+                network.genesisHash,xpub,network.addressNetwork.bech32),
+              withPaymentSuccessorDerivation: (work, signal, check) =>
+                withSoftwareSecret('account-change',signal,check,work,null,null),
+              async withPaymentWatchPages(work, signal, check) {
+                if (!dependencies.compactPaymentStore || !xpub.startsWith('p2mrw1:') || !p2mrPaymentNetwork(network))
+                  return withPaymentWatchPages(work, signal, check);
+                check();
+                if (activeCredentialAction) throw new KeyringRuntimeError('BUSY');
+                const action = beginCredentialAction(captured);
+                try { return await withPaymentWatchPages(work, signal, check); }
+                finally { endCredentialAction(action); }
+              },
               authorize: authenticateUtxoOperation,
               release: releaseOperationAuthorization,
               ...(accountType === 'Trezor' ? { async retainReviewedReplacement(replacement, feeChoice, input, check) {

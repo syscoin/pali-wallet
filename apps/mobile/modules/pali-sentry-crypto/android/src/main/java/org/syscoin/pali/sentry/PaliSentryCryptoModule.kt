@@ -376,9 +376,9 @@ class PaliSentryHost internal constructor(private val context: ReactContext) : S
 }
 
 // SQLite acknowledges the durable CAS; no wallet backup contains this database.
-private object OwnerSlots {
+private object CompactSlots {
   private fun <T> database(context: Context, key: String, action: (SQLiteDatabase) -> T): T {
-    require(key.matches(Regex("sentry-owner-v1[.](master|leaf)[.][0-9a-f]{96}")))
+    require(key.matches(Regex("((sentry-owner-v1[.](master|leaf)|sys-payment-v1)[.][0-9a-f]{96}|sys-payment-watch-v1[.][0-9a-f]{64})")))
     val file = java.io.File(context.noBackupFilesDir, "pali-sentry-owner-slots-v1.db")
     return SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
       db.execSQL("PRAGMA synchronous=FULL")
@@ -392,7 +392,11 @@ private object OwnerSlots {
     }
   fun read(context: Context, key: String) = database(context, key) { db -> current(db, key) }
   fun compare(context: Context, key: String, previous: String?, next: String) = database(context, key) { db ->
-    require(next.matches(Regex("initial|active|retired|used|[0-9a-f]{96}")))
+    val value = if (key.startsWith("sys-payment-v1.")) {
+      "sys-compact-utxo-v1:(pending|reserved|retired):[0-9a-f]{64}/[0-9a-f]{64}:[0-9a-f]{64}:[0-9]{1,10}:5220[0-9a-f]{64}"
+    } else if (key.startsWith("sys-payment-watch-v1.")) "unowned|[0-9a-f]{96}:5220[0-9a-f]{64}"
+    else "initial|active|retired|used|[0-9a-f]{96}"
+    require(next.matches(Regex(value)))
     db.beginTransaction()
     try {
       val matched = current(db, key) == previous
@@ -408,11 +412,11 @@ private object OwnerSlots {
 class PaliSentryCryptoModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("PaliSentryCrypto")
-    AsyncFunction("readOwnerSlot") { key: String ->
-      OwnerSlots.read(requireNotNull(appContext.reactContext), key)
+    AsyncFunction("readCompactSlot") { key: String ->
+      CompactSlots.read(requireNotNull(appContext.reactContext), key)
     }
-    AsyncFunction("compareOwnerSlot") { key: String, previous: String?, next: String ->
-      OwnerSlots.compare(requireNotNull(appContext.reactContext), key, previous, next)
+    AsyncFunction("compareCompactSlot") { key: String, previous: String?, next: String ->
+      CompactSlots.compare(requireNotNull(appContext.reactContext), key, previous, next)
     }
     AsyncFunction("privateLoopbackPost") { port: Int, nonce: String, auth: String, body: String ->
       check(appContext.reactContext?.packageName == "com.paliwallet.mobile.regtest")

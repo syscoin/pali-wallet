@@ -21,6 +21,10 @@ import {
   readIndexedShrincsStatus,
   readSentryOwnerActivation,
 } from './shrincsActivation.ts';
+import {
+  createCompactDiscovery,
+  type VerifiedCompactOutput,
+} from './utxoCompactDiscovery.ts';
 import { fetchUtxoRead } from './utxoReadRetry.ts';
 
 export type UtxoBlockbookReadScope =
@@ -136,13 +140,14 @@ export function createOwnedUtxoBlockbookRead(
   }
   const wallet = scope.kind === 'wallet';
   let consumed = 0;
+  let discoveryConsumed = 0;
   const check = () => {
     assertCurrent();
     checkAborted(signal);
   };
   check();
 
-  async function read(url: string, funding = false) {
+  async function read(url: string, funding = false, discovery = false) {
     const controller = new AbortController();
     const cancel = () => controller.abort();
     signal.addEventListener('abort', cancel, { once: true });
@@ -192,8 +197,14 @@ export function createOwnedUtxoBlockbookRead(
           ? 64 * 1024
           : RESPONSE_BYTES,
         (bytes) => {
-          consumed += bytes;
-          if (consumed > OPERATION_BYTES) throw new ResponseSizeLimitError();
+          if (discovery) {
+            discoveryConsumed += bytes;
+            if (discoveryConsumed > RESPONSE_BYTES * 16)
+              throw new ResponseSizeLimitError();
+          } else {
+            consumed += bytes;
+            if (consumed > OPERATION_BYTES) throw new ResponseSizeLimitError();
+          }
         }
       );
       check();
@@ -287,10 +298,76 @@ export function createOwnedUtxoBlockbookRead(
   }
   if (scope.kind === 'wallet' && scope.xpub.startsWith('p2mrw1:'))
     authorizeP2MRWatchPage(scope.xpub);
+  const network =
+    scope.kind === 'wallet' &&
+    scope.paymentNetwork &&
+    scope.paymentNetwork !== 'regtest'
+      ? SENTRY_NETWORKS[scope.paymentNetwork]
+      : undefined;
+  const compact =
+    network && paymentPages.size
+      ? createCompactDiscovery(
+          network.genesisHash,
+          network.encoding.bech32Hrp,
+          () => Array.from(paymentPages),
+          async (path) => {
+            const { status, body } = await read(base + path, false, true);
+            return status === 200 && body ? JSON.parse(body) : undefined;
+          },
+          check,
+          async () => {
+            const status = await getPublicShrincsPaymentStatus(
+              network.genesisHash
+            );
+            return (
+              status && { height: status.blocks, hash: status.bestBlockHash }
+            );
+          },
+          JSON.stringify([
+            base,
+            network.genesisHash,
+            scope.kind === 'wallet' && scope.xpub,
+          ])
+        )
+      : undefined;
   let quotedFunding: ReadonlyMap<string, unknown> | undefined;
   return Object.freeze({
     signal,
     authorizeP2MRWatchPage,
+    discoverCompactOutputs: async (
+      ...args: Parameters<
+        ReturnType<typeof createCompactDiscovery>['discoverCompactOutputs']
+      >
+    ) => (compact ? compact.discoverCompactOutputs(...args) : []),
+    observeCompactOutput: async (
+      output: Parameters<
+        ReturnType<typeof createCompactDiscovery>['observeCompactOutput']
+      >[0]
+    ) => {
+      try {
+        return (await compact?.observeCompactOutput(output)) ?? 'unknown';
+      } catch {
+        check();
+        return 'unknown' as const;
+      }
+    },
+    paymentSuccessorAddresses: () => compact?.paymentSuccessorAddresses() ?? [],
+    paymentSuccessors: () => compact?.paymentSuccessors() ?? [],
+    compactDiscoveryPending: () => compact?.compactDiscoveryPending() ?? false,
+    successorBalance: () =>
+      compact?.successorBalance() ?? {
+        confirmedUnits: '0',
+        pendingDeltaUnits: '0',
+      },
+    getPaymentSuccessorOrigin: async (txid: string, vout: number) =>
+      compact?.getPaymentSuccessorOrigin(txid, vout),
+    authorizeReviewedPaymentSuccessors(
+      outputs: readonly VerifiedCompactOutput[]
+    ) {
+      if (outputs.length && !compact)
+        throw Error('Select a canonical SHRINCS payment wallet');
+      compact?.authorizeReviewedPaymentSuccessors(outputs);
+    },
     paymentWatchPages: () => Array.from(paymentPages),
     ownsPaymentScript(script: Uint8Array, change = false) {
       if (script.length !== 34 || script[0] !== 0x52 || script[1] !== 0x20)
@@ -298,10 +375,18 @@ export function createOwnedUtxoBlockbookRead(
       const root = Array.from(script.subarray(2), (byte) =>
         byte.toString(16).padStart(2, '0')
       ).join('');
-      return (change ? changeRoots : paymentRoots).has(root);
+      return (
+        (change ? changeRoots : paymentRoots).has(root) ||
+        compact?.ownsScript('5220' + root) === true
+      );
     },
     quotedNativeValue(point: string): bigint {
-      const value = quotedFunding?.get(point);
+      const recovered = compact
+        ?.paymentSuccessors()
+        .find((o) => o.txid + ':' + o.vout === point);
+      const value = quotedFunding?.has(point)
+        ? quotedFunding.get(point)
+        : recovered?.value;
       if (typeof value === 'number')
         return Number.isSafeInteger(value) && value > 0
           ? BigInt(value)
@@ -350,6 +435,8 @@ export function createOwnedUtxoBlockbookRead(
           available.add(key);
         }
       }
+      for (const point of (await compact?.freshReviewedPoints(outpoints)) ?? [])
+        available.add(point);
       for (const key of repeated) available.delete(key);
       check();
       if (outpoints.some((point) => !available.has(point)))

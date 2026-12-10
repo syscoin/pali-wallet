@@ -4,16 +4,13 @@ import { test } from 'node:test';
 import { regtestShrincsPaymentInWorker, verifyRegtestShrincsInWorker } from '../../source/wallet/regtestShrincsPayment.ts';
 import { utxoCompactSuccessorJournal } from '../../source/wallet/utxoCompactSuccessor.ts';
 
-// Run against the reviewed candidate after compiling its SDK; do not silently
-// fall back to the app's currently published, stateless-only dependency.
-const root = process.env.PALI_SUCCESSOR_SDK;
-if (!root) throw Error('Set PALI_SUCCESSOR_SDK to the compiled SDK keyring package');
-const require = createRequire(root + '/package.json');
+const require = createRequire(import.meta.url);
 const { Psbt, Transaction } = require('bitcoinjs-lib');
 const { INetworkType } = require('@sidhujag/sysweb3-network');
-const { derivePaymentWindow, derivePaymentSuccessor, paymentP2MRNetwork, signPaymentWindowPsbt } = require('./dist/cjs/payment-p2mr');
-const { Slip27PaymentAccount } = require('./dist/cjs/payment-slip27');
-const { paymentSuccessorScript, readPaymentSuccessor } = require('./dist/cjs/payment-successor');
+const { derivePaymentWindow, derivePaymentSuccessor, paymentP2MRNetwork, signPaymentWindowPsbt } =
+  require('@sidhujag/sysweb3-keyring/cjs/payment-p2mr.js');
+const { Slip27PaymentAccount } = require('@sidhujag/sysweb3-keyring/cjs/payment-slip27.js');
+const { paymentSuccessorScript, readPaymentSuccessor } = require('@sidhujag/sysweb3-keyring/cjs/payment-successor.js');
 
 const phrase = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const current = () => undefined;
@@ -82,18 +79,54 @@ for (const [chainId, slip44, chain, currency] of [[57, 57, 'main', 'sys'], [5700
       assert.equal(await journal.recordLocallyCreated(output, current), true);
       const next = value => makePsbt(parent, 1, [{script: script(page.change[0].root), value}]);
       let compactCalls = 0;
-      const signReserved = async (key, digest) => {
+      const signReserved = async (key, digest, expectedPublicKey) => {
         compactCalls++;
-        return (await regtestShrincsPaymentInWorker(key, digest, undefined, 0)).signature;
+        return (await regtestShrincsPaymentInWorker(key, digest, undefined, 0, expectedPublicKey)).signature;
       };
       const spend = async (source, owner, observation, value) => {
         const psbt = await signPaymentWindowPsbt(next(value), source, page.descriptor, network, ports, current,
           undefined, undefined, [], {reserve: (candidate, _, check) => owner.reserve(candidate, observation, check), signReserved});
         return psbt.extractTransaction().ins[0].witness[0].length;
       };
+      // A later payment to this exact address has its own outpoint and value. Its
+      // input uses a stateless witness even when the original compact grant is live.
+      const refund = new Transaction();
+      refund.version = 2;
+      refund.addInput(Buffer.alloc(32, 0x49), 3);
+      refund.addOutput(Buffer.from(successor.script, 'hex'), 78_900n);
+      const refundPsbt = () => makePsbt(refund, 0, [{ script: script(page.receive[0].root), value: 70_000n }]);
+      const reservations = [];
+      const scope = { reserve: async (candidate, _, check) => {
+        reservations.push(candidate.txid);
+        return journal.reserve(candidate, 'confirmed', check);
+      }, signReserved };
+      const getOrigin = async (txid, vout) => {
+        assert.equal(txid, refund.getId()); assert.equal(vout, 0);
+        return { hex: parent.toHex(), vout: 1 };
+      };
+      const refunded = await signPaymentWindowPsbt(refundPsbt(), second, page.descriptor, network, ports, current,
+        undefined, undefined, [], scope, getOrigin);
+      assert.equal(refunded.extractTransaction().ins[0].witness[0].length, 5777);
+      assert.deepEqual(reservations, []);
+      const substituted = Transaction.fromHex(parent.toHex());
+      substituted.ins[0].index += 1;
+      const rejected = refundPsbt();
+      await assert.rejects(signPaymentWindowPsbt(rejected, second, page.descriptor, network, ports, current,
+        undefined, undefined, [], scope, async () => ({ hex: substituted.toHex(), vout: 1 })), /origin does not match/);
+      assert.equal(rejected.data.inputs[0].finalScriptWitness, undefined);
+      assert.deepEqual(reservations, []);
       assert.equal(await spend(account, journal, 'unknown', 220_000n), 5777);
       assert.equal(await spend(second, utxoCompactSuccessorJournal(memoryStore()), 'confirmed', 219_000n), 5777);
-      assert.equal(await spend(account, utxoCompactSuccessorJournal(stored), 'confirmed', 221_000n), 548);
+      const mixed = refundPsbt();
+      mixed.addInput({ hash: parent.getHash(), index: 1, nonWitnessUtxo: parent.toBuffer() });
+      const reopened = utxoCompactSuccessorJournal(stored);
+      const mixedSpend = await signPaymentWindowPsbt(mixed, account, page.descriptor, network, ports, current,
+        undefined, undefined, [], { signReserved, reserve: (candidate, _, check) => {
+          reservations.push(candidate.txid);
+          return reopened.reserve(candidate, 'confirmed', check);
+        } }, getOrigin);
+      assert.deepEqual(mixedSpend.extractTransaction().ins.map(input => input.witness[0].length), [5777, 548]);
+      assert.deepEqual(reservations, [parent.getId()]);
       assert.equal(await spend(account, journal, 'confirmed', 218_000n), 5777);
       assert.equal(await spend(account, journal, 'orphaned', 217_000n), 5777);
       assert.equal(compactCalls, 1);
