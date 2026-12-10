@@ -19,7 +19,7 @@ export interface ITransactionOptions {
   alert: any;
   canCancelSmart?: boolean;
   chainId: number;
-  handleUpdateTransaction: typeof handleUpdateTransaction;
+  handleUpdateTransaction?: typeof handleUpdateTransaction;
   isOpen?: boolean;
   onClose?: any;
   setIsOpenModal: React.Dispatch<React.SetStateAction<boolean>>;

@@ -552,6 +552,7 @@ const s = StyleSheet.create({
   account: { padding: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },
   accountContent: { flex: 1, minWidth: 0, minHeight: 64, justifyContent: 'center' },
   identity: { padding: 18, gap: 12 },
+  paymentOption: { minHeight: 44, justifyContent: 'center' },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

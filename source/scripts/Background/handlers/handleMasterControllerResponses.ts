@@ -539,6 +539,14 @@ export const handleMasterControllerResponses = (
             )
               throw transactionApprovalExpired();
 
+            // The wallet mints its own one-use fee review. Dapp submissions need
+            // document-bound capabilities injected below, even if they supply a nativeReview.
+            const nativeWalletReview =
+              sendsEvm &&
+              !dappApproval &&
+              params?.length === 5 &&
+              params[4]?.nativeReview &&
+              Object.keys(params[4]).length === 1;
             let argumentsForCall = params;
             let recordQuotedNonce: ((value: unknown) => void) | undefined;
             if (stopsEoaCalls) {
@@ -566,7 +574,7 @@ export const handleMasterControllerResponses = (
                 dappApproval.assertCurrent,
                 dappApproval.owner,
               ];
-            } else if (sendsEvm) {
+            } else if (sendsEvm && !nativeWalletReview) {
               argumentsForCall = [
                 params?.[0],
                 params?.[1],

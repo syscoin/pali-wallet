@@ -613,18 +613,18 @@ it('requires explicit stop-node acknowledgement and password before releasing on
   mockEmitter.mockResolvedValue({ ...settings, collateral: [reservation] });
   render(<SentryKeys />);
   fireEvent.click(
-    await screen.findByRole('button', { name: 'Unlock collateral' })
+    await screen.findByRole('button', { name: 'Remove wallet protection' })
   );
   fireEvent.change(screen.getByLabelText('Wallet password'), {
     target: { value: 'synthetic-password' },
   });
   expect(
     screen
-      .getByRole('button', { name: 'Unlock collateral' })
+      .getByRole('button', { name: 'Remove wallet protection' })
       .hasAttribute('disabled')
   ).toBe(true);
   fireEvent.click(screen.getByRole('checkbox'));
-  fireEvent.click(screen.getByRole('button', { name: 'Unlock collateral' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove wallet protection' }));
   await waitFor(() =>
     expect(mockEmitter).toHaveBeenCalledWith(
       ['wallet', 'releaseSentryCollateral'],

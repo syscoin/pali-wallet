@@ -195,7 +195,6 @@ import {
   EVM_SIGNED_RECORD_LIMITS,
   EVM_SIGNED_RECORD_PREFIX,
 } from '../../../wallet/evmSignedRecords';
-import { isLegacyEvmWalletKey } from '../../../wallet/legacyEvmWalletKey';
 import {
   type EvmSignedRecords,
   retainedEvmAssetPreflightConflict,
@@ -211,6 +210,7 @@ import {
   importAccountWithRecovery,
   type ImportedRecoveryEntry,
 } from '../../../wallet/importedAccountRecovery';
+import { isLegacyEvmWalletKey } from '../../../wallet/legacyEvmWalletKey';
 import {
   createOwnedLocalPasskeyController,
   type LocalPasskeyAuthority,
@@ -7905,7 +7905,9 @@ class MainController {
 
   public async createP2MRPaymentAccount(label?: string, fresh = false) {
     if (fresh !== false)
-      throw new Error('Standalone payment key creation is no longer supported.');
+      throw new Error(
+        'Standalone payment key creation is no longer supported.'
+      );
     const { keyring, assertCurrent } = this.accountMutationContext();
     const network = store.getState().vault.activeNetwork;
     const checkImportContext = () => {
@@ -9752,7 +9754,11 @@ class MainController {
         risk.isBlacklisted &&
         (risk.severity === 'critical' || risk.severity === 'high')
       )
-        throw new Error('Recipient address is blacklisted');
+        throw new Error(
+          `Transaction blocked: ${
+            risk.reason || 'The recipient address is blacklisted'
+          }`
+        );
       const prepared = await read.run((provider) =>
         withEvmReadPhase(provider, check, async (phase) => {
           const block = await readNativeEvmReviewBlock(phase, check);
@@ -14191,7 +14197,7 @@ class MainController {
   }
 
   private getSentryCollateralScope() {
-    const { vault } = store.getState();
+    const { vault, vaultGlobal } = store.getState();
     if (
       !vault.isBitcoinBased ||
       vault.activeNetwork.kind !== INetworkType.Syscoin
@@ -14206,7 +14212,13 @@ class MainController {
     const root = vault.accounts.HDAccount?.[0];
     const rootPublicIdentity = root?.paymentIdentity ?? root?.xpub;
     if (!rootPublicIdentity) return undefined;
-    const network = getSentryNetwork(vault.activeNetwork);
+    const network = getSentryNetwork({
+      ...vault.activeNetwork,
+      utxoBackendChain: resolvePinnedUtxoBackendChain(
+        vault.activeNetwork,
+        vaultGlobal.networks?.syscoin?.[vault.activeNetwork.chainId]
+      ),
+    });
     return {
       walletIdentity: rootPublicIdentity,
       genesisHash: SENTRY_NETWORKS[network].genesisHash,
@@ -14539,12 +14551,19 @@ class MainController {
     const networkGeneration = this.networkRequestGeneration;
     const keyring = this.getActiveKeyring();
     const { vault, vaultGlobal } = store.getState();
-    assertSupportedSyscoinNetwork(vault.activeNetwork);
-    const { currency } = vault.activeNetwork;
+    const { chainId, currency, kind, slip44 } = vault.activeNetwork;
     const pin = resolvePinnedUtxoBackendChain(
       vault.activeNetwork,
-      vaultGlobal.networks?.syscoin?.[vault.activeNetwork.chainId]
+      vaultGlobal.networks?.syscoin?.[chainId]
     );
+    // Cold-restored active copies may omit the backend pin. Only the matching
+    // registered endpoint can supply it for the signing policy.
+    assertSupportedSyscoinNetwork({
+      chainId,
+      kind,
+      slip44,
+      utxoBackendChain: pin,
+    });
     const selected = { ...vault.activeAccount };
     const account = vault.accounts[selected.type]?.[selected.id];
     if (!vault.isBitcoinBased || !account)
@@ -14706,8 +14725,14 @@ class MainController {
             paymentNetwork: p2mrPaymentNetwork(context),
           },
           assertWalletReviewCurrent,
-          (read) =>
-            operation(
+          async (read) => {
+            if (
+              account.paymentProfile === 'p2mr-hd-v1' &&
+              p2mrPaymentNetwork(context) === 'regtest'
+            ) {
+              await read.assertP2MRPaymentActive(REGTEST_SHRINCS_GENESIS);
+            }
+            return operation(
               Object.freeze({
                 ...read,
                 getP2MRIssuedState: () => {
@@ -14739,7 +14764,8 @@ class MainController {
                     .allocateUtxoAddress(select);
                 },
               })
-            ),
+            );
+          },
           approvalSignal ?? readSignal
         ),
     };
