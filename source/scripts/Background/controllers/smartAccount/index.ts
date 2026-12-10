@@ -1442,33 +1442,6 @@ class SmartAccountController {
     return { deployed, skipped };
   }
 
-  public captureSmartAccountBootstrap(assertOwner: () => void) {
-    assertOwner();
-    const context = this.infrastructureContext();
-    const managementOwner = this.getWalletManagementAddress();
-    const assertCurrent = () => {
-      assertOwner();
-      if (
-        !this.sameInfrastructureContext(
-          this.infrastructureContext(),
-          context
-        ) ||
-        this.getWalletManagementAddress() !== managementOwner
-      )
-        throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-    };
-    return {
-      assertCurrent,
-      deriveAccount: (accountIndex: number) =>
-        this.deriveSmartAccountRecord(
-          accountIndex,
-          context,
-          managementOwner,
-          assertCurrent
-        ),
-    };
-  }
-
   private deriveSmartAccountDescriptor(
     accountIndex: number,
     chainId: number,

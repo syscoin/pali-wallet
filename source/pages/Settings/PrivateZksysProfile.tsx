@@ -166,11 +166,13 @@ export default function PrivateZksysProfile({
                   </details>
                 </>
               ) : (
-                Object.entries(s.review.summary).map(([k, v]) => (
-                  <p key={k}>
-                    {k} {v}
-                  </p>
-                ))
+                Object.entries(s.review.summary).map(([key, value]) =>
+                  typeof value === 'string' || typeof value === 'number' ? (
+                    <p key={key}>
+                      {key} {value}
+                    </p>
+                  ) : null
+                )
               )}
               {s.replacements.length ? (
                 <>

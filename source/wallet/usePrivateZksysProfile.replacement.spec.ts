@@ -157,9 +157,9 @@ test.each([
       signed: jest.fn(),
     };
     (lookupPrivateWalletFrame as jest.Mock).mockResolvedValue({
-      fee: 9n,
+      fee: BigInt(9),
       paidAsset,
-      rotation: 1n,
+      rotation: BigInt(1),
       action: '0x0',
     });
     const { result } = renderHook(() =>

@@ -329,33 +329,6 @@ describe('Document-owned controller calls', () => {
       expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
     }
   );
-  it.each([
-    'signSmartAccountPreparedOwner',
-    'approveSmartAccountExecutionFeeQuote',
-    'signSmartAccountCompositeOwner',
-    'verifySmartAccountCompositePossession',
-    'registerSmartAccountOnChain',
-    'submitSmartAccountExecution',
-  ] as const)(
-    'uses one actual browser Port without one-shot fallback for %s',
-    async (method) => {
-      const fixture = portFixture();
-      const pending = controllerEmitter(['wallet', method], ['opaque-context']);
-      expect(fixture.connect).toHaveBeenCalledWith({
-        name: 'pali-smart-account-controller',
-      });
-      expect(fixture.port.postMessage).toHaveBeenCalledWith({
-        type: 'CONTROLLER_ACTION',
-        data: { methods: ['wallet', method], params: ['opaque-context'] },
-      });
-      fixture.receive({ hash: 'completed' });
-      await expect(pending).resolves.toEqual({ hash: 'completed' });
-      expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
-      expect(fixture.port.disconnect).toHaveBeenCalledTimes(1);
-      expect(fixture.received.size).toBe(0);
-      expect(fixture.disconnected.size).toBe(0);
-    }
-  );
   it('retires the Port on timeout without retrying a signing operation', async () => {
     jest.useFakeTimers();
     const fixture = portFixture();

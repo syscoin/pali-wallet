@@ -1,6 +1,6 @@
 // Present verified review data, not raw transaction envelopes. Keep unsupported
 // formats in their existing review rather than guessing which frame sends funds.
-type Summary = Record<string, string>;
+type Summary = Readonly<Record<string, unknown>>;
 type Row = { label: string; value: string };
 
 export function framePaymentReview(kind: string, summary: Summary) {
@@ -10,7 +10,9 @@ export function framePaymentReview(kind: string, summary: Summary) {
   const details: Row[] = [];
   const add = (rows: Row[], key: string, label: string) => {
     const value = summary[key];
-    if (value !== undefined) rows.push({ label, value });
+    if (typeof value === 'string') rows.push({ label, value });
+    else if (typeof value === 'number' && Number.isSafeInteger(value))
+      rows.push({ label, value: String(value) });
   };
   add(primary, 'sender', 'From');
   add(primary, 'recipient', 'To');

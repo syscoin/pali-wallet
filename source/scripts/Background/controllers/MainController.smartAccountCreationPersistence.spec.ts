@@ -540,16 +540,13 @@ it('keeps a refused ordinary smart creation unpublished so same-form retry prese
   expect(projection(store.getState().vault).accounts).toHaveLength(1);
 });
 
-it('does not expose an explicit creation bypass even for a correctly derived address', async () => {
-  const { assertCurrent } = wallet.accountMutationContext();
-  const derived = await wallet.smartAccount
-    .captureSmartAccountBootstrap(assertCurrent)
-    .deriveAccount(0);
-  const params = { ...derived, label: 'Explicit smart record' };
+it('cannot create a legacy smart account or commit caller-supplied metadata', async () => {
   const before = projection(store.getState().vault);
-  await expect(wallet.createSmartAccount(params)).rejects.toThrow(
-    'Smart account creation does not accept an address or metadata'
-  );
+  await expect(wallet.createSmartAccount({ label: 'Removed route' }))
+    .rejects.toMatchObject({ transactionNotBroadcast: true });
+  const caller = { label: 'Explicit record', address: '0x' + '1'.repeat(40) };
+  await expect(wallet.createSmartAccount(caller))
+    .rejects.toMatchObject({ transactionNotBroadcast: true });
   expect(commits).toBe(0);
   expect(projection(store.getState().vault)).toEqual(before);
   expect(projection(await loadSlip44State(60))).toEqual(before);
