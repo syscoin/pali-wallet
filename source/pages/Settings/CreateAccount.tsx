@@ -5,6 +5,7 @@ import { useSelector } from 'react-redux';
 import { useNavigate, useLocation } from 'react-router-dom';
 
 import { p2mrPaymentNetwork } from '../../shared/p2mrPaymentAddress';
+import { supportsLegacyEvmWalletAccount } from '../../shared/syscoinNetworkPolicy';
 import { usePaymentAccountType } from '../../shared/usePaymentAccountType';
 import { Button, PageActionFooter } from 'components/index';
 import { CreatedAccountSuccessfully } from 'components/Modal/WarningBaseModal';
@@ -15,6 +16,7 @@ import { INetworkType } from 'types/network';
 import { navigateBack } from 'utils/navigationState';
 
 const CreateAccount = () => {
+  const [evmType, setEvmType] = useState<'pq' | 'legacy'>('pq');
   const [fresh, setFresh] = useState(false);
   const [address, setAddress] = useState<string | undefined>();
   const [loading, setLoading] = useState<boolean>(false);
@@ -31,8 +33,10 @@ const CreateAccount = () => {
   const activeNetwork = useSelector(
     (state: RootState) => state.vault.activeNetwork
   );
-  // Every EVM account in this wallet release uses the Frame account flow.
-  const framesRequired = activeNetwork.kind === INetworkType.Ethereum;
+  const isEvm = activeNetwork.kind === INetworkType.Ethereum;
+  const legacyAvailable =
+    isEvm && supportsLegacyEvmWalletAccount(activeNetwork);
+  const legacySelected = legacyAvailable && evmType === 'legacy';
   const isP2MRPaymentSupported =
     !smartAccountOnly &&
     activeNetwork.kind === INetworkType.Syscoin &&
@@ -52,11 +56,11 @@ const CreateAccount = () => {
 
   const onSubmit = async ({ label }: { label?: string }) => {
     if (
-      framesRequired ||
+      (isEvm && !legacySelected) ||
       smartAccountOnly ||
       creationPending.current ||
       isContextChanging ||
-      !payment.type
+      (!isEvm && !payment.type)
     )
       return;
     creationPending.current = true;
@@ -67,7 +71,9 @@ const CreateAccount = () => {
       const { address: newAddress } = (await controllerEmitter(
         [
           'wallet',
-          payment.type === 'ecdsa' && legacyIndex !== ''
+          legacySelected
+            ? 'createLegacyEvmAccount'
+            : payment.type === 'ecdsa' && legacyIndex !== ''
             ? 'restoreLegacySyscoinAccount'
             : fresh &&
               payment.type === 'p2mr' &&
@@ -77,7 +83,9 @@ const CreateAccount = () => {
         ],
         [
           label?.trim() ? label : undefined,
-          ...(payment.type === 'ecdsa' && legacyIndex !== ''
+          ...(isEvm
+            ? []
+            : payment.type === 'ecdsa' && legacyIndex !== ''
             ? [Number(legacyIndex)]
             : fresh &&
               payment.type === 'p2mr' &&
@@ -106,7 +114,7 @@ const CreateAccount = () => {
     }
   };
 
-  if (framesRequired || smartAccountOnly)
+  if ((isEvm && !legacyAvailable) || smartAccountOnly)
     return (
       <section className="space-y-3 text-center">
         <h2>Frame accounts</h2>
@@ -159,6 +167,50 @@ const CreateAccount = () => {
               id="account-name-input"
             />
           </Form.Item>
+
+          {legacyAvailable && (
+            <fieldset
+              className="w-full space-y-3 text-left"
+              disabled={loading || isContextChanging}
+            >
+              <legend className="mb-2 font-medium">
+                {t('settings.paymentAccountType')}
+              </legend>
+              <label className="flex items-center gap-3">
+                <input
+                  type="radio"
+                  name="evmAccountType"
+                  checked={evmType === 'pq'}
+                  onChange={() => setEvmType('pq')}
+                />
+                {t('settings.pqFrameAccount', {
+                  defaultValue: 'PQ Frame account',
+                })}
+              </label>
+              <label className="flex items-center gap-3">
+                <input
+                  type="radio"
+                  name="evmAccountType"
+                  checked={evmType === 'legacy'}
+                  onChange={() => setEvmType('legacy')}
+                />
+                {t('settings.legacyEvmAccount', {
+                  defaultValue: 'Legacy ECDSA',
+                })}
+              </label>
+              <p role="status" className="text-sm text-brand-graylight">
+                {legacySelected
+                  ? t('settings.legacyEvmMigrationHint', {
+                      defaultValue:
+                        'Recreate the next legacy address from your phrase to move existing funds.',
+                    })
+                  : t('settings.pqFrameAccountUnavailable', {
+                      defaultValue:
+                        'Creating a Frame account is not available in this build.',
+                    })}
+              </p>
+            </fieldset>
+          )}
 
           {isP2MRPaymentSupported && (
             <fieldset
@@ -230,7 +282,11 @@ const CreateAccount = () => {
               variant="neutral"
               className="text-sm text-brand-royalblue"
               type="submit"
-              disabled={loading || isContextChanging || !payment.type}
+              disabled={
+                loading ||
+                isContextChanging ||
+                (isEvm ? !legacySelected : !payment.type)
+              }
               loading={loading}
               id="create-btn"
               fullWidth

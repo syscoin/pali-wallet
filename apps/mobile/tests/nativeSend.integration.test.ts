@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { keccak256 } from 'ethers/crypto';
 import { Transaction } from 'ethers/transaction';
-import { Wallet } from 'ethers/wallet';
+import { HDNodeWallet, Wallet } from 'ethers/wallet';
 import { Interface } from 'ethers/abi';
 import { createTestCredentialRecordKeyring } from './fixtures/credentialOperation.ts';
 import {
@@ -2226,5 +2226,47 @@ test(`NFT Speed Up rejects missing ownership ${boundary} before signing`, async 
     }
     assert.equal(f.signatures, 0); assert.equal(f.broadcasts.length, 1);
     assert.equal(JSON.parse((await f.readDurableJournal())!).entries.length, 1);
+  } finally { await f.close(); }
+});
+
+test('legacy EVM Add Account preserves the old index and signs an ordinary wallet migration', async () => {
+  const f = await cancellationFixture();
+  try {
+    const old0 = HDNodeWallet.fromPhrase(PHRASE, undefined, "m/44'/60'/0'/0/0").address;
+    const old1 = HDNodeWallet.fromPhrase(PHRASE, undefined, "m/44'/60'/0'/0/1").address;
+    const before = f.authority.getCatalogue()!;
+    assert.equal(before.accounts.find((account) => account.id === before.active.accountId)?.address.toLowerCase(), old0.toLowerCase());
+    await f.authority.manageAccounts(
+      { kind: 'create-legacy-evm', label: 'Migration account' },
+      f.authority.getSnapshot().revision,
+      before.revision,
+    );
+    const after = f.authority.getCatalogue()!;
+    assert.equal(after.accounts.find((account) => account.id === after.active.accountId)?.address.toLowerCase(), old1.toLowerCase());
+    await f.transfers.prepare(RECIPIENT, '0.001');
+    await f.transfers.confirm(f.transfers.getSnapshot().review!.id, { method: 'device' });
+    assert.equal(f.broadcasts.length, 1);
+    const signed = Transaction.from(f.broadcasts[0]!);
+    assert.equal(signed.from!.toLowerCase(), old1.toLowerCase());
+    assert.equal(signed.to!.toLowerCase(), RECIPIENT.toLowerCase());
+  } finally { await f.close(); }
+});
+
+test('legacy EVM token migration uses the same reviewed ERC-20 transfer without a smart account', async () => {
+  const f = await cancellationFixture();
+  try {
+    await prepareTokenTransfer(f);
+    const review = f.transfers.getSnapshot().review!;
+    await f.transfers.confirm(review.id, { method: 'device' });
+    assert.equal(f.broadcasts.length, 1);
+    const signed = Transaction.from(f.broadcasts[0]!);
+    const old0 = HDNodeWallet.fromPhrase(PHRASE, undefined, "m/44'/60'/0'/0/0").address;
+    assert.equal(signed.from!.toLowerCase(), old0.toLowerCase());
+    assert.equal(signed.to!.toLowerCase(), TOKEN_CONTRACT.toLowerCase());
+    assert.equal(signed.value, 0n);
+    const abi = new Interface(['function transfer(address to, uint256 value)']);
+    const [recipient, amount] = abi.decodeFunctionData('transfer', signed.data);
+    assert.equal(recipient.toLowerCase(), RECIPIENT.toLowerCase());
+    assert.equal(amount, 1n);
   } finally { await f.close(); }
 });

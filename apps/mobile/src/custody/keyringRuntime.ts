@@ -180,7 +180,7 @@ import { NativeWalletCatalogue, WalletCatalogueError,
   sentryRootPublicIdentity,
   WALLET_CATALOGUE_KEY,
 } from './walletCatalogue.ts';
-import { getNativeNetwork, snapshotNativeNetwork, nativeSigningEnabled } from './networkContext.ts';
+import { getNativeNetwork, legacyEvmWalletEnabled, snapshotNativeNetwork, nativeSigningEnabled } from './networkContext.ts';
 import { NativeUtxoNetworkConflictError, type NativeAccountRequest, type NativeAccountRuntime, type NativeNetworkRuntime, type NativeNetworkSelectionProof } from './accounts.ts';
 import { decodeStorageValue, encodeStorageValue } from '../storage/json.ts';
 import { NativeTransferError, type NativeTransferDispatchValidation, type NativeReplacementApproval, type NativeTransferRuntime } from './transfers.ts';
@@ -218,6 +218,8 @@ import { createNativeHardwareDappSigning, type NativeHardwareDappAccount, type N
 import { createOwnedKeyringTransfer } from '../hardware/ownedKeyringTransfer.ts';
 import { withOwnedLedgerConnection } from '../hardware/withOwnedLedgerConnection.ts';
 import type { createDappSigningApproval } from '../../../../source/wallet/dappSigningApproval.ts';
+
+import { isLegacyEvmWalletKey } from '../../../../source/wallet/legacyEvmWalletKey.ts';
 
 type SoftwareSdk = NativeKeyringSdk;
 type NativeRecordAccess = import('../../../../source/wallet/evmSignedRecords.ts').EvmSignedRecordSession['keyring'] & { dispose(): void };
@@ -2463,11 +2465,13 @@ export function createKeyringRuntimeFactory(
             const accountTarget = 'id' in request && !['select-network', 'remove-network'].includes(request.kind);
             const requiresUtxoApproval = request.kind === 'add-utxo-network' ||
               request.kind === 'edit-utxo-network' || request.kind === 'remove-utxo-network';
-            const fields = request.kind === 'import-ledger' || request.kind === 'import-trezor' || (request.kind === 'create' || request.kind === 'create-legacy') || (request.kind === 'create-p2mr' || request.kind==='create-fresh-p2mr') ? ['kind', 'label'] : request.kind === 'rename' ? ['kind', 'id', 'label']
+            const fields = request.kind === 'create-legacy-evm' || request.kind === 'import-ledger' || request.kind === 'import-trezor' || (request.kind === 'create' || request.kind === 'create-legacy') || (request.kind === 'create-p2mr' || request.kind==='create-fresh-p2mr') ? ['kind', 'label'] : request.kind === 'rename' ? ['kind', 'id', 'label']
               : (request.kind === 'remove' || request.kind === 'refresh-payment') ? ['kind', 'id'] : request.kind === 'save-network' ? ['kind', 'registration'] : requiresUtxoApproval ? ['kind'] : request.kind === 'select' || request.kind === 'select-network' || request.kind === 'remove-network' ? ['kind', 'id'] : [];
             if (!fields.length || Object.keys(request).sort().join(',') !== fields.sort().join(',') ||
                 (accountTarget && (typeof request.id !== 'string' || (() => { try { parseNativeAccountId(request.id); return false; } catch { return true; } })())) ||
                 ('label' in request && (typeof request.label !== 'string' || !request.label.isWellFormed() || !request.label || request.label.trim() !== request.label || request.label.length > 64 || /[\u0000-\u001f\u007f-\u009f]/.test(request.label))))
+              throw new KeyringRuntimeError('INVALID_INPUT');
+            if (request.kind === 'create-legacy-evm' && !legacyEvmWalletEnabled(catalogueSnapshot.active.networkId, catalogueSnapshot.networks, 'HDAccount'))
               throw new KeyringRuntimeError('INVALID_INPUT');
             // Expected eligibility failures leave the current authority/reviews intact.
             if (request.kind === 'remove-network' ||
@@ -2497,7 +2501,7 @@ export function createKeyringRuntimeFactory(
             const generationAtAdmission = revokeGeneration();
             let used = false;
             const cancellation = new AbortController();
-            const protectedAccount = request.kind === 'refresh-payment' || (request.kind === 'create' || request.kind === 'create-legacy') || (request.kind === 'create-p2mr' || request.kind==='create-fresh-p2mr') || request.kind === 'remove';
+            const protectedAccount = request.kind === 'create-legacy-evm' || request.kind === 'refresh-payment' || (request.kind === 'create' || request.kind === 'create-legacy') || (request.kind === 'create-p2mr' || request.kind==='create-fresh-p2mr') || request.kind === 'remove';
             let committing = false;
             return {
               cancel() { cancellation.abort(); if (!used && reserved === token) reserved = null; used = true; },
@@ -2629,7 +2633,7 @@ export function createKeyringRuntimeFactory(
                     guard();
                     publishAccounts(next);
                     return null;
-                  } else if (request.kind === 'create' || request.kind === 'create-legacy') {
+                  } else if (request.kind === 'create' || request.kind === 'create-legacy' || request.kind === 'create-legacy-evm') {
                     const created = await withSoftwareSecret('account-change', cancellation.signal, guard, async () => {
                       const account = request.kind === 'create-legacy'
                         ? await keyring.addNewAccount(request.label, { legacySyscoin: true })
@@ -2637,6 +2641,8 @@ export function createKeyringRuntimeFactory(
                       if (!account || !Number.isSafeInteger(account.id) || account.id < 1 ||
                           before.accounts.some(candidate => candidate.type === 'HDAccount' && candidate.index === account.id))
                         throw new KeyringRuntimeError('CANCELLED');
+                      if (request.kind === 'create-legacy-evm' && !isLegacyEvmWalletKey('HDAccount', account))
+                        throw new KeyringRuntimeError('INVALID_INPUT');
                       const derived = checkedAccount(account, account.id, before.active.networkId, before.utxoNetworks);
                       committing = true;
                       const next = await catalogue.mutate(expectedRevision, { kind: 'create', account: derived }, guard);
@@ -2882,7 +2888,13 @@ export function createKeyringRuntimeFactory(
             return reserveContext(request, expectedRevision, true);
           },
         };
-        const canSign = () => !!catalogueSnapshot && ['HDAccount', 'Imported', 'Ledger', 'Trezor'].includes(selectedAccount().type) && nativeSigningEnabled(catalogueSnapshot.active.networkId, catalogueSnapshot.networks);
+        const canSign = () => {
+          if (!catalogueSnapshot) return false;
+          const selected = selectedAccount();
+          const record = state.accounts[selected.type][selected.index];
+          return legacyEvmWalletEnabled(catalogueSnapshot.active.networkId, catalogueSnapshot.networks, selected.type) &&
+            isLegacyEvmWalletKey(selected.type, record);
+        };
         type ReplacementOwner = Readonly<{ payer: NativeCatalogueAccount; selected: NativeCatalogueAccount; metadata: Readonly<Record<string, unknown>> | undefined; unsignedExecution?: string; assetIntent?: NativeAssetTransferIntent; assertCurrent(): void }>;
         const replacementOwners = new WeakMap<EvmVerifiedReplacementBinding, ReplacementOwner>();
         let replacementEpoch = 0;
@@ -7240,10 +7252,7 @@ export function createKeyringRuntimeFactory(
                   catalogueSnapshot!.networks
                 );
                 if (
-                  !nativeSigningEnabled(
-                    network.id,
-                    catalogueSnapshot!.networks
-                  ) ||
+                  !canSign() ||
                   prepared.chainId !== network.chainId
                 )
                   throw new KeyringRuntimeError('INVALID_INPUT');
@@ -7251,6 +7260,8 @@ export function createKeyringRuntimeFactory(
                 const selectedContext = selectedAccount();
                 const ownedReplacement = replacement ? replacementOwner(replacement) : undefined;
                 const selected = ownedReplacement?.payer ?? selectedContext;
+                if (!isLegacyEvmWalletKey(selected.type, state.accounts[selected.type][selected.index]))
+                  throw new KeyringRuntimeError('NOT_READY');
                 if (ownedReplacement?.unsignedExecution && replacement) {
                   const retained = Transaction.from(ownedReplacement.unsignedExecution);
                   if (!replacement.original.retainedUnsigned ||

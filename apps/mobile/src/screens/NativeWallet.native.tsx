@@ -62,7 +62,7 @@ import { formatBaseUnits } from '../core/amounts';
 import { NativeCustodyFeedback } from './NativeCustodyFeedback';
 import { NativeNetworks } from './NativeNetworks';
 import { createNativeNetworkView, type NativeNetworkView } from '../custody/networkView';
-import { getNativeNetwork, getNativeSendContext, nativeSigningEnabled, type EvmNetworkId } from '../custody/networkContext';
+import { getNativeNetwork, getNativeSendContext, legacyEvmWalletEnabled, type EvmNetworkId } from '../custody/networkContext';
 import { NativeAccounts } from './NativeAccounts';
 import { NativeLedger } from './NativeLedger';
 import { NativeTrezor, NativeTrezorResumeNotice } from './NativeTrezor';
@@ -474,7 +474,8 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   }, [guardianEpoch, guardianContext, readyContext, controllersRef]);
 
   const hasSigningAccount = selectedAccountType === 'HDAccount' || selectedAccountType === 'Imported' || selectedAccountType === 'Ledger' && !!ledgerConnection || selectedAccountType === 'Trezor' && !!trezorView;
-  const canSign = !!snapshot.account && hasSigningAccount && nativeSigningEnabled(snapshot.account.network, catalogue?.networks);
+  const canSign = !!snapshot.account && legacyEvmWalletEnabled(snapshot.account.network, catalogue?.networks, selectedAccountType);
+  const legacyEvmAvailable = !!snapshot.account && legacyEvmWalletEnabled(snapshot.account.network, catalogue?.networks, 'HDAccount');
   const canSendUtxo = hasSigningAccount && !!openUtxoSend && !!utxo && supportsUtxoSoftwareCustody(utxo);
   const canSendSpt = canSendUtxo && !!utxo && supportsSptUtxoChain(utxo.chainId);
   const checkUtxoReplacement = useCallback(async (txid: string, assertCurrent: () => void) => {
@@ -1798,7 +1799,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       rootOrigin.current = null; setStage('choose');
     }} />;
   if (stage === 'manage-hd' && accountView && ['ready', 'authenticating'].includes(snapshot.phase))
-    return <NativeAccounts controller={accountView} framesRequired={framesRequired} freshRegtest={!!utxo && p2mrPaymentNetwork(utxo)==='regtest'} p2mrAvailable={!!utxo && !!p2mrPaymentNetwork(utxo)} networkLabel={utxo?.name} onTrezor={trezorView ? () => { trezorVisit.current = {}; setStage('trezor'); } : undefined} onLedger={ledgerView ? () => setStage('ledger') : undefined} onImport={canSign || canSendUtxo ? openImport : undefined} onBack={() => setStage(accounts ? 'accounts' : 'choose')} />;
+    return <NativeAccounts controller={accountView} framesRequired={framesRequired} legacyEvmAvailable={legacyEvmAvailable} freshRegtest={!!utxo && p2mrPaymentNetwork(utxo)==='regtest'} p2mrAvailable={!!utxo && !!p2mrPaymentNetwork(utxo)} networkLabel={utxo?.name} onTrezor={trezorView ? () => { trezorVisit.current = {}; setStage('trezor'); } : undefined} onLedger={ledgerView ? () => setStage('ledger') : undefined} onImport={canSign || canSendUtxo ? openImport : undefined} onBack={() => setStage(accounts ? 'accounts' : 'choose')} />;
   if (stage === 'import-key' && importScope && ['ready', 'authenticating'].includes(snapshot.phase) &&
       (snapshot.revision === importScope.contextRevision || importActiveToken === importScope.token && snapshot.revision === importScope.contextRevision + 1))
     return <NativeImport key={`${importScope.token}:${importScope.contextRevision}:${importScope.catalogueRevision}`} imports={importScope.imports} contextRevision={importScope.contextRevision} catalogueRevision={importScope.catalogueRevision}

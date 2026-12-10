@@ -23,6 +23,10 @@ jest.mock('utils/navigationState', () => ({
   getWalletNavigationScope: () => ({ account: 'account', network: 'network' }),
 }));
 
+import { SigningKey } from 'ethers/crypto';
+import { computeAddress } from 'ethers/transaction';
+
+import { EVM_NETWORK_DEFINITIONS } from '../../../shared/evmNetworks';
 import { getController, notificationManager } from '..';
 import store from 'state/store';
 import { KeyringAccountType } from 'types/network';
@@ -32,7 +36,8 @@ import { blacklistService } from 'utils/security/blacklistService';
 
 import MainController from './MainController';
 
-const ADDRESS = `0x${'11'.repeat(20)}`;
+const PUBLIC_KEY = new SigningKey(`0x${'11'.repeat(32)}`).publicKey;
+const ADDRESS = computeAddress(PUBLIC_KEY);
 const RECEIVER = `0x${'22'.repeat(20)}`;
 const TOKEN = `0x${'33'.repeat(20)}`;
 const RESPONSE = { hash: `0x${'44'.repeat(32)}`, nonce: 7 };
@@ -90,12 +95,10 @@ describe.each([
         isBitcoinBased: false,
         activeAccount: { id: 0, type: TYPE },
         accounts: {
-          [TYPE]: { 0: { address: ADDRESS }, 1: { address: RECEIVER } },
+          [TYPE]: { 0: { address: ADDRESS, xpub: PUBLIC_KEY, xprv: 'fixture ciphertext' }, 1: { address: RECEIVER } },
         },
         activeNetwork: {
-          kind: 'ethereum',
-          chainId: 57057,
-          url: 'rpc-a',
+          ...EVM_NETWORK_DEFINITIONS.find(({ network }) => network.chainId === 57057)!.network,
         },
       },
       vaultGlobal: { activeSlip44: 60 },
@@ -209,6 +212,12 @@ describe.each([
       expect(clearTransactionNavigationState).not.toHaveBeenCalled();
     }
   );
+
+  it('will not use an old token approval when a nonlegacy account is selected', async () => {
+    mockState.vault.accounts[TYPE][0].paymentProfile = 'shrincs-pending';
+    await expect(send()).rejects.toMatchObject({ transactionNotBroadcast: true });
+    expect(sdk).not.toHaveBeenCalled();
+  });
 
   it('rejects a changed approval after blacklist I/O before calling the SDK signer', async () => {
     const entered = deferred<void>();
