@@ -14191,7 +14191,7 @@ class MainController {
   }
 
   private getSentryCollateralScope() {
-    const { vault } = store.getState();
+    const { vault, vaultGlobal } = store.getState();
     if (
       !vault.isBitcoinBased ||
       vault.activeNetwork.kind !== INetworkType.Syscoin
@@ -14206,7 +14206,13 @@ class MainController {
     const root = vault.accounts.HDAccount?.[0];
     const rootPublicIdentity = root?.paymentIdentity ?? root?.xpub;
     if (!rootPublicIdentity) return undefined;
-    const network = getSentryNetwork(vault.activeNetwork);
+    const network = getSentryNetwork({
+      ...vault.activeNetwork,
+      utxoBackendChain: resolvePinnedUtxoBackendChain(
+        vault.activeNetwork,
+        vaultGlobal.networks?.syscoin?.[vault.activeNetwork.chainId]
+      ),
+    });
     return {
       walletIdentity: rootPublicIdentity,
       genesisHash: SENTRY_NETWORKS[network].genesisHash,
@@ -14539,12 +14545,19 @@ class MainController {
     const networkGeneration = this.networkRequestGeneration;
     const keyring = this.getActiveKeyring();
     const { vault, vaultGlobal } = store.getState();
-    assertSupportedSyscoinNetwork(vault.activeNetwork);
-    const { currency } = vault.activeNetwork;
+    const { chainId, currency, kind, slip44 } = vault.activeNetwork;
     const pin = resolvePinnedUtxoBackendChain(
       vault.activeNetwork,
-      vaultGlobal.networks?.syscoin?.[vault.activeNetwork.chainId]
+      vaultGlobal.networks?.syscoin?.[chainId]
     );
+    // Cold-restored active copies may omit the backend pin. Only the matching
+    // registered endpoint can supply it for the signing policy.
+    assertSupportedSyscoinNetwork({
+      chainId,
+      kind,
+      slip44,
+      utxoBackendChain: pin,
+    });
     const selected = { ...vault.activeAccount };
     const account = vault.accounts[selected.type]?.[selected.id];
     if (!vault.isBitcoinBased || !account)
@@ -14706,8 +14719,14 @@ class MainController {
             paymentNetwork: p2mrPaymentNetwork(context),
           },
           assertWalletReviewCurrent,
-          (read) =>
-            operation(
+          async (read) => {
+            if (
+              account.paymentProfile === 'p2mr-hd-v1' &&
+              p2mrPaymentNetwork(context) === 'regtest'
+            ) {
+              await read.assertP2MRPaymentActive(REGTEST_SHRINCS_GENESIS);
+            }
+            return operation(
               Object.freeze({
                 ...read,
                 getP2MRIssuedState: () => {
@@ -14739,7 +14758,8 @@ class MainController {
                     .allocateUtxoAddress(select);
                 },
               })
-            ),
+            );
+          },
           approvalSignal ?? readSignal
         ),
     };
