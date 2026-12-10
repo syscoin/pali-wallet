@@ -1,8 +1,13 @@
+import { hexToBytes } from '@noble/hashes/utils';
 import { loadShrincsWorker } from './regtestShrincsPayment.ts';
 
 const ownerContext = 'SYS_SENTRY_SHRINCS_OWNER_V1';
 
-async function deriveOrSign(seed: Uint8Array, digest?: Uint8Array) {
+async function deriveOrSign(
+  seed: Uint8Array,
+  digest?: Uint8Array,
+  reservedKey?: string
+) {
   if (seed.length !== 48 || (digest && digest.length !== 32))
     throw new Error('Invalid SHRINCS owner signing input');
   const privateSeed = Uint8Array.from(seed);
@@ -13,13 +18,14 @@ async function deriveOrSign(seed: Uint8Array, digest?: Uint8Array) {
       const input = new Uint8Array(wasm.memory.buffer);
       input.set(privateSeed, wasm.seed_address());
       if (message) input.set(message, wasm.digest_address());
-      // Owner seeds from a portable backup have no exclusive stateful leaf allocator.
-      if (wasm.run_payment(message ? 1 : 0, 2) !== 1)
+      if (reservedKey)
+        input.set(hexToBytes(reservedKey), wasm.public_address());
+      if (wasm.run_payment(message ? (reservedKey ? 3 : 1) : 0, 2) !== 1)
         throw new Error('SHRINCS owner signing failed');
       const start = message ? wasm.signature_address() : wasm.public_address();
       return new Uint8Array(wasm.memory.buffer).slice(
         start,
-        start + (message ? 5777 : 48)
+        start + (message ? (reservedKey ? 548 : 5777) : 48)
       );
     } finally {
       new Uint8Array(wasm.memory.buffer).fill(0);
@@ -62,3 +68,20 @@ export const sentryShrincsOwnerCrypto = Object.freeze({
     return wasm.verify_owner(proof.length) === 1;
   },
 });
+
+/** Consumes one already committed reservation in this worker job. */
+export function sentryOwnerSigningCrypto(reservedKey?: string) {
+  if (reservedKey === undefined) return sentryShrincsOwnerCrypto;
+  if (!/^[a-f0-9]{96}$/.test(reservedKey))
+    throw new Error('Invalid owner slot reservation');
+  let available = true;
+  return {
+    ...sentryShrincsOwnerCrypto,
+    async sign(seed: Uint8Array, digest: Uint8Array, context: string) {
+      if (!available || context !== ownerContext)
+        throw new Error('Invalid owner slot reservation');
+      available = false;
+      return deriveOrSign(seed, digest, reservedKey);
+    },
+  };
+}

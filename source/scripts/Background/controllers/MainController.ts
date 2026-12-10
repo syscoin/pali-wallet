@@ -4109,6 +4109,12 @@ class MainController {
   }) {
     return (await this.getSentryController()).saveSettings(params);
   }
+  public async exportSentryOwner(params: { id: string; password: string }) {
+    return (await this.getSentryController()).exportOwner(params);
+  }
+  public async generateSentryOwner(params: { label: string; password: string }) {
+    return (await this.getSentryController()).generateOwner(params);
+  }
   public async importSentryKey(params: {
     label: string;
     ownerMaster?: true;
@@ -7839,13 +7845,13 @@ class MainController {
     const network = store.getState().vault.activeNetwork;
     if (
       network.kind !== INetworkType.Syscoin ||
-      p2mrPaymentNetwork(network) !== 'regtest'
+      !['mainnet', 'testnet'].includes(p2mrPaymentNetwork(network) ?? '')
     )
       return false;
     return this.withOwnedUtxoRead(
       { kind: 'status', url: network.url },
       assertCurrent,
-      (read) => read.getShrincsOwnerAndPaymentActive()
+      (read) => read.getShrincsOwnerAndPaymentActive(network.chainId)
     );
   }
 

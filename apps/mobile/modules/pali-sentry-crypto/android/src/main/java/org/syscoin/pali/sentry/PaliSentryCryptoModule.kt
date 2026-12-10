@@ -1,6 +1,7 @@
 package org.syscoin.pali.sentry
 
 import android.annotation.SuppressLint
+import android.database.sqlite.SQLiteDatabase
 import android.content.Context
 import android.net.Uri
 import android.os.Handler
@@ -374,9 +375,45 @@ class PaliSentryHost internal constructor(private val context: ReactContext) : S
   override fun sharedObjectDidRelease() { close() }
 }
 
+// SQLite acknowledges the durable CAS; no wallet backup contains this database.
+private object OwnerSlots {
+  private fun <T> database(context: Context, key: String, action: (SQLiteDatabase) -> T): T {
+    require(key.matches(Regex("sentry-owner-v1[.](master|leaf)[.][0-9a-f]{96}")))
+    val file = java.io.File(context.noBackupFilesDir, "pali-sentry-owner-slots-v1.db")
+    return SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+      db.execSQL("PRAGMA synchronous=FULL")
+      db.execSQL("CREATE TABLE IF NOT EXISTS slots(id TEXT PRIMARY KEY, state TEXT NOT NULL)")
+      action(db)
+    }
+  }
+  private fun current(db: SQLiteDatabase, key: String): String? =
+    db.rawQuery("SELECT state FROM slots WHERE id=?", arrayOf(key)).use {
+      if (it.moveToFirst()) it.getString(0) else null
+    }
+  fun read(context: Context, key: String) = database(context, key) { db -> current(db, key) }
+  fun compare(context: Context, key: String, previous: String?, next: String) = database(context, key) { db ->
+    require(next.matches(Regex("initial|active|retired|used|[0-9a-f]{96}")))
+    db.beginTransaction()
+    try {
+      val matched = current(db, key) == previous
+      if (matched) db.execSQL("INSERT OR REPLACE INTO slots(id,state) VALUES(?,?)", arrayOf(key, next))
+      db.setTransactionSuccessful()
+      matched
+    } finally {
+      db.endTransaction()
+    }
+  }
+}
+
 class PaliSentryCryptoModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("PaliSentryCrypto")
+    AsyncFunction("readOwnerSlot") { key: String ->
+      OwnerSlots.read(requireNotNull(appContext.reactContext), key)
+    }
+    AsyncFunction("compareOwnerSlot") { key: String, previous: String?, next: String ->
+      OwnerSlots.compare(requireNotNull(appContext.reactContext), key, previous, next)
+    }
     AsyncFunction("privateLoopbackPost") { port: Int, nonce: String, auth: String, body: String ->
       check(appContext.reactContext?.packageName == "com.paliwallet.mobile.regtest")
       require(port in 1..65535 && body.toByteArray().size <= 65536)

@@ -163,6 +163,7 @@ export type SentryApprovalHost = Readonly<{
 
 export type SentryOperationHost = SentryApprovalHost &
   Readonly<{
+    sentryOwnerSlots?: import('./sentryOwnerSlots.ts').SentryOwnerSlots;
     ownerDisclosure?(
       scope: SentryApprovalScope,
       publicKey: string,

@@ -203,7 +203,7 @@ import type { NativeImportRuntime } from './importedAccounts.ts';
 import { stageInitialWallet, type RecoveryAccountGroup } from '../../../../source/wallet/accountRecovery.ts';
 import type { NativeUtxoSend } from './utxoSend.ts';
 import type { UtxoSignedScope } from '../../../../source/wallet/utxoSignedBinding.ts';
-import { SENTRY_NETWORKS, type SentryNetwork } from '../../../../source/shared/sentryNetworks.ts';
+import { canonicalSentryNetwork, SENTRY_NETWORKS, type SentryNetwork } from '../../../../source/shared/sentryNetworks.ts';
 import { deriveSentryVaultId } from '../../../../source/wallet/sentryKeyVault.ts';
 import type { DeriveSentryPublicKey, NativeSentryKeyManagement } from './sentryKeyManagement.ts';
 import { createSentryCollateralCoordinator } from '../../../../source/wallet/sentryCollateral.ts';
@@ -2043,11 +2043,9 @@ export function createKeyringRuntimeFactory(
           const registration = findUtxoNetwork(
             catalogueSnapshot.active.networkId, catalogueSnapshot.utxoNetworks
           );
-          return (Object.keys(SENTRY_NETWORKS) as SentryNetwork[]).find((name) =>
-            (name !== 'regtest' || process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1') &&
-            registration?.chainId === SENTRY_NETWORKS[name].chainId &&
-            registration.genesisHash === SENTRY_NETWORKS[name].genesisHash
-          );
+          const network = registration && canonicalSentryNetwork(registration.chainId);
+          return network && registration?.genesisHash === SENTRY_NETWORKS[network].genesisHash
+            ? network : undefined;
         };
         const bindSentryNodes = async (captured: number, assertCurrent: () => void) => {
           current(captured); checkGuard(assertCurrent);
@@ -2250,6 +2248,16 @@ export function createKeyringRuntimeFactory(
             retireSentryKeys();
             const settingsKey = sentrySettingsStorageKey(vaultId, network);
             sentryKeys = createNativeSentryKeyManagement({
+              async ownerActive(check, signal) {
+                check();
+                const snapshot = catalogueSnapshot;
+                const selected = snapshot && findUtxoNetwork(snapshot.active.networkId, snapshot.utxoNetworks);
+                if (!selected || selected.genesisHash !== SENTRY_NETWORKS[network].genesisHash || !dependencies.utxoFetch)
+                  return false;
+                const owner = createOwnedUtxoBlockbookRead({ kind: 'status', url: selected.endpoint },
+                  signal, check, dependencies.utxoFetch);
+                return owner.getShrincsOwnerAndPaymentActive(selected.chainId);
+              },
               assertCurrent: session.assertCurrent,
               async readSettings() {
                 session.assertCurrent();

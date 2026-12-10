@@ -2707,10 +2707,10 @@
   resolved "https://registry.npmjs.org/@sidhujag/sysweb3-core/-/sysweb3-core-1.0.30.tgz#b13e85229a1aeb727a9616719ea4ba8bed14e691"
   integrity sha512-KQY33lqKuP6XiRE2fX0iEqa+4tYAUNuASgBdTSbGkqOnopAqZPlIYWAlAqc0i6+K08Fl8vNmff7SIFm33XlNpg==
 
-"@sidhujag/sysweb3-keyring@2.1.25":
-  version "2.1.25"
-  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-keyring/-/sysweb3-keyring-2.1.25.tgz#04279ff36e8a39de5227fd69ad13dffac71c603f"
-  integrity sha512-lz9+vANKbST6RMkCD2c5OvqHU6sSpLCPgzGW8ZNsB6unue+HBCCQ9xfl/YYAOnGClYw7+I8wo1dGZbFJBX0Djw==
+"@sidhujag/sysweb3-keyring@2.1.26":
+  version "2.1.26"
+  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-keyring/-/sysweb3-keyring-2.1.26.tgz#5824f852a29faa7b4d127144d4e85468a9b82556"
+  integrity sha512-R05YMHK5p//4Mm5gwjCwd8/z6ervjivYHFop9LByuT/3A+7lFBwDb640nW3SJuE5/KUKga3WcEE5WewXajCTMA==
   dependencies:
     "@bitcoinerlab/secp256k1" "^1.2.0"
     "@ledgerhq/context-module" "2.8.0"
@@ -2720,7 +2720,7 @@
     "@metamask/eth-sig-util" "^8.2.0"
     "@sidhujag/sysweb3-core" "1.0.30"
     "@sidhujag/sysweb3-network" "2.0.2"
-    "@sidhujag/sysweb3-sentry" "0.1.4"
+    "@sidhujag/sysweb3-sentry" "0.1.5"
     "@sidhujag/sysweb3-utils" "1.1.284"
     "@trezor/connect-webextension" "10.0.1"
     bip32 "^5.0.1"
@@ -2742,10 +2742,10 @@
     eth-chains "^1.0.0"
     ethers "^6.17.0"
 
-"@sidhujag/sysweb3-sentry@0.1.4":
-  version "0.1.4"
-  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-sentry/-/sysweb3-sentry-0.1.4.tgz#115b782a07474084d6af34401578a8dac05d2ea2"
-  integrity sha512-/ccZAyZy5jEA+fokrGntbgq7dRYjBrn5pmn7ZdusD6hg/X5F+KZRsO/6n3WJSEGJvSIX7JGKRXb18/R0m6fghQ==
+"@sidhujag/sysweb3-sentry@0.1.5":
+  version "0.1.5"
+  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-sentry/-/sysweb3-sentry-0.1.5.tgz#9684cf87a1e2671af3fbba9559ea1929a618c4b5"
+  integrity sha512-0/p1vCYb2+ERFikVxQGfPhXf5LT2SpFaSfyRHGutmkQBhU4eEZmo4F+JX+c9G1cOKUrVOm2bZcS3d87BUTcnGA==
   dependencies:
     "@noble/curves" "2.5.0"
     "@noble/hashes" "2.5.0"

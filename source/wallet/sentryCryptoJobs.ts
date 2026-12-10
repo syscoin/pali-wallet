@@ -78,6 +78,7 @@ export type SentryCryptoJob =
       context: SentryManagementContext;
       key: SentryAuthorityKey;
       request: SentryManagementRequest;
+      reservedOwnerPublicKey?: string;
       type: 'signManagement';
     }
   | {

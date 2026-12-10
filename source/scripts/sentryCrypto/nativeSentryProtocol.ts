@@ -97,6 +97,8 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
       fields[job.type as SentryCryptoJob['type']],
       job.type === 'deriveOwner'
         ? ['path', 'scheme']
+        : job.type === 'signManagement'
+        ? ['reservedOwnerPublicKey']
         : job.type === 'importOwnerMaster'
         ? ['scheme']
         : [
@@ -190,6 +192,15 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
     )
       throw failed();
   }
+  if (
+    job.type === 'signManagement' &&
+    job.reservedOwnerPublicKey !== undefined &&
+    (!hex(job.reservedOwnerPublicKey, 48) ||
+      job.key?.scheme !== 'shrincs-sha256' ||
+      job.key?.role !== 'owner' ||
+      job.key.publicKey !== job.reservedOwnerPublicKey)
+  )
+    throw failed();
   if (job.type === 'signManagement' && !authIds.includes(job.authorizationId))
     throw failed();
   if (job.type === 'signVote' && !hex(job.proTxHash, 32)) throw failed();

@@ -999,6 +999,16 @@ test('actual native Sentry surface reviews once, copies only public data and ret
   let removeReview: Awaited<ReturnType<NativeSentryKeyManagement['prepareRemoval']>>;
   let hold: Promise<void> | undefined, busyConfirmation: Promise<void> | undefined;
   const manager: NativeSentryKeyManagement = {
+    async generateOwner(label) {
+      const key: SentryKeySummary = {id:'generated-owner',network:'mainnet',label,role:'owner',scheme:'shrincs-sha256',
+        ownerMaster:true,publicKey:'ab'.repeat(48)};
+      keys = [...keys,key];
+      return key;
+    },
+    async exportOwner(id) {
+      assert.equal(id,'generated-owner');
+      return 'syspqkey2:public-fixture';
+    },
     network: 'mainnet',
     isAuthenticating: () => false,
     async getSettings() { return { serviceUrl: 'https://sysnode.info', maxFeeSatoshis: '100000' }; },
@@ -1102,6 +1112,17 @@ test('actual native Sentry surface reviews once, copies only public data and ret
     assert.equal(removalCount, 1);
     assert.equal(keys.length, 0);
 
+    await activate(button(render(), 'Create SHRINCS owner key'));
+    const row = all(render()).find(item => item.type === 'Row' && item.props.title === 'SHRINCS owner');
+    assert.ok(row);
+    activate(row);
+    activate(button(render(), 'Reveal owner backup'));
+    assert(!text(render()).includes('syspqkey2:'));
+    await activate(button(render(), 'Reveal owner backup'));
+    assert.match(text(render()), /syspqkey2:public-fixture/);
+    activate(button(render(), 'Hide private keys'));
+    assert(!text(render()).includes('syspqkey2:'));
+    assert.deepEqual(copied, [publicKey]);
     await activate(draft());
     render();
     t.mock.timers.tick(90_000);
@@ -1174,6 +1195,8 @@ for (const interruption of ['owned', 'background', 'unowned'] as const) test(`Se
   let keys: readonly SentryKeySummary[] = [];
   const unused = async (): Promise<never> => { throw Error('Unexpected operation'); };
   const manager: NativeSentryKeyManagement = {
+    async generateOwner() { throw Error('Unexpected generation'); },
+    async exportOwner() { throw Error('Unexpected backup'); },
     network: 'mainnet',
     isAuthenticating: () => credentialPromptActivityState('android', f.native.AppState.currentState, { isCredentialPromptActive: () => false }) !== 'background' && proofOwned && nativePrompt.isActive(scope),
     getSettings: unused, saveSettings: unused, list: async () => keys,
@@ -1232,6 +1255,8 @@ test('Sentry batch paste reviews ordered public keys and rejects duplicates, ove
     'expo-clipboard': { getStringAsync: () => pendingClipboard ?? Promise.resolve(clipboard), setStringAsync: async () => true },
   }).NativeSentryKeys as (props: object) => Element;
   const manager: NativeSentryKeyManagement = {
+    async generateOwner() { throw Error('Unexpected generation'); },
+    async exportOwner() { throw Error('Unexpected backup'); },
     network: 'mainnet',
     isAuthenticating: () => false,
     async getSettings() { return { serviceUrl: 'https://sysnode.info', maxFeeSatoshis: '100000' }; },
@@ -1317,6 +1342,8 @@ for (const parentLast of [false, true]) test(`Sentry settings Android Back drain
   let readGuard!: () => void, cancelled = 0, closed = 0;
   const unused = async () => { throw Error('Unexpected key operation'); };
   const manager: NativeSentryKeyManagement = {
+    async generateOwner() { throw Error('Unexpected generation'); },
+    async exportOwner() { throw Error('Unexpected backup'); },
     network: 'mainnet',
     isAuthenticating: () => false,
     async getSettings(check) {

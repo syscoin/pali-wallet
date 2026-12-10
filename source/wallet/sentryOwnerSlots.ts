@@ -1,0 +1,126 @@
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
+
+import type { RunSentryCrypto } from './sentryCryptoJobs.ts';
+import type { SentryAuthorityKey } from './sentryKeyVault.ts';
+import type { UtxoCompactStore } from './utxoCompactSuccessor.ts';
+import { extensionUtxoCompactSuccessorStore } from './utxoCompactSuccessorDb.ts';
+
+type Guard = () => void;
+
+export async function generateSentryShrincsOwnerMaster(
+  genesisHash: string,
+  runCrypto: RunSentryCrypto,
+  assertCurrent: Guard
+): Promise<SentryAuthorityKey> {
+  assertCurrent();
+  if (!/^[0-9a-f]{64}$/.test(genesisHash))
+    throw new Error('Invalid Sentry genesis hash');
+  const entropy = crypto.getRandomValues(new Uint8Array(32));
+  try {
+    const master =
+      bytesToHex(entropy) + bytesToHex(hexToBytes(genesisHash).reverse());
+    const initial = await runCrypto<SentryAuthorityKey>(
+      {
+        type: 'deriveOwner',
+        scheme: 'shrincs-sha256',
+        secretKey: master,
+      },
+      assertCurrent
+    );
+    initial.secretKey = '';
+    assertCurrent();
+    if (
+      initial.role !== 'owner' ||
+      initial.scheme !== 'shrincs-sha256' ||
+      !/^[0-9a-f]{96}$/.test(initial.publicKey)
+    )
+      throw new Error('Invalid generated owner');
+    return {
+      role: 'owner',
+      scheme: 'shrincs-sha256',
+      publicKey: initial.publicKey,
+      secretKey: master,
+      ownerMaster: true,
+    };
+  } finally {
+    entropy.fill(0);
+  }
+}
+
+const masterRow = (pub: string) => 'sentry-owner-v1.master.' + checked(pub);
+const leafRow = (pub: string) => 'sentry-owner-v1.leaf.' + checked(pub);
+function checked(pub: string) {
+  if (!/^[a-f0-9]{96}$/.test(pub))
+    throw new Error('Invalid Sentry owner public key');
+  return pub;
+}
+
+export function sentryOwnerSlots(store: UtxoCompactStore) {
+  const update = async (
+    row: string,
+    decide: (old: unknown) => string | undefined,
+    guard: Guard
+  ) => {
+    guard();
+    const changed = await store.update(row, (old) => {
+      guard();
+      return decide(old);
+    });
+    guard();
+    return changed;
+  };
+  // The initial public key also identifies the master. Only fresh local creation enrolls it.
+  const active = (old: unknown) =>
+    old === 'initial' || old === 'active' ? old : undefined;
+  return {
+    enroll(master: string, guard: Guard) {
+      return update(
+        masterRow(master),
+        (old) => (old === undefined ? 'initial' : undefined),
+        guard
+      );
+    },
+    retire(master: string, guard: Guard) {
+      return update(masterRow(master), () => 'retired', guard);
+    },
+    async retireSigner(signer: string, guard: Guard) {
+      // A loose seed can be either an initial owner or a rotated child.
+      await update(masterRow(signer), () => 'retired', guard);
+      return update(leafRow(signer), () => 'used', guard);
+    },
+    async recordSuccessor(master: string, successor: string, guard: Guard) {
+      if (
+        master === successor ||
+        !(await update(masterRow(master), active, guard))
+      )
+        return false;
+      return update(
+        leafRow(successor),
+        (old) => (old === undefined ? master : undefined),
+        guard
+      );
+    },
+    async reserve(master: string, signer: string, guard: Guard) {
+      if (master === signer)
+        return update(
+          masterRow(master),
+          (old) => (old === 'initial' ? 'active' : undefined),
+          guard
+        );
+      if (
+        !(await update(
+          leafRow(signer),
+          (old) => (old === master ? 'used' : undefined),
+          guard
+        ))
+      )
+        return false;
+      // Order this decision against export, even if it races consumption of the child.
+      return update(masterRow(master), active, guard);
+    },
+  };
+}
+
+export type SentryOwnerSlots = ReturnType<typeof sentryOwnerSlots>;
+export const extensionSentryOwnerSlots = () =>
+  sentryOwnerSlots(extensionUtxoCompactSuccessorStore(globalThis.indexedDB));

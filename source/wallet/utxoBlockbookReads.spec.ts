@@ -512,6 +512,13 @@ it.each([
         fetchStatus(bad).getP2MRPaymentActive(genesisHash)
       ).resolves.toBe(false);
     }
+    const id = chain === 'main' ? 57 : 5700;
+    const owner = { ...good, backend: { ...good.backend,
+      p2mr: { ...good.backend.p2mr, shrincsOwnerActive: true } } };
+    await expect(fetchStatus(good).getShrincsOwnerAndPaymentActive(id)).resolves.toBe(false);
+    await expect(fetchStatus(owner).getShrincsOwnerAndPaymentActive(id)).resolves.toBe(true);
+    await expect(fetchStatus(owner, 'e'.repeat(64)).getShrincsOwnerAndPaymentActive(id)).resolves.toBe(false);
+    await expect(fetchStatus(owner).getShrincsOwnerAndPaymentActive(31337)).resolves.toBe(false);
     for (const next of [{ bestHeight: 1 }, { inSync: false }]) {
       await expect(
         fetchStatus({

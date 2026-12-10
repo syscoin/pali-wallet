@@ -17,6 +17,10 @@ import {
 } from '../shared/utxoSendErrors.ts';
 import { UTXO_DETAIL_RESPONSE_BYTES } from '../shared/utxoTransactionDetailCache.ts';
 
+import {
+  readIndexedShrincsStatus,
+  readSentryOwnerActivation,
+} from './shrincsActivation.ts';
 import { fetchUtxoRead } from './utxoReadRetry.ts';
 
 export type UtxoBlockbookReadScope =
@@ -217,59 +221,18 @@ export function createOwnedUtxoBlockbookRead(
   const reads = new Map<string, ReturnType<typeof read>>();
   signal.addEventListener('abort', () => reads.clear(), { once: true });
 
-  // Public profiles are admitted only by a recognized Core/Blockbook
-  // snapshot, not by a generic P2MR activation bit or caller network name.
-  async function getPublicShrincsPaymentStatus(genesisHash: string) {
-    const chain =
-      genesisHash === SENTRY_NETWORKS.mainnet.genesisHash
-        ? 'main'
-        : genesisHash === SENTRY_NETWORKS.testnet.genesisHash
-        ? 'test'
-        : undefined;
-    if (!chain) return undefined;
-    const { body, status } = await read(base + '/api/v2/');
-    if (status !== 200 || !body) return undefined;
-    const { backend, blockbook } = JSON.parse(body);
-    const rules = backend?.p2mr;
-    if (
-      backend?.error ||
-      backend?.chain !== chain ||
-      !Number.isSafeInteger(backend.blocks) ||
-      backend.blocks < 0 ||
-      backend.blocks >= 0x7fffffff ||
-      typeof backend.bestBlockHash !== 'string' ||
-      !/^[a-f0-9]{64}$/.test(backend.bestBlockHash) ||
-      blockbook?.inSync !== true ||
-      blockbook.bestHeight !== backend.blocks ||
-      rules?.genesisHash !== genesisHash ||
-      rules.nextBlockHeight !== backend.blocks + 1 ||
-      rules.preparationActive !== true ||
-      rules.shrincsPaymentActive !== true ||
-      rules.paymentSignatureSuite !== 'shrincs-sha256-v1'
-    ) {
-      return undefined;
-    }
-    const indexed = await read(base + '/api/v2/block-index/' + backend.blocks);
-    check();
-    if (
-      indexed.status !== 200 ||
-      !indexed.body ||
-      JSON.parse(indexed.body)?.blockHash !== backend.bestBlockHash
-    ) {
-      return undefined;
-    }
-    return Object.freeze({
-      chain,
-      blocks: backend.blocks as number,
-      bestBlockHash: backend.bestBlockHash as string,
-      p2mr: Object.freeze({
-        genesisHash,
-        nextBlockHeight: rules.nextBlockHeight as number,
-        preparationActive: true,
-        shrincsPaymentActive: true,
-        paymentSignatureSuite: 'shrincs-sha256-v1',
-      }),
-    });
+  async function readStatusJson(path: string) {
+    const { status, body } = await read(base + path);
+    return status === 200 && body ? JSON.parse(body) : undefined;
+  }
+
+  function getPublicShrincsPaymentStatus(genesisHash: string) {
+    const network = [SENTRY_NETWORKS.mainnet, SENTRY_NETWORKS.testnet].find(
+      (candidate) => candidate.genesisHash === genesisHash
+    );
+    if (network)
+      return readIndexedShrincsStatus(network.chainId, readStatusJson, check);
+    return Promise.resolve(undefined);
   }
 
   async function getP2MRPaymentActive(genesisHash: string): Promise<boolean> {
@@ -351,37 +314,13 @@ export function createOwnedUtxoBlockbookRead(
     assertCurrent: check,
     getP2MRPaymentActive,
     getPublicShrincsPaymentStatus,
-    async getShrincsOwnerAndPaymentActive() {
-      if (process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST !== '1') return false;
-      const [status, genesis] = await Promise.all([
-        read(base + '/api/v2/'),
-        read(base + '/api/v2/block-index/0'),
-      ]);
-      check();
-      if (
-        status.status !== 200 ||
-        genesis.status !== 200 ||
-        !status.body ||
-        !genesis.body
-      )
-        return false;
-      const { backend, blockbook } = JSON.parse(status.body);
-      const rules = backend?.p2mr;
-      return (
-        JSON.parse(genesis.body)?.blockHash === REGTEST_SHRINCS_GENESIS &&
-        blockbook?.coin === 'Syscoin Regtest' &&
-        blockbook.network === 'regtest' &&
-        !blockbook.error &&
-        backend?.chain === 'regtest' &&
-        !backend.error &&
-        Number.isSafeInteger(backend.blocks) &&
-        backend.blocks >= 0 &&
-        rules?.genesisHash === REGTEST_SHRINCS_GENESIS &&
-        rules.nextBlockHeight === backend.blocks + 1 &&
-        rules.preparationActive === true &&
-        rules.shrincsOwnerActive === true &&
-        rules.shrincsPaymentActive === true
+    async getShrincsOwnerAndPaymentActive(chainId: number) {
+      const profile = await readSentryOwnerActivation(
+        chainId,
+        readStatusJson,
+        check
       );
+      return !!profile;
     },
     async assertP2MRPaymentActive(genesisHash: string) {
       if (!(await getP2MRPaymentActive(genesisHash)))

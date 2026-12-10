@@ -1500,7 +1500,7 @@ describe('PSBT approval context', () => {
       page = parsePaymentWindow(account.xpub, genesisHash, 'sys');
       prior = new bitcoin.Transaction();
       prior.addInput(Buffer.alloc(32, 20), 0);
-      prior.addOutput(bitcoin.address.toOutputScript(account.address, bitcoinNetwork), 150000n);
+      prior.addOutput(bitcoin.address.toOutputScript(account.address, bitcoinNetwork), BigInt(150000));
       const recipient = bitcoin.payments.p2wpkh({hash: Buffer.alloc(20, 42), network: bitcoinNetwork}).address!;
       const quote = await wallet.getEstimateSysTransactionFee({amount:'0.0006', receivingAddress:recipient,feeRate: 0.00000001});
       const result = await wallet.signSyscoinPsbt({ psbt: quote.psbt, utxoFeeReview: quote.utxoFeeReview });

@@ -1,3 +1,6 @@
+import { sha256 } from '@noble/hashes/sha256';
+import { bytesToHex } from '@noble/hashes/utils';
+
 /** Core's dumppqkey format. Offsets below are in bytes, before the checksum. */
 export const CORE_OWNER_PREFIX = 'syspqkey1:';
 export const CORE_OWNER_MASTER_OFFSET = 7 + 32;
@@ -35,4 +38,15 @@ export function isCoreShrincsOwnerBackup(value: unknown): value is string {
       CORE_SHRINCS_OWNER_PREFIX.length + (CORE_SHRINCS_MASTER_END + 4) * 2 &&
     /^[0-9a-f]+$/i.test(value.slice(CORE_SHRINCS_OWNER_PREFIX.length))
   );
+}
+
+export function ownerBackupChecksum(payload: string) {
+  const bytes = Uint8Array.from(payload.match(/../g)!, (pair) =>
+    parseInt(pair, 16)
+  );
+  try {
+    return bytesToHex(sha256(sha256(bytes)).subarray(0, 4));
+  } finally {
+    bytes.fill(0);
+  }
 }

@@ -40,8 +40,9 @@ type Step =
       manager: Pick<NativeSentryKeyManagement, 'getSettings' | 'saveSettings' | 'cancel' | 'isAuthenticating'>;
       assertCurrent(): void;
     }
-  | { kind: 'draft'; multiple: boolean; allowShrincs: boolean }
+  | { kind: 'draft'; multiple: boolean }
   | { kind: 'detail'; key: Key }
+  | { kind: 'backup'; key: Key }
   | { kind: 'import'; review: SentryKeyImportReview }
   | { kind: 'remove'; review: SentryKeyRemovalReview };
 type Owner = {
@@ -154,7 +155,7 @@ function PublicKeyCard({
   );
 }
 
-/** This leaf never receives wallet seed, stored private keys or signing authority. */
+/** Portable owner secrets are revealed only after explicit device authentication. */
 export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
   useNativeTranslation();
   const ownerRef = useRef<Owner | null>(null);
@@ -337,7 +338,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
     setOwnerMaster(false);
     setRole('operator');
     setScheme('bls-basic');
-    navigate(owner, { kind: 'draft', multiple, allowShrincs: owner.manager?.network === 'regtest' });
+    navigate(owner, { kind: 'draft', multiple });
   };
   const preview = () => {
     if (
@@ -575,6 +576,14 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
                       }
                     }}
                   />
+                  <Button icon="plus" title={t('sentry.createShrincsOwner')} disabled={busy}
+                    onPress={() => run(async (owner, check) => {
+                      const key = await owner.manager!.generateOwner(t('sentry.shrincsOwnerLabel'));
+                      check();
+                      setKeys(before => [...(before ?? []), key]);
+                      setNotice({ text: t('mobile.sentryViews.sentryKeySaved') });
+                    })}
+                  />
                   <Button icon="plus"
                     title={t("mobile.sentryViews.importKey")}
                     disabled={busy}
@@ -596,6 +605,10 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
           {step.kind === 'detail' && (
             <>
               <PublicKeyCard value={step.key} />
+              {step.key.ownerMaster && step.key.scheme === 'shrincs-sha256' && (
+                <Button title={t('sentry.revealOwnerBackup')} disabled={busy} variant="secondary" size="compact"
+                  onPress={() => { const owner = editable(); if (owner) { clearFields(); navigate(owner, {kind:'backup', key:step.key}); } }} />
+              )}
               <Button
                 title={usesSentryP2MR(step.key) ? t('transactions.copyAddress') : t('sentry.copyPublicKey')}
                 icon="copy"
@@ -609,6 +622,21 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
                 disabled={busy}
                 onPress={startRemoval}
               />
+            </>
+          )}
+          {step.kind === 'backup' && (
+            <>
+              <PublicKeyCard value={step.key} />
+              <Text>{t('sentry.ownerBackupEffect')}</Text>
+              {privateKey ? <>
+                <Text selectable>{privateKey}</Text>
+                <Button title={t('sentry.hidePrivateKeys')} onPress={back} />
+              </> : <Button title={t('sentry.revealOwnerBackup')} disabled={busy}
+                onPress={() => run(async (owner, check) => {
+                  const backup = await owner.manager!.exportOwner(step.key.id);
+                  check();
+                  if (owner.step === step && AppState.currentState === 'active') setPrivateKey(backup);
+                })} />}
             </>
           )}
           {step.kind === 'draft' && (
@@ -635,7 +663,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
               <Choices
                 label={t("sentry.keyType")}
                 choices={schemes.filter((item) =>
-                  (item !== 'shrincs-sha256' || step.allowShrincs) && isAllowedSentryKeyRoleScheme(role, item)
+                  isAllowedSentryKeyRoleScheme(role, item)
                 )}
                 selected={scheme}
                 labels={schemeLabel}

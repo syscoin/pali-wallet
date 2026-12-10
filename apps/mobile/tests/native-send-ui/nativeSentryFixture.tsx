@@ -31,6 +31,18 @@ async function holdSettings(stage: string) {
 }
 const manager: NativeSentryKeyManagement = {
     network: 'mainnet',
+  async generateOwner(label) {
+    check();
+    const key: SentryKeySummary = {id:'generated-owner',network:'mainnet',label,role:'owner',scheme:'shrincs-sha256',
+      ownerMaster:true,publicKey:'ab'.repeat(48)};
+    saved = [...saved,key];
+    return key;
+  },
+  async exportOwner(id) {
+    check();
+    if (!saved.some(key => key.id === id && key.ownerMaster)) throw Error('Missing fixture owner');
+    return 'syspqkey2:public-fixture';
+  },
   isAuthenticating: () => false,
   async getSettings(guard) {
     pendingSettings++;

@@ -527,6 +527,8 @@ export function createNativeWalletControllers() {
         ...manager,
         isAuthenticating: () => manager.isAuthenticating() && authentication.isAuthenticating(),
         dispose() { authentication.retire(); manager.dispose(); },
+        generateOwner: (...args) => observeFailure(() => manager.generateOwner(...args)),
+        exportOwner: (...args) => observeFailure(() => manager.exportOwner(...args)),
         confirmImport: (...args) => observeFailure(() => manager.confirmImport(...args)),
         confirmRemoval: (...args) => observeFailure(() => manager.confirmRemoval(...args)),
         saveSettings: (...args) => observeFailure(() => manager.saveSettings(...args)),

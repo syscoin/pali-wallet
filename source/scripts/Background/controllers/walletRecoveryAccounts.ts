@@ -9,6 +9,8 @@ import { runSentryCrypto } from '../../../utils/sentry/workerClient';
 import { getSLHDSAStateStorageKey } from '../../../utils/slhDsa/constants';
 import { loadEncryptedSLHDSAState } from '../../../utils/slhDsa/state';
 import { assertCompleteHDAccountData } from '../../../wallet/accountRecords';
+import { retireImportedSentryOwner } from '../../../wallet/sentryOwnerCustody';
+import { extensionSentryOwnerSlots } from '../../../wallet/sentryOwnerSlots';
 import { stageAccountRecovery } from '../../../wallet/accountRecovery';
 import {
   EVM_SIGNED_RECORD_PREFIX,
@@ -199,6 +201,7 @@ export async function prepareExtensionAccountRecovery(
               seed: phrase,
               assertCurrent,
             });
+            await retireImportedSentryOwner(summary, extensionSentryOwnerSlots(), assertCurrent);
           }
         }
         assertCurrent();

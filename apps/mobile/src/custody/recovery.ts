@@ -1,3 +1,5 @@
+import { retireImportedSentryOwner } from '../../../../source/wallet/sentryOwnerCustody.ts';
+import { nativeSentryOwnerSlots } from './nativeSentryOwnerSlots.ts';
 import { captureSLHDSAEncryptedStateEnvelope, createSlhDsaStateStore, parseSLHDSAStateStorageKey } from '../../../../source/wallet/slhDsaState.ts';
 import { createSlhDsaProfileStateCrypto } from '../../../../source/wallet/slhDsaStateCrypto.ts';
 import { getSLHDSAKeyId } from '../../../../source/utils/slhDsa/constants.ts';
@@ -88,6 +90,7 @@ async function authenticateSentryBuckets(
     if (vaultId !== bucket.vaultId) return fail('INVALID_SAVED_DATA');
     for (const { summary } of bucket.keys) {
       await vault.loadSentryKey({ vaultId, network, id: summary.id, seed: phrase, assertCurrent: check });
+      await retireImportedSentryOwner(summary, nativeSentryOwnerSlots(), check);
       check();
     }
   }

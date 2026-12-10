@@ -67,6 +67,28 @@ beforeEach(() => {
   };
   mockEmitter.mockResolvedValue(settings);
 });
+it('creates a canonical owner using local authentication', async () => {
+  render(<SentryKeys />);
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Create SHRINCS owner key' })
+  );
+  expect(screen.queryByLabelText('Sentry private key (hex)')).toBeNull();
+  const save = screen.getByRole('button', { name: 'buttons.save' });
+  expect(save).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Wallet password'), {
+    target: { value: 'fixture' },
+  });
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(mockEmitter).toHaveBeenCalledWith(
+      ['wallet', 'generateSentryOwner'],
+      [{ label: 'SHRINCS owner', password: 'fixture' }],
+      180000,
+      false
+    )
+  );
+});
+
 it('requires explicit backup acknowledgement and local reauthentication for a key import', async () => {
   render(<SentryKeys />);
   fireEvent.click(
@@ -617,4 +639,44 @@ it('requires explicit stop-node acknowledgement and password before releasing on
       false
     )
   );
+});
+
+it('reveals a specific portable owner backup only after password confirmation and hides it on blur', async () => {
+  const key = {
+    id: 'owner-id',
+    label: 'My owner',
+    network: 'mainnet',
+    role: 'owner',
+    scheme: 'shrincs-sha256',
+    publicKey: 'ad'.repeat(48),
+    ownerMaster: true,
+  };
+  const backup = 'syspqkey2:' + 'ab'.repeat(123);
+  mockEmitter.mockImplementation((methods: string[]) =>
+    Promise.resolve(
+      methods[1] === 'exportSentryOwner' ? backup : { ...settings, keys: [key] }
+    )
+  );
+  render(<SentryKeys />);
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: mockEnglish.sentry.revealOwnerBackup,
+    })
+  );
+  expect(screen.queryByText(backup)).toBeNull();
+  fireEvent.change(screen.getByLabelText(mockEnglish.sentry.walletPassword), {
+    target: { value: 'fixture' },
+  });
+  fireEvent.click(
+    screen.getByRole('button', { name: mockEnglish.sentry.revealOwnerBackup })
+  );
+  await screen.findByText(backup);
+  expect(mockEmitter).toHaveBeenCalledWith(
+    ['wallet', 'exportSentryOwner'],
+    [{ id: 'owner-id', password: 'fixture' }],
+    180000,
+    false
+  );
+  fireEvent(window, new Event('blur'));
+  await waitFor(() => expect(screen.queryByText(backup)).toBeNull());
 });

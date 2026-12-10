@@ -24,6 +24,7 @@ import {
   type SentryFeeReview,
 } from './sentryFeeAuthorizations.ts';
 import type { SentryAuthorityKey } from './sentryKeyVault.ts';
+import { readSentryOwnerActivation } from './shrincsActivation.ts';
 import type { WalletAuthentication } from '../shared/walletAuthentication.ts';
 import type {
   SentryOperationRequest,
@@ -68,6 +69,23 @@ const inputIds = (
     ),
   ];
 };
+
+// Each read independently validates next-block activation. A new tip alone does not change consent.
+function sameReviewedContext(
+  current: SentryManagementContext,
+  prior: SentryManagementContext
+) {
+  const previous = prior.shrincsOwnerReleaseProfile;
+  const next = current.shrincsOwnerReleaseProfile;
+  if (!previous || !next) return isEqual(current, prior);
+  return isEqual(current, {
+    ...prior,
+    shrincsOwnerReleaseProfile: {
+      ...previous,
+      nextBlockHeight: next.nextBlockHeight,
+    },
+  });
+}
 
 /** Existing operation and exact fee-authorization lifecycle, shared by both hosts. */
 export function assertReservedSentryChange(
@@ -194,42 +212,28 @@ export class SharedSentryOperationApprovals {
       );
       query.set('collateralVout', String(candidate.outputIndex));
     }
-    let allowShrincsOwner = false;
-    if (
-      settings.network === 'regtest' &&
-      process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
-    ) {
-      const base = scope.network.url.replace(/\/+$/, '');
-      const read = (path: string) =>
-        this.host.readJson(
-          base + path,
-          65536,
-          scope,
-          () => this.assertCurrent(scope, lifetime),
-          lifetime.signal
-        );
-      const [status, genesis] = await Promise.all([
-        read('/api/v2/'),
-        read('/api/v2/block-index/0'),
-      ]);
-      this.assertCurrent(scope, lifetime);
-      const rules = status?.backend?.p2mr;
-      const expected = SENTRY_NETWORKS.regtest.genesisHash;
-      allowShrincsOwner =
-        genesis?.blockHash === expected &&
-        status?.blockbook?.coin === 'Syscoin Regtest' &&
-        status.blockbook.network === 'regtest' &&
-        !status.blockbook.error &&
-        !status.backend?.error &&
-        status.backend?.chain === 'regtest' &&
-        Number.isSafeInteger(status.backend.blocks) &&
-        status.backend.blocks >= 0 &&
-        rules?.genesisHash === expected &&
-        rules.nextBlockHeight === status.backend.blocks + 1 &&
-        rules.preparationActive === true &&
-        rules.shrincsPaymentActive === true &&
-        rules.shrincsOwnerActive === true;
-    }
+    const check = () => this.assertCurrent(scope, lifetime);
+    const needsOwnerRules =
+      scope.latestP2MRChangeScript ||
+      ('requiresShrincsOwner' in inspection && inspection.requiresShrincsOwner);
+    const shrincsOwnerReleaseProfile = needsOwnerRules
+      ? await readSentryOwnerActivation(
+          SENTRY_NETWORKS[settings.network].chainId,
+          (path) =>
+            this.host.readJson(
+              scope.network.url.replace(/\/+$/, '') + path,
+              65536,
+              scope,
+              check,
+              lifetime.signal
+            ),
+          check
+        )
+      : undefined;
+    if (needsOwnerRules && !shrincsOwnerReleaseProfile)
+      throw new Error(
+        'SHRINCS owner authorization requires active rules on the selected Syscoin network.'
+      );
     const observation = await this.host.readJson(
       `${settings.serviceUrl}/api/sentry/v1/context?${query}`,
       'collateral' in inspection && inspection.collateral ? 2_001_024 : 65536,
@@ -377,7 +381,6 @@ export class SharedSentryOperationApprovals {
           !selected ||
           !funded ||
           rollover ||
-          !allowShrincsOwner ||
           transaction.ins.length !== 1 ||
           transaction.ins[0].index !== selected.vout ||
           Buffer.from(transaction.ins[0].hash).reverse().toString('hex') !==
@@ -451,7 +454,7 @@ export class SharedSentryOperationApprovals {
       settings,
       context: {
         chain: observation.chain,
-        ...(allowShrincsOwner && { allowShrincsOwner }),
+        ...(shrincsOwnerReleaseProfile && { shrincsOwnerReleaseProfile }),
         node: observation.node,
         network: SENTRY_NETWORKS[settings.network].encoding,
         allowOperatorPreparation: observation.allowOperatorPreparation === true,
@@ -690,7 +693,7 @@ export class SharedSentryOperationApprovals {
       entry.context
     );
     if (
-      !isEqual(fresh.context, entry.context) ||
+      !sameReviewedContext(fresh.context, entry.context) ||
       fresh.settings.serviceUrl !== entry.serviceUrl
     )
       throw new Error(
@@ -764,6 +767,7 @@ export class SharedSentryOperationApprovals {
     )
       throw new Error('Missing Sentry owner rotation information');
 
+    const generatedNonce = automatic ? nonce : undefined;
     const intent = review.fields.bootstrapEnrollmentIntent;
     if (bootstrap && !intent)
       throw new Error('Missing reviewed bootstrap enrollment');
@@ -824,6 +828,7 @@ export class SharedSentryOperationApprovals {
         throw new Error(
           'The selected key does not control the registered Sentry owner'
         );
+      let localSuccessor: string | undefined;
       let successor = review.fields.pqOwnerCommitment ?? '';
       if (!/^0+$/.test(nonce)) {
         if (!key.ownerMaster)
@@ -856,6 +861,7 @@ export class SharedSentryOperationApprovals {
               'The proposed successor does not belong to this owner master'
             );
           successor = derived;
+          if (nonce === generatedNonce) localSuccessor = next.publicKey;
         } finally {
           next.secretKey = '';
         }
@@ -927,7 +933,17 @@ export class SharedSentryOperationApprovals {
         );
       }
       assertCurrent();
-      return { key: signer, request: bound };
+      return {
+        key: signer,
+        request: bound,
+        localSuccessor,
+        master:
+          key.ownerMaster &&
+          !key.initialOwnerOpened &&
+          key.scheme === 'shrincs-sha256'
+            ? key.publicKey
+            : undefined,
+      };
     } catch (error) {
       if (signer) signer.secretKey = '';
       throw error;
@@ -962,7 +978,7 @@ export class SharedSentryOperationApprovals {
         );
         assertPending();
         if (
-          !isEqual(fresh.context, pending.context) ||
+          !sameReviewedContext(fresh.context, pending.context) ||
           fresh.settings.serviceUrl !== publicApproval.serviceUrl
         )
           throw new Error(
@@ -1004,7 +1020,7 @@ export class SharedSentryOperationApprovals {
               },
             ]
           : [];
-        const collateral = pending.context.node?.collateralOutpoint;
+        const collateral = fresh.context.node?.collateralOutpoint;
         const ownsCollateral =
           !!collateral && (await this.host.ownsCollateral(collateral, scope));
         assertPending();
@@ -1079,6 +1095,8 @@ export class SharedSentryOperationApprovals {
                   });
                 assertPending();
                 let signingRequest = publicApproval.request;
+                let ownerMaster: string | undefined;
+                let localSuccessor: string | undefined;
                 if (
                   key.role === 'owner' &&
                   (key.scheme === 'slh-dsa-shake-128s' ||
@@ -1089,12 +1107,14 @@ export class SharedSentryOperationApprovals {
                     key,
                     signingRequest,
                     publicApproval.review as SentryManagementReview,
-                    pending.context,
+                    fresh.context,
                     scope,
                     assertPending
                   );
                   key = bound.key;
                   signingRequest = bound.request;
+                  ownerMaster = bound.master;
+                  localSuccessor = bound.localSuccessor;
                   assertPending();
                 }
                 if (publicApproval.request.operation === 'register') {
@@ -1133,6 +1153,21 @@ export class SharedSentryOperationApprovals {
                     assertPending
                   );
                 }
+                let reservedOwnerPublicKey: string | undefined;
+                if (ownerMaster && this.host.sentryOwnerSlots) {
+                  try {
+                    if (
+                      await this.host.sentryOwnerSlots.reserve(
+                        ownerMaster,
+                        key.publicKey,
+                        assertPending
+                      )
+                    )
+                      reservedOwnerPublicKey = key.publicKey;
+                  } catch {
+                    assertPending();
+                  } // An unavailable journal permits only stateless signing.
+                }
                 response = await this.host.runCrypto<
                   SentryOperationResponse | SentryManagementResponse
                 >(
@@ -1140,18 +1175,36 @@ export class SharedSentryOperationApprovals {
                     ? {
                         type: 'sign',
                         request: signingRequest,
-                        context: pending.context as SentryReviewContext,
+                        context: fresh.context as SentryReviewContext,
                         key,
                       }
                     : {
                         type: 'signManagement',
+                        ...(reservedOwnerPublicKey && {
+                          reservedOwnerPublicKey,
+                        }),
                         request: signingRequest,
-                        context: pending.context,
+                        context: fresh.context,
                         key,
                         authorizationId: params.authorizationId!,
                       },
                   assertPending
                 );
+                if (
+                  ownerMaster &&
+                  localSuccessor &&
+                  this.host.sentryOwnerSlots
+                ) {
+                  try {
+                    await this.host.sentryOwnerSlots.recordSuccessor(
+                      ownerMaster,
+                      localSuccessor,
+                      assertPending
+                    );
+                  } catch {
+                    assertPending();
+                  }
+                }
               }
               assertPending();
               if (
@@ -1171,7 +1224,7 @@ export class SharedSentryOperationApprovals {
                   throw new Error(
                     'Sentry funding inputs changed during signing'
                   );
-                if (pending.context.approvedCollateralScript) {
+                if (fresh.context.approvedCollateralScript) {
                   const sdk = await loadSdk();
                   assertPending();
                   const inspection =
@@ -1180,7 +1233,7 @@ export class SharedSentryOperationApprovals {
                     inspection.fundedCollateral ?? inspection.rollover;
                   if (
                     !cold ||
-                    cold.scriptHex !== pending.context.approvedCollateralScript
+                    cold.scriptHex !== fresh.context.approvedCollateralScript
                   )
                     throw new Error(
                       'The approved collateral output changed during signing'
@@ -1206,7 +1259,7 @@ export class SharedSentryOperationApprovals {
                 }
                 this.feeAuthorizations.remember({
                   parentId: params.id,
-                  context: pending.context,
+                  context: fresh.context,
                   origin: publicApproval.origin,
                   request: feeRequest,
                   scope,
