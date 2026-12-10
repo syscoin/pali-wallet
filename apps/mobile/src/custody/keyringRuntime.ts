@@ -1,4 +1,4 @@
-import { REGTEST_SHRINCS_GENESIS, readPaymentWindowBalance, requiredPaymentWatchRange } from '../../../../source/shared/p2mrPaymentAddress.ts';
+import { REGTEST_SHRINCS_GENESIS, readPaymentWindowBalance, requiredPaymentWatchRange, scopedPublicShrincsGenesis } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { isMnemonicPaymentAccount, isPendingShrincsAccount } from '../../../../source/wallet/accountRecords.ts';
 import isEqual from 'lodash/isEqual.js';
 import { createBoundedRpcFetch } from './boundedRpcFetch.ts';
@@ -496,6 +496,15 @@ export function createKeyringRuntimeFactory(
         const openKeyring = (scope: State, trezorHost?: TrezorHost) => {
           const options = { captureEvmSubmission: null, secretLifetime: 'operation' as const,
             signP2MRPayment: bindP2MRPaymentSigner(dependencies.runSentryCrypto),
+            async readPublicShrincsPaymentStatus(network: State['activeNetwork'], check: () => void) {
+              const guard = () => { check(); scopedPublicShrincsGenesis(network, scope.activeNetwork); };
+              guard();
+              if (!dependencies.utxoFetch) throw new KeyringRuntimeError('NOT_READY');
+              const genesisHash = scopedPublicShrincsGenesis(network, scope.activeNetwork);
+              const read = createOwnedUtxoBlockbookRead({ kind: 'status', url: network.url },
+                (contextReadLifetime ??= new AbortController()).signal, guard, dependencies.utxoFetch);
+              return read.getPublicShrincsPaymentStatus(genesisHash);
+            },
             ...bindRegtestShrincsPayment(dependencies.runSentryCrypto, async (network, check) => {
               const guard = () => {
                 check();
@@ -1085,7 +1094,9 @@ export function createKeyringRuntimeFactory(
               };
               const extend = async () => {
                 check();
-                const prefix = 'p2mrw1:' + REGTEST_SHRINCS_GENESIS + ':' + range.receiveStart + ':' + range.changeStart + ':';
+                const network = findUtxoNetwork(snapshot.active.networkId, snapshot.utxoNetworks);
+                if (!network || !p2mrPaymentNetwork(network)) throw new KeyringRuntimeError('CANCELLED');
+                const prefix = 'p2mrw1:' + network.genesisHash + ':' + range.receiveStart + ':' + range.changeStart + ':';
                 if (account.paymentWatchPages?.some(page => page.startsWith(prefix))) return;
                 await withSoftwareSecret('account-change', signal, check, async () => {
                   const updated = await ring.extendP2MRPaymentWatchPages(range);
@@ -2528,10 +2539,13 @@ export function createKeyringRuntimeFactory(
                   if (request.kind === 'refresh-payment') {
                     const selected = selectedAccount(), previous = state.accounts[selected.type][selected.index];
                     const network = findUtxoNetwork(before.active.networkId, before.utxoNetworks);
-                    if (!network || selected.id !== request.id || p2mrPaymentNetwork(network) !== 'regtest' ||
+                    const paymentNetwork = p2mrPaymentNetwork(network);
+                    if (!network || selected.id !== request.id || !paymentNetwork ||
                         !previous || !dependencies.utxoFetch || !utxoRecords) throw new KeyringRuntimeError('NOT_READY');
+                    if (paymentNetwork !== 'regtest' && (selected.type !== 'HDAccount' || !isMnemonicPaymentAccount(previous)))
+                      throw new KeyringRuntimeError('NOT_READY');
                     const read = createOwnedUtxoBlockbookRead({kind: 'wallet', url: network.endpoint,
-                      xpub: previous.xpub, address: previous.address, paymentNetwork: p2mrPaymentNetwork(network)}, cancellation.signal, guard, dependencies.utxoFetch);
+                      xpub: previous.xpub, address: previous.address, paymentNetwork}, cancellation.signal, guard, dependencies.utxoFetch);
                     await read.assertP2MRPaymentActive(network.genesisHash);
                     const next = await withSoftwareSecret('account-change', cancellation.signal, guard, async () => {
                       const account = previous.paymentProfile === 'shrincs-pending' ? await keyring.activateP2MRPaymentAccount()
@@ -6492,7 +6506,9 @@ export function createKeyringRuntimeFactory(
               const { type, index } = selectedAccount();
               const account = state.accounts[type][index]!, xpub = account.xpub;
               if (account.paymentProfile === 'p2mr-hd-v1' && dependencies.utxoFetch && utxoRecords) {
-                const owned = createOwnedUtxoBlockbookRead({kind: 'wallet', url: network.endpoint, xpub, address, paymentNetwork: p2mrPaymentNetwork(network)},
+                const paymentNetwork = p2mrPaymentNetwork(network);
+                if (!paymentNetwork) throw new KeyringRuntimeError('NOT_READY');
+                const owned = createOwnedUtxoBlockbookRead({kind: 'wallet', url: network.endpoint, xpub, address, paymentNetwork},
                   controller.signal, guard, dependencies.utxoFetch);
                 const journal = utxoRecords.addressDiscovery({keyring: transactionRecordKeyring(keyring, guard), assertCurrent: guard},
                   {chainId: network.chainId, slip44: network.slip44, genesisHash: network.genesisHash, account: {id:index, type, xpub}});
@@ -6501,7 +6517,7 @@ export function createKeyringRuntimeFactory(
                   controller.signal, true, 2 * 1024 * 1024, 128 * 1024, guard);
                 try {
                   const balance = await readPaymentWindowBalance(found.windows.map(page => page.descriptor),
-                    page => session.read('/api/v2/xpub/' + encodeURIComponent(page) + '?details=txids&page=1&pageSize=100'), guard);
+                    page => session.read('/api/v2/xpub/' + encodeURIComponent(page) + '?details=txids&page=1&pageSize=100'), guard, paymentNetwork);
                   await session.verifyAnchor(); guard();
                   reconcilePublicUtxo(network, { id: index, type, xpub }, assertScope);
                   return { networkId: network.id, kind: 'utxo' as const, chainId: network.chainId, genesisHash: network.genesisHash,

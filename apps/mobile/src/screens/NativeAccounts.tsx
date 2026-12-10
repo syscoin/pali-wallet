@@ -357,8 +357,9 @@ export function NativeAccounts({
                 </Text>}
               </IdlePressable>
               <View style={s.actions}>
-                {freshRegtest && account.id === snapshot.active.accountId &&
-                  (account.paymentProfile || (account.type === 'Imported' && p2mrAddressChain(account.address))) &&
+                {p2mrAvailable && account.id === snapshot.active.accountId &&
+                  ((account.type === 'HDAccount' && account.paymentProfile) ||
+                    (freshRegtest && account.type === 'Imported' && p2mrAddressChain(account.address))) &&
                   <Button title={t('header.refresh')} onPress={() => void run(
                     {kind: 'refresh-payment', id: account.id}, controller.getContextRevision(), snapshot.revision)} />}
                 <IconButton

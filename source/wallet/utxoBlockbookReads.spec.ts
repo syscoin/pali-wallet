@@ -1,3 +1,6 @@
+import { scopedPublicShrincsGenesis } from '../shared/p2mrPaymentAddress';
+import { SENTRY_NETWORKS } from '../shared/sentryNetworks';
+
 import {
   classifyUtxoQuoteFundingError,
   UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED,
@@ -557,4 +560,26 @@ it('will only read public HD payment windows on the captured network', async () 
       signal: read.signal,
     })
   ).resolves.toBeDefined();
+});
+
+
+describe('public SHRINCS payment authority', () => {
+  it.each([
+    [57, 57, 'mainnet'],
+    [5700, 1, 'testnet'],
+  ] as const)('binds the release profile to network %i and the owned URL', (chainId, slip44, chain) => {
+    const selected = { kind: 'syscoin', chainId, slip44, url };
+    expect(scopedPublicShrincsGenesis(selected, selected)).toBe(
+      SENTRY_NETWORKS[chain].genesisHash
+    );
+    for (const foreign of [
+      { ...selected, url: 'https://different.invalid' },
+      { ...selected, kind: 'ethereum' },
+      { ...selected, slip44: 2 },
+      { ...selected, chainId: chainId === 57 ? 5700 : 57 },
+    ])
+      expect(() => scopedPublicShrincsGenesis(foreign, selected)).toThrow(
+        'SHRINCS payment network changed'
+      );
+  });
 });

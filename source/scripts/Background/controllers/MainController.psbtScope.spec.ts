@@ -23,6 +23,7 @@ jest.mock('@sidhujag/sysweb3-keyring', () => ({
   },
 }));
 jest.mock('@sidhujag/sysweb3-keyring/cjs/utils/psbt.js', () => ({
+  ...jest.requireActual('@sidhujag/sysweb3-keyring/cjs/utils/psbt.js'),
   PsbtUtils: {
     toPali: (psbt: unknown) =>
       jest
@@ -1001,6 +1002,8 @@ describe('PSBT approval context', () => {
       {
         captureEvmSubmission: null,
         signP2MRPayment: signP2MRPaymentInWorker,
+        readPublicShrincsPaymentStatus: (network: typeof state.vault.activeNetwork, check: () => void) =>
+          wallet.readWalletPublicShrincsPaymentStatus(network, check),
         ...bindRegtestShrincsPayment(
           executeSentryCryptoJob,
           async (network, guard) => {
@@ -1415,6 +1418,100 @@ describe('PSBT approval context', () => {
     },
     90000
   );
+
+  it('uses the actual extension Send quote and sign for a public mnemonic SHRINCS payment', async () => {
+    selectUtxoNetwork(57, 57, 'sys');
+    state.vault.activeNetwork.utxoBackendChain = 'main';
+    const actualPsbtUtils = jest.requireActual(
+      '@sidhujag/sysweb3-keyring/cjs/utils/psbt.js'
+    ).PsbtUtils;
+    const { parsePaymentWindow } = jest.requireActual(
+      '@sidhujag/sysweb3-sentry/payment-window'
+    );
+    const ring = makePaymentTestKeyring();
+    wallet.getActiveKeyring.mockReturnValue(ring);
+    wallet.verifySyscoinPsbt = MainController.prototype['verifySyscoinPsbt'];
+    jest.mocked(PsbtUtils.fromPali).mockImplementation(actualPsbtUtils.fromPali);
+    jest.spyOn(PsbtUtils, 'toPali').mockImplementation(actualPsbtUtils.toPali);
+    state.vault.accounts = { HDAccount: {}, Imported: {}, Ledger: {}, Trezor: {} };
+    ring.setVaultStateGetter(() => state.vault);
+    const network = state.vault.activeNetwork;
+    const { genesisHash } = SENTRY_NETWORKS.mainnet;
+    const tip = '2'.repeat(64);
+    const coin = findUtxoCoinByRegistration(network)!;
+    const bitcoin = syscoinUtils.bitcoinjs;
+    const bitcoinNetwork = getNetworkConfigFromCoin(coin).networks.mainnet;
+    let page: ReturnType<typeof parsePaymentWindow> | undefined;
+    let prior: ReturnType<typeof bitcoin.Transaction.fromHex> | undefined;
+    let indexed = tip;
+    const fetch = jest.mocked(globalThis.fetch);
+    fetch.mockImplementation(async (url, init) => {
+      if (init?.method !== 'GET') throw new Error('Only offline fixture reads are allowed');
+      const path = new URL(String(url)).pathname;
+      if (path === '/api/v2/')
+        return jsonFrom(url, {
+          blockbook: {coin: coin.coinLabel, inSync: true, bestHeight: 99},
+          backend: {chain: 'main', blocks: 99, bestBlockHash: tip, p2mr: {
+            genesisHash, nextBlockHeight: 100, preparationActive: true,
+            shrincsPaymentActive: true, paymentSignatureSuite: 'shrincs-sha256-v1',
+          }},
+        });
+      if (path === '/api/v2/block-index/0') return jsonFrom(url, {blockHash: genesisHash});
+      if (path === '/api/v2/block-index/99') return jsonFrom(url, {blockHash: indexed});
+      const id = decodeURIComponent(path.split('/').at(-1)!);
+      if (page && path.startsWith('/api/v2/xpub/'))
+        return jsonFrom(url, {address: id, tokens: id === page.descriptor ?
+          [{path:'p2mr/0/0', name: page.receive[0]!.address, transfers: 1}] : []});
+      if (page && prior && path.startsWith('/api/v2/utxo/'))
+        return jsonFrom(url, id === page.descriptor ? [{txid: prior.getId(), vout: 0,
+          address: page.receive[0]!.address, path: 'p2mr/0/0', value:'150000', confirmations:1}] : []);
+      if (prior && path === '/api/v2/tx/' + prior.getId())
+        return jsonFrom(url, {hex: prior.toHex()});
+      throw new Error('Unexpected wallet fixture read ' + path);
+    });
+    let value: string | undefined;
+    const storage = {
+      async read() { return value; },
+      async compareAndSet(_profile: string, before: string | undefined, next: string, check: () => void) {
+        check();
+        if (value !== before) return false;
+        value = next;
+        return true;
+      },
+    };
+    wallet.getRetainedUtxoRecords.mockReturnValue(new UtxoSignedRecords(storage, storage));
+    try {
+      const root = await ring.initializeWalletSecurely(
+        'abandon '.repeat(11) + 'about', 'synthetic password'
+      );
+      expect(root.paymentProfile).toBe('shrincs-pending');
+      state.vault.accounts.HDAccount[0] = root;
+      indexed = '3'.repeat(64);
+      await expect(ring.activateP2MRPaymentAccount()).rejects.toThrow(/release capability/);
+      indexed = tip;
+      const account = await ring.activateP2MRPaymentAccount();
+      state.vault.accounts.HDAccount[0] = account;
+      const nextPage = await ring.deriveP2MRPaymentWindow({
+        receiveStart: 20, changeStart: 20, count: 20,
+      });
+      state.vault.accounts.HDAccount[0] = {
+        ...account, paymentWatchPages: [nextPage.descriptor],
+      };
+      page = parsePaymentWindow(account.xpub, genesisHash, 'sys');
+      prior = new bitcoin.Transaction();
+      prior.addInput(Buffer.alloc(32, 20), 0);
+      prior.addOutput(bitcoin.address.toOutputScript(account.address, bitcoinNetwork), 150000n);
+      const recipient = bitcoin.payments.p2wpkh({hash: Buffer.alloc(20, 42), network: bitcoinNetwork}).address!;
+      const quote = await wallet.getEstimateSysTransactionFee({amount:'0.0006', receivingAddress:recipient,feeRate: 0.00000001});
+      const result = await wallet.signSyscoinPsbt({ psbt: quote.psbt, utxoFeeReview: quote.utxoFeeReview });
+      const transaction = actualPsbtUtils.fromPali(result, network).extractTransaction();
+      expect(transaction.ins[0].witness.map((w: Uint8Array) => w.length)).toEqual([5777,48,68,33]);
+      expect(transaction.ins[0].witness[0][0]).toBe(0xff);
+      expect(fetch.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true);
+    } finally {
+      await ring.destroy();
+    }
+  }, 150000);
 
   it('signs an unchanged account after prevout verification', async () => {
     await expect(

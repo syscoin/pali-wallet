@@ -1,3 +1,4 @@
+import { p2mrPaymentNetwork } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { assertSupportedSyscoinNetwork } from '../../../../source/shared/syscoinNetworkPolicy.ts';
 import { getAddress } from 'ethers/address';
 import { computeAddress } from 'ethers/transaction';
@@ -488,9 +489,14 @@ function decode(value: unknown, binding: string): NativeAccountRecord {
           publicIdentity({ address: account.address, publicKey: account.xpub });
         if (utxo && !pending) {
           if (account.paymentProfile === 'p2mr-hd-v1') {
+            const paymentNetwork = p2mrPaymentNetwork(utxo);
+            const regtestPayment = paymentNetwork === 'regtest' && utxo.backendChain === 'regtest' &&
+              account.paymentSuite === 'regtest-shrincs';
+            const publicPayment = (paymentNetwork === 'mainnet' || paymentNetwork === 'testnet') &&
+              type === 'HDAccount' && account.paymentSuite === undefined && isMnemonicPaymentAccount(account);
             if ((type !== 'HDAccount' && type !== 'Imported') || (type === 'Imported') !== !!account.isImported ||
                 account.isLedgerWallet || account.isTrezorWallet || account.isSmartAccount || (!account.xprv && !isMnemonicPaymentAccount(account)) ||
-                account.paymentSuite !== 'regtest-shrincs' || utxo.backendChain !== 'regtest' ||
+                (!regtestPayment && !publicPayment) ||
                 !account.xpub.startsWith('p2mrw1:') ||
                 parseUtxoPublicIdentifier(account.xpub, utxo).address !== account.address) return invalid();
             continue;
@@ -947,11 +953,24 @@ export class NativeWalletCatalogue {
           account.paymentWatchPages = [...pages];
         } else if (mutation.kind === 'refresh-payment') {
           const updated = mutation.account;
-          if (active.accountId !== mutation.id || group.activeNetwork.kind !== 'syscoin' ||
+          const utxo = findUtxoNetwork(active.networkId, catalogueUtxoNetworks(networks));
+          const paymentNetwork = p2mrPaymentNetwork(utxo);
+          const regtestPayment = paymentNetwork === 'regtest' && utxo?.backendChain === 'regtest' &&
+            account.paymentSuite === 'regtest-shrincs';
+          const publicPayment = (paymentNetwork === 'mainnet' || paymentNetwork === 'testnet') &&
+            selected.type === 'HDAccount' && account.paymentSuite === undefined &&
+            isMnemonicPaymentAccount(account) && isMnemonicPaymentAccount(updated);
+          // A public pending mnemonic has no descriptor yet. Once assigned, its
+          // account root is immutable; existing imported regtest migration stays separate.
+          const assignPublicRoot = publicPayment && isPendingShrincsAccount(account);
+          if (!utxo || active.accountId !== mutation.id || group.activeNetwork.kind !== 'syscoin' ||
               (selected.type !== 'HDAccount' && selected.type !== 'Imported') || updated.id !== account.id ||
               updated.xprv !== account.xprv || updated.paymentProfile !== 'p2mr-hd-v1' ||
-              updated.paymentIdentity !== account.paymentIdentity || updated.paymentSuite !== 'regtest-shrincs' ||
-              (account.paymentProfile && updated.xpub !== account.xpub)) return invalid();
+              updated.paymentIdentity !== account.paymentIdentity || updated.paymentSuite !== account.paymentSuite ||
+              (!regtestPayment && !publicPayment) ||
+              (account.paymentProfile && !assignPublicRoot && updated.xpub !== account.xpub) ||
+              (account.address && updated.address !== account.address) ||
+              parseUtxoPublicIdentifier(updated.xpub, utxo).address !== updated.address) return invalid();
           group.accounts[selected.type][selected.index] = { ...account, paymentProfile: updated.paymentProfile,
             xpub: updated.xpub, address: updated.address, paymentWatchPages: updated.paymentWatchPages ?? [] };
         } else if (mutation.kind === 'select') {

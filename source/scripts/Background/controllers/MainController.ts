@@ -124,6 +124,7 @@ import { snapshotNftTransferIntent } from '../../../shared/nftTransfer';
 import {
   ownsCachedPaymentScript,
   requiredPaymentWatchRange,
+  scopedPublicShrincsGenesis,
   usesP2MRPaymentSigner,
 } from '../../../shared/p2mrPaymentAddress';
 import {
@@ -3394,6 +3395,8 @@ class MainController {
           (read) => read.assertP2MRPaymentActive(REGTEST_SHRINCS_GENESIS)
         );
       }),
+      readPublicShrincsPaymentStatus: (network, check) =>
+        this.readWalletPublicShrincsPaymentStatus(network, check),
       receiveDeviceUnlock: (value) => {
         controls = value;
       },
@@ -3890,10 +3893,12 @@ class MainController {
 
   private async refreshSelectedPaymentProfile() {
     const { activeNetwork, activeAccount, accounts } = store.getState().vault;
-    if (p2mrPaymentNetwork(activeNetwork) !== 'regtest') return;
+    const paymentNetwork = p2mrPaymentNetwork(activeNetwork);
+    if (activeNetwork.kind !== INetworkType.Syscoin || !paymentNetwork) return;
     const account = accounts[activeAccount.type]?.[activeAccount.id];
     if (!account) return;
     const migrate =
+      paymentNetwork === 'regtest' &&
       activeAccount.type === KeyringAccountType.Imported &&
       !account.paymentProfile &&
       account.paymentSuite === 'regtest-shrincs' &&
@@ -7841,6 +7846,25 @@ class MainController {
       { kind: 'status', url: network.url },
       assertCurrent,
       (read) => read.getShrincsOwnerAndPaymentActive()
+    );
+  }
+
+  private readWalletPublicShrincsPaymentStatus(
+    network: Pick<INetwork, 'kind' | 'url' | 'chainId' | 'slip44'>,
+    check: () => void
+  ) {
+    const active = store.getState().vault.activeNetwork;
+    check();
+    const genesisHash = scopedPublicShrincsGenesis(network, active);
+    const guard = () => {
+      check();
+      if (store.getState().vault.activeNetwork !== active)
+        throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
+    };
+    return this.withOwnedUtxoRead(
+      { kind: 'status', url: network.url },
+      guard,
+      (read) => read.getPublicShrincsPaymentStatus(genesisHash)
     );
   }
 
@@ -12400,6 +12424,7 @@ class MainController {
                   signal: lifetime.signal,
                   assertCurrent,
                   identityContext: String(this.walletSessionGeneration),
+                  utxoPaymentNetwork: p2mrPaymentNetwork(activeNetwork),
                 }
               );
 
@@ -14621,7 +14646,7 @@ class MainController {
             paymentNetwork &&
             selectedAccount?.paymentProfile === 'p2mr-hd-v1' &&
             (ownsPaymentScript?.(script) ||
-              ownsCachedPaymentScript(selectedAccount, script))
+              ownsCachedPaymentScript(selectedAccount, script, paymentNetwork))
           )
             return false;
           if (
@@ -16532,6 +16557,7 @@ class MainController {
           signal,
           assertCurrent: assertReadCurrent,
           identityContext: String(this.walletSessionGeneration),
+          utxoPaymentNetwork: p2mrPaymentNetwork(activeNetwork),
         }
       )
     );
