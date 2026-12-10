@@ -7,6 +7,7 @@ import {
   ResponseSizeLimitError,
 } from '../shared/boundedHttp.ts';
 import { REGTEST_SHRINCS_GENESIS } from '../shared/p2mrPaymentAddress.ts';
+import { SENTRY_NETWORKS } from '../shared/sentryNetworks.ts';
 import {
   UTXO_FUNDING_UNAVAILABLE,
   UTXO_REVIEW_FUNDING_CHANGED,
@@ -212,7 +213,64 @@ export function createOwnedUtxoBlockbookRead(
   const reads = new Map<string, ReturnType<typeof read>>();
   signal.addEventListener('abort', () => reads.clear(), { once: true });
 
+  // Public profiles are admitted only by a recognized Core/Blockbook
+  // snapshot, not by a generic P2MR activation bit or caller network name.
+  async function getPublicShrincsPaymentStatus(genesisHash: string) {
+    const chain =
+      genesisHash === SENTRY_NETWORKS.mainnet.genesisHash
+        ? 'main'
+        : genesisHash === SENTRY_NETWORKS.testnet.genesisHash
+        ? 'test'
+        : undefined;
+    if (!chain) return undefined;
+    const { body, status } = await read(base + '/api/v2/');
+    if (status !== 200 || !body) return undefined;
+    const { backend, blockbook } = JSON.parse(body);
+    const rules = backend?.p2mr;
+    if (
+      backend?.error ||
+      backend?.chain !== chain ||
+      !Number.isSafeInteger(backend.blocks) ||
+      backend.blocks < 0 ||
+      backend.blocks >= 0x7fffffff ||
+      typeof backend.bestBlockHash !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(backend.bestBlockHash) ||
+      blockbook?.inSync !== true ||
+      blockbook.bestHeight !== backend.blocks ||
+      rules?.genesisHash !== genesisHash ||
+      rules.nextBlockHeight !== backend.blocks + 1 ||
+      rules.preparationActive !== true ||
+      rules.shrincsPaymentActive !== true ||
+      rules.paymentSignatureSuite !== 'shrincs-sha256-v1'
+    ) {
+      return undefined;
+    }
+    const indexed = await read(base + '/api/v2/block-index/' + backend.blocks);
+    check();
+    if (
+      indexed.status !== 200 ||
+      !indexed.body ||
+      JSON.parse(indexed.body)?.blockHash !== backend.bestBlockHash
+    ) {
+      return undefined;
+    }
+    return Object.freeze({
+      chain,
+      blocks: backend.blocks as number,
+      bestBlockHash: backend.bestBlockHash as string,
+      p2mr: Object.freeze({
+        genesisHash,
+        nextBlockHeight: rules.nextBlockHeight as number,
+        preparationActive: true,
+        shrincsPaymentActive: true,
+        paymentSignatureSuite: 'shrincs-sha256-v1',
+      }),
+    });
+  }
+
   async function getP2MRPaymentActive(genesisHash: string): Promise<boolean> {
+    if (genesisHash !== REGTEST_SHRINCS_GENESIS)
+      return (await getPublicShrincsPaymentStatus(genesisHash)) !== undefined;
     const { body, status } = await read(base + '/api/v2/');
     check();
     const backend =
@@ -230,14 +288,11 @@ export function createOwnedUtxoBlockbookRead(
       throw new Error(
         'P2MR payment requires active PQ preparation on the selected network.'
       );
-    if (genesisHash === REGTEST_SHRINCS_GENESIS) {
-      return (
-        backend.chain === 'regtest' &&
-        rules.preparationActive === true &&
-        rules.shrincsPaymentActive === true
-      );
-    }
-    return rules.preparationActive;
+    return (
+      backend.chain === 'regtest' &&
+      rules.preparationActive === true &&
+      rules.shrincsPaymentActive === true
+    );
   }
 
   const quotedPages = new Map<string, Map<string, unknown>>();
@@ -289,6 +344,7 @@ export function createOwnedUtxoBlockbookRead(
     },
     assertCurrent: check,
     getP2MRPaymentActive,
+    getPublicShrincsPaymentStatus,
     async getShrincsOwnerAndPaymentActive() {
       if (process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST !== '1') return false;
       const [status, genesis] = await Promise.all([
