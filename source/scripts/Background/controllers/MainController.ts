@@ -195,7 +195,6 @@ import {
   EVM_SIGNED_RECORD_LIMITS,
   EVM_SIGNED_RECORD_PREFIX,
 } from '../../../wallet/evmSignedRecords';
-import { isLegacyEvmWalletKey } from '../../../wallet/legacyEvmWalletKey';
 import {
   type EvmSignedRecords,
   retainedEvmAssetPreflightConflict,
@@ -211,6 +210,7 @@ import {
   importAccountWithRecovery,
   type ImportedRecoveryEntry,
 } from '../../../wallet/importedAccountRecovery';
+import { isLegacyEvmWalletKey } from '../../../wallet/legacyEvmWalletKey';
 import {
   createOwnedLocalPasskeyController,
   type LocalPasskeyAuthority,
@@ -7899,7 +7899,9 @@ class MainController {
 
   public async createP2MRPaymentAccount(label?: string, fresh = false) {
     if (fresh !== false)
-      throw new Error('Standalone payment key creation is no longer supported.');
+      throw new Error(
+        'Standalone payment key creation is no longer supported.'
+      );
     const { keyring, assertCurrent } = this.accountMutationContext();
     const network = store.getState().vault.activeNetwork;
     const checkImportContext = () => {
@@ -9746,7 +9748,11 @@ class MainController {
         risk.isBlacklisted &&
         (risk.severity === 'critical' || risk.severity === 'high')
       )
-        throw new Error('Recipient address is blacklisted');
+        throw new Error(
+          `Transaction blocked: ${
+            risk.reason || 'The recipient address is blacklisted'
+          }`
+        );
       const prepared = await read.run((provider) =>
         withEvmReadPhase(provider, check, async (phase) => {
           const block = await readNativeEvmReviewBlock(phase, check);
