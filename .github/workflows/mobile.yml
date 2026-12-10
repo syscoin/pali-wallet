@@ -86,7 +86,8 @@ jobs:
          github.head_ref == 'codex/shrincs-wasm-prefix-cache' ||
          github.head_ref == 'codex/pali-noble-ciphers-250' ||
          github.head_ref == 'codex/pali-noble-sdk-backport-250' ||
-         github.head_ref == 'codex/pali-reviewed-release-staging')))
+         github.head_ref == 'codex/pali-reviewed-release-staging' ||
+         github.head_ref == 'codex/pq-launch-account-default')))
     uses: ./.github/workflows/reviewed-sdk.yml
     permissions:
       contents: read
