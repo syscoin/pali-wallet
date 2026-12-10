@@ -59,6 +59,19 @@ pub extern "C" fn run_payment(want_signature: u32, domain: u32) -> bool {
                 r.signature.copy_from_slice(&sig);
                 true
             }
+            // The wallet host must durably consume the exclusive slot-zero
+            // grant before requesting this payment-only operation.
+            2 if domain == 0 => {
+                let Some(sig) = sign(&r.digest, context, &sk, Some(0), None) else {
+                    return false;
+                };
+                if sig.len() != 548 || sig[0] != 0xfe || !verify(&r.digest, &sig, context, &pk) {
+                    return false;
+                }
+                r.signature.fill(0);
+                r.signature[..sig.len()].copy_from_slice(&sig);
+                true
+            }
             _ => false,
         }
     })
