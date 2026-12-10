@@ -33,7 +33,8 @@ const sameReservation = (
   first.txid === second.txid &&
   first.vout === second.vout &&
   first.proTxHash === second.proTxHash &&
-  first.pendingRegistration === second.pendingRegistration;
+  first.pendingRegistration === second.pendingRegistration &&
+  first.rolloverFor === second.rolloverFor;
 
 /** Keys never enter Redux, navigation state, the dapp or analytics. */
 const SentryKeys = () => {

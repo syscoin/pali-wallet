@@ -357,12 +357,14 @@ export function createSentryNodeManagement<Scope>(
       check();
       if (params.acknowledgeNodeStops !== true)
         throw new Error('Confirm that spending collateral will stop this node');
-      const { txid, vout, proTxHash, pendingRegistration } = params.reservation;
+      const { txid, vout, proTxHash, pendingRegistration, rolloverFor } =
+        params.reservation;
       const reservation = Object.freeze({
         txid,
         vout,
         proTxHash,
         pendingRegistration,
+        ...(rolloverFor !== undefined && { rolloverFor }),
       });
       if (!isSentryCollateralReservation(reservation))
         throw new Error('Invalid Sentry collateral reservation');
