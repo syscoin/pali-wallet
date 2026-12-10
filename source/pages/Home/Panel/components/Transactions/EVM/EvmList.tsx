@@ -66,7 +66,6 @@ import {
   getERC1155TransferValue,
   getSmartAccountDisplayTransaction,
   getTransactionDisplayInfo,
-  handleUpdateTransaction,
   isERC1155Transfer,
 } from 'utils/transactions';
 import { isTransactionInBlock } from 'utils/transactionUtils';
@@ -937,7 +936,6 @@ export const EvmTransactionsList = ({
       cancellationRetry?: Required<SmartAccountCancellationRequest>
     ) => (
       <TransactionOptions
-        handleUpdateTransaction={handleUpdateTransaction}
         alert={alert}
         chainId={chainId}
         transaction={tx as any}

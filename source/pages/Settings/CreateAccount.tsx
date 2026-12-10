@@ -41,7 +41,7 @@ const CreateAccount = () => {
     activeNetwork.kind === INetworkType.Syscoin &&
     !!p2mrPaymentNetwork(activeNetwork);
   const checkActivation = useCallback(async () => {
-    if (p2mrPaymentNetwork(activeNetwork) !== 'regtest') return false;
+    if (!p2mrPaymentNetwork(activeNetwork)) return false;
     const result = await controllerEmitter(['wallet', 'getP2MRPaymentActive']);
     if (typeof result !== 'boolean') throw new Error('Invalid P2MR status');
     return result;
@@ -239,7 +239,7 @@ const CreateAccount = () => {
                   />
                 </label>
               )}
-              {payment.activation !== 'active' && (
+              {payment.type === 'p2mr' && payment.activation !== 'active' && (
                 <p role="status" className="text-sm text-brand-graylight">
                   {t(
                     payment.activation === 'checking'
