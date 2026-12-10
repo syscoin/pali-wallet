@@ -70,9 +70,7 @@ export type NativeConnectionSigningHost = Readonly<{
   signingContext(accountId: string): Readonly<{ trezor: boolean; binding: string }>;
   cancelSigningHandoff(job: object): Promise<void>;
   verifyPersonalMessage(message: string, signature: string): string;
-  supportsAtomicCalls(accountId: string): boolean;
   readWalletTokenInventory?(accountId: string, networkId: string, assertCurrent: () => void): Promise<NativeTokenInventory>;
-  supportsSmartAccountMessages(accountId: string): boolean;
   /** Caller proves that the per-call consent sequence no longer exists. */
   recoverStoppedEoaCalls(origin: string, id: string, assertStopped: () => void): Promise<void>;
   readCallsStatus(

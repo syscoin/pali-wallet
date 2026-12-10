@@ -5501,38 +5501,6 @@ export function createKeyringRuntimeFactory(
               const owner = captureSmartSigningOwners().localOwners.find(owner => owner.address.toLowerCase() === address.toLowerCase());
               return owner ? {id: owner.id, type: owner.type as SmartAccountLocalOwner['type']} : null;
             };
-            const supportsLocalSmartAccount = (accountId: string) => {
-              assertOwner();
-              const record = catalogueSnapshot?.accounts.find(
-                (entry) => entry.id === accountId
-              );
-              if (
-                !record ||
-                record.type !== 'SmartAccount' ||
-                record.slip44 !== 60
-              )
-                return false;
-              const saved = state.accounts.SmartAccount[record.index];
-              const network = catalogueSnapshot!.networks.find(
-                (entry) => entry.id === catalogueSnapshot!.active.networkId
-              );
-              if (
-                !keyring.hasPublicSession() ||
-                !saved?.smartAccount ||
-                !network ||
-                saved.smartAccount.chainId !== Number(network.chainId)
-              )
-                return false;
-              try {
-                requireSmartAccountAddressIdentity(
-                  saved,
-                  Number(network.chainId)
-                );
-                return canSignNativeSmartAccountActionHash(saved.smartAccount, captureLocalSmartOwners().localOwners, nativeSigningAvailability(saved.smartAccount));
-              } catch {
-                return false;
-              }
-            };
             return Object.freeze({
               repository,
               walletBindingId,
@@ -5582,8 +5550,6 @@ export function createKeyringRuntimeFactory(
                 return generation;
               },
               calls: repository.calls,
-              supportsAtomicCalls: supportsLocalSmartAccount,
-              supportsSmartAccountMessages: supportsLocalSmartAccount,
               async prepareModuleChange(input, assertRequestCurrent, authentication) {
                 if (authentication !== null) assertNativePrivateAuthentication(authentication);
                 assertOwner(); input.approval.assertCurrent(); checkGuard(assertRequestCurrent);

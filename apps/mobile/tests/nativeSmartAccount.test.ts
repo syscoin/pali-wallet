@@ -12,7 +12,6 @@ import { qualifyNativeHdAccounts } from '../qualification/hd-accounts.ts';
 import { createTestCredentialPort } from './fixtures/credential.ts';
 import type { NativeCredentialPort } from '../src/custody/credentialVault.ts';
 import { normalizeSmartAccountModuleRequest } from '../../../source/shared/smartAccountModuleRequest.ts';
-import type { NativeSmartCreationAllocation } from '../src/smartAccount/preparation.ts';
 import { nativeSmartTrezorDevice } from './nativeSmartTrezorDevice.ts';
 import { nonSuiteSigningHandoff } from './nonSuiteSigningHandoff.ts';
 import { NativeSigningHandoffs, retireNativeSigningHandoff, type NativeSigningHandoff, type SigningHandoffDescriptor, type SigningResumeScope } from '../src/connections/signingHandoff.ts';
@@ -51,7 +50,6 @@ import { NativeCustodyAuthority } from '../src/custody/authority.ts';
 import { loadNativeKeyringSdk } from '../src/custody/keyringSdk.ts';
 import { createKeyringRuntimeFactory, type KeyringRuntime, type KeyringRuntimeDependencies } from '../src/custody/keyringRuntime.ts';
 import { SqliteWalletStorage } from '../src/storage/sqlite.ts';
-import { EvmTransferReadRpc } from '../src/custody/evmTransferReadRpc.ts';
 import { NativeTransfers } from '../src/custody/transfers.ts';
 import { NativeTransferRpc } from '../src/custody/transferRpc.ts';
 import { NativeRecoveryCoordinator } from '../src/custody/recovery.ts';
@@ -574,9 +572,6 @@ async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}, record
       guard();
       const result = await new NativeTransferRpc({ registration: network, fetch: (_url, init) => backend(network, init) }).observation(expected, signal);
       guard(); return result;
-    },
-    prepareSmartAccount(network, index, owner, signal, guard) {
-      return new EvmTransferReadRpc(network, { fetch: (_url, init) => backend(network, init) }).prepareSmartAccount(index, owner, signal, guard);
     },
   });
   const createAuthority = () => new NativeCustodyAuthority({ async open() { runtime = await factory.open() as KeyringRuntime; return runtime; } });
@@ -1120,20 +1115,6 @@ test('a failed main-catalogue adoption after detached cleanup quarantines custod
     await f.reopenQuarantined(); await f.owner.unlock();
     assert.deepEqual(((await f.inspectRecovery()).record as { infrastructurePending: unknown[] }).infrastructurePending, []);
   } finally { controller?.dispose(); await f.close(); }
-});
-
-for (const change of ['owner', 'network', 'source-auth'] as const) test(`creation allocation refuses ${change} drift before preparing its captured target`, async () => {
-  const f = await fixture({}, true);
-  try {
-    const host = await f.runtime.openConnectionHost(), owner = host.context().accounts.find(account => account.id === 'hd:60:0')!.address;
-    let current = true;
-    const allocation = await host.allocateSmartAccount({ networkId: 'syscoin-nevm', label: 'Bound creation', target: { id: 'ecdsa', config: { owners: [owner], threshold: 1 } }, externalOwnersAcknowledged: false }, new AbortController().signal, () => { if (!current) throw Error('REQUEST_RETIRED'); }, () => undefined, null);
-    if (change === 'owner') current = false;
-    else if (change === 'network') await f.selectNetwork('syscoin-nevm');
-    else { f.guardianStatus('no-policy'); f.observedEcdsaOwners(['0x' + '77'.repeat(20)], 1); }
-    await assert.rejects(host.prepareSmartAccountCreationOperation(allocation, nonSuiteSigningHandoff, () => undefined, null));
-    assert.equal(f.signatures.length, 0); assert.equal(f.submitted.length, 0);
-  } finally { await f.close(); }
 });
 
 test('real SDK smart account creation, selection and cold unlock retain the original owner and receive address', async () => {

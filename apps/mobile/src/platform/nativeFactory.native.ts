@@ -276,13 +276,6 @@ export function createNativeWalletControllers() {
         observeUtxo: (account, network, value) => { if (runtime === captured) rememberUtxo(captured, account, network, value); },
       });
       return Object.freeze({ ...connection, controls, reads, walletReads, syscoin, sentry: sentryRequests,
-        allocateSmartAccount: (...args: Parameters<typeof connection.allocateSmartAccount>) => {
-          if (runtime !== captured) return Promise.reject(new CustodyOperationError('CANCELLED'));
-          const [input, signal, check, committed, authentication] = args;
-          return authority.allocateConnectionSmartAccount(input, signal, () => {
-            assertSynchronousEvmFeeGuard(check); if (runtime !== captured) throw new CustodyOperationError('CANCELLED');
-          }, committed, authentication);
-        },
         psbt: { cancelHandoff: (job: object) => {
           return connection.cancelSigningHandoff(job);
         }, prepare: (request: NativePsbtRequest, signal: AbortSignal, check: () => void, handoff: import('../connections/signingHandoff.ts').NativeSigningHandoff, authentication: import('../custody/privateAuthentication.ts').NativePrivateAuthentication | null) => {

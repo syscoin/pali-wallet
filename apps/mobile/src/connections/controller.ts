@@ -6,7 +6,7 @@ import { isAccountCompatibleWithNetwork } from '../../../../source/utils/account
 import { NativeAccountChangeRequests } from './accountChangeRequests.ts';
 import { createNativePrivateAuthenticationScope, type NativePrivateAuthenticationScope, type NativePrivateAuthentication } from '../custody/privateAuthentication.ts';
 import { SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED } from '../../../../source/shared/smartAccountFeeQuote.ts';
-import { isSmartAccountModuleRequestMethod, normalizeSmartAccountModuleRequest, SmartAccountModuleRequestError, type SmartAccountModuleRequest } from '../../../../source/shared/smartAccountModuleRequest.ts';
+import { isSmartAccountModuleRequestMethod, type SmartAccountModuleRequest } from '../../../../source/shared/smartAccountModuleRequest.ts';
 import { NativeSigningHandoffs, captureNativeSigningContinuation, completeNativeSigningOwnerStep, retireNativeSigningHandoff, sameSigningResumeOwner, type NativeSigningHandoff, type SigningResumeScope, type SigningHandoffDescriptor } from './signingHandoff.ts';
 import { isDappEncryptionMethod, readDappEncryptionRequest, supportsDappEncryptionAccount, type DappEncryptionRequest } from '../../../../source/shared/dappEncryptionRequest.ts';
 import { prepareDappEncryptionApproval } from '../../../../source/wallet/dappEncryptionApproval.ts';
@@ -28,37 +28,24 @@ import { DAPP_WALLET_READ_METHODS, isDappWalletRead, normalizeDappWalletRead } f
 import { createDappReturnTarget } from './pairingReturn.ts';
 import { isDappWalletControlMethod, normalizeDappWalletControl } from '../../../../source/shared/dappWalletControl.ts';
 import {
-  normalizeDappCallsRequest,
-  assertDappCallsAtomicSupport,
-  createSmartAccountCallsExecutions,
   type DappCallsRequest,
 } from '../../../../source/shared/dappCalls.ts';
 import type { CallsBundleStatus } from '../../../../source/wallet/dappCallsBundles.ts';
 import type { NativeSmartAccountOperation } from '../smartAccount/operation.ts';
 import { nativeConnectionSubmissionFailure, type NativePreparedConnectionTransaction } from './transactionRuntime.ts';
-import { createNativeEoaCalls, createNativeEoaCallsContinuation, isNativeEoaCallsContinuation, type NativeEoaCalls } from './eoaCalls.ts';
+import { createNativeEoaCalls, createNativeEoaCallsContinuation, type NativeEoaCalls } from './eoaCalls.ts';
 import { createDappSigningApproval } from '../../../../source/wallet/dappSigningApproval.ts';
 import {
   normalizeDappCapabilitiesRequest,
   projectDappCapabilities,
 } from '../../../../source/shared/dappCapabilities.ts';
 import { EthereumRpcErrorHandler, serializePublicRpcError } from '../../../../source/helpers/errors/errorClassesHandlers.ts';
-import {
-  isDappMessageMethod,
-  readDappMessageRequest,
-  type DappMessageRequest,
-} from '../../../../source/shared/dappMessageRequest.ts';
-import { assertDappTypedDataValid } from '../../../../source/shared/dappTypedDataValidation.ts';
-import { getPersonalSignReview } from '../../../../source/utils/personalSignReview.ts';
-import {
-  reviewDappMessageAdvisories,
-  reviewDappAddressAdvisories,
-} from '../../../../source/shared/dappMessageAdvisories.ts';
+import type { DappMessageRequest } from '../../../../source/shared/dappMessageRequest.ts';
+import { reviewDappAddressAdvisories } from '../../../../source/shared/dappMessageAdvisories.ts';
 import { normalizeDappTransaction } from '../../../../source/shared/dappTransaction.ts';
 import { getBlacklistTargetsForEvmCall } from '../../../../source/shared/evmCallBlacklist.ts';
 import { getEffectiveApprovalData, summarizeApproval } from '../../../../source/shared/approval.ts';
 import type { IBlacklistCheckResult } from '../../../../source/types/security.ts';
-import { getTypedOrderReview } from '../../../../source/utils/typedOrderReview.ts';
 import { createDappSessions } from '../../../../source/wallet/dappSessions.ts';
 import { assertProviderRequestBudget, DAPP_REQUEST_LIMITS } from '../../../../source/utils/requestPayloadBudget.ts';
 import { createDappApprovalLifetime } from '../../../../source/utils/dappApprovalLifetime.ts';
@@ -411,7 +398,7 @@ export class NativeConnectionsController {
           const wire = await transport.pending(descriptor.binding, descriptor.requestId, check); check();
           if (!wire || JSON.stringify(wire) !== descriptor.wire) return failure('REQUEST_EXPIRED');
           if (psbt) await this.queuePsbtRequest(wire, id);
-          else await this.queueSigningRequest(wire, descriptor);
+          else await this.queueEncryptionRequest(wire, descriptor);
           if (currentDescriptor() === descriptor) return failure('REQUEST_EXPIRED');
         } catch (cause) {
           if (psbt) this.psbt.discardHandoff(descriptor);
@@ -645,37 +632,18 @@ export class NativeConnectionsController {
       ),
     ];
   }
-  private supportedMethods(
-    accountType?: string,
-    accountId?: string
-  ): readonly string[] {
+  private supportedMethods(accountType?: string): readonly string[] {
     const scope = this.host && this.options.source.getSnapshot().phase === 'ready' ? this.chainScope() : undefined;
     return METHODS.filter((method) => {
       if (isLegacyEvmDappSigningMethod(method)) return false;
       if (method === 'wallet_changeAccount') return true;
       if (isDappWalletRead(method)) return !!this.host?.walletReads;
-      const hardware = accountType === 'Ledger' || accountType === 'Trezor';
       if (isDappEncryptionMethod(method) && !supportsDappEncryptionAccount({ type: accountType })) return false;
-      if (hardware && (method === 'eth_signTypedData' || isSmartAccountModuleRequestMethod(method))) return false;
       if (scope?.kind === 'syscoin') {
         if ((SENTRY_DAPP_METHODS as readonly string[]).includes(method)) return Object.values(SENTRY_NETWORKS).some(network => network.chainId === scope.chainId && network.genesisHash === scope.genesisHash);
         return isDappSyscoinRead(method) || (DAPP_MODE_METHODS as readonly string[]).includes(method) || isDappPermissionMethod(method) || (PSBT_DAPP_METHODS as readonly string[]).includes(method);
       }
       if (isDappSyscoinRead(method) || (SENTRY_DAPP_METHODS as readonly string[]).includes(method) || (PSBT_DAPP_METHODS as readonly string[]).includes(method)) return false;
-      if (accountType === 'SmartAccount' && isDappMessageMethod(method))
-        return (
-          (method === 'personal_sign' || method === 'eth_signTypedData_v4') &&
-          !!accountId &&
-          this.host?.supportsSmartAccountMessages(accountId) === true
-        );
-      if (method === 'wallet_sendCalls')
-        return (
-          !accountType ||
-          accountType === 'HDAccount' || accountType === 'Imported' || accountType === 'Ledger' || accountType === 'Trezor' ||
-          (accountType === 'SmartAccount' &&
-            !!accountId &&
-            this.host?.supportsAtomicCalls(accountId) === true)
-        );
       if (
         method === 'wallet_getCallsStatus' ||
         method === 'wallet_showCallsStatus'
@@ -718,7 +686,7 @@ export class NativeConnectionsController {
     const scope = this.chainScope(context), chain = dappCaipChain(scope), family = dappNamespace(scope);
     const account = context.accounts.find((value) => value.id === accountId);
     if (accountId && !account) return false;
-    const supported = this.supportedMethods(account?.type, account?.id);
+    const supported = this.supportedMethods(account?.type);
     return Object.entries(proposal.requiredNamespaces).every(([name, raw]) => {
       const requirement = raw as {
         chains?: string[];
@@ -741,7 +709,7 @@ export class NativeConnectionsController {
       ...Object.entries(proposal.requiredNamespaces),
       ...Object.entries(proposal.optionalNamespaces),
     ].filter(([name]) => name === family || name === chain).map(([, value]) => value) as { methods?: string[]; events?: string[] }[];
-    const supported = this.supportedMethods(account.type, account.id);
+    const supported = this.supportedMethods(account.type);
     return {
       methods: [...new Set(requested.flatMap(value => value.methods ?? []).filter(value => supported.includes(value)))],
       events: [...new Set(requested.flatMap(value => value.events ?? []).filter(value => EVENTS.includes(value)))],
@@ -1633,7 +1601,7 @@ export class NativeConnectionsController {
     if (this.pendingCount() >= DAPP_REQUEST_LIMITS.pendingRequests || this.pendingCount(connection) >= DAPP_REQUEST_LIMITS.requestsPerOrigin) return reject(-32005, 'Too many requests');
     const chain = dappCaipChain(scope), family = dappNamespace(scope);
     const methods = [...new Set(Object.entries(session.namespaces).filter(([name, value]) => (name === family || name === chain) && value.accounts.some(account => account.startsWith(`${chain}:`))).flatMap(([, value]) => value.methods))];
-    const accounts = this.compatibleConnectionAccounts(context).filter(account => methods.every(method => this.supportedMethods(account.type, account.id).includes(method)))
+    const accounts = this.compatibleConnectionAccounts(context).filter(account => methods.every(method => this.supportedMethods(account.type).includes(method)))
       .map(account => Object.freeze({ ...account }));
     if (!accounts.length) return reject(4100, 'No compatible accounts');
     const publicIdentity = (account: typeof current) => JSON.stringify([account.id, account.index, account.type, account.address, account.xpub]);
@@ -1775,7 +1743,7 @@ export class NativeConnectionsController {
     if (!connection || connection.session.binding.origin !== origin || !grant || grant.chain !== 'syscoin' || !account || !context.unlocked || context.activeAccountId !== account.id || this.options.source.getSnapshot().phase !== 'ready') return reject(4100, 'Account is unavailable');
     const scope = this.chainScope(context);
     if (scope.kind !== 'syscoin' || scope.chainId !== grant.chainId || grant.utxoAccount?.slip44 !== scope.slip44 || grant.utxoAccount.xpub !== account.xpub || !this.permits(connection, wire, account, scope)) return reject(4100, 'Method or account is not authorized');
-    if ((account.type !== 'HDAccount' && account.type !== 'Imported' && account.type !== 'Ledger' && account.type !== 'Trezor') || !this.supportedMethods(account.type, account.id).includes(wire.method)) return reject(4200, 'PSBT signing is unavailable for this account');
+    if ((account.type !== 'HDAccount' && account.type !== 'Imported' && account.type !== 'Ledger' && account.type !== 'Trezor') || !this.supportedMethods(account.type).includes(wire.method)) return reject(4200, 'PSBT signing is unavailable for this account');
     if (account.type === 'Trezor' && wire.freshness !== 'fresh') return reject(4200, 'Reissue a fresh PSBT request with an explicit expiry');
     if (!resumeId && this.hasPendingWire(wire)) return;
     if (!resumeId && (this.pendingCount() >= DAPP_REQUEST_LIMITS.pendingRequests || this.pendingCount(connection) >= DAPP_REQUEST_LIMITS.requestsPerOrigin)) return reject(-32005, 'Too many requests');
@@ -1805,7 +1773,7 @@ export class NativeConnectionsController {
     if (!connection || connection.session.binding.origin !== origin || !grant || grant.chain !== 'syscoin' || !account || !context.unlocked || context.activeAccountId !== account.id || this.options.source.getSnapshot().phase !== 'ready') return reject(4100, 'Account is unavailable');
     const scope = this.chainScope(context);
     if (scope.kind !== 'syscoin' || scope.chainId !== grant.chainId || grant.utxoAccount?.slip44 !== scope.slip44 || grant.utxoAccount.xpub !== account.xpub || !this.permits(connection, wire, account, scope)) return reject(4100, 'Method or account is not authorized');
-    if (!this.supportedMethods(account.type, account.id).includes(wire.method)) return reject(4200, 'Unsupported method');
+    if (!this.supportedMethods(account.type).includes(wire.method)) return reject(4200, 'Unsupported method');
     if (!Array.isArray(wire.params) || wire.params.length !== 1) return reject(-32602, 'Supply one typed Sentry operation');
     assertProviderRequestBudget({ method: wire.method, params: wire.params });
     if (this.hasPendingWire(wire)) return;
@@ -1999,12 +1967,8 @@ export class NativeConnectionsController {
         failure('CONTEXT_CHANGED');
     };
     let responseGuard = guard;
-    if (
-      isDappMessageMethod(request.method) || isDappEncryptionMethod(request.method) ||
-      request.method === 'eth_sendTransaction' ||
-      request.method === 'wallet_sendCalls' || isSmartAccountModuleRequestMethod(request.method)
-    ) {
-      await this.queueSigningRequest(request);
+    if (isDappEncryptionMethod(request.method)) {
+      await this.queueEncryptionRequest(request);
       return;
     }
     let result: unknown, error: { code: number; message: string } | undefined;
@@ -2427,7 +2391,7 @@ export class NativeConnectionsController {
     void retiring.then(() => { void this.controls.prepare(); void this.sentry.prepare(); void this.psbt.prepare(); return this.prepareForegroundRequest(); });
     return retiring;
   }
-  private async queueSigningRequest(wire: WalletConnectRequest, saved?: SigningHandoffDescriptor) {
+  private async queueEncryptionRequest(wire: WalletConnectRequest, saved?: SigningHandoffDescriptor) {
     const connection = this.connections.get(sessionKey(wire.session));
     const context = this.host!.context();
     const origin = wire.session.binding.origin;
@@ -2471,119 +2435,21 @@ export class NativeConnectionsController {
     if (!permitted) return reject(4100, 'Method or account is not authorized');
     if (isLegacyEvmDappSigningMethod(wire.method))
       return reject(4200, legacyEvmSigningDisabledReason(context.network));
+    if (!isDappEncryptionMethod(wire.method)) return reject(4200, 'Unsupported method');
     let signing: ReturnType<NativeConnectionHost['signingContext']>;
     try { signing = this.host!.signingContext(account.id); } catch { return reject(4200, 'Account signing is unavailable'); }
     if (signing.trezor && wire.freshness !== 'fresh')
       return reject(4200, 'Reissue a fresh signing request with an explicit expiry');
-    if (!this.supportedMethods(account.type, account.id).includes(wire.method))
+    if (!this.supportedMethods(account.type).includes(wire.method))
       return reject(4200, 'Unsupported method');
     if (!saved && this.hasPendingWire(wire)) return;
     if (!saved && (this.pendingCount() >= DAPP_REQUEST_LIMITS.pendingRequests || this.pendingCount(connection) >= DAPP_REQUEST_LIMITS.requestsPerOrigin))
       return reject(-32005, 'Too many requests');
-    const resumingEoaCalls = saved && wire.method === 'wallet_sendCalls' && account.type !== 'SmartAccount';
-    const retainedContinuation = resumingEoaCalls ? this.handoffs.continuation(saved) : undefined;
-    const retainedCalls = isNativeEoaCallsContinuation(retainedContinuation) ? retainedContinuation : undefined;
-    if (resumingEoaCalls && !retainedCalls) return failure('REQUEST_EXPIRED');
-    let request: SigningRequest | undefined;
-    try {
-      if (wire.method === 'eth_sendTransaction') {
-        if (!Array.isArray(wire.params) || wire.params.length !== 1)
-          throw new Error('Invalid transaction parameters');
-        const transaction = normalizeDappTransaction(wire.params[0]);
-        if (
-          transaction.from !== undefined &&
-          transaction.from.toLowerCase() !== account.address.toLowerCase()
-        )
-          throw new Error('Transaction signer does not match account');
-        if (
-          transaction.chainId !== undefined &&
-          BigInt(transaction.chainId) !== BigInt(context.network.chainId)
-        )
-          throw new Error('Transaction chain does not match session');
-        request = {
-          method: 'eth_sendTransaction',
-          transaction: { ...transaction, from: account.address },
-        };
-      } else if (wire.method === 'wallet_sendCalls') {
-        if (!Array.isArray(wire.params) || wire.params.length !== 1)
-          throw new EthereumRpcErrorHandler(
-            -32602,
-            'Expected one calls request'
-          );
-        const calls = normalizeDappCallsRequest(wire.params[0]);
-        const supported =
-          account.type === 'SmartAccount' &&
-          this.host!.supportsAtomicCalls(account.id);
-        assertDappCallsAtomicSupport(calls, supported);
-        if (!supported && account.type !== 'HDAccount' && account.type !== 'Imported' && account.type !== 'Ledger' && account.type !== 'Trezor')
-          throw new EthereumRpcErrorHandler(
-            4200,
-            'Smart atomic calls are unavailable for this account'
-          );
-        if (
-          (calls.from &&
-            calls.from.toLowerCase() !== account.address.toLowerCase()) ||
-          (calls.chainId &&
-            BigInt(calls.chainId) !== BigInt(context.network.chainId))
-        )
-          throw new EthereumRpcErrorHandler(
-            4100,
-            'The requested account or network is no longer selected'
-          );
-        if (supported) createSmartAccountCallsExecutions(calls.calls);
-        request = {
-          method: 'wallet_sendCalls',
-          calls: Object.freeze({
-            ...calls,
-            from: account.address,
-            chainId: String(context.network.chainId),
-          }),
-          bundleId: retainedCalls?.identity.bundleId ?? calls.id ?? this.host!.calls.generateWalletBundleId(),
-          reservationId: retainedCalls?.identity.reservationId ?? this.host!.calls.generateWalletBundleId(),
-        };
-      } else if (isSmartAccountModuleRequestMethod(wire.method)) {
-        if (account.type !== 'SmartAccount') throw new EthereumRpcErrorHandler(-32600, 'The connected account is not a smart account');
-        request = normalizeSmartAccountModuleRequest(wire.method, wire.params);
-      } else if (isDappEncryptionMethod(wire.method)) {
-        request = readDappEncryptionRequest(wire.method, wire.params, account.address);
-      } else {
-        assertDappTypedDataValid(wire.method, wire.params,
-          account.type === 'SmartAccount' ? undefined : context.network.chainId);
-        request = readDappMessageRequest(
-          wire.method,
-          wire.params,
-          account.address
-        );
-      }
-    } catch (error) {
-      if (error instanceof EthereumRpcErrorHandler)
-        return reject(error.code, error.message);
-      if (error instanceof SmartAccountModuleRequestError)
-        return reject(error.code, error.message);
-      /* Invalid requests never become signing capabilities. */
-    }
+    const request = readDappEncryptionRequest(wire.method, wire.params, account.address);
     if (!request) return reject(-32602, 'Invalid signing request');
-    const personal =
-      request.method === 'personal_sign'
-        ? getPersonalSignReview(request.message, origin, account.address)
-        : null;
     const error: NativeMessageReviewError | null = wire.verification.isScam
       ? 'BLOCKED_SITE'
-      : wire.verification.validation === 'INVALID'
-      ? 'SITE_MISMATCH'
-      : personal?.error === 'send.signingForWrongAddress'
-      ? 'SIGNER_MISMATCH'
-      : personal?.error === 'send.suspiciousSignInRequest'
-      ? 'SUSPICIOUS_SIGN_IN'
-      : personal?.error
-      ? 'INVALID_MESSAGE'
-      : null;
-    const order =
-      isOperationRequest(request) || isEncryptionRequest(request) ||
-      request.method === 'personal_sign' ||
-      request.version === 'V1'
-        ? null
-        : getTypedOrderReview(request.typedData);
+      : wire.verification.validation === 'INVALID' ? 'SITE_MISMATCH' : null;
     const expiresAt = Math.min(
       wire.expiresAt,
       Date.now() + MESSAGE_REVIEW_LIFETIME_MS,
@@ -2592,41 +2458,6 @@ export class NativeConnectionsController {
     );
     if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now())
       return reject(4001, 'Request expired');
-    if (request.method === 'wallet_sendCalls' && retainedCalls === undefined) {
-      const registry = this.host!.calls;
-      const revision = this.options.source.getSnapshot().revision;
-      const reserved = await registry.reserveSendCallsBundle(
-        origin,
-        request.bundleId,
-        { atomic: account.type === 'SmartAccount', chainId: context.network.chainId, smartAccount: account.type === 'SmartAccount' },
-        request.reservationId,
-        account.address
-      );
-      if (!reserved)
-        return reject(
-          5720,
-          'There is already a bundle submitted with this id (Duplicate ID).'
-        );
-      if (
-        this.disposed ||
-        this.options.source.getSnapshot().phase !== 'ready' ||
-        this.options.source.getSnapshot().revision !== revision ||
-        this.connections.get(sessionKey(wire.session)) !== connection || this.accountTransitions.has(sessionKey(wire.session)) ||
-        connection.engine.get(origin) !== grant ||
-        expiresAt <= Date.now()
-      ) {
-        await registry
-          .releaseSendCallsBundleReservation(
-            origin,
-            request.bundleId,
-            request.reservationId
-          )
-          .catch(() => undefined);
-        if (!this.disposed)
-          return reject(4001, 'Request expired or wallet context changed');
-        return;
-      }
-    }
     const scope = this.signingResumeScope(wire.session.binding, 'granted');
     if (!scope || saved && (saved.wire !== JSON.stringify(wire) || !sameSigningResumeOwner(saved.scope, scope) || scope.unlockGeneration <= saved.scope.unlockGeneration)) return failure('REQUEST_EXPIRED');
     let iconRegistrationHash: string | undefined;
@@ -2672,44 +2503,14 @@ export class NativeConnectionsController {
         error,
         advisories: Object.freeze([]),
         requiresWarningAcknowledgement: false,
-        ...(isOperationRequest(request)
-          ? {
-              kind: 'transaction' as const,
-              feeComparison: null,
-              feeChoice: null,
-              method: request.method,
-              transaction: null,
-              maximumFeeUnits: null,
-              maximumTotalUnits: null,
-              symbol: context.network.currency,
-              decimals: 18,
-              broadcastHash: null,
-              approval: null,
-            }
-          : isEncryptionRequest(request)
-          ? { kind: 'encryption' as const, method: request.method, ciphertext: request.method === 'eth_decrypt' ? request.ciphertext : null }
-          : {
-              kind: 'message' as const,
-              smartAccount: account.type === 'SmartAccount',
-              method: request.method,
-              message: personal?.message ?? null,
-              typedData:
-                request.method === 'personal_sign'
-                  ? null
-                  : JSON.stringify(request.typedData, null, 2),
-              order: order
-                ? Object.freeze({
-                    ...order,
-                    warnings: Object.freeze([...order.warnings]),
-                  })
-                : null,
-            }),
+        kind: 'encryption' as const,
+        method: request.method,
+        ciphertext: request.method === 'eth_decrypt' ? request.ciphertext : null,
       }),
       timer: setTimeout(() => {
         void this.retireRequest(message);
       }, Math.max(0, expiresAt - Date.now())),
     };
-    let handoffAdopted = false;
     try {
       message.handoff = this.captureSigningHandoff(message, scope, saved ?? null);
       if (saved) {
@@ -2723,7 +2524,6 @@ export class NativeConnectionsController {
       });
       if (saved) this.handoffs.discard(saved, false);
       message.approval.assertCurrent();
-      handoffAdopted = true;
       this.publish();
       const site = await this.options.checkSite(origin);
       message.approval.assertCurrent();
@@ -2732,78 +2532,9 @@ export class NativeConnectionsController {
           ...message.review,
           error: 'BLOCKED_SITE',
         });
-      if (isOperationRequest(request)) {
-        await this.requestRetirement;
-        message.approval.assertCurrent();
-        if (
-          this.requests.values().next().value === message &&
-          Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder) > message.queueOrder &&
-          context.activeAccountId === account.id &&
-          !message.review.error
-        )
-          await this.prepareTransactionReview(message);
-        message.busy = false;
-        this.publish();
-        return;
-      }
-      if (isEncryptionRequest(request)) {
-        message.busy = false;
-        this.publish();
-        return;
-      }
-      const advisories = await reviewDappMessageAdvisories({
-        method: request.method,
-        typedData:
-          request.method === 'personal_sign' ? undefined : request.typedData,
-        checkAddress: this.options.checkAddress,
-        assertCurrent: message.approval.assertCurrent,
-        onWarning: (warning) => {
-          message.review = Object.freeze({
-            ...message.review,
-            advisories: Object.freeze([
-              Object.freeze({
-                ...warning,
-                ...(warning.reason
-                  ? { reason: warning.reason.slice(0, 512) }
-                  : {}),
-              }),
-            ]),
-            requiresWarningAcknowledgement: true,
-          });
-          this.publish();
-        },
-      });
-      message.approval.assertCurrent();
-      message.review = Object.freeze({
-        ...message.review,
-        advisories: Object.freeze(
-          advisories.addresses.map((entry) =>
-            Object.freeze({
-              ...entry,
-              ...(entry.reason ? { reason: entry.reason.slice(0, 512) } : {}),
-            })
-          )
-        ),
-        requiresWarningAcknowledgement: Boolean(advisories.warning),
-      });
       message.busy = false;
       this.publish();
     } catch {
-      if (
-        handoffAdopted && isOperationRequest(message.request) &&
-        this.requestConnectionCurrent(message)
-      ) {
-        message.prepared = undefined;
-        message.unsubscribeSmart?.();
-        await message.smart?.dispose();
-        message.busy = false;
-        message.review = Object.freeze({
-          ...message.review,
-          error: 'TRANSACTION_UNAVAILABLE',
-        });
-        this.publish();
-        return;
-      }
       if (message.handoff) retireNativeSigningHandoff(message.handoff);
       try { if (saved) this.handoffs.discard(saved); }
       finally {

@@ -1,6 +1,5 @@
 import * as privateAuthentication from '../src/custody/privateAuthentication.ts';
 import { bindTestRequestAuthentication } from './fixtures/privateAuthentication.ts';
-import type { NativeSmartCreationAllocation } from '../src/smartAccount/preparation.ts';
 import { getSmartAccountModulesProjection } from '../../../source/shared/smartAccountModules.ts';
 import { SMART_ACCOUNT_MODULE_REQUEST_METHODS, type SmartAccountModuleRequest } from '../../../source/shared/smartAccountModuleRequest.ts';
 import { buildNativeSmartModuleCommand } from '../src/smartAccount/modules.ts';
@@ -105,7 +104,7 @@ function fixture(
     checkSite?: ConstructorParameters<typeof NativeConnectionsController>[0]['checkSite'];
   } = {}
 ) {
-  const { secondAccount = false, smart = false, smartMessages = false } = options;
+  const { secondAccount = false, smart = false } = options;
   const firstAccountType = options.hardware ?? (smart ? 'SmartAccount' : options.imported ? 'Imported' : 'HDAccount');
   const utxoAccountType = options.hardware ?? 'HDAccount';
   const utxoAccountId = options.hardware ? `${options.hardware.toLowerCase()}:57:0` : 'hd:57:0';
@@ -143,7 +142,6 @@ function fixture(
   const walletReadRequests: { method: string; accountId: string; address: string }[] = [];
   const moduleInventoryReads: { accountId: string; networkId: string }[] = [];
   const moduleChangeRequests: SmartAccountModuleRequest[] = [];
-  let creationAllocation: NativeSmartCreationAllocation | undefined;
   const creationRequests: unknown[] = [], preparedAccountUpdates: string[] = [];
   const creationGrantPublications: number[] = [];
   let creationUpdateFailure = false;
@@ -337,8 +335,6 @@ function fixture(
       },
     },
     walletBindingId: 'd4'.repeat(32),
-    supportsAtomicCalls: () => Boolean(options.smart && options.batch),
-    supportsSmartAccountMessages: () => Boolean(options.smart && options.smartMessages),
     async prepareModuleChange(input, check) {
       signingHandoff = input.handoff;
       check(); await preparationWait; check(); input.approval.assertCurrent();
@@ -540,7 +536,6 @@ function fixture(
                 xpub: 'private-host-public-xpub',
                 label: 'Account 1',
               },
-              ...(creationAllocation ? [creationAllocation.account] : []),
               ...(options.mixedAccounts ? [{ id: 'hd:57:9', index: 9, type: 'HDAccount' as const, address: 'sys1other', xpub: 'unrelated-utxo', label: 'Other family' }, { id: 'smart:60:9', index: 9, type: 'SmartAccount' as const, address: '0x' + '99'.repeat(20), xpub: 'other-smart', label: 'Other-chain Smart' }] : []),
               ...(secondAccount
                 ? [
@@ -763,10 +758,7 @@ function fixture(
         approve: async (_proposal, namespaces, guard) => {
           guard();
           approved++;
-          if (!options.utxo) assert.equal(
-            namespaces.eip155!.methods.includes('personal_sign'),
-            !smart || smartMessages
-          );
+          if (!options.utxo) assert.equal(namespaces.eip155!.methods.includes('personal_sign'), false);
           await approveWait;
           Object.assign(session, { namespaces });
           return session;
@@ -2104,6 +2096,17 @@ test('encryption preview and consent cannot overtake an earlier message or retar
     await f.view.rejectRequest(next.id);
     await messageRequest(f, 'eth_decrypt', [ADDRESS, '0xab'], 12);
     assert.equal(f.view.getSnapshot().signingReview, null);
+  } finally { await f.controller.dispose(); }
+});
+
+test('a connected ECDSA wallet rejects legacy dapp signing before queuing an approval', async () => {
+  const f = await connectedFixture();
+  try {
+    for (const [i, method] of ['eth_sendTransaction', 'personal_sign', 'eth_signTypedData_v4', 'wallet_sendCalls'].entries()) {
+      assert.equal(await messageRequest(f, method, [], 40 + i), null);
+      assert.equal((f.responses.at(-1) as { result: { error: { code: number } } }).result.error.code, 4200);
+    }
+    assert.equal(f.signatures.length, 0);
   } finally { await f.controller.dispose(); }
 });
 

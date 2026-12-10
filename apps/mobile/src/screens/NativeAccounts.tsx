@@ -475,7 +475,7 @@ export function NativeAccounts({
                       accessibilityState={{ checked: removeAcknowledged }}
                       aria-checked={removeAcknowledged}
                       onPress={() => setRemoveAcknowledged((value) => !value)}
-                      style={s.acknowledgement}
+                      style={s.choice}
                     >
                       <Text>
                         {removeAcknowledged ? '✓' : '□'} {t('mobile.accounts.backupAcknowledgementBody')}
@@ -489,8 +489,8 @@ export function NativeAccounts({
                   {framesRequired && legacyEvmAvailable && form.kind === 'create' && <Card style={s.identity}>
                     <Text style={s.label}>{t('settings.paymentAccountType')}</Text>
                     {(['pq', 'legacy'] as const).map(type => <IdlePressable key={type} accessibilityRole="radio"
-                      accessibilityState={{ checked: evmType === type }} onPress={() => setEvmType(type)} style={s.paymentOption}>
-                      <Text>{type === 'pq'
+                      accessibilityState={{ checked: evmType === type }} onPress={() => setEvmType(type)} style={s.choice}>
+                      <Text>{evmType === type ? '◉' : '○'} {type === 'pq'
                         ? t('settings.pqFrameAccount', { defaultValue: 'PQ Frame account' })
                         : t('settings.legacyEvmAccount', { defaultValue: 'Legacy ECDSA' })}</Text>
                     </IdlePressable>)}
@@ -561,7 +561,7 @@ const s = StyleSheet.create({
   name: { fontSize: 17, fontWeight: '600', flexShrink: 1 },
   selected: { color: colors.green, fontSize: 12 },
   kind: { color: colors.muted, fontSize: 12, lineHeight: 20, marginTop: 6 },
-  acknowledgement: { paddingVertical: 12 },
+  choice: { paddingVertical: 12 },
   address: { fontSize: 13, lineHeight: 22, color: colors.muted, marginTop: 10 },
   listAddress: { marginTop: 4 },
   actions: { flexDirection: 'column', alignItems: 'center' },

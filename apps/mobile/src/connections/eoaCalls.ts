@@ -23,9 +23,6 @@ export function createNativeEoaCallsContinuation(identity: CallsIdentity): Nativ
   continuations.set(continuation, state);
   return continuation;
 }
-export function isNativeEoaCallsContinuation(value: unknown): value is NativeEoaCallsContinuation {
-  return !!value && typeof value === 'object' && continuations.has(value as NativeEoaCallsContinuation);
-}
 
 type Phase =
   | 'preparing'
