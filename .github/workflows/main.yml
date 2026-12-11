@@ -20,6 +20,7 @@ jobs:
          github.head_ref == 'codex/v33-legacy-evm-wallet-migration' ||
          github.head_ref == 'codex/v33-wallet-account-composition' ||
          github.head_ref == 'codex/canonical-sentry-owner' ||
+         github.head_ref == 'codex/launch-integration-20261211' ||
          github.head_ref == 'codex/utxo-compact-change-wallet-review' ||
          github.base_ref == 'codex/utxo-compact-change-wallet-review')))
     uses: ./.github/workflows/reviewed-sdk.yml
