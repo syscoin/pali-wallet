@@ -1,3 +1,4 @@
+import { getNativeNetwork, legacyEvmWalletEnabled } from '../src/custody/networkContext.ts';
 import { walletUiFixture } from './walletUiFixture.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -21,7 +22,7 @@ const tokenAddress = '0x' + '2'.repeat(40);
 function fixture(screen: 'wallet' | 'activity', failed = false, onManageAccounts?: () => void, activityPresentation?: Record<string, unknown>) {
   const choice = { label: 'Account 1', networkName: 'Ethereum', symbol: 'ETH', scope: {
     id: 'account-1:ethereum', accountId: 'account-1', accountAddress: address,
-    network: { id: 'ethereum', kind: 'evm', chainId: '1', testnet: false },
+    accountType: 'HDAccount', network: getNativeNetwork('ethereum'),
   } };
   const row = { choice, status: failed ? 'error' : 'available', units: '1000000000000000000', decimals: 18,
     price: 1000, tokens: [{ status: failed ? 'error' : 'available', units: '250', price: 2,
@@ -65,7 +66,7 @@ function fixture(screen: 'wallet' | 'activity', failed = false, onManageAccounts
     '../platform/balancePrivacy': { HIDDEN_BALANCE: '••••', useBalancePrivacy: () => ({ hidden }) },
     '../core/amounts': { formatBaseUnits }, '../../../../source/shared/erc20': { formatTokenUnits },
     '../portfolio/fiatDisplay': { formatIndicativeFiat }, '../activity/activityAmountLabel': { compactActivityAmountLabel },
-    '../custody/networkContext': { nativeSigningEnabled: () => true },
+    '../custody/networkContext': { legacyEvmWalletEnabled },
     './NativePortfolio': { NativePortfolio: 'NativePortfolio' }, './WalletBackupBadge': { WalletBackupBadge: 'WalletBackupBadge' },
     './ActivityListRow': { ActivityListRow: 'ActivityListRow' }, '../activity/assetIcon': { activityAssetIcon: () => undefined },
     '../activity/nativeActivity': { activityRowKey },
@@ -108,8 +109,8 @@ function fixture(screen: 'wallet' | 'activity', failed = false, onManageAccounts
     setActivity(value: Partial<typeof snapshot>) { Object.assign(snapshot, value); },
     setNetworkActivity(value: typeof networkActivity) { networkActivity = value; },
     duplicateNetworks() {
-      snapshot.choices = ['31337', '31338'].map(chainId => ({ ...choice, networkName: 'Shared network', symbol: 'ABC',
-        scope: { ...choice.scope, id: `account-1:custom:${chainId}`, network: { ...choice.scope.network, id: `custom:${chainId}`, chainId } } }));
+      snapshot.choices = ['syscoin-nevm', 'syscoin-nevm-testnet'].map(id => ({ ...choice, networkName: 'Shared network', symbol: 'ABC',
+        scope: { ...choice.scope, id: 'account-1:' + id, network: getNativeNetwork(id) } }));
       if (screen === 'wallet') snapshot.rows = snapshot.choices.map((next: typeof choice) => ({ ...row, choice: next }));
     },
     setHidden(value: boolean) { hidden = value; },
@@ -141,7 +142,7 @@ for (const [screen, purpose] of [['wallet', 'filter'], ['wallet', 'Send'], ['wal
       const nodes = f.nodes(f.modal());
       const choices = nodes.filter(node => node.props.accessibilityRole === 'radio' && String(node.props.accessibilityLabel).startsWith('Shared network, ABC'));
       assert.equal(choices.length, 2);
-      for (const chainId of ['31337', '31338']) {
+      for (const chainId of ['57', '5700']) {
         assert(choices.some(node => node.props.accessibilityLabel.includes(chainId)));
         const identity = nodes.find(node => String(node.props.testID).startsWith('network-source-identity-') && node.children.join('') === `Chain ID ${chainId}`);
         assert(identity, `the exact chain ID ${chainId} is visible`);

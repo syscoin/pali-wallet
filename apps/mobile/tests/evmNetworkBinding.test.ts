@@ -5,7 +5,7 @@ import { Wallet } from 'ethers/wallet';
 import { Transaction } from 'ethers/transaction';
 import { NativeTransferRpc } from '../src/custody/transferRpc.ts';
 import { EvmTransferReadRpc } from '../src/custody/evmTransferReadRpc.ts';
-import { createNativeNetwork, getNativeSendContext, getNativeSendCapabilities, NATIVE_NETWORKS, snapshotNativeNetwork, type NativeNetworkRegistration } from '../src/custody/networkContext.ts';
+import { createNativeNetwork, getNativeSendContext, getNativeSendCapabilities, legacyEvmWalletEnabled, NATIVE_NETWORKS, snapshotNativeNetwork, type NativeNetworkRegistration } from '../src/custody/networkContext.ts';
 const owner='0x1111111111111111111111111111111111111111',recipient='0x2222222222222222222222222222222222222222';
 const hash=(number:number)=>`0x${number.toString(16).padStart(64,'0')}`;
 const expected={hash:hash(1),from:owner,to:recipient,nonce:'0'};
@@ -52,10 +52,12 @@ function fixture(network:NativeNetworkRegistration,options:{block?:number;missin
  return {calls,rpc:new NativeTransferRpc({registration:network,fetch:fetcher}),reader:new EvmTransferReadRpc(network,{fetch:fetcher})};
 }
 
-test('saved registrations have immutable metadata and only Syscoin-family registrations enable sends',()=>{
+test('saved registrations have immutable metadata and ordinary ECDSA transfers require a supported registration and wallet account',()=>{
  for(const network of [...NATIVE_NETWORKS,custom]){
-  const enabled = ['syscoin-nevm','syscoin-nevm-testnet','zksys-testnet','zksys','zksys-mainnet','syscoin-gateway','rollux','rollux-testnet'].includes(network.id);
-  assert.deepEqual(getNativeSendCapabilities(network.id, [network]),{native:enabled,erc20:enabled});
+  const enabled = ['ethereum','syscoin-nevm','syscoin-nevm-testnet','zksys','zksys-testnet'].includes(network.id);
+  for (const type of ['HDAccount','Imported']) assert.equal(legacyEvmWalletEnabled(network.id,[network],type),enabled,network.id);
+  assert.equal(legacyEvmWalletEnabled(network.id,[network],'SmartAccount'),false);
+  assert.deepEqual(getNativeSendCapabilities(network.id,[network]),{native:false,erc20:false});
   const context=getNativeSendContext(network);assert.equal(context.chainId,network.chainId);assert.equal(context.rpcUrl,network.rpcUrl);assert.equal(context.registrationHash,network.registrationHash);
   assert.equal('settlement' in context,false);assert(Object.isFrozen(context));
   const f=fixture(network);assert.throws(()=>Object.assign(f.rpc,{context:{...context,rpcUrl:'https://wrong.invalid'}}));assert.throws(()=>Object.assign(f.rpc.context,{rpcUrl:'https://wrong.invalid'}));

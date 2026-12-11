@@ -25,8 +25,9 @@ function fixture(fault?: 'genesis' | 'owner' | 'redirect', paymentActive?: boole
       let result: unknown;
       if (route === '/api/v2/' || route === '/api/v2') {
         const status = metadata(network);
-        result = paymentActive === undefined ? status : { ...status, backend: { ...status.backend, blocks: 123,
-          p2mr: { genesisHash: fault === 'genesis' ? 'ff'.repeat(32) : network.genesisHash, nextBlockHeight: 124, preparationActive: paymentActive } } };
+        result = paymentActive === undefined ? status : { ...status, backend: { ...status.backend, blocks: 123, bestBlockHash: 'ab'.repeat(32),
+          p2mr: { genesisHash: fault === 'genesis' ? 'ff'.repeat(32) : network.genesisHash, nextBlockHeight: 124,
+            preparationActive: paymentActive, shrincsPaymentActive: paymentActive, paymentSignatureSuite: 'shrincs-sha256-v1' } } };
       }
       else if (route === '/api/v2/block-index/0') result = { blockHash: fault === 'genesis' ? network.genesisHash.slice(0, 32) + 'ff'.repeat(16) : network.genesisHash };
       else if (route.startsWith('/api/v2/block-index/')) result = { blockHash: 'ab'.repeat(32) };
@@ -76,7 +77,7 @@ test('native provider publishes a payment address only on the live matching regi
   const address = sentryP2MRAddress(paymentP2MRRoot(network.genesisHash, 'aa'.repeat(32)), 'sys');
   const status = fixture(undefined, true), signal = new AbortController().signal;
   await status.host.assertPaymentPublication!(address, signal, status.check);
-  assert.equal(status.calls.length, 1);
+  assert.deepEqual(status.calls.map(url => new URL(url).pathname), ['/api/v2/', '/api/v2/block-index/123']);
   for (const f of [fixture(undefined, false), fixture('genesis', true), fixture('owner', true), fixture('redirect', true), fixture()])
     await assert.rejects(f.host.assertPaymentPublication!(address, signal, f.check));
   const wrongNetwork = fixture(undefined, true);

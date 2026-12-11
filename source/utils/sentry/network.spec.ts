@@ -26,7 +26,9 @@ it.each([
   { chainId: 57, slip44: 1 },
   { chainId: 5700, slip44: 1, utxoBackendChain: 'main' },
 ])('rejects noncanonical Sentry network parameters', (network) => {
-  expect(() => getSentryNetwork({ kind: INetworkType.Syscoin, ...network })).toThrow();
+  expect(() =>
+    getSentryNetwork({ kind: INetworkType.Syscoin, ...network })
+  ).toThrow();
 });
 
 it.each([

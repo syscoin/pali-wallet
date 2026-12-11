@@ -624,7 +624,9 @@ it('requires explicit stop-node acknowledgement and password before releasing on
       .hasAttribute('disabled')
   ).toBe(true);
   fireEvent.click(screen.getByRole('checkbox'));
-  fireEvent.click(screen.getByRole('button', { name: 'Remove wallet protection' }));
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Remove wallet protection' })
+  );
   await waitFor(() =>
     expect(mockEmitter).toHaveBeenCalledWith(
       ['wallet', 'releaseSentryCollateral'],

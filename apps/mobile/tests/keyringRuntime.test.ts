@@ -1719,11 +1719,11 @@ test('all EVM contexts preserve SDK HD addresses and all valid EVM registrations
     assert.equal(f.authority.getCatalogue()!.active.networkId, 'syscoin-nevm');
     await select('syscoin-nevm');
     assert.equal(f.authority.getSnapshot().account!.address, derived);
-    await select('rollux');
+    await select('ethereum');
     await f.authority.dispose();
     const reopened = new NativeCustodyAuthority(f.disk.factory);
     await reopened.initialize(); await reopened.unlock();
-    assert.equal(reopened.getSnapshot().account!.network, 'rollux');
+    assert.equal(reopened.getSnapshot().account!.network, 'ethereum');
     assert.equal(reopened.getSnapshot().account!.address, derived);
     await reopened.dispose();
   } finally { await f.authority.dispose().catch(() => undefined); f.disk.restoreNetwork(); }

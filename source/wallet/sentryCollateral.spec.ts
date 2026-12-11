@@ -98,26 +98,36 @@ it('commits against the exact observed record without mutating the stored array 
 });
 
 it('releases only the selected node and rejects stale rollover consent', async () => {
-  const other = { ...reservation, txid: '12'.repeat(32), proTxHash: '34'.repeat(32) };
+  const other = {
+    ...reservation,
+    txid: '12'.repeat(32),
+    proTxHash: '34'.repeat(32),
+  };
   const rollover = {
-    txid: '56'.repeat(32), vout: 2, pendingRegistration: true as const,
+    txid: '56'.repeat(32),
+    vout: 2,
+    pendingRegistration: true as const,
     rolloverFor: other.proTxHash,
   };
   const f = fixture([reservation, other, rollover]);
   await f.registry.releaseSentryCollateral({
-    ...scope, reservation, assertCurrent: f.assertCurrent,
-  });
-  await expect(f.registry.getSentryCollateralReservations(scope)).resolves.toEqual([
-    other, rollover,
-  ]);
-  await expect(f.registry.releaseSentryCollateral({
     ...scope,
-    reservation: { ...rollover, rolloverFor: reservation.proTxHash },
+    reservation,
     assertCurrent: f.assertCurrent,
-  })).rejects.toThrow('reservation was not found');
-  await expect(f.registry.getSentryCollateralReservations(scope)).resolves.toEqual([
-    other, rollover,
-  ]);
+  });
+  await expect(
+    f.registry.getSentryCollateralReservations(scope)
+  ).resolves.toEqual([other, rollover]);
+  await expect(
+    f.registry.releaseSentryCollateral({
+      ...scope,
+      reservation: { ...rollover, rolloverFor: reservation.proTxHash },
+      assertCurrent: f.assertCurrent,
+    })
+  ).rejects.toThrow('reservation was not found');
+  await expect(
+    f.registry.getSentryCollateralReservations(scope)
+  ).resolves.toEqual([other, rollover]);
 });
 
 it('preserves a competing reservation when the host refuses a stale observation', async () => {

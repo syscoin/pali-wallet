@@ -79,7 +79,11 @@ for (const journey of ['HDAccount', 'Ledger', 'Sentry Ledger'] as const) test(jo
   let current = true, failAck = true, retainedRaw = '', postCount = 0;
   const reads: string[] = [];
   try {
-    const account = await ring.initializeWalletSecurely(phrase, password); state.accounts.HDAccount[0] = account;
+    const initialAccount = await ring.initializeWalletSecurely(phrase, password);
+    const account = sentryLedger
+      ? await ring.deriveLegacySyscoinHDAccount(0, 'Ledger BIP84 fixture')
+      : initialAccount;
+    state.accounts.HDAccount[0] = account;
     if (custody === 'Ledger') { state.accounts.Ledger[0] = { ...account, xprv: '', isLedgerWallet: true }; state.activeAccount.type = KeyringAccountType.Ledger; }
     const profileId = await ring.getPrivateRecordProfileId();
     const root = HDNodeWallet.fromPhrase(phrase);

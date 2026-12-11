@@ -2,8 +2,8 @@ import type { SentryLinkedNode } from '../shared/sentryNodeLookup.ts';
 
 export type SentryCollateralReservation = {
   pendingRegistration?: true;
-  rolloverFor?: string;
   proTxHash?: string;
+  rolloverFor?: string;
   txid: string;
   vout: number;
 };
@@ -259,7 +259,8 @@ export function createSentryCollateralRegistry(
           entry.txid !== params.reservation.txid ||
           entry.vout !== params.reservation.vout ||
           entry.proTxHash !== params.reservation.proTxHash ||
-          entry.pendingRegistration !== params.reservation.pendingRegistration ||
+          entry.pendingRegistration !==
+            params.reservation.pendingRegistration ||
           entry.rolloverFor !== params.reservation.rolloverFor
       );
       if (remaining.length === items.length)

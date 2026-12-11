@@ -29,8 +29,11 @@ export const SENTRY_NETWORKS = {
 } as const;
 
 export const canonicalSentryNetwork = (chainId: number) =>
-  chainId === SENTRY_NETWORKS.mainnet.chainId ? 'mainnet' :
-  chainId === SENTRY_NETWORKS.testnet.chainId ? 'testnet' : undefined;
+  chainId === SENTRY_NETWORKS.mainnet.chainId
+    ? 'mainnet'
+    : chainId === SENTRY_NETWORKS.testnet.chainId
+    ? 'testnet'
+    : undefined;
 
 export type SentryNetwork = keyof typeof SENTRY_NETWORKS;
 
