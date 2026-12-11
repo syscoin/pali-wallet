@@ -12,6 +12,7 @@ export function extensionCompactHistoryCheckpointStore(
   const key = (scope: string) =>
     `${COMPACT_HISTORY_STORAGE_PREFIX}${walletId}:${scope}`;
   return {
+    walletInstance: walletId,
     async load(scope) {
       const value = await storage.getItem(key(scope));
       return typeof value === 'string' ? value : undefined;

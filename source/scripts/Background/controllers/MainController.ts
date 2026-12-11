@@ -261,6 +261,7 @@ import {
   type UtxoCompactOutput,
 } from '../../../wallet/utxoCompactSuccessor';
 import { extensionUtxoCompactSuccessorStore } from '../../../wallet/utxoCompactSuccessorDb';
+import { walletPaymentReplacement } from '../../../wallet/utxoPaymentReplacementPort';
 import {
   availableUtxoReplacementKinds,
   prepareUtxoReplacement as buildUtxoReplacement,
@@ -1588,6 +1589,10 @@ class MainController {
     binding: PreparedUtxoReplacement;
     expires: number;
     id: string;
+    payment?: {
+      inputs: CompactPaymentReview['inputs'];
+      pages: readonly string[];
+    };
     predecessor: UtxoRetainedSubmission;
     scope: string;
     signedScope: UtxoSignedScope;
@@ -1734,7 +1739,30 @@ class MainController {
         url: network.url,
       },
     };
-    const binding = await signing.withRead(async (read) => {
+    const { binding, payment } = await signing.withRead(async (read) => {
+      const selected =
+        store.getState().vault.accounts[context.account.type]?.[
+          context.account.id
+        ];
+      const networkName = p2mrPaymentNetwork(context);
+      const pq =
+        context.account.type === KeyringAccountType.HDAccount &&
+        selected?.paymentProfile === 'p2mr-hd-v1' &&
+        (networkName === 'mainnet' || networkName === 'testnet');
+      if (pq) {
+        for (const page of selected.paymentWatchPages ?? [])
+          read.authorizeP2MRWatchPage(page);
+      }
+      const replacement = pq
+        ? walletPaymentReplacement(
+            read,
+            owner.genesisHash,
+            (seed) => signing.keyring.derivePaymentSuccessor(read, seed),
+            () => signing.keyring.discoverPaymentSuccessorOutputs(read),
+            runSentryCrypto,
+            assertWalletReviewCurrent
+          )
+        : undefined;
       const rate = await readUtxoReplacementFee(network.url, read);
       read.assertCurrent();
       const prepared = await buildUtxoReplacement({
@@ -1744,6 +1772,7 @@ class MainController {
         feeRateSatoshisPerVbyte:
           rate === undefined ? undefined : String(utxoFeeRateUnits(rate)),
         ...utxoReplacementReads(scope, read),
+        payment: replacement?.port,
         isOwnedAddress: (address) => address === context.account.address,
         assertCurrent: assertWalletReviewCurrent,
         onFundingProgress,
@@ -1752,7 +1781,13 @@ class MainController {
         PsbtUtils.fromPali(prepared.psbt, network)
       );
       read.assertCurrent();
-      return prepared;
+      return {
+        binding: prepared,
+        payment: replacement && {
+          inputs: replacement.inputs,
+          pages: read.paymentWatchPages(),
+        },
+      };
     }, authority?.signal);
     authority?.assertCurrent();
     assertWalletReviewCurrent();
@@ -1765,6 +1800,7 @@ class MainController {
     this.utxoReplacementReview = {
       id,
       binding,
+      payment,
       predecessor,
       scope: signing.walletReviewScope,
       signedScope: scope,
@@ -1857,7 +1893,11 @@ class MainController {
       ).review;
       await assertPredecessorCurrent();
       const signed = await this.signReviewedSyscoinPsbt(
-        { psbt: binding.psbt, utxoFeeReview: feeReview },
+        {
+          psbt: binding.psbt,
+          utxoFeeReview: feeReview,
+          replacementPayment: review.payment,
+        },
         signing,
         signing.context.account.type === KeyringAccountType.Trezor
           ? {
@@ -1872,7 +1912,15 @@ class MainController {
             }
           : undefined
       );
-      const { record: bound } = binding.bindSigned(signed);
+      const { record: bound } = await binding.bindSignedVerified(signed);
+      if (binding.paymentSuccessor) {
+        await recordSignedPaymentSuccessor(
+          await compactSendJournal(assertCurrent),
+          binding.paymentSuccessor,
+          bound.txid,
+          assertCurrent
+        );
+      }
       assertCurrent();
       const record = Object.freeze({
         owner: predecessor.owner,
@@ -1897,10 +1945,11 @@ class MainController {
             session: { keyring: signing.keyring, assertCurrent },
             records: this.getRetainedUtxoRecords(),
             signal: review.abort.signal,
-            fetch: submission.trackPost(record, (input, init) => {
+            disposition: submission,
+            fetch: (input, init) => {
               markInvoked();
               return globalThis.fetch(input, init);
-            }),
+            },
           })
         );
       };
@@ -14975,7 +15024,14 @@ class MainController {
     params: Omit<
       Parameters<MainController['signSyscoinPsbt']>[0],
       'expectedContext'
-    > & { compact?: CompactPaymentReview; verifyAvailableInputs?: boolean },
+    > & {
+      compact?: CompactPaymentReview;
+      replacementPayment?: {
+        inputs: CompactPaymentReview['inputs'];
+        pages: readonly string[];
+      };
+      verifyAvailableInputs?: boolean;
+    },
     signing: ReturnType<MainController['captureUtxoSigningContext']>,
     sdk: PsbtSigningPorts['sdk'] = signing.transactions,
     verifiedWitnessPsbt?: VerifiedSigningPsbt
@@ -15034,6 +15090,18 @@ class MainController {
     };
     signing.assertSoftwareSpend([]);
     return signing.withRead(async (read) => {
+      const replacementPayment = params.replacementPayment;
+      if (replacementPayment) {
+        const networkName = p2mrPaymentNetwork(signing.context);
+        if (networkName !== 'mainnet' && networkName !== 'testnet')
+          throw new Error('Expected a public SYS payment network');
+        await read.assertP2MRPaymentActive(
+          SENTRY_NETWORKS[networkName].genesisHash
+        );
+        for (const page of replacementPayment.pages)
+          read.authorizeP2MRWatchPage(page);
+        read.authorizeReviewedPaymentSuccessors(replacementPayment.inputs);
+      }
       const compact = params.compact;
       if (compact?.inputs.length)
         read.authorizeReviewedPaymentSuccessors(compact.inputs);
@@ -15063,20 +15131,21 @@ class MainController {
             } satisfies PsbtSigningPorts['sdk'],
           }
         : host;
-      const ownedHost = compact
-        ? {
-            ...confirmedHost,
-            assertSoftwareSpend: (
-              inputs: readonly Uint8Array[],
-              outputs: readonly { script: Uint8Array }[]
-            ) =>
-              signing.assertSoftwareSpend(
-                inputs,
-                outputs,
-                read.ownsPaymentScript
-              ),
-          }
-        : confirmedHost;
+      const ownedHost =
+        compact || replacementPayment
+          ? {
+              ...confirmedHost,
+              assertSoftwareSpend: (
+                inputs: readonly Uint8Array[],
+                outputs: readonly { script: Uint8Array }[]
+              ) =>
+                signing.assertSoftwareSpend(
+                  inputs,
+                  outputs,
+                  read.ownsPaymentScript
+                ),
+            }
+          : confirmedHost;
       return signVerifiedPsbt(ownedHost, {
         psbt: PsbtUtils.toPali(verified.psbt),
         verified,

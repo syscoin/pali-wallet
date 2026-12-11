@@ -445,6 +445,8 @@ describe('PSBT approval context', () => {
           kind: request.kind,
           psbt: quoteEnvelope(),
           bindSigned: jest.fn(),
+          bindSignedVerified: jest.fn(),
+          paymentSuccessor: undefined,
           review: {
             outpoints: [],
             outputs: [recipient],
@@ -1433,24 +1435,44 @@ describe('PSBT approval context', () => {
     }
   }, 90000);
 
-  it.each([
-    {
-      chainId: 57,
-      slip44: 57,
-      currency: 'sys',
-      chain: 'main',
-      payment: 'mainnet' as const,
-    },
-    {
-      chainId: 5700,
-      slip44: 1,
-      currency: 'tsys',
-      chain: 'test',
-      payment: 'testnet' as const,
-    },
-  ])(
-    'restores a mnemonic and spends confirmed change once through ordinary extension Send on $currency',
-    async ({ chainId, slip44, currency, chain, payment }) => {
+  it.each(
+    [
+      {
+        chainId: 57,
+        slip44: 57,
+        currency: 'sys',
+        chain: 'main',
+        payment: 'mainnet' as const,
+      },
+      {
+        chainId: 5700,
+        slip44: 1,
+        currency: 'tsys',
+        chain: 'test',
+        payment: 'testnet' as const,
+      },
+    ].flatMap((registration) => [
+      {
+        ...registration,
+        replacement: undefined,
+        scenario:
+          'restores a mnemonic and spends confirmed change once through ordinary extension Send',
+      },
+      {
+        ...registration,
+        replacement:
+          registration.chainId === 57
+            ? ('speed-up' as const)
+            : ('cancel' as const),
+        scenario:
+          registration.chainId === 57
+            ? 'confirms the speed-up and spends only its winning change through ordinary extension Send'
+            : 'recovers an uncertain cancel by exact bytes and spends only its winning change through ordinary extension Send',
+      },
+    ])
+  )(
+    '$scenario on $currency',
+    async ({ chainId, slip44, currency, chain, payment, replacement }) => {
       selectUtxoNetwork(chainId, slip44, currency);
       state.vault.activeNetwork.utxoBackendChain = chain;
       const actualPsbtUtils = jest.requireActual(
@@ -1458,14 +1480,18 @@ describe('PSBT approval context', () => {
       ).PsbtUtils;
       const vaults = [new Map<string, unknown>(), new Map<string, unknown>()];
       let restoredDevice = false;
-      const readStorage = chromeStorage.getItem;
       jest
         .spyOn(chromeStorage, 'getItem')
-        .mockImplementation((key) =>
-          key === 'sysweb3-vault-keys'
-            ? Promise.resolve(vaults[restoredDevice ? 1 : 0]!.get('vault-keys'))
-            : readStorage(key)
+        .mockImplementation(async (key) =>
+          vaults[restoredDevice ? 1 : 0]!.get(
+            key === 'sysweb3-vault-keys' ? 'vault-keys' : key
+          )
         );
+      jest
+        .spyOn(chromeStorage, 'setItem')
+        .mockImplementation(async (key, value) => {
+          vaults[restoredDevice ? 1 : 0]!.set(key, structuredClone(value));
+        });
       let ring = makePaymentTestKeyring(vaults[0]);
       wallet.getActiveKeyring.mockReturnValue(ring);
       wallet.verifySyscoinPsbt = MainController.prototype['verifySyscoinPsbt'];
@@ -1495,6 +1521,11 @@ describe('PSBT approval context', () => {
       const submitted: Tx[] = [];
       const confirmed: Tx[] = [];
       let refund: Tx | undefined;
+      let alternateWitnessFor: string | undefined;
+      let loseAcknowledgment = false;
+      let disconnectOnce = false;
+      const posts: string[] = [];
+      const changeIndex = (tx: Tx) => tx.outs.length - 2;
       let changeAvailable = true;
       let confirmationHash = tip;
       // Both wallet installations see the same device database, including its old grants.
@@ -1516,8 +1547,22 @@ describe('PSBT approval context', () => {
         const request = new URL(String(url));
         const path = request.pathname;
         if (init?.method === 'POST' && path === '/api/v2/sendtx/') {
-          const tx = bitcoin.Transaction.fromHex(String(init.body));
+          const raw = String(init.body);
+          posts.push(raw);
+          if (disconnectOnce) {
+            disconnectOnce = false;
+            throw new TypeError(
+              'Fixture connection lost before acknowledgement'
+            );
+          }
+          const tx = bitcoin.Transaction.fromHex(raw);
           submitted.push(tx);
+          if (loseAcknowledgment) {
+            loseAcknowledgment = false;
+            throw new Error(
+              'Fixture lost acknowledgement after receiving the exact bytes'
+            );
+          }
           return jsonFrom(url, { result: tx.getId() });
         }
         if (init?.method !== 'GET')
@@ -1544,6 +1589,8 @@ describe('PSBT approval context', () => {
               },
             },
           });
+        if (path === '/api/v2/estimatefee/1')
+          return jsonFrom(url, { result: '0' });
         if (path === '/api/v2/block-index/0')
           return jsonFrom(url, { blockHash: genesisHash });
         if (path === '/api/v2/block-index/99')
@@ -1553,7 +1600,7 @@ describe('PSBT approval context', () => {
         const id = decodeURIComponent(path.split('/').at(-1)!);
         const root = page && id === page.descriptor;
         const funding =
-          root && prior
+          root && prior && (!replacement || !submitted.length)
             ? [
                 {
                   txid: prior.getId(),
@@ -1570,7 +1617,7 @@ describe('PSBT approval context', () => {
         const change =
           parent &&
           bitcoin.address.fromOutputScript(
-            parent.outs[1]!.script,
+            parent.outs[changeIndex(parent)]!.script,
             bitcoinNetwork
           );
         if (
@@ -1581,7 +1628,7 @@ describe('PSBT approval context', () => {
             ? [prior?.getId(), confirmed[0]?.getId()].filter(Boolean)
             : confirmed.flatMap((tx, index) => {
                 const ownChange = bitcoin.address.fromOutputScript(
-                  tx.outs[1]!.script,
+                  tx.outs[changeIndex(tx)]!.script,
                   bitcoinNetwork
                 );
                 return id === ownChange
@@ -1643,9 +1690,9 @@ describe('PSBT approval context', () => {
               ? [
                   {
                     txid: parent.getId(),
-                    vout: 1,
+                    vout: changeIndex(parent),
                     address: change,
-                    value: String(parent.outs[1]!.value),
+                    value: String(parent.outs[changeIndex(parent)]!.value),
                     confirmations: 2,
                     height: 98,
                   },
@@ -1657,15 +1704,24 @@ describe('PSBT approval context', () => {
           const entry = [prior, refund, ...submitted].find(
             (tx) => tx?.getId() === id
           );
+          const isConfirmed =
+            !replacement || entry === prior || confirmed.includes(entry);
+          const observed = entry && bitcoin.Transaction.fromHex(entry.toHex());
+          if (observed && alternateWitnessFor === id) {
+            const signature = observed.ins[0].witness[0];
+            signature[10] ^= 1;
+          }
           return jsonFrom(
             url,
             entry
               ? {
                   txid: id,
-                  hex: entry.toHex(),
-                  confirmations: 2,
-                  blockHash: confirmationHash,
-                  blockHeight: 98,
+                  hex: observed.toHex(),
+                  confirmations: isConfirmed ? 2 : 0,
+                  ...(isConfirmed && {
+                    blockHash: confirmationHash,
+                    blockHeight: 98,
+                  }),
                 }
               : null,
             entry ? 200 : 404
@@ -1728,6 +1784,106 @@ describe('PSBT approval context', () => {
         const first = await quote('0.0006');
         await send(first);
         const firstTx = submitted[0]!;
+        if (replacement) {
+          // Keep the real cryptographic job and WASM while running the browser worker transport in process.
+          jest
+            .spyOn(
+              jest.requireActual('utils/sentry/workerClient'),
+              'runSentryCrypto'
+            )
+            .mockImplementation((job, check) => {
+              (check as () => void)();
+              return executeSentryCryptoJob(
+                job as Parameters<typeof executeSentryCryptoJob>[0],
+                check as () => void
+              );
+            });
+          const signer = jest.spyOn(ring.syscoinTransaction, 'signPSBT');
+          expect(
+            await wallet.getUtxoReplacementActions(firstTx.getId())
+          ).toMatchObject({ speedUp: true, cancel: true });
+          const review = await wallet.prepareUtxoReplacement(
+            firstTx.getId(),
+            replacement
+          );
+          expect(signer).not.toHaveBeenCalled();
+          expect(review.outputs.length).toBe(
+            replacement === 'speed-up' ? 2 : 1
+          );
+          expect(BigInt(review.feeSatoshis)).toBeGreaterThan(
+            BigInt(first.utxoFeeReview.feeSatoshis)
+          );
+          const confirm = () =>
+            wallet.confirmUtxoReplacement(review.id, authorize);
+          disconnectOnce = replacement === 'speed-up';
+          loseAcknowledgment = replacement === 'cancel';
+          if (loseAcknowledgment)
+            await expect(confirm()).rejects.toMatchObject({
+              code: 'UTXO_SUBMISSION_UNKNOWN',
+            });
+          else
+            await expect(confirm()).resolves.toMatchObject({
+              txid: expect.any(String),
+            });
+          expect(signer).toHaveBeenCalledTimes(1);
+          expect(submitted).toHaveLength(2);
+          const winner = submitted[1]!;
+          const expectedPosts = replacement === 'speed-up' ? 2 : 1;
+          expect(posts.slice(1)).toEqual(
+            Array(expectedPosts).fill(winner.toHex())
+          );
+          const winningVout = changeIndex(winner);
+          expect(winner.ins[0].witness[0]).toHaveLength(5777);
+          expect(Buffer.from(winner.ins[0].hash)).toEqual(
+            Buffer.from(firstTx.ins[0].hash)
+          );
+          expect(winner.ins[0].index).toBe(firstTx.ins[0].index);
+          expect(winner.outs[winningVout].script).not.toEqual(
+            firstTx.outs[1].script
+          );
+          if (replacement === 'speed-up') {
+            expect(winner.outs[0].script).toEqual(firstTx.outs[0].script);
+            expect(winner.outs[0].value).toBe(firstTx.outs[0].value);
+          }
+          const observedCalls = signer.mock.calls.length;
+          await expect(confirm()).rejects.toMatchObject({
+            transactionNotBroadcast: true,
+          });
+          alternateWitnessFor = winner.getId();
+          await expect(
+            wallet.checkRetainedUtxoTransfer(winner.getId())
+          ).resolves.toBe('unknown');
+          alternateWitnessFor = undefined;
+          await expect(
+            wallet.checkRetainedUtxoTransfer(winner.getId())
+          ).resolves.toBe('seen');
+          expect(signer).toHaveBeenCalledTimes(observedCalls);
+          expect(posts).toHaveLength(1 + expectedPosts);
+          expect(submitted).toHaveLength(2);
+          expect(
+            [...grants.values()].filter((grant) => grant.includes(':reserved:'))
+          ).toHaveLength(0);
+          confirmed.push(winner);
+          tip = indexed = '7'.repeat(64);
+          await expect(
+            wallet.checkRetainedUtxoTransfer(winner.getId())
+          ).resolves.toBe('confirmed');
+          await send(await quote('0.0002'));
+          const spend = submitted[2]!;
+          expect(Buffer.from(spend.ins[0].hash).reverse().toString('hex')).toBe(
+            winner.getId()
+          );
+          expect(spend.ins[0].index).toBe(winningVout);
+          expect(spend.ins[0].witness[0]).toHaveLength(548);
+          const reservations = [...grants.values()].filter((grant) =>
+            grant.includes(':reserved:')
+          );
+          expect(reservations).toHaveLength(1);
+          expect(reservations[0]).toContain(
+            winner.getId() + ':' + winningVout + ':'
+          );
+          return;
+        }
         confirmed.push(firstTx);
         expect(
           firstTx.ins[0]!.witness.map((w: Uint8Array) => w.length)

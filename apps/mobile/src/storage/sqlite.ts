@@ -317,6 +317,7 @@ export class SqliteWalletStorage implements OpenWalletStorage {
     };
     validate(wallet);
     return {
+      walletInstance: wallet,
       load: scope => this.queued(async () => {
         validate(scope);
         const row = await this.db.getFirstAsync<{ checkpoint: string }>(

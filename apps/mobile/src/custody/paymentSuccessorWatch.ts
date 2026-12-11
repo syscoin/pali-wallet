@@ -70,7 +70,7 @@ export function paymentSuccessorWatch(
         !/^[a-f0-9]{96}$/.test(output.publicKey) ||
         !/^5220[a-f0-9]{64}$/.test(output.script) ||
         !Number.isSafeInteger(output.vout) ||
-        output.vout < 1
+        output.vout < 0
       )
         throw Error('Invalid public change output');
       const value = output.publicKey + ':' + output.script;

@@ -419,6 +419,33 @@ function durableFixture(scope: string) {
   };
 }
 
+it('loads the wallet checkpoint even when a transient read ran first after restart', async () => {
+  const key = 'ephemeral-before-wallet';
+  const f = durableFixture(key);
+  const txs = Array.from({ length: 65 }, (_, i) => transaction(i + 1));
+  for (const { tx } of txs) f.detail(tx);
+  f.history.set(
+    '/api/v2/xpub/descriptor',
+    txs.map((o) => o.output.txid)
+  );
+  const derive = async () => undefined;
+  await f.open().discoverCompactOutputs(derive);
+  forgetMemory();
+  const transient = createCompactDiscovery(
+    genesis,
+    'tsys',
+    () => ['descriptor'],
+    f.read,
+    guard,
+    async () => ({ height: 15, hash }),
+    key
+  );
+  await transient.discoverCompactOutputs(derive);
+  f.store.load.mockClear();
+  await f.open().discoverCompactOutputs(derive);
+  expect(f.store.load).toHaveBeenCalledTimes(1);
+});
+
 it('resumes a 90-transaction restore through cold worker restarts and reconstructs owned markers from actual bytes', async () => {
   const f = durableFixture('durable');
   const txs = Array.from({ length: 90 }, (_, i) => transaction(i + 1));

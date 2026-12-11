@@ -373,6 +373,16 @@ export function createOwnedUtxoBlockbookRead(
       compact?.authorizeReviewedPaymentSuccessors(outputs);
     },
     paymentWatchPages: () => Array.from(paymentPages),
+    paymentOriginForScript: async (script: string) =>
+      compact?.paymentOriginForScript(script),
+    ownsPaymentWindowScript(script: Uint8Array) {
+      return (
+        script.length === 34 &&
+        script[0] === 0x52 &&
+        script[1] === 0x20 &&
+        paymentRoots.has(Buffer.from(script.subarray(2)).toString('hex'))
+      );
+    },
     ownsPaymentScript(script: Uint8Array, change = false) {
       if (script.length !== 34 || script[0] !== 0x52 || script[1] !== 0x20)
         return false;

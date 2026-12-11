@@ -1,3 +1,4 @@
+import type { walletPaymentReplacement } from '../../../../source/wallet/utxoPaymentReplacementPort.ts';
 import type { PaymentSuccessorWatch } from './paymentSuccessorWatch.ts';
 import { completePaymentHistoryForSweep, type VerifiedCompactOutput } from '../../../../source/wallet/utxoCompactDiscovery.ts';
 import { PsbtUtils } from '@sidhujag/sysweb3-keyring/cjs/utils/psbt.js';
@@ -100,6 +101,7 @@ export function createNativeUtxoSend(
     compactHistoryCheckpoint?: import('../../../../source/wallet/utxoCompactDiscovery.ts').CompactHistoryCheckpointStore;
     paymentWalletInstance?: string;
     paymentWatch?: PaymentSuccessorWatch;
+    paymentReplacement?(read: ReturnType<typeof createOwnedUtxoBlockbookRead>, guard: () => void): ReturnType<typeof walletPaymentReplacement>;
     withPaymentSuccessorDerivation?<T>(work: () => Promise<T>, signal: AbortSignal, guard: () => void): Promise<T>;
     withPaymentWatchPages?<T>(work: () => Promise<T>, signal: AbortSignal, guard: () => void): Promise<T>;
     authorize(credential: NativeOperationCredential, input: Parameters<ISyscoinTransactions['signPSBT']>[0], assertCurrent: () => void): Promise<NativeOperationAuthorization>;
@@ -142,6 +144,7 @@ export function createNativeUtxoSend(
     expires: number;
     binding: Pick<Prepared, 'psbt' | 'review'> & {
       bindSigned(signed: Parameters<Prepared['bindSigned']>[0]): Pick<ReturnType<Prepared['bindSigned']>, 'record'>;
+      bindSignedVerified?(signed: Parameters<Prepared['bindSigned']>[0]): Promise<Pick<ReturnType<Prepared['bindSigned']>, 'record'>>;
     };
     usesP2MRPayment?: boolean;
     paymentWatchPages?: string[];
@@ -294,29 +297,35 @@ export function createNativeUtxoSend(
             ? undefined
             : chooseUtxoFeeRate(recommended, feeChoice) ?? recommended;
           check();
-          const binding = await prepareUtxoReplacement({
+          const payment = scope.account.xpub.startsWith('p2mrw1:') ? authorization.paymentReplacement?.(read, check) : undefined;
+          const prepare = () => prepareUtxoReplacement({
             scope,
             predecessor,
             kind: mode,
             feeRateSatoshisPerVbyte: rate === undefined ? undefined : String(utxoFeeRateUnits(rate)),
             isOwnedAddress: address => address === scope.account.address,
             ...utxoReplacementReads(scope, read),
+            payment: payment?.port,
             assertCurrent: check,
             onFundingProgress,
           });
+          const binding = payment && authorization.withPaymentWatchPages
+            ? await authorization.withPaymentWatchPages(prepare, read.signal, check) : await prepare();
           check();
           await assertUnprotected(binding.review.outpoints, check);
           const view = Object.freeze({
             feeSatoshis: binding.review.feeSatoshis,
             outputs: binding.review.outputs,
             replacement: Object.freeze({ txid, mode, previousFeeSatoshis: binding.review.previousFeeSatoshis }),
+            ...(payment && { signsP2MRInputs: true as const }),
             transactionOptions: reviewUtxoTransactionOptions(true, false, true),
           });
           if (authorization.retainReviewedReplacement) {
             await authorization.retainReviewedReplacement(view.replacement, feeChoice, { psbt: binding.psbt }, check);
             check();
           }
-          review = { expires, binding, predecessor, view };
+          review = { expires, binding, predecessor, view, ...(payment && {usesP2MRPayment:true,
+            paymentWatchPages:read.paymentWatchPages(), successor:binding.paymentSuccessor, successorInputs:payment.inputs}) };
           return view;
         } finally {
           readController?.abort();
@@ -554,7 +563,7 @@ export function createNativeUtxoSend(
             }
             const signed = await authorization.sign(receipt,
               { psbt: selected.binding.psbt },
-              compact && selected.successorInputs?.length
+              compact && !selected.predecessor && selected.successorInputs?.length
                 ? { ...read, reservePaymentSuccessor: bindPaymentSuccessorReservation(compact, read.observeCompactOutput) }
                 : read, check, selected.view.replacement, () => {
                 check();
@@ -562,7 +571,9 @@ export function createNativeUtxoSend(
               }
             );
             check();
-            const { record } = selected.binding.bindSigned(signed);
+            const { record } = selected.binding.bindSignedVerified
+              ? await selected.binding.bindSignedVerified(signed) : selected.binding.bindSigned(signed);
+            check();
             if (compact && selected.successor) {
               if (authorization.paymentWatch) await authorization.paymentWatch.remember(selected.successor,check);
               await recordSignedPaymentSuccessor(compact, selected.successor, record.txid, check);

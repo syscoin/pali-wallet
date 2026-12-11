@@ -1600,6 +1600,7 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   const confirmations = 2;
   let interruptAfterSign = false;
   let interruptedBytes = 0;
+  let refuseNextReplacementWitness = false;
   let active = false;
   let rows: {path: string; address: string; value: string; vout: number; confirmations: number; txid: string}[] = [];
   let initial = '', previous: InstanceType<typeof bitcoin.Transaction> | undefined;
@@ -1625,6 +1626,7 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
       (refund ? [{txid: refund.getId(), vout: 0, value: String(refund.outs[0]!.value), address: id, height: 122, confirmations}] :
         [{txid: change.getId(), vout: 1, value: String(change.outs[1]!.value), address: id, height: 122, confirmations}]) : [];
     else if (method === 'estimatefee') body = {result:'0.00001000'};
+    else if (method === 'tx' && id === signed?.getId()) body = {txid:id,hex:signed!.toHex(),confirmations:0};
     else if (method === 'tx' && id === previous?.getId()) body = {txid:id, hex: previous!.toHex(), confirmations:10, blockHeight:114, blockHash:tip};
     else if (method === 'tx' && refund && id === refund.getId())
       body = {txid:id, hex: refund.toHex(), confirmations, blockHeight:122, blockHash:canonicalHash};
@@ -1644,6 +1646,10 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
       guard();
       const result = await executePaymentWorker<T>(job);
       guard();
+      if (refuseNextReplacementWitness && job.type === 'verifyRegtestShrincsPayment') {
+        refuseNextReplacementWitness = false;
+        return {...result,verified:false};
+      }
       if (interruptAfterSign && job.type === 'signRegtestShrincsPayment') {
         interruptAfterSign = false;
         assert('signature' in result && typeof result.signature === 'string');
@@ -1727,7 +1733,7 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   assert.deepEqual(historyAddresses,[changeAddress]);
   assert.equal(credentialPort.secretReads,reads);
   const spend = await runtime.openUtxoSend!(check);
-  const payment = await spend.prepare({amount:'0.0002',recipient});
+  const payment = await spend.prepare({amount:'0.0002',recipient,rbf:networkId === 'syscoin'});
   if (networkId === 'utxo:5700') {
     canonicalHash = 'a'.repeat(64);
     interruptAfterSign = true;
@@ -1741,6 +1747,23 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   assert.equal(signed!.ins[0]!.index,1);
   assert.equal(signed!.ins[0]!.witness[0]!.length,networkId === 'syscoin' ? 548 : 5777);
   if (networkId === 'syscoin') {
+    const compactOriginal = signed!;
+    const speedUp = {txid:compactOriginal.getId(),mode:'speed-up' as const};
+    await owner.dispose(); owner=open(); await owner.initialize(); await owner.unlock();
+    const replace = await runtime.openUtxoSend!(check);
+    const initial = await replace.prepareReplacement(speedUp,{kind:'automatic'});
+    refuseNextReplacementWitness = true;
+    await assert.rejects(replace.confirm(initial,{method:'device'}));
+    assert.equal(refuseNextReplacementWitness,false);
+    assert.equal(signed!.getId(),compactOriginal.getId());
+    const verified = await replace.prepareReplacement(speedUp,{kind:'automatic'});
+    await replace.confirm(verified,{method:'device'});
+    assert.equal(signed!.ins.length,1);
+    assert.equal(signed!.ins[0]!.witness[0]!.length,5777);
+    assert.equal(Buffer.from(signed!.ins[0]!.hash).reverse().toString('hex'),change.getId());
+    assert.equal(signed!.ins[0]!.index,1);
+    assert.equal(signed!.outs[0]!.value,compactOriginal.outs[0]!.value);
+    assert.notDeepEqual(signed!.outs[1]!.script,compactOriginal.outs[1]!.script);
     refund = new bitcoin.Transaction();
     refund.addInput(Buffer.alloc(32, 91), 7);
     refund.addOutput(change.outs[1]!.script, 80000n);
@@ -1751,7 +1774,7 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
     await activate();
     assert.equal((await runtime.readUtxoBalance!(network.id, address, signal)).confirmedUnits, '80000');
     const recovered = await runtime.openUtxoSend!(check);
-    const refundReview = await recovered.prepare({amount:'0.0003', recipient});
+    const refundReview = await recovered.prepare({amount:'0.0003', recipient, rbf:true});
     await recovered.confirm(refundReview, {method:'device'});
     assert.equal(signed!.ins.length, 1);
     assert.equal(Buffer.from(signed!.ins[0]!.hash).reverse().toString('hex'), refund.getId());
@@ -1759,6 +1782,27 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
     assert.equal(signed!.ins[0]!.witness[0]!.length, 5777);
     assert.equal(signed!.outs[0]!.value, 30000n);
     assert.equal(80000n - signed!.outs[0]!.value - signed!.outs[1]!.value, BigInt(refundReview.feeSatoshis));
+    const first = signed!;
+    assert.deepEqual(await recovered.availableReplacements(first.getId(), check), ['speed-up','cancel']);
+    for (const mode of ['speed-up', 'cancel'] as const) {
+      const parent = signed!;
+      const fresh = await recovered.prepareReplacement({txid:parent.getId(), mode}, {kind:'automatic'});
+      assert.equal(fresh.signsP2MRInputs,true);
+      assert.equal(fresh.outputs.length,mode === 'cancel' ? 1 : 2);
+      if (mode === 'speed-up') assert.deepEqual(fresh.outputs[0], refundReview.outputs[0]);
+      const index = mode === 'cancel' ? 0 : 1;
+      const before = bitcoin.address.fromOutputScript(parent.outs[1]!.script,network.addressNetwork);
+      assert.notEqual(fresh.outputs[index]!.address,before);
+      const result = await recovered.confirm(fresh,{method:'device'});
+      assert.equal(signed!.getId(),result.txid);
+      assert.equal(signed!.ins.length,1);
+      assert.equal(signed!.ins[0]!.witness[0]!.length,5777);
+      assert.equal(Buffer.from(signed!.ins[0]!.hash).reverse().toString('hex'),refund.getId());
+      assert.equal(signed!.ins[0]!.index,0);
+      assert.equal(Buffer.from(signed!.outs.at(-1)!.script).subarray(2,6).toString(),'PSR1');
+      assert.equal(Buffer.from(signed!.outs.at(-1)!.script).readUInt32LE(6),index);
+      assert.equal(80000n - signed!.outs.reduce((sum: bigint,item: {value:bigint})=>sum+item.value,0n), BigInt(fresh.feeSatoshis));
+    }
     return;
   }
   const issuedReceive = new Set([next]), issuedChange = new Set([review.outputs[1]!.address]);

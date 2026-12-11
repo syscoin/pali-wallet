@@ -5,6 +5,7 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 export type CompactHistoryCheckpointStore = Readonly<{
   load(scope: string): Promise<string | undefined>;
   save(scope: string, serialized: string): Promise<void>;
+  walletInstance?: string;
 }>;
 
 export const checkpointHash = (text: string) =>
@@ -78,11 +79,7 @@ export function parseHistoryCheckpoint(
     parsed.origins.length > 4096 ||
     !parsed.origins.every(
       (row: unknown) =>
-        Array.isArray(row) &&
-        row.length === 2 &&
-        hash(row[0]) &&
-        uint(row[1]) &&
-        row[1] > 0
+        Array.isArray(row) && row.length === 2 && hash(row[0]) && uint(row[1])
     ) ||
     !Array.isArray(parsed.cursors) ||
     parsed.cursors.length > 1024 ||

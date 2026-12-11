@@ -138,7 +138,13 @@ export function createCompactDiscovery(
   const scope = checkpointHash(
     JSON.stringify(['sys-payment-history-v1', genesis, hrp, scopeKey])
   );
-  const index = historyIndex(scope);
+  // An ephemeral reader must not advance the durable reader before it loads its wallet's checkpoint.
+  const index = historyIndex(
+    JSON.stringify([
+      scope,
+      checkpoint ? checkpoint.walletInstance ?? 'durable' : null,
+    ])
+  );
   let complete = false;
   let continueSweep = false;
   let started = false;
@@ -171,13 +177,12 @@ export function createCompactDiscovery(
   function validate(output: VerifiedCompactOutput) {
     if (
       output.address !== addressFor(output) ||
-      (output.origin
-        ? !id.test(output.origin.txid) ||
+      (output.origin &&
+        (!id.test(output.origin.txid) ||
           !Number.isSafeInteger(output.origin.vout) ||
-          output.origin.vout < 1 ||
+          output.origin.vout < 0 ||
           output.origin.vout >= 0xffffffff ||
-          point(output.origin) === point(output)
-        : output.vout < 1) ||
+          point(output.origin) === point(output))) ||
       typeof output.value !== 'string' ||
       !amount.test(output.value) ||
       BigInt(output.value) <= BigInt(0) ||
@@ -485,6 +490,13 @@ export function createCompactDiscovery(
     successorBalance() {
       if (!complete) throw recoveryPending();
       return { ...balance };
+    },
+    async paymentOriginForScript(script: string) {
+      assertCurrent();
+      const source = [...index.found.values()].find(
+        (output) => output.script === script
+      );
+      return source && proof(source, source, assertCurrent);
     },
     async getPaymentSuccessorOrigin(txid: string, vout: number) {
       assertCurrent();

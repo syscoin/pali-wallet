@@ -157,6 +157,7 @@ import type { IKeyringAccountState, INetwork as SdkNetwork } from '@sidhujag/sys
 import { normalizePublicAddress } from '../core/addresses.ts';
 import { canonicalUtxoEndpoint, findUtxoNetwork, getUtxoSdkNetwork, hasUtxoEndpointOverride, isCustomUtxoNetworkId, projectUtxoRegistration, supportsUtxoSoftwareCustody, UTXO_NETWORKS, utxoRegistrationData, type UtxoNetwork, type UtxoNetworkId } from '../core/utxoNetworks.ts';
 import { exactUtxoResponseFetch, openUtxoReadSession, verifySavedUtxoEndpoint, verifyUtxoRegistration } from '../core/utxoReadSession.ts';
+import { walletPaymentReplacement } from '../../../../source/wallet/utxoPaymentReplacementPort.ts';
 import { createOwnedUtxoBlockbookRead } from '../../../../source/wallet/utxoBlockbookReads.ts';
 import type { UtxoActivityContext, UtxoActivitySource } from '../core/utxoActivity.ts';
 import type { UtxoBalance } from '../core/utxoBalanceReader.ts';
@@ -6776,6 +6777,17 @@ export function createKeyringRuntimeFactory(
               compactPaymentStore: dependencies.compactPaymentStore,
               paymentWalletInstance: verifiedIdentity?.pairFingerprint,
               compactHistoryCheckpoint: paymentHistoryCheckpoint(),
+              paymentReplacement(read,check) {
+                const account = state.accounts[accountType][selected.index];
+                if (accountType !== 'HDAccount' || account?.xpub !== xpub || account.paymentProfile !== 'p2mr-hd-v1' ||
+                    account.paymentKeyDerivation !== 'slip27-shrincs-v1') throw new KeyringRuntimeError('NOT_READY');
+                read.authorizeP2MRWatchPage(xpub);
+                for (const page of account.paymentWatchPages ?? []) read.authorizeP2MRWatchPage(page);
+                const privateRead = {...read, withPaymentSuccessorDerivation: <T>(work: () => Promise<T>, current: () => void) =>
+                  withSoftwareSecret('account-change',read.signal,current,work,null,null)};
+                return walletPaymentReplacement(read,network.genesisHash,seed=>ring.derivePaymentSuccessor(privateRead,seed),
+                  ()=>ring.discoverPaymentSuccessorOutputs(privateRead),dependencies.runSentryCrypto,check);
+              },
               paymentWatch: dependencies.paymentWatchStore && paymentSuccessorWatch(dependencies.paymentWatchStore,
                 network.genesisHash,xpub,network.addressNetwork.bech32),
               withPaymentSuccessorDerivation: (work, signal, check) =>

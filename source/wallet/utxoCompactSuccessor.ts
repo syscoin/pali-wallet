@@ -31,7 +31,7 @@ function identity(output: UtxoCompactOutput, instance?: string) {
     !hash.test(output.txid) ||
     !script.test(output.script) ||
     !Number.isInteger(output.vout) ||
-    output.vout < 1 ||
+    output.vout < 0 ||
     output.vout > 0xffffffff
   )
     throw new Error('Invalid compact SYS change output');
