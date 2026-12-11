@@ -178,6 +178,7 @@ export async function openWalletStorage(
       keyringStorage: owned.keyringStorage,
       signedRecords: owned.signedRecords,
       utxoSignedRecords: owned.utxoSignedRecords,
+      paymentHistoryCheckpoint: (wallet: string) => owned.paymentHistoryCheckpoint(wallet),
       sentryNodes: owned.sentryNodes,
       sentryKeys: owned.sentryKeys,
       authGuard: owned.authGuard,
