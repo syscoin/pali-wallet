@@ -97,6 +97,7 @@ export function createNativeUtxoSend(
   collateral: ReturnType<typeof createNativeSentryCollateral> | null,
   authorization: Readonly<{
     compactPaymentStore?: UtxoCompactStore;
+    compactHistoryCheckpoint?: import('../../../../source/wallet/utxoCompactDiscovery.ts').CompactHistoryCheckpointStore;
     paymentWalletInstance?: string;
     paymentWatch?: PaymentSuccessorWatch;
     withPaymentSuccessorDerivation?<T>(work: () => Promise<T>, signal: AbortSignal, guard: () => void): Promise<T>;
@@ -224,6 +225,7 @@ export function createNativeUtxoSend(
     const read = createOwnedUtxoBlockbookRead(
       {
         kind: 'wallet',
+        compactHistoryCheckpoint: authorization.compactHistoryCheckpoint,
         address: scope.account.address,
         xpub: scope.account.xpub,
         url: scope.network.url,

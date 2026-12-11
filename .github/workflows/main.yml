@@ -178,6 +178,9 @@ jobs:
         run: yarn build:chrome
       - name: Verify installed Chromium sandbox helper
         run: bash .github/scripts/configure-chromium-sandbox.sh
+      - name: Resume restored SYS Send Max after a Chromium restart
+        if: matrix.shard == 1
+        run: node --test scripts/shrincs-dev/chrome-compact-recovery.test.mjs
       - name: Verify fresh and restored native frame custody
         if: matrix.shard == 1
         run: node --import ./apps/mobile/scripts/register-shared-test-dependencies.mjs apps/mobile/tests/privateFreshHost.live.ts

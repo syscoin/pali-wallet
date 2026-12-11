@@ -24,6 +24,7 @@ import {
 import {
   createCompactDiscovery,
   type VerifiedCompactOutput,
+  type CompactHistoryCheckpointStore,
 } from './utxoCompactDiscovery.ts';
 import { fetchUtxoRead } from './utxoReadRetry.ts';
 
@@ -33,6 +34,7 @@ export type UtxoBlockbookReadScope =
   | Readonly<{ assetGuid: string; kind: 'asset'; url: string }>
   | Readonly<{
       address: string;
+      compactHistoryCheckpoint?: CompactHistoryCheckpointStore;
       kind: 'wallet';
       paymentNetwork?: SentryNetwork;
       reuseAddressDiscovery?: true;
@@ -327,7 +329,8 @@ export function createOwnedUtxoBlockbookRead(
             base,
             network.genesisHash,
             scope.kind === 'wallet' && scope.xpub,
-          ])
+          ]),
+          scope.kind === 'wallet' ? scope.compactHistoryCheckpoint : undefined
         )
       : undefined;
   let quotedFunding: ReadonlyMap<string, unknown> | undefined;
@@ -354,6 +357,7 @@ export function createOwnedUtxoBlockbookRead(
     paymentSuccessorAddresses: () => compact?.paymentSuccessorAddresses() ?? [],
     paymentSuccessors: () => compact?.paymentSuccessors() ?? [],
     compactDiscoveryPending: () => compact?.compactDiscoveryPending() ?? false,
+    canContinueCompactSweep: () => compact?.canContinueCompactSweep() ?? false,
     successorBalance: () =>
       compact?.successorBalance() ?? {
         confirmedUnits: '0',

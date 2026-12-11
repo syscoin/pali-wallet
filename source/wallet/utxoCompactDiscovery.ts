@@ -3,6 +3,14 @@ import { sentryP2MRAddress } from '@sidhujag/sysweb3-sentry/p2mr';
 import { Transaction } from 'bitcoinjs-lib';
 import { Buffer } from 'buffer';
 
+import {
+  checkpointHash,
+  parseHistoryCheckpoint,
+  serializeHistoryCheckpoint,
+  type CompactHistoryCheckpointStore,
+} from './utxoCompactCheckpoint.ts';
+export type { CompactHistoryCheckpointStore } from './utxoCompactCheckpoint.ts';
+
 import type { UtxoCompactOutput } from './utxoCompactSuccessor.ts';
 
 export type VerifiedCompactOutput = UtxoCompactOutput &
@@ -30,6 +38,12 @@ type HistoryIndex = {
     { head: string; next: number; pair?: readonly string[] }
   >;
   found: Map<string, VerifiedCompactOutput>;
+  lastSaved?: string;
+  pendingOrigins: Map<string, number>;
+  restored?: boolean;
+  resumed?: boolean;
+  savedCursors: Map<string, { head: string; next: number }>;
+  savedVisits: Set<string>;
   scan?: Promise<void>;
   seen: Set<string>;
   settled: Set<string>;
@@ -45,6 +59,9 @@ function historyIndex(key: string) {
   const index = indexes.get(key) ?? {
     seen: new Set<string>(),
     found: new Map(),
+    pendingOrigins: new Map<string, number>(),
+    savedCursors: new Map(),
+    savedVisits: new Set<string>(),
     cursors: new Map(),
     checked: new Set<string>(),
     settled: new Set<string>(),
@@ -115,10 +132,15 @@ export function createCompactDiscovery(
   fetchJson: JsonRead,
   assertCurrent: () => void,
   checkedTip: () => Promise<{ hash: string; height: number } | undefined>,
-  scopeKey: string
+  scopeKey: string,
+  checkpoint?: CompactHistoryCheckpointStore
 ) {
-  const index = historyIndex(scopeKey);
+  const scope = checkpointHash(
+    JSON.stringify(['sys-payment-history-v1', genesis, hrp, scopeKey])
+  );
+  const index = historyIndex(scope);
   let complete = false;
+  let continueSweep = false;
   let started = false;
   let available = new Map<string, VerifiedCompactOutput>();
   let balance = { confirmedUnits: '0', pendingDeltaUnits: '0' };
@@ -332,6 +354,122 @@ export function createCompactDiscovery(
     return outputs;
   }
 
+  function resetProgress() {
+    index.seen.clear();
+    index.found.clear();
+    index.checked.clear();
+    index.cursors.clear();
+    index.settled.clear();
+    index.lastSaved = undefined;
+    index.resumed = false;
+    index.pendingOrigins.clear();
+    index.savedCursors.clear();
+    index.savedVisits.clear();
+  }
+
+  async function restoreProgress(
+    tip: { hash: string; height: number },
+    check: () => void
+  ) {
+    if (!checkpoint || index.restored) return;
+    if (index.tip) {
+      index.restored = true;
+      return;
+    }
+    let raw: string | undefined;
+    try {
+      raw = await checkpoint.load(scope);
+    } catch {
+      check();
+      return;
+    }
+    check();
+    const stored = parseHistoryCheckpoint(raw, scope);
+    if (
+      stored &&
+      stored.tip.height <= tip.height &&
+      (stored.tip.height === tip.height
+        ? stored.tip.hash === tip.hash
+        : (await read('/api/v2/block-index/' + stored.tip.height))
+            ?.blockHash === stored.tip.hash)
+    ) {
+      check();
+      index.resumed = true;
+      index.seen = new Set(stored.negatives);
+      index.pendingOrigins = new Map(stored.origins);
+      // The public candidates still need the actual parent and wallet derivation.
+      for (const txid of index.pendingOrigins.keys()) index.seen.delete(txid);
+      index.savedCursors = new Map(
+        stored.cursors.map(([path, head, next]) => [path, { head, next }])
+      );
+      index.savedVisits = new Set(
+        stored.tip.hash === tip.hash ? stored.visited : []
+      );
+      index.lastSaved = raw!.slice(0, 64);
+    }
+    check();
+    index.restored = true;
+  }
+
+  async function saveProgress(check: () => void) {
+    if (!checkpoint || !index.tip) return;
+    const origins = new Map(index.pendingOrigins);
+    for (const o of index.found.values()) origins.set(o.txid, o.vout);
+    const cursors = new Map(index.savedCursors);
+    for (const [path, cursor] of index.cursors)
+      cursors.set(checkpointHash(path), cursor);
+    const visited = new Set<string>();
+    for (const path of index.checked) visited.add(checkpointHash(path));
+    const raw = serializeHistoryCheckpoint({
+      version: 1,
+      scope,
+      tip: index.tip,
+      negatives: [...index.seen].filter((txid) => !origins.has(txid)),
+      origins: [...origins],
+      cursors: [...cursors].map(([path, cursor]) => [
+        path,
+        cursor.head,
+        cursor.next,
+      ]),
+      visited: [...visited],
+    });
+    if (raw.slice(0, 64) === index.lastSaved) return;
+    check();
+    try {
+      await checkpoint.save(scope, raw);
+    } catch {
+      check();
+      return;
+    }
+    check();
+    index.lastSaved = raw.slice(0, 64);
+  }
+
+  async function verifyMarker(
+    hex: string,
+    tx: Transaction,
+    txid: string,
+    vout: number,
+    derive: Derive,
+    check: () => void
+  ) {
+    const found = await derive(hex, vout);
+    check();
+    if (!found) return;
+    validate(found);
+    if (
+      found.origin ||
+      found.txid !== txid ||
+      found.vout !== vout ||
+      found.value !== String(tx.outs[vout]!.value) ||
+      found.script !== Buffer.from(tx.outs[vout]!.script).toString('hex')
+    )
+      throw Error('SYS successor output mismatch');
+    index.found.set(point(found), Object.freeze({ ...found }));
+    index.pendingOrigins.delete(txid);
+    return found;
+  }
+
   return {
     paymentSuccessorAddresses() {
       if (!complete) throw recoveryPending();
@@ -343,6 +481,7 @@ export function createCompactDiscovery(
     },
     paymentSuccessors: () => Array.from(available.values()),
     compactDiscoveryPending: () => started && !complete,
+    canContinueCompactSweep: () => continueSweep,
     successorBalance() {
       if (!complete) throw recoveryPending();
       return { ...balance };
@@ -435,6 +574,7 @@ export function createCompactDiscovery(
       };
       check();
       started = true;
+      continueSweep = false;
       // A balance poll and a quote can open together. Each keeps its own guard
       // and never publishes or advances another borrower's unfinished scan.
       const previous = index.scan;
@@ -449,18 +589,40 @@ export function createCompactDiscovery(
         check();
         if (!tip)
           throw Error('Public SYS change requires the active indexed network');
+        await restoreProgress(tip, check);
+        check();
         if (index.tip && index.tip.hash !== tip.hash) {
           const previous = await read(
             '/api/v2/block-index/' + index.tip.height
           );
           check();
           if (previous?.blockHash !== index.tip.hash) {
-            index.cursors.clear();
-            index.checked.clear();
-            index.settled.clear();
+            resetProgress();
           }
         }
         index.tip = tip;
+        // Saved positive outpoints get no ownership or signing privileges from
+        // storage. Recheck the raw transaction and derive under this wallet.
+        let replayed = 0;
+        for (const [txid, expected] of index.pendingOrigins) {
+          if (replayed === 32) break;
+          ++replayed;
+          const detail = await read('/api/v2/tx/' + txid);
+          check();
+          if (!detail) {
+            resetProgress();
+            break;
+          }
+          const tx = rawTransaction(detail, txid);
+          if (
+            markerVout(tx, genesis) !== expected ||
+            !(await verifyMarker(detail.hex, tx, txid, expected, derive, check))
+          ) {
+            resetProgress();
+            break;
+          }
+          index.seen.add(txid);
+        }
         let detailBudget = 32,
           pageBudget = 64;
         complete = false;
@@ -474,10 +636,24 @@ export function createCompactDiscovery(
           ])
         );
         for (const path of addresses.keys()) paths.add(path);
+        // A cold restart must check page heads again even when a saved cursor is
+        // complete. Prioritize unfinished paths so a worker budget cannot starve them.
+        const unfinished: string[] = [],
+          earlier: string[] = [];
         for (const path of paths) {
+          (index.savedVisits.has(checkpointHash(path))
+            ? earlier
+            : unfinished
+          ).push(path);
+        }
+        const previouslyChecked = index.checked.size;
+        const ordered = new Set([...unfinished, ...earlier]);
+        for (const path of ordered) {
           if (index.checked.has(path)) continue;
+          const pathHash = checkpointHash(path);
+          const saved = index.savedCursors.get(pathHash);
           let page = 1,
-            cursor = index.cursors.get(path);
+            cursor = index.cursors.get(path) ?? saved;
           while (pageBudget > 0) {
             --pageBudget;
             const summary = await read(
@@ -492,7 +668,7 @@ export function createCompactDiscovery(
               (summary.txids === undefined ||
                 (Array.isArray(summary.txids) && !summary.txids.length))
             ) {
-              index.cursors.set(path, { head: '', next: 0 });
+              index.cursors.set(path, { head: checkpointHash(''), next: 0 });
               index.checked.add(path);
               break;
             }
@@ -510,14 +686,25 @@ export function createCompactDiscovery(
             )
               throw new HistoryUnavailable('Invalid SYS successor history');
             if (page === 1) {
-              const head =
+              const head = checkpointHash(
                 summary.txids.join(',') +
-                ':' +
-                summary.totalPages +
-                ':' +
-                summary.txs +
-                ':' +
-                summary.unconfirmedTxs;
+                  ':' +
+                  summary.totalPages +
+                  ':' +
+                  summary.txs +
+                  ':' +
+                  summary.unconfirmedTxs
+              );
+              if (cursor?.head === head && cursor === saved) {
+                cursor = {
+                  ...cursor,
+                  ...(summary.totalPages === 1 &&
+                    summary.txids.length === 2 && { pair: [...summary.txids] }),
+                };
+                if (summary.totalPages >= 0 && cursor.next > summary.totalPages)
+                  cursor.next = 1;
+                index.cursors.set(path, cursor);
+              }
               if (cursor?.head === head && !cursor.next) {
                 index.checked.add(path);
                 break;
@@ -547,22 +734,18 @@ export function createCompactDiscovery(
               const tx = rawTransaction(detail, txid);
               const vout = markerVout(tx, genesis);
               if (vout !== undefined) {
-                const found = await derive(detail.hex, vout);
-                check();
+                const found = await verifyMarker(
+                  detail.hex,
+                  tx,
+                  txid,
+                  vout,
+                  derive,
+                  check
+                );
                 if (found) {
-                  validate(found);
-                  if (
-                    found.origin ||
-                    found.txid !== txid ||
-                    found.vout !== vout ||
-                    found.value !== String(tx.outs[vout]!.value) ||
-                    found.script !==
-                      Buffer.from(tx.outs[vout]!.script).toString('hex')
-                  )
-                    throw Error('SYS successor output mismatch');
-                  index.found.set(point(found), Object.freeze({ ...found }));
                   const path = '/api/v2/address/' + found.address;
                   paths.add(path);
+                  ordered.add(path);
                   addresses.set(path, found.address);
                 }
               }
@@ -589,9 +772,24 @@ export function createCompactDiscovery(
           }
           if (!pageBudget) break;
         }
-        complete = Array.from(paths).every((path) => index.checked.has(path));
-        if (complete) index.checked.clear();
-        return await refreshOutputs(check);
+        complete =
+          !index.pendingOrigins.size &&
+          Array.from(paths).every((path) => index.checked.has(path));
+        if (complete) {
+          index.checked.clear();
+          index.savedVisits.clear();
+        }
+        const outputs = await refreshOutputs(check);
+        // A cold worker can finish rechecking positive parents and heads in a
+        // further slices within the caller's MAX time budget.
+        continueSweep =
+          !complete &&
+          index.resumed === true &&
+          (replayed > 0 ||
+            index.checked.size > previouslyChecked ||
+            detailBudget < 32);
+        await saveProgress(check);
+        return outputs;
       } catch (error) {
         check();
         if (!(error instanceof HistoryUnavailable)) throw error;
@@ -612,14 +810,21 @@ export function completePaymentHistoryForSweep<
   T extends Pick<
     ReturnType<typeof createCompactDiscovery>,
     'discoverCompactOutputs' | 'compactDiscoveryPending'
-  >
+  > & { canContinueCompactSweep?: () => boolean }
 >(read: T) {
   return {
     ...read,
     async discoverCompactOutputs(derive: Derive, guard?: () => void) {
-      const outputs = await read.discoverCompactOutputs(derive, guard);
-      if (read.compactDiscoveryPending()) throw recoveryPending();
-      return outputs;
+      // Do not truncate a restored wallet at a fixed number of positive
+      // origins. Each slice has its own work limits and shares the read's byte budget.
+      const deadline = Date.now() + 12000;
+      do {
+        const outputs = await read.discoverCompactOutputs(derive, guard);
+        if (!read.compactDiscoveryPending()) return outputs;
+        if (!read.canContinueCompactSweep?.()) break;
+        guard?.();
+      } while (Date.now() < deadline);
+      throw recoveryPending();
     },
   };
 }

@@ -757,6 +757,7 @@ export function createKeyringRuntimeFactory(
         let recoveryRetirement: Promise<string> | null = null;
         let authenticatedPair: string | null = null;
         let verifiedIdentity: WalletIdentityRead | null = null;
+        const paymentHistoryCheckpoint = () => verifiedIdentity ? storage.paymentHistoryCheckpoint?.(verifiedIdentity.pairFingerprint) : undefined;
         let connectionWalletBinding: string | null = null;
         let connectionNetworkId: string | null = null;
         let connectionNetwork: SdkNetwork | null = null;
@@ -2562,7 +2563,7 @@ export function createKeyringRuntimeFactory(
                         !previous || !dependencies.utxoFetch || !utxoRecords) throw new KeyringRuntimeError('NOT_READY');
                     if (paymentNetwork !== 'regtest' && (selected.type !== 'HDAccount' || !isMnemonicPaymentAccount(previous)))
                       throw new KeyringRuntimeError('NOT_READY');
-                    const read = createOwnedUtxoBlockbookRead({kind: 'wallet', url: network.endpoint,
+                    const read = createOwnedUtxoBlockbookRead({kind: 'wallet', compactHistoryCheckpoint: paymentHistoryCheckpoint(), url: network.endpoint,
                       xpub: previous.xpub, address: previous.address, paymentNetwork}, cancellation.signal, guard, dependencies.utxoFetch);
                     await read.assertP2MRPaymentActive(network.genesisHash);
                     const next = await withSoftwareSecret('account-change', cancellation.signal, guard, async () => {
@@ -2590,7 +2591,7 @@ export function createKeyringRuntimeFactory(
                     guard(); publishAccounts(next);
                     if (paymentNetwork !== 'regtest' && dependencies.paymentWatchStore) {
                       const account = state.accounts[selected.type][selected.index]!;
-                      const owned = createOwnedUtxoBlockbookRead({ kind: 'wallet', url: network.endpoint, xpub: account.xpub,
+                      const owned = createOwnedUtxoBlockbookRead({ kind: 'wallet', compactHistoryCheckpoint: paymentHistoryCheckpoint(), url: network.endpoint, xpub: account.xpub,
                         address: account.address, paymentNetwork }, cancellation.signal, guard, dependencies.utxoFetch);
                       const watch = paymentSuccessorWatch(dependencies.paymentWatchStore, network.genesisHash, account.xpub, network.addressNetwork.bech32);
                       await withPaymentWatchPages(async () => {
@@ -6429,7 +6430,7 @@ export function createKeyringRuntimeFactory(
             if (hasUtxoEndpointOverride(network))
               await verifySavedUtxoEndpoint(network, { fetch: dependencies.utxoFetch, timeoutMs: 10_000 }, signal, check);
             check();
-            const transport = createOwnedUtxoBlockbookRead({ kind: 'wallet', url: sdkNetwork.url,
+            const transport = createOwnedUtxoBlockbookRead({ kind: 'wallet', compactHistoryCheckpoint: paymentHistoryCheckpoint(), url: sdkNetwork.url,
               address: selected.address, xpub, paymentNetwork: p2mrPaymentNetwork(network), reuseAddressDiscovery: true },
               signal, check, dependencies.utxoFetch);
             const read = Object.freeze({ ...transport, ...utxoRecords.addressDiscovery({
@@ -6491,7 +6492,7 @@ export function createKeyringRuntimeFactory(
               (async (request: AbortSignal, assertCurrent: () => void) => {
                 const guard = () => { check(); assertCurrent(); if (request.aborted) throw new KeyringRuntimeError('CANCELLED'); };
                 guard();
-                const owned = createOwnedUtxoBlockbookRead({kind: 'wallet', url: network.endpoint,
+                const owned = createOwnedUtxoBlockbookRead({kind: 'wallet', compactHistoryCheckpoint: paymentHistoryCheckpoint(), url: network.endpoint,
                   xpub: identifier, address, paymentNetwork}, request, guard, dependencies.utxoFetch!);
                 for (const descriptor of account.paymentWatchPages ?? []) owned.authorizeP2MRWatchPage(descriptor);
                 await owned.discoverCompactOutputs((hex,vout) => watch.lookup(hex,vout,guard),guard);
@@ -6544,7 +6545,7 @@ export function createKeyringRuntimeFactory(
               if (account.paymentProfile === 'p2mr-hd-v1' && dependencies.utxoFetch && utxoRecords) {
                 const paymentNetwork = p2mrPaymentNetwork(network);
                 if (!paymentNetwork) throw new KeyringRuntimeError('NOT_READY');
-                const owned = createOwnedUtxoBlockbookRead({kind: 'wallet', url: network.endpoint, xpub, address, paymentNetwork},
+                const owned = createOwnedUtxoBlockbookRead({kind: 'wallet', compactHistoryCheckpoint: paymentHistoryCheckpoint(), url: network.endpoint, xpub, address, paymentNetwork},
                   controller.signal, guard, dependencies.utxoFetch);
                 const journal = utxoRecords.addressDiscovery({keyring: transactionRecordKeyring(keyring, guard), assertCurrent: guard},
                   {chainId: network.chainId, slip44: network.slip44, genesisHash: network.genesisHash, account: {id:index, type, xpub}});
@@ -6774,6 +6775,7 @@ export function createKeyringRuntimeFactory(
               { keyring: transactionRecordKeyring(ring, guard), assertCurrent: guard }, ring.syscoinTransaction, utxoRecords, dependencies.utxoFetch!, ring.getAddress, collateral, {
               compactPaymentStore: dependencies.compactPaymentStore,
               paymentWalletInstance: verifiedIdentity?.pairFingerprint,
+              compactHistoryCheckpoint: paymentHistoryCheckpoint(),
               paymentWatch: dependencies.paymentWatchStore && paymentSuccessorWatch(dependencies.paymentWatchStore,
                 network.genesisHash,xpub,network.addressNetwork.bech32),
               withPaymentSuccessorDerivation: (work, signal, check) =>

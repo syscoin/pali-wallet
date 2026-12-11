@@ -50,10 +50,13 @@ function fixture(name: string) {
     if (path.startsWith('/api/v2/utxo/'))
       return funds.get(path.slice('/api/v2/utxo/'.length)) ?? [];
     const ids = history.get(path.split('?')[0]) ?? [];
+    const page = Number(
+      new URLSearchParams(path.split('?')[1]).get('page') ?? 1
+    );
     return {
-      page: 1,
-      totalPages: 1,
-      txids: ids,
+      page,
+      totalPages: Math.max(1, Math.ceil(ids.length / 100)),
+      txids: ids.slice((page - 1) * 100, page * 100),
       txs: ids.length,
       unconfirmedTxs: 0,
     };
@@ -368,4 +371,213 @@ it('recovers later refunds to a spent change address, including vout zero and du
   await restored.discoverCompactOutputs(derive);
   expect(restored.paymentSuccessors()).toEqual(reopened.paymentSuccessors());
   expect(restored.paymentSuccessorAddresses()).toEqual([address]);
+});
+
+// Fill the in-memory cache past its limit to exercise the real cold-load path.
+function forgetMemory() {
+  for (let i = 0; i < 9; i++)
+    createCompactDiscovery(
+      genesis,
+      'tsys',
+      () => [],
+      async () => undefined,
+      guard,
+      async () => undefined,
+      'checkpoint-eviction-' + i
+    );
+}
+function durableFixture(scope: string) {
+  const f = fixture(scope);
+  const rows = new Map<string, string>();
+  const store = {
+    load: jest.fn(async (key: string) => rows.get(key)),
+    save: jest.fn(async (key: string, value: string) => {
+      rows.set(key, value);
+    }),
+  };
+  let tip = hash;
+  const open = (paths: string[] = ['descriptor'], key = scope) =>
+    createCompactDiscovery(
+      genesis,
+      'tsys',
+      () => paths,
+      f.read,
+      guard,
+      async () => ({ height: 15, hash: tip }),
+      key,
+      store
+    );
+  return {
+    ...f,
+    store,
+    rows,
+    open,
+    tip: (v: string) => {
+      tip = v;
+      f.setHash(v);
+    },
+  };
+}
+
+it('resumes a 90-transaction restore through cold worker restarts and reconstructs owned markers from actual bytes', async () => {
+  const f = durableFixture('durable');
+  const txs = Array.from({ length: 90 }, (_, i) => transaction(i + 1));
+  for (const { tx } of txs) f.detail(tx);
+  const early = txs[1]!,
+    last = txs[89]!;
+  const cache = new Map([early, last].map((o) => [o.tx.toHex(), o.output]));
+  const derive = jest.fn(async (hex: string) => cache.get(hex));
+  f.history.set(
+    '/api/v2/xpub/descriptor',
+    txs.map((o) => o.output.txid)
+  );
+  f.unspent(last.output);
+  const first = f.open();
+  expect(await first.discoverCompactOutputs(derive)).toEqual([]);
+  expect(first.compactDiscoveryPending()).toBe(true);
+  expect(f.store.save).toHaveBeenCalledTimes(1);
+  const [key, payload] = [...f.rows.entries()][0]!;
+  expect(key).toMatch(/^[a-f0-9]{64}$/);
+  for (const value of [
+    early.output.publicKey,
+    early.output.address,
+    early.output.script,
+    early.tx.toHex(),
+    'descriptor',
+  ])
+    expect(payload).not.toContain(value);
+  forgetMemory();
+  f.read.mockClear();
+  derive.mockClear();
+  const second = f.open();
+  await second.discoverCompactOutputs(derive);
+  expect(second.compactDiscoveryPending()).toBe(true);
+  expect(derive).toHaveBeenCalledWith(early.tx.toHex(), 1);
+  expect(f.read).not.toHaveBeenCalledWith('/api/v2/tx/' + txs[0]!.output.txid);
+  forgetMemory();
+  const third = f.open();
+  expect(
+    await completePaymentHistoryForSweep(third).discoverCompactOutputs(derive)
+  ).toHaveLength(1);
+  expect(third.successorBalance().confirmedUnits).toBe('50');
+  expect(third.paymentSuccessors()).toEqual([last.output]);
+  forgetMemory();
+  f.read.mockClear();
+  const reopened = f.open();
+  // Even a complete checkpoint cannot publish a stale head or stale UTXO balance.
+  const next = transaction(100);
+  f.detail(next.tx);
+  cache.set(next.tx.toHex(), next.output);
+  f.unspent(next.output);
+  f.history.set('/api/v2/xpub/descriptor', [
+    next.output.txid,
+    ...txs.map((o) => o.output.txid),
+  ]);
+  await reopened.discoverCompactOutputs(derive);
+  expect(reopened.successorBalance().confirmedUnits).toBe('100');
+  expect(f.read).toHaveBeenCalledWith('/api/v2/utxo/' + last.output.address);
+});
+
+it('does not accept a corrupt, cross-account, foreign-key or displaced checkpoint as ownership', async () => {
+  const f = durableFixture('invalidates');
+  const row = transaction(95);
+  f.detail(row.tx);
+  f.unspent(row.output);
+  f.history.set('/api/v2/xpub/descriptor', [row.output.txid]);
+  await f.open().discoverCompactOutputs(async () => row.output);
+  const [key, valid] = [...f.rows.entries()][0]!;
+  for (const mode of ['corrupt', 'other-account', 'other-key', 'reorg']) {
+    forgetMemory();
+    f.read.mockClear();
+    f.store.load.mockImplementationOnce(async () =>
+      mode === 'corrupt' ? valid.slice(0, -1) : valid
+    );
+    if (mode === 'reorg') f.tip('aa'.repeat(32));
+    const owned = mode !== 'other-key';
+    const derive = jest.fn(async () => (owned ? row.output : undefined));
+    const reader = f.open(
+      ['descriptor'],
+      mode === 'other-account' ? 'unrelated' : 'invalidates'
+    );
+    await reader.discoverCompactOutputs(derive);
+    expect(reader.paymentSuccessors()).toHaveLength(owned ? 1 : 0);
+    expect(derive).toHaveBeenCalledWith(row.tx.toHex(), 1);
+    expect(f.read).toHaveBeenCalledWith(
+      '/api/v2/xpub/descriptor?details=txids&page=1&pageSize=100'
+    );
+    expect(f.store.load).toHaveBeenLastCalledWith(
+      mode === 'other-account' ? expect.not.stringMatching(key) : key
+    );
+  }
+});
+
+it('completes a cold MAX with more than one replay slice of owned marker origins and 64 history paths', async () => {
+  const f = durableFixture('positive-replay');
+  const txs = Array.from({ length: 140 }, (_, i) => transaction(i + 1));
+  const byHex = new Map(txs.map((o) => [o.tx.toHex(), o.output]));
+  const derive = async (hex: string) => byHex.get(hex);
+  for (const { tx } of txs) f.detail(tx);
+  f.history.set(
+    '/api/v2/xpub/descriptor',
+    txs.map((o) => o.output.txid)
+  );
+  f.unspent(txs[139]!.output);
+  for (let i = 0; i < 12; i++) {
+    const r = f.open();
+    await r.discoverCompactOutputs(derive);
+    if (!r.compactDiscoveryPending()) break;
+  }
+  forgetMemory();
+  const after = f.open();
+  expect(
+    await completePaymentHistoryForSweep(after).discoverCompactOutputs(derive)
+  ).toHaveLength(1);
+  expect(after.paymentSuccessorAddresses()).toHaveLength(140);
+  expect(after.successorBalance().confirmedUnits).toBe('50');
+});
+
+it('drops saved positions and orphaned marker hints when the saved block is displaced', async () => {
+  const f = durableFixture('orphan-checkpoint');
+  const old = transaction(10),
+    onFork = transaction(20);
+  for (const { tx } of [old, onFork]) f.detail(tx);
+  f.history.set('/api/v2/xpub/descriptor', [old.output.txid]);
+  f.unspent(old.output);
+  const byHex = new Map([old, onFork].map((o) => [o.tx.toHex(), o.output]));
+  const derive = jest.fn(async (hex: string) => byHex.get(hex));
+  await f.open().discoverCompactOutputs(derive);
+  forgetMemory();
+  f.read.mockClear();
+  derive.mockClear();
+  f.history.set('/api/v2/xpub/descriptor', [onFork.output.txid]);
+  f.tip('bc'.repeat(32));
+  f.unspent(onFork.output);
+  const after = f.open();
+  await after.discoverCompactOutputs(derive);
+  expect(after.paymentSuccessors()).toEqual([onFork.output]);
+  expect(after.paymentSuccessorAddresses()).toEqual([onFork.output.address]);
+  expect(derive).not.toHaveBeenCalledWith(old.tx.toHex(), 1);
+  expect(f.read).not.toHaveBeenCalledWith('/api/v2/utxo/' + old.output.address);
+});
+
+it('keeps coherent in-memory progress when persistence is unavailable', async () => {
+  const f = durableFixture('unavailable-store');
+  f.store.load.mockRejectedValue(Error('storage offline'));
+  f.store.save.mockRejectedValue(Error('storage offline'));
+  const txs = Array.from({ length: 33 }, (_, i) => transaction(i + 1));
+  for (const { tx } of txs) f.detail(tx);
+  f.history.set(
+    '/api/v2/xpub/descriptor',
+    txs.map((o) => o.output.txid)
+  );
+  const last = txs[32]!;
+  f.unspent(last.output);
+  const derive = async (hex: string) =>
+    hex === last.tx.toHex() ? last.output : undefined;
+  const first = f.open();
+  await first.discoverCompactOutputs(derive);
+  expect(first.compactDiscoveryPending()).toBe(true);
+  const next = f.open();
+  await next.discoverCompactOutputs(derive);
+  expect(next.paymentSuccessors()).toEqual([last.output]);
 });

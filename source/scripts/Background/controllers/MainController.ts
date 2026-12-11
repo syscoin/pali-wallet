@@ -250,6 +250,10 @@ import {
 } from '../../../wallet/utxoBlockbookReads';
 import { completePaymentHistoryForSweep } from '../../../wallet/utxoCompactDiscovery';
 import {
+  COMPACT_HISTORY_STORAGE_PREFIX,
+  extensionCompactHistoryCheckpointStore,
+} from '../../../wallet/utxoCompactHistoryStorage';
+import {
   bindPaymentSuccessorReservation,
   capturePaymentSuccessorPreview,
   recordSignedPaymentSuccessor,
@@ -750,7 +754,7 @@ type CompactPaymentReview = Readonly<{
   successor?: UtxoCompactOutput;
 }>;
 
-async function compactSendJournal(check: () => void) {
+async function localPaymentWalletId(check: () => void) {
   check();
   // A phrase restore provisions a fresh vault salt. A normal lock and reopen keeps it.
   const keys = await chromeStorage
@@ -758,9 +762,15 @@ async function compactSendJournal(check: () => void) {
     .catch(() => undefined);
   check();
   if (typeof keys?.salt === 'string' && /^[0-9a-f]{32}$/.test(keys.salt))
+    return keys.salt as string;
+}
+
+async function compactSendJournal(check: () => void) {
+  const walletId = await localPaymentWalletId(check);
+  if (walletId)
     return utxoCompactSuccessorJournal(
       extensionUtxoCompactSuccessorStore(globalThis.indexedDB),
-      keys.salt
+      walletId
     );
 }
 
@@ -1063,6 +1073,7 @@ class MainController {
             key.startsWith('sysweb3-vault-') ||
             key.startsWith(EVM_SIGNED_RECORD_PREFIX) ||
             key.startsWith(UTXO_SIGNED_RECORD_PREFIX) ||
+            key.startsWith(COMPACT_HISTORY_STORAGE_PREFIX) ||
             key.startsWith('pali-slh-dsa-state:') ||
             key.startsWith('sentry-operator-v1:') ||
             key.startsWith('sentry-settings-v1:') ||
@@ -14595,7 +14606,8 @@ class MainController {
         check();
         return project(read);
       },
-      signal
+      signal,
+      true
     );
   }
 
@@ -14605,14 +14617,32 @@ class MainController {
     operation: (
       read: ReturnType<typeof createOwnedUtxoBlockbookRead>
     ) => Promise<T>,
-    approvalSignal?: AbortSignal
+    approvalSignal?: AbortSignal,
+    persistPaymentHistory = false
   ): Promise<T> {
     return this.withUtxoReadOwner(
       assertCurrent,
       (signal) =>
         withWalletBackend(scope.url, async () => {
+          const compactWallet =
+            persistPaymentHistory &&
+            scope.kind === 'wallet' &&
+            scope.xpub.startsWith('p2mrw1:') &&
+            (scope.paymentNetwork === 'mainnet' ||
+              scope.paymentNetwork === 'testnet');
+          const walletId =
+            compactWallet && (await localPaymentWalletId(assertCurrent));
           const read = createOwnedUtxoBlockbookRead(
-            scope,
+            scope.kind === 'wallet' && walletId
+              ? {
+                  ...scope,
+                  compactHistoryCheckpoint:
+                    extensionCompactHistoryCheckpointStore(
+                      chromeStorage,
+                      walletId
+                    ),
+                }
+              : scope,
             signal,
             assertCurrent,
             globalThis.fetch.bind(globalThis)
@@ -14918,7 +14948,8 @@ class MainController {
               })
             );
           },
-          approvalSignal ?? readSignal
+          approvalSignal ?? readSignal,
+          !authority
         ),
     };
   }
