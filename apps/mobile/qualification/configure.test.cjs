@@ -61,6 +61,13 @@ test('qualification configuration is explicit, isolated, and preserves the produ
     assert.notEqual(run().status, 0);
     assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).main, 'index.ts');
     fs.writeFileSync(path.join(root, 'node_modules/@sidhujag/sysweb3-keyring/package.json'), JSON.stringify({ name: '@sidhujag/sysweb3-keyring', version: keyringVersion }));
+    const originalApp = fs.readFileSync(path.join(root, 'app.json'));
+    const originalPackage = fs.readFileSync(path.join(root, 'package.json'));
+    assert.notEqual(run({ PALI_PAYMENT_HISTORY_QUALIFICATION: '1', PALI_NATIVE_HTTP_QUALIFICATION: '1' }).status, 0);
+    assert.equal(run({ PALI_PAYMENT_HISTORY_QUALIFICATION: '1' }).status, 0);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).main, 'qualification/payment-history-restart.native.tsx');
+    fs.writeFileSync(path.join(root, 'app.json'), originalApp);
+    fs.writeFileSync(path.join(root, 'package.json'), originalPackage);
     assert.equal(run().status, 0);
     const receipt = JSON.parse(fs.readFileSync(path.join(root, '.native-qualification.json')));
     assert.equal(receipt.keyringVersion, keyringVersion);

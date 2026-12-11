@@ -32,6 +32,10 @@ const httpEnabled = process.env.PALI_NATIVE_HTTP_QUALIFICATION === '1';
 const fullSlhEnabled = process.env.PALI_NATIVE_FULL_SLH_QUALIFICATION === '1';
 if (process.env.PALI_NATIVE_FULL_SLH_QUALIFICATION !== undefined && !['0', '1'].includes(process.env.PALI_NATIVE_FULL_SLH_QUALIFICATION))
   throw Error('Full SLH qualification requires an explicit boolean mode');
+const paymentHistory = process.env.PALI_PAYMENT_HISTORY_QUALIFICATION;
+if (paymentHistory !== undefined && !['0', '1'].includes(paymentHistory) ||
+    paymentHistory === '1' && (httpEnabled || fullSlhEnabled || physicalScenario !== undefined))
+  throw Error('Payment history qualification requires its own emulator/simulator build');
 let fullSlh;
 if (fullSlhEnabled) {
   if (httpEnabled || physicalScenario !== undefined && physicalScenario !== 'full_slh' ||
@@ -83,7 +87,7 @@ const receipt = {
     .digest('hex'),
   originalMain: pkg.main,
   identifier: 'com.paliwallet.qualification',
-  qualificationEntry: 'qualification/index.tsx',
+  qualificationEntry: paymentHistory === '1' ? 'qualification/payment-history-restart.native.tsx' : 'qualification/index.tsx',
   keyringVersion: sdk.version,
   ...(sdk.quickCryptoIdentity ? { quickCryptoIdentity: sdk.quickCryptoIdentity } : {}),
   ...(walletConnectIdentity ? { walletConnectIdentity } : {}),

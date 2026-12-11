@@ -1595,6 +1595,7 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   const compactPaymentStore = store('compact'), paymentWatchStore = store('public');
   let change: InstanceType<typeof bitcoin.Transaction> | undefined;
   let changeAddress = '';
+  let confirmedChangeIndex = 1;
   let canonicalHash = tip;
   let refund: InstanceType<typeof bitcoin.Transaction> | undefined;
   const confirmations = 2;
@@ -1624,7 +1625,7 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
     else if (method === 'xpub') body = {address: id, tokens: id === initial ? rows.map(r=>({path:r.path,name:r.address,transfers:1})) : []};
     else if (method === 'utxo') body = id === initial ? rows : id === changeAddress && change ?
       (refund ? [{txid: refund.getId(), vout: 0, value: String(refund.outs[0]!.value), address: id, height: 122, confirmations}] :
-        [{txid: change.getId(), vout: 1, value: String(change.outs[1]!.value), address: id, height: 122, confirmations}]) : [];
+        [{txid: change.getId(), vout: confirmedChangeIndex, value: String(change.outs[confirmedChangeIndex]!.value), address: id, height: 122, confirmations}]) : [];
     else if (method === 'estimatefee') body = {result:'0.00001000'};
     else if (method === 'tx' && id === signed?.getId()) body = {txid:id,hex:signed!.toHex(),confirmations:0};
     else if (method === 'tx' && id === previous?.getId()) body = {txid:id, hex: previous!.toHex(), confirmations:10, blockHeight:114, blockHash:tip};
@@ -1803,6 +1804,17 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
       assert.equal(Buffer.from(signed!.outs.at(-1)!.script).readUInt32LE(6),index);
       assert.equal(80000n - signed!.outs.reduce((sum: bigint,item: {value:bigint})=>sum+item.value,0n), BigInt(fresh.feeSatoshis));
     }
+    // A confirmed cancellation returns all remaining funds to its fresh vout 0.
+    change = signed!; signed = undefined; refund = undefined; previous = undefined;
+    confirmedChangeIndex = 0;
+    changeAddress = bitcoin.address.fromOutputScript(change.outs[0]!.script,network.addressNetwork);
+    await owner.dispose(); owner=open(); await owner.initialize(); await owner.unlock();
+    const afterCancel = await runtime.openUtxoSend!(check);
+    const next = await afterCancel.prepare({amount:'0.0002',recipient});
+    await afterCancel.confirm(next,{method:'device'});
+    assert.equal(Buffer.from(signed!.ins[0]!.hash).reverse().toString('hex'),change.getId());
+    assert.equal(signed!.ins[0]!.index,0);
+    assert.equal(signed!.ins[0]!.witness[0]!.length,548);
     return;
   }
   const issuedReceive = new Set([next]), issuedChange = new Set([review.outputs[1]!.address]);

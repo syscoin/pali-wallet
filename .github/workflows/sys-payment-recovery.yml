@@ -1,0 +1,20 @@
+name: SYS payment recovery
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/sys-payment-recovery.yml'
+      - '.github/workflows/mobile-native-qualification.yml'
+      - '.github/workflows/reviewed-sdk.yml'
+      - 'apps/mobile/package-lock.json'
+      - 'apps/mobile/qualification/**'
+      - 'apps/mobile/scripts/configure-native-qualification.cjs'
+      - 'apps/mobile/src/custody/**'
+      - 'apps/mobile/src/storage/**'
+      - 'source/wallet/utxo*.ts'
+permissions:
+  contents: read
+jobs:
+  restored-sys:
+    uses: ./.github/workflows/mobile-native-qualification.yml
+    with:
+      payment_history: true

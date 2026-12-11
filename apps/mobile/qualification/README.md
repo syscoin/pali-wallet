@@ -12,6 +12,33 @@ refusal. It does not qualify custody. The Android job retains the full custody
 and cold-restart checks below. Both jobs also require the native HTTP companion
 described below before any protected-storage admission.
 
+## Restored SYS and one-use change
+
+In an isolated checkout with the reviewed dependencies and packaged signing worker, run the following from `apps/mobile`:
+
+```sh
+CI=true PALI_NATIVE_QUALIFICATION=1 PALI_PAYMENT_HISTORY_QUALIFICATION=1 node scripts/configure-native-qualification.cjs
+npx --no-install expo prebuild --platform android --no-install
+(cd android && ./gradlew :app:assembleRelease)
+python3 qualification/run-payment-history-android.py --serial emulator-5554 --avd PaliQualification \
+  android/app/build/outputs/apk/release/app-release.apk /tmp/pali-payment-history-evidence
+```
+
+Use a fresh, booted Google APIs API 35 AVD and an unused evidence directory. The driver takes the synthetic device offline and launches six separate app processes. It checks restoration past the 32-transaction scan limit, exact MAX accounting, a 5,777-byte ordinary payment signature followed by a 548-byte signature for confirmed change, and refusal of a second reservation. It then speeds up and cancels that spend, checking both stateless signatures and the change output of each replacement. The fixture supplies the chain observations locally. The iOS Simulator runs the same entry using an isolated SQLCipher database. Production iOS storage verifies a file-protection class that CoreSimulator cannot report. After selecting the same qualification entry in a fresh checkout and packaging the pinned worker, build with the fixture Keychain entitlement and run the iOS driver.
+
+```sh
+npx --no-install expo prebuild --platform ios --no-install
+pod install --project-directory=ios
+xcodebuild -workspace ios/PaliQualification.xcworkspace -scheme PaliQualification \
+  -configuration Release -sdk iphonesimulator -derivedDataPath /tmp/pali-sys-ios-build \
+  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO \
+  CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=PALIQADEMO \
+  CODE_SIGN_ENTITLEMENTS="$PWD/qualification/payment-history-simulator.entitlements" build
+python3 qualification/run-payment-history-ios.py \
+  --app /tmp/pali-sys-ios-build/Build/Products/Release-iphonesimulator/PaliQualification.app \
+  --runtime com.apple.CoreSimulator.SimRuntime.iOS-26-5 --evidence /tmp/pali-ios-history.json
+```
+
 ## Full native SLH qualification
 
 The explicit `full_slh` dispatch retains the Android real-OS-RNG setup,
