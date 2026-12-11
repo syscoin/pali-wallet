@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: sidhujag/sysweb3
-          ref: e58bcae2f81e66d4bd99fa916d66c5e4c7e1614e
+          ref: 5c823ec07570a271852c9e1bdb101c0111ab6769
           path: sdk-review
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
