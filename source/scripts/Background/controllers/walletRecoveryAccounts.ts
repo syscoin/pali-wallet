@@ -173,9 +173,10 @@ export async function prepareExtensionAccountRecovery(
           await Promise.all(
             groups
               .filter((group) => group.accounts.HDAccount[0])
-              .map((group) =>
-                getSentryVaultId(group.accounts.HDAccount[0].xpub)
-              )
+              .map((group) => {
+                const root = group.accounts.HDAccount[0];
+                return getSentryVaultId(root.paymentIdentity ?? root.xpub);
+              })
           )
         );
         for (const [key, value] of Object.entries(before)) {

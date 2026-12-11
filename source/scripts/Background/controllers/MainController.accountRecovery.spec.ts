@@ -32,6 +32,7 @@ import { AsyncMutex } from 'utils/asyncMutex';
 import {
   SYSCOIN_UTXO_MAINNET_NETWORK,
   SYSCOIN_MAINNET_NETWORK,
+  ZKSYS_TANENBAUM_TESTNET_NETWORK_57057,
 } from 'utils/constants';
 import { chromeStorage } from 'utils/storageAPI';
 
@@ -475,11 +476,13 @@ describe('non-destructive account recovery boundaries', () => {
     );
     await derivationStarted;
     expect(currentState.vaultGlobal.activeSlip44).toBe(60);
-    const secondNetwork = { ...SYSCOIN_MAINNET_NETWORK, chainId: 137 };
+    const secondNetwork = ZKSYS_TANENBAUM_TESTNET_NETWORK_57057;
     const second = wallet.setActiveNetwork(secondNetwork);
     finishFirstDerivation(firstAccount);
     expect(await firstOutcome).toBe('Network change cancelled');
-    await expect(second).resolves.toMatchObject({ networkVersion: 137 });
+    await expect(second).resolves.toMatchObject({
+      networkVersion: secondNetwork.chainId,
+    });
     expect(loadTarget).toHaveBeenCalledTimes(1);
     expect(targetKeyring.createFirstAccount).toHaveBeenCalledTimes(2);
     expect(targetKeyring.setSignerNetwork).toHaveBeenCalledTimes(1);
@@ -784,6 +787,31 @@ describe('non-destructive account recovery boundaries', () => {
     expect(rollback).toHaveBeenCalledWith(57, source);
     expect(currentState.vault).toEqual(source);
     expect(keyring.prepareSessionTransfer).not.toHaveBeenCalled();
+  });
+
+  it('opens a pending Syscoin payment account without asking for an unavailable xpub', async () => {
+    currentState.vault = vault();
+    const pending = {
+      id: 0,
+      address: '',
+      xpub: '',
+      xprv: '',
+      paymentProfile: 'shrincs-pending',
+      paymentIdentity: 'ab'.repeat(32),
+      paymentDerivationIndex: 0,
+    };
+    currentState.vault.accounts.HDAccount[0] = pending;
+    wallet.keyrings = new Map([[57, keyring]]);
+    keyring.setSignerNetwork = jest.fn().mockResolvedValue({ success: false });
+    await wallet.switchActiveKeyring(SYSCOIN_UTXO_MAINNET_NETWORK);
+    expect(keyring.setSignerNetwork).not.toHaveBeenCalled();
+    expect(currentState.vault.accounts.HDAccount[0]).toEqual(pending);
+    await expect(
+      wallet.switchActiveKeyring({
+        ...SYSCOIN_UTXO_MAINNET_NETWORK,
+        utxoBackendChain: 'test',
+      })
+    ).rejects.toThrow('Failed to configure the selected network');
   });
 
   it('rejects the keyring provider failure verdict instead of reporting a successful network switch', async () => {

@@ -45,36 +45,20 @@ function NetworkOption<Id extends string>({ network, selected, busy, onSelect, o
   </IdlePressable>{onEdit && <IdlePressable accessibilityRole="button" accessibilityLabel={t('mobile.networks.editLabel', { name: network.name, chain: network.registration ? t('mobile.networks.chainSuffix', { chainId: network.registration.chainId }) : '' })} disabled={busy} onPress={() => onEdit(network)} style={s.editNetwork}><Text style={s.more}>⋯</Text></IdlePressable>}</View>;
 }
 
-type CatalogueResult =
-  | { status: 'loading' | 'unavailable' }
-  | { status: 'ready'; chains: readonly NativeNetworkSuggestion[] };
-
-function NetworkSuggestions({ query, onQuery, load, networks, busy, onChoose }: {
+function NetworkSuggestions({ query, onQuery, networks, busy, onChoose }: {
   query: string;
   onQuery(value: string): void;
-  load: NonNullable<NativeNetworkView['loadCatalogue']>;
   networks: NativeNetworkSnapshot['networks'];
   busy: boolean;
   onChoose(chain: NativeNetworkSuggestion): void;
 }) {
   const { t } = useNativeTranslation();
-  const [result, setResult] = useState<CatalogueResult>({ status: 'loading' });
-  const [attempt, setAttempt] = useState(0);
   const searching = query.trim().length >= 2;
-  useEffect(() => {
-    if (!searching) return;
-    let current = true;
-    void load().then(
-      (chains) => { if (current) setResult({ status: 'ready', chains }); },
-      () => { if (current) setResult({ status: 'unavailable' }); }
-    );
-    return () => { current = false; };
-  }, [attempt, load, searching]);
   const candidates = useMemo(() => {
     const saved = new Set(networks.map((network) => network.registration?.chainId));
-    return withBundledNativeNetworkSuggestions(result.status === 'ready' ? result.chains : [], true)
+    return withBundledNativeNetworkSuggestions([], true)
       .filter((chain) => !saved.has(String(chain.chainId)));
-  }, [networks, result]);
+  }, [networks]);
   const matches = useMemo(() => rankChainSuggestions(candidates, query), [candidates, query]);
   return <View style={s.field}>
     <IdleTextInput accessibilityLabel={t('mobile.networks.find')} placeholder={t('mobile.networks.searchPlaceholder')}
@@ -82,21 +66,8 @@ function NetworkSuggestions({ query, onQuery, load, networks, busy, onChoose }: 
       maxLength={80} editable={!busy} autoCapitalize="none" autoCorrect={false}
       spellCheck={false} autoComplete="off" returnKeyType="search"
       onSubmitEditing={Keyboard.dismiss} style={s.search} />
-    {searching && !busy && (result.status !== 'ready' || !matches.length) && (
-      <Text accessibilityLiveRegion="polite" style={s.help}>
-        {result.status === 'loading' ? t('mobile.networks.searching') : result.status === 'unavailable'
-          ? t('mobile.networks.searchUnavailable')
-          : t('mobile.networks.noSearchMatches')}
-      </Text>
-    )}
-    {searching && !busy && result.status === 'unavailable' && (
-      <IdlePressable accessibilityRole="button" onPress={() => {
-        setResult({ status: 'loading' });
-        void load(true).catch(() => undefined);
-        setAttempt((previous) => previous + 1);
-      }} style={s.retry}>
-        <Text style={s.retryLabel}>{t('mobile.networks.retry')}</Text>
-      </IdlePressable>
+    {searching && !busy && !matches.length && (
+      <Text accessibilityLiveRegion="polite" style={s.help}>{t('mobile.networks.noSearchMatches')}</Text>
     )}
     {!busy && matches.map((chain) => (
       <IdlePressable key={chain.chainId} accessibilityRole="button"
@@ -358,9 +329,9 @@ export function NativeNetworks<Id extends string>({ controller, onBack, selectio
       ) : undefined}>
         <Header title={form ? form.utxo ? (form.id ? t('mobile.networks.editUtxo') : t('mobile.networks.addUtxo')) : form.id ? t('mobile.networks.edit') : t('mobile.networks.add') : t('mobile.networks.title')} subtitle={form ? undefined : t('mobile.networks.choose')} onBack={form ? discardForm : close} />
         {form ? <>
-          {!form.utxo && !form.id && snapshot && controller.loadCatalogue && (
+          {!form.utxo && !form.id && snapshot && (
             <NetworkSuggestions query={catalogueQuery} onQuery={setCatalogueQuery}
-              load={controller.loadCatalogue} networks={snapshot.networks} busy={busy}
+              networks={snapshot.networks} busy={busy}
               onChoose={chooseSuggestion} />
           )}
           {field('name', form.utxo && !form.id ? t('mobile.networks.optionalName') : t('mobile.networks.name'))}
@@ -415,8 +386,6 @@ const s = StyleSheet.create({
   network: { minHeight: 72, borderWidth: 1, borderColor: colors.border, borderRadius: 16, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.surface },
   networkRow: { padding: 0, gap: 0 }, networkSelect: { flex: 1, minHeight: 72, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 },
   suggestion: { minHeight: 50, justifyContent: 'center', gap: 3, borderRadius: 12, padding: 12, backgroundColor: colors.surface },
-  retry: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 8 },
-  retryLabel: { color: colors.blue, fontWeight: '600' },
   editNetwork: { minWidth: 44, minHeight: 60, alignItems: 'center', justifyContent: 'center' }, more: { color: colors.muted, fontSize: 24 },
   active: { borderColor: colors.blue }, pressed: { opacity: 0.7 }, details: { flex: 1, gap: 5 },
   name: { fontSize: 17, fontWeight: '600' }, help: { color: colors.muted, fontSize: 13, lineHeight: 20 },

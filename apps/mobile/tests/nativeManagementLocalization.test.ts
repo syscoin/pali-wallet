@@ -45,7 +45,6 @@ async function fixture(language = 'en') {
       onViewRecovery() {}, onLock() {}, onBack() {}, captureFailureHandler: () => () => {} },
     NativeAccounts: { controller: { getSnapshot: () => currentCatalogue,
       subscribe(listener: () => void) { accountListeners.add(listener); return () => { accountListeners.delete(listener); }; }, getContextRevision: () => accountRevision,
-      supportsSmartAccounts: () => true,
       cancel() { accountCancels++; }, async execute(...args: unknown[]) { selected.push(structuredClone(args)); await accountOperation(); } }, onBack() { accountBacks++; }, networkLabel: 'Ethereum' },
     NativeImport: { imports: { cancel() {} }, contextRevision: 9, catalogueRevision: 3, networkLabel: 'Ethereum', utxo: false,
       onImported() {}, onBack() {}, onSubmitStart() {}, onSubmitEnd() {} },
@@ -193,15 +192,16 @@ for (const change of ['catalogue', 'lock'] as const) test(`account ${change} not
   } finally { pending.resolve(); screen.close(); }
 });
 
-for (const kind of ['create', 'create-smart', 'rename', 'remove'] as const)
+for (const kind of ['create', 'rename', 'remove'] as const)
   for (const navigation of ['header', 'hardware'] as const) test(`account ${kind} form returns to its list with ${navigation} Back`, async () => {
     const f = await fixture(), screen = f.screen('NativeAccounts');
     const header = () => screen.render().find(element => element.type === 'Header')!;
     try {
-      if (kind === 'create' || kind === 'create-smart') {
+      if (kind === 'create') {
         header().props.right.props.onPress();
-        const title = f.engine.t(kind === 'create' ? 'mobile.accounts.create' : 'mobile.accounts.createSmart');
-        screen.render().find(element => element.type === 'Row' && element.props.title === title)!.props.onPress();
+        const choices = screen.render().filter(element => element.type === 'Row');
+        assert(!choices.some(row => row.props.title === f.engine.t('mobile.accounts.createSmart')));
+        choices.find(row => row.props.title === f.engine.t('mobile.accounts.create'))!.props.onPress();
       } else {
         const label = `${f.engine.t(kind === 'rename' ? 'mobile.accounts.rename' : 'buttons.remove')} Imported account`;
         screen.render().find(element => element.type === 'IconButton' && element.props.label === label)!.props.onPress();

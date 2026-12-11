@@ -3,7 +3,7 @@ import { keccak256 } from 'ethers/crypto';
 import { toUtf8Bytes } from 'ethers/utils';
 import { activityNotificationScopeKey, decodeActivityNotificationBaseline, type ActivityNotificationBaseline, type ActivityNotificationScope } from '../../../../source/shared/activityNotifications.ts';
 import { createRpcReadCapabilitiesOwner } from '../../../../source/shared/rpcReadCapabilities.ts';
-import { assertPublicWatchOnlyIdentifier } from '../../../../source/utils/watchOnlyIdentifier.ts';
+import { matchesUtxoHistoryAccount } from '../core/utxoIdentifier.ts';
 import { ActivityExplorerReader } from '../activity/explorerReader.ts';
 import { createActivityReadScope } from '../activity/types.ts';
 import { createUtxoActivityReader } from '../core/utxoActivity.ts';
@@ -30,8 +30,8 @@ export function normalizeNotificationScope(input: NativeNotificationScope): Nati
   const network = projectUtxoRegistration(input.network);
   const accountAddress = normalizeUtxoAddress(input.accountAddress, network);
   if (input.guardian === true || typeof input.isAccount !== 'boolean' || typeof input.identifier !== 'string') throw new Error('Invalid UTXO alert account');
-  if (input.isAccount) assertPublicWatchOnlyIdentifier(input.identifier);
-  else if (normalizeUtxoAddress(input.identifier, network) !== accountAddress) throw new Error('Changed UTXO alert account');
+  if (input.isAccount ? !matchesUtxoHistoryAccount(input.identifier, network, accountAddress)
+    : normalizeUtxoAddress(input.identifier, network) !== accountAddress) throw new Error('Changed UTXO alert account');
   const { id, chainId, slip44, backendChain, endpoint, name, explorer } = network;
   return Object.freeze({ ...base, accountAddress, network: { id, chainId, slip44, backendChain, endpoint, name, explorer }, identifier: input.identifier, isAccount: input.isAccount });
 }

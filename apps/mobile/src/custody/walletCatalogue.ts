@@ -1,5 +1,5 @@
 import { isLegacyEvmWalletKey } from '../../../../source/wallet/legacyEvmWalletKey.ts';
-import { p2mrPaymentNetwork } from '../../../../source/shared/p2mrPaymentAddress.ts';
+import { isP2MRPaymentRegistration, p2mrPaymentNetwork } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { assertSupportedSyscoinNetwork } from '../../../../source/shared/syscoinNetworkPolicy.ts';
 import { getAddress } from 'ethers/address';
 import { computeAddress } from 'ethers/transaction';
@@ -448,6 +448,8 @@ function decode(value: unknown, binding: string): NativeAccountRecord {
           (utxo && type !== 'HDAccount' && type !== 'Imported' && type !== 'Ledger' && type !== 'Trezor' && Object.keys(accounts).length))
         return invalid();
       for (const [id, account] of Object.entries(accounts)) {
+        if ((account.paymentProfile || account.paymentSuite) &&
+            (!utxo || !isP2MRPaymentRegistration(utxo))) return invalid();
         const pending = utxo && type === 'HDAccount' && isPendingShrincsAccount(account);
         if (
           !Number.isSafeInteger(account.id) ||

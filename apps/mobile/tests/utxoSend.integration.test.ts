@@ -373,12 +373,13 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       },
       () => performance.now() + clockOffset,
     );
-    if (network.slip44 === 0 || network.slip44 === 2) {
+    if (network === litecoinRegistration) {
       assert.throws(() => openSend(assertCurrent), /network is unavailable/);
       assert.equal(posted.length, 0);
       return;
     }
     const send = openSend(assertCurrent);
+    if (network.id === 'bitcoin') t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
     async function cancelThrottledReview(expectedParents: number,
       prepare: (onProgress: (completed: number, total: number) => void) => Promise<unknown>) {
       const firstRead = Promise.withResolvers<void>();
@@ -402,6 +403,8 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
         assert.deepEqual((await retainedTransfers()).map(row => row.txid).sort(), priorTxids);
       } finally {
         throttleFunding = undefined;
+        // The simulated 429 must not pace every subsequent quote for this origin.
+        t.mock.timers.tick(60_001);
         signer.mock.restore();
         calls.length = 0;
       }

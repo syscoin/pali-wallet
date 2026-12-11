@@ -13,6 +13,7 @@ export type NotificationChoice = Readonly<{
 /** Reuses saved public identities; never derives an account or changes selection. */
 export function nativeNotificationChoices(snapshot: NativeMonitoringSnapshot): readonly NotificationChoice[] {
   return Object.freeze(snapshot.accounts.flatMap(({ account, identifier, isAccount, kind, chainId }) => {
+    if (!account.address) return [];
     const networks = kind === 'utxo'
       ? snapshot.utxoNetworks.filter(network => network.chainId === chainId && network.slip44 === account.slip44)
       : snapshot.networks.filter(network => account.type !== 'SmartAccount' || String(account.smartAccount?.chainId) === network.chainId);

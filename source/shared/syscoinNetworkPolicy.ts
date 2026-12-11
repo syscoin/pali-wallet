@@ -120,6 +120,7 @@ export function isSupportedSyscoinNetwork(
   if (network.kind === 'syscoin' || network.kind === 'utxo') {
     const chain = network.utxoBackendChain ?? network.backendChain;
     return (
+      (network.chainId === 0 && network.slip44 === 0 && chain === 'main') ||
       (id === 57 && network.slip44 === 57 && chain === 'main') ||
       (id === 5700 && network.slip44 === 1 && chain === 'test')
     );

@@ -129,6 +129,7 @@ import {
 } from '../../../shared/p2mrPaymentAddress';
 import {
   REGTEST_SHRINCS_GENESIS,
+  isP2MRPaymentRegistration,
   p2mrPaymentNetwork,
   p2mrPaymentParameters,
 } from '../../../shared/p2mrPaymentAddress';
@@ -3395,10 +3396,22 @@ class MainController {
       }
 
       assertCurrentSwitch();
-      const signerResult = await targetKeyring.setSignerNetwork(network);
-      assertCurrentSwitch();
-      if (!signerResult?.success) {
-        throw new Error('Failed to configure the selected network');
+      // The SDK's UTXO setup only checks for an xpub. A pending Syscoin
+      // payment account has none until activation and cannot sign yet.
+      const { activeAccount, accounts } = store.getState().vault;
+      const selected = accounts[activeAccount.type]?.[activeAccount.id];
+      const pendingPayment =
+        activeAccount.type === KeyringAccountType.HDAccount &&
+        selected?.xpub === '' &&
+        isPendingShrincsAccount(selected) &&
+        isP2MRPaymentRegistration(network) &&
+        isAccountCompatibleWithNetwork(selected, activeAccount.type, network);
+      if (!pendingPayment) {
+        const signerResult = await targetKeyring.setSignerNetwork(network);
+        assertCurrentSwitch();
+        if (!signerResult?.success) {
+          throw new Error('Failed to configure the selected network');
+        }
       }
 
       // Ensure the keyring is stored in the map (might have been done earlier, but be sure)
@@ -14799,6 +14812,21 @@ class MainController {
     const account = vault.accounts[selected.type]?.[selected.id];
     if (!vault.isBitcoinBased || !account)
       throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
+    if (
+      (account.paymentProfile ||
+        account.paymentSuite ||
+        p2mrAddressChain(account.address, vault.activeNetwork.chainId)) &&
+      (!isP2MRPaymentRegistration({
+        ...vault.activeNetwork,
+        utxoBackendChain: pin,
+      }) ||
+        !isAccountCompatibleWithNetwork(
+          account,
+          selected.type,
+          vault.activeNetwork
+        ))
+    )
+      throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
     const context: IUtxoSigningContext = {
       account: {
         id: selected.id,
@@ -14855,6 +14883,8 @@ class MainController {
         current.vault.activeAccount.type !== selected.type ||
         currentAccount?.address !== context.account.address ||
         currentAccount?.xpub !== context.account.xpub ||
+        currentAccount?.paymentProfile !== account.paymentProfile ||
+        currentAccount?.paymentSuite !== account.paymentSuite ||
         current.vault.activeNetwork.chainId !== context.chainId ||
         current.vault.activeNetwork.kind !== context.kind ||
         current.vault.activeNetwork.url !== context.rpcUrl ||

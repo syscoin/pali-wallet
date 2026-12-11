@@ -417,6 +417,27 @@ describe('PSBT approval context', () => {
   });
   afterEach(() => jest.restoreAllMocks());
 
+  it('keeps ordinary Bitcoin signing available and confines a Syscoin payment account to its registered chain', () => {
+    selectUtxoNetwork(0, 0, 'btc');
+    expect(wallet.captureUtxoSigningContext().context.chainId).toBe(0);
+    const account = state.vault.accounts.HDAccount[0];
+    account.address = syscoinUtils.bitcoinjs.address.toBech32(
+      Buffer.alloc(32, 7),
+      2,
+      'sys'
+    );
+    account.paymentProfile = 'p2mr-hd-v1';
+    account.slip44 = 57;
+    expect(() => wallet.captureUtxoSigningContext()).toThrow();
+    selectUtxoNetwork(57, 57, 'sys');
+    const approved = wallet.captureUtxoSigningContext();
+    expect(approved.context.chainId).toBe(57);
+    state.vaultGlobal.networks.syscoin[57].utxoBackendChain = 'test';
+    expect(() => approved.assertCurrent()).toThrow();
+    expect(() => wallet.captureUtxoSigningContext()).toThrow();
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   it('retains the replacement binding under its wallet scope after the quote document closes', async () => {
     const document = new AbortController();
     const authority = {
@@ -2433,29 +2454,21 @@ describe('PSBT approval context', () => {
     ).rejects.toThrow(UTXO_SIGNING_CONTEXT_CHANGED);
   });
 
-  it('refuses ordinary transactions on a disabled chain even with a registered endpoint', async () => {
+  it('quotes and sends Bitcoin on a registered endpoint without Sentry support', async () => {
     wallet.getProtectedSentryOutpoints = (
       MainController.prototype as any
     ).getProtectedSentryOutpoints.bind(wallet);
-    state.vault.activeNetwork = {
-      kind: INetworkType.Syscoin,
-      chainId: 0,
-      slip44: 0,
-      currency: 'btc',
-      url: 'https://custom-registered.invalid',
-    };
-    state.vaultGlobal.activeSlip44 = 0;
-    state.vaultGlobal.networks.syscoin[0] = {
-      ...state.vault.activeNetwork,
-      utxoBackendChain: 'main',
-    };
+    selectUtxoNetwork(0, 0, 'btc');
+    const quote = await wallet.getEstimateSysTransactionFee({ amount: '1' });
     await expect(
-      wallet.getEstimateSysTransactionFee({ amount: '1' })
-    ).rejects.toThrow(/unavailable/);
-    await expect(
-      wallet.signSyscoinPsbt({ psbt: 'custom-network-psbt' })
-    ).rejects.toThrow(/unavailable/);
-    expect(keyring.syscoinTransaction.signPSBT).not.toHaveBeenCalled();
+      wallet.signSendAndSaveTransaction({
+        psbt: quote.psbt,
+        ordinaryWalletSend: true,
+        utxoFeeReview: quote.utxoFeeReview,
+      })
+    ).resolves.toEqual({ txid: defaultTxid });
+    expect(keyring.syscoinTransaction.signPSBT).toHaveBeenCalledTimes(1);
+    expect(keyring.syscoinTransaction.sendTransaction).toHaveBeenCalledTimes(1);
   });
 
   it('does not sign after account changes while reading protection records', async () => {

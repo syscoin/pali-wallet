@@ -18,11 +18,10 @@ import { getSyscoinActivityOperationAmount } from '../../../../source/shared/utx
 import { normalizeUtxoActivityParticipants } from '../../../../source/shared/utxoActivityParticipants.ts';
 import { assertJsonWorkBudget, measureJsonWorkBudget } from '../../../../source/utils/requestPayloadBudget.ts';
 import type { UtxoReplacementKind } from '../../../../source/wallet/utxoReplacement.ts';
-import { assertPublicWatchOnlyIdentifier } from '../../../../source/utils/watchOnlyIdentifier.ts';
+import { matchesUtxoHistoryAccount } from './utxoIdentifier.ts';
 import { isNativeAccountId } from '../custody/accountIdentity.ts';
 import { assertBaseUnits } from './amounts.ts';
 import { normalizeUtxoAddress } from './utxoAddresses.ts';
-import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
 import { hasUtxoEndpointOverride, resolveUtxoNetwork, type UtxoNetwork, type UtxoNetworkId } from './utxoNetworks.ts';
 import { openUtxoReadSession, utxoFetchOptions, utxoObject, type UtxoFetch, type UtxoReadSession } from './utxoReadSession.ts';
 
@@ -173,13 +172,9 @@ export function createUtxoActivityReader(options: Readonly<{ fetch: UtxoFetch; t
     const owner = context(input.context, network), page = request.page, identifier = input.identifier, isAccount = input.isAccount;
     if (!Number.isSafeInteger(page) || page < 1 || typeof isAccount !== 'boolean') return fail();
     const payment = isAccount && identifier.startsWith('p2mrw1:');
-    if (payment) {
-      const [initial, ...pages] = [identifier, ...(input.paymentWatchPages ?? [])].map(descriptor =>
-        parsePaymentWindow(descriptor, network.genesisHash, network.addressNetwork.bech32));
-      if (!initial || initial.receive[0]?.index !== 0 || initial.change[0]?.index !== 0 ||
-          ![initial, ...pages].some(page => page.receive.some(child => child.address === owner.address))) return fail('CHANGED');
-    } else if (isAccount) assertPublicWatchOnlyIdentifier(identifier);
-    else if (normalizeUtxoAddress(identifier, network) !== owner.address) return fail();
+    if (isAccount) {
+      if (!matchesUtxoHistoryAccount(identifier, network, owner.address, input.paymentWatchPages)) return fail('CHANGED');
+    } else if (input.paymentWatchPages?.length || normalizeUtxoAddress(identifier, network) !== owner.address) return fail();
     let workFailure: UtxoActivityError | null = null;
     const check = () => {
       checkActivityOwner(assertCurrent);

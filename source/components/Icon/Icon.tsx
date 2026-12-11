@@ -5,7 +5,6 @@ import { CgImport, CgSearch } from 'react-icons/cg';
 import { FaRegStickyNote } from 'react-icons/fa';
 import { FiCopy, FiDownload, FiExternalLink } from 'react-icons/fi';
 import { HiTrash } from 'react-icons/hi';
-import { ImWarning } from 'react-icons/im';
 import { MdBugReport, MdClose } from 'react-icons/md';
 import {
   RiArrowLeftSLine,
@@ -42,10 +41,7 @@ import SpeedUp from '../../assets/all_assets/speedUp.svg';
 import Wallet from '../../assets/all_assets/wallet.svg';
 
 const icons = {
-  archive: AntIcons.InboxOutlined,
-  'arrow-down': AntIcons.ArrowDownOutlined,
   'arrow-left': AntIcons.ArrowLeftOutlined,
-  'arrow-up': AntIcons.ArrowUpOutlined,
   'check-outlined': AntIcons.CheckOutlined,
   close: AntIcons.CloseOutlined,
   'close-circle': AntIcons.CloseCircleOutlined,
@@ -54,12 +50,10 @@ const icons = {
   copy: AntIcons.CopyOutlined,
   delete: AntIcons.DeleteOutlined,
   desktop: AntIcons.LaptopOutlined,
-  dots: AntIcons.MoreOutlined,
   down: AntIcons.DownOutlined,
   edit: AntIcons.EditOutlined,
   export: AntIcons.ExportOutlined,
   eye: AntIcons.EyeOutlined,
-  file: AntIcons.FileFilled,
   globe: AntIcons.GlobalOutlined,
   home: AntIcons.HomeOutlined,
   info: AntIcons.InfoCircleOutlined,
@@ -68,14 +62,10 @@ const icons = {
   'qr-code': AntIcons.QrcodeOutlined,
   reload: AntIcons.ReloadOutlined,
   select: AntIcons.SelectOutlined,
-  'select-down': AntIcons.CaretDownOutlined,
   'select-up': AntIcons.CaretUpOutlined,
-  user: AntIcons.UserOutlined,
-  up: AntIcons.UpOutlined,
   wallet: AntIcons.WalletOutlined,
   warning: AntIcons.WarningOutlined,
   trash: AntIcons.DeleteOutlined,
-  tag: AntIcons.TagFilled,
   // Lightning icon for Z-DAG status
   thunderbolt: AntIcons.ThunderboltOutlined,
   import: AntIcons.ImportOutlined,
@@ -98,7 +88,6 @@ const icons = {
   'sticky-note': FaRegStickyNote,
   'trash-solid': HiTrash,
   'user-received': RiUserReceivedLine,
-  'warning-solid': ImWarning,
 };
 
 // Direct-component escape hatch: import these from 'components/Icon' instead
@@ -112,7 +101,6 @@ export {
   FiDownload,
   FiExternalLink,
   HiTrash,
-  ImWarning,
   MdBugReport,
   MdClose,
   RiArrowLeftSLine,
