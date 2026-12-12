@@ -92,6 +92,7 @@ test('new wallet catalogue creation is durable, idempotent and exposes no key or
     const before = await f.storage.keyringStorage.get('vault');
     const snapshot = await new NativeWalletCatalogue(f.storage.keyringStorage).reconcile(f.identity, current);
     assert.equal(snapshot.accounts[0]?.address, ADDRESS);
+    assert.equal(snapshot.accounts[0]?.legacyEvmWalletKey, true);
     assert.deepEqual(snapshot.active, { accountId: 'hd:60:0', networkId: 'ethereum' });
     assert.equal(Object.isFrozen(snapshot), true);
     assert.equal(Object.isFrozen(snapshot.accounts[0]), true);
@@ -487,7 +488,7 @@ test('supported registration survives reopen, explicit edits and removal without
     state = await catalogue.mutate(state.revision, { kind: 'remove-network', id: 'zksys' }, current);
     const unsupported = createNativeNetwork({ ...getNativeNetwork('rollux'), id: 'custom:421614', chainId: '421614', rpcUrl: 'https://rpc.example/custom' });
     await assert.rejects(catalogue.mutate(state.revision, { kind: 'save-network', registration: unsupported }, current), /unavailable/);
-    const custom = createNativeNetwork({ ...getNativeNetwork('rollux'), name: 'My Rollux' });
+    const custom = createNativeNetwork({ ...getNativeNetwork('syscoin-nevm-testnet'), name: 'My Tanenbaum' });
     state = await catalogue.mutate(state.revision, { kind: 'save-network', registration: custom }, current);
     state = await catalogue.mutate(state.revision, { kind: 'select-network', id: custom.id }, current);
     assert.deepEqual({...state.networks.find((network) => network.id === custom.id)!}, {...custom});
@@ -510,7 +511,7 @@ test('padded network text and 32-character symbol survive real storage and cold 
   try {
     let catalogue = new NativeWalletCatalogue(f.storage.keyringStorage);
     let state = await catalogue.reconcile(f.identity, current);
-    const registration = createNativeNetwork({ ...getNativeNetwork('rollux'), name: `  ${'Long network '.repeat(8)}  `,
+    const registration = createNativeNetwork({ ...getNativeNetwork('syscoin-nevm-testnet'), name: `  ${'Long network '.repeat(8)}  `,
       symbol: ` ${'x'.repeat(32)} ` });
     state = await catalogue.mutate(state.revision, { kind: 'save-network', registration }, current);
     const before = await f.storage.keyringStorage.get(WALLET_CATALOGUE_KEY);
@@ -530,13 +531,13 @@ test('network selection preserves HD identity and counters while stale writers c
   try {
     const catalogue = new NativeWalletCatalogue(f.storage.keyringStorage);
     const start = await catalogue.reconcile(f.identity, current);
-    const next = await catalogue.mutate(start.revision, { kind: 'select-network', id: 'rollux' }, current);
+    const next = await catalogue.mutate(start.revision, { kind: 'select-network', id: 'syscoin-nevm-testnet' }, current);
     assert.deepEqual(next.accounts, start.accounts);
     assert.equal(Object.keys(catalogue.privateRecords.groups[0]!.accounts.HDAccount).length, 1);
-    assert.equal(next.active.networkId, 'rollux');
-    await assert.rejects(catalogue.mutate(start.revision, { kind: 'select-network', id: 'base' }, current), /CATALOGUE_CONTEXT_CHANGED/);
+    assert.equal(next.active.networkId, 'syscoin-nevm-testnet');
+    await assert.rejects(catalogue.mutate(start.revision, { kind: 'select-network', id: 'syscoin-nevm' }, current), /CATALOGUE_CONTEXT_CHANGED/);
     await f.reopen();
-    assert.equal((await new NativeWalletCatalogue(f.storage.keyringStorage).reconcile(f.identity, current)).active.networkId, 'rollux');
+    assert.equal((await new NativeWalletCatalogue(f.storage.keyringStorage).reconcile(f.identity, current)).active.networkId, 'syscoin-nevm-testnet');
   } finally { await f.cleanup(); }
 });
 
