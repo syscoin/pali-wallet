@@ -1,3 +1,4 @@
+import type { PqSignInHost } from '../../../../source/wallet/pqSignInApproval.ts';
 import type { NativePrivateAuthentication, NativePrivateAuthenticationScope } from '../custody/privateAuthentication.ts';
 import type { SmartAccountModulesProjection } from '../../../../source/shared/smartAccountModules.ts';
 import type { SmartAccountModuleRequest } from '../../../../source/shared/smartAccountModuleRequest.ts';
@@ -57,6 +58,7 @@ export type NativeConnectionAccount = Readonly<{
   address: string;
   xpub: string;
   paymentCommitment?: string;
+  pqSignInCapable?: true;
   label: string;
 }>;
 
@@ -152,6 +154,11 @@ export type NativeConnectionSigningHost = Readonly<{
 /** The platform composes wallet controls with the runtime's crypto/session host. */
 export type NativeConnectionHost = NativeConnectionSigningHost & Readonly<{
   walletReads?: NativeWalletReadHost;
+  pqSignIn?: {
+    verify: (publicKey: string, digest: string, signature: string, check: () => void) => Promise<boolean>;
+    read: (owner: string, challenge: Parameters<PqSignInHost['readAuthority']>[0], signal: AbortSignal, check: () => void) => ReturnType<PqSignInHost['readAuthority']>;
+    sign: (owner: string, challenge: Parameters<PqSignInHost['signStateless']>[0], digest: string, signal: AbortSignal, check: () => void, authentication: NativePrivateAuthentication) => ReturnType<PqSignInHost['signStateless']>;
+  };
   syscoin: NativeConnectionUtxoHost;
   psbt: NativeConnectionPsbtHost;
   sentry: NativeConnectionSentryHost;

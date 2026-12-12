@@ -162,6 +162,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
   const [keys, setKeys] = useState<readonly Key[] | null>(null);
   const [busy, setBusy] = useState(true);
   const [active, setActive] = useState(false);
+  const [shrincsAvailable, setShrincsAvailable] = useState(false);
   const [role, setRole] = useState<Role>('operator');
   const [scheme, setScheme] = useState<SentryAuthorityScheme>('bls-basic');
   const [ownerMaster, setOwnerMaster] = useState(false);
@@ -231,6 +232,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
           if (!current(owner)) manager.dispose();
           check();
           owner.manager = manager;
+          setShrincsAvailable(manager.network === 'regtest');
         }
         const result = await owner.manager.list();
         check();
@@ -248,6 +250,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
     ownerRef.current = owner;
     queueMicrotask(() => {
       if (!current(owner)) return;
+      setShrincsAvailable(false);
       setActive(true);
       navigate(owner, owner.step);
       void load();
@@ -255,6 +258,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
     const hide = () => {
       retire(owner);
       setActive(false);
+      setShrincsAvailable(false);
       clearFields();
       setKeys(null);
       setNotice(undefined);
@@ -635,7 +639,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
               <Choices
                 label={t("sentry.keyType")}
                 choices={schemes.filter((item) =>
-                  (item !== 'shrincs-sha256' || ownerRef.current?.manager?.network === 'regtest') && isAllowedSentryKeyRoleScheme(role, item)
+                  (item !== 'shrincs-sha256' || shrincsAvailable) && isAllowedSentryKeyRoleScheme(role, item)
                 )}
                 selected={scheme}
                 labels={schemeLabel}

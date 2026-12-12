@@ -1,3 +1,6 @@
+import { PALI_PQ_SIGN_IN, readPqSignInChallenge } from '../../../../source/shared/pqSignIn.ts';
+import { REGTEST_SHRINCS_GENESIS } from '../../../../source/shared/p2mrPaymentAddress.ts';
+import { handlePqSignIn } from '../../../../source/wallet/pqSignInApproval.ts';
 import { p2mrAddressChain, publishedP2MRAccountResponse, publishedP2MRAddress } from '../../../../source/shared/p2mrPublication.ts';
 import { abortable } from '../../../../source/shared/boundedHttp.ts';
 import { EvmTransferReadError } from '../custody/evmFeeContracts.ts';
@@ -93,6 +96,7 @@ import type {
 } from './types.ts';
 
 const METHODS = Object.freeze([
+  PALI_PQ_SIGN_IN,
   'eth_chainId',
   'net_version',
   'eth_accounts',
@@ -317,6 +321,10 @@ export class NativeConnectionsController {
   private readonly preparations: NativeSmartPreparationRequests;
   private readonly preparationOwners = new WeakMap<WalletConnectRequest, { connection: Connected; session: WalletConnectSession; updating: boolean; check(): void }>();
   private readonly sentry: NativeSentryRequests;
+  private pqSignIn?: {
+    id: string; wire: WalletConnectRequest; address: string; networkLabel: string; gate?: (accept: boolean) => void;
+    busy: boolean; signal: AbortController; authenticationScope: NativePrivateAuthenticationScope; check(): void;
+  };
   private readonly psbt: NativePsbtRequests;
   private readonly handoffs: NativeSigningHandoffs;
   private readonly reads = new Map<string, { wire: WalletConnectRequest; connection: Connected; lifetime: AbortController; check(): void }>();
@@ -398,12 +406,25 @@ export class NativeConnectionsController {
         await this.preparations.retryMetadata(id);
       },
       rejectSmartPreparation: id => this.preparations.reject(id),
+      decidePqSignIn: (id, revision, accept) => {
+        const approval = this.pqSignIn;
+        if (!approval || approval.id !== id || !approval.gate || approval.busy || revision !== this.revision ||
+            !this.pqSignInVisible() || typeof accept !== 'boolean') return failure('REQUEST_EXPIRED');
+        approval.check();
+        const resolve = approval.gate;
+        approval.gate = undefined;
+        approval.busy = true;
+        this.publish();
+        resolve(accept);
+      },
       approvePsbt: async (id, revision) => {
         if (revision !== this.revision) return failure('REQUEST_EXPIRED');
         await this.psbt.approve(id);
       },
       rejectPsbt: async id => { this.psbt.reject(id); },
       backgroundSigning: () => {
+        const pq = this.pqSignIn;
+        if (pq && !this.isRequestAuthenticating(pq.id)) this.retirePqSignIn();
         this.accountChanges.clear(); this.preparations.clear();
         this.psbt.background();
         const message = this.requests.values().next().value;
@@ -628,7 +649,7 @@ export class NativeConnectionsController {
     if (!this.disposed) {
       this.host?.reads.reset?.();
       for (const read of this.reads.values()) read.lifetime.abort();
-      this.accountChanges.clear(); this.controls.clear(); this.sentry.clear(); this.psbt.clear(); this.preparations.clear(); this.handoffs.cancelDapp();
+      this.retirePqSignIn(); this.accountChanges.clear(); this.controls.clear(); this.sentry.clear(); this.psbt.clear(); this.preparations.clear(); this.handoffs.cancelDapp();
       this.restored = false;
       this.actionEpoch++;
       this.action?.abort();
@@ -681,6 +702,14 @@ export class NativeConnectionsController {
   ): readonly string[] {
     const scope = this.host && this.options.source.getSnapshot().phase === 'ready' ? this.chainScope() : undefined;
     return METHODS.filter((method) => {
+      if (method === PALI_PQ_SIGN_IN) {
+        const context = this.host?.context();
+        const account = context?.accounts.find(value => value.id === (accountId ?? context.activeAccountId));
+        return process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' &&
+          !!this.host?.pqSignIn && scope?.kind === 'syscoin' && scope.chainId === 31337 &&
+          scope.genesisHash === REGTEST_SHRINCS_GENESIS && account?.type === 'Imported' && account.pqSignInCapable === true &&
+          account.id === context?.activeAccountId && /^bcrt1z/.test(this.accountAnchor(account, scope));
+      }
       if (method === 'wallet_changeAccount') return true;
       if (isDappWalletRead(method)) return !!this.host?.walletReads;
       const hardware = accountType === 'Ledger' || accountType === 'Trezor';
@@ -790,6 +819,10 @@ export class NativeConnectionsController {
       accountChangeReview: ready ? this.accountChanges.review(this.revision) : null,
       preparationReview: ready ? this.preparations?.review(this.revision) ?? null : null,
       controlReview: ready ? this.controls.review(this.revision) : null,
+      ...(ready && this.pqSignIn && this.pqSignInVisible() && (this.pqSignIn.gate || this.pqSignIn.busy) ? {
+        pqSignInReview: Object.freeze({ id: this.pqSignIn.id, revision: this.revision, origin: this.pqSignIn.wire.pqVerifiedOrigin!,
+          address: this.pqSignIn.address, networkLabel: this.pqSignIn.networkLabel, busy: this.pqSignIn.busy }),
+      } : {}),
       psbtReview: ready ? this.psbt?.review(this.revision) ?? null : null,
       sentryReview: ready ? this.sentry?.review(this.revision) ?? null : null,
       callsStatus: ready ? this.callsStatus : null,
@@ -1155,6 +1188,7 @@ export class NativeConnectionsController {
           this.connections.delete(key);
         }
     } else if (event.type === 'request-expired') {
+      if (this.pqSignIn?.wire.id === event.id) this.retirePqSignIn();
       for (const read of this.reads.values()) if (read.wire.id === event.id) read.lifetime.abort();
       this.accountChanges.expire(event.id); this.controls.expire(event.id); this.preparations.expire(event.id); this.sentry.expire(event.id); this.psbt.expire(event.id); this.handoffs.expire(event.id);
       for (const message of this.requests.values())
@@ -1512,7 +1546,7 @@ export class NativeConnectionsController {
     if (pairing) this.canceledPairings.set(pairing.topic, pairing);
     this.activeProposalId = undefined;
     for (const read of this.reads.values()) read.lifetime.abort();
-    this.accountChanges.clear(); this.controls.clear(); this.sentry.clear(); this.psbt.clear(); this.preparations.clear(); this.handoffs.cancelDapp();
+    this.retirePqSignIn(); this.accountChanges.clear(); this.controls.clear(); this.sentry.clear(); this.psbt.clear(); this.preparations.clear(); this.handoffs.cancelDapp();
     for (const request of [...this.requests.values()]) void this.retireRequest(request, false);
     this.error = null; this.publish();
     let resuming = false;
@@ -1920,6 +1954,109 @@ export class NativeConnectionsController {
         resumeScope, assertCurrent: check, assertSessionCurrent }, resumeId);
     } catch { return reject(-32602, 'Supply one structured PSBT and asset payload'); }
   }
+  private pqSignInVisible() {
+    return !this.activeProposalId && !this.callsStatus && this.pendingCount() === 0;
+  }
+  private retirePqSignIn() {
+    const entry = this.pqSignIn;
+    if (!entry) return;
+    this.pqSignIn = undefined;
+    entry.signal.abort();
+    entry.authenticationScope.retire();
+    entry.gate?.(false);
+  }
+  private async queuePqSignIn(wire: WalletConnectRequest) {
+    const transport = this.transport!, host = this.host!, origin = wire.pqVerifiedOrigin;
+    const context = host.context(), from = this.options.source.getSnapshot();
+    const key = sessionKey(wire.session), connection = this.connections.get(key), session = connection?.session;
+    const grant = origin && connection?.engine.get(origin);
+    const scope = this.chainScope(context);
+    const reject = (code: number, message: string) => transport.respond(wire.session.binding, wire.id, { error: { code, message } }, () => this.check(), () => {});
+    if (!origin || origin !== wire.session.binding.origin || wire.verification.validation !== 'VALID' ||
+        wire.verification.isScam || wire.freshness !== 'fresh' || !session || session.binding.origin !== origin ||
+        !grant || grant.chain !== 'syscoin' || scope.kind !== 'syscoin' || scope.chainId !== grant.chainId ||
+        !connection || !connection.engine.isConnected(origin) || !host.pqSignIn || !context.unlocked || from.phase !== 'ready')
+      return reject(4100, 'Verified PQ sign-in is unavailable');
+    const account = context.accounts.find(value => value.id === context.activeAccountId);
+    if (!account || account.type !== 'Imported' || grant.accountType !== 'Imported' || account.index !== grant.accountId ||
+        grant.utxoAccount?.slip44 !== scope.slip44 || grant.utxoAccount.xpub !== account.xpub ||
+        !this.supportedMethods(account.type, account.id).includes(wire.method) || !this.permits(connection, wire, account, scope))
+      return reject(4100, 'Selected PQ account is unavailable');
+    if (this.pqSignIn || !this.pqSignInVisible()) return reject(-32002, 'Finish the current wallet request first');
+    let challenge;
+    const approvedAddress = this.accountAnchor(account, scope);
+    try {
+      assertProviderRequestBudget({ method: wire.method, params: wire.params });
+      if (!Array.isArray(wire.params) || wire.params.length !== 1) throw new Error();
+      challenge = readPqSignInChallenge(wire.params[0], origin);
+      if (challenge.address !== approvedAddress || challenge.chainId !== wire.chainId || challenge.genesisHash !== scope.genesisHash)
+        throw new Error();
+    } catch { return reject(-32602, 'Invalid PQ sign-in challenge'); }
+    const signal = new AbortController(), authenticationScope = createNativePrivateAuthenticationScope();
+    const deadline = Math.min(wire.expiresAt, session.expiry * 1000, challenge.expiresAt * 1000);
+    const registration = JSON.stringify(host.syscoin.registration());
+    const entry: NonNullable<NativeConnectionsController['pqSignIn']> = {
+      id: `pq-sign-in-${++this.serial}`, wire, address: approvedAddress, networkLabel: context.networkLabel,
+      busy: false, signal, authenticationScope,
+      check: () => {
+        this.check();
+        const next = host.context(), current = this.options.source.getSnapshot();
+        if (this.pqSignIn !== entry || signal.signal.aborted || Date.now() >= deadline || !this.pqSignInVisible() ||
+            this.connectionAdmissionBlocked || !this.connectionsEnabled || this.host !== host || this.transport !== transport ||
+            current.phase !== 'ready' || current.revision !== from.revision || this.connections.get(key) !== connection ||
+            this.accountTransitions.has(key) || connection.session !== session || connection.engine.get(origin) !== grant ||
+            !next.unlocked || next.activeAccountId !== account.id || next.networkId !== context.networkId ||
+            !next.accounts.some(value => value.pqSignInCapable === true && value.id === account.id && value.address === account.address && value.xpub === account.xpub) ||
+            JSON.stringify(host.syscoin.registration()) !== registration) failure('CONTEXT_CHANGED');
+      },
+    };
+    this.pqSignIn = entry;
+    const timer = setTimeout(() => { if (this.pqSignIn === entry) { this.retirePqSignIn(); this.publish(); } },
+      Math.max(0, deadline - Date.now()));
+    const finish = this.disposal.begin();
+    const assertWireCurrent = async () => {
+      entry.check();
+      const live = await transport.pending(wire.session.binding, wire.id, entry.check);
+      entry.check();
+      if (!live || JSON.stringify(live) !== JSON.stringify(wire)) failure('CONTEXT_CHANGED');
+    };
+    try {
+      await assertWireCurrent();
+      if ((await this.options.checkSite(origin)).isBlacklisted) throw new Error('Blocked');
+      entry.check();
+      const result = await handlePqSignIn(wire.method, wire.params, {
+        origin, assertCurrent: entry.check,
+        verifyProof: (publicKey, digest, signature) => host.pqSignIn!.verify(publicKey, digest, signature, entry.check),
+        readAuthority: async request => {
+          await assertWireCurrent();
+          return host.pqSignIn!.read(account.id, request, signal.signal, entry.check);
+        },
+        requestConsent: () => new Promise<boolean>(resolve => {
+          entry.check(); entry.gate = resolve; this.publish();
+        }),
+        signStateless: async (request, digest) => {
+          entry.check();
+          if ((await this.options.checkSite(origin)).isBlacklisted) throw new Error('Blocked');
+          await assertWireCurrent();
+          const authentication = this.options.bindAuthentication?.(authenticationScope, entry.check);
+          if (!authentication) throw new Error('Unavailable');
+          return host.pqSignIn!.sign(account.id, request, digest, signal.signal, entry.check, authentication);
+        },
+      });
+      entry.check();
+      await transport.respond(wire.session.binding, wire.id, { result }, entry.check, () => {});
+    } catch (error) {
+      const refused = error instanceof Error && error.message === 'User rejected the request.';
+      await transport.respond(wire.session.binding, wire.id, {
+        error: { code: refused ? 4001 : 4100, message: refused ? 'User rejected the request.' : 'PQ sign-in is unavailable' },
+      }, entry.check, () => {}).catch(() => undefined);
+    } finally {
+      clearTimeout(timer);
+      if (this.pqSignIn === entry) this.retirePqSignIn();
+      finish();
+      this.publish();
+    }
+  }
   private async queueSentryRequest(wire: WalletConnectRequest) {
     const connection = this.connections.get(sessionKey(wire.session)), context = this.host!.context(), origin = wire.session.binding.origin;
     const grant = connection?.engine.get(origin), account = context.accounts.find(value => value.index === grant?.accountId && value.type === grant?.accountType);
@@ -1941,6 +2078,7 @@ export class NativeConnectionsController {
     this.sentry.enqueue(wire, { order: ++this.serial, accountLabel: account.label, address: account.address, networkLabel: context.networkLabel, chainId: dappCaipChain(scope), assertCurrent: check, assertGrantCurrent });
   }
   private revalidateReads() {
+    try { this.pqSignIn?.check(); } catch { this.retirePqSignIn(); }
     for (const read of this.reads.values()) {
       try { read.check(); } catch { read.lifetime.abort(); }
     }
@@ -2075,6 +2213,7 @@ export class NativeConnectionsController {
       finally { await this.retireConnection(grantedConnection); this.notifyRetiredConnection(grantedConnection); }
       return;
     }
+    if (request.method === PALI_PQ_SIGN_IN) { await this.queuePqSignIn(request); return; }
     if (request.method === 'wallet_changeAccount') { await this.queueAccountChange(request); return; }
     if (request.method === 'wallet_prepareSmartAccount') { await this.queueSmartPreparation(request); return; }
     if ((PSBT_DAPP_METHODS as readonly string[]).includes(request.method)) { await this.queuePsbtRequest(request); return; }
@@ -2359,6 +2498,10 @@ export class NativeConnectionsController {
     }
   }
   private isRequestAuthenticating(id: string): boolean {
+    if (this.pqSignIn?.id === id) {
+      try { this.pqSignIn.check(); return this.pqSignIn.authenticationScope.isAuthenticating(); }
+      catch { return false; }
+    }
     const message = this.requests.get(id);
     if (!message) return this.psbt.isRequestAuthenticating(id) || this.preparations.isRequestAuthenticating(id);
     if (this.requests.values().next().value !== message ||
@@ -3804,7 +3947,7 @@ export class NativeConnectionsController {
       this.disposed = true;
       this.clearDeadlines(); this.canceledPairings.clear();
       for (const read of this.reads.values()) read.lifetime.abort();
-      this.accountChanges.clear(); this.controls.clear(); this.sentry.clear(); this.psbt.clear(); this.preparations.clear(); this.handoffs.cancelDapp();
+      this.retirePqSignIn(); this.accountChanges.clear(); this.controls.clear(); this.sentry.clear(); this.psbt.clear(); this.preparations.clear(); this.handoffs.cancelDapp();
       for (const message of [...this.requests.values()])
         void this.retireRequest(message, false);
       this.transportOwner = undefined;

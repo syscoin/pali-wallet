@@ -20,7 +20,7 @@ import type {
 export type SentryCryptoJob =
   | {
       digest: string;
-      domain?: 'private-zksys';
+      domain?: 'private-zksys' | 'pq-signin';
       publicKey: string;
       signature: string;
       type: 'verifyRegtestShrincsPayment';
@@ -32,7 +32,7 @@ export type SentryCryptoJob =
     }
   | {
       digest: string;
-      domain?: 'private-zksys';
+      domain?: 'private-zksys' | 'pq-signin';
       secretKey: string;
       type: 'signRegtestShrincsPayment';
     }

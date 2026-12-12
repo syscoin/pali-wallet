@@ -147,7 +147,16 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
       !hex(job.genesisHash, 32))
   )
     throw failed();
-  if ('domain' in job && job.domain !== 'private-zksys') throw failed();
+  if (
+    'domain' in job &&
+    job.domain !== 'private-zksys' &&
+    !(
+      job.domain === 'pq-signin' &&
+      (job.type === 'signRegtestShrincsPayment' ||
+        job.type === 'verifyRegtestShrincsPayment')
+    )
+  )
+    throw failed();
   if (
     job.type === 'signPayment' &&
     (!hex(job.secretKey, 64) || !hex(job.digest, 32))
@@ -157,10 +166,10 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
     job.type === 'verifyRegtestShrincsPayment' &&
     (!hex(job.publicKey, 48) ||
       !hex(job.digest, 32) ||
-      !(
-        hex(job.signature, 5777) ||
-        [548, 564, 580].some((n) => hex(job.signature, n))
-      ))
+      !(job.domain === 'pq-signin'
+        ? hex(job.signature, 5777) && job.signature.startsWith('ff')
+        : hex(job.signature, 5777) ||
+          [548, 564, 580].some((n) => hex(job.signature, n))))
   )
     throw failed();
   if (
@@ -241,7 +250,10 @@ function assertResult(
     if (
       !object(result) ||
       !exact(result, ['signature']) ||
-      !hex(result.signature, job.type === 'signPayment' ? 7856 : 5777)
+      !hex(result.signature, job.type === 'signPayment' ? 7856 : 5777) ||
+      (job.type === 'signRegtestShrincsPayment' &&
+        job.domain === 'pq-signin' &&
+        !result.signature.startsWith('ff'))
     )
       throw failed();
     return;

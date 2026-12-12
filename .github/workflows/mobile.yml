@@ -74,7 +74,11 @@ concurrency:
 
 jobs:
   reviewed-sdk:
-    if: github.event_name == 'pull_request' && github.head_ref == 'codex/p2mr-sentry-wallet'
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.head_ref == 'codex/p2mr-sentry-wallet' ||
+       (github.head_ref == 'codex/pali-stateless-pq-signin' && github.base_ref == 'codex/p2mr-sentry-wallet'))
     uses: ./.github/workflows/reviewed-sdk.yml
     permissions:
       contents: read

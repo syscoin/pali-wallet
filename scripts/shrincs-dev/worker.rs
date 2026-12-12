@@ -3,9 +3,10 @@ use std::cell::RefCell;
 
 const CONTEXT: &[u8] = b"SYS_P2MR_SHRINCS_DEV";
 const OWNER_CONTEXT: &[u8] = b"SYS_SENTRY_SHRINCS_OWNER_V1";
+const LOGIN_CONTEXT: &[u8] = b"SYS_PALI_PQ_SIGNIN_V1";
 
 fn signature_context(domain: u32) -> Option<&'static [u8]> {
-    match domain { 0 => Some(CONTEXT), 1 => Some(b""), 2 => Some(OWNER_CONTEXT), _ => None }
+    match domain { 0 => Some(CONTEXT), 1 => Some(b""), 2 => Some(OWNER_CONTEXT), 3 => Some(LOGIN_CONTEXT), _ => None }
 }
 
 struct Request {
@@ -72,7 +73,7 @@ pub extern "C" fn verify_payment(domain: u32) -> bool {
 
 #[no_mangle]
 pub extern "C" fn verify_short(length: usize, domain: u32) -> bool {
-    if !matches!(length, 548 | 564 | 580) { return false; }
+    if domain == 3 || !matches!(length, 548 | 564 | 580) { return false; }
     let Some(context) = signature_context(domain) else { return false };
     REQUEST.with_borrow(|r| verify(&r.digest, &r.signature[..length], context, &r.public))
 }

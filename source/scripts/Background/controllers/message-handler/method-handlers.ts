@@ -755,6 +755,81 @@ export class SysMethodHandler implements IMethodHandler {
     const { host, method, params } = originalRequest;
     const methodName = method.split('_')[1] || method;
 
+    if (method === 'pali_signInWithPQ') {
+      const { dapp, wallet } = getController();
+      const grant = dapp.get(host);
+      const selected = store.getState().vault.activeAccount;
+      if (
+        !grant ||
+        grant.accountId !== selected.id ||
+        grant.accountType !== selected.type
+      )
+        throw cleanErrorStack(
+          ethErrors.provider.unauthorized(
+            'The connected account is no longer selected'
+          )
+        );
+      if (!Array.isArray(params) || params.length !== 1)
+        throw cleanErrorStack(
+          ethErrors.rpc.invalidParams('Supply one PQ sign-in challenge')
+        );
+      const assertGrant = dapp.captureApproval(host);
+      const lifetime = createDappApprovalLifetime(() => {
+        try {
+          assertGrant();
+          const current = store.getState().vault.activeAccount;
+          return (
+            dapp.get(host) === grant &&
+            current.id === selected.id &&
+            current.type === selected.type
+          );
+        } catch {
+          return false;
+        }
+      }, originalRequest.signal);
+      const unsubscribe = store.subscribe(lifetime.isCurrent);
+      let approval:
+        | Awaited<ReturnType<typeof wallet.preparePqSignInApproval>>
+        | undefined;
+      try {
+        const assertCurrent = () => {
+          if (!lifetime.isCurrent()) throw requestCancelledError();
+        };
+        assertCurrent();
+        approval = await wallet.preparePqSignInApproval(params[0], host, {
+          assertCurrent,
+          signal: lifetime.signal,
+        });
+        assertCurrent();
+        const approved = await requestCoordinator.coordinatePopupRequest(
+          context,
+          () =>
+            popupPromise({
+              signal: lifetime.signal,
+              sender: originalRequest.sender,
+              host,
+              route: methodConfig.popupRoute!,
+              eventName: methodConfig.popupEventName!,
+              data: { pqSignInApprovalId: approval!.id },
+            }),
+          methodConfig.popupRoute!
+        );
+        assertCurrent();
+        if (
+          !approved ||
+          typeof approved !== 'object' ||
+          !('approved' in approved) ||
+          approved.approved !== true
+        )
+          throw cleanErrorStack(ethErrors.provider.userRejectedRequest());
+        return approval.take();
+      } finally {
+        unsubscribe();
+        approval?.cancel();
+        lifetime.dispose();
+      }
+    }
+
     // Handle requestAccounts - get UTXO address from vault state
     if (methodName === 'requestAccounts') {
       const { dapp } = getController();

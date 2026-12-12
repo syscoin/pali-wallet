@@ -40,6 +40,7 @@ export enum MethodRoute {
   Login = 'login',
   SendCalls = 'tx/send/calls',
   SendEthTx = 'tx/send/ethTx',
+  PqSignIn = 'pq-sign-in',
   SentryLink = 'sentry-link',
   SentryOperation = 'sentry-operation',
   SentryVote = 'sentry-vote',

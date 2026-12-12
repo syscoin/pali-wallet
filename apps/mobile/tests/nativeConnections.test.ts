@@ -1,3 +1,9 @@
+import { PALI_PQ_SIGN_IN, PALI_PQ_SIGN_IN_VERSION, pqSignInDigest } from '../../../source/shared/pqSignIn.ts';
+import { REGTEST_SHRINCS_GENESIS } from '../../../source/shared/p2mrPaymentAddress.ts';
+import { regtestShrincsPaymentInWorker, verifyRegtestShrincsInWorker } from '../../../source/wallet/regtestShrincsPayment.ts';
+import { decodeRegtestShrincsBackup, deriveP2MRPaymentChildBackup, encodeRegtestShrincsBackup,
+  regtestShrincsPaymentOpening, sentryP2MRAddress } from '@sidhujag/sysweb3-sentry/p2mr';
+import { signImportedRegtestPqSignIn } from '../../../source/wallet/pqSignInPaymentCustody.ts';
 import * as privateAuthentication from '../src/custody/privateAuthentication.ts';
 import { bindTestRequestAuthentication } from './fixtures/privateAuthentication.ts';
 import type { NativeSmartCreationAllocation } from '../src/smartAccount/preparation.ts';
@@ -79,6 +85,9 @@ function fixture(
     actualWalletReads?: NativeConnectionHost['walletReads'];
     actualReads?: NativeConnectionHost['reads'];
     utxo?: boolean;
+    pqSignIn?: NativeConnectionHost['pqSignIn'];
+    pqDescriptor?: string;
+    pqAnchorAddress?: string;
     paymentAddress?: string;
     assertPaymentPublication?: NonNullable<NativeConnectionHost['syscoin']['assertPaymentPublication']>;
     hardware?: 'Ledger' | 'Trezor';
@@ -107,8 +116,11 @@ function fixture(
 ) {
   const { secondAccount = false, smart = false, smartMessages = false } = options;
   const firstAccountType = options.hardware ?? (smart ? 'SmartAccount' : options.imported ? 'Imported' : 'HDAccount');
-  const utxoAccountType = options.hardware ?? 'HDAccount';
-  const utxoAccountId = options.hardware ? `${options.hardware.toLowerCase()}:57:0` : 'hd:57:0';
+  const utxoAccountType = options.hardware ?? (options.pqSignIn ? 'Imported' : 'HDAccount');
+  const nativeUtxo = options.pqSignIn ? { ...getUtxoNetwork('syscoin'), genesisHash: REGTEST_SHRINCS_GENESIS,
+    chainId: 31337, slip44: 1, backendChain: 'regtest' as const } : getUtxoNetwork('syscoin');
+  const nativeCaip = dappCaipChain({ ...nativeUtxo, kind: 'syscoin' });
+  const utxoAccountId = options.pqSignIn ? 'imported:1:0' : options.hardware ? `${options.hardware.toLowerCase()}:57:0` : 'hd:57:0';
   const firstAccountId = options.hardware ? `${options.hardware.toLowerCase()}:60:0` : smart ? 'smart:60:0' : options.imported ? 'imported:60:0' : 'hd:60:0';
   let snapshot: CustodySnapshot = {
     phase: 'ready',
@@ -291,10 +303,11 @@ function fixture(
     signingContext: (accountId) => ({ trezor: options.hardware === 'Trezor' || options.smartTrezor === true, binding: smart ? smartSigningBinding ?? accountId : accountId }),
     registration: () => createNativeNetwork({ id: 'ethereum', name: network.label + registrationSuffix, kind: 'evm', chainId: String(selectedChainId), slip44: 60, rpcUrl: network.url, symbol: network.currency, decimals: 18, testnet: false }),
     async cancelSigningHandoff(job) { canceledPsbtJobs.push(job); },
+    pqSignIn: options.pqSignIn,
     syscoin: {
-      registration: () => { if (!selectedUtxo || snapshot.phase !== 'ready') throw new Error('CONTEXT_CHANGED'); return getUtxoNetwork('syscoin'); },
+      registration: () => { if (!selectedUtxo || snapshot.phase !== 'ready') throw new Error('CONTEXT_CHANGED'); return nativeUtxo; },
       assertPaymentPublication: options.assertPaymentPublication,
-      anchor: (xpub) => xpub === 'second-utxo-public' ? 'CaseSensitiveAccountB' : options.paymentAddress ?? UTXO_ADDRESSES.syscoin,
+      anchor: (xpub) => xpub === 'second-utxo-public' ? 'CaseSensitiveAccountB' : options.pqAnchorAddress ?? options.paymentAddress ?? UTXO_ADDRESSES.syscoin,
       async read(request, owner, signal, check) { readRequests.push(request); await readWait; check(); if (signal.aborted) throw new Error('CANCELLED'); return request.method === 'sys_getPublicKey' ? owner.xpub : request.method === 'sys_requestAccounts' ? [owner.address] : 'syscoin-read'; },
     },
     sentry: { revalidate() {}, async prepare(request, signal, check, assertGrant) {
@@ -545,7 +558,7 @@ function fixture(
       };
     },
     context: () => ({
-      network: (selectedUtxo ? { ...network, kind: 'syscoin', chainId: 57, slip44: 57 } : { ...network, chainId: selectedChainId }) as ReturnType<
+      network: (selectedUtxo ? { ...network, kind: 'syscoin', chainId: nativeUtxo.chainId, slip44: nativeUtxo.slip44 } : { ...network, chainId: selectedChainId }) as ReturnType<
         NativeConnectionHost['context']
       >['network'],
       networkId: selectedUtxo ? 'syscoin' : 'ethereum',
@@ -554,7 +567,7 @@ function fixture(
       unlocked: ['ready', 'authenticating'].includes(snapshot.phase),
       accounts:
         ['ready', 'authenticating'].includes(snapshot.phase)
-          ? selectedUtxo ? [{ id: utxoAccountId, index: 0, type: utxoAccountType, address: receivingAddress, xpub: options.paymentAddress ?? 'stable-utxo-public-account', label: 'Syscoin account' }, ...(secondAccount ? [{ id: 'hd:57:1', index: 1, type: 'HDAccount' as const, address: 'CaseSensitiveAccountB', xpub: 'second-utxo-public', label: 'Second Syscoin account' }] : [])] : [
+          ? selectedUtxo ? [{ id: utxoAccountId, index: 0, type: utxoAccountType, address: receivingAddress, xpub: options.pqDescriptor ?? options.paymentAddress ?? 'stable-utxo-public-account', ...(options.pqSignIn && { pqSignInCapable: true as const }), label: 'Syscoin account' }, ...(secondAccount ? [{ id: 'hd:57:1', index: 1, type: 'HDAccount' as const, address: 'CaseSensitiveAccountB', xpub: 'second-utxo-public', label: 'Second Syscoin account' }] : [])] : [
               {
                 id: firstAccountId,
                 index: 0,
@@ -592,9 +605,10 @@ function fixture(
     expiry: Math.floor(Date.now() / 1000) + 3600,
     namespaces: {
       [options.utxo ? 'bip122' : 'eip155']: {
-        accounts: [options.utxo ? `${dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' })}:${UTXO_ADDRESSES.syscoin}` : `eip155:1:${ADDRESS}`],
-        chains: [options.utxo ? dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' }) : 'eip155:1'],
+        accounts: [options.utxo ? `${nativeCaip}:${options.pqAnchorAddress ?? options.paymentAddress ?? UTXO_ADDRESSES.syscoin}` : `eip155:1:${ADDRESS}`],
+        chains: [options.utxo ? nativeCaip : 'eip155:1'],
         methods: [
+          ...(options.pqSignIn ? [PALI_PQ_SIGN_IN] : []),
           ...(options.capabilities ? ['wallet_getCapabilities'] : []),
           ...(options.moduleInventory ? ['wallet_getSmartAccountModules'] : []),
           ...(options.moduleChanges ? SMART_ACCOUNT_MODULE_REQUEST_METHODS : []),
@@ -630,8 +644,9 @@ function fixture(
     requiredNamespaces: {},
     optionalNamespaces: {
       [options.utxo ? 'bip122' : 'eip155']: {
-        chains: [options.utxo ? dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' }) : 'eip155:1'],
+        chains: [options.utxo ? nativeCaip : 'eip155:1'],
         methods: [
+          ...(options.pqSignIn ? [PALI_PQ_SIGN_IN] : []),
           ...(options.capabilities ? ['wallet_getCapabilities'] : []),
           ...(options.moduleInventory ? ['wallet_getSmartAccountModules'] : []),
           ...(options.moduleChanges ? SMART_ACCOUNT_MODULE_REQUEST_METHODS : []),
@@ -1972,6 +1987,9 @@ async function connectedFixture(
     actualWalletReads?: NativeConnectionHost['walletReads'];
     actualReads?: NativeConnectionHost['reads'];
     utxo?: boolean;
+    pqSignIn?: NativeConnectionHost['pqSignIn'];
+    pqDescriptor?: string;
+    pqAnchorAddress?: string;
     paymentAddress?: string;
     assertPaymentPublication?: NonNullable<NativeConnectionHost['syscoin']['assertPaymentPublication']>;
     hardware?: 'Ledger' | 'Trezor';
@@ -6766,4 +6784,86 @@ test('WalletConnect withholds a saved P2MR namespace when custody locks during p
     await rejected;
     assert.equal(f.approved(), 0);
   } finally { release(); await f.controller.dispose(); }
+});
+
+for (const windowAccount of [false, true]) test(`a connected regtest imported ${windowAccount ? 'window' : 'fixed'} account receives a verified WalletConnect PQ approval`, async () => {
+  const setting = process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
+  process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = '1';
+  const seed = '7d'.repeat(48), backup = encodeRegtestShrincsBackup(Buffer.from(seed, 'hex'));
+  const profile = async (secret: string) => regtestShrincsPaymentOpening(REGTEST_SHRINCS_GENESIS, (await regtestShrincsPaymentInWorker(secret)).publicKey);
+  const root = await profile(seed), baseAddress = sentryP2MRAddress(root.scriptPubKey.slice(4), 'bcrt');
+  const childSeed = async (branch: 0 | 1) => Buffer.from(decodeRegtestShrincsBackup(
+    await deriveP2MRPaymentChildBackup(backup, REGTEST_SHRINCS_GENESIS, branch, 0))).toString('hex');
+  const signerSeed = windowAccount ? await childSeed(0) : seed;
+  const receive = windowAccount ? await profile(signerSeed) : root;
+  const change = windowAccount ? await profile(await childSeed(1)) : undefined;
+  const watchDescriptor = change && `p2mrw1:${REGTEST_SHRINCS_GENESIS}:0:0:${receive.scriptPubKey.slice(4)}:${change.scriptPubKey.slice(4)}`;
+  const address = sentryP2MRAddress(receive.scriptPubKey.slice(4), 'bcrt');
+  const { publicKey } = await regtestShrincsPaymentInWorker(signerSeed);
+  const chainId = `bip122:${REGTEST_SHRINCS_GENESIS.slice(0, 32)}`;
+  const issuedAt = Math.floor(Date.now() / 1000);
+  const challenge = { version: PALI_PQ_SIGN_IN_VERSION, origin: ORIGIN, chainId, genesisHash: REGTEST_SHRINCS_GENESIS,
+    address, nonce: '91'.repeat(32), issuedAt, expiresAt: issuedAt + 120 };
+  const opening = { kind: 'syscoin-shrincs-payment-dev' as const, publicKey };
+  const attempted: string[] = [];
+  let connected: Awaited<ReturnType<typeof connectedFixture>> | undefined;
+  try {
+    const f = connected = await connectedFixture({ utxo: true, accountId: 'imported:1:0', paymentAddress: baseAddress,
+      pqDescriptor: watchDescriptor, pqAnchorAddress: address, requestAuthentication: true, async assertPaymentPublication() {},
+      pqSignIn: {
+        async read(owner, request, signal, check) {
+          check(); assert(!signal.aborted); assert.equal(owner, 'imported:1:0'); assert.deepEqual(request, challenge);
+          return { kind: 'syscoin-shrincs-payment-dev', chainId, genesisHash: REGTEST_SHRINCS_GENESIS, address, hrp: 'bcrt' };
+        },
+        async sign(owner, request, digest, signal, check) {
+          check(); assert(!signal.aborted); assert.equal(owner, 'imported:1:0');
+          assert.equal(digest, pqSignInDigest(request)); attempted.push(digest);
+          return signImportedRegtestPqSignIn({
+            backup, address: request.address, watchDescriptor, digest, check,
+            async run(job, guard) {
+              guard();
+              if (job.type !== 'deriveRegtestShrincsPayment' && job.type !== 'signRegtestShrincsPayment')
+                throw new Error('Unexpected signing operation');
+              const result = await regtestShrincsPaymentInWorker(job.secretKey, job.type === 'signRegtestShrincsPayment' ? job.digest : undefined, job.domain);
+              guard(); return result as never;
+            },
+          });
+        },
+        async verify(key, digest, signature, check) {
+          check(); return verifyRegtestShrincsInWorker(key, digest, signature, 'pq-signin');
+        },
+      },
+    });
+    const wire = { freshness: 'fresh' as const, id: 31, session: f.session, method: PALI_PQ_SIGN_IN,
+      params: [challenge], chainId, expiresAt: Date.now() + 120000, verification: { validation: 'VALID' as const, isScam: false } };
+    f.event({ type: 'request', request: wire }); await settle();
+    assert.equal(f.view.getSnapshot().pqSignInReview, undefined, 'peer metadata cannot substitute for SDK attestation');
+    assert.equal(attempted.length, 0);
+
+    f.event({ type: 'request', request: { ...wire, id: 32, pqVerifiedOrigin: ORIGIN } }); await settle();
+    const review = f.view.getSnapshot().pqSignInReview!;
+    assert(review); assert.equal(review.origin, ORIGIN); assert.equal(review.address, address);
+    assert.equal(attempted.length, 0);
+    f.view.decidePqSignIn!(review.id, review.revision, false); await settle();
+    assert.equal(attempted.length, 0);
+    assert.deepEqual(f.responses.at(-1), { id: 32, result: { error: { code: 4001, message: 'User rejected the request.' } } });
+
+    f.event({ type: 'request', request: { ...wire, id: 33, pqVerifiedOrigin: ORIGIN } }); await settle();
+    const fresh = f.view.getSnapshot().pqSignInReview!;
+    assert(fresh);
+    assert.throws(() => f.view.decidePqSignIn!(review.id, review.revision, true));
+    f.view.decidePqSignIn!(fresh.id, fresh.revision, true);
+    for (let count = 0; (f.responses.at(-1) as { id: number } | undefined)?.id !== 33 && count < 10; count++)
+      await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(attempted.length, 1);
+    const reply = f.responses.at(-1) as { id: number; result: { result: { opening: unknown; signature: string } } };
+    assert.equal(reply.id, 33);
+    assert.deepEqual(reply.result.result.opening, opening);
+    assert.equal(await verifyRegtestShrincsInWorker(publicKey, attempted[0]!, reply.result.result.signature, 'pq-signin'), true);
+    assert.equal(f.view.getSnapshot().pqSignInReview, undefined);
+  } finally {
+    await connected?.controller.dispose();
+    if (setting === undefined) delete process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
+    else process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = setting;
+  }
 });

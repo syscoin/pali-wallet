@@ -33,6 +33,7 @@
     "test": "NODE_ENV=test jest",
     "test:silent": "NODE_ENV=test ENABLE_CHROME_LOGGING=false yarn test",
     "test:unit": "NODE_ENV=test jest source/ tests/unit",
+    "test:pq-signin": "node --test scripts/shrincs-dev/pq-signin.test.mjs",
     "test:sentry-p2mr": "node tests/integration/sentry/p2mr.mjs",
     "test:recovery-enrollment": "node tests/integration/recoveryEnrollment/run.cjs",
     "test:e2e": "NODE_ENV=test rm -rf user-data && playwright test",

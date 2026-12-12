@@ -14,6 +14,10 @@ type PaymentWorker = WebAssembly.Exports & {
   verify_short(length: number, domain: number): number;
 };
 
+export type ShrincsSignatureDomain = 'private-zksys' | 'pq-signin';
+const signatureDomain = (domain?: ShrincsSignatureDomain) =>
+  domain === 'pq-signin' ? 3 : domain === 'private-zksys' ? 1 : 0;
+
 export async function loadShrincsWorker() {
   const module = Uint8Array.from(atob(SHRINCS_PAYMENT_BASE64), (c) =>
     c.charCodeAt(0)
@@ -25,7 +29,7 @@ export async function loadShrincsWorker() {
 export async function regtestShrincsPaymentInWorker(
   secretKey: string,
   digest?: string,
-  domain?: 'private-zksys'
+  domain?: ShrincsSignatureDomain
 ) {
   if (
     !/^[0-9a-f]{96}$/.test(secretKey) ||
@@ -43,7 +47,7 @@ export async function regtestShrincsPaymentInWorker(
     if (
       wasm.run_payment(
         digest === undefined ? 0 : 1,
-        domain === 'private-zksys' ? 1 : 0
+        signatureDomain(domain)
       ) !== 1
     ) {
       throw new Error('Regtest SHRINCS payment operation failed');
@@ -69,14 +73,15 @@ export async function verifyRegtestShrincsInWorker(
   publicKey: string,
   digest: string,
   signature: string,
-  domain?: 'private-zksys'
+  domain?: ShrincsSignatureDomain
 ) {
   if (
     !/^[0-9a-f]{96}$/.test(publicKey) ||
     !/^[0-9a-f]{64}$/.test(digest) ||
     !(
       /^ff[0-9a-f]{11552}$/.test(signature) ||
-      ([1096, 1128, 1160].includes(signature.length) &&
+      (domain !== 'pq-signin' &&
+        [1096, 1128, 1160].includes(signature.length) &&
         /^[0-9a-f]+$/.test(signature))
     )
   )
@@ -87,9 +92,6 @@ export async function verifyRegtestShrincsInWorker(
   memory.set(hexToBytes(digest), wasm.digest_address());
   memory.set(hexToBytes(signature), wasm.signature_address());
   return signature.length !== 11554
-    ? wasm.verify_short(
-        signature.length / 2,
-        domain === 'private-zksys' ? 1 : 0
-      ) === 1
-    : wasm.verify_payment(domain === 'private-zksys' ? 1 : 0) === 1;
+    ? wasm.verify_short(signature.length / 2, signatureDomain(domain)) === 1
+    : wasm.verify_payment(signatureDomain(domain)) === 1;
 }
