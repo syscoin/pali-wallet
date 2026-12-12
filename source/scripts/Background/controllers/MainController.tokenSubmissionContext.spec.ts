@@ -26,8 +26,8 @@ jest.mock('utils/navigationState', () => ({
 import { SigningKey } from 'ethers/crypto';
 import { computeAddress } from 'ethers/transaction';
 
-import { EVM_NETWORK_DEFINITIONS } from '../../../shared/evmNetworks';
 import { getController, notificationManager } from '..';
+import { EVM_NETWORK_DEFINITIONS } from '../../../shared/evmNetworks';
 import store from 'state/store';
 import { KeyringAccountType } from 'types/network';
 import { EVM_TRANSACTION_CONTEXT_CHANGED } from 'utils/evmTransactionContext';
@@ -221,6 +221,47 @@ describe.each([
       expect(clearTransactionNavigationState).not.toHaveBeenCalled();
     }
   );
+
+  it('admits only the matching synchronous SDK capture once', async () => {
+    const keyring = wallet.getActiveKeyring();
+    const network = mockState.vault.activeNetwork;
+    wallet.getRetainedEvmRecords = () => ({
+      captureSession: (s: unknown) => s,
+    });
+    wallet.captureFreshEvmRead = () => ({ keyring, network });
+    const capture = (changes = {}) =>
+      wallet.captureEvmSignedSubmission(keyring, {
+        operation: standard.toLowerCase(),
+        account: { id: 0, type: TYPE, address: ADDRESS },
+        network,
+        walletNonce: { nonce: authority.nonce, source: 'automatic' },
+        ...changes,
+      });
+    expect(() => capture()).toThrow(/Frame account/);
+    sdk.mockImplementationOnce(async () => {
+      expect(capture().persistSigned).toEqual(expect.any(Function));
+      expect(() => capture()).toThrow(/Frame account/);
+      return RESPONSE;
+    });
+    await expect(send()).resolves.toBe(RESPONSE);
+    for (const changes of [
+      { operation: 'send' },
+      { walletNonce: { nonce: 8, source: 'automatic' } },
+      { review: { id: 'generic' } },
+    ]) {
+      sdk.mockImplementationOnce(async () => capture(changes));
+      await expect(send()).rejects.toMatchObject({
+        transactionNotBroadcast: true,
+      });
+    }
+    sdk.mockImplementationOnce(async () => {
+      await Promise.resolve();
+      return capture();
+    });
+    await expect(send()).rejects.toMatchObject({
+      transactionNotBroadcast: true,
+    });
+  });
 
   it('will not use an old token approval when a nonlegacy account is selected', async () => {
     mockState.vault.accounts[TYPE][0].paymentProfile = 'shrincs-pending';
