@@ -19,7 +19,8 @@ jobs:
          github.head_ref == 'codex/v33-frame-account-cleanup-review' ||
          github.head_ref == 'codex/v33-legacy-evm-wallet-migration' ||
          github.head_ref == 'codex/v33-wallet-account-composition' ||
-         github.head_ref == 'codex/utxo-compact-change-wallet-review')))
+         github.head_ref == 'codex/utxo-compact-change-wallet-review' ||
+         github.base_ref == 'codex/utxo-compact-change-wallet-review')))
     uses: ./.github/workflows/reviewed-sdk.yml
     permissions:
       contents: read
