@@ -12,9 +12,7 @@ import {
   getEvmFeeData,
   parseEvmFeeQuantity,
 } from '@sidhujag/sysweb3-keyring/cjs/evm-fees.js';
-import {
-  snapshotPreparedEvmTransaction,
-} from '@sidhujag/sysweb3-keyring/cjs/transactions/evm-envelope.js';
+import { snapshotPreparedEvmTransaction } from '@sidhujag/sysweb3-keyring/cjs/transactions/evm-envelope.js';
 import { evmSubmissionFailure } from '@sidhujag/sysweb3-keyring/cjs/transactions/evm-submission.js';
 import { createTrezorWebExtensionHost } from '@sidhujag/sysweb3-keyring/cjs/trezor/webextension-host';
 import {
@@ -49,7 +47,10 @@ import {
   classifyDappGasEstimateError,
   DappFeeReviewError,
 } from '../../../shared/dappFeeReviewError';
-import { normalizeDappTransaction } from '../../../shared/dappTransaction';
+import {
+  assertSupportedEvmFees,
+  normalizeDappTransaction,
+} from '../../../shared/dappTransaction';
 import { readStoredDappPermissions } from '../../../shared/dappTypes';
 import { readWalletFee } from '../../../shared/dappWalletReads';
 import {
@@ -84,6 +85,8 @@ import {
   type EvmDappReviewPorts,
 } from '../../../shared/evmDappReview';
 import {
+  assertEvmFeeApprovalCurrent,
+  assertEvmFeeRefreshApproved,
   NATIVE_EVM_FEE_FUNDING,
   type EvmFeeFunding,
 } from '../../../shared/evmFeeApproval';
@@ -146,6 +149,7 @@ import {
 import {
   assertSupportedSyscoinNetwork,
   rejectLegacyEvmSigning,
+  supportsLegacyEvmWalletAccount,
 } from '../../../shared/syscoinNetworkPolicy';
 import { utxoFeeRateUnits } from '../../../shared/transactionFeeChoice';
 import {
@@ -192,6 +196,7 @@ import {
 } from '../../../wallet/evmSignedRecords';
 import {
   type EvmSignedRecords,
+  retainedEvmAssetPreflightConflict,
   retainedEvmTransaction,
   type EvmSignedRetirementReadForChain,
 } from '../../../wallet/evmSignedRecords';
@@ -205,6 +210,7 @@ import {
   importAccountWithRecovery,
   type ImportedRecoveryEntry,
 } from '../../../wallet/importedAccountRecovery';
+import { isLegacyEvmWalletKey } from '../../../wallet/legacyEvmWalletKey';
 import {
   createOwnedLocalPasskeyController,
   type LocalPasskeyAuthority,
@@ -542,6 +548,7 @@ import {
   consumeGenericEvmFeeReview,
   issueGenericEvmFeeReview,
   readSettingsEvmFeeNonce,
+  consumeNativeEvmFeeReview,
   discardNativeEvmFeeReview,
   issueNativeEvmFeeReview,
 } from './nativeEvmFeeReviews';
@@ -702,6 +709,32 @@ const supportsRetainedSpeedUpIntent = (
   transactions.supportsRetainedSpeedUpIntent === true;
 
 const utxoRecordsByWallet = new WeakMap<MainController, UtxoSignedRecords>();
+
+// The SDK captures its lifecycle synchronously, before the first await. Only
+// the reviewed wallet call may enter it, once, even while a send is pending.
+const reviewedWalletSends = new WeakMap<
+  KeyringManager,
+  { nonce: NonNullable<EvmSubmissionContext['walletNonce']>; operation: string }
+>();
+
+function submitReviewedWalletSend<T>(
+  keyring: KeyringManager,
+  operation: 'send' | WalletTokenReviewPayload['type'],
+  nonce: NonNullable<EvmSubmissionContext['walletNonce']>,
+  submit: () => T
+): T {
+  if (reviewedWalletSends.has(keyring))
+    throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
+  reviewedWalletSends.set(keyring, {
+    operation: operation.toLowerCase(),
+    nonce,
+  });
+  try {
+    return submit();
+  } finally {
+    reviewedWalletSends.delete(keyring);
+  }
+}
 
 class EvmSubmissionError extends Error {
   readonly failure: Readonly<{
@@ -2490,7 +2523,21 @@ class MainController {
     context: EvmSubmissionContext
   ) {
     this.assertWalletReadyForSigning();
-    rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
+    const approval = reviewedWalletSends.get(keyring);
+    reviewedWalletSends.delete(keyring);
+    const { activeAccount, activeNetwork } = store.getState().vault;
+    if (
+      !approval ||
+      context.operation !== approval.operation ||
+      context.account.type !== activeAccount.type ||
+      context.account.id !== activeAccount.id ||
+      context.walletNonce?.nonce !== approval.nonce.nonce ||
+      context.walletNonce.source !== approval.nonce.source ||
+      context.review ||
+      context.origin ||
+      context.originalHash !== undefined
+    )
+      rejectLegacyEvmSigning(activeNetwork);
     const generation = this.walletSessionGeneration;
     const networkRequest = this.networkRequestGeneration;
     const navigation = getWalletNavigationScope();
@@ -5884,6 +5931,41 @@ class MainController {
     return account;
   }
 
+  public async createLegacyEvmAccount(label?: string) {
+    const { keyring, assertCurrent } = this.accountMutationContext();
+    const { vault, vaultGlobal } = store.getState();
+    const network = vault.activeNetwork;
+    if (
+      vault.isBitcoinBased ||
+      vaultGlobal.activeSlip44 !== 60 ||
+      !supportsLegacyEvmWalletAccount(network)
+    )
+      return rejectLegacyEvmSigning(network);
+    const { chainId, url } = network;
+    const check = () => {
+      assertCurrent();
+      const live = store.getState();
+      if (
+        live.vault.activeNetwork !== network ||
+        network.chainId !== chainId ||
+        network.url !== url ||
+        live.vault.isBitcoinBased ||
+        live.vaultGlobal.activeSlip44 !== 60
+      )
+        throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
+    };
+    const account = await keyring.addNewAccount(label);
+    check();
+    if (!isLegacyEvmWalletKey(KeyringAccountType.HDAccount, account))
+      throw new Error('Legacy account creation failed');
+    await this.storeCreatedAccount(
+      account,
+      KeyringAccountType.HDAccount,
+      check
+    );
+    return account;
+  }
+
   public async createAccount(
     label?: string,
     accountType: KeyringAccountType = KeyringAccountType.HDAccount,
@@ -5893,7 +5975,8 @@ class MainController {
     if (
       network.kind === INetworkType.Ethereum ||
       accountType === KeyringAccountType.SmartAccount
-    ) rejectLegacyEvmSigning(network);
+    )
+      rejectLegacyEvmSigning(network);
     const { keyring, assertCurrent } = this.accountMutationContext();
 
     assertCompleteHDAccountData(store.getState().vault.accounts.HDAccount);
@@ -5956,7 +6039,8 @@ class MainController {
     return newAccount;
   }
 
-  public async createSmartAccount(_params?: { label?: string }) {
+  public createSmartAccount(params?: { label?: string }): Promise<void>;
+  public async createSmartAccount() {
     rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
   }
 
@@ -6218,9 +6302,10 @@ class MainController {
     );
   }
 
-  public async submitSmartAccountExecution(
-    ..._legacyRequest: unknown[]
-  ): Promise<never> {
+  public submitSmartAccountExecution(
+    ...legacyRequest: unknown[]
+  ): Promise<never>;
+  public async submitSmartAccountExecution(): Promise<never> {
     return rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
   }
 
@@ -8174,30 +8259,34 @@ class MainController {
     return this.recordEvmReplacement(oldTxHash, chainID, newTxValue, false);
   }
 
-  public async speedUpEvmTransaction(
-    _txHash: string,
-    _isLegacy: boolean,
-    _chainId: number,
-    _signerAddress: string | undefined,
-    _options: EvmReplacementFeeApproval & { walletScope: IWalletNavigationScope }
+  public speedUpEvmTransaction(
+    txHash: string,
+    isLegacy: boolean,
+    chainId: number,
+    signerAddress: string | undefined,
+    options: EvmReplacementFeeApproval & { walletScope: IWalletNavigationScope }
   ): ReturnType<
+    KeyringManager['ethereumTransaction']['sendTransactionWithEditedFee']
+  >;
+  public async speedUpEvmTransaction(): ReturnType<
     KeyringManager['ethereumTransaction']['sendTransactionWithEditedFee']
   > {
     this.assertWalletReadyForSigning();
     return rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
   }
 
-  public async cancelEvmTransaction(
-    _txHash: string,
-    _isLegacy: boolean | undefined,
-    _fallbackNonce: number | undefined,
-    _signerAddress: string,
-    _expectedContext: {
+  public cancelEvmTransaction(
+    txHash: string,
+    isLegacy: boolean | undefined,
+    fallbackNonce: number | undefined,
+    signerAddress: string,
+    expectedContext: {
       chainId: number;
       walletScope: IWalletNavigationScope;
     },
-    _options: EvmReplacementFeeApproval
-  ): ReturnType<
+    options: EvmReplacementFeeApproval
+  ): ReturnType<KeyringManager['ethereumTransaction']['cancelSentTransaction']>;
+  public async cancelEvmTransaction(): ReturnType<
     KeyringManager['ethereumTransaction']['cancelSentTransaction']
   > {
     this.assertWalletReadyForSigning();
@@ -9548,12 +9637,54 @@ class MainController {
    * Atomic wrapper for EVM transactions
    * Combines send and save operations to ensure completion
    */
+  private captureLegacyEvmWallet() {
+    const { keyring, assertCurrent } = this.accountMutationContext();
+    const { vault, vaultGlobal } = store.getState();
+    const { activeAccount, activeNetwork } = vault;
+    const account = vault.accounts[activeAccount.type]?.[activeAccount.id];
+    if (
+      vault.isBitcoinBased ||
+      vaultGlobal.activeSlip44 !== 60 ||
+      !supportsLegacyEvmWalletAccount(activeNetwork) ||
+      !isLegacyEvmWalletKey(activeAccount.type, account)
+    )
+      return rejectLegacyEvmSigning(activeNetwork);
+    const { chainId, url } = activeNetwork;
+    const xpub = account.xpub;
+    const identity = Object.freeze({
+      id: activeAccount.id,
+      type: activeAccount.type,
+      expectedAddress: account.address,
+    });
+    const check = () => {
+      assertCurrent();
+      const { vault: current, vaultGlobal: liveGlobal } = store.getState();
+      if (
+        current.isBitcoinBased ||
+        liveGlobal.activeSlip44 !== 60 ||
+        current.activeNetwork !== activeNetwork ||
+        current.activeNetwork.chainId !== chainId ||
+        current.activeNetwork.url !== url ||
+        !supportsLegacyEvmWalletAccount(current.activeNetwork) ||
+        current.activeAccount.id !== identity.id ||
+        current.activeAccount.type !== identity.type ||
+        current.accounts[identity.type]?.[identity.id] !== account ||
+        account.address !== identity.expectedAddress ||
+        account.xpub !== xpub ||
+        !isLegacyEvmWalletKey(identity.type, account)
+      )
+        throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
+    };
+    check();
+    return { identity, keyring, assertCurrent: check };
+  }
+
   public async sendAndSaveEthTransaction(
-    _params: any,
-    _isLegacy?: boolean,
-    _targetAccount?: { id: number; type: KeyringAccountType },
-    _transactionMetadata?: Record<string, unknown>,
-    _saveOptions?: {
+    params: any,
+    isLegacy?: boolean,
+    targetAccount?: { id: number; type: KeyringAccountType },
+    transactionMetadata?: Record<string, unknown>,
+    saveOptions?: {
       assertAssetState?: (provider?: any) => Promise<void>;
       assertBeforeSign?: () => void;
       assertCurrentContext?: () => void;
@@ -9590,7 +9721,124 @@ class MainController {
       transactionAccounts?: Array<{ id: number; type: KeyringAccountType }>;
     }
   ): Promise<IEvmTransactionResponse> {
-    return rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
+    // The old generic/dapp/4337 dispatches remain disabled. Only a fee
+    // approval minted by this wallet's native send screen is accepted.
+    if (
+      !saveOptions?.nativeReview ||
+      targetAccount ||
+      transactionMetadata ||
+      Object.keys(saveOptions).some((key) => key !== 'nativeReview')
+    )
+      return rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
+
+    let response: IEvmTransactionResponse | undefined;
+    let signingEntered = false;
+    const markNotBroadcast = (cause: unknown) =>
+      Object.assign(cause instanceof Error ? cause : new Error(String(cause)), {
+        transactionNotBroadcast: true,
+      });
+    try {
+      const { identity, keyring, assertCurrent } =
+        this.captureLegacyEvmWallet();
+      const { id, scope } = saveOptions.nativeReview;
+      const now = () => Math.floor(performance.now());
+      const stored = consumeNativeEvmFeeReview(this, id, now());
+      const read = this.captureFreshEvmRead(scope);
+      const check = () => {
+        assertCurrent();
+        stored.assertCurrent();
+        read.assertCurrent();
+        assertEvmFeeApprovalCurrent(stored.review.approval, now());
+      };
+      check();
+      assertSupportedEvmFees(params, isLegacy);
+      const reviewedNonce = stored.review.walletNonce;
+      if (
+        params.nonce !== undefined &&
+        params.nonce !== null &&
+        reviewedExtensionNonce(params.nonce, reviewedNonce.source).nonce !==
+          reviewedNonce.nonce
+      )
+        throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
+      const review = captureReviewedNativeEvmTransfer(
+        { ...params, nonce: reviewedNonce.nonce },
+        Boolean(isLegacy),
+        stored.review.approval.maximumFeeUnits,
+        identity.expectedAddress,
+        read.network.chainId,
+        read.overrides,
+        JSON.stringify([scope, read.network.url])
+      );
+      assertEvmFeeRefreshApproved(
+        stored.review.approval,
+        review.approval,
+        now()
+      );
+      const risk = await blacklistService.checkAddress(review.transaction.to);
+      check();
+      if (
+        risk.isBlacklisted &&
+        (risk.severity === 'critical' || risk.severity === 'high')
+      )
+        throw new Error('Recipient address is blacklisted');
+      const prepared = await read.run((provider) =>
+        withEvmReadPhase(provider, check, async (phase) => {
+          const block = await readNativeEvmReviewBlock(phase, check);
+          const noncePlan = await this.inspectOrdinaryEvmNonce(
+            read,
+            identity.expectedAddress,
+            {
+              reviewed: reviewedNonce,
+              assertCurrent: check,
+              quotePhase: { provider: phase, block },
+            }
+          );
+          return recheckReviewedNativeEvmTransfer(
+            stored.review,
+            phase,
+            check,
+            noncePlan
+          );
+        })
+      );
+      check();
+      signingEntered = true;
+      response = (await submitReviewedWalletSend(
+        keyring,
+        'send',
+        reviewedNonce,
+        () =>
+          keyring.ethereumTransaction.sendFormattedTransaction(
+            prepared,
+            isLegacy,
+            {
+              assertCurrent: check,
+              selectedAccount: identity,
+              targetAccount: identity,
+              mode: 'reviewed-native',
+              walletNonce: reviewedNonce,
+            }
+          )
+      )) as unknown as IEvmTransactionResponse;
+      // A successful broadcast is authoritative even if context has left the
+      // send screen. Never copy the receipt into the replacement wallet.
+      assertCurrent();
+      await this.sendAndSaveTransaction(response, identity, {
+        isCurrentContext: () => {
+          try {
+            assertCurrent();
+            return true;
+          } catch {
+            return false;
+          }
+        },
+      });
+      return response;
+    } catch (error) {
+      if (response?.hash) return response;
+      if (!signingEntered) throw markNotBroadcast(error);
+      throw error;
+    }
   }
 
   /** Approve only the worker-issued EntryPoint cap for this prepared operation. */
@@ -11657,11 +11905,168 @@ class MainController {
    * Combines send and save operations to ensure completion
    */
   public async sendAndSaveTokenTransaction(
-    _approval: WalletTokenReviewPayload,
-    _authority: IReviewedEvmTokenApproval
+    approval: WalletTokenReviewPayload,
+    authority: IReviewedEvmTokenApproval
   ): Promise<IEvmTransactionResponse> {
     this.assertWalletReadyForSigning();
-    return rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
+    const legacy = this.captureLegacyEvmWallet();
+    legacy.assertCurrent();
+    if (!authority || typeof authority.assertCurrent !== 'function')
+      throw walletTokenReviewError();
+    authority.assertCurrent();
+    const { transaction: params } = approval;
+    if (approval.type === 'ERC20') {
+      try {
+        if (
+          'tokenAmount' in params ||
+          'decimals' in params ||
+          typeof approval.transaction.tokenAmountUnits !== 'string' ||
+          parseErc20Units(approval.transaction.tokenAmountUnits) === '0'
+        )
+          throw new Error('Invalid ERC20 amount');
+      } catch {
+        throw Object.assign(new Error('Invalid ERC20 amount'), {
+          transactionNotBroadcast: true,
+        });
+      }
+    }
+    const sessionGeneration = this.walletSessionGeneration;
+    const { vault, vaultGlobal } = store.getState();
+    const targetAccount = { ...vault.activeAccount };
+    const sourceAddress =
+      vault.accounts[targetAccount.type]?.[targetAccount.id]?.address;
+    const sourceNetwork = { ...vault.activeNetwork };
+    const sourceSlip44 = vaultGlobal.activeSlip44;
+    const isCurrentSubmission = () => {
+      const current = store.getState();
+      return (
+        !this.getWalletSetupStatus() &&
+        this.walletSessionGeneration === sessionGeneration &&
+        !current.vault.isBitcoinBased &&
+        Boolean(sourceAddress) &&
+        current.vault.activeAccount.id === targetAccount.id &&
+        current.vault.activeAccount.type === targetAccount.type &&
+        current.vault.accounts[targetAccount.type]?.[
+          targetAccount.id
+        ]?.address?.toLowerCase() === sourceAddress?.toLowerCase() &&
+        current.vault.activeNetwork.kind === sourceNetwork.kind &&
+        current.vault.activeNetwork.chainId === sourceNetwork.chainId &&
+        current.vault.activeNetwork.url === sourceNetwork.url &&
+        current.vaultGlobal.activeSlip44 === sourceSlip44
+      );
+    };
+    let txResponse: IEvmTransactionResponse | undefined;
+    try {
+      // Check token recipient address against blacklist
+      if (params.receiver) {
+        const blacklistResult = await blacklistService.checkAddress(
+          params.receiver
+        );
+        if (
+          blacklistResult.isBlacklisted &&
+          (blacklistResult.severity === 'critical' ||
+            blacklistResult.severity === 'high')
+        ) {
+          throw Object.assign(
+            new Error(
+              `Token transfer blocked: ${
+                blacklistResult.reason || 'The recipient address is blacklisted'
+              }. Severity: ${
+                blacklistResult.severity
+              }. Please verify the token recipient address before proceeding.`
+            ),
+            {
+              code: 'PALI_TOKEN_RECIPIENT_BLOCKED',
+              recipientBlockReason: blacklistResult.reason,
+              recipientBlockSeverity: blacklistResult.severity,
+              transactionNotBroadcast: true,
+            }
+          );
+        }
+      }
+
+      // Blacklist I/O may outlive the approval's account or wallet session.
+      // The SDK must capture the same context, not the newly selected account.
+      if (!isCurrentSubmission())
+        throw Object.assign(new Error(EVM_TRANSACTION_CONTEXT_CHANGED), {
+          transactionNotBroadcast: true,
+        });
+
+      // The enrolled approval owns the exact intent. The SDK lifecycle checks
+      // fresh asset state and nonce under the journal's dispatch admission.
+      authority.assertCurrent();
+      legacy.assertCurrent();
+      txResponse = (await submitReviewedWalletSend(
+        legacy.keyring,
+        approval.type,
+        { nonce: authority.nonce, source: 'automatic' },
+        () => {
+          const sdk = legacy.keyring.ethereumTransaction;
+          switch (approval.type) {
+            case 'ERC20':
+              return sdk.sendSignedErc20Transaction(
+                approval.transaction,
+                authority
+              );
+            case 'ERC721':
+              return sdk.sendSignedErc721Transaction(
+                approval.transaction,
+                authority
+              );
+            case 'ERC1155':
+              return sdk.sendSignedErc1155Transaction(
+                approval.transaction,
+                authority
+              );
+          }
+        }
+      )) as unknown as IEvmTransactionResponse;
+
+      // A published hash remains authoritative after a context switch. Do not
+      // file it into a newly selected chain/account or a replacement seed.
+      if (!isCurrentSubmission()) return txResponse;
+      const txToSave = {
+        ...txResponse,
+        // SYSCOIN: Retain the affected contract before receipt logs exist.
+        balanceRefreshTokenAddresses: [params.tokenAddress],
+      };
+      await this.sendAndSaveTransaction(txToSave, targetAccount, {
+        isCurrentContext: isCurrentSubmission,
+      });
+
+      return txResponse;
+    } catch (error) {
+      if (txResponse?.hash) {
+        console.error(
+          '[MainController] Failed to save acknowledged token transaction:',
+          error
+        );
+        return txResponse;
+      }
+      // Only a private held-admission marker can imply a saved record. Check
+      // the original port authority again so abort/expiry wins over guidance.
+      let reportedError = error;
+      const retained = retainedEvmAssetPreflightConflict(error);
+      if (retained) {
+        authority.assertCurrent();
+        if (!isCurrentSubmission())
+          throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
+        reportedError = retained;
+      }
+      // A failed attempt must not erase the public screen that requested it.
+      try {
+        if (isCurrentSubmission()) await clearTransactionNavigationState();
+        console.error(
+          '[MainController] Transaction navigation cleaned on error'
+        );
+      } catch (e) {
+        console.error(
+          '[MainController] Failed to clear navigation state on error:',
+          e
+        );
+      }
+      throw reportedError;
+    }
   }
 
   public async getState() {
@@ -14625,6 +15030,7 @@ class MainController {
     scope: IWalletNavigationScope,
     recheck = false
   ) {
+    this.captureLegacyEvmWallet().assertCurrent();
     const read = this.captureFreshEvmRead(scope);
     const { vault } = store.getState();
     const account =

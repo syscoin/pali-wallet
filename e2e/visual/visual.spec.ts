@@ -298,8 +298,11 @@ test.describe('visual baselines', () => {
   test('account creation', async () => {
     await wallet.gotoRoute('#/settings/account/new');
     await expect(
-      wallet.page.getByRole('heading', { name: 'Frame accounts' })
-    ).toBeVisible();
+      wallet.page.getByRole('radio', { name: 'PQ Frame account' })
+    ).toBeChecked();
+    await expect(
+      wallet.page.getByRole('radio', { name: 'Legacy ECDSA' })
+    ).not.toBeChecked();
     await expect(
       wallet.page.getByRole('button', { name: /create smart account/i })
     ).toHaveCount(0);

@@ -187,10 +187,7 @@ describe('approval popup boundary', () => {
     slip44: 60,
   };
   it.each([
-    ...[
-      MethodRoute.SendEthTx,
-      MethodRoute.SendCalls,
-    ].flatMap((route) =>
+    ...[MethodRoute.SendEthTx, MethodRoute.SendCalls].flatMap((route) =>
       [
         'approveSmartAccountExecutionFeeQuote',
         'signSmartAccountCompositeOwner',

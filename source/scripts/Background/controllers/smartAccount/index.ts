@@ -18,9 +18,7 @@ import {
   getSmartAccountUserOpRequiredPrefund,
   SMART_ACCOUNT_ZERO_GAS_FEES,
 } from '../../../../utils/smartAccount/account.ts';
-import {
-  getSmartAccountPayerBudget,
-} from '../../../../utils/smartAccount/cancellationFee';
+import { getSmartAccountPayerBudget } from '../../../../utils/smartAccount/cancellationFee';
 import {
   captureCompositePolicyChange,
   createCompositePolicyPossession,
@@ -191,9 +189,7 @@ import {
   writeInfrastructureJournal,
   clearInfrastructureJournal,
 } from './infrastructureJournal';
-import type {
-  SmartAccountControllerAuthority,
-} from '../../../../shared/smartAccountControllerAuthority';
+import type { SmartAccountControllerAuthority } from '../../../../shared/smartAccountControllerAuthority';
 import type {
   EvmSignedRecords,
   SmartAccountPendingRecords,

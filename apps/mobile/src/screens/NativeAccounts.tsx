@@ -84,10 +84,12 @@ export function NativeAccounts({
   onTrezor,
   networkLabel = 'EVM',
   framesRequired = false,
+  legacyEvmAvailable = false,
 }: {
   controller: NativeAccountView;
   networkLabel?: string;
   framesRequired?: boolean;
+  legacyEvmAvailable?: boolean;
   onBack(): void;
   onImport?(): void;
   p2mrAvailable?: boolean; freshRegtest?:boolean;
@@ -96,6 +98,7 @@ export function NativeAccounts({
 }) {
   const { t } = useNativeTranslation();
   const [form, setForm] = useState<Form | null>(null);
+  const [evmType, setEvmType] = useState<'pq' | 'legacy'>('pq');
   const [fresh,setFresh]=useState(false);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
@@ -180,10 +183,11 @@ export function NativeAccounts({
   }, [controller, close]);
   const open = (value: Omit<Form, 'catalogueRevision' | 'contextRevision'>) => {
     if (!snapshot || working.current ||
-        (framesRequired && value.kind === 'create')) return;
+        (framesRequired && !legacyEvmAvailable && value.kind === 'create')) return;
     setError('');
     setAdding(false);
     setName(value.label);
+    setEvmType('pq');
     setRemoveAcknowledged(false);
     formScope.current = { catalogue: snapshot, contextRevision: controller.getContextRevision() };
     setForm({
@@ -238,8 +242,8 @@ export function NativeAccounts({
     if (
       !form ||
       busy ||
-      (framesRequired && form.kind === 'create') ||
-      (form.kind === 'create' && !payment.type) ||
+      (framesRequired && form.kind === 'create' && (!legacyEvmAvailable || evmType !== 'legacy')) ||
+      (form.kind === 'create' && !framesRequired && !payment.type) ||
       (form.kind === 'remove' &&
         form.accountType === 'Imported' &&
         !removeAcknowledged)
@@ -247,7 +251,7 @@ export function NativeAccounts({
       return;
     const request: NativeAccountRequest =
       form.kind === 'create'
-        ? { kind: form.kind === 'create' && showPaymentTypes ? (payment.type === 'ecdsa' ? 'create-legacy' : fresh && freshRegtest && payment.activation === 'active' ? 'create-fresh-p2mr' : 'create') : form.kind, label: name.trim() }
+        ? { kind: framesRequired ? 'create-legacy-evm' : showPaymentTypes ? (payment.type === 'ecdsa' ? 'create-legacy' : fresh && freshRegtest && payment.activation === 'active' ? 'create-fresh-p2mr' : 'create') : form.kind, label: name.trim() }
         : form.kind === 'remove'
         ? { kind: 'remove', id: form.id! }
         : { kind: 'rename', id: form.id!, label: name.trim() };
@@ -307,7 +311,7 @@ export function NativeAccounts({
               <Text style={styles.muted}>
                 {t('mobile.accounts.choose')}</Text>
               {adding && <Card>
-                {framesRequired ? <Text>zkSYS Frames account creation is not available in this build.</Text> : <Row title={t('mobile.accounts.create')} icon="plus" onPress={() => open({ kind: 'create', label: '' })} dense />}
+                {framesRequired && !legacyEvmAvailable ? <Text>zkSYS Frames account creation is not available in this build.</Text> : <Row title={t('mobile.accounts.create')} icon="plus" onPress={() => open({ kind: 'create', label: '' })} dense />}
                 {onLedger && <Row title={t('mobile.accounts.connectLedger')} icon="shield" onPress={onLedger} dense />}
                 {onTrezor && <Row title={t('mobile.accounts.connectTrezor')} icon="shield" onPress={onTrezor} dense />}
                 {onImport && <Row title={t('mobile.accounts.importKey')} icon="wallet" onPress={onImport} dense last />}
@@ -415,7 +419,7 @@ export function NativeAccounts({
                 }
                 disabled={
                   busy ||
-                  (form.kind === 'create' && !payment.type) ||
+                  (form.kind === 'create' && (framesRequired ? evmType !== 'legacy' : !payment.type)) ||
                   (form.kind !== 'remove' && !name.trim()) ||
                   (form.kind === 'remove' &&
                     form.accountType === 'Imported' &&
@@ -482,6 +486,18 @@ export function NativeAccounts({
               ) : (
                 <>
                   {field(t('mobile.accounts.accountName'), name, setName)}
+                  {framesRequired && legacyEvmAvailable && form.kind === 'create' && <Card style={s.identity}>
+                    <Text style={s.label}>{t('settings.paymentAccountType')}</Text>
+                    {(['pq', 'legacy'] as const).map(type => <IdlePressable key={type} accessibilityRole="radio"
+                      accessibilityState={{ checked: evmType === type }} onPress={() => setEvmType(type)} style={s.paymentOption}>
+                      <Text>{type === 'pq'
+                        ? t('settings.pqFrameAccount', { defaultValue: 'PQ Frame account' })
+                        : t('settings.legacyEvmAccount', { defaultValue: 'Legacy ECDSA' })}</Text>
+                    </IdlePressable>)}
+                    <Text accessibilityLiveRegion="polite" style={styles.muted}>{evmType === 'legacy'
+                      ? t('settings.legacyEvmMigrationHint', { defaultValue: 'Recreate the next legacy address from your phrase to move existing funds.' })
+                      : t('settings.pqFrameAccountUnavailable', { defaultValue: 'Creating a Frame account is not available in this build.' })}</Text>
+                  </Card>}
                   {showPaymentTypes && <Card style={s.identity}>
                     <Text style={s.label}>{t('settings.paymentAccountType')}</Text>
                     {(['p2mr', 'ecdsa'] as const).map(type => {

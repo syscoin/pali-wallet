@@ -2,6 +2,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 
+import { EVM_NETWORK_DEFINITIONS } from '../../shared/evmNetworks';
+
 import { INetworkType } from 'types/network';
 
 import CreateAccount from './CreateAccount';
@@ -11,6 +13,7 @@ const mockEmitter = jest.fn();
 let mockLocation: any;
 let mockChainId: number;
 let mockKind: INetworkType;
+let mockOfficialEvm: boolean;
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: mockT }),
 }));
@@ -18,7 +21,11 @@ jest.mock('react-redux', () => ({
   useSelector: (select: any) =>
     select({
       vault: {
-        activeNetwork: { kind: mockKind, chainId: mockChainId },
+        activeNetwork: mockOfficialEvm
+          ? EVM_NETWORK_DEFINITIONS.find(
+              ({ network }) => network.chainId === mockChainId
+            )?.network
+          : { kind: mockKind, chainId: mockChainId },
       },
     }),
 }));
@@ -72,6 +79,7 @@ beforeEach(() => {
   mockEmitter.mockReset().mockResolvedValue({ address: 'synthetic-address' });
   mockLocation = { state: {} };
   mockChainId = 57;
+  mockOfficialEvm = false;
   mockKind = INetworkType.Syscoin;
 });
 
@@ -84,7 +92,10 @@ it('keeps the optional name accessible when creating a native account', async ()
   expect(screen.getByRole('textbox', { name })).toBe(input);
   fireEvent.click(screen.getByRole('button', { name: 'buttons.create' }));
   await waitFor(() => expect(mockEmitter).toHaveBeenCalledTimes(1));
-  expect(mockEmitter).toHaveBeenCalledWith(['wallet', 'createAccount'], ['Travel account']);
+  expect(mockEmitter).toHaveBeenCalledWith(
+    ['wallet', 'createAccount'],
+    ['Travel account']
+  );
 });
 
 it('keeps the name optional when creating a normal account', async () => {
@@ -98,15 +109,50 @@ it('keeps the name optional when creating a normal account', async () => {
 });
 
 it.each([
-  [5757, false], [5757, true], [57, false], [1, true], [8453, true],
-])('does not offer legacy creation on EVM chain %s (smart-only link: %s)', (chainId, smartAccountOnly) => {
+  [5757, false],
+  [5757, true],
+  [57, false],
+  [1, true],
+  [8453, true],
+])(
+  'does not offer legacy creation on EVM chain %s (smart-only link: %s)',
+  (chainId, smartAccountOnly) => {
+    mockKind = INetworkType.Ethereum;
+    mockChainId = chainId;
+    mockLocation = { state: { smartAccountOnly } };
+    render(<CreateAccount />);
+    expect(
+      screen.getByRole('heading', { name: 'Frame accounts' })
+    ).toBeTruthy();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'settings.createSmartAccount' })
+    ).toBeNull();
+    expect(screen.queryByRole('button', { name: 'buttons.create' })).toBeNull();
+    expect(mockEmitter).not.toHaveBeenCalled();
+  }
+);
+
+it('recreates the next ECDSA account only after choosing Legacy on an official EVM network', async () => {
   mockKind = INetworkType.Ethereum;
-  mockChainId = chainId;
-  mockLocation = { state: { smartAccountOnly } };
+  mockChainId = 57;
+  mockOfficialEvm = true;
   render(<CreateAccount />);
-  expect(screen.getByRole('heading', { name: 'Frame accounts' })).toBeTruthy();
-  expect(screen.queryByRole('textbox')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'settings.createSmartAccount' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'buttons.create' })).toBeNull();
+  const create = screen.getByRole('button', { name: 'buttons.create' });
+  expect((create as HTMLButtonElement).disabled).toBe(true);
   expect(mockEmitter).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole('radio', { name: 'settings.legacyEvmAccount' })
+  );
+  expect((create as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.change(
+    screen.getByRole('textbox', { name: 'settings.label (settings.optional)' }),
+    { target: { value: 'Old savings' } }
+  );
+  fireEvent.click(create);
+  await waitFor(() => expect(mockEmitter).toHaveBeenCalledTimes(1));
+  expect(mockEmitter).toHaveBeenCalledWith(
+    ['wallet', 'createLegacyEvmAccount'],
+    ['Old savings']
+  );
 });

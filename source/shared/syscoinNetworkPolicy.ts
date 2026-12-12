@@ -55,6 +55,22 @@ export function getPqFrameLaunchNetworkMode(
   return 'zkSYS-frames';
 }
 
+/** Legacy wallet custody is separate from Frames and never grants dapp authority. */
+export function supportsLegacyEvmWalletAccount(
+  network: WalletNetworkPolicyInput
+) {
+  return (
+    network.slip44 === 60 &&
+    getPqFrameLaunchNetworkMode(network) !== 'unsupported'
+  );
+}
+
+export function isLegacyEvmWalletAccountType(
+  type: unknown
+): type is 'HDAccount' | 'Imported' {
+  return type === 'HDAccount' || type === 'Imported';
+}
+
 /** Old EVM send/sign routes must not be a fallback for a missing Frame signer. */
 export function legacyEvmSigningDisabledReason(
   network: WalletNetworkPolicyInput

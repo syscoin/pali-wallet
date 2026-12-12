@@ -11,7 +11,7 @@ import { compactActivityAmountLabel } from '../activity/activityAmountLabel';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import QRCode from 'react-native-qrcode-svg';
-import { getNativeSendContext, nativeSigningEnabled } from '../custody/networkContext';
+import { getNativeSendContext } from '../custody/networkContext';
 import { getTestnetFaucet, openTestnetFaucet } from '../custody/testnetFaucet';
 import { formatBalanceDelta, formatBaseUnits } from '../core/amounts';
 import { canUseUtxoCustodyAddress } from '../core/utxoAddresses';
@@ -172,8 +172,8 @@ function NativePortfolioContent({ issueReceivingAddress, getP2MRPaymentActive, n
   }, [warning, onReceiveWarningChange]);
   const loading = snapshot.status === 'loading';
   const refresh = () => { void onRefreshSmartAccount?.(); void model.refresh(); };
-  const canSend = !!onSend && (utxo !== undefined ||
-    !!registration && nativeSigningEnabled(registration.id, [registration]));
+  // The shell only supplies onSend for a selected wallet signer.
+  const canSend = !!onSend && (utxo !== undefined || !!registration);
   const faucet = registration ? getTestnetFaucet(registration) : null;
 
   const invalidateActions = useCallback(() => {

@@ -9,7 +9,7 @@ import { formatTokenUnits, type Erc20Metadata } from '../../../../source/shared/
 import { formatIndicativeFiat } from '../portfolio/fiatDisplay';
 import { useFiatCurrency } from '../platform/fiatPreferences';
 import { HIDDEN_BALANCE, useBalancePrivacy } from '../platform/balancePrivacy';
-import { nativeSigningEnabled } from '../custody/networkContext';
+import { legacyEvmWalletEnabled } from '../custody/networkContext';
 import { Button, Card, Coin, colors, Header, Icon, IconButton, Row, Screen, Text } from '../ui';
 import { IdlePressable } from './IdleActivityBoundary';
 import { NativePortfolio, type NativePortfolioProps } from './NativePortfolio';
@@ -143,7 +143,7 @@ export function NativeAccountOverview({ controller, portfolio, selectNetwork, se
     ? t(units === null ? 'mobile.accountPortfolio.balanceUnavailable' : 'mobile.accountPortfolio.lastKnownBalance') : undefined;
   const sourceRows = snapshot.rows.map(row => ({ id: `${row.choice.scope.id}:native`, row }));
   const canSendChoice = (choice: NotificationChoice) => 'kind' in choice.scope.network && choice.scope.network.kind === 'evm'
-    ? nativeSigningEnabled(choice.scope.network.id, [choice.scope.network]) : !!portfolio.onSend;
+    ? legacyEvmWalletEnabled(choice.scope.network.id, [choice.scope.network], choice.scope.accountType) : !!portfolio.onSend;
   const sources = sourceRows.filter(entry => sheet !== 'send' || canSendChoice(entry.row.choice));
   const options: NetworkSourceOption[] = sheet === 'filter'
     ? [{ id: 'all', name: t('mobile.accountPortfolio.allNetworks'), symbol: '' }, ...snapshot.choices.map(choice => ({ id: choice.scope.network.id, name: choice.networkName, symbol: choice.symbol,

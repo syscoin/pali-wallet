@@ -19,7 +19,7 @@ import {
 import type { TransferJournalEntry } from './transferJournal.ts';
 import { assertSpeedUpEnvelope, NativeTransferRpc, NativeTransferRpcError, type NativeReplacementMode, type NativeReplacementOriginal, type NativeTransferQuote } from './transferRpc.ts';
 import type { WalletHttpFetch } from '../platform/httpPolicy.ts';
-import { getNativeNetwork, getNativeSendContext, erc20SigningEnabled, type NativeSendContext } from './networkContext.ts';
+import { getNativeNetwork, getNativeSendContext, legacyEvmWalletEnabled, type NativeSendContext } from './networkContext.ts';
 import {
   parseTokenAmount,
   type Erc20Metadata,
@@ -245,6 +245,12 @@ export class NativeTransfers {
       this.prepareCollectible(saved, recipient, tokenId, amountUnits, nonce, feeChoice),
     confirm: (id: string, credential: NativeOperationCredential) => this.confirm(id, credential),
   });
+  private canWalletSend(networkId: string): boolean {
+    const catalogue = this.source.getCatalogue?.();
+    const type = catalogue?.accounts.find((entry) => entry.id === catalogue.active.accountId)?.type;
+    return legacyEvmWalletEnabled(networkId, catalogue?.networks, type);
+  }
+
   private snapshot: NativeTransferSnapshot = initial();
   private listeners = new Set<(snapshot: NativeTransferSnapshot) => void>();
   private review: PrivateReview | null = null;
@@ -645,7 +651,7 @@ export class NativeTransfers {
     if (replacement?.mode !== 'speed-up') assertTransferIntentEnvelope(transaction, asset ?? intent);
     else assertSpeedUpEnvelope(replacement.original, transaction);
     if (transaction.chainId !== context.chainId ||
-        intent && !erc20SigningEnabled(context.networkId, this.source.getCatalogue?.()?.networks)) throw new NativeTransferError('FAILED');
+        intent && !this.canWalletSend(context.networkId)) throw new NativeTransferError('FAILED');
     const entropy = this.randomBytes(16);
     if (!(entropy instanceof Uint8Array) || entropy.length !== 16)
       throw new NativeTransferError('FAILED');
@@ -870,7 +876,7 @@ export class NativeTransfers {
       return Promise.reject(error instanceof NativeTransferError ? error : new NativeTransferError('INVALID_INPUT'));
     }
     return this.perform(async ({ assertCurrent, runtime, signal, address, context, rpc }) => {
-      if (!erc20SigningEnabled(context.networkId, this.source.getCatalogue?.()?.networks)) throw new NativeTransferError('NOT_READY');
+      if (!this.canWalletSend(context.networkId)) throw new NativeTransferError('NOT_READY');
       this.review = null;
       this.publish({
         phase: 'preparing',
