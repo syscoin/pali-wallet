@@ -78,7 +78,10 @@ jobs:
       github.event_name == 'pull_request' &&
       (github.head_ref == 'codex/p2mr-sentry-wallet' ||
       github.base_ref == 'codex/p2mr-sentry-wallet' ||
-      github.base_ref == 'codex/pali-protect-p2mr-collateral')
+      github.base_ref == 'codex/pali-protect-p2mr-collateral' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.head_ref == 'codex/pali-sentry-qualification' &&
+       github.base_ref == 'codex/pali-guided-sentry-setup'))
     uses: ./.github/workflows/reviewed-sdk.yml
     permissions:
       contents: read
