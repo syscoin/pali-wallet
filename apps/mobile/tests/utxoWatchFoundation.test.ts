@@ -6,6 +6,7 @@ import { UTXO_NETWORKS, getUtxoNetwork, getUtxoSdkNetwork, mergeUtxoNetworks, pr
 import { normalizeUtxoAddress } from '../src/core/utxoAddresses.ts';
 import { createUtxoBalanceReader, UtxoBalanceError, type UtxoBalanceErrorCode } from '../src/core/utxoBalanceReader.ts';
 import { getNetwork } from '../src/core/networks.ts';
+import { openUtxoReadSession } from '../src/core/utxoReadSession.ts';
 import { getDefaultUTXONetworks } from '../../../source/utils/defaultNetworks.ts';
 import { UTXO_ADDRESSES, XPUB, KEY, metadata } from './publicWatchFixtures.ts';
 
@@ -347,6 +348,50 @@ test('abort before dispatch and abort after metadata prevent later requests', as
   const beforeMicrotask = new AbortController(); let dispatched = false;
   const pending = createUtxoBalanceReader({ fetch: async () => { dispatched = true; return json({}); } }).readBalance('bitcoin', BTC, beforeMicrotask.signal);
   beforeMicrotask.abort(); await assert.rejects(pending, code('CANCELLED')); assert.equal(dispatched, false);
+});
+
+test('local watch-key derivation preserves the remaining network time and the anchored session', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1700000000000 });
+  const started = Promise.withResolvers<AbortSignal>();
+  const stalled = Promise.withResolvers<Response>();
+  const network = getUtxoNetwork('bitcoin');
+  const session = await openUtxoReadSession(network, { timeoutMs: 20, async fetch(url, init) {
+    if (url.endsWith('/stall')) {
+      started.resolve(init.signal!);
+      return stalled.promise;
+    }
+    return url.endsWith('/api/v2/') ? json(metadata(network)) : json({ blockHash: network.genesisHash });
+  } }, signal(), true);
+  try {
+    t.mock.timers.tick(6);
+    await session.withLocalDerivation(async () => {
+      t.mock.timers.tick(30000);
+      await assert.rejects(session.read('/must-not-dispatch'), code('INVALID_INPUT'));
+    });
+    assert.equal(await session.verifyAnchor(), 123);
+    const result = assert.rejects(session.read('/stall'), code('CANCELLED'));
+    const transport = await started.promise;
+    await assert.rejects(session.withLocalDerivation(async () => {}), code('INVALID_INPUT'));
+    t.mock.timers.tick(13);
+    assert.equal(transport.aborted, false);
+    t.mock.timers.tick(1);
+    await result;
+    assert.equal(transport.aborted, true);
+  } finally { session.close(); stalled.resolve(json({})); t.mock.timers.reset(); }
+});
+
+test('cancelling a balance while private watch-key derivation is pending retires its result', async () => {
+  const owner = new AbortController();
+  const started = Promise.withResolvers<void>(), delayed = Promise.withResolvers<string>();
+  const fixture = responses('bitcoin');
+  const session = await openUtxoReadSession('bitcoin', {fetch: fixture.fetch, timeoutMs: 12000}, owner.signal);
+  try {
+    const work = session.withLocalDerivation(async () => { started.resolve(); return delayed.promise; });
+    await started.promise;
+    owner.abort();
+    await assert.rejects(work, code('CANCELLED'));
+    assert.equal(fixture.calls.length, 2);
+  } finally { session.close(); delayed.resolve('retired'); }
 });
 
 test('deadline rejects an abort-ignoring fetch; late transport completion cannot produce a balance', async () => {

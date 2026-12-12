@@ -112,7 +112,8 @@ function NativePortfolioContent({ issueReceivingAddress, getP2MRPaymentActive, n
   const { hidden: hideBalances } = useBalancePrivacy();
   const initialReceiveScope = initialReceive && snapshot.account && scopeOf(initialReceive.account) === scopeOf(snapshot.account) ? scopeOf(snapshot.account) : null;
   const initialReceiveAcknowledgement = initialReceiveScope && initialReceive?.backupAcknowledged ? { model, scope: initialReceiveScope } : null;
-  const [receiveScope, setReceiveScope] = useState<string | null>(initialReceiveScope);
+  const [receiveRequest, setReceiveRequest] = useState(() => initialReceiveScope ? { scope: initialReceiveScope } : null);
+  const receiveScope = receiveRequest?.scope ?? null;
   const [receiveWarning, setReceiveWarning] = useState<ReceiveWarning | null>(null);
   const [acknowledgedReceiveScope, setAcknowledgedReceiveScope] = useState<ReceiveAcknowledgement | null>(initialReceiveAcknowledgement);
   const receiveWarningOwner = useRef<ReceiveWarning | null>(null);
@@ -140,19 +141,19 @@ function NativePortfolioContent({ issueReceivingAddress, getP2MRPaymentActive, n
   const publication = useNativeP2MRPublication(account?.address, JSON.stringify([scope, receiveScope, nativeDetail]), getP2MRPaymentActive);
   const canReceive = !!account && publication.canShow(account.address) && (!utxo || canUseUtxoCustodyAddress(account.address, utxo));
   const receiving = canReceive && receiveScope === scope && (!backupRequired || acknowledgedReceiveScope?.scope === scope && acknowledgedReceiveScope.model === model);
-  const [issued, setIssued] = useState<{scope: string; address?: string; failed?: true}>();
+  const [issued, setIssued] = useState<{ request: NonNullable<typeof receiveRequest>; issue: NonNullable<typeof issueReceivingAddress>; address?: string; failed?: true }>();
   useLayoutEffect(() => {
-    setIssued(undefined);
-    if (!receiving || !scope || !issueReceivingAddress) return;
+    if (!receiving || !receiveRequest || !issueReceivingAddress) return;
     const cancellation = new AbortController();
     void issueReceivingAddress(cancellation.signal).then(address => {
-      if (!cancellation.signal.aborted) setIssued({scope, address});
+      if (!cancellation.signal.aborted) setIssued({ request: receiveRequest, issue: issueReceivingAddress, address });
     }, () => {
-      if (!cancellation.signal.aborted) setIssued({scope, failed: true});
+      if (!cancellation.signal.aborted) setIssued({ request: receiveRequest, issue: issueReceivingAddress, failed: true });
     });
     return () => cancellation.abort();
-  }, [receiving, scope, issueReceivingAddress]);
-  const displayedAddress = receiving && issueReceivingAddress ? (issued?.scope === scope ? issued?.address : undefined) : account?.address;
+  }, [receiving, receiveRequest, issueReceivingAddress]);
+  const currentIssue = issued && issued.request === receiveRequest && issued.issue === issueReceivingAddress ? issued : undefined;
+  const displayedAddress = receiving && issueReceivingAddress ? currentIssue?.address : account?.address;
   const warning = receiveWarning?.scope === scope && receiveWarning.model === model ? receiveWarning : null;
   useLayoutEffect(() => {
     if (!warning) return;
@@ -187,7 +188,7 @@ function NativePortfolioContent({ issueReceivingAddress, getP2MRPaymentActive, n
   }, [invalidateActions]);
   const handleBack = () => {
     if (receiveWarningOwner.current) { invalidateActions(); return true; }
-    if (receiving) { setReceiveScope(null); invalidateActions(); return true; }
+    if (receiving) { setReceiveRequest(null); invalidateActions(); return true; }
     if (nativeDetail) { closeNativeDetail(); return true; }
     if (tokenBack.current?.()) return true;
     if (onOverviewBack) { onOverviewBack(); return true; }
@@ -252,7 +253,7 @@ function NativePortfolioContent({ issueReceivingAddress, getP2MRPaymentActive, n
     if (requiresBackup()) {
       const captured = Object.freeze({ model, account, scope: scopeOf(account), epoch: lifecycle.current.epoch });
       receiveWarningOwner.current = captured; setReceiveWarning(captured);
-    } else setReceiveScope(scopeOf(account));
+    } else setReceiveRequest({ scope: scopeOf(account) });
   };
   const requestReceive = () => openReceiveView(true);
   useLayoutEffect(() => {
@@ -271,7 +272,7 @@ function NativePortfolioContent({ issueReceivingAddress, getP2MRPaymentActive, n
     if (!warningCurrent(captured)) return;
     receiveWarningOwner.current = null; setReceiveWarning(null);
     const acknowledgement = Object.freeze({ model, scope: captured.scope });
-    receiveAcknowledgement.current = acknowledgement; setAcknowledgedReceiveScope(acknowledgement); setReceiveScope(captured.scope);
+    receiveAcknowledgement.current = acknowledgement; setAcknowledgedReceiveScope(acknowledgement); setReceiveRequest({ scope: captured.scope });
   };
   const backUpNow = (captured: ReceiveWarning) => {
     if (!warningCurrent(captured)) return;
@@ -312,7 +313,7 @@ function NativePortfolioContent({ issueReceivingAddress, getP2MRPaymentActive, n
         {displayedAddress ? <><View style={s.qr} accessible accessibilityRole="image" accessibilityLabel={t('mobile.portfolioViews.qrLabel', { network: networkName, address: displayedAddress })} testID="native-receive-qr">
           <QRCode value={displayedAddress} size={receiveQrSize} quietZone={16} backgroundColor="#ffffff" color={colors.bg} ecl="M" />
         </View>
-        <CopyableAddress address={displayedAddress} label={`${networkName} ${displayedAddress}`} style={s.receiveAddress} disabled={!!pendingAction} onCopy={() => void publicAction('copy')} testID="native-receive-address" /></> : issued?.failed ? <Text accessibilityRole="alert">{t('settings.unavailable')}</Text> : <ActivityIndicator />}
+        <CopyableAddress address={displayedAddress} label={`${networkName} ${displayedAddress}`} style={s.receiveAddress} disabled={!!pendingAction} onCopy={() => void publicAction('copy')} testID="native-receive-address" /></> : currentIssue?.failed ? <Text accessibilityRole="alert">{t('settings.unavailable')}</Text> : <ActivityIndicator />}
         {feedbackView}
         <Notice title={t('mobile.activityViews.watchAccountPortfolio.checkTheNetwork')} body={t('mobile.portfolioViews.checkNetworkBody', { network: `${networkName}${network.testnet ? ` (${t('mobile.portfolioViews.testNetwork')})` : ''}` })} />
         {faucetCard}

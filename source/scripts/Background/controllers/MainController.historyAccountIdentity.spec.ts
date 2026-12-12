@@ -31,12 +31,14 @@ jest.mock(
   })
 );
 
+import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
 import http from 'http';
 import https from 'https';
 import { utils as sys } from 'syscoinjs-lib';
 
 import { createTestKeyringManager } from '../../../../tests/fixtures/extensionKeyring';
 import { attachImportedRecoveryCryptoFixture } from '../../../../tests/fixtures/importedRecoveryCrypto';
+import { REGTEST_SHRINCS_GENESIS } from '../../../shared/p2mrPaymentAddress';
 import { getController, notificationManager } from 'scripts/Background';
 import DAppController from 'scripts/Background/controllers/DAppController';
 import MainController from 'scripts/Background/controllers/MainController';
@@ -450,6 +452,89 @@ it('restores the original BIP84 account zero separately from the selected HD acc
   await expect(
     wallet.restoreLegacySyscoinAccount('Duplicate', 0)
   ).rejects.toThrow('already exists');
+});
+
+it('refreshes each P2MR window once and reuses discovered roots on the next balance refresh', async () => {
+  const pageAt = (start: number) => {
+    const roots = (offset: number) =>
+      Array.from({ length: 20 }, (_, i) =>
+        (offset + start + i + 1).toString(16).padStart(64, '0')
+      ).join('');
+    const descriptor = [
+      'p2mrw1',
+      REGTEST_SHRINCS_GENESIS,
+      start,
+      start,
+      roots(0),
+      roots(100),
+    ].join(':');
+    return parsePaymentWindow(descriptor, REGTEST_SHRINCS_GENESIS, 'bcrt');
+  };
+  const initial = pageAt(0);
+  const next = pageAt(20);
+  const regtest = {
+    ...network,
+    chainId: 31337,
+    currency: 'rsys',
+    utxoBackendChain: 'regtest',
+  };
+  const vault = store.getState().vault;
+  const account = {
+    ...vault.accounts.HDAccount[0],
+    address: initial.receive[0].address,
+    paymentProfile: 'p2mr-hd-v1',
+    xpub: initial.descriptor,
+  };
+  store.dispatch(
+    restoreVaultSnapshot({
+      ...vault,
+      activeNetwork: regtest,
+      accounts: { ...vault.accounts, HDAccount: { 0: account } },
+    } as any)
+  );
+  const derive = jest.fn(async () => next);
+  let oldWindowBalance = '100';
+  const readSummary = jest.fn(async (descriptor: string) => ({
+    address: descriptor,
+    balance: descriptor === initial.descriptor ? oldWindowBalance : '20',
+    unconfirmedBalance: '0',
+    unconfirmedTxs: 0,
+  }));
+  const read = {
+    assertCurrent: jest.fn(),
+    getP2MRIssuedState: async () => ({ receive: 20, change: 0 }),
+    readPaymentWindowSummary: readSummary,
+  };
+  wallet.captureUtxoSigningContext = () => ({
+    keyring: { deriveP2MRPaymentWindow: derive },
+    withRead: (operation: (context: typeof read) => unknown) => operation(read),
+  });
+  wallet.targetedBalanceVersions = new Map();
+  delete wallet.updateUserNativeBalance;
+  const refreshBalance = () =>
+    wallet.updateUserNativeBalance({
+      activeAccount: vault.activeAccount,
+      activeNetwork: regtest,
+      isBitcoinBased: true,
+      isPolling: true,
+    });
+  for (const expected of ['0.0000012', '0.0000022']) {
+    readSummary.mockClear();
+    await expect(refreshBalance()).resolves.toEqual({ status: 'updated' });
+    expect(readSummary.mock.calls.map(([page]) => page)).toEqual([
+      initial.descriptor,
+      next.descriptor,
+    ]);
+    expect(store.getState().vault.accounts.HDAccount[0].balances.syscoin).toBe(
+      expected
+    );
+    oldWindowBalance = '200';
+  }
+  expect(derive).toHaveBeenCalledTimes(1);
+  expect(
+    (await loadSlip44State(1)).accounts.HDAccount[0].paymentWatchPages
+  ).toEqual([next.descriptor]);
+  expect(transport).not.toHaveBeenCalled();
 });
 
 it('persists HD discovery pages before extension receive and change enter a new page', async () => {

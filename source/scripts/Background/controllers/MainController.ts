@@ -124,6 +124,7 @@ import {
 import { snapshotNftTransferIntent } from '../../../shared/nftTransfer';
 import {
   ownsCachedPaymentScript,
+  readDiscoveredPaymentBalance,
   requiredPaymentWatchRange,
   usesP2MRPaymentSigner,
 } from '../../../shared/p2mrPaymentAddress';
@@ -504,6 +505,7 @@ import {
   receiptBalanceTargets,
   tokenBalanceKey,
 } from './balances/ReceiptBalanceRefresh';
+import { formatPaymentWindowBalance } from './balances/syscoin';
 import { IBalancesManager } from './balances/types';
 import {
   createBrowserKeyringHost,
@@ -3874,42 +3876,65 @@ class MainController {
     const account = vault.accounts[selected.type]?.[selected.id];
     if (account?.paymentProfile !== 'p2mr-hd-v1') return;
     const signing = this.captureUtxoSigningContext();
-    const known = new Set([account.xpub, ...(account.paymentWatchPages ?? [])]);
     const pages = range
-      ? (
-          await signing.keyring.extendP2MRPaymentWatchPages(range)
-        ).paymentWatchPages?.filter((page) => !known.has(page)) ?? []
+      ? (await signing.keyring.extendP2MRPaymentWatchPages(range))
+          .paymentWatchPages ?? []
       : (
           await signing.withRead((read) =>
             signing.keyring.discoverP2MRPaymentAccount(read)
           )
-        ).windows
-          .map((page) => page.descriptor)
-          .filter((page) => !known.has(page));
+        ).windows.map((page) => page.descriptor);
+    await this.saveDiscoveredPaymentPages(
+      account,
+      selected.type,
+      pages,
+      signing.assertWalletReviewCurrent
+    );
+  }
+
+  private async saveDiscoveredPaymentPages(
+    account: IKeyringAccountState,
+    type: KeyringAccountType,
+    descriptors: readonly string[],
+    check: () => void
+  ) {
+    check();
+    const latest = store.getState().vault.accounts[type][account.id];
+    const known = new Set([latest.xpub, ...(latest.paymentWatchPages ?? [])]);
+    const pages = descriptors.filter((page) => !known.has(page));
     if (!pages.length) return;
     const generation = this.walletSessionGeneration;
-    const check = () => {
-      signing.assertCurrent();
-      const current = store.getState().vault;
-      if (
-        current.accounts[selected.type]?.[selected.id]?.xpub !== account.xpub ||
-        current.activeAccount.type !== selected.type ||
-        current.activeAccount.id !== selected.id
-      )
-        throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
-    };
-    check();
-    const latest = store.getState().vault.accounts[selected.type][selected.id];
-    const paymentWatchPages = [
-      ...new Set([...(latest.paymentWatchPages ?? []), ...pages]),
-    ];
     await persistPaymentAccountProfile(
-      { ...latest, paymentWatchPages },
-      selected.type,
+      { ...latest, paymentWatchPages: pages },
+      type,
       check,
       () => this.walletSessionGeneration === generation,
       true
     );
+  }
+
+  private async refreshSelectedPaymentBalance(
+    account: IKeyringAccountState,
+    type: KeyringAccountType,
+    signal: AbortSignal,
+    assertCurrent: () => void
+  ) {
+    const signing = this.captureUtxoSigningContext();
+    return signing.withRead(async (read) => {
+      const check = () => {
+        assertCurrent();
+        read.assertCurrent();
+      };
+      const { balance, descriptors } = await readDiscoveredPaymentBalance(
+        account,
+        await read.getP2MRIssuedState(),
+        (range) => signing.keyring.deriveP2MRPaymentWindow(range),
+        read.readPaymentWindowSummary,
+        check
+      );
+      await this.saveDiscoveredPaymentPages(account, type, descriptors, check);
+      return formatPaymentWindowBalance(balance);
+    }, signal);
   }
 
   private async refreshSelectedPaymentProfile() {
@@ -13644,28 +13669,31 @@ class MainController {
 
           try {
             const selected = store.getState().vault.activeAccount;
-            if (
+            const discoverPaymentPages =
+              isBitcoinBased &&
               currentAccount.paymentProfile === 'p2mr-hd-v1' &&
               selected.type === activeAccount.type &&
               selected.id === activeAccount.id &&
-              this.getActiveKeyring().isUnlocked()
-            ) {
-              await this.prepareSelectedPaymentPages();
-              assertCurrent();
-            }
-            const updatedBalance =
-              await this.balancesManager.utils.getBalanceUpdatedForAccount(
-                store.getState().vault.accounts[activeAccount.type][
-                  activeAccount.id
-                ],
-                isBitcoinBased,
-                activeNetwork.url,
-                {
-                  signal: lifetime.signal,
-                  assertCurrent,
-                  identityContext: String(this.walletSessionGeneration),
-                }
-              );
+              this.getActiveKeyring().isUnlocked();
+            const updatedBalance = discoverPaymentPages
+              ? await this.refreshSelectedPaymentBalance(
+                  currentAccount,
+                  activeAccount.type,
+                  lifetime.signal,
+                  assertCurrent
+                )
+              : await this.balancesManager.utils.getBalanceUpdatedForAccount(
+                  store.getState().vault.accounts[activeAccount.type][
+                    activeAccount.id
+                  ],
+                  isBitcoinBased,
+                  activeNetwork.url,
+                  {
+                    signal: lifetime.signal,
+                    assertCurrent,
+                    identityContext: String(this.walletSessionGeneration),
+                  }
+                );
 
             if (!isCurrent()) {
               resolve({ status: 'superseded' });
@@ -15947,7 +15975,11 @@ class MainController {
       transactions: keyring.syscoinTransaction,
       withRead: <T>(
         operation: (
-          read: ReturnType<typeof createOwnedUtxoBlockbookRead>
+          read: ReturnType<typeof createOwnedUtxoBlockbookRead> &
+            Pick<
+              ReturnType<UtxoSignedRecords['addressDiscovery']>,
+              'getP2MRIssuedState'
+            >
         ) => Promise<T>,
         readSignal?: AbortSignal
       ) =>

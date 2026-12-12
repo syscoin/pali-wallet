@@ -41,7 +41,6 @@ import { getUtxoNetwork, getUtxoSdkNetwork, projectUtxoRegistration, utxoRegistr
 import { SqliteWalletStorage } from '../src/storage/sqlite.ts';
 import { digest, INSTALLATION, nodeConnection } from './storageHelpers.ts';
 import { NativeCustodyAuthority } from '../src/custody/authority.ts';
-import { NATIVE_PUBLIC_SESSION_KEY } from '../src/custody/publicSession.ts';
 import { HdKeyExportFlow, keyExportRegistrationHash } from '../src/custody/hdKeyExport.ts';
 import { NativeRecoveryCoordinator } from '../src/custody/recovery.ts';
 import { createKeyringRuntimeFactory, type KeyringRuntime } from '../src/custody/keyringRuntime.ts';
@@ -49,6 +48,7 @@ import { createUtxoBalanceReader } from '../src/core/utxoBalanceReader.ts';
 import { NativeUtxoNetworkConflictError } from '../src/custody/accounts.ts';
 import { createNativeNetworkView } from '../src/custody/networkView.ts';
 import { verifyUtxoRegistration } from '../src/core/utxoReadSession.ts';
+import { NATIVE_PUBLIC_SESSION_KEY } from '../src/custody/publicSession.ts';
 import { findWifAddressType, UTXO_IMPORT_TYPES, type UtxoImportAddressType } from '../src/core/utxoAddresses.ts';
 import { WALLET_CATALOGUE_KEY, type NativeAccountRecord } from '../src/custody/walletCatalogue.ts';
 import { metadata } from './publicWatchFixtures.ts';
@@ -1857,7 +1857,10 @@ test('opt-in native HD wallet activates its pending account and spends receive a
   const directory = await mkdtemp(join(tmpdir(), 'pali-native-hd-payment-'));
   const file = join(directory, 'wallet.sqlite');
   let active = false;
-  let rows: Array<{path: string; address: string; value: string; vout: number; confirmations: number; txid: string}> = [];
+  let rows: {path: string; address: string; value: string; vout: number; confirmations: number; txid: string}[] = [];
+  const accountReads: URL[] = [];
+  let externallyUsedChild: {path: string; name: string; transfers: number} | undefined;
+  let confirmedBalance = '200000';
   let initial = '', previous: InstanceType<typeof bitcoin.Transaction> | undefined;
   let signed: InstanceType<typeof bitcoin.Transaction> | undefined;
   const fetcher: typeof fetch = async (input, init) => {
@@ -1869,9 +1872,12 @@ test('opt-in native HD wallet activates its pending account and spends receive a
     if (url.pathname === '/api/v2/') body = { ...status, backend: { ...status.backend, blocks: 123,
       p2mr: {genesisHash: network.genesisHash, nextBlockHeight: 124, preparationActive: true, shrincsPaymentActive: active} } };
     else if (method === 'block-index') body = {blockHash: network.genesisHash};
-    else if (method === 'xpub' && url.searchParams.get('details') === 'txids')
-      body = { address: id, balance: id === initial ? '200000' : '0', unconfirmedBalance: '0', unconfirmedTxs: 0 };
-    else if (method === 'xpub') body = {address: id, tokens: id === initial ? rows.map(r=>({path:r.path,name:r.address,transfers:1})) : []};
+    else if (method === 'xpub') {
+      accountReads.push(url);
+      const tokens = id === initial ? rows.map(row => ({path: row.path, name: row.address, transfers: 1}))
+        : externallyUsedChild && id.split(':')[2] === '20' ? [externallyUsedChild] : [];
+      body = { address: id, tokens, balance: id === initial ? confirmedBalance : '0', unconfirmedBalance: '0', unconfirmedTxs: 0 };
+    }
     else if (method === 'utxo') body = id === initial ? rows : [];
     else if (method === 'estimatefee') body = {result:'0.00001000'};
     else if (method === 'tx' && id === previous?.getId()) body = {hex: previous!.toHex()};
@@ -1911,8 +1917,38 @@ test('opt-in native HD wallet activates its pending account and spends receive a
   for(const child of [page.receive[0]!,page.change[0]!]) previous.addOutput(bitcoin.address.toOutputScript(child.address,network.addressNetwork),100000n);
   rows=[page.receive[0]!,page.change[0]!].map((child,i)=>({txid:previous!.getId(),vout:i,value:'100000',address:child.address,path:'p2mr/'+i+'/0',confirmations:10}));
   const signal=new AbortController().signal;
-  const balance=await runtime.readUtxoBalance!(network.id,address,signal);
-  assert.equal(balance.confirmedUnits,'200000');
+  const reviewBalance = async (observedBalance: string, starts: number[]) => {
+    accountReads.length = 0;
+    confirmedBalance = observedBalance;
+    const balance = await runtime.readUtxoBalance!(network.id, address, signal);
+    assert.equal(balance.confirmedUnits, observedBalance);
+    const descriptors = accountReads.map(url => decodeURIComponent(url.pathname.split('/').at(-1)!));
+    assert.deepEqual(descriptors.map(id => Number(id.split(':')[2])), starts);
+    assert.equal(descriptors[0], initial);
+    for (const {searchParams} of accountReads) {
+      assert.equal(searchParams.get('tokens'), 'used');
+      assert.equal(searchParams.get('details'), 'txids');
+    }
+    return descriptors;
+  };
+  const [, savedSecond] = await reviewBalance('200000', [0, 20]);
+  const second = parsePaymentWindow(savedSecond!, network.genesisHash, 'bcrt');
+  externallyUsedChild = {path: 'p2mr/0/20', name: second.receive[0]!.address, transfers: 1};
+  // Observe the mobile host’s use of the private derivation port for an unsaved group.
+  const roots = (start: number) => Array.from({length: 20}, (_, i) => (start + i).toString(16).padStart(64, '0')).join('');
+  const third = parsePaymentWindow(['p2mrw1', network.genesisHash, 40, 40, roots(41), roots(61)].join(':'), network.genesisHash, 'bcrt');
+  const {HostKeyring} = await loadNativeKeyringSdk();
+  const derive = t.mock.method(HostKeyring.prototype, 'deriveP2MRPaymentWindow', async (range: {receiveStart: number}) => {
+    assert.equal(range.receiveStart, 40);
+    return third;
+  });
+  await reviewBalance('190000', [0, 20, 40]);
+  externallyUsedChild = undefined;
+  await reviewBalance('200000', [0, 20, 40]);
+  assert.equal(derive.mock.callCount(), 1);
+  derive.mock.restore();
+  await owner.dispose(); owner = open(); await owner.initialize(); await owner.unlock();
+  await reviewBalance('200000', [0, 20]);
   const next=await runtime.readConnectionUtxoPublic('issueReceivingAddress',{accountId,xpub:initial},false,signal,check);
   assert.notEqual(next,address);
   const send=await runtime.openUtxoSend!(check);

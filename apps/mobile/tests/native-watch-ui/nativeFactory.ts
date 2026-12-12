@@ -425,7 +425,10 @@ export function createNativeWalletControllers() {
   };
   const activityReaders = {
     explorer: { async page(_scope: unknown, _feed: unknown, _page: number, signal: AbortSignal, guard: () => void) {
-      guard(); if (signal.aborted) throw Error('Inactive fixture activity read'); return [];
+      guard();
+      if (signal.aborted || new URLSearchParams(window.location.search).has('explorer-offline'))
+        throw Error('Unavailable fixture activity read');
+      return [];
     } },
     receipts: { async read(): Promise<never> { throw Error('Fixture has no transaction receipts'); } },
   };

@@ -6,7 +6,10 @@ import {
   checkAborted,
   ResponseSizeLimitError,
 } from '../shared/boundedHttp.ts';
-import { REGTEST_SHRINCS_GENESIS } from '../shared/p2mrPaymentAddress.ts';
+import {
+  PAYMENT_WINDOW_SUMMARY_QUERY,
+  REGTEST_SHRINCS_GENESIS,
+} from '../shared/p2mrPaymentAddress.ts';
 import {
   UTXO_FUNDING_UNAVAILABLE,
   UTXO_REVIEW_FUNDING_CHANGED,
@@ -28,6 +31,8 @@ export type UtxoBlockbookReadScope =
     }>;
 
 const RESPONSE_BYTES = 1024 * 1024;
+// Match the mobile watch-session cap for a single summary response.
+const PAYMENT_SUMMARY_RESPONSE_BYTES = 128 * 1024;
 const OPERATION_BYTES = RESPONSE_BYTES * 2;
 const READ_TIMEOUT_MS = 12_000;
 const FEE = '/api/v2/estimatefee/1';
@@ -127,20 +132,42 @@ export function createOwnedUtxoBlockbookRead(
   }
   const wallet = scope.kind === 'wallet';
   let consumed = 0;
+  const charge = (bytes: number) => {
+    consumed += bytes;
+    if (consumed > OPERATION_BYTES) throw new ResponseSizeLimitError();
+  };
   const check = () => {
     assertCurrent();
     checkAborted(signal);
   };
   check();
 
-  async function read(url: string, funding = false) {
+  // Share the network-work budget across windows, as mobile does. Local key
+  // derivation between sequential requests does not consume that budget.
+  let paymentSummaryRemaining = READ_TIMEOUT_MS;
+  let paymentSummaryInFlight = false;
+  async function read(url: string, purpose?: 'funding' | 'payment-summary') {
+    check();
+    const summary = purpose === 'payment-summary';
+    const remaining = summary ? paymentSummaryRemaining : READ_TIMEOUT_MS;
+    if (remaining <= 0) throw new Error('Blockbook payment summary timed out');
+    if (summary && paymentSummaryInFlight)
+      throw new Error('Blockbook payment summary already in flight');
+    const started = Date.now();
+    const deadline = started + remaining;
     const controller = new AbortController();
     const cancel = () => controller.abort();
     signal.addEventListener('abort', cancel, { once: true });
-    const timeout = setTimeout(cancel, READ_TIMEOUT_MS);
-    const deadline = Date.now() + READ_TIMEOUT_MS;
-    try {
+    const timeout = setTimeout(cancel, remaining);
+    const checkRead = () => {
       check();
+      checkAborted(controller.signal);
+      if (purpose === 'payment-summary' && Date.now() >= deadline)
+        throw new Error('Blockbook payment summary timed out');
+    };
+    if (summary) paymentSummaryInFlight = true;
+    try {
+      checkRead();
       const response = await fetchUtxoRead(
         transport,
         url,
@@ -152,13 +179,18 @@ export function createOwnedUtxoBlockbookRead(
           referrerPolicy: 'no-referrer',
           signal: controller.signal,
         },
-        check,
+        checkRead,
         deadline,
         true,
-        funding,
+        purpose === 'funding',
         wallet
       );
-      check();
+      try {
+        checkRead();
+      } catch (error) {
+        cancelResponseBody(response);
+        throw error;
+      }
       if (response.redirected || response.url !== url) {
         cancelResponseBody(response);
         throw new Error('Blockbook response does not match the owned endpoint');
@@ -177,28 +209,31 @@ export function createOwnedUtxoBlockbookRead(
       const body = await boundedResponseText(
         response,
         controller.signal,
-        scope.kind === 'detail'
+        purpose === 'payment-summary'
+          ? PAYMENT_SUMMARY_RESPONSE_BYTES
+          : scope.kind === 'detail'
           ? UTXO_DETAIL_RESPONSE_BYTES
           : scope.kind === 'asset'
           ? 64 * 1024
           : RESPONSE_BYTES,
-        (bytes) => {
-          consumed += bytes;
-          if (consumed > OPERATION_BYTES) throw new ResponseSizeLimitError();
-        }
+        charge
       );
-      check();
+      checkRead();
       return { body, status: response.status };
     } finally {
       clearTimeout(timeout);
       signal.removeEventListener('abort', cancel);
       controller.abort();
+      if (summary) {
+        paymentSummaryRemaining -= Math.max(0, Date.now() - started);
+        paymentSummaryInFlight = false;
+      }
     }
   }
 
   async function readFunding(url: string) {
     try {
-      const { body, status } = await read(url, true);
+      const { body, status } = await read(url, 'funding');
       if (status === 200 && body !== null)
         return { body, outpoints: parseFundingOutpoints(body) };
     } catch {
@@ -267,6 +302,21 @@ export function createOwnedUtxoBlockbookRead(
   return Object.freeze({
     signal,
     authorizeP2MRWatchPage,
+    async readPaymentWindowSummary(descriptor: string): Promise<unknown> {
+      authorizeP2MRWatchPage(descriptor);
+      const { body, status } = await read(
+        base +
+          '/api/v2/xpub/' +
+          encodeURIComponent(descriptor) +
+          '?' +
+          PAYMENT_WINDOW_SUMMARY_QUERY,
+        'payment-summary'
+      );
+      check();
+      if (status !== 200 || body === null)
+        throw new Error('Blockbook payment window unavailable');
+      return JSON.parse(body);
+    },
     paymentWatchPages: () => Array.from(paymentPages),
     ownsPaymentScript(script: Uint8Array, change = false) {
       if (script.length !== 34 || script[0] !== 0x52 || script[1] !== 0x20)

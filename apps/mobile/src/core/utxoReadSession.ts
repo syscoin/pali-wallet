@@ -6,6 +6,7 @@ import { p2mrAddressChain } from '../../../../source/shared/p2mrPublication.ts';
 import { observeFirstUseUtxoRpc, verifyOwnedUtxoRpc } from '@sidhujag/sysweb3-network/cjs/ownedUtxoRpc.js';
 import { utxoRegistrationDisplayName } from '../../../../source/shared/utxoChainCatalogue.ts';
 import { createUtxoRegistrationPin } from '../../../../source/shared/utxoRegistration.ts';
+import { abortable } from '../../../../source/shared/boundedHttp.ts';
 import { fetchUtxoRead } from '../../../../source/wallet/utxoReadRetry.ts';
 import { boundedResponseText, cancelResponseBody, ResponseSizeLimitError } from '../platformRpc.ts';
 import { canonicalUtxoEndpoint, hasUtxoEndpointOverride, newCustomUtxoNetworkId, projectUtxoRegistration, resolveUtxoNetwork, type UtxoNetwork, type UtxoNetworkId } from './utxoNetworks.ts';
@@ -89,6 +90,7 @@ export interface UtxoReadSession {
   readonly observedHeight: number;
   readonly anchorHash: string | null;
   read(path: string, retryUnavailable?: boolean, maxResponseBytes?: number): Promise<unknown>;
+  withLocalDerivation<T>(derive: () => Promise<T>): Promise<T>;
   verifyAnchor(): Promise<number>;
   consumedBytes(): number;
   close(): void;
@@ -101,8 +103,9 @@ function openUtxoTransport(endpoint: string, options: Readonly<{ fetch: UtxoFetc
   const controller = new AbortController(); let failure: UtxoBalanceError | null = null, consumed = 0;
   const abort = () => controller.abort(); external.addEventListener('abort', abort, { once: true });
   if (external.aborted) controller.abort();
-  const timer = setTimeout(abort, options.timeoutMs);
-  const deadline = Date.now() + options.timeoutMs;
+  let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(abort, options.timeoutMs);
+  let deadline = Date.now() + options.timeoutMs;
+  let activeReads = 0;
   const close = () => { controller.abort(); clearTimeout(timer); external.removeEventListener('abort', abort); };
   const check = () => {
     if (failure) throw failure;
@@ -117,8 +120,26 @@ function openUtxoTransport(endpoint: string, options: Readonly<{ fetch: UtxoFetc
       } catch { return utxoFailure('CANCELLED'); }
     }
   };
+  // Only private derivation between reads can pause the cumulative network deadline.
+  async function withLocalDerivation<T>(derive: () => Promise<T>): Promise<T> {
+    check();
+    if (activeReads || timer === undefined) return utxoFailure('INVALID_INPUT');
+    const remaining = Math.min(options.timeoutMs, deadline - Date.now());
+    if (remaining <= 0) { abort(); return utxoFailure('CANCELLED'); }
+    clearTimeout(timer);
+    timer = undefined;
+    try {
+      return await abortable(Promise.resolve().then(() => { check(); return derive(); }), controller.signal);
+    } finally {
+      check();
+      deadline = Date.now() + remaining;
+      timer = setTimeout(abort, remaining);
+    }
+  }
   const charge = (bytes: number) => { if (bytes > totalBytes - consumed) throw new ResponseSizeLimitError(); consumed += bytes; };
   async function read(path: string, retryUnavailable = false, maxResponseBytes = responseBytes): Promise<unknown> {
+    if (timer === undefined) return utxoFailure('INVALID_INPUT');
+    activeReads++;
     try {
       if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes < 1 || maxResponseBytes > 1024 * 1024) return utxoFailure('INVALID_INPUT');
       check();
@@ -143,7 +164,7 @@ function openUtxoTransport(endpoint: string, options: Readonly<{ fetch: UtxoFetc
       if (retryUnavailable && currentFailure.code === 'UNAVAILABLE') throw currentFailure;
       failure ??= currentFailure;
       controller.abort(); throw failure;
-    }
+    } finally { activeReads--; }
   }
   const statusPath = '/api/v2/', genesisPath = '/api/v2/block-index/0';
   function identityPath(url: string, signal: AbortSignal) {
@@ -152,7 +173,7 @@ function openUtxoTransport(endpoint: string, options: Readonly<{ fetch: UtxoFetc
     if (url === endpoint + genesisPath) return genesisPath;
     return utxoFailure('INVALID_INPUT');
   }
-  return { signal: controller.signal, check, read, close, identityPath, consumedBytes: () => consumed };
+  return { signal: controller.signal, check, read, close, withLocalDerivation, identityPath, consumedBytes: () => consumed };
 }
 
 /** Recheck the exact saved endpoint before a custody read or dispatch. */
@@ -205,7 +226,7 @@ export async function openUtxoReadSession(scope: UtxoNetworkId | UtxoNetwork, op
   let network: UtxoNetwork;
   try { network = resolveUtxoNetwork(scope); } catch { return utxoFailure('INVALID_INPUT'); }
   if (hasUtxoEndpointOverride(network) && typeof assertCurrent !== 'function') return utxoFailure('INVALID_INPUT');
-  const { signal, check, read, close, identityPath, consumedBytes } = openUtxoTransport(network.endpoint, options, external, totalBytes, responseBytes, assertCurrent);
+  const { signal, check, read, close, withLocalDerivation, identityPath, consumedBytes } = openUtxoTransport(network.endpoint, options, external, totalBytes, responseBytes, assertCurrent);
   try {
     let status: ReturnType<typeof readStatus> | undefined;
     let validationFailure: UtxoBalanceError | undefined;
@@ -241,7 +262,7 @@ export async function openUtxoReadSession(scope: UtxoNetworkId | UtxoNetwork, op
       if (typeof raw !== 'string' || !/^[0-9a-f]{64}$/.test(raw)) return utxoFailure('INVALID_RESPONSE');
       anchorHash = raw;
     }
-    return Object.freeze({ network, observedHeight: verifiedHeight, anchorHash, read, close, consumedBytes,
+    return Object.freeze({ network, observedHeight: verifiedHeight, anchorHash, read, close, withLocalDerivation, consumedBytes,
       async verifyAnchor() {
         try {
           if (!sampled) return utxoFailure('INVALID_INPUT');

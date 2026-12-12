@@ -1,9 +1,8 @@
-import { openUtxoReadSession } from '../core/utxoReadSession.ts';
-import { isP2MRPaymentRegistration, readPaymentWindowBalance, requiredPaymentWatchRange } from '../../../../source/shared/p2mrPaymentAddress.ts';
+import { openUtxoReadSession, exactUtxoResponseFetch, verifySavedUtxoEndpoint, verifyUtxoRegistration } from '../core/utxoReadSession.ts';
+import { isP2MRPaymentRegistration, PAYMENT_WINDOW_SUMMARY_QUERY, readDiscoveredPaymentBalance, requiredPaymentWatchRange, REGTEST_SHRINCS_GENESIS } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { isMnemonicPaymentAccount, isPendingShrincsAccount } from '../../../../source/wallet/accountRecords.ts';
 import {createFreshP2mrCustody} from '../../../../source/wallet/freshP2mrCustody.ts';
 import {createNativeFreshP2mr} from '../crypto/freshP2mrFactory.ts';
-import { REGTEST_SHRINCS_GENESIS } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import isEqual from 'lodash/isEqual.js';
 import { createBoundedRpcFetch } from './boundedRpcFetch.ts';
 import { createSmartAccountInfrastructureReader } from '../../../../source/utils/smartAccount/infrastructureObservation.ts';
@@ -161,7 +160,6 @@ import { snapshotRecordEncryption, snapshotRecordDecryption } from './recordCode
 import type { IKeyringAccountState, INetwork as SdkNetwork } from '@sidhujag/sysweb3-keyring/cjs/software.js';
 import { normalizePublicAddress } from '../core/addresses.ts';
 import { canonicalUtxoEndpoint, findUtxoNetwork, getUtxoSdkNetwork, hasUtxoEndpointOverride, isCustomUtxoNetworkId, projectUtxoRegistration, supportsUtxoSoftwareCustody, UTXO_NETWORKS, utxoRegistrationData, type UtxoNetwork, type UtxoNetworkId } from '../core/utxoNetworks.ts';
-import { exactUtxoResponseFetch, verifySavedUtxoEndpoint, verifyUtxoRegistration } from '../core/utxoReadSession.ts';
 import { createOwnedUtxoBlockbookRead } from '../../../../source/wallet/utxoBlockbookReads.ts';
 import type { UtxoActivityContext, UtxoActivitySource } from '../core/utxoActivity.ts';
 import type { UtxoBalance } from '../core/utxoBalanceReader.ts';
@@ -697,6 +695,7 @@ export function createKeyringRuntimeFactory(
           previous?.abort();
         };
         let pendingBalance: AbortController | null = null;
+        const balanceWatchPages = new WeakMap<NativeWalletCatalogueSnapshot, readonly string[]>();
         let pendingRegistration: AbortController | null = null;
         let utxoSend: NativeUtxoSend | undefined;
         let sentryKeys: NativeSentryKeyManagement | undefined;
@@ -6697,17 +6696,26 @@ export function createKeyringRuntimeFactory(
               const { type, index } = selectedAccount();
               const account = state.accounts[type][index]!, xpub = account.xpub;
               if (account.paymentProfile === 'p2mr-hd-v1' && dependencies.utxoFetch && utxoRecords) {
-                const owned = createOwnedUtxoBlockbookRead({kind: 'wallet', url: network.endpoint, xpub, address},
-                  controller.signal, guard, dependencies.utxoFetch);
-                const journal = utxoRecords.addressDiscovery({keyring: transactionRecordKeyring(keyring, guard), assertCurrent: guard},
+                const ring = keyring;
+                const journal = utxoRecords.addressDiscovery({keyring: transactionRecordKeyring(ring, guard), assertCurrent: guard},
                   {chainId: network.chainId, slip44: network.slip44, genesisHash: network.genesisHash, account: {id:index, type, xpub}});
-                const found = await keyring.discoverP2MRPaymentAccount({...owned, ...journal});
+                const issued = await journal.getP2MRIssuedState();
+                guard();
                 const session = await openUtxoReadSession(network, { fetch: dependencies.utxoFetch, timeoutMs: 12000 },
                   controller.signal, true, 2 * 1024 * 1024, 128 * 1024, guard);
                 try {
-                  const balance = await readPaymentWindowBalance(found.windows.map(page => page.descriptor),
-                    page => session.read('/api/v2/xpub/' + encodeURIComponent(page) + '?details=txids&page=1&pageSize=100'), guard);
+                  const cached = balanceWatchPages.get(snapshot) ?? [];
+                  const discovered: string[] = [];
+                  const { balance } = await readDiscoveredPaymentBalance(
+                    {xpub, paymentWatchPages: [...(account.paymentWatchPages ?? []), ...cached]}, issued,
+                    async range => {
+                      const page = await session.withLocalDerivation(() => ring.deriveP2MRPaymentWindow(range));
+                      discovered.push(page.descriptor);
+                      return page;
+                    },
+                    page => session.read('/api/v2/xpub/' + encodeURIComponent(page) + '?' + PAYMENT_WINDOW_SUMMARY_QUERY), guard);
                   await session.verifyAnchor(); guard();
+                  if (discovered.length) balanceWatchPages.set(snapshot, [...cached, ...discovered]);
                   reconcilePublicUtxo(network, { id: index, type, xpub }, assertScope);
                   return { networkId: network.id, kind: 'utxo' as const, chainId: network.chainId, genesisHash: network.genesisHash,
                     observedHeight: session.observedHeight, ...balance };

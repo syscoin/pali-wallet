@@ -25,6 +25,7 @@ import type { Erc20Metadata } from '../../../../source/shared/erc20';
 const wallet = Wallet.fromPhrase(
   'test test test test test test test test test test test junk'
 );
+const network = getNativeNetwork('syscoin-nevm');
 const token = Object.freeze({
   contractAddress: '0x3333333333333333333333333333333333333333',
   name: 'Public fixture token',
@@ -38,7 +39,7 @@ let state: CustodySnapshot = Object.freeze<CustodySnapshot>({
   revision: 1,
   presence: 'existing',
   backup: 'confirmed',
-  account: { network: 'ethereum', address: wallet.address },
+  account: { network: 'syscoin-nevm', address: wallet.address },
   error: null,
 });
 let deviceOwner: AbortController | undefined;
@@ -93,14 +94,14 @@ const block = (number: string) => ({
   hash: `0x${BigInt(number).toString(16).padStart(64, '0')}`,
 });
 const rpc = new NativeTransferRpc({
-  networkId: 'ethereum',
+  networkId: 'syscoin-nevm',
   fetch: async function fixtureFetch(_url, init): Promise<Response> {
     const request = JSON.parse(String(init.body));
     if (Array.isArray(request)) return Response.json(await Promise.all(request.map(async row => (await fixtureFetch(_url, { ...init, body: JSON.stringify(row) })).json())));
     rpcMethods.push(request.method);
     if (request.method === 'eth_gasPrice' && heldQuote) await heldQuote;
     let result: unknown;
-    if (request.method === 'eth_chainId') result = '0x1';
+    if (request.method === 'eth_chainId') result = '0x39';
     else if (request.method === 'eth_getCode') result = '0x6000';
     else if (request.method === 'eth_getTransactionCount')
       result =
@@ -128,7 +129,7 @@ const rpc = new NativeTransferRpc({
     else if (request.method === 'eth_getTransactionByHash') result = null;
     else if (request.method === 'eth_getTransactionReceipt') {
       const entry = finalized
-        ? await signedRecords.readExact(signedRecordTestSession(), '1', wallet.address, request.params[0])
+        ? await signedRecords.readExact(signedRecordTestSession(), network.chainId, wallet.address, request.params[0])
         : null;
       const tx = entry ? Transaction.from(entry.rawTransaction) : undefined;
       result =
@@ -144,7 +145,7 @@ const rpc = new NativeTransferRpc({
           : null;
     } else if (request.method === 'eth_sendRawTransaction') {
       const raw = request.params[0];
-      const entry = await signedRecords.readExact(signedRecordTestSession(), '1', wallet.address, keccak256(raw));
+      const entry = await signedRecords.readExact(signedRecordTestSession(), network.chainId, wallet.address, keccak256(raw));
       if (!entry || entry.rawTransaction !== raw)
         throw Error('Signed record must precede broadcast');
       broadcasts.push(raw);
@@ -182,7 +183,7 @@ const runtime: NativeTransferRuntime = {
     releaseReplacement() {},
     authorizeOperation: operationAuthorization.authorizeOperation,
     releaseOperationAuthorization: operationAuthorization.releaseOperationAuthorization,
-  submit: submitFixtureEvmTransaction(signedRecords),
+  submit: submitFixtureEvmTransaction(signedRecords, network),
   async token(contract, guard) {
     guard();
     if (contract !== token.contractAddress) throw Error('Unknown token');
@@ -191,7 +192,7 @@ const runtime: NativeTransferRuntime = {
   async journal(guard) {
     guard();
     return createNativeSignedRecordView(signedRecords, signedRecordTestSession(guard), 'f'.repeat(64),
-      { index: 0, type: 'HDAccount', address: wallet.address }, getNativeNetwork('ethereum'));
+      { index: 0, type: 'HDAccount', address: wallet.address }, network);
   },
   async sign(transaction: EvmUnsignedTransfer, authority, intent) {
     const guard = authority.assertCurrent;
@@ -282,26 +283,26 @@ window.__erc20SendFixture = {
   },
   unlock() {
     state = Object.freeze({ ...state, phase: 'ready', revision: state.revision + 1,
-      account: { network: 'ethereum', address: wallet.address } });
+      account: { network: 'syscoin-nevm', address: wallet.address } });
     publish();
   },
   networkRoundTrip() {
     state = Object.freeze<CustodySnapshot>({
       ...state,
       revision: state.revision + 1,
-      account: { network: 'base', address: wallet.address },
+      account: { network: 'rollux', address: wallet.address },
     });
     publish();
     state = Object.freeze<CustodySnapshot>({
       ...state,
       revision: state.revision + 1,
-      account: { network: 'ethereum', address: wallet.address },
+      account: { network: 'syscoin-nevm', address: wallet.address },
     });
     publish();
   },
 };
 const tokenSnapshot = Object.freeze({
-  account: { address: wallet.address, network: 'ethereum', revision: 1 },
+  account: { address: wallet.address, network: 'syscoin-nevm', revision: 1 },
   status: 'ready' as const, items: [{ metadata: token, status: 'available' as const, units: tokenUnits, updatedAt: 1 }],
   preview: null, previewStatus: 'idle' as const, discovery: null, busy: false, error: null,
 });
@@ -326,10 +327,10 @@ export function Erc20SendFixture() {
     <Button title="Send token" onPress={() => setRoute({ revision: snapshot.revision, open: true })} />
   </> : <Text>Wallet closed</Text>;
   return <><NativeSend
-    account={{ address: wallet.address, network: 'ethereum', revision: state.revision }}
+    account={{ address: wallet.address, network: 'syscoin-nevm', revision: state.revision }}
     key={snapshot.revision}
     controller={controllerView}
-    context={getNativeSendContext('ethereum')}
+    context={getNativeSendContext(network)}
     token={token}
     tokenView={tokenView}
     onViewTransaction={activityHash => setRoute({ revision: snapshot.revision, open: false, activityHash })}

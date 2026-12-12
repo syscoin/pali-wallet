@@ -145,7 +145,7 @@ const PrivateKeyView = () => {
 
       {mnemonicPayment ? (
         <Card type="info" className="my-4">
-          <p>{t('mobile.accounts.derivedBody')}</p>
+          <p>{t('settings.derivedAccountRecovery')}</p>
         </Card>
       ) : isHardwareAccount ? (
         <Card type="info" className="my-4">

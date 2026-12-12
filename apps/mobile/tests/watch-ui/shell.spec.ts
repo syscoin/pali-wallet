@@ -313,27 +313,30 @@ test('fixed Bitcoin watch Activity loads automatically and its Wallet scope surv
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
 });
 
-test('native network without an explorer shows saved-transfer coverage and retains its registration', async ({ page }) => {
-  await openNative(page); await unlock(page);
+for (const network of [
+  { name: 'Base', id: 'base', activityLabel: 'Base, ETH, Chain ID 8453', query: '' },
+  { name: 'Rollux', id: 'rollux', activityLabel: 'Rollux, SYS, Chain ID 570', query: '?explorer-offline' },
+]) test(`unavailable history on ${network.name} preserves saved-transfer coverage and the selected network`, async ({ page }) => {
+  await openNative(page, network.query); await unlock(page);
   await chooseTab(page, 'Tools');
   await page.getByRole('button', { name: 'Network', exact: false }).click();
   await expect(page.getByRole('tab')).toHaveCount(0);
-  const base = page.getByRole('radio', { name: /^Base,/ });
-  await base.click(); await expect(base).toHaveAttribute('aria-checked', 'true');
+  const choice = page.getByRole('radio', { name: new RegExp(`^${network.name},`) });
+  await choice.click(); await expect(choice).toHaveAttribute('aria-checked', 'true');
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await tabs(page);
   await chooseTab(page, 'Activity');
   await page.getByRole('button', { name: 'Activity network: All networks', exact: true }).click();
-  await page.getByRole('radio', { name: 'Base, ETH, Chain ID 8453', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Activity network: Base', exact: true })).toBeVisible();
+  await page.getByRole('radio', { name: network.activityLabel, exact: true }).click();
+  await expect(page.getByRole('button', { name: `Activity network: ${network.name}`, exact: true })).toBeVisible();
   await expect(page.getByText('Some activity is unavailable', { exact: true })).toBeVisible();
-  await expect(page.getByText('Some history could not load on Base.', { exact: true })).toBeVisible();
+  await expect(page.getByText(`Some history could not load on ${network.name}.`, { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Activity options', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Show zero-value token activity', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page.getByText('Some activity is unavailable', { exact: true })).toBeVisible();
   await expect(page.getByText('No activity yet', { exact: true })).toHaveCount(0);
-  expect(await page.evaluate(() => window.__watchFixture.catalogue().active.networkId)).toBe('base');
+  expect(await page.evaluate(() => window.__watchFixture.catalogue().active.networkId)).toBe(network.id);
   expect(await page.evaluate(() => window.__watchFixture.audit().unlocks)).toBe(1);
   await expect(page.getByText('Test device authorization', { exact: true })).toHaveCount(0);
 });

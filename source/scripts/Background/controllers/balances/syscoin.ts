@@ -10,6 +10,16 @@ import { formatSyscoinValue } from 'utils/formatSyscoinValue';
 import { ISysBalanceController } from './types';
 import type { AssetReadOwner } from '../assets/types';
 
+export function formatPaymentWindowBalance(result: {
+  confirmedUnits: string;
+  pendingDeltaUnits: string;
+}) {
+  const total = BigNumber.from(result.confirmedUnits).add(
+    result.pendingDeltaUnits
+  );
+  return total.gt(0) ? formatSyscoinValue(total) : '0';
+}
+
 const SyscoinBalanceController = (): ISysBalanceController => {
   const getSysBalanceForAccount = async (
     currentAccount: IKeyringAccountState,
@@ -33,10 +43,7 @@ const SyscoinBalanceController = (): ISysBalanceController => {
           ),
         () => owner?.assertCurrent()
       );
-      const total = BigNumber.from(result.confirmedUnits).add(
-        result.pendingDeltaUnits
-      );
-      return total.gt(0) ? formatSyscoinValue(total) : '0';
+      return formatPaymentWindowBalance(result);
     }
     const requestDetails = 'details=tokenBalances&tokens=used';
 
