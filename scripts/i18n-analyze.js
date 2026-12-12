@@ -140,6 +140,64 @@ for (const file of files) {
   visit(sourceFile);
 }
 
+// Visual and journey tests read locale JSON directly, including through aliases
+// such as a language toggle. Only actual JSON properties count as references.
+const appTests = [
+  ...walk(path.join(ROOT, 'e2e', 'visual')),
+  ...walk(path.join(ROOT, 'e2e', 'journeys')),
+];
+const compilerOptions = {
+  resolveJsonModule: true,
+  esModuleInterop: true,
+  types: [],
+  lib: ['lib.es2020.d.ts'],
+  module: ts.ModuleKind.CommonJS,
+  moduleResolution: ts.ModuleResolutionKind.Node10,
+};
+const host = ts.createCompilerHost(compilerOptions);
+host.resolveModuleNames = (imports, containingFile) =>
+  imports.map((specifier) => {
+    const filename = path.resolve(path.dirname(containingFile), specifier);
+    if (
+      path.dirname(filename) === LOCALES_DIR &&
+      filename.endsWith('.json') &&
+      fs.existsSync(filename)
+    )
+      return { resolvedFileName: filename, extension: ts.Extension.Json };
+    return undefined;
+  });
+const tests = ts.createProgram(appTests, compilerOptions, host);
+const checker = tests.getTypeChecker();
+for (const filename of appTests) {
+  const visit = (node) => {
+    if (
+      ts.isPropertyAccessExpression(node) ||
+      (ts.isElementAccessExpression(node) &&
+        ts.isStringLiteralLike(node.argumentExpression))
+    ) {
+      const leaf = ts.isPropertyAccessExpression(node)
+        ? node.name
+        : node.argumentExpression;
+      const symbol = checker.getPropertyOfType(
+        checker.getTypeAtLocation(node.expression),
+        leaf.text
+      );
+      for (let declaration of symbol?.declarations ?? []) {
+        if (path.dirname(declaration.getSourceFile().fileName) !== LOCALES_DIR)
+          continue;
+        const parts = [];
+        while (ts.isPropertyAssignment(declaration)) {
+          parts.unshift(declaration.name.text);
+          declaration = declaration.parent.parent;
+        }
+        if (parts.length) literals.add(parts.join('.'));
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(tests.getSourceFile(filename));
+}
+
 // --- Determine used keys ---
 // `send.${tab.tabName.toLowerCase()}` in SendTransaction.tsx only resolves to
 // the tab names defined in mockedTabs.ts (Details/Data/Hex), so don't treat
