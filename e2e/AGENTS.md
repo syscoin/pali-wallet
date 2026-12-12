@@ -138,9 +138,11 @@ Three workflows:
 The visual job runs all 13 committed core-screen golden comparisons against
 `harness/visualFixture.ts`, behind the launch-time deny proxy. It preserves the
 original QA account identity and funded-state layouts, including a confirmed
-synthetic activity row, ordinary UI smart-account creation, fee estimation and
-both infrastructure-readiness states. It never needs a funded public account or
-a healthy public RPC. Network and market values are synthetic; these comparisons
+synthetic activity row and fee estimation. With smart account creation and
+deployment readiness retired, the suite checks the HD account list, the new
+account screen and both valid and invalid drafts in advanced settings. It
+never needs a funded public account or a healthy public RPC. Network and market
+values are synthetic. These comparisons
 are not evidence of live-chain balances, deployed infrastructure or confirmations.
 The existing masks, screenshot thresholds and baseline PNGs remain the visual
 contract. Unknown requests fail closed, writes are refused and asserted absent,
