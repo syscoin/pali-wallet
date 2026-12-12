@@ -1,5 +1,8 @@
 import { webcrypto } from 'crypto';
 
+import core from '../../../scripts/shrincs-dev/sentry-owner-core-vector.json';
+import { SENTRY_NETWORKS } from '../../shared/sentryNetworks';
+import { executeSentryCryptoJob } from '../../wallet/sentryCryptoExecution';
 import {
   createSentryKeyVault,
   sentryKeyVaultStorageKey,
@@ -14,6 +17,7 @@ import {
   saveSentryKey,
   saveSentryKeys,
 } from './keyStore';
+import type { SentryAuthorityKey } from '../../wallet/sentryKeyVault';
 
 jest.mock('utils/storageAPI', () => ({
   chromeStorage: { getItems: jest.fn(), setItem: jest.fn() },
@@ -656,4 +660,43 @@ it('persists an enrollment nonce across retries and refuses reuse after disclosu
       assertCurrent
     )
   ).rejects.toThrow(/disclosed/);
+});
+
+it('keeps a Core SHRINCS owner disclosed through storage and removal', async () => {
+  const { ownerDisclosure } = await import('./keyStore');
+  const vaultId = await getSentryVaultId('regtest-owner');
+  const network = 'regtest';
+  const imported = await executeSentryCryptoJob<SentryAuthorityKey>(
+    {
+      type: 'importOwnerMaster',
+      scheme: 'shrincs-sha256',
+      genesisHash: SENTRY_NETWORKS.regtest.genesisHash,
+      secretKey: core.backup,
+    },
+    assertCurrent
+  );
+  const row = await saveSentryKey({
+    vaultId,
+    network,
+    seed,
+    assertCurrent,
+    label: 'Imported',
+    key: imported,
+  });
+  expect(row.publicKey).toBe(core.opening);
+  await removeSentryKey(vaultId, network, row.id, assertCurrent);
+  const claim = { intent: '52'.repeat(32), nonce: '54'.repeat(32) };
+  const enroll = (id: string, request = claim) =>
+    ownerDisclosure(vaultId, network, id, request, true, assertCurrent);
+  await expect(enroll(core.opening)).rejects.toThrow(/disclosed/);
+  const fresh = '27'.repeat(48);
+  for (const id of ['0'.repeat(96), fresh.slice(2), '04' + fresh]) {
+    await expect(enroll(id)).rejects.toThrow(/Invalid Sentry owner disclosure/);
+  }
+  for (const field of ['intent', 'nonce']) {
+    await expect(enroll(fresh, { ...claim, [field]: fresh })).rejects.toThrow(
+      /Invalid Sentry owner disclosure/
+    );
+  }
+  await expect(enroll(fresh)).resolves.toBe(claim.nonce);
 });
