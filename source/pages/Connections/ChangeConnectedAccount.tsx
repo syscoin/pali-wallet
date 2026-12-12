@@ -1,3 +1,5 @@
+import { p2mrAddressChain } from '../../shared/p2mrPublication';
+import { useP2MRAccountListPublication } from 'hooks/useP2MRPublication';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
@@ -61,6 +63,18 @@ export const ChangeConnectedAccount = () => {
         label: connectedAccount?.label,
       }
     : connectedAccount;
+  const publication = useP2MRAccountListPublication(
+    accounts,
+    activeNetwork?.chainId,
+    JSON.stringify([
+      activeNetwork?.kind,
+      activeNetwork?.chainId,
+      activeNetwork?.url,
+      activeAccountRef,
+      host,
+      connectedAccount?.id,
+    ])
+  );
   const canSwitchAccount = isSmartAccount
     ? Boolean(verifiedAccount)
     : Boolean(connectedAccount);
@@ -120,13 +134,11 @@ export const ChangeConnectedAccount = () => {
     required = false
   ) => {
     const label = account?.label;
-    const address = canPublishAccountAddress(
-      account,
-      type,
-      activeNetwork?.chainId
-    )
-      ? account?.address
-      : undefined;
+    const address =
+      publication.canShow(account?.address) &&
+      canPublishAccountAddress(account, type, activeNetwork?.chainId)
+        ? account?.address
+        : undefined;
     return (
       <div className="space-y-3">
         <h4 className="text-xs font-medium text-brand-graylight uppercase tracking-wider">
@@ -164,6 +176,11 @@ export const ChangeConnectedAccount = () => {
                         aria-label={t('buttons.copy')}
                         onClick={async () => {
                           try {
+                            if (
+                              p2mrAddressChain(address) &&
+                              !(await publication.check())
+                            )
+                              return;
                             await copy(address);
                             alert.info(t('home.addressCopied'));
                           } catch {

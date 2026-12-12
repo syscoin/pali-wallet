@@ -25,11 +25,11 @@ import { SeedConfirm } from '.';
 
 const PASSWORD = 'Synthetic-only-password-729!';
 const PHRASE = Array.from(
-  { length: 12 },
+  { length: 24 },
   (_, index) => `synthetic${index}`
 ).join(' ');
 const SECOND_PHRASE = Array.from(
-  { length: 12 },
+  { length: 24 },
   (_, index) => `other${index}`
 ).join(' ');
 const mockEmitter = jest.fn();
@@ -107,12 +107,12 @@ const mount = (strict = false) => {
   );
   return render(strict ? <React.StrictMode>{tree}</React.StrictMode> : tree);
 };
-const beginAndConfirm = async (expectedPhrase = PHRASE, wordCount = 12) => {
+const beginAndConfirm = async (expectedPhrase = PHRASE, wordCount = 24) => {
   fireEvent.click(screen.getByText('Begin wallet setup'));
   await waitFor(() =>
     expect(screen.getByTestId('displayed-phrase').textContent).toBe(PHRASE)
   );
-  if (wordCount !== 12) {
+  if (wordCount !== 24) {
     fireEvent.change(screen.getByRole('combobox'), {
       target: { value: String(wordCount) },
     });
@@ -194,7 +194,7 @@ it('clears backup acknowledgement when selecting another phrase length', async (
   await screen.findByText(PHRASE);
   const checkbox = screen.getByRole('checkbox') as HTMLInputElement;
   fireEvent.click(checkbox);
-  fireEvent.change(screen.getByRole('combobox'), { target: { value: '24' } });
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: '12' } });
   expect(checkbox.checked).toBe(false);
   await screen.findByText(SECOND_PHRASE);
   expect(checkbox.checked).toBe(false);

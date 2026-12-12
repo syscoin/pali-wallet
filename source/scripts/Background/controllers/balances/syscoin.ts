@@ -1,4 +1,6 @@
 import { IKeyringAccountState } from '@sidhujag/sysweb3-keyring';
+
+import { readPaymentWindowBalance } from '../../../../shared/p2mrPaymentAddress';
 // Removed unused import: INetworkType
 
 import { fetchBackendAccountCached } from '../utils/fetchBackendAccountWrapper';
@@ -16,6 +18,26 @@ const SyscoinBalanceController = (): ISysBalanceController => {
   ) => {
     // Blockbook basic summaries intentionally skip mempool aggregation.
     // Share the full used-token summary with SPT reads, including signed pending deltas.
+    if (currentAccount.paymentProfile === 'shrincs-pending')
+      throw new Error('Payment address is not active');
+    if (currentAccount.paymentProfile === 'p2mr-hd-v1') {
+      const result = await readPaymentWindowBalance(
+        [currentAccount.xpub, ...(currentAccount.paymentWatchPages ?? [])],
+        (descriptor) =>
+          fetchBackendAccountCached(
+            networkUrl,
+            descriptor,
+            'details=txids&page=1&pageSize=100',
+            true,
+            owner?.signal
+          ),
+        () => owner?.assertCurrent()
+      );
+      const total = BigNumber.from(result.confirmedUnits).add(
+        result.pendingDeltaUnits
+      );
+      return total.gt(0) ? formatSyscoinValue(total) : '0';
+    }
     const requestDetails = 'details=tokenBalances&tokens=used';
 
     const xpubOrAddress = currentAccount.xpub || currentAccount.address;

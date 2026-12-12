@@ -1,3 +1,4 @@
+import { bindRegtestShrincsPublicKey } from '../../../../source/wallet/p2mrPaymentSigner.ts';
 import { nativeActivityNotifications } from '../notifications/service';
 import { parseNativeAccountId } from '../custody/accountIdentity';
 import { nativeNotificationChoices } from '../notifications/choices';
@@ -49,7 +50,7 @@ import { createErc20Reader } from '../portfolio/erc20ReadRpc.ts';
 import { createNftEnumerationReader, createNftOwnershipReader } from '../portfolio/nftOwnershipReadRpc.ts';
 import { createOwnedTokenReader } from '../portfolio/ownedTokenReader.ts';
 import { findUtxoNetwork, hasUtxoEndpointOverride, type UtxoNetwork } from '../core/utxoNetworks.ts';
-import { exactUtxoResponseFetch } from '../core/utxoReadSession.ts';
+import { exactUtxoResponseFetch, readNativeP2MRPaymentActive } from '../core/utxoReadSession.ts';
 import { createNativeUtxoActivity } from '../custody/utxoActivity.ts';
 import { createUtxoActivityReader } from '../core/utxoActivity.ts';
 import { createUtxoBalanceReader } from '../core/utxoBalanceReader.ts';
@@ -134,6 +135,7 @@ function factory(onStorageOpened?: (storage: OpenWalletStorage) => void, assertA
 /** Backend capability only; the recovery UI must own its lifecycle guard/disposal. */
 export function createNativeRecoveryCoordinator(controllers: ReturnType<typeof createNativeWalletControllers>) {
   return new NativeRecoveryCoordinator({ owner: controllers.authority,
+    deriveRegtestShrincsPaymentPublicKey: bindRegtestShrincsPublicKey(createNativeSentryCryptoExecutor()),
     async retireControllers() { controllers.authentication.cancel(); controllers.disposeTokens(); controllers.disposeTransfers(); controllers.keyExport.dispose(); controllers.backup.dispose(); await controllers.disposeConnections(); },
     ensureCryptoReady: async () => { await ensureNativeCryptoReady(); }, openStorage, assertActive: custodyGuard(), credentialPort: createNativeCredentialPort(), isAuthenticationActive: isNativeCredentialPromptActive });
 }
@@ -433,6 +435,24 @@ export function createNativeWalletControllers() {
         if (authority.getSnapshot() !== before || authority.getCatalogue() !== catalogue) throw new CustodyOperationError('CANCELLED');
       }
       return authority.manageAccounts(...args);
+    },
+    issueReceivingAddress: async (signal: AbortSignal) => {
+      const catalogue = authority.getCatalogue(), ring = runtime;
+      if (!catalogue || !ring) throw new CustodyOperationError('NOT_READY');
+      return ring.readConnectionUtxoPublic('issueReceivingAddress', { accountId: catalogue.active.accountId }, false, signal, () => {
+        if (authority.getCatalogue() !== catalogue || runtime !== ring || signal.aborted)
+          throw new CustodyOperationError('CANCELLED');
+      });
+    },
+    getP2MRPaymentActive: async (signal: AbortSignal, address?: string) => {
+      const catalogue = authority.getCatalogue(), revision = authority.getSnapshot().revision;
+      const network = catalogue && findUtxoNetwork(catalogue.active.networkId, catalogue.utxoNetworks);
+      if (!network) throw new CustodyOperationError('NOT_READY');
+      const guard = () => {
+        if (authority.getSnapshot().revision !== revision || authority.getCatalogue() !== catalogue)
+          throw new CustodyOperationError('CANCELLED');
+      };
+      return readNativeP2MRPaymentActive(network, address, signal, guard, walletFetch);
     },
     supportsSmartAccounts: () => runtime?.accounts?.supportsSmartAccounts?.() === true,
     cancel: () => authority.cancelAccountOperation(),

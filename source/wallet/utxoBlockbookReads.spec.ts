@@ -356,6 +356,36 @@ it('preserves the Syscoin asset funding envelope and checks its outpoints', asyn
   });
 });
 
+it('requires the explicit SHRINCS capability on the next regtest block', async () => {
+  const genesisHash =
+    '28a2c2d251f46fac05ade79085cbcb2ae4ec67ea24f1f1c7b40a348c00521194';
+  const p2mr = { genesisHash, nextBlockHeight: 2, preparationActive: true };
+  for (const [chain, active, expected] of [
+    ['regtest', undefined, false],
+    ['regtest', false, false],
+    ['test', true, false],
+    ['regtest', 'true', false],
+    ['regtest', true, true],
+  ] as const) {
+    const backend = {
+      chain,
+      blocks: 1,
+      p2mr: { ...p2mr, shrincsPaymentActive: active },
+    };
+    const read = createOwnedUtxoBlockbookRead(
+      { kind: 'status', url },
+      new AbortController().signal,
+      () => undefined,
+      jest.fn(async (source: string) =>
+        reply(source, JSON.stringify({ backend }))
+      )
+    );
+    await expect(read.getP2MRPaymentActive(genesisHash)).resolves.toBe(
+      expected
+    );
+  }
+});
+
 it('attributes an ordinary native shortfall only to qualifying reservations in the current quote', async () => {
   const { signal } = new AbortController();
   const txid = '42'.repeat(32);

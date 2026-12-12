@@ -1,4 +1,19 @@
 {
+  "privatePayment": {
+    "title": "Pagamentos privados zkSYS",
+    "freshWarning": "Use uma nova chave aleatória para assinaturas curtas. Exporte esta chave de pagamento separadamente. A frase da carteira não permite recuperá-la.",
+    "sender": "Remetente {{sender}}",
+    "backup": "Backup criptografado",
+    "review": "Revisar pagamento privado",
+    "replacement": "Já existe um pagamento assinado para esta rotação. Qualquer uma das transações pode ser confirmada. IDs pendentes: {{ids}}",
+    "earlier": "ID assinado anterior · {{id}}",
+    "pending": "{{id}} enviada · Aguardando recibo confirmado",
+    "sealed": "Ação {{action}} · Rotação {{rotation}} · Taxa {{fee}} · Transação {{id}} · {{location}}",
+    "succeeded": "concluída",
+    "reverted": "revertida",
+    "block": "Bloco {{hash}}",
+    "root": "Raiz {{hash}}"
+  },
   "secretQr": {
     "cameraPermission": "Permita o acesso à câmera nos Ajustes. Se o leitor fechar, abra Escanear QR novamente no Pali.",
     "show": "Mostrar QR",
@@ -681,6 +696,16 @@
     "balanceUnavailable": "Saldo indisponível"
   },
   "settings": {
+    "paymentAccountType": "Tipo de conta",
+    "p2mrRecommended": "P2MR (recomendado)",
+    "p2mrInactive": "Os pagamentos P2MR ainda não estão ativos nesta rede.",
+    "legacySyscoinAccountIndex": "Para recuperar uma conta ECDSA existente, insira o índice de derivação (primeira conta: 0). Deixe em branco para criar uma nova.",
+    "p2mrAvailabilityUnknown": "A Pali não conseguiu verificar a ativação de P2MR. Você já pode criar a conta HD. Para receber e enviar, a ativação precisa ser confirmada.",
+    "regtestShrincsFeeBasis": "A taxa apresentada pressupõe uma assinatura de tamanho completo. Com uma assinatura curta, a taxa total é a mesma e o custo por byte virtual aumenta.",
+    "p2mrSigningConsent": "Ao aprovar esta transação, você autoriza a Pali a assiná-la localmente com sua chave de pagamento P2MR (SLH-DSA).",
+    "createP2MRPaymentAccount": "Criar conta de pagamentos P2MR",
+    "createP2MRPaymentAccountDescription": "Para restaurar esta conta de pagamentos, adicione-a novamente na mesma rede e na mesma ordem. Para frases aleatórias, uma busca quântica requer cerca de 2^64 tentativas com 12 palavras ou 2^128 com 24.",
+    "p2mrPaymentPreview": "Endereço de pagamento P2MR na rede {{network}}: {{address}}",
     "clearUtxoActivity": "Limpar atividade",
     "clearUtxoActivityWarning": "Limpar a atividade salva e liberar as entradas reservadas localmente para {{account}} em {{network}}? A atividade será recarregada do Blockbook. As transações pendentes ainda podem ser confirmadas.",
     "clearUtxoActivitySuccess": "Atividade salva apagada.",
@@ -1590,6 +1615,10 @@
     "feeHelp": "Autoriza as entradas da taxa de rede desta operação. O site envia a transação assinada.",
     "feeChanges": "Alterações autorizadas",
     "managementFields": {
+      "ownerAddress": "Endereço do proprietário",
+      "votingAddress": "Endereço de votação",
+      "collateralAddress": "Endereço da garantia",
+      "ownerSuccessorMode": "Rotação da chave do proprietário",
       "action": "Ação",
       "childKeyCommitment": "Compromisso da chave filha",
       "collateralSatoshis": "Garantia (satoshis)",
@@ -1622,6 +1651,7 @@
     "importSentryKey": "Importar chave Sentry",
     "trustedDataService": "Serviço de dados confiável",
     "noSentryKeysImportedOnThisNetwork": "Nenhuma chave Sentry importada nesta rede.",
+    "ownerMaster": "Chave mestra do proprietário do Core (dumppqkey / hex)",
     "copyPublicKey": "Copiar chave pública",
     "removeLocalKey": "Remover chave local",
     "protectedCollateral": "Garantia protegida",

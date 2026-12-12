@@ -1,3 +1,4 @@
+import '../../src/platform/browserBuffer';
 import { NativeAccountChangeFixture } from './nativeAccountChangeFixture';
 import { NativeGuardianRecoveryFixture } from './nativeGuardianRecoveryFixture';
 import { NativeGuardianPolicyFixture } from './nativeGuardianPolicyFixture';
@@ -9,7 +10,6 @@ import { NativeSentryFixture } from './nativeSentryFixture';
 import { NativeSmartCurrencyFixture } from './nativeSmartCurrencyFixture';
 import { NativeSmartDappFixture } from './nativeSmartDappFixture';
 import { UTXO_NETWORKS } from '../../src/core/utxoNetworks.ts';
-import './fixturePlatform';
 // Isolated browser fixture: the production app never imports this entrypoint.
 import React, { useState, useSyncExternalStore } from 'react';
 import { NativeNetworkPortfolioFixture } from './nativeNetworkPortfolioFixture';

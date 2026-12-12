@@ -2,11 +2,19 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 
+import {
+  sentryKeyPublicIdentity,
+  usesSentryP2MR,
+} from '../../shared/sentryKeyIdentity';
+import { CORE_OWNER_BACKUP_MAX } from '../../shared/sentryOwnerBackup';
 import { Button, Icon, PageActionFooter } from 'components/index';
 import { useController } from 'hooks/useController';
 import { RootState } from 'state/store';
 import type { SentryCollateralReservation } from 'utils/sentry/collateral';
-import { parseSentryKeyBatch } from 'utils/sentry/importBatch';
+import {
+  parseSentryKeyBatch,
+  sentryImportTextLimit,
+} from 'utils/sentry/importBatch';
 import { getSentryNetwork } from 'utils/sentry/network';
 import type { SentrySettings } from 'utils/sentry/types';
 
@@ -47,6 +55,13 @@ const SentryKeys = () => {
   >('list');
   const [role, setRole] = useState<SentryAuthorityRole>('operator');
   const [scheme, setScheme] = useState<SentryAuthorityScheme>('bls-basic');
+  const [ownerMaster, setOwnerMaster] = useState(false);
+  const ownerImport =
+    ownerMaster &&
+    role === 'owner' &&
+    ['slh-dsa-shake-128s', 'shrincs-sha256'].includes(scheme)
+      ? { ownerMaster: true as const }
+      : {};
   const [label, setLabel] = useState('');
   const [secret, setSecret] = useState('');
   const [importMode, setImportMode] = useState<'single' | 'batch'>('single');
@@ -72,7 +87,8 @@ const SentryKeys = () => {
   const batch = parseSentryKeyBatch(
     batchText,
     scheme,
-    t('sentry.batchDefaultLabel')
+    t('sentry.batchDefaultLabel'),
+    ownerMaster
   );
   const canImport = isBatchImport
     ? batch.entries.length > 0 &&
@@ -176,6 +192,7 @@ const SentryKeys = () => {
               ? {
                   role,
                   scheme,
+                  ...ownerImport,
                   entries: batch.entries.map(
                     ({ label: entryLabel, secretKey }) => ({
                       label: entryLabel,
@@ -184,7 +201,14 @@ const SentryKeys = () => {
                   ),
                   password,
                 }
-              : { role, scheme, label, secretKey: secret, password },
+              : {
+                  role,
+                  scheme,
+                  label,
+                  secretKey: secret,
+                  password,
+                  ...ownerImport,
+                },
           ],
           180000,
           false
@@ -328,7 +352,9 @@ const SentryKeys = () => {
           : t('sentry.sLHDSASHAKE128s')}{' '}
         · {t(`sentry.roles.${key.role}`)}
       </p>
-      <p className="mt-3 break-all font-mono text-xs">{key.publicKey}</p>
+      <p className="mt-3 break-all font-mono text-xs">
+        {sentryKeyPublicIdentity(key)}
+      </p>
     </>
   );
   const inputField = (
@@ -446,17 +472,34 @@ const SentryKeys = () => {
               {keyDetails(key)}
               <button
                 type="button"
-                aria-label={t('sentry.copyPublicKeyFor', { label: key.label })}
+                aria-label={
+                  usesSentryP2MR(key)
+                    ? [t('transactions.copyAddress'), key.label].join(' · ')
+                    : t('sentry.copyPublicKeyFor', { label: key.label })
+                }
                 className="mt-2 min-h-11 rounded-lg px-3 text-sm hover:bg-bkg-2 focus-visible:outline focus-visible:outline-2"
                 onClick={() => {
-                  void navigator.clipboard.writeText(key.publicKey).then(
-                    () => setNotice(t('sentry.publicKeyCopied')),
-                    () =>
-                      setError(t('sentry.unableToCopyPublicKeyYouCanSelect'))
-                  );
+                  void navigator.clipboard
+                    .writeText(sentryKeyPublicIdentity(key))
+                    .then(
+                      () =>
+                        setNotice(
+                          t(
+                            usesSentryP2MR(key)
+                              ? 'home.addressCopied'
+                              : 'sentry.publicKeyCopied'
+                          )
+                        ),
+                      () =>
+                        setError(t('sentry.unableToCopyPublicKeyYouCanSelect'))
+                    );
                 }}
               >
-                {t('sentry.copyPublicKey')}
+                {t(
+                  usesSentryP2MR(key)
+                    ? 'transactions.copyAddress'
+                    : 'sentry.copyPublicKey'
+                )}
               </button>
               <button
                 type="button"
@@ -553,6 +596,7 @@ const SentryKeys = () => {
               onChange={(e) => {
                 const next = e.target.value as SentryAuthorityRole;
                 setRole(next);
+                setOwnerMaster(false);
                 setScheme(next === 'operator' ? 'bls-basic' : 'secp256k1');
                 setSecret('');
                 setBatchText('');
@@ -570,10 +614,27 @@ const SentryKeys = () => {
             <select
               aria-label={t('sentry.keyType')}
               className={fieldClass}
-              value={scheme}
+              value={
+                ownerMaster
+                  ? scheme === 'shrincs-sha256'
+                    ? 'shrincs-owner-master'
+                    : 'owner-master'
+                  : scheme
+              }
               disabled={busy}
               onChange={(e) => {
-                setScheme(e.target.value as SentryAuthorityScheme);
+                setScheme(
+                  e.target.value === 'owner-master'
+                    ? 'slh-dsa-shake-128s'
+                    : e.target.value === 'shrincs-owner-master'
+                    ? 'shrincs-sha256'
+                    : (e.target.value as SentryAuthorityScheme)
+                );
+                setOwnerMaster(
+                  ['owner-master', 'shrincs-owner-master'].includes(
+                    e.target.value
+                  )
+                );
                 setSecret('');
                 setBatchText('');
                 setBackup(false);
@@ -584,10 +645,19 @@ const SentryKeys = () => {
               ) : (
                 <option value="secp256k1">{t('sentry.legacySecp256k1')}</option>
               )}
-              {role !== 'collateral' && (
-                <option value="slh-dsa-shake-128s">
-                  {t('sentry.sLHDSASHAKE128sSentryPQ')}
-                </option>
+              <option value="slh-dsa-shake-128s">
+                {t('sentry.sLHDSASHAKE128sSentryPQ')}
+              </option>
+              {role === 'owner' && settings?.network === 'regtest' && (
+                <>
+                  <option value="shrincs-sha256">SHRINCS (SHA-256)</option>
+                  <option value="shrincs-owner-master">
+                    SHRINCS (SHA-256) · {t('sentry.ownerMaster')}
+                  </option>
+                </>
+              )}
+              {role === 'owner' && (
+                <option value="owner-master">{t('sentry.ownerMaster')}</option>
               )}
             </select>
           </label>
@@ -613,7 +683,7 @@ const SentryKeys = () => {
                   rows={6}
                   autoComplete="off"
                   spellCheck={false}
-                  maxLength={6000}
+                  maxLength={sentryImportTextLimit(ownerMaster)}
                   disabled={busy}
                   value={batchText}
                   onChange={(e) => {
@@ -670,7 +740,9 @@ const SentryKeys = () => {
           {isSingleImport &&
             inputField(
               t(
-                scheme === 'secp256k1'
+                ownerMaster
+                  ? 'sentry.ownerMaster'
+                  : scheme === 'secp256k1'
                   ? 'sentry.sentryPrivateKeyHexOrWif'
                   : 'sentry.sentryPrivateKeyHex'
               ),
@@ -683,7 +755,8 @@ const SentryKeys = () => {
                 type: 'password',
                 autoComplete: 'new-password',
                 spellCheck: false,
-                maxLength: 130,
+                // Leave room for one extra character so an oversized paste is rejected in full.
+                maxLength: ownerMaster ? CORE_OWNER_BACKUP_MAX + 1 : 130,
               }
             )}
           <label className="flex items-start gap-3 text-sm">

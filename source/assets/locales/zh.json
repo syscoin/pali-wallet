@@ -1,4 +1,19 @@
 {
+  "privatePayment": {
+    "title": "私有 zkSYS 支付",
+    "freshWarning": "使用新的随机密钥生成短签名。请单独导出此支付密钥。钱包助记词无法恢复它。",
+    "sender": "发送方 {{sender}}",
+    "backup": "加密备份",
+    "review": "核对私有支付",
+    "replacement": "此轮轮换已有一笔已签名的支付。两笔交易中的任一笔均可能确认。待处理 ID：{{ids}}",
+    "earlier": "之前已签名的 ID · {{id}}",
+    "pending": "已提交 {{id}} · 等待已确认的回执",
+    "sealed": "操作{{action}} · 轮换 {{rotation}} · 费用 {{fee}} · 交易 {{id}} · {{location}}",
+    "succeeded": "成功",
+    "reverted": "已回滚",
+    "block": "区块 {{hash}}",
+    "root": "根 {{hash}}"
+  },
   "secretQr": {
     "cameraPermission": "在设置中允许访问相机。如果扫描器关闭，请在 Pali 中重新打开“扫描二维码”。",
     "show": "显示二维码",
@@ -681,6 +696,16 @@
     "balanceUnavailable": "余额暂不可用"
   },
   "settings": {
+    "paymentAccountType": "账户类型",
+    "p2mrRecommended": "P2MR（推荐）",
+    "p2mrInactive": "此网络尚未启用 P2MR 付款。",
+    "legacySyscoinAccountIndex": "要恢复现有的 ECDSA 账户，请输入其派生索引（第一个账户为 0）。留空可创建新账户。",
+    "p2mrAvailabilityUnknown": "Pali 无法确认 P2MR 是否已启用。你现在就可以创建 HD 账户。收款和付款需要先确认网络已启用此功能。",
+    "regtestShrincsFeeBasis": "预估手续费按完整长度的签名计算。使用短签名时，总手续费不变，每虚拟字节的实际费率会更高。",
+    "p2mrSigningConsent": "批准此交易即授权 Pali 使用您的 P2MR 付款密钥（SLH-DSA）在本地签名。",
+    "createP2MRPaymentAccount": "创建 P2MR 支付账户",
+    "createP2MRPaymentAccountDescription": "恢复时，请在同一网络上按原顺序再次添加付款账户。对于随机生成的助记词，量子搜索所需的尝试次数在 12 个词时约为 2^64，在 24 个词时约为 2^128。",
+    "p2mrPaymentPreview": "{{network}} 上的 P2MR 支付地址：{{address}}",
     "clearUtxoActivity": "清除活动记录",
     "clearUtxoActivityWarning": "清除 {{account}} 在 {{network}} 上保存的活动记录并解除本地输入锁定？活动记录将从 Blockbook 重新加载。待处理交易仍可能获得确认。",
     "clearUtxoActivitySuccess": "已清除保存的活动记录。",
@@ -1590,6 +1615,10 @@
     "feeHelp": "授权本次操作的网络费输入。网站会提交已签名的交易。",
     "feeChanges": "已授权的更改",
     "managementFields": {
+      "ownerAddress": "所有者地址",
+      "votingAddress": "投票地址",
+      "collateralAddress": "抵押地址",
+      "ownerSuccessorMode": "所有者密钥轮换",
       "action": "操作",
       "childKeyCommitment": "子密钥承诺",
       "collateralSatoshis": "抵押额（聪）",
@@ -1622,6 +1651,7 @@
     "importSentryKey": "导入 Sentry 密钥",
     "trustedDataService": "受信任的数据服务",
     "noSentryKeysImportedOnThisNetwork": "尚未在此网络上导入 Sentry 密钥。",
+    "ownerMaster": "Core 所有者主密钥 (dumppqkey / hex)",
     "copyPublicKey": "复制公钥",
     "removeLocalKey": "移除本地密钥",
     "protectedCollateral": "受保护的抵押",

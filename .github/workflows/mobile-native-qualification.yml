@@ -19,6 +19,9 @@ on:
       - 'apps/mobile/tests/crypto-vectors.json'
       - 'apps/mobile/index.ts'
       - 'apps/mobile/package*.json'
+      - '.github/scripts/cache-reviewed-native-sdk.cjs'
+      - '.github/actions/install-reviewed-sdk/action.yml'
+      - '.github/workflows/reviewed-sdk.yml'
       - 'apps/mobile/app.json'
       - 'apps/mobile/app.config.cjs'
       - 'apps/mobile/babel.config.cjs'
@@ -89,8 +92,19 @@ env:
   PALI_NATIVE_FULL_SLH_QUALIFICATION: ${{ inputs.full_slh && '1' || '0' }}
 
 jobs:
-  ios:
-    name: ${{ inputs.full_slh && 'iOS full SLH fixture protected-storage refusal (no durability claim)' || 'iOS Simulator HTTP, crypto and protected-storage refusal' }}
+  reviewed-sdk:
+    if: github.event_name == 'pull_request' && github.head_ref == 'codex/p2mr-sentry-wallet'
+    uses: ./.github/workflows/reviewed-sdk.yml
+    permissions:
+      contents: read
+
+  ios-build:
+    needs: reviewed-sdk
+    if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
+    name: Build iOS qualification app
+    outputs:
+      app_digest: ${{ steps.bundle.outputs.sha256 }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     runs-on: macos-26
     timeout-minutes: 90
     defaults:
@@ -108,6 +122,10 @@ jobs:
           node-version-file: '.nvmrc'
           cache: npm
           cache-dependency-path: apps/mobile/package-lock.json
+      - uses: ./.github/actions/install-reviewed-sdk
+        if: needs.reviewed-sdk.result == 'success'
+        with:
+          manager: both
       - run: npm ci --ignore-scripts
       - run: npm run postinstall
       - run: node scripts/qualification-sdk.cjs
@@ -135,18 +153,6 @@ jobs:
           if [ "$PALI_SLH_FULL_EQUIVALENCE" = 1 ]; then
             python3 modules/pali-wallet-crypto/tests/run-slh-fors-concurrency.py 2>&1 | tee "$RUNNER_TEMP/pali-native-ios/slh-sha256/fors-concurrency.log"
           fi
-      - name: Boot the disposable import simulator before compilation
-        if: ${{ !inputs.full_slh }}
-        id: import_simulator
-        timeout-minutes: 6
-        shell: bash
-        run: |
-          set -euo pipefail
-          device=$(xcrun simctl create "PaliQualification-import-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-            com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$PALI_IOS_SIMULATOR_RUNTIME")
-          [[ "$device" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] || exit 1
-          echo "device=$device" >> "$GITHUB_OUTPUT"
-          xcrun simctl boot "$device"
       - name: Build real iOS simulator binary
         env:
           SOURCEMAP_FILE: ${{ runner.temp }}/pali-native-ios/ios-main.jsbundle.map
@@ -160,6 +166,95 @@ jobs:
           node qualification/source-map-evidence.cjs preserve ios \
             "$RUNNER_TEMP/pali-native-ios-build/Build/Products/Release-iphonesimulator/PaliQualification.app/main.jsbundle" \
             "$SOURCEMAP_FILE" "$RUNNER_TEMP/pali-native-ios"
+      - name: Preserve the exact qualification app and build evidence
+        id: bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -cf "$RUNNER_TEMP/ios-qualification.tar" \
+            -C "$RUNNER_TEMP/pali-native-ios-build/Build/Products/Release-iphonesimulator" PaliQualification.app \
+            -C "$RUNNER_TEMP" pali-native-ios
+          digest=$(shasum -a 256 "$RUNNER_TEMP/ios-qualification.tar" | cut -d ' ' -f 1)
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload
+        with:
+          name: ios-qualification-app-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ios-qualification.tar
+          if-no-files-found: error
+          retention-days: 3
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure()
+        with:
+          name: ios-qualification-build-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pali-native-ios/
+          if-no-files-found: warn
+          retention-days: 14
+
+  ios:
+    needs: [reviewed-sdk, ios-build]
+    if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
+    name: ${{ inputs.full_slh && 'iOS full SLH fixture protected-storage refusal (no durability claim)' || 'iOS Simulator HTTP, crypto and protected-storage refusal' }}
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: apps/mobile
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      PALI_IOS_SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-5
+    steps:
+      - name: Require a successful iOS build
+        if: needs.ios-build.result != 'success'
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          echo 'The iOS qualification app did not build successfully.' >&2
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Boot the disposable import simulator
+        if: ${{ !inputs.full_slh }}
+        id: import_simulator
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl create "PaliQualification-import-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$PALI_IOS_SIMULATOR_RUNTIME")
+          [[ "$device" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] || exit 1
+          echo "device=$device" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$device"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - uses: ./.github/actions/install-reviewed-sdk
+        if: needs.reviewed-sdk.result == 'success'
+        with:
+          manager: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run postinstall
+      - run: node scripts/qualification-sdk.cjs
+      - run: node scripts/configure-native-qualification.cjs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.ios-build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/ios-qualification-download
+          merge-multiple: true
+      - name: Verify and restore the built qualification app
+        shell: bash
+        working-directory: ${{ runner.temp }}/ios-qualification-download
+        env:
+          EXPECTED_APP_DIGEST: ${{ needs.ios-build.outputs.app_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_APP_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  ios-qualification.tar\n' "$EXPECTED_APP_DIGEST" | shasum -a 256 -c -
+          tar -xf ios-qualification.tar -C "$RUNNER_TEMP"
       - name: Verify native HTTP, crypto and expected protected-storage refusal
         env:
           QUALIFICATION_ARTIFACTS: ${{ runner.temp }}/pali-native-ios
@@ -174,7 +269,7 @@ jobs:
           resource_sampler=$!
           trap 'kill "$resource_sampler" 2>/dev/null || true; wait "$resource_sampler" 2>/dev/null || true' EXIT
           node --import ./scripts/register-shared-test-dependencies.mjs qualification/run-native.cjs ios \
-            "$RUNNER_TEMP/pali-native-ios-build/Build/Products/Release-iphonesimulator/PaliQualification.app" \
+            "$RUNNER_TEMP/PaliQualification.app" \
             --ios-simulator-contract
       - name: Remove the disposable import simulator
         if: ${{ always() && steps.import_simulator.outputs.device != '' }}
@@ -192,6 +287,8 @@ jobs:
           retention-days: 14
 
   android:
+    needs: reviewed-sdk
+    if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
     name: ${{ inputs.full_slh && 'Android full native SLH execution and cold restart' || 'Android native custody and cold restart' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -230,6 +327,10 @@ jobs:
           echo "$PALI_SDK_ROOT/cmdline-tools/pali-15859902/bin" >> "$GITHUB_PATH"
           echo "$PALI_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           echo "$PALI_SDK_ROOT/emulator" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/install-reviewed-sdk
+        if: needs.reviewed-sdk.result == 'success'
+        with:
+          manager: both
       - run: npm ci --ignore-scripts
       - run: npm run postinstall
       - run: node scripts/qualification-sdk.cjs

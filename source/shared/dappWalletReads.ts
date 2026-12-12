@@ -5,6 +5,7 @@ import {
 } from '../utils/requestPayloadBudget.ts';
 
 import { formatTokenUnits } from './erc20.ts';
+import { projectPaymentCommitment } from './p2mrPaymentCommitment.ts';
 import type { ITokenEthProps, ITokenSysProps } from '../types/tokens.ts';
 
 export const DAPP_WALLET_READ_METHODS = Object.freeze([
@@ -56,21 +57,31 @@ export type DappWalletAccount = Readonly<{
   isSmartAccount?: boolean;
   isTrezorWallet?: boolean;
   label?: string;
+  paymentCommitment?: string;
   slip44?: number;
   type?: string;
   xpub?: string;
 }>;
 
 /** Provider data is an allowlist, never an internal account minus its private key. */
-export function projectWalletAccount(value: unknown): DappWalletAccount | null {
+export function projectWalletAccount(
+  value: unknown,
+  network?: Parameters<typeof projectPaymentCommitment>[1]
+): DappWalletAccount | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const account = value as Record<string, unknown>;
   if (typeof account.address !== 'string') return null;
   const result: {
     -readonly [K in keyof DappWalletAccount]: DappWalletAccount[K];
   } = { address: account.address };
+  const paymentCommitment = projectPaymentCommitment(account, network);
+  if (paymentCommitment) result.paymentCommitment = paymentCommitment;
   for (const field of ['xpub', 'label'] as const)
-    if (typeof account[field] === 'string') result[field] = account[field];
+    if (
+      typeof account[field] === 'string' &&
+      !(field === 'xpub' && account[field].startsWith('p2mrw1:'))
+    )
+      result[field] = account[field];
   for (const field of ['id', 'slip44'] as const)
     if (
       typeof account[field] === 'number' &&
@@ -93,6 +104,7 @@ export function projectWalletAccount(value: unknown): DappWalletAccount | null {
   )
     result.type = account.type;
   if (
+    !(typeof account.xpub === 'string' && account.xpub.startsWith('p2mrw1:')) &&
     account.balances &&
     typeof account.balances === 'object' &&
     !Array.isArray(account.balances)

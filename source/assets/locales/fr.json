@@ -1,4 +1,19 @@
 {
+  "privatePayment": {
+    "title": "Paiements zkSYS privés",
+    "freshWarning": "Utilisez une nouvelle clé aléatoire pour les signatures courtes. Exportez cette clé de paiement séparément. La phrase de votre portefeuille ne permet pas de la récupérer.",
+    "sender": "Expéditeur {{sender}}",
+    "backup": "Sauvegarde chiffrée",
+    "review": "Vérifier le paiement privé",
+    "replacement": "Un paiement signé utilise déjà cette rotation. Chacune des deux transactions peut être confirmée. Identifiants en attente : {{ids}}",
+    "earlier": "Identifiant signé précédent · {{id}}",
+    "pending": "{{id}} soumise · En attente du reçu confirmé",
+    "sealed": "Action {{action}} · Rotation {{rotation}} · Frais {{fee}} · Transaction {{id}} · {{location}}",
+    "succeeded": "réussie",
+    "reverted": "annulée",
+    "block": "Bloc {{hash}}",
+    "root": "Racine {{hash}}"
+  },
   "secretQr": {
     "cameraPermission": "Autorisez l’accès à la caméra dans les réglages. Si le scanner se ferme, rouvrez Scanner un QR dans Pali.",
     "show": "Afficher le QR",
@@ -681,6 +696,16 @@
     "balanceUnavailable": "Solde indisponible"
   },
   "settings": {
+    "paymentAccountType": "Type de compte",
+    "p2mrRecommended": "P2MR (recommandé)",
+    "p2mrInactive": "Les paiements P2MR ne sont pas encore actifs sur ce réseau.",
+    "legacySyscoinAccountIndex": "Pour récupérer un compte ECDSA existant, saisissez son indice de dérivation (premier compte : 0). Laissez vide pour créer un compte.",
+    "p2mrAvailabilityUnknown": "Pali n’a pas pu vérifier l’activation de P2MR. Vous pouvez créer le compte HD dès maintenant. Les envois et les réceptions nécessitent une activation vérifiée.",
+    "regtestShrincsFeeBasis": "Les frais affichés supposent une signature de taille complète. Avec une signature courte, le montant reste identique et le coût par octet virtuel augmente.",
+    "p2mrSigningConsent": "En approuvant cette transaction, vous autorisez Pali à la signer localement avec votre clé de paiement P2MR (SLH-DSA).",
+    "createP2MRPaymentAccount": "Créer un compte de paiement P2MR",
+    "createP2MRPaymentAccountDescription": "Pour restaurer ce compte de paiement, ajoutez-le sur le même réseau dans le même ordre. Pour une phrase aléatoire, une recherche quantique demande environ 2^64 essais avec 12 mots ou 2^128 avec 24.",
+    "p2mrPaymentPreview": "Adresse de paiement P2MR sur {{network}} : {{address}}",
     "clearUtxoActivity": "Effacer l’activité",
     "clearUtxoActivityWarning": "Effacer l’activité enregistrée et libérer les entrées réservées localement pour {{account}} sur {{network}} ? L’activité sera rechargée depuis Blockbook. Les transactions en attente peuvent encore être confirmées.",
     "clearUtxoActivitySuccess": "Activité enregistrée effacée.",
@@ -1590,6 +1615,10 @@
     "feeHelp": "Autorise les entrées destinées aux frais réseau de cette opération. Le site soumet la transaction signée.",
     "feeChanges": "Modifications autorisées",
     "managementFields": {
+      "ownerAddress": "Adresse du propriétaire",
+      "votingAddress": "Adresse de vote",
+      "collateralAddress": "Adresse de la garantie",
+      "ownerSuccessorMode": "Rotation de la clé du propriétaire",
       "action": "Action",
       "childKeyCommitment": "Engagement de la clé enfant",
       "collateralSatoshis": "Garantie (satoshis)",
@@ -1622,6 +1651,7 @@
     "importSentryKey": "Importer une clé Sentry",
     "trustedDataService": "Service de données de confiance",
     "noSentryKeysImportedOnThisNetwork": "Aucune clé Sentry importée sur ce réseau.",
+    "ownerMaster": "Clé maître du propriétaire Core (dumppqkey / hex)",
     "copyPublicKey": "Copier la clé publique",
     "removeLocalKey": "Supprimer la clé locale",
     "protectedCollateral": "Garantie protégée",

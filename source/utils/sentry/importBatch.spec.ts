@@ -193,3 +193,55 @@ ${row(secret)}`,
     });
   }
 );
+
+it('accepts Core backups only as owner masters and keeps master fragments out of labels', () => {
+  const seed = 'ab'.repeat(16) + 'cd'.repeat(16);
+  const raw = seed + '11'.repeat(32);
+  const record =
+    'syspqkey1:5350514b010102' + '12'.repeat(32) + raw + '00'.repeat(4);
+  const scheme = 'slh-dsa-shake-128s';
+  const normalize = (owner: boolean) =>
+    normalizeSentryKeyImportEntries(
+      [{ label: 'test', secretKey: record }],
+      scheme,
+      jest.fn(),
+      owner
+    );
+  expect(parseSentryKeyBatch(record, scheme).issues).toEqual([
+    { line: 1, reason: 'key' },
+  ]);
+  expect(() => normalize(false)).toThrow();
+  expect(normalize(true)[0].secretKey).toBe(record);
+  expect(
+    parseSentryKeyBatch(record + '\n' + raw, scheme, 'Key', true).issues
+  ).toEqual([{ line: 2, reason: 'duplicate' }]);
+  for (const part of [seed.slice(0, 32), seed.slice(32)]) {
+    const entries = [
+      { label: part, secretKey: 'ef'.repeat(64) },
+      { label: 'Core', secretKey: record },
+    ];
+    expect(() =>
+      normalizeSentryKeyImportEntries(entries, scheme, jest.fn(), true)
+    ).toThrow('labels');
+    expect(
+      parseSentryKeyBatch(
+        part + ' | ' + 'ef'.repeat(64) + '\n' + record,
+        scheme,
+        'Key',
+        true
+      ).issues
+    ).toEqual([{ line: 1, reason: 'label' }]);
+    expect(
+      parseSentryKeyBatch(
+        part +
+          ' | ' +
+          'ef'.repeat(64) +
+          '\n' +
+          record.toUpperCase().slice(0, 152),
+        scheme,
+        'Key',
+        true
+      ).issues[0]
+    ).toEqual({ line: 1, reason: 'label' });
+  }
+});

@@ -1,3 +1,5 @@
+import { p2mrAddressChain } from '../shared/p2mrPublication.ts';
+
 import { isHexString } from './ethersV6Compat.ts';
 import type {
   IKeyringAccountState,
@@ -6,7 +8,12 @@ import type {
 } from '../types/network.ts';
 
 type AccountForCompatibility = Pick<IKeyringAccountState, 'address'> &
-  Partial<Pick<IKeyringAccountState, 'slip44'>> & {
+  Partial<
+    Pick<
+      IKeyringAccountState,
+      'slip44' | 'paymentSuite' | 'paymentProfile' | 'paymentIdentity'
+    >
+  > & {
     smartAccount?: Pick<
       NonNullable<IKeyringAccountState['smartAccount']>,
       'chainId'
@@ -32,12 +39,36 @@ export const isAccountCompatibleWithNetwork = (
     );
   }
 
+  if (
+    type === 'HDAccount' &&
+    account.paymentProfile === 'shrincs-pending' &&
+    account.address === '' &&
+    /^[0-9a-f]{64}$/.test(account.paymentIdentity ?? '') &&
+    network.kind === 'syscoin'
+  )
+    return (
+      (account.slip44 === undefined || account.slip44 === network.slip44) &&
+      (account.paymentSuite === 'regtest-shrincs'
+        ? network.chainId === 31337 &&
+          process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
+        : network.chainId === 57 || network.chainId === 5700)
+    );
   if (typeof account.address !== 'string' || account.address.length === 0) {
     return false;
   }
 
   if (network.kind === 'syscoin') {
     if (isHexString(account.address)) return false;
+    // Regtest and Tanenbaum share slip44, but their P2MR accounts commit to different networks.
+    if (
+      account.paymentSuite === 'regtest-shrincs' &&
+      (network.chainId !== 31337 ||
+        network.slip44 !== 1 ||
+        process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST !== '1')
+    )
+      return false;
+    const paymentChain = p2mrAddressChain(account.address, network.chainId);
+    if (paymentChain && paymentChain !== network.chainId) return false;
 
     // UTXO accounts are not interchangeable: a Bitcoin account (slip44 0)
     // must not appear on Syscoin (slip44 57), for example. Address-family-only

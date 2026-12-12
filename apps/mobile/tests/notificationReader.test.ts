@@ -4,7 +4,8 @@ import test from 'node:test';
 import { notificationCapabilities } from '../src/notifications/capabilities.ts';
 import type { NativeNotificationScope } from '../src/notifications/types.ts';
 import { createNativeNetwork, getNativeNetwork } from '../src/custody/networkContext.ts';
-import { getUtxoNetwork } from '../src/core/utxoNetworks.ts';
+import { getUtxoNetwork, utxoRegistrationData } from '../src/core/utxoNetworks.ts';
+import { parseUtxoPublicIdentifier } from '../src/core/utxoIdentifier.ts';
 import { createGuardianRecoveryFixture, GUARDIAN_FIXTURE_ACCOUNT } from './native-watch-ui/guardianRecoveryFixture.ts';
 import { GUARDIAN_FIXTURE_RUNTIME } from './guardianRecoveryRuntime.ts';
 import { NativeNotificationCoordinator, emptyNotificationDocument } from '../src/notifications/coordinator.ts';
@@ -29,6 +30,16 @@ test('notification coverage matches the exact registered explorer and explicitly
   const changed = createNativeNetwork({ ...getNativeNetwork('ethereum'), rpcUrl: 'https://different.example/rpc' });
   assert.deepEqual(notificationCapabilities(scope(changed)), { transactions: false, guardian: false });
   assert.deepEqual(notificationCapabilities({ ...scope(), network: getUtxoNetwork('bitcoin') }), { transactions: true, guardian: false });
+});
+
+test('P2MR alerts retain the account window and reject a window from a different account', () => {
+  const network = getUtxoNetwork('syscoin');
+  const identifier = `p2mrw1:${network.genesisHash}:0:0:${'11'.repeat(32)}:${'22'.repeat(32)}`;
+  const { address } = parseUtxoPublicIdentifier(identifier, network);
+  const enrollment = { id: 'public-window', accountId: 'hd:57:0', accountType: 'HDAccount', accountAddress: address,
+    network: utxoRegistrationData(network), identifier, isAccount: true };
+  assert.equal(normalizeNotificationScope(enrollment).identifier, identifier);
+  assert.throws(() => normalizeNotificationScope({ ...enrollment, identifier: identifier.replace('11'.repeat(32), '33'.repeat(32)) }));
 });
 
 test('a network without transaction coverage cannot turn a resolved absent guardian read into success', async t => {

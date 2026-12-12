@@ -2,7 +2,7 @@ import { utils as syscoinUtils } from 'syscoinjs-lib';
 import { assertUtxoDetailPayloadBudget, createUtxoTransactionDetailsCache, UTXO_DETAIL_CACHE_BYTES, UTXO_DETAIL_RESPONSE_BYTES, UTXO_DETAIL_RESPONSE_NODES } from '../../../../source/shared/utxoTransactionDetailCache.ts';
 import { getSendingAddresses, getReceivingAddresses, mergeAccountSummaryWithFullTransaction, type UtxoDetailTransaction } from '../../../../source/shared/utxoTransactionDetails.ts';
 import { bindUtxoDetailObservation } from '../../../../source/shared/utxoDetailFreshness.ts';
-import { createBlockbookAccountHistory, readHistoryCount } from '../../../../source/shared/blockbookAccountHistory.ts';
+import { createBlockbookAccountHistory, readPaymentWindowHistory, readHistoryCount } from '../../../../source/shared/blockbookAccountHistory.ts';
 import { mergeFreshBlockbookHistory } from '../../../../source/shared/blockbookHistoryMerge.ts';
 import { selectEvmHistoryRepresentatives } from '../../../../source/shared/evmHistory.ts';
 import type { UnconfirmedUtxoActivity } from '../../../../source/shared/utxoSubmissionActivity.ts';
@@ -18,7 +18,7 @@ import { getSyscoinActivityOperationAmount } from '../../../../source/shared/utx
 import { normalizeUtxoActivityParticipants } from '../../../../source/shared/utxoActivityParticipants.ts';
 import { assertJsonWorkBudget, measureJsonWorkBudget } from '../../../../source/utils/requestPayloadBudget.ts';
 import type { UtxoReplacementKind } from '../../../../source/wallet/utxoReplacement.ts';
-import { assertPublicWatchOnlyIdentifier } from '../../../../source/utils/watchOnlyIdentifier.ts';
+import { assertUtxoHistoryAccount } from './utxoIdentifier.ts';
 import { isNativeAccountId } from '../custody/accountIdentity.ts';
 import { assertBaseUnits } from './amounts.ts';
 import { normalizeUtxoAddress } from './utxoAddresses.ts';
@@ -40,7 +40,7 @@ export type UtxoActivityPage = Readonly<{
   context: UtxoActivityContext; page: number; rows: readonly UtxoActivityRow[]; hasMore: boolean; emptyAccount: boolean;
 }>;
 /** Only the authority passes this private canonical source to its trusted reader. */
-export type UtxoActivitySource = Readonly<{ context: UtxoActivityContext; identifier: string; isAccount: boolean; registration?: UtxoNetwork; assertCurrent?: () => void; readSentry?: true; readUnconfirmedActivity?: () => Promise<readonly UnconfirmedUtxoActivity[]>; readReplacementKinds?: (txids: readonly string[]) => Promise<ReadonlyMap<string, UtxoReplacementKind>> }>;
+export type UtxoActivitySource = Readonly<{ context: UtxoActivityContext; identifier: string; paymentWatchPages?: readonly string[]; isAccount: boolean; registration?: UtxoNetwork; assertCurrent?: () => void; readSentry?: true; readUnconfirmedActivity?: () => Promise<readonly UnconfirmedUtxoActivity[]>; readReplacementKinds?: (txids: readonly string[]) => Promise<ReadonlyMap<string, UtxoReplacementKind>> }>;
 export type UtxoActivityDetail = Readonly<{
   txid: string; row: UtxoActivityRow; from: readonly string[]; to: readonly string[];
   readSentryNode?: (signal: AbortSignal, assertCurrent: () => void) => Promise<SentryNodeObservation>;
@@ -171,8 +171,8 @@ export function createUtxoActivityReader(options: Readonly<{ fetch: UtxoFetch; t
     if (hasUtxoEndpointOverride(network) && typeof assertCurrent !== 'function') return fail('CHANGED');
     const owner = context(input.context, network), page = request.page, identifier = input.identifier, isAccount = input.isAccount;
     if (!Number.isSafeInteger(page) || page < 1 || typeof isAccount !== 'boolean') return fail();
-    if (isAccount) assertPublicWatchOnlyIdentifier(identifier);
-    else if (normalizeUtxoAddress(identifier, network) !== owner.address) return fail();
+    if (isAccount) assertUtxoHistoryAccount(identifier, network, owner.address, input.paymentWatchPages);
+    else if (input.paymentWatchPages?.length || normalizeUtxoAddress(identifier, network) !== owner.address) return fail();
     let workFailure: UtxoActivityError | null = null;
     const check = () => {
       checkActivityOwner(assertCurrent);
@@ -185,8 +185,8 @@ export function createUtxoActivityReader(options: Readonly<{ fetch: UtxoFetch; t
       check(); const active = session, prefix = active.network.endpoint.replace(/\/$/, '');
       const fetchAccount = async (url: string, queriedIdentifier: string, query: string, _parseData: boolean) => {
         check();
-        if (url !== prefix || queriedIdentifier !== identifier) return fail('CHANGED');
-        const raw = await sjsAccount(prefix, identifier, query, isAccount, undefined, { signal,
+        if (url !== prefix || (queriedIdentifier !== identifier && !input.paymentWatchPages?.includes(queriedIdentifier))) return fail('CHANGED');
+        const raw = await sjsAccount(prefix, queriedIdentifier, query, isAccount, undefined, { signal,
           fetch: async (target: string, init: RequestInit) => {
             check();
             if (init.method !== 'GET' || init.signal !== signal || !target.startsWith(prefix + '/api/v2/')) return fail();
@@ -203,8 +203,11 @@ export function createUtxoActivityReader(options: Readonly<{ fetch: UtxoFetch; t
           },
         }); check(); return raw;
       };
-      const raw = utxoObject(await history.fetchAccountHistory(prefix, identifier,
-        history.getHistoryRequestOptions(prefix, identifier, page, UTXO_ACTIVITY_LIMITS.pageSize), page > 1, { fetch: fetchAccount, assertCurrent: check }));
+      const fetchHistory = (descriptor: string, cursor: number) => history.fetchAccountHistory(prefix, descriptor,
+        history.getHistoryRequestOptions(prefix, descriptor, cursor, UTXO_ACTIVITY_LIMITS.pageSize), cursor > 1, {fetch: fetchAccount, assertCurrent: check});
+      const raw = utxoObject(input.paymentWatchPages?.length
+        ? await readPaymentWindowHistory([identifier, ...input.paymentWatchPages], page, UTXO_ACTIVITY_LIMITS.pageSize, fetchHistory, check)
+        : await fetchHistory(identifier, page));
       check();
       if (raw.address !== identifier || raw.page !== undefined && readHistoryCount(raw.page) !== page ||
           raw.itemsOnPage !== undefined && readHistoryCount(raw.itemsOnPage) !== UTXO_ACTIVITY_LIMITS.pageSize ||

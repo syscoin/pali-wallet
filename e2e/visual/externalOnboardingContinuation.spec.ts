@@ -151,7 +151,7 @@ for (const mode of ['import', 'create'] as const) {
               .click();
             await expect
               .poll(() => popup!.locator('.select-none p').count())
-              .toBe(12);
+              .toBe(24);
             await popup!.locator('.select-none p').evaluateAll((nodes) => {
               (window as any).__onboardingExpectedWords = nodes.map(
                 (node) => node.textContent
@@ -159,7 +159,7 @@ for (const mode of ['import', 'create'] as const) {
             });
             await popup!.getByRole('checkbox').check();
             await popup!.locator('#unlock-btn').click();
-            for (let wordIndex = 0; wordIndex < 12; wordIndex++) {
+            for (let wordIndex = 0; wordIndex < 24; wordIndex++) {
               const index = await popup!.evaluate((position) => {
                 const section = [...document.querySelectorAll('section')]
                   .filter((node) => node.querySelector('button.min-w-xs'))

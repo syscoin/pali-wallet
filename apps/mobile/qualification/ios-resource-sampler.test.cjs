@@ -30,7 +30,7 @@ test('memory projection preserves units and refuses malformed or missing numeric
 
 test('CI bounds build parallelism and sampler cleanup preserves the qualification exit status', () => {
   const workflow = yaml.load(fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/mobile-native-qualification.yml'), 'utf8'));
-  const build = workflow.jobs.ios.steps.find(step => step.name === 'Build real iOS simulator binary');
+  const build = workflow.jobs['ios-build'].steps.find(step => step.name === 'Build real iOS simulator binary');
   assert.match(build.run, /-jobs 2 CODE_SIGNING_ALLOWED=NO build/);
   const run = workflow.jobs.ios.steps.find(step => step.env?.QUALIFICATION_ARTIFACTS).run;
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pali-resource-cleanup-'));
@@ -45,4 +45,46 @@ test('CI bounds build parallelism and sampler cleanup preserves the qualificatio
       assert.equal(result.status, code);
     }
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('the simulator runner restores the exact executable and rejects a changed archive before extraction', () => {
+  const workflow = yaml.load(fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/mobile-native-qualification.yml'), 'utf8'));
+  const archive = workflow.jobs['ios-build'].steps.find(step => step.id === 'bundle');
+  const restore = workflow.jobs.ios.steps.find(step => step.env?.EXPECTED_APP_DIGEST);
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pali-ios-artifact-'));
+  try {
+    const build = path.join(directory, 'build');
+    const runtime = path.join(directory, 'runtime');
+    const app = 'PaliQualification.app';
+    const products = path.join(build, 'pali-native-ios-build/Build/Products/Release-iphonesimulator');
+    const output = path.join(directory, 'output');
+    fs.mkdirSync(path.join(products, app), { recursive: true });
+    fs.mkdirSync(path.join(build, 'pali-native-ios'));
+    fs.mkdirSync(runtime);
+    fs.writeFileSync(path.join(products, app, 'worker'), 'compiled worker', { mode: 0o755 });
+    fs.symlinkSync('worker', path.join(products, app, 'link'));
+    const bundled = spawnSync('bash', ['-c', archive.run], { env: { ...process.env, RUNNER_TEMP: build, GITHUB_OUTPUT: output } });
+    assert.equal(bundled.status, 0, bundled.stderr.toString());
+    const digest = /^sha256=([a-f0-9]{64})\n$/.exec(fs.readFileSync(output, 'utf8'))[1];
+    const extract = expected => spawnSync('bash', ['-c', restore.run], { cwd: build, env: { ...process.env, RUNNER_TEMP: runtime, EXPECTED_APP_DIGEST: expected } });
+    assert.notEqual(extract('0'.repeat(64)).status, 0);
+    assert(!fs.existsSync(path.join(runtime, app)));
+    assert.equal(extract(digest).status, 0);
+    assert.equal(fs.readFileSync(path.join(runtime, app, 'worker'), 'utf8'), 'compiled worker');
+    assert.equal(fs.statSync(path.join(runtime, app, 'worker')).mode & 0o777, 0o755);
+    assert.equal(fs.readlinkSync(path.join(runtime, app, 'link')), 'worker');
+    fs.appendFileSync(path.join(build, 'ios-qualification.tar'), 'changed');
+    assert.notEqual(extract(digest).status, 0);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('a failed simulator build fails the named iOS qualification gate', () => {
+  const workflow = yaml.load(fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/mobile-native-qualification.yml'), 'utf8'));
+  const gate = workflow.jobs.ios;
+  assert.deepEqual(gate.needs, ['reviewed-sdk', 'ios-build']);
+  assert.equal(gate.if, workflow.jobs.android.if);
+  const [requireBuild] = gate.steps;
+  assert.equal(requireBuild.if, "needs.ios-build.result != 'success'");
+  assert.equal(requireBuild['working-directory'], '${{ runner.temp }}');
+  assert.equal(spawnSync('bash', ['-c', requireBuild.run]).status, 1);
 });

@@ -497,3 +497,35 @@ describe('personal_sign byte encoding admission', () => {
     }
   );
 });
+
+describe('saved P2MR provider responses', () => {
+  afterEach(() => jest.restoreAllMocks());
+  it('rechecks preparation and the approved account before returning its address', async () => {
+    const origin = 'https://requester.example';
+    const address = 'sys1z' + 'q'.repeat(52);
+    let connected = address;
+    const status = jest.fn(async () => true);
+    const assertCurrent = jest.fn();
+    (getController as jest.Mock).mockReturnValue({
+      wallet: { getP2MRPaymentActive: status },
+      dapp: {
+        captureApproval: () => assertCurrent,
+        getAccount: () => ({ address: connected }),
+      },
+    });
+    jest
+      .spyOn(getPipelineInstance()!, 'execute')
+      .mockResolvedValue({ address, xpub: address });
+    const read = () => methodRequest(origin, { method: 'sys_getAccount' });
+    await expect(read()).resolves.toEqual({ address, xpub: address });
+    expect(assertCurrent).toHaveBeenCalledTimes(1);
+    status.mockResolvedValueOnce(false);
+    await expect(read()).rejects.toMatchObject({ code: 4100 });
+    status.mockImplementationOnce(async () => {
+      connected = '';
+      return true;
+    });
+    await expect(read()).rejects.toMatchObject({ code: 4100 });
+    expect(status).toHaveBeenCalledTimes(3);
+  });
+});

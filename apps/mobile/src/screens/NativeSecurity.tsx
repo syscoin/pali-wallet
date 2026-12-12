@@ -12,7 +12,7 @@ import { Button, Card, colors, Header, IconButton, Notice, Row, Screen, styles, 
 
 type Props = {
   keyExport: HdKeyExportFlow;
-  keyFormat: 'evm' | { kind: 'wif' | 'extended'; networkLabel: string; addressType: string } | null;
+  keyFormat: 'evm' | { kind: 'wif' | 'extended' | 'p2mr'; networkLabel: string; addressType: string } | null;
   accountId: string;
   accountType: 'HDAccount' | 'Imported' | 'SmartAccount' | 'Ledger' | 'Trezor';
   accountLabel: string;
@@ -146,6 +146,8 @@ export function NativeSecurity({ keyExport, keyFormat, accountId, accountType, a
             <Text style={s.address}>{address}</Text></Card>
           {utxo?.kind === 'extended'
             ? <Notice title={t('mobile.security.extendedTitle')} body={t('mobile.security.extendedBody')} tone="amber" />
+            : utxo?.kind === 'p2mr'
+            ? <Notice title={t('mobile.importAccount.backupTitle')} body={t('mobile.security.secretBody')} tone="amber" />
             : utxo?.kind === 'wif'
             ? <Notice title={t('mobile.security.wifTitle')} body={t('mobile.security.wifBody')} tone="amber" />
             : <Notice title={t('mobile.security.evmTitle')} body={t('mobile.security.evmBody')} tone="amber" />}

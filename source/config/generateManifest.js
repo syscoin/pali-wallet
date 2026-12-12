@@ -66,6 +66,15 @@ function generateManifest() {
     }
   }
 
+  if (process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1') {
+    if (manifestOptions.manifest_version !== 3 || process.env.PALI_EXTENSION_STORE_BUILD === '1') {
+      throw new Error('The regtest wallet requires an unpacked MV3 build');
+    }
+    // A fixed independent extension ID keeps the development vault separate.
+    manifestOptions.name = 'Pali Wallet Regtest';
+    manifestOptions.key = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvyKyGs6C4UEV8gmQICNcWjUMljSq6BgiA3FUKwxLbIYSI6rk0RHDUNHZTdzyrWC9T1yhdItNUC/mccaO/JrDHpJ12O6w9e3AupcrpFSe6UAK6dd911enOcuOomDuDleOgYaFAa3fE7EcqTD3UAy9ftd6mtn1plCku5PiIWq4feQZujpaKkJd4wDl8VC0GUCv9m7uDV05jKNTBVPIKg5Bvkmuh4oXTj5UqZSq1HfBla2fqgndR3Fl5i6U7zGypl7uxI0SszDoN1fMP5JUzDdTyHiRWkKlTwk2cG28ZK0+az6g5gUQxZ77f6K3wVnT24OEkzDHDxVoghKdwb7hoc35vwIDAQAB';
+  }
+
   const manifestContent = JSON.stringify(manifestOptions, null, 2);
   fs.writeFileSync(process.env.PALI_EXTENSION_MANIFEST || 'manifest.json', manifestContent);
 }

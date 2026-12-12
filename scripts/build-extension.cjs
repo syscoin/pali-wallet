@@ -64,7 +64,7 @@ async function buildExtension(argv, ports = {}) {
     const artifact = path.join(
       root,
       'build',
-      `pali-wallet-${options.channel}-chrome-${version.version}.zip`
+      `pali-wallet-${process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' ? 'regtest' : options.channel}-chrome-${version.version}.zip`
     );
     const receiptFile =
       receipt && path.join(directory, `canary-${version.version}.json`);

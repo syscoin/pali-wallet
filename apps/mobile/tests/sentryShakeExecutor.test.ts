@@ -75,7 +75,7 @@ test('only the qualified factories and one complete SHAKE key reach native impor
     return Uint8Array.from({ length: 32 }, () => 0x19);
   });
   const derive = createSentryShakeExecutor(f.factory), owner = new AbortController();
-  await assert.rejects(derive('collateral', scheme, new Uint8Array(64), owner.signal), invalid);
+  await assert.rejects(derive('collateral', scheme, new Uint8Array(63), owner.signal), invalid);
   await assert.rejects(derive('operator', 'bls-basic', new Uint8Array(32), owner.signal), invalid);
   await assert.rejects(derive('operator', scheme, new Uint8Array(63), owner.signal), invalid);
   await assert.rejects(derive('operator', scheme, new Uint8Array(65).subarray(1), owner.signal), invalid);
@@ -88,7 +88,8 @@ test('only the qualified factories and one complete SHAKE key reach native impor
   await assert.rejects(derive('operator', scheme, forged, owner.signal), invalid);
   assert.equal(f.imports(), 0);
   assert.equal(await derive('operator', scheme, new Uint8Array(64), owner.signal), '19'.repeat(32));
-  assert.equal(f.imports(), 1); assert.deepEqual(f.disposed, ['public', 'private']);
+  assert.equal(await derive('collateral', scheme, new Uint8Array(64), owner.signal), '19'.repeat(32));
+  assert.equal(f.imports(), 2); assert.deepEqual(f.disposed, ['public', 'private', 'public', 'private']);
 });
 
 test('retirement awaits the native copy, then disposes the resulting private handle without deriving', async () => {

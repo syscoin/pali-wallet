@@ -3,8 +3,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 
+import { p2mrAddressChain } from '../../shared/p2mrPublication';
 import { Button } from 'components/index';
 import { useUtils } from 'hooks/index';
+import { useP2MRPublication } from 'hooks/useP2MRPublication';
+import { controllerEmitter } from 'scripts/Background/controllers/controllerEmitter';
 import { RootState } from 'state/store';
 import { INetworkType, KeyringAccountType } from 'types/network';
 import { getWalletNavigationScope } from 'utils/navigationState';
@@ -39,15 +42,49 @@ export const Receive = () => {
   const walletScope = useSelector(() =>
     JSON.stringify(getWalletNavigationScope())
   );
-  const address =
-    typeof activeAccount?.address === 'string' ? activeAccount.address : '';
+  const hdScope =
+    activeAccount?.paymentProfile === 'p2mr-hd-v1'
+      ? JSON.stringify([
+          activeAccountMeta.type,
+          activeAccountMeta.id,
+          activeAccount.xpub,
+          activeNetwork.chainId,
+          activeNetwork.url,
+        ])
+      : undefined;
+  const [issued, setIssued] = useState<{ address: string; scope: string }>();
+  useEffect(() => {
+    if (!hdScope) return;
+    let current = true;
+    void controllerEmitter(['wallet', 'account', 'sys', 'setAddress'])
+      .then((value) => {
+        if (current && typeof value === 'string')
+          setIssued({ scope: hdScope, address: value });
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [hdScope, validationAttempt]);
+  const address = hdScope
+    ? issued?.scope === hdScope
+      ? issued.address
+      : ''
+    : typeof activeAccount?.address === 'string'
+    ? activeAccount.address
+    : '';
   const isEthereum = activeNetwork.kind === INetworkType.Ethereum;
   const canRetryValidation =
-    activeNetwork.kind === INetworkType.Syscoin && Boolean(address);
+    activeNetwork.kind === INetworkType.Syscoin && Boolean(address || hdScope);
   const isAddressReady = isEthereum
     ? Boolean(address)
     : validatedAddress?.address === address &&
       validatedAddress?.scope === walletScope;
+  const publication = useP2MRPublication(
+    address,
+    walletScope,
+    activeNetwork.chainId
+  );
   const canReceive = isEthereum
     ? isValidEthereumAddress(address) &&
       canPublishAccountAddress(
@@ -55,7 +92,7 @@ export const Receive = () => {
         activeAccountMeta.type,
         activeNetwork.chainId
       )
-    : isAddressReady && validatedAddress?.valid;
+    : isAddressReady && validatedAddress?.valid && publication.active;
   const [isCopied, copyText, isCurrentCopy] = useCopyClipboard(
     1000,
     walletScope
@@ -130,6 +167,7 @@ export const Receive = () => {
 
   const retryValidation = () => {
     // Retire a timed-out response before React runs effect cleanup.
+    if (!publication.active) void publication.check();
     validationRevision.current += 1;
     timeoutAttempt.current += 1;
     setValidatedAddress(undefined);
@@ -193,7 +231,13 @@ export const Receive = () => {
               className="text-sm text-brand-royalblue"
               type="button"
               fullWidth={true}
-              onClick={() => copyText(address)}
+              onClick={() => {
+                if (p2mrAddressChain(address))
+                  void publication.check().then((active) => {
+                    if (active) copyText(address);
+                  });
+                else copyText(address);
+              }}
             >
               <span className="text-xs">{t('buttons.copy')}</span>
             </Button>

@@ -1,3 +1,5 @@
+import { p2mrAddressChain } from '../../shared/p2mrPublication';
+import { useP2MRAccountListPublication } from 'hooks/useP2MRPublication';
 import React, {
   useState,
   useRef,
@@ -227,6 +229,11 @@ export const ChangeAccount = () => {
     activeNetwork.url,
     activeNetwork.slip44,
   ]);
+  const publication = useP2MRAccountListPublication(
+    accounts,
+    activeNetwork.chainId,
+    scope
+  );
   const submissionState = useRef<{
     phase: 'ready' | 'submitting' | 'completed';
     scope: string;
@@ -525,12 +532,17 @@ export const ChangeAccount = () => {
                                   </p>
                                   <div className="flex items-center gap-1 min-w-0">
                                     <Tooltip
-                                      content={acc.address}
+                                      content={
+                                        publication.canShow(acc.address)
+                                          ? acc.address
+                                          : ''
+                                      }
                                       placement="top"
                                       childrenClassName="min-w-0"
                                     >
                                       <p className="text-xs text-brand-graylight truncate">
-                                        {acc.address
+                                        {acc.address &&
+                                        publication.canShow(acc.address)
                                           ? ellipsis(acc.address, 8, 4)
                                           : t('connections.noAddress')}
                                       </p>
@@ -545,6 +557,14 @@ export const ChangeAccount = () => {
                                         )}
                                         onClick={async () => {
                                           try {
+                                            if (
+                                              !publication.canShow(
+                                                acc.address
+                                              ) ||
+                                              (p2mrAddressChain(acc.address) &&
+                                                !(await publication.check()))
+                                            )
+                                              return;
                                             await copy(acc.address);
                                             alert.info(t('home.addressCopied'));
                                           } catch {

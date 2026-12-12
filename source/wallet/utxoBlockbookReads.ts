@@ -1,9 +1,12 @@
+import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
+
 import {
   boundedResponseText,
   cancelResponseBody,
   checkAborted,
   ResponseSizeLimitError,
 } from '../shared/boundedHttp.ts';
+import { REGTEST_SHRINCS_GENESIS } from '../shared/p2mrPaymentAddress.ts';
 import {
   UTXO_FUNDING_UNAVAILABLE,
   UTXO_REVIEW_FUNDING_CHANGED,
@@ -13,7 +16,7 @@ import { UTXO_DETAIL_RESPONSE_BYTES } from '../shared/utxoTransactionDetailCache
 import { fetchUtxoRead } from './utxoReadRetry.ts';
 
 export type UtxoBlockbookReadScope =
-  | Readonly<{ kind: 'fee'; url: string }>
+  | Readonly<{ kind: 'fee' | 'status'; url: string }>
   | Readonly<{ kind: 'detail'; txid: string; url: string }>
   | Readonly<{ assetGuid: string; kind: 'asset'; url: string }>
   | Readonly<{
@@ -101,11 +104,15 @@ export function createOwnedUtxoBlockbookRead(
     if (!/^[a-f0-9]{64}$/.test(scope.txid))
       throw new Error('Invalid owned Blockbook transaction');
     allowed.add(`/api/v2/tx/${scope.txid}`);
-  } else {
+  } else if (scope.kind !== 'status') {
     allowed.add(FEE);
   }
   let addressDiscovery: string | undefined;
   let walletFunding: string | undefined;
+  const paymentFunding = new Set<string>();
+  const paymentPages = new Set<string>();
+  const paymentRoots = new Set<string>();
+  const changeRoots = new Set<string>();
   if (scope.kind === 'wallet') {
     if (scope.address)
       allowed.add(`/api/v2/utxo/${encodeURIComponent(scope.address)}`);
@@ -205,9 +212,70 @@ export function createOwnedUtxoBlockbookRead(
   const reads = new Map<string, ReturnType<typeof read>>();
   signal.addEventListener('abort', () => reads.clear(), { once: true });
 
+  async function getP2MRPaymentActive(genesisHash: string): Promise<boolean> {
+    const { body, status } = await read(base + '/api/v2/');
+    check();
+    const backend =
+      status === 200 && body ? JSON.parse(body)?.backend : undefined;
+    const rules = backend?.p2mr;
+    if (
+      !rules ||
+      backend.error ||
+      !Number.isSafeInteger(backend.blocks) ||
+      backend.blocks < 0 ||
+      rules.genesisHash !== genesisHash ||
+      rules.nextBlockHeight !== backend.blocks + 1 ||
+      typeof rules.preparationActive !== 'boolean'
+    )
+      throw new Error(
+        'P2MR payment requires active PQ preparation on the selected network.'
+      );
+    if (genesisHash === REGTEST_SHRINCS_GENESIS) {
+      return (
+        backend.chain === 'regtest' &&
+        rules.preparationActive === true &&
+        rules.shrincsPaymentActive === true
+      );
+    }
+    return rules.preparationActive;
+  }
+
+  const quotedPages = new Map<string, Map<string, unknown>>();
+  function authorizeP2MRWatchPage(descriptor: string) {
+    check();
+    if (scope.kind !== 'wallet' || !scope.xpub.startsWith('p2mrw1:'))
+      throw new Error('Select a P2MR HD wallet');
+    if (paymentPages.has(descriptor)) return;
+    const page = parsePaymentWindow(
+      descriptor,
+      REGTEST_SHRINCS_GENESIS,
+      'bcrt'
+    );
+    paymentPages.add(descriptor);
+    for (const child of [...page.receive, ...page.change])
+      paymentRoots.add(child.root);
+    for (const child of page.change) changeRoots.add(child.root);
+    const encoded = encodeURIComponent(descriptor);
+    const funding = '/api/v2/utxo/' + encoded;
+    paymentFunding.add(funding);
+    allowed.add(funding);
+    allowed.add('/api/v2/xpub/' + encoded + '?tokens=used&details=tokens');
+  }
+  if (scope.kind === 'wallet' && scope.xpub.startsWith('p2mrw1:'))
+    authorizeP2MRWatchPage(scope.xpub);
   let quotedFunding: ReadonlyMap<string, unknown> | undefined;
   return Object.freeze({
     signal,
+    authorizeP2MRWatchPage,
+    paymentWatchPages: () => Array.from(paymentPages),
+    ownsPaymentScript(script: Uint8Array, change = false) {
+      if (script.length !== 34 || script[0] !== 0x52 || script[1] !== 0x20)
+        return false;
+      const root = Array.from(script.subarray(2), (byte) =>
+        byte.toString(16).padStart(2, '0')
+      ).join('');
+      return (change ? changeRoots : paymentRoots).has(root);
+    },
     quotedNativeValue(point: string): bigint {
       const value = quotedFunding?.get(point);
       if (typeof value === 'number')
@@ -220,12 +288,68 @@ export function createOwnedUtxoBlockbookRead(
       return sats <= BigInt('0xffffffffffffffff') ? sats : BigInt(0);
     },
     assertCurrent: check,
+    getP2MRPaymentActive,
+    async getShrincsOwnerAndPaymentActive() {
+      if (process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST !== '1') return false;
+      const [status, genesis] = await Promise.all([
+        read(base + '/api/v2/'),
+        read(base + '/api/v2/block-index/0'),
+      ]);
+      check();
+      if (
+        status.status !== 200 ||
+        genesis.status !== 200 ||
+        !status.body ||
+        !genesis.body
+      )
+        return false;
+      const { backend, blockbook } = JSON.parse(status.body);
+      const rules = backend?.p2mr;
+      return (
+        JSON.parse(genesis.body)?.blockHash === REGTEST_SHRINCS_GENESIS &&
+        blockbook?.coin === 'Syscoin Regtest' &&
+        blockbook.network === 'regtest' &&
+        !blockbook.error &&
+        backend?.chain === 'regtest' &&
+        !backend.error &&
+        Number.isSafeInteger(backend.blocks) &&
+        backend.blocks >= 0 &&
+        rules?.genesisHash === REGTEST_SHRINCS_GENESIS &&
+        rules.nextBlockHeight === backend.blocks + 1 &&
+        rules.preparationActive === true &&
+        rules.shrincsOwnerActive === true &&
+        rules.shrincsPaymentActive === true
+      );
+    },
+    async assertP2MRPaymentActive(genesisHash: string) {
+      if (!(await getP2MRPaymentActive(genesisHash)))
+        throw new Error(
+          genesisHash === REGTEST_SHRINCS_GENESIS
+            ? 'Regtest SHRINCS payments are inactive on the selected endpoint.'
+            : 'P2MR payment requires active PQ preparation on the selected network.'
+        );
+    },
     async assertReviewedInputsAvailable(outpoints: readonly string[]) {
       check();
       if (!walletFunding || !outpoints.length)
         throw fundingError(UTXO_FUNDING_UNAVAILABLE);
       // One fresh snapshot for the reviewed account, with bounded GET retries.
-      const { outpoints: available } = await readFunding(base + walletFunding);
+      const available = new Set<string>();
+      const repeated = new Set<string>();
+      for (const path of paymentFunding.size
+        ? paymentFunding
+        : [walletFunding]) {
+        const { outpoints: page } = await readFunding(base + path);
+        for (const [key, value] of page) {
+          if (
+            available.has(key) ||
+            (paymentFunding.size && value === undefined)
+          )
+            repeated.add(key);
+          available.add(key);
+        }
+      }
+      for (const key of repeated) available.delete(key);
       check();
       if (outpoints.some((point) => !available.has(point)))
         throw fundingError(UTXO_REVIEW_FUNDING_CHANGED);
@@ -253,7 +377,15 @@ export function createOwnedUtxoBlockbookRead(
         quotedFunding = undefined;
         const { body, outpoints } = await readFunding(url);
         check();
-        quotedFunding = outpoints;
+        if (paymentFunding.has(path)) {
+          quotedPages.set(path, outpoints);
+          const combined = new Map<string, unknown>();
+          for (const page of quotedPages.values()) {
+            for (const [point, value] of page)
+              combined.set(point, combined.has(point) ? undefined : value);
+          }
+          quotedFunding = combined;
+        } else quotedFunding = outpoints;
         return new Response(body);
       }
 

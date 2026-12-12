@@ -1,6 +1,13 @@
+import {
+  sentryBootstrapOwnerAnchor,
+  sentryP2MRRootFromAddress,
+  sentryP2MRAddress,
+  sentryP2MRRoot,
+} from '@sidhujag/sysweb3-sentry/p2mr';
 import isEqual from 'lodash/isEqual.js';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 
+import { ResponseSizeLimitError } from '../shared/boundedHttp.ts';
 import { assertSynchronousEvmFeeGuard } from '../shared/evmFeeGuard.ts';
 import { SENTRY_NETWORKS } from '../shared/sentryNetworks.ts';
 
@@ -16,16 +23,17 @@ import {
   SentryFeeAuthorizations,
   type SentryFeeReview,
 } from './sentryFeeAuthorizations.ts';
+import type { SentryAuthorityKey } from './sentryKeyVault.ts';
 import type { WalletAuthentication } from '../shared/walletAuthentication.ts';
 import type {
   SentryOperationRequest,
   SentryManagementRequest,
   SentryManagementContext,
-  SentryAuthorityKey,
   SentryReviewContext,
   SentryOperationResponse,
   SentryManagementResponse,
   SentryRequiredAuthorization,
+  SentryManagementReview,
 } from '@sidhujag/sysweb3-sentry';
 
 type Pending = {
@@ -40,7 +48,7 @@ type Pending = {
 const APPROVAL_TTL_MS = 10 * 60 * 1000;
 const loadSdk = () =>
   import(
-    /* webpackChunkName: "sentry-sdk", webpackExports: ["inspectSentryOperation", "inspectSentryManagementOperation", "validateSentryOperationRequest", "validateSentryManagementRequest", "sentryKeyId"] */
+    /* webpackChunkName: "sentry-sdk", webpackExports: ["inspectSentryOperation", "inspectSentryManagementOperation", "validateSentryOperationRequest", "validateSentryManagementRequest", "sentryKeyId","isSentryOwnerDraft","validateSentryOwnerDraft","inspectSentryOwnerDraft","bindSentryOwnerDraft","stripSentryCollateralWitness"] */
     '@sidhujag/sysweb3-sentry'
   );
 
@@ -62,6 +70,32 @@ const inputIds = (
 };
 
 /** Existing operation and exact fee-authorization lifecycle, shared by both hosts. */
+export function assertReservedSentryChange(
+  outputs: readonly { script: Uint8Array; value: bigint | number }[],
+  collateralIndex: number,
+  reservedScript?: string
+) {
+  const metadata = outputs.filter((output) => output.script[0] === 0x6a);
+  if (metadata.length !== 1 || BigInt(metadata[0]!.value) !== BigInt(0))
+    throw new Error(
+      'HD Sentry funding requires exactly one zero-value metadata output'
+    );
+  const change = outputs.filter(
+    (output, index) => index !== collateralIndex && output !== metadata[0]
+  );
+  if (
+    change.length > 1 ||
+    change.some(
+      (output) =>
+        !reservedScript ||
+        Buffer.from(output.script).toString('hex') !== reservedScript
+    )
+  )
+    throw new Error(
+      'Sentry change must match the most recent reservation for this account'
+    );
+}
+
 export class SharedSentryOperationApprovals {
   private readonly feeAuthorizations = new SentryFeeAuthorizations();
   private readonly approvals = new Map<string, Pending>();
@@ -94,7 +128,7 @@ export class SharedSentryOperationApprovals {
     scope: SentryRequestScope,
     request: SentryOperationRequest | SentryManagementRequest,
     lifetime: SentryRequestLifetime,
-    reviewedFunding?: readonly string[]
+    reviewed?: SentryManagementContext
   ): Promise<{
     context: SentryManagementContext;
     settings: SentrySettings;
@@ -117,19 +151,88 @@ export class SharedSentryOperationApprovals {
     const inspection =
       request.operation === 'updateService'
         ? sdk.inspectSentryOperation(request)
+        : sdk.isSentryOwnerDraft(request)
+        ? sdk.inspectSentryOwnerDraft(request)
         : sdk.inspectSentryManagementOperation(request);
+    const funded =
+      'fundedCollateral' in inspection
+        ? inspection.fundedCollateral
+        : undefined;
+    const rollover = 'rollover' in inspection ? inspection.rollover : undefined;
+    const candidate = funded ?? rollover;
+    if (
+      scope.latestP2MRChangeScript &&
+      (!funded ||
+        rollover ||
+        !('fundingOutpoint' in request) ||
+        !request.fundingOutpoint)
+    ) {
+      throw new Error(
+        'HD Sentry funding requires the single selected registration input'
+      );
+    }
     const query = new URLSearchParams({ network: settings.network });
     if (inspection.proTxHash) query.set('proTxHash', inspection.proTxHash);
     else if ('collateral' in inspection && inspection.collateral) {
       query.set('collateralTxid', inspection.collateral.txid);
       query.set('collateralVout', String(inspection.collateral.vout));
-    } else
+    } else if (!funded)
       throw new Error(
         'Sentry operation does not identify its node or collateral'
       );
+    if (candidate) {
+      if (!/^5220[0-9a-f]{64}$/.test(candidate.scriptHex))
+        throw new Error(
+          'The designated collateral output must use a P2MR address'
+        );
+      query.set(
+        'collateralAddress',
+        sentryP2MRAddress(
+          candidate.scriptHex.slice(4),
+          SENTRY_NETWORKS[settings.network].encoding.bech32Hrp
+        )
+      );
+      query.set('collateralVout', String(candidate.outputIndex));
+    }
+    let allowShrincsOwner = false;
+    if (
+      settings.network === 'regtest' &&
+      process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
+    ) {
+      const base = scope.network.url.replace(/\/+$/, '');
+      const read = (path: string) =>
+        this.host.readJson(
+          base + path,
+          65536,
+          scope,
+          () => this.assertCurrent(scope, lifetime),
+          lifetime.signal
+        );
+      const [status, genesis] = await Promise.all([
+        read('/api/v2/'),
+        read('/api/v2/block-index/0'),
+      ]);
+      this.assertCurrent(scope, lifetime);
+      const rules = status?.backend?.p2mr;
+      const expected = SENTRY_NETWORKS.regtest.genesisHash;
+      allowShrincsOwner =
+        genesis?.blockHash === expected &&
+        status?.blockbook?.coin === 'Syscoin Regtest' &&
+        status.blockbook.network === 'regtest' &&
+        !status.blockbook.error &&
+        !status.backend?.error &&
+        status.backend?.chain === 'regtest' &&
+        Number.isSafeInteger(status.backend.blocks) &&
+        status.backend.blocks >= 0 &&
+        rules?.genesisHash === expected &&
+        rules.nextBlockHeight === status.backend.blocks + 1 &&
+        rules.preparationActive === true &&
+        rules.shrincsPaymentActive === true &&
+        rules.shrincsOwnerActive === true;
+    }
     const observation = await this.host.readJson(
       `${settings.serviceUrl}/api/sentry/v1/context?${query}`,
-      65536,
+      'collateral' in inspection && inspection.collateral ? 2_001_024 : 65536,
       scope,
       () => this.assertCurrent(scope, lifetime),
       lifetime.signal
@@ -142,14 +245,38 @@ export class SharedSentryOperationApprovals {
       throw new Error(
         'The Sentry data service returned a different network genesis'
       );
+    if (
+      'bootstrapOwnerRoot' in request &&
+      request.bootstrapOwnerRoot &&
+      observation.boundCollateralRegistration !== true
+    )
+      throw new Error('Bound collateral registration is not active');
+    if (funded && observation.fundedRegistration !== true)
+      throw new Error('Funded cold collateral registration is not active');
+    if (
+      'fundingOutpoint' in request &&
+      request.fundingOutpoint &&
+      observation.selectedFundingRegistration !== true
+    )
+      throw new Error('Selected P2MR funding is not active');
+    if (
+      'bootstrapOwnerRoot' in request &&
+      request.bootstrapOwnerRoot &&
+      observation.registration?.requiredCollateralSatoshis !==
+        SENTRY_NETWORKS[settings.network].collateralSatoshis
+    )
+      throw new Error(
+        'The registration collateral amount differs from the selected network'
+      );
     const collateral =
       observation.node?.collateralOutpoint ||
       ('collateral' in inspection ? inspection.collateral : undefined);
     if (
-      !collateral ||
-      !/^[0-9a-f]{64}$/.test(collateral.txid) ||
-      !Number.isSafeInteger(collateral.vout) ||
-      collateral.vout < 0
+      !funded &&
+      (!collateral ||
+        !/^[0-9a-f]{64}$/.test(collateral.txid) ||
+        !Number.isSafeInteger(collateral.vout) ||
+        collateral.vout < 0)
     )
       throw new Error(
         'The Sentry data service did not provide registered collateral'
@@ -158,6 +285,8 @@ export class SharedSentryOperationApprovals {
       request.transactionHex
     );
     if (
+      !rollover &&
+      collateral &&
       transaction.ins.some(
         (input: any) =>
           Buffer.from(input.hash).reverse().toString('hex') ===
@@ -166,43 +295,179 @@ export class SharedSentryOperationApprovals {
     )
       throw new Error('Sentry collateral cannot fund a service update');
     const ids = inputIds(request);
-    const previousTransactions = reviewedFunding
-      ? Array.from(reviewedFunding)
-      : await Promise.all(
-          ids.map(async (txid) => {
-            const tx = await this.host.readJson(
-              `${scope.network.url.replace(/\/$/, '')}/api/v2/tx/${txid}`,
-              2 * 1024 * 1024,
-              scope,
-              () => this.assertCurrent(scope, lifetime),
-              lifetime.signal
-            );
-            const raw = tx?.hex;
-            if (typeof raw !== 'string' || !/^(?:[0-9a-fA-F]{2})+$/.test(raw))
-              throw new Error(
-                'The selected Blockbook did not provide the raw funding transaction'
-              );
-            if (
-              syscoinUtils.bitcoinjs.Transaction.fromHex(raw).getId() !== txid
+    const registeredTxid =
+      'requiresRegisteredCollateral' in inspection &&
+      inspection.requiresRegisteredCollateral
+        ? observation.node?.collateralOutpoint?.txid
+        : undefined;
+    const rawById = new Map<string, string>();
+    for (const raw of reviewed?.previousTransactions ?? [])
+      rawById.set(syscoinUtils.bitcoinjs.Transaction.fromHex(raw).getId(), raw);
+    if (reviewed?.registeredCollateralTransactionHex) {
+      const raw = reviewed.registeredCollateralTransactionHex;
+      rawById.set(syscoinUtils.bitcoinjs.Transaction.fromHex(raw).getId(), raw);
+    }
+    const txids = new Set(ids);
+    if (registeredTxid) txids.add(registeredTxid);
+    const readTransaction = (url: string) =>
+      this.host.readJson(
+        url,
+        2 * 1024 * 1024,
+        scope,
+        () => this.assertCurrent(scope, lifetime),
+        lifetime.signal
+      );
+    await Promise.all(
+      [...txids].map(async (txid) => {
+        if (rawById.has(txid)) return;
+        let tx;
+        try {
+          tx = await readTransaction(
+            `${scope.network.url.replace(/\/$/, '')}/api/v2/tx/${txid}`
+          );
+        } catch (error) {
+          if (
+            txid !== registeredTxid ||
+            !inspection.proTxHash ||
+            !(error instanceof ResponseSizeLimitError)
+          )
+            throw error;
+          this.assertCurrent(scope, lifetime);
+          const registeredQuery = new URLSearchParams({
+            network: settings.network,
+            proTxHash: inspection.proTxHash,
+          });
+          tx = await readTransaction(
+            `${settings.serviceUrl}/api/sentry/v1/collateral-transaction?${registeredQuery}`
+          );
+        }
+        const raw = tx?.hex;
+        if (typeof raw !== 'string' || !/^(?:[0-9a-fA-F]{2})+$/.test(raw))
+          throw new Error('The raw Sentry transaction is missing or malformed');
+        if (txid === registeredTxid) {
+          rawById.set(
+            txid,
+            sdk.stripSentryCollateralWitness(
+              raw,
+              observation.node.collateralOutpoint
             )
-              throw new Error(
-                'The funding transaction does not match a Sentry input'
-              );
-            return raw;
-          })
-        );
-    if (previousTransactions.length !== ids.length)
-      throw new Error('The funding transaction does not match a Sentry input');
+          );
+        } else {
+          if (syscoinUtils.bitcoinjs.Transaction.fromHex(raw).getId() !== txid)
+            throw new Error(
+              'The funding transaction does not match a Sentry input'
+            );
+          rawById.set(txid, raw);
+        }
+      })
+    );
+    const previousTransactions = ids.map((txid) => rawById.get(txid)!);
     this.assertCurrent(scope, lifetime);
+    if (candidate) {
+      const prev = new Map(
+        previousTransactions.map((raw) => {
+          const tx = syscoinUtils.bitcoinjs.Transaction.fromHex(raw);
+          return [tx.getId(), tx] as const;
+        })
+      );
+      const selected =
+        'fundingOutpoint' in request ? request.fundingOutpoint : undefined;
+      if (scope.latestP2MRChangeScript) {
+        if (
+          !selected ||
+          !funded ||
+          rollover ||
+          !allowShrincsOwner ||
+          transaction.ins.length !== 1 ||
+          transaction.ins[0].index !== selected.vout ||
+          Buffer.from(transaction.ins[0].hash).reverse().toString('hex') !==
+            selected.txid
+        )
+          throw new Error(
+            'HD Sentry funding requires the single selected registration input'
+          );
+        const reserved = await scope.latestP2MRChangeScript();
+        this.assertCurrent(scope, lifetime);
+        assertReservedSentryChange(
+          transaction.outs,
+          funded.outputIndex,
+          reserved
+        );
+      }
+      if (selected) {
+        if (!scope.selectedPaymentAddress)
+          throw new Error(
+            'Select the P2MR payment account that owns the funding output'
+          );
+        const selectedScript = Buffer.from(
+          '5220' +
+            sentryP2MRRootFromAddress(
+              scope.selectedPaymentAddress,
+              SENTRY_NETWORKS[settings.network].encoding.bech32Hrp
+            ),
+          'hex'
+        );
+        for (const input of transaction.ins) {
+          const previous = prev.get(
+            Buffer.from(input.hash).reverse().toString('hex')
+          )?.outs[input.index];
+          if (
+            !previous ||
+            !Buffer.from(previous.script).equals(Buffer.from(selectedScript))
+          )
+            throw new Error(
+              'The selected P2MR account must own every registration funding input'
+            );
+        }
+      }
+      if (rollover && collateral) {
+        const registered = prev.get(collateral.txid)?.outs[collateral.vout];
+        if (
+          !registered ||
+          !/^0014[0-9a-f]{40}$/.test(
+            Buffer.from(registered.script).toString('hex')
+          )
+        )
+          throw new Error('Pali can roll over native P2WPKH collateral');
+      }
+      // These reservations use the unsigned txid. Native witness inputs retain
+      // that txid through fee signing. Legacy/P2SH inputs can change it.
+      for (const input of transaction.ins) {
+        const out = prev.get(Buffer.from(input.hash).reverse().toString('hex'))
+          ?.outs[input.index];
+        if (
+          input.script.length ||
+          !out ||
+          !/^(0014[0-9a-f]{40}|(?:0020|5120|5220)[0-9a-f]{64})$/.test(
+            Buffer.from(out.script).toString('hex')
+          )
+        )
+          throw new Error(
+            'Funding new Sentry collateral requires native witness inputs with a stable transaction ID'
+          );
+      }
+    }
     return {
       settings,
       context: {
         chain: observation.chain,
+        ...(allowShrincsOwner && { allowShrincsOwner }),
         node: observation.node,
         network: SENTRY_NETWORKS[settings.network].encoding,
         allowOperatorPreparation: observation.allowOperatorPreparation === true,
         allowOwnerPreparation: observation.allowOwnerPreparation === true,
-        registration: observation.registration,
+        ...(candidate && { approvedCollateralScript: candidate.scriptHex }),
+        ...(registeredTxid &&
+          !ids.includes(registeredTxid) && {
+            registeredCollateralTransactionHex: rawById.get(registeredTxid),
+          }),
+        registration: funded
+          ? {
+              collateralVout: funded.outputIndex,
+              requiredCollateralSatoshis:
+                SENTRY_NETWORKS[settings.network].collateralSatoshis,
+            }
+          : observation.registration,
         previousTransactions,
         maxFeeSatoshis: settings.maxFeeSatoshis,
       },
@@ -219,9 +484,12 @@ export class SharedSentryOperationApprovals {
     const admission = await this.host.captureCollateralAdmission(scope);
     this.assertCurrent(scope, lifetime);
     const sdk = await loadSdk();
+    const draft = sdk.isSentryOwnerDraft(rawRequest);
     const request =
       (rawRequest as { operation?: unknown })?.operation === 'updateService'
         ? sdk.validateSentryOperationRequest(rawRequest)
+        : draft
+        ? sdk.validateSentryOwnerDraft(rawRequest)
         : sdk.validateSentryManagementRequest(rawRequest);
     const { context, settings } = await this.context(scope, request, lifetime);
     const review = await this.host.runCrypto<SentryFeeReview>(
@@ -247,6 +515,16 @@ export class SharedSentryOperationApprovals {
           'An NEVM address change requires a confirmed, non-banned Sentry node'
         );
     }
+    const fundingOnly =
+      review.operation === 'register' &&
+      review.authorizations.length === 0 &&
+      !!context.approvedCollateralScript;
+    if (context.approvedCollateralScript && 'fields' in review) {
+      review.fields.collateralAddress = sentryP2MRAddress(
+        context.approvedCollateralScript.slice(4),
+        context.network.bech32Hrp
+      );
+    }
     const keys: SentryApproval['keys'] =
       'authorizations' in review
         ? settings.keys.flatMap((key) =>
@@ -254,11 +532,26 @@ export class SharedSentryOperationApprovals {
               .filter(
                 (auth) =>
                   !auth.signed &&
+                  (!draft || auth.role === 'owner') &&
+                  (!draft ||
+                    review.fields.ownerSuccessorMode !== 'automatic' ||
+                    key.ownerMaster) &&
                   key.role === auth.role &&
                   key.scheme === auth.scheme &&
-                  (key.scheme === 'secp256k1'
-                    ? sdk.sentryKeyId(key.publicKey)
-                    : key.publicKey) === auth.keyIdentity
+                  ((key.ownerMaster &&
+                    auth.role === 'owner' &&
+                    context.node?.pqOwnerRecord?.derivationNonce &&
+                    !/^0+$/.test(context.node.pqOwnerRecord.derivationNonce)) ||
+                    (key.scheme === 'secp256k1'
+                      ? sdk.sentryKeyId(key.publicKey)
+                      : draft && key.role === 'owner'
+                      ? sentryP2MRRoot(
+                          request.chain.genesisHash,
+                          'owner',
+                          key.publicKey,
+                          key.scheme === 'shrincs-sha256' ? 0xc6 : undefined
+                        )
+                      : key.publicKey) === auth.keyIdentity)
               )
               .map((auth) => ({ ...key, authorizationId: auth.id }))
           )
@@ -311,6 +604,7 @@ export class SharedSentryOperationApprovals {
       expiresAt: Date.now() + APPROVAL_TTL_MS,
       signing: false,
       publicApproval: {
+        ...(fundingOnly && { fundingOnly: true }),
         id,
         origin,
         serviceUrl: settings.serviceUrl,
@@ -360,6 +654,15 @@ export class SharedSentryOperationApprovals {
     );
   }
 
+  public getFeeParents(id: string, transactionHex: string): readonly string[] {
+    const grant = this.feeAuthorizations.get(
+      id,
+      transactionHex,
+      this.host.captureScope().identity
+    );
+    return grant.context.previousTransactions;
+  }
+
   public beginFeeSigning(id: string, transactionHex: string) {
     return this.feeAuthorizations.acquire(
       id,
@@ -384,7 +687,7 @@ export class SharedSentryOperationApprovals {
       scope,
       entry.request,
       lifetime,
-      entry.context.previousTransactions
+      entry.context
     );
     if (
       !isEqual(fresh.context, entry.context) ||
@@ -399,7 +702,238 @@ export class SharedSentryOperationApprovals {
     );
     this.feeAuthorizations.get(id, transactionHex, scope.identity);
     this.assertCurrent(scope, lifetime);
+    if (fresh.context.approvedCollateralScript) {
+      const sdk = await loadSdk();
+      this.assertCurrent(scope, lifetime);
+      const inspection = sdk.inspectSentryManagementOperation(entry.request);
+      const cold = inspection.fundedCollateral ?? inspection.rollover;
+      if (!cold || cold.scriptHex !== fresh.context.approvedCollateralScript)
+        throw new Error(
+          'The reviewed collateral output does not match the fee transaction'
+        );
+      if (inspection.rollover) {
+        const prior = fresh.context.node?.collateralOutpoint;
+        if (!prior) throw new Error('Missing reviewed collateral input');
+        return {
+          ...review,
+          collateralOutput: cold,
+          authorizedCollateralInput: { txid: prior.txid, vout: prior.vout },
+        };
+      }
+      return { ...review, collateralOutput: cold };
+    }
     return review;
+  }
+
+  private async bindOwner(
+    key: SentryAuthorityKey,
+    request: SentryManagementRequest,
+    review: SentryManagementReview,
+    context: SentryManagementContext,
+    scope: SentryRequestScope,
+    assertCurrent: () => void
+  ) {
+    const sdk = await loadSdk();
+    assertCurrent();
+    const node = context.node;
+    const record = node?.pqOwnerRecord;
+    const draft = sdk.isSentryOwnerDraft(request);
+    const bootstrap =
+      request.operation === 'register' && !!review.fields.bootstrapOwnerRoot;
+    if (bootstrap && key.scheme === 'shrincs-sha256' && key.initialOwnerOpened)
+      throw new Error(
+        'A restored owner master cannot authorize a new bootstrap'
+      );
+    if (bootstrap && !draft)
+      throw new Error(
+        'Start bound registration with an unopened bootstrap owner draft'
+      );
+    const bootstrapPoint = bootstrap
+      ? sdk.inspectSentryOwnerDraft(request).collateral
+      : undefined;
+    const automatic = draft && review.fields.ownerSuccessorMode === 'automatic';
+    let nonce = automatic
+      ? Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex')
+      : draft
+      ? '0'.repeat(64)
+      : review.fields.pqOwnerDerivationNonce ?? '';
+    if (
+      (bootstrap ? !bootstrapPoint || !key.ownerMaster : !node || !record) ||
+      !/^[a-f0-9]{64}$/.test(nonce) ||
+      (automatic && /^0+$/.test(nonce))
+    )
+      throw new Error('Missing Sentry owner rotation information');
+
+    const intent = review.fields.bootstrapEnrollmentIntent;
+    if (bootstrap && !intent)
+      throw new Error('Missing reviewed bootstrap enrollment');
+    const claim = bootstrap && intent ? { intent, nonce } : undefined;
+    if (claim) {
+      if (!this.host.ownerDisclosure)
+        throw new Error('Owner disclosure storage is unavailable');
+      nonce = (await this.host.ownerDisclosure(
+        scope,
+        key.publicKey,
+        claim,
+        false,
+        assertCurrent
+      ))!;
+      claim.nonce = nonce;
+      assertCurrent();
+    }
+    let signer: SentryAuthorityKey | undefined;
+    try {
+      if (key.ownerMaster) {
+        const parent = bootstrap ? undefined : record!.derivationNonce;
+        const path =
+          parent && !/^0+$/.test(parent)
+            ? {
+                proTxHash:
+                  record!.keyVersion === 1
+                    ? sentryBootstrapOwnerAnchor(node!.collateralOutpoint!)
+                    : node!.proTxHash,
+                keyVersion: record!.keyVersion,
+                nonce: parent,
+              }
+            : undefined;
+        signer = await this.host.runCrypto<SentryAuthorityKey>(
+          {
+            type: 'deriveOwner',
+            secretKey: key.secretKey,
+            path,
+            ...(key.scheme === 'shrincs-sha256' ? { scheme: key.scheme } : {}),
+          },
+          assertCurrent
+        );
+        assertCurrent();
+      } else signer = key;
+      const root = sentryP2MRRoot(
+        context.chain.genesisHash,
+        'owner',
+        signer.publicKey,
+        key.scheme === 'shrincs-sha256' ? 0xc6 : undefined
+      );
+      if (
+        root !==
+          (bootstrap ? review.fields.bootstrapOwnerRoot : record!.commitment) ||
+        (!draft &&
+          signer.publicKey !==
+            review.authorizations.find((auth) => auth.role === 'owner')
+              ?.keyIdentity)
+      )
+        throw new Error(
+          'The selected key does not control the registered Sentry owner'
+        );
+      let successor = review.fields.pqOwnerCommitment ?? '';
+      if (!/^0+$/.test(nonce)) {
+        if (!key.ownerMaster)
+          throw new Error('Automatic rotation requires an owner master');
+        const next = await this.host.runCrypto<SentryAuthorityKey>(
+          {
+            type: 'deriveOwner',
+            ...(key.scheme === 'shrincs-sha256' ? { scheme: key.scheme } : {}),
+            secretKey: key.secretKey,
+            path: {
+              proTxHash: bootstrap
+                ? sentryBootstrapOwnerAnchor(bootstrapPoint!)
+                : node!.proTxHash,
+              keyVersion: bootstrap ? 1 : record!.keyVersion + 1,
+              nonce,
+            },
+          },
+          assertCurrent
+        );
+        try {
+          assertCurrent();
+          const derived = sentryP2MRRoot(
+            context.chain.genesisHash,
+            'owner',
+            next.publicKey,
+            key.scheme === 'shrincs-sha256' ? 0xc6 : undefined
+          );
+          if (!automatic && derived !== successor)
+            throw new Error(
+              'The proposed successor does not belong to this owner master'
+            );
+          successor = derived;
+        } finally {
+          next.secretKey = '';
+        }
+      }
+      let successorSuite = key.scheme === 'shrincs-sha256' ? 0xc6 : 0xc2;
+      if (!bootstrap && /^0+$/.test(nonce)) {
+        const settings = await this.host.getSettings(scope);
+        assertCurrent();
+        const recipients = settings.keys.filter(
+          (recipient) =>
+            recipient.network === settings.network &&
+            recipient.role === 'owner' &&
+            ['shrincs-sha256', 'slh-dsa-shake-128s'].includes(
+              recipient.scheme
+            ) &&
+            sentryP2MRRoot(
+              context.chain.genesisHash,
+              'owner',
+              recipient.publicKey,
+              recipient.scheme === 'shrincs-sha256' ? 0xc6 : 0xc2
+            ) === successor
+        );
+        if (recipients.length !== 1)
+          throw new Error(
+            'The successor owner suite is not authorized by a local recipient key'
+          );
+        successorSuite =
+          recipients[0]!.scheme === 'shrincs-sha256' ? 0xc6 : 0xc2;
+      }
+      const reviewedSuite = Number(
+        review.fields.nextOwnerLeafVersion ??
+          (bootstrap ? review.fields.ownerLeafVersion : undefined) ??
+          0xc2
+      );
+      if (successorSuite !== reviewedSuite)
+        throw new Error(
+          'The reviewed successor owner suite differs from the local authorization'
+        );
+      const bound = draft
+        ? sdk.bindSentryOwnerDraft(request, context, {
+            nextOwnerLeafVersion: successorSuite,
+            pqOwnerOpening: signer.publicKey,
+            pqOwnerCommitment: successor,
+            pqOwnerDerivationNonce: nonce,
+          })
+        : request;
+      if (claim) {
+        if (
+          (await this.host.ownerDisclosure!(
+            scope,
+            key.publicKey,
+            claim,
+            true,
+            assertCurrent
+          )) !== nonce
+        )
+          throw new Error(
+            'The approved bootstrap enrollment changed before signing'
+          );
+      } else if (key.ownerMaster && record!.keyVersion === 1) {
+        if (!this.host.ownerDisclosure)
+          throw new Error('Owner disclosure storage is unavailable');
+        await this.host.ownerDisclosure(
+          scope,
+          key.publicKey,
+          true,
+          true,
+          assertCurrent
+        );
+      }
+      assertCurrent();
+      return { key: signer, request: bound };
+    } catch (error) {
+      if (signer) signer.secretKey = '';
+      throw error;
+    } finally {
+      if (key.ownerMaster) key.secretKey = '';
+    }
   }
 
   public async sign(params: {
@@ -424,7 +958,7 @@ export class SharedSentryOperationApprovals {
           scope,
           publicApproval.request,
           lifetime,
-          pending.context.previousTransactions
+          pending.context
         );
         assertPending();
         if (
@@ -435,6 +969,14 @@ export class SharedSentryOperationApprovals {
             'Sentry state changed after review. Start the operation again.'
           );
         if (
+          publicApproval.fundingOnly &&
+          (params.keyId !== '' || params.authorizationId !== undefined)
+        )
+          throw new Error(
+            'Funding-only registration cannot use a payload signing key'
+          );
+        if (
+          !publicApproval.fundingOnly &&
           !publicApproval.keys.some(
             (key) =>
               key.id === params.keyId &&
@@ -477,98 +1019,140 @@ export class SharedSentryOperationApprovals {
           async (material) => {
             let key: SentryAuthorityKey | undefined;
             try {
-              if (
-                params.keyId.startsWith('wallet-') &&
-                'authorizations' in publicApproval.review
-              ) {
-                const auth = publicApproval.review.authorizations.find(
-                  (candidate) =>
-                    candidate.id === params.authorizationId &&
-                    candidate.scheme === 'secp256k1'
+              let response: SentryOperationResponse | SentryManagementResponse;
+              if (publicApproval.fundingOnly) {
+                await this.host.runCrypto(
+                  {
+                    type: 'verifyFee',
+                    request: publicApproval.request,
+                    context: fresh.context,
+                  },
+                  assertPending
                 );
-                if (!auth)
-                  throw new Error('Invalid wallet authority selection');
-                const address = syscoinUtils.bitcoinjs.address.toBase58Check(
-                  Buffer.from(auth.keyIdentity, 'hex'),
-                  SENTRY_NETWORKS[publicApproval.network].encoding.pubKeyHash
-                );
-                const secret = material.resolveWalletAuthority({
-                  address,
-                  purpose: 'management',
-                });
-                if (!secret)
-                  throw new Error(
-                    'Selected wallet has no private Sentry authority key'
+                response = {
+                  version: 1,
+                  operation: 'register',
+                  signedAuthorization: null,
+                  complete: true,
+                  transactionHex: publicApproval.request.transactionHex,
+                };
+              } else {
+                if (
+                  params.keyId.startsWith('wallet-') &&
+                  'authorizations' in publicApproval.review
+                ) {
+                  const auth = publicApproval.review.authorizations.find(
+                    (candidate) =>
+                      candidate.id === params.authorizationId &&
+                      candidate.scheme === 'secp256k1'
                   );
-                key = await this.host.runCrypto<SentryAuthorityKey>(
-                  {
-                    type: 'import',
-                    role: auth.role,
-                    scheme: 'secp256k1',
-                    secretKey: secret.secretKey,
-                  },
-                  assertPending
-                );
-              } else
-                key = await this.host.loadKey({
-                  scope,
-                  network: publicApproval.network,
-                  id: params.keyId,
-                  seed: material.seed,
-                  assertCurrent: assertPending,
-                });
-              assertPending();
-              if (publicApproval.request.operation === 'register') {
-                const sdk = await loadSdk();
-                const registration = sdk.inspectSentryManagementOperation(
-                  publicApproval.request
-                ).collateral;
-                if (!registration)
-                  throw new Error('Missing verified registration collateral');
-                await this.host.reserveCollateral(
-                  scope,
-                  {
-                    admission: pending.admission,
-                    reservation: { ...registration, pendingRegistration: true },
-                  },
-                  assertPending
-                );
-              }
-              // Importing an operator key does not import or prove ownership of collateral.
-              // A separate account may own it; authorization must not depend on this check.
-              if (collateral && ownsCollateral) {
+                  if (!auth)
+                    throw new Error('Invalid wallet authority selection');
+                  const address = syscoinUtils.bitcoinjs.address.toBase58Check(
+                    Buffer.from(auth.keyIdentity, 'hex'),
+                    SENTRY_NETWORKS[publicApproval.network].encoding.pubKeyHash
+                  );
+                  const secret = material.resolveWalletAuthority({
+                    address,
+                    purpose: 'management',
+                  });
+                  if (!secret)
+                    throw new Error(
+                      'Selected wallet has no private Sentry authority key'
+                    );
+                  key = await this.host.runCrypto<SentryAuthorityKey>(
+                    {
+                      type: 'import',
+                      role: auth.role,
+                      scheme: 'secp256k1',
+                      secretKey: secret.secretKey,
+                    },
+                    assertPending
+                  );
+                } else
+                  key = await this.host.loadKey({
+                    scope,
+                    network: publicApproval.network,
+                    id: params.keyId,
+                    seed: material.seed,
+                    assertCurrent: assertPending,
+                  });
                 assertPending();
-                await this.host.reserveCollateral(
-                  scope,
-                  {
-                    admission: pending.admission,
-                    reservation: {
-                      ...collateral,
-                      proTxHash: publicApproval.review.proTxHash!,
+                let signingRequest = publicApproval.request;
+                if (
+                  key.role === 'owner' &&
+                  (key.scheme === 'slh-dsa-shake-128s' ||
+                    key.scheme === 'shrincs-sha256') &&
+                  signingRequest.operation !== 'updateService'
+                ) {
+                  const bound = await this.bindOwner(
+                    key,
+                    signingRequest,
+                    publicApproval.review as SentryManagementReview,
+                    pending.context,
+                    scope,
+                    assertPending
+                  );
+                  key = bound.key;
+                  signingRequest = bound.request;
+                  assertPending();
+                }
+                if (publicApproval.request.operation === 'register') {
+                  const sdk = await loadSdk();
+                  const registration =
+                    sdk.inspectSentryManagementOperation(
+                      signingRequest
+                    ).collateral;
+                  if (!registration)
+                    throw new Error('Missing verified registration collateral');
+                  await this.host.reserveCollateral(
+                    scope,
+                    {
+                      admission: pending.admission,
+                      reservation: {
+                        ...registration,
+                        pendingRegistration: true,
+                      },
                     },
-                  },
+                    assertPending
+                  );
+                }
+                // Importing an operator key does not import or prove ownership of collateral.
+                // A separate account may own it; authorization must not depend on this check.
+                if (collateral && ownsCollateral) {
+                  assertPending();
+                  await this.host.reserveCollateral(
+                    scope,
+                    {
+                      admission: pending.admission,
+                      reservation: {
+                        ...collateral,
+                        proTxHash: publicApproval.review.proTxHash!,
+                      },
+                    },
+                    assertPending
+                  );
+                }
+                response = await this.host.runCrypto<
+                  SentryOperationResponse | SentryManagementResponse
+                >(
+                  signingRequest.operation === 'updateService'
+                    ? {
+                        type: 'sign',
+                        request: signingRequest,
+                        context: pending.context as SentryReviewContext,
+                        key,
+                      }
+                    : {
+                        type: 'signManagement',
+                        request: signingRequest,
+                        context: pending.context,
+                        key,
+                        authorizationId: params.authorizationId!,
+                      },
                   assertPending
                 );
               }
-              const response = await this.host.runCrypto<
-                SentryOperationResponse | SentryManagementResponse
-              >(
-                publicApproval.request.operation === 'updateService'
-                  ? {
-                      type: 'sign',
-                      request: publicApproval.request,
-                      context: pending.context as SentryReviewContext,
-                      key,
-                    }
-                  : {
-                      type: 'signManagement',
-                      request: publicApproval.request,
-                      context: pending.context,
-                      key,
-                      authorizationId: params.authorizationId!,
-                    },
-                assertPending
-              );
               assertPending();
               if (
                 response.operation === 'updateService' ||
@@ -587,6 +1171,39 @@ export class SharedSentryOperationApprovals {
                   throw new Error(
                     'Sentry funding inputs changed during signing'
                   );
+                if (pending.context.approvedCollateralScript) {
+                  const sdk = await loadSdk();
+                  assertPending();
+                  const inspection =
+                    sdk.inspectSentryManagementOperation(feeRequest);
+                  const cold =
+                    inspection.fundedCollateral ?? inspection.rollover;
+                  if (
+                    !cold ||
+                    cold.scriptHex !== pending.context.approvedCollateralScript
+                  )
+                    throw new Error(
+                      'The approved collateral output changed during signing'
+                    );
+                  await this.host.reserveCollateral(
+                    scope,
+                    {
+                      admission: pending.admission,
+                      reservation: {
+                        txid: syscoinUtils.bitcoinjs.Transaction.fromHex(
+                          response.transactionHex
+                        ).getId(),
+                        vout: cold.outputIndex,
+                        pendingRegistration: true,
+                        ...(inspection.rollover && {
+                          rolloverFor: inspection.proTxHash,
+                        }),
+                      },
+                    },
+                    assertPending
+                  );
+                  assertPending();
+                }
                 this.feeAuthorizations.remember({
                   parentId: params.id,
                   context: pending.context,

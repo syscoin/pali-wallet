@@ -146,9 +146,9 @@ wallet-bound backup receipt, tests lock/wrong-password/correct-password, then
 leaves the database open. The runner terminates that OS process and relaunches
 the same installed app/data. A changed native session ID, matching public address
 and matching encrypted-vault fingerprint establish the tested cold restart.
-Android repeats generation and cold restart with 24 words in a fresh installation.
-The default 12-word run writes `android-generate-{create,restart}.json`, and the
-24-word run writes `android-generate-24-{create,restart}.json`.
+Android runs generation and cold restart in a fresh installation for each word count.
+The explicit 12-word run writes `android-generate-{create,restart}.json`, and the
+default 24-word run writes `android-generate-24-{create,restart}.json`.
 
 After the first account's offline signature, full qualification creates HD index
 1 through the real SDK, verifies active/first-account removal refusal, selects
@@ -271,6 +271,12 @@ protected-storage create/import, password/backup flows, two-process cold restart
 and lock-screen/app-switcher/screenshot privacy checks on supported devices.
 Record exact source, dependency, binary, signing/device and OS identities.
 Simulator build/crypto/refusal evidence cannot satisfy that release gate.
+
+GitHub builds the iOS app and runs its simulator qualification on separate
+standard Apple Silicon runners. The simulator job downloads the build job's
+artifact ID and checks the SHA-256 of its tar archive before extracting the app
+and its matching build evidence. This gives the signing worker a fresh runner
+and preserves executable permissions, framework links and the compiled bundle.
 
 Cold iOS simulator boot readiness has a separate ten-minute command budget;
 ordinary app commands, including binary database/screenshot reads, retain a

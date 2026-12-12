@@ -13,7 +13,7 @@ export function createSentryClassicalExecutor(
   return async (role, scheme, secret, owner) => {
     if (owner.aborted) throw new Error('CANCELLED');
     if (
-      scheme === 'slh-dsa-shake-128s' ||
+      (scheme !== 'bls-basic' && scheme !== 'secp256k1') ||
       !isAllowedSentryKeyRoleScheme(role, scheme)
     )
       throw new Error('SENTRY_CLASSICAL_VALIDATION_FAILED');

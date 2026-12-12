@@ -70,6 +70,7 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
     react, 'react-native': native, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, '../ui': ui,
     '../core/amounts': { formatBaseUnits }, './NativeLedger': { NativeLedgerConnectionModal: 'Ledger' },
     './IdleActivityBoundary': { IdleTextInput: 'Input' },
+    './NativeP2MRSigningProgress': { NativeP2MRSigningProgress: 'P2MRSigningProgress' },
     './UtxoRecipientQrScanner': { UtxoRecipientQrScanner: 'UtxoRecipientQrScanner' },
     '../../../../source/shared/syscoinAssetIds': { SYSX_ASSET_GUID, SYSX_ASSET_DECIMALS },
     '../../../../source/utils/syscoinAssetAmount': { isAssetAmountEqualToBalance, toEightDecimalBuilderAmount },
@@ -80,7 +81,7 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
   const prompt = screenFixture(new URL('../src/screens/SubmissionLeavePrompt.tsx', import.meta.url), 'SubmissionLeavePrompt', imports);
   imports['./SubmissionLeavePrompt'] = { SubmissionLeavePrompt: prompt.render };
   const module = { exports: {} as any };
-  runInNewContext(code, { module, exports: module.exports, Error, require(name: string) { const walletUi = walletUiFixture(name, imports); if (walletUi) return walletUi; assert(Object.hasOwn(imports, name), name); return imports[name]; } });
+  runInNewContext(code, { process: { env: {} }, module, exports: module.exports, Error, require(name: string) { const walletUi = walletUiFixture(name, imports); if (walletUi) return walletUi; assert(Object.hasOwn(imports, name), name); return imports[name]; } });
   const requests: any[] = []; let cancels = 0, confirmations = 0, networkChanges = 0, gate: Promise<void> | undefined, release: (() => void) | undefined;
   let preparationFailure: Error | undefined, confirmationFailure: Error | undefined, confirmationGate: Promise<void> | undefined, signatures = 0;
   const authorized: { review: NativeUtxoReview; credential: NativeOperationCredential }[] = [];
@@ -568,5 +569,21 @@ test('Trezor UTXO resume keeps custom seven sat/vB, MAX and RBF in the actual fo
     assert.deepEqual(f.requests[0], { recipient: 'bc1qfixture', amount: '', max: true, asset: undefined, rbf: false,
       feeChoice: { kind: 'custom', satPerVbyte: '7' } });
     assert.equal(f.signatures(), 0);
+  } finally { f.close(); }
+});
+
+
+test('P2MR sends show local signing consent before authorization and progress while confirming', async () => {
+  const f = fixture(); f.render(); await tick();
+  let finish!: () => void;
+  try {
+    f.edit('Recipient address', 'bc1qfixture'); f.edit('Amount in BTC', '0.1'); f.review(); await tick();
+    Object.assign(f.reviews[0]!, { signsP2MRInputs: true });
+    const pending = () => all(f.render()).some(node => node.type === 'P2MRSigningProgress');
+    assert(!pending());
+    assert(all(f.render()).some(node => node.children.includes('Approving this transaction authorizes Pali to sign locally with your P2MR payment key (SLH-DSA).')));
+    f.holdConfirmation(new Promise(resolve => { finish = resolve; }));
+    f.press('Confirm and send'); await tick(); assert(pending());
+    finish(); await tick(); assert(!pending());
   } finally { f.close(); }
 });

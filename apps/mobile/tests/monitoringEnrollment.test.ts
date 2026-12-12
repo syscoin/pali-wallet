@@ -58,13 +58,16 @@ test('monitoring projects every saved group without derivation or writes, preser
     assert.equal(reads, readCount, 'the producer performs no storage read or derivation');
     assert.deepEqual(catalogue.privateRecords, before);
     assert.deepEqual(monitoring.accounts.map(entry => entry.account.id).sort(), ['hd:0:0', 'hd:57:0', 'hd:60:0', 'hd:60:1', 'smart:60:0', 'smart:60:1']);
-    for (const [id, group] of [['hd:57:0', syscoin.groups[0]!], ['hd:0:0', bitcoin.groups[0]!]] as const) {
-      const item = monitoring.accounts.find(entry => entry.account.id === id)!;
-      assert.equal(item.identifier, group.accounts.HDAccount[0]!.xpub);
-      assert.equal(item.isAccount, true);
-      assert.equal(item.kind, 'utxo');
-      assert.equal(choices.find(choice => choice.scope.accountId === id)?.scope.identifier, item.identifier);
-    }
+    const pending = monitoring.accounts.find(entry => entry.account.id === 'hd:57:0')!;
+    assert.equal(syscoin.groups[0]!.accounts.HDAccount[0]!.paymentProfile, 'shrincs-pending');
+    assert.equal(pending.identifier, '');
+    assert.equal(pending.isAccount, false);
+    assert(!choices.some(choice => choice.scope.accountId === pending.account.id));
+    const btc = monitoring.accounts.find(entry => entry.account.id === 'hd:0:0')!;
+    assert.equal(btc.identifier, bitcoin.groups[0]!.accounts.HDAccount[0]!.xpub);
+    assert.equal(btc.isAccount, true);
+    assert.equal(btc.kind, 'utxo');
+    assert.equal(choices.find(choice => choice.scope.accountId === btc.account.id)?.scope.identifier, btc.identifier);
     for (const id of ['hd:60:0', 'hd:60:1']) {
       const targets = choices.filter(choice => choice.scope.accountId === id);
       assert.deepEqual(targets.map(choice => choice.scope.network.id), monitoring.networks.map(network => network.id));

@@ -1,5 +1,7 @@
+import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 
+import { REGTEST_SHRINCS_GENESIS } from '../shared/p2mrPaymentAddress.ts';
 import { inspectUtxoRbf } from '../shared/utxoTransactionOptions.ts';
 import { PSBT_WORK_LIMITS } from '../utils/psbtWorkBudget.ts';
 import { utxoInputOutpoints } from '../utils/utxoAcknowledgedInputs.ts';
@@ -186,10 +188,16 @@ function accountIdentity({
     !['HDAccount', 'Imported', 'Ledger', 'Trezor'].includes(type) ||
     typeof xpub !== 'string' ||
     xpub.length === 0 ||
-    xpub.length > 256
+    (xpub.length > 256 && !(xpub.startsWith('p2mrw1:') && xpub.length <= 2700))
   )
     return corrupt();
-  return [id, type, xpub];
+  // Keep prior single-address SHRINCS journal reservations after watch-window migration.
+  const identity =
+    type === 'Imported' && xpub.startsWith('p2mrw1:')
+      ? parsePaymentWindow(xpub, REGTEST_SHRINCS_GENESIS, 'bcrt').receive[0]!
+          .address
+      : xpub;
+  return [id, type, identity];
 }
 
 function ownerIdForChain(
@@ -294,6 +302,28 @@ const sameInputs = (a: readonly string[], b: readonly string[]) =>
 
 function inputGroup({ chain, outpoints, owner }: Entry) {
   return JSON.stringify([chain, owner, outpoints]);
+}
+
+function validP2MRAdvance(
+  chosen: UtxoAddressSelection,
+  previous?: UtxoDiscoveryState
+): boolean {
+  const change = chosen.issued.branch === 1;
+  const current = change
+    ? chosen.state.changeIndex
+    : chosen.state.receivingIndex;
+  const other = change ? chosen.state.receivingIndex : chosen.state.changeIndex;
+  const last = change
+    ? previous?.changeIndex ?? 0
+    : previous?.receivingIndex ?? 1;
+  const otherLast = change
+    ? previous?.receivingIndex ?? 1
+    : previous?.changeIndex ?? 0;
+  return (
+    current === chosen.issued.index + 1 &&
+    chosen.issued.index >= last &&
+    other >= otherLast
+  );
 }
 
 /** Keep all candidates for reorg observations, but only live groups reserve inputs. */
@@ -641,6 +671,25 @@ export class UtxoSignedRecords {
   addressDiscovery(session: UtxoRecordSession, owner: UtxoRecordOwner) {
     const identity = ownerId(owner);
     return Object.freeze({
+      latestP2MRChangeScript: async () => {
+        const saved = (await this.load(session)).discovery?.find(
+          (item) => item.owner === identity
+        );
+        guard(session);
+        return saved?.paths.find(
+          (path) => path.branch === 1 && path.path === `p2mr/1/${path.index}`
+        )?.script;
+      },
+      getP2MRIssuedState: async () => {
+        const saved = (await this.load(session)).discovery?.find(
+          (item) => item.owner === identity
+        );
+        guard(session);
+        return {
+          receive: saved?.state.receivingIndex ?? 1,
+          change: saved?.state.changeIndex ?? 0,
+        };
+      },
       allocateUtxoAddress: (
         select: (state: UtxoDiscoveryState | undefined) => UtxoAddressSelection
       ): Promise<UtxoIssuedAddress> =>
@@ -657,17 +706,23 @@ export class UtxoSignedRecords {
             guard(session);
             if (
               !chosen ||
-              !validUtxoDiscoveryState(chosen.state) ||
+              !validUtxoDiscoveryState(
+                chosen.state,
+                chosen.issued?.path?.startsWith('p2mr/')
+              ) ||
               !validUtxoIssuedAddress(chosen.issued) ||
-              chosen.issued.index !==
-                (chosen.issued.branch === 1
-                  ? chosen.state.changeIndex
-                  : chosen.state.receivingIndex) ||
-              (previous &&
-                (chosen.state.changeIndex !== previous.state.changeIndex ||
-                  chosen.state.receivingIndex < previous.state.receivingIndex ||
-                  chosen.state.receivingIndex >
-                    previous.state.receivingIndex + 1))
+              (chosen.issued.path.startsWith('p2mr/')
+                ? !validP2MRAdvance(chosen, previous?.state)
+                : chosen.issued.index !==
+                    (chosen.issued.branch === 1
+                      ? chosen.state.changeIndex
+                      : chosen.state.receivingIndex) ||
+                  (previous &&
+                    (chosen.state.changeIndex !== previous.state.changeIndex ||
+                      chosen.state.receivingIndex <
+                        previous.state.receivingIndex ||
+                      chosen.state.receivingIndex >
+                        previous.state.receivingIndex + 1)))
             )
               return corrupt();
             const issued = Object.freeze({ ...chosen.issued });

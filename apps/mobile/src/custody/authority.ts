@@ -1,5 +1,5 @@
 import { idleMinutes, weakensIdlePolicy } from '../../../../source/shared/idleLockPolicy.ts';
-import { isGeneratedPhraseWordCount, type GeneratedPhraseWordCount } from '../../../../source/shared/recoveryPhrase.ts';
+import { DEFAULT_GENERATED_PHRASE_WORD_COUNT, isGeneratedPhraseWordCount, type GeneratedPhraseWordCount } from '../../../../source/shared/recoveryPhrase.ts';
 import { assertSynchronousEvmFeeGuard } from '../../../../source/shared/evmFeeGuard.ts';
 import type { SecurityPreferences, SecurityPreferenceSnapshot } from '../core/securityPreferences.ts';
 import type { PublicViewLock } from '../core/publicViewLock.ts';
@@ -19,6 +19,15 @@ import type {
   CustodySnapshot,
   CustodyStoredState,
 } from './types.ts';
+
+async function readSelectedWalletAddress(runtime: CustodyRuntime, network: string) {
+  const address = await runtime.session.readSelectedAddress();
+  const catalogue = runtime.accounts?.getSnapshot();
+  const selected = catalogue?.accounts.find(account => account.id === catalogue.active.accountId);
+  if (address === '' && selected?.address === '' && selected.paymentProfile === 'shrincs-pending' &&
+      catalogue?.active.networkId === network) return '';
+  return normalizePublicAddress(address, network, catalogue?.utxoNetworks);
+}
 
 /** Errors deliberately omit port messages, causes and credential material. */
 export class CustodyOperationError extends Error {
@@ -360,7 +369,7 @@ export class NativeCustodyAuthority {
         const result = await reservation.execute(current); current();
         await this.readState(true); current();
         const network = this.selectedNetwork(runtime);
-        const address = normalizePublicAddress(await runtime.session.readSelectedAddress(), network, runtime.accounts?.getSnapshot()?.utxoNetworks);
+        const address = await readSelectedWalletAddress(runtime, network);
         current();
         this.publish({ phase: 'ready', account: Object.freeze({ network, address }), error: null });
         current();
@@ -550,7 +559,7 @@ export class NativeCustodyAuthority {
     this.revoking = false;
   }
 
-  create(wordCount: GeneratedPhraseWordCount = 12): Promise<void> {
+  create(wordCount: GeneratedPhraseWordCount = DEFAULT_GENERATED_PHRASE_WORD_COUNT): Promise<void> {
     if (!isGeneratedPhraseWordCount(wordCount)) return Promise.reject(new CustodyOperationError('INVALID_INPUT'));
     return this.authenticate({ kind: 'create', wordCount });
   }
@@ -612,7 +621,7 @@ export class NativeCustodyAuthority {
       try {
         await this.drainLocks(); current();
         await this.readState(true); current();
-        const address = normalizePublicAddress(await runtime.session.readSelectedAddress(), account.network, runtime.accounts?.getSnapshot()?.utxoNetworks);
+        const address = await readSelectedWalletAddress(runtime, account.network);
         current();
         if (address !== account.address || this.selectedNetwork(runtime) !== account.network) throw new CustodyOperationError('UNAVAILABLE');
         this.publish({ phase: 'ready' });
@@ -695,7 +704,7 @@ export class NativeCustodyAuthority {
           throw new CustodyOperationError('UNAVAILABLE');
         }
         const network = this.selectedNetwork(runtime);
-        const address = normalizePublicAddress(await runtime.session.readSelectedAddress(), network, runtime.accounts?.getSnapshot()?.utxoNetworks);
+        const address = await readSelectedWalletAddress(runtime, network);
         check(); this.publish({ phase: 'ready', account: Object.freeze({ network, address }), error: null }); check();
       } catch (cause) {
         this.requestLock(); try { await this.drainLocks(); } catch { /* cleanup quarantines */ }

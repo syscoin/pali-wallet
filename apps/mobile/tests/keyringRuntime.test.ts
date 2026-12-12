@@ -137,6 +137,10 @@ function memoryDisk(loadSdk?: KeyringRuntimeDependencies['loadSdk'], assertActiv
       async settleCredentialRemoval(remove) { if (obsoleteCredential) { await remove(obsoleteCredential); obsoleteCredential = null; } },
     },
     utxoSignedRecords: utxoPort,
+    sentryNodes: {bind: (_scope, guard) => ({
+      read: async () => { guard(); return undefined; },
+      compareAndSet: async () => { throw Error('Unexpected Sentry mutation'); },
+    })},
     signedRecords: {
       async read(profileId) { if(signedUnavailable) throw new WalletStorageError('STORAGE_REOPEN_REQUIRED'); await recordHook?.('get','pali-evm-signed-v1:'+profileId); if (!identity?.root || identity.root.profileId !== profileId) throw Error('profile mismatch'); return signedBundles.get(profileId); },
       async compareAndSet(profileId, expected, next, guard) { guard(); if(signedUnavailable) throw new WalletStorageError('STORAGE_REOPEN_REQUIRED'); if (!identity?.root || identity.root.profileId !== profileId) throw Error('profile mismatch'); if (signedBundles.get(profileId) !== expected) return false; signedBundles.set(profileId,next); await recordHook?.('create','pali-evm-signed-v1:'+profileId); if(failAcknowledgement || failCasAcknowledgement){failAcknowledgement=false;failCasAcknowledgement=false;signedUnavailable=true;throw new WalletStorageError('STORAGE_REOPEN_REQUIRED');} return true; },
@@ -279,6 +283,8 @@ test('selection receipt binds the first SDK-created UTXO group before commit and
     receipt.assertCurrent();
     assert.equal(receipt.sourceContextRevision, revision); assert.equal(receipt.sourceCatalogueRevision, before.revision);
     assert.equal(receipt.target.kind, 'utxo');
+    assert.equal(f.authority.getSnapshot().account!.address, '');
+    assert.equal(f.authority.getCatalogue()!.accounts[0]!.paymentProfile, 'shrincs-pending');
     assert.equal(receipt.target.kind === 'utxo' && receipt.target.genesisHash, UTXO_NETWORKS.find(network => network.id === 'syscoin')!.genesisHash);
     assert.deepEqual(receipt.selection, { accountId: 'hd:57:0', networkId: 'syscoin', address: f.authority.getSnapshot().account!.address });
     const saved = f.disk.records.get(WALLET_CATALOGUE_KEY) as NativeAccountRecord;
@@ -596,7 +602,7 @@ for (const wordCount of [12, 24] as const) {
     const backup = new SeedBackupFlow(original, () => runtime.backup);
     try {
       await original.initialize();
-      await original.create(wordCount === 12 ? undefined : wordCount);
+      await original.create(wordCount === 24 ? undefined : wordCount);
       const address = original.getSnapshot().account?.address;
       assert.ok(address);
       const presentation = await backup.begin({ method: 'device' });
@@ -2396,10 +2402,12 @@ test('UTXO HD reveal returns the selected SDK account key and clears on network 
     for (const network of UTXO_NETWORKS) {
       await f.authority.selectNetwork(network.id, f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
       if (previous) assert.equal(flow.isCurrent(previous), false);
+      const pending = f.authority.getSnapshot().account?.address === '';
+      if (pending) await f.execute({ kind: 'create-legacy', label: 'BIP84 export' });
       const before = JSON.stringify([...f.disk.records]);
       const shown = await flow.begin();
       assert(shown.privateKey.startsWith(network.testnet ? 'vprv' : 'zprv'));
-      assert.equal(shown.accountId, `hd:${network.slip44}:0`);
+      assert.equal(shown.accountId, `hd:${network.slip44}:${pending ? 1 : 0}`);
       assert.equal(shown.address, f.authority.getSnapshot().account?.address);
       assert.equal(flow.isCurrent(shown.id), true);
       assert.equal(JSON.stringify([...f.disk.records]), before);
@@ -2417,10 +2425,11 @@ test('UTXO HD reveal rejects a valid extended key for a different account', asyn
   try {
     const network = UTXO_NETWORKS[0]!;
     await f.authority.selectNetwork(network.id, f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
-    await f.execute({ kind: 'create', label: 'Another account',});
+    await f.execute({kind:'create-legacy',label:'First BIP84 key'});
+    await f.execute({kind:'create-legacy',label:'Another BIP84 key'});
     const shown = await flow.begin();
-    assert.equal(shown.accountId, `hd:${network.slip44}:1`);
-    await f.execute({ kind: 'select', id: `hd:${network.slip44}:0` });
+    assert.equal(shown.accountId, `hd:${network.slip44}:2`);
+    await f.execute({ kind: 'select', id: `hd:${network.slip44}:1` });
     assert.equal(flow.isCurrent(shown.id), false);
     sdk.setExportResult(shown.privateKey);
     await assert.rejects(flow.begin(), /^Error: KEY_EXPORT_UNAVAILABLE$/);
@@ -3983,9 +3992,12 @@ test('connection public accounts stay on the selected family across mixed catalo
     await f.authority.selectNetwork('syscoin', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
     const host = await f.runtime.openConnectionHost();
     const utxo = host.context();
-    assert(utxo.accounts.length > 0);
-    assert(utxo.accounts.every(account => account.id.includes(':57:')));
-    assert.equal(utxo.accounts[0]!.id, 'hd:57:0');
+    assert.equal(utxo.accounts.length, 0);
+    await f.execute({kind:'create-legacy',label:'Granted BIP84 account'});
+    const visible = host.context();
+    assert(visible.accounts.length > 0);
+    assert(visible.accounts.every(account => account.id.includes(':57:')));
+    assert.equal(visible.accounts[0]!.id, 'hd:57:1');
     assert(f.runtime.catalogue.getControlSnapshot()!.accounts.some(account => account.id === 'hd:60:0'));
     await f.authority.selectNetwork('ethereum', f.authority.getSnapshot().revision, f.authority.getCatalogue()!.revision, () => {});
     const evm = host.context();

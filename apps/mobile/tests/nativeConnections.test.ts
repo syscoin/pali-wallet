@@ -79,6 +79,8 @@ function fixture(
     actualWalletReads?: NativeConnectionHost['walletReads'];
     actualReads?: NativeConnectionHost['reads'];
     utxo?: boolean;
+    paymentAddress?: string;
+    assertPaymentPublication?: NonNullable<NativeConnectionHost['syscoin']['assertPaymentPublication']>;
     hardware?: 'Ledger' | 'Trezor';
     capabilities?: boolean;
     moduleInventory?: boolean;
@@ -126,7 +128,7 @@ function fixture(
   let controlFailure: Error | undefined;
   let afterControlCommit: (() => void) | undefined;
   let sentryWait: Promise<void> = Promise.resolve();
-  let receivingAddress: string = UTXO_ADDRESSES.syscoin;
+  let receivingAddress: string = options.paymentAddress ?? UTXO_ADDRESSES.syscoin;
   const sentryRequests: unknown[] = [], sentryAssents: NativeSentryAssent[] = [];
   const psbtRequests: unknown[] = [], psbtApprovals: unknown[] = [];
   let signingHandoff: NativeSigningHandoff | undefined;
@@ -291,7 +293,8 @@ function fixture(
     async cancelSigningHandoff(job) { canceledPsbtJobs.push(job); },
     syscoin: {
       registration: () => { if (!selectedUtxo || snapshot.phase !== 'ready') throw new Error('CONTEXT_CHANGED'); return getUtxoNetwork('syscoin'); },
-      anchor: (xpub) => xpub === 'second-utxo-public' ? 'CaseSensitiveAccountB' : UTXO_ADDRESSES.syscoin,
+      assertPaymentPublication: options.assertPaymentPublication,
+      anchor: (xpub) => xpub === 'second-utxo-public' ? 'CaseSensitiveAccountB' : options.paymentAddress ?? UTXO_ADDRESSES.syscoin,
       async read(request, owner, signal, check) { readRequests.push(request); await readWait; check(); if (signal.aborted) throw new Error('CANCELLED'); return request.method === 'sys_getPublicKey' ? owner.xpub : request.method === 'sys_requestAccounts' ? [owner.address] : 'syscoin-read'; },
     },
     sentry: { revalidate() {}, async prepare(request, signal, check, assertGrant) {
@@ -551,7 +554,7 @@ function fixture(
       unlocked: ['ready', 'authenticating'].includes(snapshot.phase),
       accounts:
         ['ready', 'authenticating'].includes(snapshot.phase)
-          ? selectedUtxo ? [{ id: utxoAccountId, index: 0, type: utxoAccountType, address: receivingAddress, xpub: 'stable-utxo-public-account', label: 'Syscoin account' }, ...(secondAccount ? [{ id: 'hd:57:1', index: 1, type: 'HDAccount' as const, address: 'CaseSensitiveAccountB', xpub: 'second-utxo-public', label: 'Second Syscoin account' }] : [])] : [
+          ? selectedUtxo ? [{ id: utxoAccountId, index: 0, type: utxoAccountType, address: receivingAddress, xpub: options.paymentAddress ?? 'stable-utxo-public-account', label: 'Syscoin account' }, ...(secondAccount ? [{ id: 'hd:57:1', index: 1, type: 'HDAccount' as const, address: 'CaseSensitiveAccountB', xpub: 'second-utxo-public', label: 'Second Syscoin account' }] : [])] : [
               {
                 id: firstAccountId,
                 index: 0,
@@ -1969,6 +1972,8 @@ async function connectedFixture(
     actualWalletReads?: NativeConnectionHost['walletReads'];
     actualReads?: NativeConnectionHost['reads'];
     utxo?: boolean;
+    paymentAddress?: string;
+    assertPaymentPublication?: NonNullable<NativeConnectionHost['syscoin']['assertPaymentPublication']>;
     hardware?: 'Ledger' | 'Trezor';
     capabilities?: boolean;
     moduleInventory?: boolean;
@@ -6722,4 +6727,43 @@ for (const method of ['wallet_getBalance', 'wallet_estimateFee'] as const) test(
     assert.deepEqual(f.responses, [99001, 99002].map(id => ({ id, result: { result: method === 'wallet_getBalance' ? '1.0' : '1000000000000000000' } })));
     assert.deepEqual(calls, ['eth_chainId', method === 'wallet_getBalance' ? 'eth_getBalance' : 'eth_gasPrice']);
   } finally { reads.reset?.(); await f.controller.dispose(); }
+});
+
+test('WalletConnect checks saved payment addresses at disclosure after preparation rolls back', async () => {
+  const paymentAddress = 'sys1z' + 'q'.repeat(52);
+  let active = true, checks = 0;
+  const f = await connectedFixture({ utxo: true, paymentAddress, async assertPaymentPublication(address, signal, current) {
+    current(); assert.equal(signal.aborted, false); assert.equal(address, paymentAddress); checks++;
+    if (!active) throw new Error('Payment preparation is inactive');
+  } });
+  try {
+    assert(checks > 0);
+    await syscoinRequest(f, 'sys_getPublicKey');
+    assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: paymentAddress } });
+    active = false;
+    await syscoinRequest(f, 'sys_requestAccounts', [], 11);
+    assert.deepEqual(f.responses.at(-1), { id: 11, result: { error: { code: -32603, message: 'RPC read unavailable' } } });
+    await syscoinRequest(f, 'wallet_getPermissions', [], 12);
+    assert.deepEqual(f.responses.at(-1), { id: 12, result: { result: [] } });
+  } finally { await f.controller.dispose(); }
+});
+
+test('WalletConnect withholds a saved P2MR namespace when custody locks during preparation', async () => {
+  let release!: () => void, started!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  const checking = new Promise<void>(resolve => { started = resolve; });
+  const f = fixture({ utxo: true, paymentAddress: 'sys1z' + 'q'.repeat(52),
+    async assertPaymentPublication(_address, _signal, check) { started(); await waiting; check(); } });
+  try {
+    await settle();
+    await f.view.pair('wc:fixture');
+    f.event({ type: 'proposal', proposal: f.proposal });
+    const admission = f.view.approve(3, 'hd:57:0', 'syscoin', f.view.getSnapshot().revision);
+    const rejected = assert.rejects(admission);
+    await checking;
+    f.lock();
+    release();
+    await rejected;
+    assert.equal(f.approved(), 0);
+  } finally { release(); await f.controller.dispose(); }
 });

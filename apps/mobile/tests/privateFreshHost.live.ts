@@ -1,0 +1,359 @@
+import { createRequire } from 'node:module';
+import { createFreshP2mrCustody } from '../../../source/wallet/freshP2mrCustody.ts';
+import { bindRegtestShrincsPayment } from '../../../source/wallet/p2mrPaymentSigner.ts';
+import { openFreshChannel } from './fixtures/freshNativeSigner.ts';
+// Runs the shipped, fixed native signing page with its native message contract.
+import assert from 'node:assert/strict';
+import { randomBytes, webcrypto } from 'node:crypto';
+import { chromium } from '@playwright/test';
+import { concat } from 'ethers';
+import { createRetainedPrivateSigner } from '../../../source/wallet/privateFreshCapability.ts';
+import {
+  preparePrivateOwnerSignature,
+  unlockPrivateProfile,
+} from '../../../source/wallet/privateZksysProfile.ts';
+import { execute } from './fixtures/sentryWorker.ts';
+import type { RunSentryCrypto } from '../../../source/wallet/sentryCryptoJobs.ts';
+const browser = await chromium.launch({ channel: 'chromium', headless: true });
+try {
+  const { channel, calls } = await openFreshChannel(browser);
+  const password = randomBytes(24).toString('hex');
+  const fresh = await createRetainedPrivateSigner(password, channel);
+  const host = {
+    crypto: webcrypto as unknown as Crypto,
+    run: execute as RunSentryCrypto,
+    fetch,
+    current() {},
+  };
+  const restored = await unlockPrivateProfile(host, password, fresh.backup);
+  const owner = await restored.owner(0);
+  const tx = {
+    chainId: 31337n,
+    nonce: 0n,
+    sender: restored.sender,
+    recipient: '0x' + '95'.repeat(20),
+    value: 1n,
+    calldata: '0x',
+    maxFee: 4000000n,
+    tip: 1000000000n,
+    verifyStateGas: 183600n,
+    authorization: concat([owner.salt, randomBytes(32)]),
+  };
+  assert.equal(await restored.reserve(0, owner.publicKey, null, tx), null);
+  assert.equal((await fresh.owner(0)).nextSignatureBytes, 548);
+  const [a] = await Promise.all([
+    fresh.reserve(0, owner.publicKey, null, tx, 548),
+    assert.rejects(fresh.reserve(0, owner.publicKey, null, tx, 548)),
+  ]);
+  const retained = await unlockPrivateProfile(
+    { ...host, createFresh: async () => fresh },
+    password,
+    ''
+  );
+  await assert.rejects(
+    preparePrivateOwnerSignature(
+      host,
+      retained,
+      0,
+      null,
+      tx,
+      async (limits) => {
+        assert.equal(limits.length, 1);
+        throw Error('Insufficient budget for the quoted leaf');
+      }
+    ),
+    /Insufficient budget/
+  );
+  assert.equal((await fresh.owner(0)).nextSignatureBytes, 564);
+  const b = await fresh.reserve(0, owner.publicKey, null, tx, 564);
+  assert.equal(a?.length, 548);
+  assert.equal(b?.length, 564);
+  await assert.rejects(fresh.sign(a!));
+  await assert.rejects(fresh.sign({ ...b!, digest: '00'.repeat(32) }));
+  await assert.rejects(fresh.sign(b!));
+  const c = await fresh.reserve(0, owner.publicKey, null, tx);
+  assert.equal(c?.length, 580);
+  const signature = await fresh.sign(c!);
+  assert.equal(signature.length, 1160);
+  await assert.rejects(fresh.sign(c!));
+  assert.deepEqual(
+    await execute({
+      type: 'verifyRegtestShrincsPayment',
+      domain: 'private-zksys',
+      publicKey: owner.publicKey.slice(2),
+      signature,
+      digest: c!.digest,
+    }),
+    { verified: true }
+  );
+  assert.deepEqual(await fresh.owner(0), {
+    nextSignatureBytes: 5777,
+    publicKey: owner.publicKey,
+    salt: owner.salt,
+  });
+  const long = await fresh.reserve(0, owner.publicKey, null, tx);
+  assert.equal(long?.length, 5777);
+  assert.equal((await fresh.sign(long!)).length, 11554);
+  assert.equal(calls.length, 0);
+  fresh.close();
+  restored.close();
+  await assert.rejects(fresh.sign(c!));
+  const cancelled = createFreshP2mrCustody();
+  const { channel: cancelledChannel } = await openFreshChannel(browser);
+  let reached!: () => void, finish!: () => void, wasClosed!: () => boolean;
+  const writing = new Promise<void>((r) => {
+    reached = r;
+  });
+  const written = new Promise<void>((r) => {
+    finish = r;
+  });
+  const enrollment = cancelled.enroll(
+    async (key) => {
+      const host = await createRetainedPrivateSigner(
+        key,
+        cancelledChannel,
+        true
+      );
+      wasClosed = () => !host.available();
+      return host;
+    },
+    () => {},
+    async () => {
+      reached();
+      await written;
+      return { id: 0, address: 'pending' };
+    }
+  );
+  await writing;
+  await assert.rejects(
+    cancelled.enroll(
+      async () => {
+        throw Error('second host should not open');
+      },
+      () => {},
+      async () => ({ id: 1, address: 'second' })
+    ),
+    /already in progress/
+  );
+  assert.equal(wasClosed(), false);
+  cancelled.clear();
+  assert.equal(wasClosed(), true);
+  finish();
+  await assert.rejects(enrollment, /enrollment ended/);
+  const { channel: parallelChannel } = await openFreshChannel(browser);
+  const parallel = await createRetainedPrivateSigner(
+    randomBytes(32).toString('hex'),
+    parallelChannel,
+    true
+  );
+  const proofs = await Promise.all(
+    [1, 2, 3, 4].map((i) =>
+      parallel.sign(i.toString().padStart(2, '0').repeat(32))
+    )
+  );
+  assert.deepEqual(
+    proofs.map((v) => v?.length),
+    [1096, 1128, 1160, undefined]
+  );
+  assert.equal(parallel.available(), false);
+  const freshUtxo = createFreshP2mrCustody();
+  const { channel: paymentChannel } = await openFreshChannel(browser);
+  const guard = () => {};
+  const registration = {
+    kind: 'syscoin',
+    chainId: 31337,
+    slip44: 1,
+    url: 'http://127.0.0.1',
+    currency: 'rsys',
+  };
+  const portablePorts = bindRegtestShrincsPayment(
+    execute as RunSentryCrypto,
+    async (_, g) => g()
+  );
+  const require = createRequire(import.meta.url);
+  const entry = require.resolve(
+    '@sidhujag/sysweb3-keyring/cjs/payment-p2mr.js'
+  );
+  const sdk = require(entry);
+  const { Psbt, Transaction } = createRequire(entry)('bitcoinjs-lib');
+  const {
+    SoftwareKeyring,
+    createKeyringHost,
+  } = require('@sidhujag/sysweb3-keyring/cjs/software.js');
+  async function vault(phrase: string, custody = freshUtxo) {
+    const data = new Map<string, unknown>();
+    const ring = new SoftwareKeyring(
+      createKeyringHost({
+        get: async (k: string) => data.get(k),
+        set: async (k: string, v: unknown) => {
+          data.set(k, v);
+        },
+        deleteItem: async (k: string) => {
+          data.delete(k);
+        },
+        createManyIfAbsent: async (items: Record<string, unknown>) => {
+          if (Object.keys(items).some((k) => data.has(k))) return false;
+          for (const [k, v] of Object.entries(items)) data.set(k, v);
+          return true;
+        },
+      }),
+      {
+        captureEvmSubmission: null,
+        ...portablePorts,
+        signFreshRegtestShrincsPayment: custody.sign,
+      }
+    );
+    const state = {
+      activeNetwork: {
+        ...registration,
+        label: 'Syscoin Regtest',
+        isTestnet: true,
+      },
+      activeAccount: { id: 0, type: 'HDAccount' },
+      accounts: {
+        HDAccount: {} as Record<number, unknown>,
+        Imported: {} as Record<number, unknown>,
+        Trezor: {},
+        Ledger: {},
+        SmartAccount: {},
+      },
+    };
+    ring.setVaultStateGetter(() => state);
+    state.accounts.HDAccount[0] = await ring.initializeWalletSecurely(
+      phrase,
+      'test vault password'
+    );
+    return { ring, state };
+  }
+  const original = await vault('abandon '.repeat(23) + 'art');
+  let backup = '',
+    script = Buffer.alloc(0);
+  let effectiveHost!: Awaited<ReturnType<typeof createRetainedPrivateSigner>>;
+  const account = await freshUtxo.enroll(
+    async (key) => {
+      effectiveHost = await createRetainedPrivateSigner(
+        key,
+        paymentChannel,
+        true
+      );
+      return effectiveHost;
+    },
+    guard,
+    async (encoded, publicKey) => {
+      const desc = await sdk.regtestShrincsDescriptor(
+        encoded,
+        registration,
+        portablePorts,
+        guard
+      );
+      assert.equal(desc.publicKey, publicKey);
+      const saved = await original.ring.importAccount(
+        encoded,
+        'Fresh random payment'
+      );
+      original.state.accounts.Imported[saved.id] = saved;
+      assert.equal(saved.address, desc.address);
+      assert.equal(saved.paymentDerivationIndex, undefined);
+      assert.equal(saved.paymentSuite, 'regtest-shrincs');
+      assert.ok(saved.xprv !== encoded);
+      await assert.rejects(
+        original.ring.getPrivateKeyByAccountId(saved.id, 'Imported', 'wrong')
+      );
+      backup = await original.ring.getPrivateKeyByAccountId(
+        saved.id,
+        'Imported',
+        'test vault password'
+      );
+      assert.equal(backup, encoded);
+      script = Buffer.from(desc.opening.scriptPubKey, 'hex');
+      return {
+        id: saved.id,
+        address: desc.address,
+        publicKey,
+        genesisHash:
+          '28a2c2d251f46fac05ade79085cbcb2ae4ec67ea24f1f1c7b40a348c00521194',
+      };
+    }
+  );
+  assert.equal(
+    await freshUtxo.sign({ ...account, id: 3 }, 'ab'.repeat(32), guard),
+    undefined
+  );
+  const parentTx = (i: number) => {
+    const tx = new Transaction();
+    tx.addInput(Buffer.alloc(32, i + 1), 0);
+    tx.addOutput(script, 250000n);
+    return tx;
+  };
+  async function spend(count: number, restore: boolean) {
+    const psbt = new Psbt();
+    psbt.setVersion(2);
+    for (let i = 0; i < count; i++) {
+      const parent = parentTx(i);
+      psbt.addInput({
+        hash: parent.getHash(),
+        index: 0,
+        nonWitnessUtxo: parent.toBuffer(),
+      });
+    }
+    psbt.addOutput({ script, value: 248000n * BigInt(count) });
+    const device = restore ? replacement : original;
+    device.state.activeAccount = { id: account.id, type: 'Imported' };
+    const {
+      PsbtUtils,
+    } = require('@sidhujag/sysweb3-keyring/cjs/utils/psbt.js');
+    const signed = await device.ring.syscoinTransaction.signPSBT(
+      { psbt: PsbtUtils.toPali(psbt) },
+      {
+        assertCurrent: guard,
+        signal: new AbortController().signal,
+        fetch: async (input: unknown) => {
+          const url = String(input);
+          const parent = Array.from({ length: count }, (_, i) =>
+            parentTx(i)
+          ).find((tx) => url.endsWith('/' + tx.getId()));
+          if (!parent) throw Error('Unexpected public Blockbook read: ' + url);
+          const response = Response.json({ hex: parent.toHex() });
+          Object.defineProperty(response, 'url', { value: url });
+          return response;
+        },
+      }
+    );
+    return PsbtUtils.fromPali(signed, device.state.activeNetwork)
+      .extractTransaction()
+      .ins.map((input: { witness: Uint8Array[] }) => input.witness[0]!.length);
+  }
+  const replacement = await vault(
+    'abandon '.repeat(11) + 'about',
+    createFreshP2mrCustody()
+  );
+  const recovered = await replacement.ring.importAccount(
+    backup,
+    'Recovered on replacement device'
+  );
+  replacement.state.accounts.Imported[recovered.id] = recovered;
+  assert.equal(recovered.address, account.address);
+  assert.equal(recovered.paymentSuite, 'regtest-shrincs');
+  assert.equal(recovered.paymentDerivationIndex, undefined);
+  assert.equal(
+    await replacement.ring.getPrivateKeyByAccountId(
+      recovered.id,
+      'Imported',
+      'test vault password'
+    ),
+    backup
+  );
+  assert.deepEqual(await spend(1, true), [5777]);
+  assert.deepEqual(await spend(5, false), [548, 564, 580, 5777, 5777]);
+  assert.equal(effectiveHost.available(), false);
+  freshUtxo.clear();
+  assert.deepEqual(await spend(1, false), [5777]);
+  console.log(
+    'Core-domain 5-input SDK finalizer verified 548,564,580,5777,5777; simultaneous restored clone and locked original both used 5777.'
+  );
+  console.log(
+    'Offline mobile signer verified reservations 548, 564, 580, cancellation, digest mismatch, double-use refusal, exhaustion and stateless restoration.'
+  );
+} finally {
+  await browser.close();
+}

@@ -1,3 +1,6 @@
+import type { NativeAccountView } from '../custody/accounts';
+import { p2mrAddressChain } from '../../../../source/shared/p2mrPublication';
+import { useNativeP2MRPublication } from './useNativeP2MRPublication';
 import { WalletBackHandler as BackHandler } from '../ui/WalletBackHandler';
 import { useNativeTranslation } from '../platform/localization';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -139,8 +142,9 @@ export function NativeCallsStatus({
 }
 
 /** Receives public state only. Transport keys and signing handles stay in custody. */
-export function NativeConnections({ controller, onBack, incomingPairing, onPairingHandled, initialScan = false, onScanStarted, onScanFinished }: {
+export function NativeConnections({ controller, getP2MRPaymentActive, onBack, incomingPairing, onPairingHandled, initialScan = false, onScanStarted, onScanFinished }: {
   controller: NativeConnectionsView;
+  getP2MRPaymentActive?: NativeAccountView['getP2MRPaymentActive'];
   onBack(): void;
   incomingPairing?: NativePairingEntry | null;
   onPairingHandled?(id: string): void;
@@ -170,6 +174,9 @@ export function NativeConnections({ controller, onBack, incomingPairing, onPairi
   const selectedPermissions = proposal?.methodsByAccount.find(account => account.accountId === selectedAccountId);
   const selectedSession = snapshot.status !== 'locked' && !proposal && sessionSelection?.controller === controller && snapshot.sessions.find(session => session.id === sessionSelection.id);
   const sessionKey = selectedSession ? sessionIdentity(selectedSession) : null;
+  const selectedAddress = selectedSession ? selectedSession.address : undefined;
+  const paymentAddress = (p2mrAddressChain(selectedAddress) && selectedAddress) || snapshot.accounts.find(account => p2mrAddressChain(account.address))?.address;
+  const { canShow: mayShowAddress } = useNativeP2MRPublication(paymentAddress || undefined, JSON.stringify([snapshot.revision, sessionKey, proposalId]), getP2MRPaymentActive);
   const sessionOwner = useMemo(() => ({ controller, selection: sessionSelection, key: sessionKey }), [controller, sessionSelection, sessionKey]);
   const sessionLife = useRef<{ owner: typeof sessionOwner; active: boolean; pending: boolean } | null>(null);
   const [sessionFeedback, setSessionFeedback] = useState<{ owner: typeof sessionOwner; busy: boolean; error: NativeConnectionError | null } | null>(null);
@@ -323,7 +330,7 @@ export function NativeConnections({ controller, onBack, incomingPairing, onPairi
       </View>
       <Card style={s.facts}>
         <View style={s.fact}><Text style={s.factLabel}>{t('mobile.connections.connectionNetwork')}</Text><Text style={s.factValue}>{selectedSession.networkLabel}</Text></View>
-        <View style={[s.fact, s.factBorder]}><Text style={s.factLabel}>{t('mobile.connections.connectionAccount')}</Text><View style={s.factContent}><Text style={s.factValue}>{selectedSession.accountLabel}</Text>{selectedSession.address !== null && <Text selectable accessibilityLabel={selectedSession.address} numberOfLines={1} ellipsizeMode="middle" style={s.address}>{selectedSession.address}</Text>}</View></View>
+        <View style={[s.fact, s.factBorder]}><Text style={s.factLabel}>{t('mobile.connections.connectionAccount')}</Text><View style={s.factContent}><Text style={s.factValue}>{selectedSession.accountLabel}</Text>{selectedSession.address !== null && mayShowAddress(selectedSession.address) && <Text selectable accessibilityLabel={selectedSession.address} numberOfLines={1} ellipsizeMode="middle" style={s.address}>{selectedSession.address}</Text>}</View></View>
         <View style={[s.fact, s.factBorder]}><Text style={s.factLabel}>{t('settings.permissions')}</Text><View style={s.factContent}>{permissionRows(selectedSession.methods).map(({ key }) => <Text key={key} style={s.factValue}>{t(`mobile.connections.${key}`)}</Text>)}</View></View>
         <View style={[s.fact, s.factBorder]}><Text style={s.factLabel}>{t('mobile.connections.expires')}</Text><Text style={s.factValue}>{new Date(selectedSession.expiresAt).toLocaleString(i18n.resolvedLanguage ?? i18n.language)}</Text></View>
       </Card>
@@ -366,11 +373,11 @@ export function NativeConnections({ controller, onBack, incomingPairing, onPairi
         <Text style={s.cardTitle}>{t('mobile.connections.account')}</Text>
         <View accessibilityRole="radiogroup" accessibilityLabel={t('mobile.connections.account')} style={s.accounts}>
           {snapshot.accounts.map((account) => <IdlePressable key={account.id} accessibilityRole="radio"
-            accessibilityLabel={`${account.label}, ${account.address}`} accessibilityState={{ checked: account.id === selectedAccountId, disabled: busy }}
+            accessibilityLabel={mayShowAddress(account.address) ? `${account.label}, ${account.address}` : account.label} accessibilityState={{ checked: account.id === selectedAccountId, disabled: busy }}
             disabled={busy} onPress={() => setSelection({ owner: proposalOwner, accountId: account.id })}
             style={({ pressed }) => [s.account, account.id === selectedAccountId && s.selected, pressed && s.pressed]}>
             <View style={s.accountText}><Text style={s.accountLabel}>{account.label}</Text>
-              <Text numberOfLines={1} ellipsizeMode="middle" style={s.address}>{account.address}</Text></View>
+              {mayShowAddress(account.address) && <Text numberOfLines={1} ellipsizeMode="middle" style={s.address}>{account.address}</Text>}</View>
             {account.id === selectedAccountId && <Icon name="check" color={colors.blue} size={20} />}
           </IdlePressable>)}
         </View>

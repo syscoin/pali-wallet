@@ -62,6 +62,7 @@ test('ordinary account creation freezes its label and rejects duplicate form sub
     ]) {
       await page.setViewportSize(viewport);
       await wallet.gotoRoute('#/settings/account/new');
+      await page.getByRole('radio', { name: 'ECDSA', exact: true }).check();
       const name = page.locator('#account-name-input');
       await name.fill(`QA ${viewport.width}`);
       await name.press('Enter');

@@ -5,7 +5,15 @@ concurrency:
   group: pali-main-pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 jobs:
+  reviewed-sdk:
+    if: github.event_name == 'pull_request' && github.head_ref == 'codex/p2mr-sentry-wallet'
+    uses: ./.github/workflows/reviewed-sdk.yml
+    permissions:
+      contents: read
+
   test:
+    needs: reviewed-sdk
+    if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
     name: yarn test-all
     runs-on: ubuntu-latest
     steps:
@@ -14,12 +22,18 @@ jobs:
         with:
           node-version: '26.12.1'
           check-latest: true
+      - uses: ./.github/actions/install-reviewed-sdk
+        if: needs.reviewed-sdk.result == 'success'
+        with:
+          manager: yarn
       - run: yarn install --frozen-lockfile
       - run: yarn type-check
       - run: yarn test-all
       - name: Validate CI helper admission
         run: node --test .github/scripts/tests/*.test.cjs
   recovery-enrollment:
+    needs: reviewed-sdk
+    if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
     name: Pali recovery enrollment interoperability
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -32,6 +46,10 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '26.12.1'
+      - uses: ./.github/actions/install-reviewed-sdk
+        if: needs.reviewed-sdk.result == 'success'
+        with:
+          manager: yarn
       - run: yarn install --frozen-lockfile
       - name: Install pinned local EVM toolchain
         uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
@@ -66,6 +84,8 @@ jobs:
           path: ${{ runner.temp }}/pali-recovery-enrollment/
           retention-days: 14
   visual:
+    needs: reviewed-sdk
+    if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
     name: visual regression shard ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
     # Isolated runners retain one worker and all required evidence.
@@ -81,6 +101,10 @@ jobs:
         with:
           node-version: '26.12.1'
           check-latest: true
+      - uses: ./.github/actions/install-reviewed-sdk
+        if: needs.reviewed-sdk.result == 'success'
+        with:
+          manager: yarn
       - run: yarn install
       - name: Resolve Playwright browser version
         id: playwright-version
@@ -182,6 +206,8 @@ jobs:
       - name: Require every visual shard to succeed
         run: test '${{ needs.visual.result }}' = 'success'
   conformance:
+    needs: reviewed-sdk
+    if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
     name: test dapp conformance
     runs-on: ubuntu-latest
     # A cold Chromium and wallet build can take eleven minutes before tests start.
@@ -199,6 +225,10 @@ jobs:
         with:
           node-version: '26.12.1'
           check-latest: true
+      - uses: ./.github/actions/install-reviewed-sdk
+        if: needs.reviewed-sdk.result == 'success'
+        with:
+          manager: yarn
       - run: yarn install --frozen-lockfile
       - name: Resolve Playwright browser version
         id: playwright-version
@@ -249,9 +279,29 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: syscoin/sysnode-backend
-          ref: 4312e660cfa9a06a03a398cecf40a87c904bb095
+          ref: 309d3f4d1a6ed4f64c250c4541f6dd6f780aeaad
           path: .sentry-backend-fixture
           persist-credentials: false
+      - name: Check out the SDK locked by the Sentry backend fixture
+        if: needs.reviewed-sdk.result == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: sidhujag/sysweb3
+          ref: 8ed8caf7aff87a06f026fc7eb030016ae6c02bf6
+          path: .sentry-backend-sdk
+          persist-credentials: false
+      - name: Build the fixture's locked Sentry package
+        if: needs.reviewed-sdk.result == 'success'
+        working-directory: .sentry-backend-sdk/packages/sysweb3-sentry
+        run: |
+          mkdir -p "$RUNNER_TEMP/backend-sdk"
+          npm ci --ignore-scripts
+          npm run build
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/backend-sdk"
+      - name: Verify the reviewed Sentry package for the backend fixture
+        if: needs.reviewed-sdk.result == 'success'
+        working-directory: .sentry-backend-fixture
+        run: node scripts/cache-reviewed-sentry-sdk.cjs "$RUNNER_TEMP/backend-sdk"
       - name: Install Sentry adapter fixture dependencies
         working-directory: .sentry-backend-fixture
         env:
@@ -368,6 +418,8 @@ jobs:
             !e2e/artifacts/**/profiles/**
           retention-days: 14
   secrets:
+    needs: reviewed-sdk
+    if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
     name: Create env file with gh secrets
     runs-on: ubuntu-latest
     steps:
@@ -376,6 +428,10 @@ jobs:
         with:
           node-version: '26.12.1'
           check-latest: true
+      - uses: ./.github/actions/install-reviewed-sdk
+        if: needs.reviewed-sdk.result == 'success'
+        with:
+          manager: yarn
       - run: yarn install
       - run: |
           touch .env

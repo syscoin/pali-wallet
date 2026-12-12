@@ -10,6 +10,7 @@ import React from 'react';
 
 import { normalizeDappTransaction } from '../../shared/dappTransaction';
 import {
+  declineEvmApproval,
   TRANSACTION_APPROVAL_EXPIRED,
   TRANSACTION_APPROVAL_LOADING,
 } from 'utils/approvalClient';
@@ -81,6 +82,10 @@ jest.mock('utils/storageAPI', () => ({
     setItem: (...args: any[]) => mockSet(...args),
     removeItem: (...args: any[]) => mockRemove(...args),
   },
+}));
+jest.mock('utils/approvalClient', () => ({
+  ...jest.requireActual('utils/approvalClient'),
+  declineEvmApproval: jest.fn(),
 }));
 jest.mock('utils/browser', () => ({ dispatchBackgroundEvent: jest.fn() }));
 jest.mock('utils/fetchGasAndDecodeFunction', () => ({
@@ -2155,6 +2160,11 @@ it.each([true, false])(
     expect(mockNavigate).not.toHaveBeenCalled();
     await act(async () => finishCleanup());
     expect(mockClose).toHaveBeenCalledTimes(external ? 1 : 0);
+    expect(declineEvmApproval).toHaveBeenCalledTimes(external ? 1 : 0);
+    if (external)
+      expect(declineEvmApproval).toHaveBeenCalledWith(
+        `${mockQuery.eventName}.${mockQuery.host}`
+      );
     expect(mockNavigate).toHaveBeenCalledTimes(external ? 0 : 1);
     if (!external) expect(mockNavigate).toHaveBeenCalledWith('/home');
   }
@@ -2169,6 +2179,7 @@ it('a stale Cancel callback cannot close an active SendTransaction submission', 
     void confirm();
     void cancel();
   });
+  expect(declineEvmApproval).not.toHaveBeenCalled();
   expect(mockEmitter).toHaveBeenCalledTimes(1);
   expect(mockGet).not.toHaveBeenCalled();
   expect(mockClose).not.toHaveBeenCalled();
@@ -2626,6 +2637,21 @@ describe('SendTransaction error close lifetimes', () => {
     expect(mockSmartSubmit).toHaveBeenCalledTimes(1);
     await act(async () => timer.callback());
     expect(mockClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes an unknown smart-account outcome without declaring a user decline', async () => {
+    useSmartAccount();
+    await prepare();
+    mockSmartSubmit.mockImplementationOnce(({ controllerEmitter }) =>
+      controllerEmitter(['wallet', 'submitSmartAccountExecution'], [{}])
+    );
+    mockEmitter
+      .mockResolvedValueOnce({ nativeBalance: '1' })
+      .mockRejectedValueOnce(Error('Network request timed out'));
+    await act(async () => mockButtonHandlers['buttons.confirm']());
+    fireEvent.click(screen.getByRole('button', { name: 'buttons.close' }));
+    await waitFor(() => expect(mockClose).toHaveBeenCalledTimes(1));
+    expect(declineEvmApproval).not.toHaveBeenCalled();
   });
 
   it('allows a fresh smart-account attempt after cancellation before submission', async () => {

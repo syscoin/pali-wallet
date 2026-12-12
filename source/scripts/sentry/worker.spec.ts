@@ -3,31 +3,31 @@ const mockVerify = jest.fn();
 const mockIds = jest.fn();
 const mockFeeVerify = jest.fn();
 const mockFeeReview = jest.fn();
-jest.mock(
-  '@sidhujag/sysweb3-sentry',
-  () => ({
-    importSentryAuthorityKey: jest.fn(),
-    signSentryManagementOperation: jest.fn(),
-    signSentryOperation: jest.fn(),
-    signSentryGovernanceVote: (...args: unknown[]) => mockSign(...args),
-    verifySentryGovernanceVote: (...args: unknown[]) => mockVerify(...args),
-    governanceVotingKeyIds: (...args: unknown[]) => mockIds(...args),
-    verifySentryOperation: (...args: unknown[]) => mockFeeVerify(...args),
-    verifySentryManagementOperation: (...args: unknown[]) =>
-      mockFeeVerify(...args),
-    reviewSentryOperation: (...args: unknown[]) => mockFeeReview(...args),
-    reviewSentryManagementOperation: (...args: unknown[]) =>
-      mockFeeReview(...args),
-  }),
-  { virtual: true }
-);
+const mockSentrySdk = () => ({
+  isSentryOwnerDraft: () => false,
+  importSentryAuthorityKey: jest.fn(),
+  signSentryManagementOperation: jest.fn(),
+  signSentryOperation: jest.fn(),
+  signSentryGovernanceVote: (...args: unknown[]) => mockSign(...args),
+  verifySentryGovernanceVote: (...args: unknown[]) => mockVerify(...args),
+  governanceVotingKeyIds: (...args: unknown[]) => mockIds(...args),
+  verifySentryOperation: (...args: unknown[]) => mockFeeVerify(...args),
+  verifySentryManagementOperation: (...args: unknown[]) =>
+    mockFeeVerify(...args),
+  reviewSentryOperation: (...args: unknown[]) => mockFeeReview(...args),
+  reviewSentryManagementOperation: (...args: unknown[]) =>
+    mockFeeReview(...args),
+});
 
 let worker: any;
 beforeEach(() => {
   jest.clearAllMocks();
   worker = { postMessage: jest.fn() };
   Object.defineProperty(global, 'self', { value: worker, configurable: true });
-  jest.isolateModules(() => require('./worker'));
+  jest.isolateModules(() => {
+    jest.doMock(require.resolve('@sidhujag/sysweb3-sentry'), mockSentrySdk);
+    require('./worker');
+  });
   mockIds.mockResolvedValue({
     compressed: '11'.repeat(20),
     uncompressed: '22'.repeat(20),
@@ -57,7 +57,15 @@ it.each([
       context: { trusted: true },
     };
     await worker.onmessage({ data: { job } });
-    expect(mockFeeVerify).toHaveBeenCalledWith(job.request, job.context);
+    if (operation === 'updateService') {
+      expect(mockFeeVerify).toHaveBeenCalledWith(job.request, job.context);
+    } else {
+      expect(mockFeeVerify).toHaveBeenCalledWith(job.request, job.context, {
+        derivePublicKey: expect.any(Function),
+        sign: expect.any(Function),
+        verify: expect.any(Function),
+      });
+    }
     expect(mockFeeReview).toHaveBeenCalledWith(job.request, job.context);
     expect(worker.postMessage).toHaveBeenLastCalledWith({
       success: true,

@@ -46,7 +46,7 @@ function evaluate(source: string, dependencies: Record<string, unknown>, flow = 
   }).code : ts.transpileModule(source, { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React, esModuleInterop: true,
   } }).outputText;
-  runInNewContext(code, { module, exports: module.exports, console, setTimeout, clearTimeout, AbortController,
+  runInNewContext(code, { process: { env: { EXPO_PUBLIC_PALI_SHRINCS_REGTEST: undefined } }, module, exports: module.exports, console, setTimeout, clearTimeout, AbortController,
     require(name: string) { const walletUi = walletUiFixture(name, dependencies); if (walletUi) return walletUi; assert.ok(Object.hasOwn(dependencies, name), `Unexpected import: ${name}`); return dependencies[name]; },
   });
   return module.exports;
@@ -403,7 +403,7 @@ async function fixture(path: 'app' | 'accounts', order: 'parent-first' | 'child-
     react: render.api, 'react-native': native, 'react-native-safe-area-context': safeArea,
     'expo-status-bar': { StatusBar: 'StatusBar' }, 'expo-clipboard': {}, 'react-native-qrcode-svg': 'QRCode', './src/ui': ui,
     './src/screens/Onboarding': onboarding, './src/screens/NativeWallet': {}, './src/screens/WalletAccounts': accounts,
-    './src/screens/WatchSession': {}, './src/core/watchAccounts': { WatchAccounts }, './src/core/accountDirectory': {},
+    './src/platform/http': {}, './src/screens/WatchSession': {}, './src/core/watchAccounts': { WatchAccounts }, './src/core/accountDirectory': {},
     './src/screens/NetworkSourceSheet': { NetworkSourceSheet: 'NetworkSourceSheet' },
     './src/notifications/choices': { watchNotificationChoices },
     './src/notifications/permissionReturn': { NotificationPermissionReturn },

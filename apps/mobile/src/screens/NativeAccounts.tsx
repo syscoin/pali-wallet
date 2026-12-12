@@ -1,3 +1,6 @@
+import { p2mrAddressChain } from '../../../../source/shared/p2mrPublication';
+import { useNativeP2MRPublication } from './useNativeP2MRPublication';
+import { usePaymentAccountType } from '../../../../source/shared/usePaymentAccountType';
 import { WalletBackHandler as BackHandler } from '../ui/WalletBackHandler';
 import type { TFunction } from 'i18next';
 import { useNativeTranslation } from '../platform/localization';
@@ -76,6 +79,7 @@ export function NativeAccounts({
   controller,
   onBack,
   onImport,
+  p2mrAvailable, freshRegtest,
   onLedger,
   onTrezor,
   networkLabel = 'EVM',
@@ -84,11 +88,13 @@ export function NativeAccounts({
   networkLabel?: string;
   onBack(): void;
   onImport?(): void;
+  p2mrAvailable?: boolean; freshRegtest?:boolean;
   onLedger?(): void;
   onTrezor?(): void;
 }) {
   const { t } = useNativeTranslation();
   const [form, setForm] = useState<Form | null>(null);
+  const [fresh,setFresh]=useState(false);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -128,6 +134,18 @@ export function NativeAccounts({
     subscribe,
     controller.getSnapshot,
     controller.getSnapshot
+  );
+  const savedAddress = snapshot?.accounts.find(account => p2mrAddressChain(account.address))?.address;
+  const { canShow: mayShowAddress } = useNativeP2MRPublication(savedAddress, JSON.stringify([snapshot?.revision, controller.getContextRevision(), form?.kind]), controller.getP2MRPaymentActive);
+  const showPaymentTypes = p2mrAvailable && form?.kind === 'create';
+  const checkActivation = useCallback(async (signal: AbortSignal) => {
+    if (!freshRegtest) return false;
+    if (!controller.getP2MRPaymentActive) throw new Error('NOT_READY');
+    return controller.getP2MRPaymentActive(signal);
+  }, [controller, freshRegtest]);
+  const payment = usePaymentAccountType(
+    showPaymentTypes ? JSON.stringify([form.catalogueRevision, snapshot?.active.networkId]) : undefined,
+    checkActivation
   );
   const close = useCallback(() => {
     lifetime.current.epoch++;
@@ -217,6 +235,7 @@ export function NativeAccounts({
     if (
       !form ||
       busy ||
+      (form.kind === 'create' && !payment.type) ||
       (form.kind === 'remove' &&
         form.accountType === 'Imported' &&
         !removeAcknowledged)
@@ -224,7 +243,7 @@ export function NativeAccounts({
       return;
     const request: NativeAccountRequest =
       form.kind === 'create' || form.kind === 'create-smart'
-        ? { kind: form.kind, label: name.trim() }
+        ? { kind: form.kind === 'create' && showPaymentTypes ? (payment.type === 'ecdsa' ? 'create-legacy' : fresh && freshRegtest && payment.activation === 'active' ? 'create-fresh-p2mr' : 'create') : form.kind, label: name.trim() }
         : form.kind === 'remove'
         ? { kind: 'remove', id: form.id! }
         : { kind: 'rename', id: form.id!, label: name.trim() };
@@ -325,15 +344,19 @@ export function NativeAccounts({
                   )}
                 </View>
                 <Text style={s.kind}>
-                  {account.type === 'Imported' ? t('mobile.accounts.imported')
+                  {account.type === 'Imported' && account.paymentDerivationIndex === undefined ? t('mobile.accounts.imported')
                     : account.type === 'SmartAccount' ? t('mobile.accounts.smart')
                     : account.type === 'Ledger' ? t('mobile.accounts.ledger') : account.type === 'Trezor' ? 'Trezor' : t('mobile.accounts.phrase')}
                 </Text>
-                <Text accessibilityLabel={account.address} style={[s.address, s.listAddress]}>
+                {mayShowAddress(account.address) && <Text accessibilityLabel={account.address} style={[s.address, s.listAddress]}>
                   {account.address.length > 20 ? `${account.address.slice(0, 10)}…${account.address.slice(-6)}` : account.address}
-                </Text>
+                </Text>}
               </IdlePressable>
               <View style={s.actions}>
+                {freshRegtest && account.id === snapshot.active.accountId &&
+                  (account.paymentProfile || (account.type === 'Imported' && p2mrAddressChain(account.address))) &&
+                  <Button title={t('header.refresh')} onPress={() => void run(
+                    {kind: 'refresh-payment', id: account.id}, controller.getContextRevision(), snapshot.revision)} />}
                 <IconButton
                   label={`${t('mobile.accounts.rename')} ${account.label}`}
                   icon="edit"
@@ -392,6 +415,7 @@ export function NativeAccounts({
                 }
                 disabled={
                   busy ||
+                  (form.kind === 'create' && !payment.type) ||
                   (form.kind !== 'remove' && !name.trim()) ||
                   (form.kind === 'remove' &&
                     form.accountType === 'Imported' &&
@@ -419,7 +443,7 @@ export function NativeAccounts({
             />
           ) : form ? (
             <>
-              {!!form.address && (
+              {!!form.address && mayShowAddress(form.address) && (
                 <Card style={s.identity}>
                   <Text style={s.name}>{form.label}</Text>
                   <Text selectable style={s.address}>
@@ -458,10 +482,27 @@ export function NativeAccounts({
               ) : (
                 <>
                   {field(t('mobile.accounts.accountName'), name, setName)}
-                  {form.kind !== 'rename' && (
+                  {showPaymentTypes && <Card style={s.identity}>
+                    <Text style={s.label}>{t('settings.paymentAccountType')}</Text>
+                    {(['p2mr', 'ecdsa'] as const).map(type => {
+                      return <IdlePressable key={type} accessibilityRole="radio"
+                        accessibilityState={{ checked: payment.type === type }}
+                        onPress={() => payment.select(type)} style={s.paymentOption}>
+                        <Text>
+                          {payment.type === type ? '◉' : '○'}  {type === 'p2mr' ? t('settings.p2mrRecommended') : 'ECDSA'}
+                        </Text>
+                      </IdlePressable>;
+                    })}
+                    {freshRegtest && payment.activation === 'active' && payment.type==='p2mr' && <IdlePressable accessibilityRole="checkbox" accessibilityState={{checked:fresh}} onPress={()=>setFresh(!fresh)}><Text>{fresh?'☑':'☐'} Use a fresh random key for short signatures. Export this payment key separately. Your wallet phrase cannot recover it.</Text></IdlePressable>}
+                    {payment.activation !== 'active' && <Text accessibilityLiveRegion="polite" style={styles.muted}>
+                      {t(payment.activation === 'checking' ? 'buttons.loading' :
+                        payment.activation === 'inactive' ? 'settings.p2mrInactive' : 'settings.p2mrAvailabilityUnknown')}
+                    </Text>}
+                  </Card>}
+                  {form.kind !== 'rename' && !(form.kind==='create' && freshRegtest && fresh && payment.type==='p2mr') && (
                     <Notice
-                      title={form.kind === 'create-smart' ? t('mobile.accounts.managed') : t('mobile.accounts.derived')}
-                      body={form.kind === 'create-smart' ? t('mobile.accounts.smartBody') : t('mobile.accounts.derivedBody')}
+                      title={form.kind === 'create' && payment.type === 'p2mr' ? t('mobile.accounts.phrase') : form.kind === 'create-smart' ? t('mobile.accounts.managed') : t('mobile.accounts.derived')}
+                      body={form.kind === 'create' && payment.type === 'p2mr' ? t('settings.createP2MRPaymentAccountDescription') : form.kind === 'create-smart' ? t('mobile.accounts.smartBody') : t('mobile.accounts.derivedBody')}
                     />
                   )}
                 </>
@@ -513,6 +554,7 @@ const s = StyleSheet.create({
   name: { fontSize: 17, fontWeight: '600', flexShrink: 1 },
   selected: { color: colors.green, fontSize: 12 },
   kind: { color: colors.muted, fontSize: 12, lineHeight: 20, marginTop: 6 },
+  paymentOption: { minHeight: 44, justifyContent: 'center' },
   acknowledgement: { paddingVertical: 12 },
   address: { fontSize: 13, lineHeight: 22, color: colors.muted, marginTop: 10 },
   listAddress: { marginTop: 4 },

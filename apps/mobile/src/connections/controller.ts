@@ -1,3 +1,4 @@
+import { p2mrAddressChain, publishedP2MRAccountResponse, publishedP2MRAddress } from '../../../../source/shared/p2mrPublication.ts';
 import { abortable } from '../../../../source/shared/boundedHttp.ts';
 import { EvmTransferReadError } from '../custody/evmFeeContracts.ts';
 import { isAccountCompatibleWithNetwork } from '../../../../source/utils/accountCompatibility.ts';
@@ -718,6 +719,12 @@ export class NativeConnectionsController {
     if (context.network.kind !== 'syscoin' || context.networkId !== network.id || context.network.chainId !== network.chainId || context.network.slip44 !== network.slip44) return failure('CONTEXT_CHANGED');
     return { kind: 'syscoin', chainId: network.chainId, slip44: network.slip44, genesisHash: network.genesisHash };
   }
+  private async assertPaymentPublication(address: string, signal: AbortSignal, check: () => void) {
+    const assertActive = this.host?.syscoin?.assertPaymentPublication;
+    if (!assertActive) return failure('CONTEXT_CHANGED');
+    await assertActive(address, signal, check);
+    check();
+  }
   private accountAnchor(account: ReturnType<NativeConnectionHost['context']>['accounts'][number], scope: DappChainScope): string {
     return scope.kind === 'ethereum' ? account.address : this.host!.syscoin.anchor(account.xpub);
   }
@@ -1073,7 +1080,12 @@ export class NativeConnectionsController {
               failure('CONTEXT_CHANGED');
           };
           guard();
-          const event: DappSessionEvent = prepare();
+          let event: DappSessionEvent = prepare();
+          const address = publishedP2MRAddress(event.params);
+          if (address) {
+            try { await this.assertPaymentPublication(address, new AbortController().signal, guard); }
+            catch { guard(); event = { method: event.method, params: [] }; }
+          }
           const message =
             id === 'pali_accountsChanged'
               ? { name: 'accountsChanged', data: event.params }
@@ -1400,12 +1412,14 @@ export class NativeConnectionsController {
       if (site.isBlacklisted) return failure('BLOCKED_SITE');
       const scope = this.chainScope(context), chain = dappCaipChain(scope), family = dappNamespace(scope);
       const { methods, events } = this.proposalPermissions(proposal, context, account);
+      const anchor = this.accountAnchor(account, scope);
+      if (p2mrAddressChain(anchor)) await this.assertPaymentPublication(anchor, action.signal, guard);
       const session = await this.transport!.approve(
         proposal,
         {
           [family]: {
             chains: [chain],
-            accounts: [`${chain}:${this.accountAnchor(account, scope)}`],
+            accounts: [`${chain}:${anchor}`],
             methods,
             events,
           },
@@ -1684,6 +1698,7 @@ export class NativeConnectionsController {
     signal.addEventListener('abort', revoke, { once: true });
     try {
       const scope = this.chainScope(), anchor = this.accountAnchor(account, scope);
+      if (p2mrAddressChain(anchor)) await this.assertPaymentPublication(anchor, signal, check);
       owner.updating = true;
       await transport.updateSessionAccount(wire.session.binding, wire.id, anchor, signal, check, session => {
         owner.session = session; connection.session = session;
@@ -1979,6 +1994,11 @@ export class NativeConnectionsController {
         const check = () => { sessionCheck(); const current = this.host!.context();
           if (this.options.source.getSnapshot().phase !== 'ready' || this.options.source.getSnapshot().revision !== revision || connection.engine.get(origin) !== sysGrant || !current.unlocked || JSON.stringify(this.host!.syscoin.registration()) !== registration || !current.accounts.some(value => value.id === account.id && value.xpub === account.xpub)) failure('CONTEXT_CHANGED');
         };
+        if (p2mrAddressChain(account.address)) {
+          try { await this.assertPaymentPublication(account.address, new AbortController().signal, check); }
+          catch { check(); return await respond(wire.method === 'wallet_getPermissions' ? { result: [] } :
+            { error: { code: 4100, message: 'Payment address is unavailable on this network' } }, check); }
+        }
         return await respond({ result: projectDappPermissions(origin, account.address, sysGrant.date, undefined) }, check);
       }
       const context = this.host!.controls.context(), revision = this.options.source.getSnapshot().revision;
@@ -2030,6 +2050,8 @@ export class NativeConnectionsController {
       const result = typeof request === 'string' ? await this.host!.walletReads!.read(request, account, lifetime.signal, check)
         : isDappSyscoinRead(request.method) ? await this.host!.syscoin.read(request as ReturnType<typeof normalizeDappSyscoinRead>, account, lifetime.signal, check)
         : await this.host!.reads.read(request as ReturnType<typeof normalizeDappRpcRequest>, lifetime.signal, check); check();
+      const paymentAddress = publishedP2MRAccountResponse(wire.method, result);
+      if (paymentAddress) await this.assertPaymentPublication(paymentAddress, lifetime.signal, check);
       await respond({ result }, check);
     } catch (cause) {
       check();

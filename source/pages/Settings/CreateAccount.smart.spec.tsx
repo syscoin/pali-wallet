@@ -277,3 +277,144 @@ describe('smart-account creation from the hub', () => {
     expect(screen.getByRole('dialog')).toBeDefined();
   });
 });
+
+describe('Syscoin payment account selection', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockChanging = false;
+    mockLocation = { state: {} };
+    mockState = {
+      vault: {
+        activeNetwork: {
+          kind: INetworkType.Syscoin,
+          chainId: 57,
+          slip44: 57,
+          url: 'https://one.example',
+        },
+      },
+    };
+  });
+
+  it('only selects fresh, separately backed-up custody on explicit regtest opt-in', async () => {
+    const old = process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
+    process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = '1';
+    try {
+      mockState.vault.activeNetwork = {
+        kind: INetworkType.Syscoin,
+        chainId: 31337,
+        slip44: 1,
+        url: 'http://127.0.0.1',
+      };
+      mockEmitter.mockImplementation(async ([, action]) =>
+        action === 'getP2MRPaymentActive' ? true : { address: newAddress }
+      );
+      render(<CreateAccount />);
+      const option = await screen.findByRole('checkbox', {
+        name: 'privatePayment.freshWarning',
+      });
+      expect((option as HTMLInputElement).checked).toBe(false);
+      fireEvent.click(option);
+      submit();
+      await waitFor(() =>
+        expect(mockEmitter).toHaveBeenCalledWith(
+          ['wallet', 'createP2MRPaymentAccount'],
+          [undefined, true]
+        )
+      );
+    } finally {
+      if (old === undefined)
+        delete process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
+      else process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = old;
+    }
+  });
+  it.each([
+    [true, false, 'createAccount'],
+    [true, true, 'createAccount'],
+    [false, false, 'createAccount'],
+  ] as const)(
+    'uses the standard Create button with activation=%s, manual ECDSA=%s',
+    async (active, pickEcdsa, method) => {
+      mockEmitter.mockImplementation(async ([, action]) =>
+        action === 'getP2MRPaymentActive' ? active : { address: newAddress }
+      );
+      render(<CreateAccount />);
+      const pq = screen.getByRole('radio', {
+        name: 'settings.p2mrRecommended',
+      }) as HTMLInputElement;
+      const classic = screen.getByRole('radio', {
+        name: 'ECDSA',
+      }) as HTMLInputElement;
+      await waitFor(() => expect(pq.checked).toBe(true));
+      expect(pq.disabled).toBe(false);
+      expect(
+        screen.queryByRole('button', {
+          name: 'settings.createP2MRPaymentAccount',
+        })
+      ).toBeNull();
+      if (pickEcdsa) fireEvent.click(classic);
+      submit();
+      await waitFor(() =>
+        expect(mockEmitter).toHaveBeenCalledWith(
+          ['wallet', method],
+          pickEcdsa ? [undefined, 'HDAccount', true] : [undefined]
+        )
+      );
+    }
+  );
+
+  it('keeps HD as the default when a replaced endpoint cannot verify activation', async () => {
+    const old = process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
+    process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = '1';
+    try {
+      Object.assign(mockState.vault.activeNetwork, {
+        chainId: 31337,
+        slip44: 1,
+      });
+      let first!: (value: boolean) => void;
+      mockEmitter
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              first = resolve;
+            })
+        )
+        .mockRejectedValueOnce(new Error('Blockbook unavailable'))
+        .mockResolvedValue({ address: newAddress });
+      const view = render(<CreateAccount />);
+      expect(mockEmitter).toHaveBeenCalledTimes(1);
+      mockState.vault.activeNetwork.url = 'https://two.example';
+      view.rerender(<CreateAccount />);
+      await act(async () => {
+        first(true);
+      });
+      expect(screen.getByRole('status').textContent).toBe(
+        'settings.p2mrAvailabilityUnknown'
+      );
+      expect(
+        (
+          screen.getByRole('button', {
+            name: 'buttons.create',
+          }) as HTMLButtonElement
+        ).disabled
+      ).toBe(false);
+      expect(
+        (
+          screen.getByRole('radio', {
+            name: 'settings.p2mrRecommended',
+          }) as HTMLInputElement
+        ).checked
+      ).toBe(true);
+      submit();
+      await waitFor(() =>
+        expect(mockEmitter).toHaveBeenCalledWith(
+          ['wallet', 'createAccount'],
+          [undefined]
+        )
+      );
+    } finally {
+      if (old === undefined)
+        delete process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
+      else process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = old;
+    }
+  });
+});

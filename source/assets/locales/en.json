@@ -1,4 +1,19 @@
 {
+  "privatePayment": {
+    "title": "Private zkSYS payments",
+    "freshWarning": "Use a fresh random key for short signatures. Export this payment key separately. Your wallet phrase cannot recover it.",
+    "sender": "Sender {{sender}}",
+    "backup": "Encrypted backup",
+    "review": "Review private payment",
+    "replacement": "A signed payment already uses this rotation. Either transaction could seal. Pending IDs: {{ids}}",
+    "earlier": "Earlier signed ID · {{id}}",
+    "pending": "Submitted {{id}} · Awaiting a sealed receipt",
+    "sealed": "Action {{action}} · Rotation {{rotation}} · Fee {{fee}} · Transaction {{id}} · {{location}}",
+    "succeeded": "succeeded",
+    "reverted": "reverted",
+    "block": "Block {{hash}}",
+    "root": "Root {{hash}}"
+  },
   "secretQr": {
     "cameraPermission": "Allow camera access in Settings. Reopen Scan QR in Pali if it closes.",
     "show": "Show QR",
@@ -681,6 +696,16 @@
     "balanceUnavailable": "Balance unavailable"
   },
   "settings": {
+    "paymentAccountType": "Account type",
+    "p2mrRecommended": "P2MR (recommended)",
+    "p2mrInactive": "P2MR payments are not active on this network yet.",
+    "legacySyscoinAccountIndex": "To recover an existing ECDSA account, enter its derivation index (first account: 0). Leave blank to create a new one.",
+    "p2mrAvailabilityUnknown": "Pali could not verify P2MR activation. You can create the HD account now. Receiving and sending require verified activation.",
+    "regtestShrincsFeeBasis": "The quoted fee assumes a full-size signature. A short signature pays the same fee at a higher rate per virtual byte.",
+    "p2mrSigningConsent": "Approving this transaction authorizes Pali to sign locally with your P2MR payment key (SLH-DSA).",
+    "createP2MRPaymentAccount": "Create P2MR payment account",
+    "createP2MRPaymentAccountDescription": "Restore this payment account by adding it again on the same network in the same order. For randomly generated phrases, quantum search takes roughly 2^64 guesses with 12 words or 2^128 with 24.",
+    "p2mrPaymentPreview": "P2MR payment address on {{network}}: {{address}}",
     "clearUtxoActivity": "Clear activity",
     "clearUtxoActivityWarning": "Clear saved activity and release local input reservations for {{account}} on {{network}}? Activity will reload from Blockbook. Pending transactions can still confirm.",
     "clearUtxoActivitySuccess": "Saved activity cleared.",
@@ -1590,6 +1615,10 @@
     "feeHelp": "Authorizes the network-fee inputs for this operation. The site submits the signed transaction.",
     "feeChanges": "Authorized changes",
     "managementFields": {
+      "ownerAddress": "Owner address",
+      "votingAddress": "Voting address",
+      "collateralAddress": "Collateral address",
+      "ownerSuccessorMode": "Owner key rotation",
       "action": "Action",
       "childKeyCommitment": "Child key commitment",
       "collateralSatoshis": "Collateral (satoshis)",
@@ -1622,6 +1651,7 @@
     "importSentryKey": "Import Sentry key",
     "trustedDataService": "Trusted data service",
     "noSentryKeysImportedOnThisNetwork": "No Sentry keys imported on this network.",
+    "ownerMaster": "Core owner master (dumppqkey / hex)",
     "copyPublicKey": "Copy public key",
     "removeLocalKey": "Remove local key",
     "protectedCollateral": "Protected collateral",

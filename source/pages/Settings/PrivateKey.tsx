@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 
+import { isMnemonicPaymentAccount } from '../../wallet/accountRecords';
 import { FiExternalLink as ExternalLinkIcon } from 'components/Icon/Icon';
 import { Card, CopyCard, ValidatedPasswordInput } from 'components/index';
 import { SecretCopyButton } from 'components/SecretCopyButton';
@@ -27,6 +28,8 @@ const PrivateKeyView = () => {
   const isBitcoinBased = useSelector(
     (state: RootState) => state.vault.isBitcoinBased
   );
+  const mnemonicPayment =
+    !!activeAccount && isMnemonicPaymentAccount(activeAccount);
   const isHardwareAccount =
     activeAccountMeta.type === KeyringAccountType.Ledger ||
     activeAccountMeta.type === KeyringAccountType.Trezor ||
@@ -42,7 +45,8 @@ const PrivateKeyView = () => {
     activeAccountMeta.type === KeyringAccountType.Imported &&
     (!isBitcoinBased || activeAccount?.xpub === activeAccount?.address);
   const isPublicDescriptor =
-    isWatchOnlyAccount && /^[a-z_]+\s*\(/i.test(activeAccount?.xpub || '');
+    !!activeAccount?.xpub?.startsWith('p2mrw1:') ||
+    (isWatchOnlyAccount && /^[a-z_]+\s*\(/i.test(activeAccount?.xpub || ''));
 
   const { useCopyClipboard, alert } = useUtils();
 
@@ -123,7 +127,7 @@ const PrivateKeyView = () => {
         </Card>
       )}
 
-      {(isBitcoinBased || isWatchOnlyAccount) && (
+      {value && (isBitcoinBased || isWatchOnlyAccount) && (
         <CopyCard
           className="my-4 w-full md:max-w-md"
           onClick={copyPublicIdentifier}
@@ -139,7 +143,11 @@ const PrivateKeyView = () => {
         </CopyCard>
       )}
 
-      {isHardwareAccount ? (
+      {mnemonicPayment ? (
+        <Card type="info" className="my-4">
+          <p>{t('mobile.accounts.derivedBody')}</p>
+        </Card>
+      ) : isHardwareAccount ? (
         <Card type="info" className="my-4">
           <p>{t('settings.hardwareWalletPrivateKeyUnavailable')}</p>
         </Card>
@@ -170,7 +178,7 @@ const PrivateKeyView = () => {
         </Form>
       )}
 
-      {!isHardwareAccount && !isWatchOnlyAccount && (
+      {!mnemonicPayment && !isHardwareAccount && !isWatchOnlyAccount && (
         <>
           {/* Copy exports only the current authenticated, visibly revealed key. */}
           <div className="w-full md:max-w-md bg-bkg-4 border border-bkg-4 p-4 text-xs rounded-lg">
@@ -228,21 +236,23 @@ const PrivateKeyView = () => {
         </>
       )}
 
-      {isBitcoinBased && (
-        <div className="w-full flex items-center justify-center text-brand-white hover:text-brand-deepPink100 my-6">
-          <a
-            href={explorerLink}
-            target="_blank"
-            className="flex items-center justify-center gap-x-2"
-            rel="noreferrer"
-          >
-            <ExternalLinkIcon size={16} />
-            <span className="font-normal font-poppins underline text-sm">
-              {t('settings.seeOnExplorer')}
-            </span>
-          </a>
-        </div>
-      )}
+      {isBitcoinBased &&
+        value &&
+        !activeAccount?.xpub?.startsWith('p2mrw1:') && (
+          <div className="w-full flex items-center justify-center text-brand-white hover:text-brand-deepPink100 my-6">
+            <a
+              href={explorerLink}
+              target="_blank"
+              className="flex items-center justify-center gap-x-2"
+              rel="noreferrer"
+            >
+              <ExternalLinkIcon size={16} />
+              <span className="font-normal font-poppins underline text-sm">
+                {t('settings.seeOnExplorer')}
+              </span>
+            </a>
+          </div>
+        )}
     </>
   );
 };

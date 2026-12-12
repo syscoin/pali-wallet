@@ -10,6 +10,7 @@ import {
   isDappWalletControlMethod,
   normalizeDappWalletControl,
 } from '../../../../shared/dappWalletControl.ts';
+import { publishedP2MRAccountResponse } from '../../../../shared/p2mrPublication';
 import {
   isSmartAccountModuleRequestMethod,
   normalizeSmartAccountModuleRequest,
@@ -195,6 +196,22 @@ export const methodRequest = async (
   try {
     // Execute the request through the pipeline
     const result = await pipeline.execute(context);
+    const address = publishedP2MRAccountResponse(data.method, result);
+    if (address) {
+      const { dapp, wallet } = getController();
+      const assertCurrent = dapp.captureApproval(host);
+      if (
+        dapp.getAccount(host)?.address !== address ||
+        !(await wallet.getP2MRPaymentActive(address)) ||
+        requestContext?.signal?.aborted ||
+        dapp.getAccount(host)?.address !== address
+      ) {
+        throw ethErrors.provider.unauthorized(
+          'Payment address is unavailable on this network'
+        );
+      }
+      assertCurrent();
+    }
     return result;
   } catch (error) {
     // Ensure errors are properly cleaned

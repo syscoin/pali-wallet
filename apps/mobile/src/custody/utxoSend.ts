@@ -70,6 +70,7 @@ type QuotedAmount =
 export type NativeUtxoReplacement = Readonly<{ txid: string; mode: UtxoReplacementKind }>;
 
 export type NativeUtxoReview = Readonly<{
+  signsP2MRInputs?: true;
   transactionOptions: UtxoTransactionOptions;
   assetDisplay?: NativeUtxoAsset;
   feeSatoshis: string;
@@ -88,6 +89,7 @@ export function createNativeUtxoSend(
   getAddress: IKeyringManager['getAddress'],
   collateral: ReturnType<typeof createNativeSentryCollateral> | null,
   authorization: Readonly<{
+    withPaymentWatchPages?<T>(work: () => Promise<T>, signal: AbortSignal, guard: () => void): Promise<T>;
     authorize(credential: NativeOperationCredential, input: Parameters<ISyscoinTransactions['signPSBT']>[0], assertCurrent: () => void): Promise<NativeOperationAuthorization>;
     sign(
       receipt: NativeOperationAuthorization,
@@ -124,6 +126,8 @@ export function createNativeUtxoSend(
     binding: Pick<Prepared, 'psbt' | 'review'> & {
       bindSigned(signed: Parameters<Prepared['bindSigned']>[0]): Pick<ReturnType<Prepared['bindSigned']>, 'record'>;
     };
+    usesP2MRPayment?: boolean;
+    paymentWatchPages?: string[];
     predecessor?: UtxoRetainedSubmission;
   };
   let review: Review | undefined;
@@ -388,7 +392,7 @@ export function createNativeUtxoSend(
           const rate = feeChoice.kind === 'automatic' || feeChoice.kind === 'medium' ? undefined
             : chooseUtxoFeeRate(feeChoice.kind === 'custom' ? 1e-8 : await readPublicSyscoinFee(scope.network.url, read), feeChoice);
           check();
-          const result = await sdk.getEstimateSysTransactionFee(
+          const quote = () => sdk.getEstimateSysTransactionFee(
             {
               amount: amount.builderAmount,
               ...(rate === undefined ? {} : { feeRate: rate }),
@@ -406,7 +410,10 @@ export function createNativeUtxoSend(
               ...(nativeSweep ? { nativeSweep: true, isMax: true } : {}),
             },
             read
-          ).catch(error => {
+          );
+          const result = await (authorization.withPaymentWatchPages
+            ? authorization.withPaymentWatchPages(quote, read.signal, check)
+            : quote()).catch(error => {
             check();
             if (amount.kind !== 'native') throw error;
             throw classifyUtxoQuoteFundingError(error, journal, nativeSweep ? undefined : {
@@ -447,6 +454,8 @@ export function createNativeUtxoSend(
             {
               assertCurrent: check,
               onFundingProgress,
+              assertP2MRPaymentActive: read.assertP2MRPaymentActive,
+              ownsPaymentScript: read.ownsPaymentScript,
               fetchPreviousTransaction: (txid) =>
                 syscoinUtils.fetchBackendRawTx(scope.network.url, txid, read),
             }
@@ -455,12 +464,13 @@ export function createNativeUtxoSend(
           await assertUnprotected(binding.review.outpoints,check);
           assertUtxoBuilderFee(result.fee, binding.review.feeSatoshis);
           const view = Object.freeze({
+            ...(binding.signsP2MRInputs && { signsP2MRInputs: true as const }),
             transactionOptions: reviewUtxoTransactionOptions(binding.rbf, amount.kind === 'spt', rbf),
             feeSatoshis: binding.review.feeSatoshis,
             outputs: binding.review.outputs,
             ...(amount.kind === 'spt' ? { assetDisplay: amount.asset } : {}),
           });
-          review = { expires, binding, view };
+          review = { expires, binding, view, usesP2MRPayment: binding.usesP2MRPayment, paymentWatchPages: read.paymentWatchPages() };
           return view;
         } catch (error) {
           check();
@@ -487,6 +497,7 @@ export function createNativeUtxoSend(
           try {
             await assertUnprotected(selected.binding.review.outpoints,check);
             const read = await ownedRead(check);
+            for (const page of selected.paymentWatchPages ?? []) read.authorizeP2MRWatchPage(page);
             if (selected.predecessor) {
               const predecessor = selected.predecessor;
               await observePending(predecessor.txid, read.signal, check);
@@ -497,6 +508,10 @@ export function createNativeUtxoSend(
               await read.assertReviewedInputsAvailable(
                 selected.binding.review.outpoints
               );
+            }
+            if (selected.usesP2MRPayment) {
+              await read.assertP2MRPaymentActive(scope.network.genesisHash);
+              check();
             }
             const signed = await authorization.sign(receipt,
               { psbt: selected.binding.psbt },

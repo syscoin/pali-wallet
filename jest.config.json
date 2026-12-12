@@ -13,17 +13,19 @@
     "^.+\\.(js|jsx|mjs|cjs|ts|tsx)$": [
       "ts-jest",
       {
-        "isolatedModules": true
+        "isolatedModules": true,
+        "tsconfig": { "target": "ES2020" }
       }
     ]
   },
   "transformIgnorePatterns": [
-    "node_modules/(?!(@sidhujag/sysweb3-utils|@sidhujag/sysweb3-network|@sidhujag/sysweb3-core|@sidhujag/sysweb3-keyring|axios|syscoin/|uint8array-tools/|(?:[^/]+/)+node_modules/uint8array-tools/|@ant-design/colors/))"
+    "node_modules/(?!(@sidhujag/sysweb3-sentry|@scure/base/|@noble/(?:hashes|post-quantum|curves)/|(?:[^/]+/)+node_modules/(?:@scure/base|@noble/(?:hashes|post-quantum|curves))/|@sidhujag/sysweb3-utils|@sidhujag/sysweb3-network|@sidhujag/sysweb3-core|@sidhujag/sysweb3-keyring|axios|syscoin/|uint8array-tools/|(?:[^/]+/)+node_modules/uint8array-tools/|@ant-design/colors/))"
   ],
   "testTimeout": 30000,
   "testRegex": "(/__tests__/.*|(\\.|/)(test|spec))\\.[jt]sx?$",
   "setupFilesAfterEnv": ["./jest.setup.js", "./tests/assets/setupMocks.ts"],
   "moduleNameMapper": {
+    "^@sidhujag/sysweb3-sentry/p2mr$": "<rootDir>/node_modules/@sidhujag/sysweb3-sentry/dist/p2mr.js",
     "^tests/(.*)$": "<rootDir>/tests/$1",
     "^assets/(.*\\.json)\\?notificationMessages$": "<rootDir>/source/assets/$1",
     "^assets/(.*\\.json)\\?baseMessages$": "<rootDir>/source/assets/$1",

@@ -1,5 +1,5 @@
+import type { SentryAuthorityKey } from './sentryKeyVault.ts';
 import type {
-  SentryAuthorityKey,
   SentryAuthorityRole,
   SentryAuthorityScheme,
   SentryManagementRequest,
@@ -18,6 +18,37 @@ import type {
 } from '@sidhujag/sysweb3-sentry';
 
 export type SentryCryptoJob =
+  | {
+      digest: string;
+      domain?: 'private-zksys';
+      publicKey: string;
+      signature: string;
+      type: 'verifyRegtestShrincsPayment';
+    }
+  | {
+      domain?: 'private-zksys';
+      secretKey: string;
+      type: 'deriveRegtestShrincsPayment';
+    }
+  | {
+      digest: string;
+      domain?: 'private-zksys';
+      secretKey: string;
+      type: 'signRegtestShrincsPayment';
+    }
+  | { digest: string; secretKey: string; type: 'signPayment' }
+  | {
+      genesisHash: string;
+      scheme?: 'shrincs-sha256';
+      secretKey: string;
+      type: 'importOwnerMaster';
+    }
+  | {
+      path?: { keyVersion: number; nonce: string; proTxHash: string };
+      scheme?: 'shrincs-sha256';
+      secretKey: string;
+      type: 'deriveOwner';
+    }
   | {
       context: SentryManagementContext;
       request: SentryOperationRequest | SentryManagementRequest;
@@ -58,6 +89,9 @@ export type SentryCryptoJob =
     };
 
 export type SentryCryptoResult =
+  | { verified: boolean }
+  | { publicKey: string }
+  | { signature: string }
   | SentryAuthorityKey
   | SentryOperationResponse
   | SentryManagementResponse
@@ -67,6 +101,35 @@ export type SentryCryptoResult =
   | SentryOperationReview
   | SentryManagementReview
   | Array<{ compressed: string; publicKey: string; uncompressed: string }>;
+
+// A block has at most 1,000,000 non-witness bytes. The wallet sends only the
+// non-witness serialization of a separate, registered collateral transaction.
+export const MAX_SENTRY_COLLATERAL_HEX_LENGTH = 2_000_000;
+export const SENTRY_JOB_BYTES = 4 * 1024 * 1024;
+export function sentryCollateralJobAllowance(job: SentryCryptoJob): number {
+  if (
+    job.type !== 'verifyFee' &&
+    job.type !== 'reviewOperation' &&
+    job.type !== 'signManagement'
+  )
+    return 0;
+  const operation = job.request?.operation;
+  if (
+    operation !== 'register' &&
+    operation !== 'updateRegistrar' &&
+    operation !== 'registerOperator' &&
+    operation !== 'rotateOperator'
+  )
+    return 0;
+  const raw =
+    operation === 'register'
+      ? job.context?.registration?.collateralTransactionHex
+      : job.context?.registeredCollateralTransactionHex;
+  return typeof raw === 'string' &&
+    raw.length <= MAX_SENTRY_COLLATERAL_HEX_LENGTH
+    ? raw.length
+    : 0;
+}
 
 export type RunSentryCrypto = <T extends SentryCryptoResult>(
   job: SentryCryptoJob,

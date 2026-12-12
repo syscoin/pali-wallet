@@ -9,7 +9,7 @@ import { allowsPrivateAuthenticationInterruption } from './privateAuthentication
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { importedKeyIdentity, isUtxoAccountPrivateKey, normalizeImportedKey, normalizeUtxoImport, type NativeImportView } from '../custody/importedAccounts';
+import { isP2MRPaymentBackup, importedKeyIdentity, isUtxoAccountPrivateKey, normalizeImportedKey, normalizeUtxoImport, type NativeImportView } from '../custody/importedAccounts';
 import { UTXO_IMPORT_LABELS, UTXO_IMPORT_TYPES, type UtxoImportAddressType } from '../core/utxoAddresses';
 import { Button, Card, colors, Header, Notice, Screen, styles, Text } from '../ui';
 
@@ -19,6 +19,7 @@ type Props = {
   catalogueRevision: number;
   networkLabel: string;
   utxo: boolean;
+  p2mrAvailable?: boolean;
   utxoAddressTypes?: readonly UtxoImportAddressType[];
   onImported(): void;
   onBack(): void;
@@ -40,7 +41,7 @@ function failure(cause: unknown, t: TFunction, invalidInput = t('mobile.importAc
 }
 
 /** Secrets remain inside this protected form and its private submit call. */
-export function NativeImport({ imports, contextRevision, catalogueRevision, networkLabel, utxo, utxoAddressTypes = UTXO_IMPORT_TYPES, onImported, onBack, onSubmitStart, onSubmitEnd }: Props) {
+export function NativeImport({ imports, contextRevision, catalogueRevision, networkLabel, utxo, p2mrAvailable, utxoAddressTypes = UTXO_IMPORT_TYPES, onImported, onBack, onSubmitStart, onSubmitEnd }: Props) {
   const { t } = useNativeTranslation();
   const [scanning, setScanning] = useState(false);
   const [privateKey, setPrivateKey] = useState('');
@@ -51,7 +52,8 @@ export function NativeImport({ imports, contextRevision, catalogueRevision, netw
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const extended = utxo && isUtxoAccountPrivateKey(privateKey.trim());
-  const wifOptions = utxo && !extended ? { utxoAddressType } : {};
+  const paymentKey = utxo && (privateKey.startsWith('syspqkey1:') || privateKey.startsWith('sysshrincsdev1:'));
+  const wifOptions = utxo && !extended && !paymentKey ? { utxoAddressType } : {};
   const scope = useRef(Object.freeze({ contextRevision, catalogueRevision }));
   const lifetime = useRef<{ mounted: boolean; request: number; working: boolean; abort: AbortController | null; authentication: NativePrivateAuthenticationScope | null }>({ mounted: false, request: 0, working: false, abort: null, authentication: null });
   const latestBack = useRef(onBack);
@@ -165,7 +167,7 @@ export function NativeImport({ imports, contextRevision, catalogueRevision, netw
         {address ? <>
           <Card style={s.identity}><Text style={s.label}>{name.trim()}</Text><Text style={s.address}>{address}</Text></Card>
           <Text style={styles.muted}>{utxo
-            ? t('mobile.importAccount.checkUtxo', { addressType: UTXO_IMPORT_LABELS[extended ? 'p2wpkh' : utxoAddressType], network: networkLabel })
+            ? t('mobile.importAccount.checkUtxo', { addressType: isP2MRPaymentBackup(privateKey) ? 'P2MR' : UTXO_IMPORT_LABELS[extended ? 'p2wpkh' : utxoAddressType], network: networkLabel })
             : t('mobile.importAccount.checkEvm')}</Text>
           {utxo && <Notice title={t('mobile.importAccount.backupTitle')} body={t('mobile.importAccount.backupBody')} tone="amber" />}
           <IdlePressable accessibilityRole="checkbox" accessibilityState={{ checked: acknowledged, disabled: busy }} aria-checked={acknowledged} accessibilityLabel={t('mobile.importAccount.backupAcknowledgement')}
@@ -178,10 +180,10 @@ export function NativeImport({ imports, contextRevision, catalogueRevision, netw
           <View style={s.field}><Text style={s.label}>{t('mobile.accounts.accountName')}</Text><IdleTextInput accessibilityLabel={t('mobile.accounts.accountName')} value={name} onChangeText={setName}
             editable={!busy} maxLength={64} autoCorrect={false} autoComplete="off" style={s.input} /></View>
           <View style={s.field}><Text style={s.label}>{utxo ? t('mobile.importAccount.utxoKey') : t('mobile.importAccount.evmKey')}</Text><IdleTextInput accessibilityLabel={utxo ? t('mobile.importAccount.utxoKey') : t('mobile.importAccount.evmKey')} value={privateKey} onChangeText={setPrivateKey}
-            editable={!busy} secureTextEntry maxLength={utxo ? 128 : 1024} autoCapitalize="none" autoCorrect={false} spellCheck={false} autoComplete="off"
+            editable={!busy} secureTextEntry maxLength={utxo ? 224 : 1024} autoCapitalize="none" autoCorrect={false} spellCheck={false} autoComplete="off"
             textContentType="none" importantForAutofill="noExcludeDescendants" style={s.input} /></View>
           <SecretScanButton disabled={busy} onPress={() => { setPrivateKey(''); setScanning(true); }} />
-          {utxo && !extended && <View style={s.field}>
+          {utxo && !extended && !paymentKey && <View style={s.field}>
             <Text style={s.label}>{t('mobile.importAccount.addressType')}</Text>
             <View style={s.addressTypes}>{utxoAddressTypes.map((type) => (
               <IdlePressable key={type} accessibilityRole="radio" accessibilityState={{ checked: type === utxoAddressType, disabled: busy }}
@@ -192,7 +194,7 @@ export function NativeImport({ imports, contextRevision, catalogueRevision, netw
             ))}</View>
           </View>}
           <Text style={styles.muted}>{utxo
-            ? t('mobile.importAccount.utxoHint')
+            ? [t('mobile.importAccount.utxoHint'), p2mrAvailable && 'P2MR'].filter(Boolean).join(' ')
             : t('mobile.importAccount.evmHint')}</Text>
         </>}
         {busy && <ActivityIndicator accessibilityLabel={address ? t('mobile.importAccount.importing') : t('mobile.importAccount.checking')} color={colors.pink} />}

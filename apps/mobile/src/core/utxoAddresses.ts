@@ -1,4 +1,5 @@
 import { utils as syscoinUtils } from 'syscoinjs-lib';
+import { isP2MRPaymentRegistration } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { supportsUtxoSoftwareSpend } from '../../../../source/shared/utxoSoftwareCustody.ts';
 import { resolveUtxoNetwork, supportsUtxoSoftwareCustody, type UtxoNetwork, type UtxoNetworkId } from './utxoNetworks.ts';
 
@@ -17,12 +18,20 @@ export function normalizeUtxoAddress(value: unknown, scope: UtxoNetworkId | Utxo
   } catch { throw new Error('Enter a valid public address for the selected network'); }
 }
 
+export function isP2MRPaymentAddress(address: string, network: UtxoNetwork): boolean {
+  if (!isP2MRPaymentRegistration(network)) return false;
+  try {
+    const decoded = syscoinUtils.bitcoinjs.address.fromBech32(address);
+    return decoded.prefix === network.addressNetwork.bech32 && decoded.version === 2 && decoded.data.length === 32;
+  } catch { return false; }
+}
+
 /** A new receive or send must only use a script the software wallet supports. */
 export function canUseUtxoCustodyAddress(address: string, network: UtxoNetwork): boolean {
   if (!supportsUtxoSoftwareCustody(network)) return false;
   try {
     const script = syscoinUtils.bitcoinjs.address.toOutputScript(address, network.addressNetwork);
-    return supportsUtxoSoftwareSpend(network, [script]);
+    return isP2MRPaymentAddress(address, network) || supportsUtxoSoftwareSpend(network, [script]);
   } catch { return false; }
 }
 

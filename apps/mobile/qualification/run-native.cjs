@@ -499,7 +499,8 @@ async function android() {
   const reports = [];
   for (const { scenario, wordCount } of custodyCases) {
     const label = wordCount === 24 ? 'generate-24' : scenario;
-    const wordQuery = wordCount === 24 ? '&wordCount=24' : '';
+    // Exercise explicit 12-word creation and the wallet's default 24-word creation.
+    const wordQuery = wordCount === 12 ? '&wordCount=12' : '';
     run('adb', ['uninstall', PACKAGE], true); // Dedicated test package only.
     try {
       run('adb', ['install', artifact]);

@@ -56,6 +56,7 @@ export type NativeConnectionAccount = Readonly<{
   type: 'HDAccount' | 'Imported' | 'SmartAccount' | 'Ledger' | 'Trezor';
   address: string;
   xpub: string;
+  paymentCommitment?: string;
   label: string;
 }>;
 

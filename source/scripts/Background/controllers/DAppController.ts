@@ -1,3 +1,4 @@
+import { publishedP2MRAddress } from '../../../shared/p2mrPublication';
 import {
   createDappSessions,
   type DappSessionEvent,
@@ -34,7 +35,11 @@ const dispatchPropertyChange = async (id: string) => {
 };
 
 /** Browser discovery and document attestation are transport responsibilities. */
-const resolveDelivery = async (origin: string, id: string) => {
+const resolveDelivery = async (
+  origin: string,
+  id: string,
+  paymentActive?: (address: string) => Promise<boolean>
+) => {
   if (!chrome.tabs || !chrome.scripting || !chrome.runtime?.id) return null;
   const tabs = await new Promise<chrome.tabs.Tab[]>((resolve) => {
     chrome.tabs.query({ url: `${origin}/*` }, (result) => {
@@ -49,10 +54,25 @@ const resolveDelivery = async (origin: string, id: string) => {
   if (targets.length === 0) return null;
   return async (prepare: () => DappSessionEvent, isCurrent: () => boolean) => {
     if (!isCurrent()) return;
+    const address = publishedP2MRAddress(prepare().params);
+    const active =
+      !address || (await paymentActive?.(address).catch(() => false));
     await Promise.allSettled(
       targets.map(async (tab) => {
         if (!isCurrent() || !tab.id) return;
-        const event = prepare();
+        let event = prepare();
+        const currentAddress = publishedP2MRAddress(event.params);
+        if (currentAddress && currentAddress !== address) return;
+        if (currentAddress && !active) {
+          event = {
+            method: event.method,
+            params: Array.isArray(event.params)
+              ? []
+              : typeof event.params === 'string'
+              ? null
+              : { isUnlocked: true, accounts: [], xpub: null },
+          };
+        }
         await chrome.scripting.executeScript({
           target: { tabId: tab.id },
           world: 'ISOLATED',
@@ -76,7 +96,8 @@ const resolveDelivery = async (origin: string, id: string) => {
 /** The extension adapter supplies public state and browser transport to one shared owner. */
 const DAppController = (
   isWalletUnlocked: () => boolean,
-  getWalletStateGeneration: () => number
+  getWalletStateGeneration: () => number,
+  paymentActive?: (address: string) => Promise<boolean>
 ): IDAppController => {
   if (
     typeof isWalletUnlocked !== 'function' ||
@@ -104,7 +125,7 @@ const DAppController = (
       isAccountCompatibleWithNetwork(account, type, network) &&
       canPublishAccountAddress(account, type, network.chainId),
     permissions: dappPermissionPort,
-    resolveDelivery,
+    resolveDelivery: (origin, id) => resolveDelivery(origin, id, paymentActive),
     providerAvailability: dispatchPropertyChange,
     notifyConnection: (origin, connected) =>
       notificationManager.notifyDappConnection(origin, connected),

@@ -47,6 +47,7 @@ import {
   ICustomApprovedAllowanceAmount,
 } from 'types/transactions';
 import {
+  declineEvmApproval,
   TRANSACTION_APPROVAL_EXPIRED,
   TRANSACTION_APPROVAL_LOADING,
 } from 'utils/approvalClient';
@@ -1257,6 +1258,10 @@ export const SendTransaction = () => {
       !['ready', 'outcome-unknown'].includes(approvalActionRef.current)
     )
       return;
+    const explicitlyDeclined =
+      isExternal &&
+      approvalActionRef.current === 'ready' &&
+      initialReviewError !== 'app.approvalExpired';
     invalidatePendingClose();
     const generation = closeGenerationRef.current;
     approvalActionRef.current = 'dismissed';
@@ -1270,8 +1275,12 @@ export const SendTransaction = () => {
       );
     } finally {
       if (mountedRef.current && generation === closeGenerationRef.current) {
-        if (isExternal) window.close();
-        else navigate('/home');
+        if (isExternal) {
+          if (explicitlyDeclined)
+            await declineEvmApproval(`${eventName}.${host}`);
+          if (mountedRef.current && generation === closeGenerationRef.current)
+            window.close();
+        } else navigate('/home');
       }
     }
   };

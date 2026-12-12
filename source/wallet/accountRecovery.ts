@@ -1,21 +1,38 @@
 import { getNetworkConfig } from '@sidhujag/sysweb3-network';
+import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
 
+import {
+  p2mrPaymentNetwork,
+  p2mrPaymentParameters,
+} from '../shared/p2mrPaymentAddress.ts';
 import { isStrongWalletPassword } from '../shared/passwordPolicy.ts';
 
 import type { AccountRecords, AccountRecordSelection } from './accountRecords';
+import {
+  isMnemonicPaymentAccount,
+  isPendingShrincsAccount,
+} from './accountRecords.ts';
 import {
   assertImportedRecoveryAccount,
   readImportedRecoverySecret,
   snapshotImportedRecoveryEntry,
   type ImportedRecoveryEntry,
 } from './importedAccountRecovery.ts';
-import type { KeyringAccountType, INetwork } from '../types/network';
+import type {
+  IKeyringAccountState,
+  KeyringAccountType,
+  INetwork,
+} from '../types/network';
 
 type Sdk = typeof import('@sidhujag/sysweb3-keyring/cjs/software.js');
 type Keyring = InstanceType<Sdk['SoftwareKeyring']>;
 type RecoveryOptions = Readonly<{
   assertCurrent(): void;
   captureSession?: (keyring: Keyring) => () => void;
+  deriveRegtestShrincsPaymentPublicKey?: (
+    secret: string,
+    check: () => void
+  ) => Promise<string>;
   /** Enables checkpoint creation on this exact temporary pair; never an unlock fallback. */
   fingerprintPair?: (pair: StagedAccountRecovery['pair']) => Promise<string>;
   loadSdk?: () => Promise<Sdk>;
@@ -161,7 +178,11 @@ async function stageWallet(
         return true;
       },
     }),
-    { captureEvmSubmission: null }
+    {
+      captureEvmSubmission: null,
+      deriveRegtestShrincsPaymentPublicKey:
+        options.deriveRegtestShrincsPaymentPublicKey,
+    }
   );
   const emptyAccounts = (): AccountRecords => ({
     HDAccount: {},
@@ -176,6 +197,48 @@ async function stageWallet(
     accounts: emptyAccounts(),
   };
   keyring.setVaultStateGetter(() => state);
+  const verifyPaymentPages = async (
+    saved: IKeyringAccountState,
+    restored: IKeyringAccountState,
+    type: 'HDAccount' | 'Imported'
+  ) => {
+    const chain = p2mrPaymentNetwork(state.activeNetwork);
+    if (!chain || saved.xpub !== restored.xpub) return invalid();
+    const params = p2mrPaymentParameters(chain);
+    const parse = (descriptor: string) =>
+      parsePaymentWindow(
+        descriptor,
+        params.genesisHash,
+        params.encoding.bech32Hrp
+      );
+    const before = state;
+    state = {
+      ...state,
+      activeAccount: { id: restored.id, type: type as KeyringAccountType },
+      accounts: { ...state.accounts, [type]: { [restored.id]: restored } },
+    };
+    try {
+      let ownsReceive = parse(restored.xpub).receive.some(
+        (child) => child.address === saved.address
+      );
+      for (const descriptor of saved.paymentWatchPages ?? []) {
+        const page = parse(descriptor);
+        const verified = await keyring.deriveP2MRPaymentWindow({
+          receiveStart: page.receive[0]!.index,
+          changeStart: page.change[0]!.index,
+          count: page.receive.length,
+        });
+        check();
+        if (verified.descriptor !== descriptor) return invalid();
+        ownsReceive ||= verified.receive.some(
+          (child) => child.address === saved.address
+        );
+      }
+      if (!ownsReceive) return invalid();
+    } finally {
+      state = before;
+    }
+  };
   let releaseSession: (() => void) | undefined;
   let recovered: StagedAccountRecovery;
   try {
@@ -198,9 +261,10 @@ async function stageWallet(
         first.isLedgerWallet ||
         first.isTrezorWallet ||
         first.isSmartAccount ||
-        !first.xprv ||
-        !first.xpub ||
-        !first.address
+        (!isPendingShrincsAccount(first) &&
+          ((!first.xprv && !isMnemonicPaymentAccount(first)) ||
+            !first.xpub ||
+            !first.address))
       )
         invalid();
       initialGroup.accounts.HDAccount[0] = first;
@@ -244,10 +308,11 @@ async function stageWallet(
             !Number.isSafeInteger(account.id) ||
             account.id < 0 ||
             String(account.id) !== id ||
-            typeof account.xpub !== 'string' ||
-            !account.xpub ||
-            typeof account.address !== 'string' ||
-            !account.address
+            (!isPendingShrincsAccount(account) &&
+              (typeof account.xpub !== 'string' ||
+                !account.xpub ||
+                typeof account.address !== 'string' ||
+                !account.address))
           )
             invalid();
           check();
@@ -279,6 +344,30 @@ async function stageWallet(
                 derived.xpub.toLowerCase() !== account.xpub.toLowerCase()
               )
                 invalid();
+              account.xprv = derived.xprv;
+            } else if (account.paymentProfile) {
+              const chain = p2mrPaymentNetwork(network);
+              if (!chain || account.paymentDerivationIndex !== account.id)
+                invalid();
+              const derived = await keyring.deriveSyscoinHDAccount(
+                account.id,
+                account.label,
+                {
+                  paymentKeyDerivation:
+                    account.paymentKeyDerivation ?? 'pali-development-v1',
+                }
+              );
+              check();
+              if (
+                !derived.paymentIdentity ||
+                derived.paymentIdentity !== account.paymentIdentity ||
+                derived.xpub !== account.xpub ||
+                derived.paymentSuite !== account.paymentSuite
+              )
+                invalid();
+              if (account.paymentProfile === 'p2mr-hd-v1') {
+                await verifyPaymentPages(account, derived, 'HDAccount');
+              } else if (!isPendingShrincsAccount(account)) invalid();
               account.xprv = derived.xprv;
             } else {
               // These are the existing extension recovery proof and SDK
@@ -316,18 +405,41 @@ async function stageWallet(
               account.isSmartAccount
             )
               invalid();
+            const legacyIndex = account.legacySyscoinDerivationIndex;
+            if (legacyIndex !== undefined) {
+              if (
+                network.kind !== 'syscoin' ||
+                !p2mrPaymentNetwork(network) ||
+                !Number.isSafeInteger(legacyIndex) ||
+                legacyIndex < 0 ||
+                legacyIndex >= 0x80000000
+              )
+                invalid();
+              const derived = await keyring.deriveLegacySyscoinHDAccount(
+                legacyIndex,
+                account.label
+              );
+              check();
+              if (account.xpub !== derived.xpub || !derived.xprv) invalid();
+              account.xprv = derived.xprv;
+              continue;
+            }
             const copy =
               importedByAccount.get(
                 importedKey(network.kind, network.slip44, account.id)
               ) ?? invalid();
             if (copy.envelope.profileId !== profileId) invalid();
-            assertImportedRecoveryAccount(copy, {
-              kind: network.kind,
-              slip44: network.slip44,
-              id: account.id,
-              address: account.address,
-              xpub: account.xpub,
-            });
+            assertImportedRecoveryAccount(
+              copy,
+              {
+                kind: network.kind,
+                slip44: network.slip44,
+                id: account.id,
+                address: account.address,
+                xpub: account.xpub,
+              },
+              account.paymentWatchPages
+            );
             const opened = await (async () => {
               try {
                 return await readImportedRecoverySecret(
@@ -349,13 +461,27 @@ async function stageWallet(
             );
             check();
             if (
-              restored.xpub !== copy.identity.xpub ||
+              (restored.xpub !== copy.identity.xpub &&
+                !(
+                  restored.paymentProfile === 'p2mr-hd-v1' &&
+                  copy.identity.xpub === restored.address &&
+                  (account.paymentProfile === undefined ||
+                    restored.xpub === account.xpub)
+                )) ||
               restored.address !== copy.identity.address ||
               !restored.isImported ||
               !restored.xprv
             )
               invalid();
+            if (account.paymentProfile === 'p2mr-hd-v1')
+              await verifyPaymentPages(account, restored, 'Imported');
             account.xprv = restored.xprv;
+            if (restored.paymentSuite === 'regtest-shrincs') {
+              account.paymentSuite = restored.paymentSuite;
+              delete account.paymentCommitment;
+            }
+            if (restored.paymentCommitment)
+              account.paymentCommitment = restored.paymentCommitment;
             usedCopies.add(copy);
           } else if (account.xprv && !(creating && type === 'HDAccount')) {
             // Never leave an unsupported password-encrypted key readable only

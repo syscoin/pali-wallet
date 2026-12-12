@@ -25,7 +25,7 @@ export const SysProvider = (host: string) => {
 
   const getPublicKey = () => {
     const account = getAccount();
-    return account?.xpub || null;
+    return account?.xpub?.startsWith('p2mrw1:') ? null : account?.xpub || null;
   };
 
   const getChangeAddress = () => {
@@ -62,7 +62,7 @@ export const SysProvider = (host: string) => {
   //* ----- Transaction Methods -----
   const getTransactions = () => {
     const account = getAccount();
-    if (!account) {
+    if (!account || account.xpub?.startsWith('p2mrw1:')) {
       return [];
     }
 
@@ -104,12 +104,30 @@ export const SysProvider = (host: string) => {
   };
 
   return {
-    getSentryCapabilities: () => {
-      getSentryNetwork(store.getState().vault.activeNetwork);
-      return sentryDappCapabilities();
+    getSentryCapabilities: async () => {
+      const network = store.getState().vault.activeNetwork;
+      const account = getAccount();
+      if (getSentryNetwork(network) !== 'regtest' || !account)
+        return sentryDappCapabilities();
+      const active = await getController()
+        .wallet.getShrincsOwnerAndPaymentActive()
+        .catch(() => false);
+      const selected = getAccount();
+      if (
+        store.getState().vault.activeNetwork !== network ||
+        !selected ||
+        selected.xpub !== account.xpub ||
+        selected.address !== account.address
+      )
+        return sentryDappCapabilities();
+      return sentryDappCapabilities(
+        active,
+        account.xpub?.startsWith('p2mrw1:')
+      );
     },
     // Connection & Account methods
-    getAccount: () => projectWalletAccount(getAccount()),
+    getAccount: () =>
+      projectWalletAccount(getAccount(), store.getState().vault.activeNetwork),
     isConnected,
     getNetwork,
     getPublicKey,

@@ -1,0 +1,175 @@
+import React from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { runBackgroundPaymentWorker } from '../../utils/sentry/backgroundPaymentWorker';
+import { createFreshPrivateSigner } from '../../wallet/privateFreshClient';
+import { privateReceiptJournal } from '../../wallet/privateReceiptJournal';
+import {
+  privateLabels,
+  usePrivateZksysProfile,
+  type PrivateFields,
+} from '../../wallet/usePrivateZksysProfile';
+const storeKey = 'privateZksysEncryptedAccount.v1';
+const read = async (k: string) =>
+  (await chrome.storage.local.get(k))[k] as string | undefined;
+const storage = {
+  legacy: () => read(storeKey + '.lastId'),
+  read: () => read(storeKey),
+  ...privateReceiptJournal(
+    async () => Object.keys(localStorage),
+    async (key, value) => {
+      localStorage.setItem(key, value);
+    },
+    async (key) => localStorage.getItem(key),
+    async (key, task) => await navigator.locks.request(key, task)
+  ),
+  async save(value: string) {
+    await navigator.locks.request(storeKey, async () => {
+      const prev = await read(storeKey);
+      if (prev && prev !== value)
+        throw Error('Another private profile is already enrolled.');
+      await chrome.storage.local.set({ [storeKey]: value });
+    });
+  },
+};
+const ports = async () => ({
+  crypto: window.crypto,
+  createFresh: createFreshPrivateSigner,
+  fetch: window.fetch.bind(window),
+  run: runBackgroundPaymentWorker,
+});
+const onLock = (fn: () => void) => {
+  const hide = () => {
+    if (document.hidden) fn();
+  };
+  document.addEventListener('visibilitychange', hide);
+  return () => document.removeEventListener('visibilitychange', hide);
+};
+export default function PrivateZksysProfile({
+  onBack,
+}: {
+  onBack: () => void;
+}) {
+  const { t } = useTranslation();
+  const s = usePrivateZksysProfile(ports, onLock, storage);
+  const field = (key: keyof PrivateFields) => (
+    <label key={key} className="block my-2">
+      {privateLabels[key]}
+      <input
+        className="block text-black w-full"
+        value={s.fields[key]}
+        autoComplete="off"
+        spellCheck={false}
+        type={['key', 'password'].includes(key) ? 'password' : 'text'}
+        onChange={(e) => s.set(key, e.target.value)}
+        disabled={s.busy}
+      />
+    </label>
+  );
+  const action = (title: string, click: () => void) => (
+    <button
+      type="button"
+      className="rounded border p-2 my-1 mr-1"
+      disabled={s.busy}
+      onClick={click}
+    >
+      {title}
+    </button>
+  );
+  return (
+    <section className="w-full break-all text-white">
+      <h2>{t('privatePayment.title')}</h2>
+      {!s.account ? (
+        <>
+          {field('password')}
+          {field('backup')}
+          {action('Create private account', () => void s.unlock(true))}
+          {action('Unlock backup', () => void s.unlock(false))}
+        </>
+      ) : (
+        <>
+          <p>{t('privatePayment.sender', { sender: s.account.sender })}</p>
+          <details>
+            <summary>{t('privatePayment.backup')}</summary>
+            <output>{s.account.backup}</output>
+          </details>
+          {s.review ? (
+            <>
+              <h3>{t('privatePayment.review')}</h3>
+              {Object.entries(s.review.summary).map(([k, v]) => (
+                <p key={k}>
+                  {k} {v}
+                </p>
+              ))}
+              {s.replacements.length ? (
+                <>
+                  <p>
+                    {t('privatePayment.replacement', {
+                      ids: s.replacements.join(', '),
+                    })}
+                  </p>
+                  {action(
+                    'Approve replacement payment',
+                    () => void s.confirm(true)
+                  )}
+                </>
+              ) : (
+                action('Approve payment', () => void s.confirm())
+              )}
+              {action('Cancel', s.cancel)}
+            </>
+          ) : (
+            <>
+              {s.connectionFields.map(field)}
+              {action('Review payment', () => void s.prepare())}
+            </>
+          )}
+          {action('Refresh signed payments', () => void s.refresh())}
+          {s.legacyId && (
+            <div>
+              <output>{t('privatePayment.earlier', { id: s.legacyId })}</output>
+              {action(
+                'Check earlier ID on paired node',
+                () => void s.lookup('legacy')
+              )}
+            </div>
+          )}
+          {s.entries.map((ref) => (
+            <div key={ref.genesis + ref.id}>
+              <p>
+                {ref.genesis} · {ref.id} ·{' '}
+                {ref.expected ? (ref.sealed ? 'Sealed' : 'Signed') : 'ID only'}
+              </p>
+              {action('Check stored receipt', () => void s.lookup(ref))}
+            </div>
+          ))}
+          {s.lookupResult && <output>{s.lookupResult}</output>}
+          {s.receipt &&
+            ('pending' in s.receipt ? (
+              <output>
+                {t('privatePayment.pending', { id: s.receipt.id })}
+              </output>
+            ) : (
+              <output>
+                {t('privatePayment.sealed', {
+                  action: s.receipt.success
+                    ? t('privatePayment.succeeded')
+                    : t('privatePayment.reverted'),
+                  rotation: s.receipt.rotation,
+                  fee: s.receipt.fee,
+                  id: s.receipt.id,
+                  location:
+                    'blockHash' in s.receipt
+                      ? t('privatePayment.block', { hash: s.receipt.blockHash })
+                      : t('privatePayment.root', { hash: s.receipt.root }),
+                })}
+              </output>
+            ))}
+          {action('Lock private account', s.lock)}
+        </>
+      )}
+      {s.error && <p role="alert">{s.error}</p>}
+      {action('Back', onBack)}
+    </section>
+  );
+}

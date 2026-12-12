@@ -288,7 +288,7 @@ test('actual runtime carries a disclosed Sentry operation into one child fee PSB
         body = { chain, node };
       } else if (path === `/api/v2/tx/${funding?.getId()}`) { fundingReads++; body = { hex: funding.toHex() }; }
       else if (path === `/api/v2/tx/${collateral.getId()}`) body = { hex: collateral.toHex() };
-      else if (path === `/api/v2/xpub/${xpub}`) body = { tokens: [{ name: address, path: "m/84'/57'/0'/0/0" }] };
+      else if (path === `/api/v2/xpub/${xpub}`) body = { tokens: [{ name: address, path: "m/84'/57'/1'/0/0" }] };
       else throw new Error(`Unexpected public route ${path}`);
       const response = Response.json(body); Object.defineProperty(response, 'url', { value: url }); return response;
     },
@@ -302,6 +302,8 @@ test('actual runtime carries a disclosed Sentry operation into one child fee PSB
     await authority.initialize(); await authority.importPhrase(PHRASE);
     await runtime.backup.confirm(await runtime.backup.fingerprint()); await authority.refreshAuthenticatedMetadata();
     await authority.selectNetwork('syscoin', authority.getSnapshot().revision, authority.getCatalogue()!.revision, () => undefined);
+    await authority.manageAccounts({kind: 'create-legacy', label: 'Legacy Sentry fee payer'},
+      authority.getSnapshot().revision, authority.getCatalogue()!.revision);
     const context = (await runtime.openConnectionHost()).context();
     const account = context.accounts.find(value => value.id === context.activeAccountId)!;
     address = account.address; xpub = account.xpub!;
@@ -322,7 +324,7 @@ test('actual runtime carries a disclosed Sentry operation into one child fee PSB
       psbt.setVersion(raw.version); psbt.setLocktime(raw.locktime);
       raw.ins.forEach((input: { hash: Uint8Array; index: number; sequence: number }) => psbt.addInput({ hash: input.hash, index: input.index, sequence: input.sequence,
         witnessUtxo: { script, value: BigInt(100000) }, unknownKeyVals: [
-          { key: Buffer.from('path'), value: Buffer.from("m/84'/57'/0'/0/0") }, { key: Buffer.from('address'), value: Buffer.from(address) },
+          { key: Buffer.from('path'), value: Buffer.from("m/84'/57'/1'/0/0") }, { key: Buffer.from('address'), value: Buffer.from(address) },
         ] }));
       raw.outs.forEach((output: { script: Uint8Array; value: bigint }) => psbt.addOutput({ script: output.script, value: output.value }));
       assert.equal(Buffer.from(psbt.data.globalMap.unsignedTx.toBuffer()).toString('hex'), result.transactionHex);
@@ -331,11 +333,17 @@ test('actual runtime carries a disclosed Sentry operation into one child fee PSB
     const first = await authorize();
     assert.equal(fundingReads, 1);
     assert.equal(contextReads, 2, 'preparation and signing check mutable context independently');
+    const mismatched = PsbtUtils.fromPali(first.child.psbt, { currency: 'sys', slip44: 57 });
+    mismatched.data.inputs[0].witnessUtxo!.value = BigInt(100001);
+    await assert.rejects(runtime.prepareConnectionPsbt({ ...first.child, psbt: PsbtUtils.toPali(mismatched) },
+      new AbortController().signal, checkGrant, softwarePsbtHandoff, null), /Conflicting PSBT input/);
+    assert.equal(fundingReads, 1, 'a conflicting witness UTXO is rejected against the granted parent');
     const prepared = await runtime.prepareConnectionPsbt(first.child, new AbortController().signal, checkGrant, softwarePsbtHandoff, null);
     assert.equal(prepared.review.sentry?.operation, 'updateService'); assert.equal(prepared.review.feeSatoshis, '1000');
     const signed = await prepared.approve(); assert('psbt' in signed);
     const transaction = PsbtUtils.fromPali(signed, { currency: 'sys', slip44: 57 }).extractTransaction();
     assert(transaction.ins[0].witness.length > 0);
+    assert.equal(fundingReads, 1, 'fee review and signing reuse the parent checked during authority approval');
     assert(await sentry.verifySentryOperation({ ...request, transactionHex: transaction.toHex() }, { chain, node, previousTransactions: [funding.toHex()], maxFeeSatoshis: '10000' }));
     assert.throws(() => manager.operations.prepareFeePsbt(first.result.transactionHex, origin)); prepared.dispose();
     const second = await authorize(), child = new AbortController();

@@ -404,7 +404,8 @@ export function persistNetworkRemoval(
         }
       );
     if (retiringVault && retiredVault != null) {
-      const rootPublicIdentity = retiredVault.accounts?.HDAccount?.[0]?.xpub;
+      const root = retiredVault.accounts?.HDAccount?.[0];
+      const rootPublicIdentity = root?.paymentIdentity ?? root?.xpub;
       if (
         typeof rootPublicIdentity !== 'string' ||
         !rootPublicIdentity ||
@@ -792,6 +793,41 @@ export function persistAssetMutation(
 ): Promise<void> {
   return persistVaultMutation(
     () => [prepare()],
+    assertCurrent,
+    undefined,
+    isSameWallet
+  );
+}
+
+export function persistPaymentAccountProfile(
+  account: IKeyringAccountState,
+  type: KeyringAccountType,
+  assertCurrent: () => void,
+  isSameWallet: () => boolean,
+  pagesOnly = false
+) {
+  return persistVaultMutation(
+    () =>
+      [
+        ...(pagesOnly ? [] : ['paymentProfile', 'xpub', 'address']),
+        ...(account.paymentWatchPages ? ['paymentWatchPages'] : []),
+      ].map((property) =>
+        setAccountPropertyByIdAndType({
+          id: account.id,
+          type,
+          property,
+          value:
+            property === 'paymentWatchPages'
+              ? [
+                  ...new Set([
+                    ...(store.getState().vault.accounts[type][account.id]
+                      ?.paymentWatchPages ?? []),
+                    ...account.paymentWatchPages!,
+                  ]),
+                ]
+              : account[property as keyof IKeyringAccountState],
+        })
+      ),
     assertCurrent,
     undefined,
     isSameWallet

@@ -640,7 +640,7 @@ async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}, record
     guardianStatus(mode: Parameters<ReturnType<typeof createGuardianRecoveryFixture>['select']>[0] = 'healthy') {
       const snapshot = runtime.catalogue.getSnapshot()!;
       const address = snapshot.accounts.find(account => account.id === snapshot.active.accountId && account.type === 'SmartAccount')!.address;
-      guardian = createGuardianRecoveryFixture(address);
+      guardian = createGuardianRecoveryFixture(address, Date.now, getNativeNetwork(snapshot.active.networkId));
       guardian.select(mode, GUARDIAN_FIXTURE_RUNTIME);
       deployed = true;
       return guardian;

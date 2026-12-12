@@ -2,6 +2,7 @@ import { HIDDEN_BALANCE, useBalancePrivacy } from '../platform/balancePrivacy';
 import { WalletBackHandler as BackHandler } from '../ui/WalletBackHandler';
 import { SubmissionLeavePrompt } from './SubmissionLeavePrompt';
 import { AUTOMATIC_FEE, snapshotUtxoFeeChoice, type UtxoFeeChoice } from '../../../../source/shared/transactionFeeChoice';
+import { NativeP2MRSigningProgress } from './NativeP2MRSigningProgress';
 import { NetworkFeeSheet } from './NetworkFeeSheet';
 import { nativeI18n, useNativeTranslation } from '../platform/localization';
 import { normalizeDecimalInput } from '../../../../source/shared/decimalInput';
@@ -520,6 +521,8 @@ export function NativeUtxoSendScreen({
           ) : review ? (
             <>
               {amountHero(summarizeReview(review))}
+              {review.signsP2MRInputs && <Text style={styles.muted}>{t('settings.p2mrSigningConsent')}</Text>}
+              {review.signsP2MRInputs && process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' && network.chainId === 31337 && <Text style={styles.muted}>{t('settings.regtestShrincsFeeBasis')}</Text>}
               {replacementInfo}
               <Card style={s.insetCard}>
                 <Text style={styles.muted}>
@@ -658,6 +661,8 @@ export function NativeUtxoSendScreen({
           )}
         </Screen>
       </KeyboardAvoidingView>
+      {review?.signsP2MRInputs && phase === 'confirming' && !leavePrompt &&
+        <NativeP2MRSigningProgress onBack={close} />}
       {feeOpen && send && <NetworkFeeSheet key={`${network.id}:${accountLabel}`} mode="utxo" choice={feeChoice}
         load={signal => send.feeRecommendations(signal)} onClose={() => { if (screenActive.current) setFeeDialog(null); }}
         onApply={choice => {

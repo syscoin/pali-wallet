@@ -5,8 +5,10 @@ const path = require('node:path');
 // This plugin is appended only by the isolated HTTP qualification configuration.
 module.exports = function withHttpFixture(config) {
   const http = config.extra?.paliHttpQualification;
-  if (config.ios?.bundleIdentifier !== 'com.paliwallet.qualification' ||
-      config.android?.package !== 'com.paliwallet.qualification' || (!http))
+  const regtest = process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' && !http &&
+    config.ios?.bundleIdentifier === 'com.paliwallet.mobile.regtest' && config.android?.package === 'com.paliwallet.mobile.regtest';
+  if (!regtest && (config.ios?.bundleIdentifier !== 'com.paliwallet.qualification' ||
+      config.android?.package !== 'com.paliwallet.qualification' || (!http)))
     throw Error('HTTP fixture configuration requires the isolated qualification identity');
   config.ios.infoPlist = { ...config.ios.infoPlist, NSAppTransportSecurity: {
     NSExceptionDomains: { '127.0.0.1': { NSExceptionAllowsInsecureHTTPLoads: true } },

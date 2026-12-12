@@ -18,6 +18,8 @@ import {
   type SentryAuthorityScheme,
   type SentryKeySummary,
 } from '../../../../source/wallet/sentryKeyVault';
+import { sentryKeyPublicIdentity, usesSentryP2MR } from '../../../../source/shared/sentryKeyIdentity';
+import { CORE_OWNER_BACKUP_MAX } from '../../../../source/shared/sentryOwnerBackup';
 import { containsSentryPrivateKey } from '../../../../source/utils/sentry/importBatch';
 import type {
   NativeSentryKeyManagement,
@@ -65,6 +67,7 @@ const roleLabel = (): Record<Role, string> => ({
 });
 const schemeLabel = {
   'bls-basic': 'BLS Basic',
+  'shrincs-sha256': 'SHRINCS (SHA-256)',
   'slh-dsa-shake-128s': 'SLH-DSA (SHAKE-128s)',
   secp256k1: 'secp256k1',
 } satisfies Record<SentryAuthorityScheme, string>;
@@ -137,14 +140,15 @@ function Choices<T extends string>({
 function PublicKeyCard({
   value,
 }: {
-  value: Pick<Key, 'label' | 'role' | 'scheme' | 'publicKey'>;
+  value: Pick<Key, 'network' | 'label' | 'role' | 'scheme' | 'publicKey' | 'ownerMaster'>;
 }) {
+  const identity = sentryKeyPublicIdentity(value);
   return (
     <Card style={s.keyCard}>
       <Text style={s.heading}>{value.label}</Text>
-      <Text style={styles.muted}>{describe(value)}</Text>
-      <Text selectable accessibilityLabel={t('mobile.sentryViews.publicKeyValue', { key: value.publicKey })}>
-        {value.publicKey}
+      <Text style={styles.muted}>{value.ownerMaster ? t('sentry.ownerMaster') : describe(value)}</Text>
+      <Text selectable accessibilityLabel={usesSentryP2MR(value) ? identity : t('mobile.sentryViews.publicKeyValue', { key: identity })}>
+        {identity}
       </Text>
     </Card>
   );
@@ -160,6 +164,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
   const [active, setActive] = useState(false);
   const [role, setRole] = useState<Role>('operator');
   const [scheme, setScheme] = useState<SentryAuthorityScheme>('bls-basic');
+  const [ownerMaster, setOwnerMaster] = useState(false);
   const [label, setLabel] = useState('');
   const [privateKey, setPrivateKey] = useState('');
   const [backedUp, setBackedUp] = useState(false);
@@ -329,6 +334,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
     if (!owner) return;
     clearFields();
     setNotice(undefined);
+    setOwnerMaster(false);
     setRole('operator');
     setScheme('bls-basic');
     navigate(owner, { kind: 'draft', multiple });
@@ -358,7 +364,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
     setPrivateKey('');
     Keyboard.dismiss();
     const work = run(async (owner, check) => {
-      const review = await owner.manager!.prepareImport(draft, role, scheme);
+      const review = await owner.manager!.prepareImport(draft, role, scheme, ownerMaster);
       check();
       if (review.keys.length !== 1) {
         owner.manager!.cancel();
@@ -376,7 +382,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
       let input = await Clipboard.getStringAsync();
       try {
         check();
-        const preparing = owner.manager!.prepareImport(input, role, scheme);
+        const preparing = owner.manager!.prepareImport(input, role, scheme, ownerMaster);
         input = '';
         const review = await preparing;
         check();
@@ -457,16 +463,16 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
     if (!editable() || step.kind !== 'detail') return;
     return run(async (_owner, check) => {
       check();
-      if (!(await Clipboard.setStringAsync(step.key.publicKey)))
+      if (!(await Clipboard.setStringAsync(sentryKeyPublicIdentity(step.key))))
         throw new Error('COPY_FAILED');
       check();
-      setNotice({ text: t("sentry.publicKeyCopied") });
+      setNotice({ text: usesSentryP2MR(step.key) ? t('home.addressCopied') : t('sentry.publicKeyCopied') });
     });
   };
 
   const previewKeys =
     step.kind === 'import'
-      ? step.review.keys
+      ? step.review.keys.map(key => ({ ...key, network: step.review.network }))
       : step.kind === 'remove'
       ? [step.review.key]
       : [];
@@ -591,7 +597,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
             <>
               <PublicKeyCard value={step.key} />
               <Button
-                title={t("sentry.copyPublicKey")}
+                title={usesSentryP2MR(step.key) ? t('transactions.copyAddress') : t('sentry.copyPublicKey')}
                 icon="copy"
                 variant="secondary" size="compact"
                 disabled={busy}
@@ -615,6 +621,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
                 disabled={busy}
                 onSelect={(value) => {
                   if (!editable() || role === value) return;
+                  setOwnerMaster(false);
                   setRole(value);
                   setPrivateKey('');
                   if (!isAllowedSentryKeyRoleScheme(value, scheme))
@@ -628,18 +635,25 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
               <Choices
                 label={t("sentry.keyType")}
                 choices={schemes.filter((item) =>
-                  isAllowedSentryKeyRoleScheme(role, item)
+                  (item !== 'shrincs-sha256' || ownerRef.current?.manager?.network === 'regtest') && isAllowedSentryKeyRoleScheme(role, item)
                 )}
                 selected={scheme}
                 labels={schemeLabel}
                 disabled={busy}
                 onSelect={(value) => {
                   if (editable() && value !== scheme) {
+                    setOwnerMaster(false);
                     setScheme(value);
                     setPrivateKey('');
                   }
                 }}
               />
+              {role === 'owner' && ['slh-dsa-shake-128s','shrincs-sha256'].includes(scheme) && (
+                <IdlePressable accessibilityRole="checkbox" accessibilityState={{ checked: ownerMaster, disabled: busy }}
+                  disabled={busy} onPress={() => { if (editable()) { setPrivateKey(''); setOwnerMaster(!ownerMaster); } }} style={s.check}>
+                  <Text>{ownerMaster ? '✓' : '○'} {t('sentry.ownerMaster')}</Text>
+                </IdlePressable>
+              )}
               {step.multiple ? (
                 <View style={s.field}>
                   <Text style={s.label}>
@@ -685,7 +699,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
                     value={privateKey}
                     onChange={(value) => {
                       if (!editable()) return;
-                      if (value.length > 130) {
+                      if (value.length > (ownerMaster ? CORE_OWNER_BACKUP_MAX : 130)) {
                         setPrivateKey('');
                         setNotice({
                           text: t("mobile.sentryViews.enterOneCompletePrivateKey"),

@@ -1,3 +1,4 @@
+import '../../src/platform/browserBuffer';
 import { FixtureDeviceAuthorization } from '../native-send-ui/fixtureDeviceAuthorization';
 import { SlhManagementFixture } from './slhManagementFixture';
 import { sysxSendFixture } from './sysxSendFixture';

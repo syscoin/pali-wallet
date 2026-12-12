@@ -123,11 +123,26 @@ import {
 } from '../../../shared/nativeCoinQuotes';
 import { snapshotNftTransferIntent } from '../../../shared/nftTransfer';
 import {
+  ownsCachedPaymentScript,
+  requiredPaymentWatchRange,
+  usesP2MRPaymentSigner,
+} from '../../../shared/p2mrPaymentAddress';
+import {
+  REGTEST_SHRINCS_GENESIS,
+  isP2MRPaymentRegistration,
+  p2mrPaymentNetwork,
+  p2mrPaymentParameters,
+} from '../../../shared/p2mrPaymentAddress';
+import { p2mrAddressChain } from '../../../shared/p2mrPublication';
+import {
   capturePsbtEnvelope,
   type PsbtEnvelope,
 } from '../../../shared/psbtEnvelope';
 import { readPublicJson } from '../../../shared/publicMarketRead';
-import { isRecoveryPhraseWordCount } from '../../../shared/recoveryPhrase';
+import {
+  DEFAULT_GENERATED_PHRASE_WORD_COUNT,
+  isRecoveryPhraseWordCount,
+} from '../../../shared/recoveryPhrase';
 import { createRpcReadCapabilitiesOwner } from '../../../shared/rpcReadCapabilities';
 import {
   filterSmartAccountNativeRecipientOperations,
@@ -161,6 +176,10 @@ import { readSmartAccountNonce } from '../../../utils/smartAccount/financialRead
 import { signSmartAccountOwnerIntent } from '../../../utils/smartAccount/ownerSigning.ts';
 import { getSmartAccountUserOpHash } from '../../../utils/smartAccount/userOperationHash';
 import { bindVerifiedSyscoinBurn } from '../../../utils/syscoinPsbtReview';
+import {
+  isMnemonicPaymentAccount,
+  isPendingShrincsAccount,
+} from '../../../wallet/accountRecords';
 import { assertAccountCreationAvailable } from '../../../wallet/accountRecords';
 import {
   createBrowserLocalPasskeyStorage,
@@ -183,6 +202,7 @@ import {
   observeRetainedEvmTransaction,
   projectSavedEvmTransaction,
 } from '../../../wallet/evmSignedReplay';
+import { createFreshP2mrCustody } from '../../../wallet/freshP2mrCustody';
 import {
   assertImportedRecoveryAccount,
   importAccountWithRecovery,
@@ -199,7 +219,12 @@ import {
   type LocalPasskeyController,
 } from '../../../wallet/localPasskeyTypes';
 import {
+  bindP2MRPaymentSigner,
+  bindRegtestShrincsPayment,
+} from '../../../wallet/p2mrPaymentSigner';
+import {
   signVerifiedPsbt,
+  isP2MRScript,
   verifyPsbtEnvelope,
   type PsbtSigningPorts,
   type VerifiedSigningPsbt,
@@ -266,6 +291,7 @@ import store from 'state/store';
 import {
   loadAndActivateSlip44Vault,
   persistAccountLabel,
+  persistPaymentAccountProfile,
   persistAccountCreation,
   persistAccountRemoval,
   persistAssetMutation,
@@ -397,6 +423,7 @@ import {
 } from 'utils/sentry/collateral';
 import { isSentryTransactionVersion } from 'utils/sentry/feeAuthorization';
 import { getSentryNetwork, SENTRY_NETWORKS } from 'utils/sentry/network';
+import { runSentryCrypto } from 'utils/sentry/workerClient';
 import {
   getSLHDSASessionGeneration,
   assertSLHDSASessionGeneration,
@@ -684,6 +711,16 @@ function readKeyringVaultState() {
     : { ...vault, activeNetwork };
 }
 
+function registeredPaymentNetwork(network: INetwork) {
+  const pin = resolvePinnedUtxoBackendChain(
+    network,
+    store.getState().vaultGlobal.networks?.syscoin?.[network.chainId]
+  );
+  return isP2MRPaymentRegistration({ ...network, utxoBackendChain: pin })
+    ? p2mrPaymentNetwork(network)
+    : undefined;
+}
+
 const supportsRetainedSpeedUpIntent = (
   transactions: KeyringManager['ethereumTransaction'] | undefined
 ) =>
@@ -764,6 +801,10 @@ class MainController {
     string,
     { kind: 'edit' | 'switch'; pending: number }
   >;
+  private freshP2mrState?: ReturnType<typeof createFreshP2mrCustody>;
+  private get freshP2mr() {
+    return (this.freshP2mrState ??= createFreshP2mrCustody());
+  }
   private walletSessionGeneration = 0;
   private extensionActivityNotifications?: ExtensionActivityNotifications;
   private guardianNotificationScan?: Promise<void>;
@@ -3352,6 +3393,31 @@ class MainController {
     ));
     let controls: DeviceUnlockControls | undefined;
     const keyring = new KeyringManager(host, {
+      ...(process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
+        ? { signFreshRegtestShrincsPayment: this.freshP2mr.sign }
+        : {}),
+      signP2MRPayment: bindP2MRPaymentSigner(runSentryCrypto),
+      ...bindRegtestShrincsPayment(runSentryCrypto, async (network, check) => {
+        const guard = () => {
+          check();
+          const active = store.getState().vault.activeNetwork;
+          if (
+            active.kind !== 'syscoin' ||
+            active.chainId !== 31337 ||
+            active.slip44 !== 1 ||
+            network.kind !== active.kind ||
+            network.chainId !== active.chainId ||
+            network.slip44 !== active.slip44 ||
+            network.url !== active.url
+          )
+            throw new Error('Regtest SHRINCS network changed');
+        };
+        await this.withOwnedUtxoRead(
+          { kind: 'status', url: network.url },
+          guard,
+          (read) => read.assertP2MRPaymentActive(REGTEST_SHRINCS_GENESIS)
+        );
+      }),
       receiveDeviceUnlock: (value) => {
         controls = value;
       },
@@ -3641,68 +3707,75 @@ class MainController {
     authority?: UtxoDappSigningAuthority,
     onFundingProgress?: (completed: number, total: number) => void
   ) {
-    const signing = this.captureUtxoSigningContext(undefined, authority);
-    signing.assertSoftwareSpend([]);
-    const collateral = await this.getProtectedSentryOutpoints();
-    signing.assertCurrent();
-    const owner = this.utxoRecordOwner(
-      store.getState().vault.activeNetwork,
-      signing.context.account
-    );
-    const journal = await this.getRetainedUtxoRecords().fundingExclusions(
-      { keyring: signing.keyring, assertCurrent: signing.assertCurrent },
-      owner
-    );
-    signing.assertCurrent();
-    const excludedOutpoints = unionUtxoExclusions(
-      collateral,
-      journal.outpoints
-    );
-    return signing.withRead(async (read) => {
-      const result = await signing.transactions
-        .getEstimateSysTransactionFee({ ...params, excludedOutpoints }, read)
-        .catch((error) => {
-          read.assertCurrent();
-          if (params.token) throw error;
-          throw classifyUtxoQuoteFundingError(
-            error,
-            journal,
-            params.nativeSweep
-              ? undefined
-              : {
-                  amount: params.amount,
-                  collateral,
-                  quotedNativeValue: read.quotedNativeValue,
-                }
-          );
-        });
-      read.assertCurrent();
-      if (!result?.psbt) return result;
-      const envelope = capturePsbtEnvelope(result.psbt);
-      const { psbt, summary } = await this.verifySyscoinPsbt(
-        envelope,
-        read,
-        onFundingProgress
+    return this.retryPaymentAddress(async () => {
+      await this.prepareSelectedPaymentPages();
+      const signing = this.captureUtxoSigningContext(undefined, authority);
+      signing.assertSoftwareSpend([]);
+      const collateral = await this.getProtectedSentryOutpoints();
+      signing.assertCurrent();
+      const owner = this.utxoRecordOwner(
+        store.getState().vault.activeNetwork,
+        signing.context.account
       );
-      read.assertCurrent();
-      signing.assertSoftwareSpend(summary.inputScripts, psbt.txOutputs);
-      await this.assertNoSentryCollateralInputs(psbt);
-      read.assertCurrent();
-      this.assertOrdinaryUtxoInputsCurrent(psbt, signing.context);
-      // The builder reports a numeric fee derived from the funding snapshot.
-      // Never display or authorize it if authenticated prevouts disagree.
-      assertUtxoBuilderFee(result.fee, summary.feeSatoshis);
-      const utxoFeeReview = await this.attestUtxoWalletReview(
-        signing.walletReviewScope,
-        createUtxoTransactionBinding(
-          psbt,
-          summary.feeSatoshis,
-          read.assertCurrent
-        ).review,
-        envelope
+      const journal = await this.getRetainedUtxoRecords().fundingExclusions(
+        { keyring: signing.keyring, assertCurrent: signing.assertCurrent },
+        owner
       );
-      signing.assertWalletReviewCurrent();
-      return { ...result, psbt: envelope, utxoFeeReview };
+      signing.assertCurrent();
+      const excludedOutpoints = unionUtxoExclusions(
+        collateral,
+        journal.outpoints
+      );
+      return signing.withRead(async (read) => {
+        const result = await signing.transactions
+          .getEstimateSysTransactionFee({ ...params, excludedOutpoints }, read)
+          .catch((error) => {
+            read.assertCurrent();
+            if (params.token || requiredPaymentWatchRange(error)) throw error;
+            throw classifyUtxoQuoteFundingError(
+              error,
+              journal,
+              params.nativeSweep
+                ? undefined
+                : {
+                    amount: params.amount,
+                    collateral,
+                    quotedNativeValue: read.quotedNativeValue,
+                  }
+            );
+          });
+        read.assertCurrent();
+        if (!result?.psbt) return result;
+        const envelope = capturePsbtEnvelope(result.psbt);
+        const { psbt, summary } = await this.verifySyscoinPsbt(
+          envelope,
+          read,
+          onFundingProgress
+        );
+        read.assertCurrent();
+        signing.assertSoftwareSpend(
+          summary.inputScripts,
+          psbt.txOutputs,
+          read.ownsPaymentScript
+        );
+        await this.assertNoSentryCollateralInputs(psbt);
+        read.assertCurrent();
+        this.assertOrdinaryUtxoInputsCurrent(psbt, signing.context);
+        // The builder reports a numeric fee derived from the funding snapshot.
+        // Never display or authorize it if authenticated prevouts disagree.
+        assertUtxoBuilderFee(result.fee, summary.feeSatoshis);
+        const utxoFeeReview = await this.attestUtxoWalletReview(
+          signing.walletReviewScope,
+          createUtxoTransactionBinding(
+            psbt,
+            summary.feeSatoshis,
+            read.assertCurrent
+          ).review,
+          envelope
+        );
+        signing.assertWalletReviewCurrent();
+        return { ...result, psbt: envelope, utxoFeeReview };
+      });
     });
   }
 
@@ -3718,6 +3791,18 @@ class MainController {
 
   public validateWif(wif: string, targetNetwork?: any) {
     return (this.getActiveKeyring() as any).validateWif(wif, targetNetwork);
+  }
+
+  public async previewP2MRPaymentBackup(encoded: string) {
+    const { keyring, assertCurrent } = this.accountMutationContext();
+    const network = store.getState().vault.activeNetwork;
+    const result = encoded.startsWith('sysshrincsdev1:')
+      ? await keyring.previewRegtestShrincsPaymentBackup(encoded)
+      : await keyring.previewP2MRPaymentBackup(encoded);
+    assertCurrent();
+    if (store.getState().vault.activeNetwork !== network)
+      throw new Error('Account import network changed. Please retry.');
+    return { address: result.address };
   }
 
   public getChangeAddress(id: number) {
@@ -3738,26 +3823,166 @@ class MainController {
     );
   }
 
-  private withUtxoAddressRead<T>(
+  private async withUtxoAddressRead<T>(
     id: number,
     operation: (
       keyring: KeyringManager,
       read: ReturnType<typeof createOwnedUtxoBlockbookRead>
     ) => Promise<T>
   ): Promise<T> {
+    await this.prepareSelectedPaymentPages();
     const owner = this.captureUtxoSigningContext();
     if (id !== owner.context.account.id)
       throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
-    return owner.withRead((read) => operation(owner.keyring, read));
+    return this.retryPaymentAddress(() => {
+      const selected = this.captureUtxoSigningContext();
+      return selected.withRead((read) => operation(selected.keyring, read));
+    });
   }
 
-  private async updateUtxoReceivingAddress(): Promise<string> {
+  private async retryPaymentAddress<T>(
+    operation: () => Promise<T>
+  ): Promise<T> {
+    const { activeAccount, activeNetwork, accounts } = store.getState().vault;
+    const xpub = accounts[activeAccount.type]?.[activeAccount.id]?.xpub;
+    try {
+      return await operation();
+    } catch (error) {
+      const range = requiredPaymentWatchRange(error);
+      const current = store.getState().vault;
+      if (
+        !range ||
+        !xpub?.startsWith('p2mrw1:') ||
+        current.activeNetwork !== activeNetwork ||
+        current.activeAccount.id !== activeAccount.id ||
+        current.activeAccount.type !== activeAccount.type ||
+        current.accounts[activeAccount.type]?.[activeAccount.id]?.xpub !== xpub
+      )
+        throw error;
+      await this.prepareSelectedPaymentPages(range);
+      return operation();
+    }
+  }
+
+  private async prepareSelectedPaymentPages(range?: {
+    changeStart: number;
+    count: number;
+    receiveStart: number;
+  }) {
+    const vault = store.getState().vault;
+    const selected = vault.activeAccount;
+    const account = vault.accounts[selected.type]?.[selected.id];
+    if (account?.paymentProfile !== 'p2mr-hd-v1') return;
+    const signing = this.captureUtxoSigningContext();
+    const known = new Set([account.xpub, ...(account.paymentWatchPages ?? [])]);
+    const pages = range
+      ? (
+          await signing.keyring.extendP2MRPaymentWatchPages(range)
+        ).paymentWatchPages?.filter((page) => !known.has(page)) ?? []
+      : (
+          await signing.withRead((read) =>
+            signing.keyring.discoverP2MRPaymentAccount(read)
+          )
+        ).windows
+          .map((page) => page.descriptor)
+          .filter((page) => !known.has(page));
+    if (!pages.length) return;
+    const generation = this.walletSessionGeneration;
+    const check = () => {
+      signing.assertCurrent();
+      const current = store.getState().vault;
+      if (
+        current.accounts[selected.type]?.[selected.id]?.xpub !== account.xpub ||
+        current.activeAccount.type !== selected.type ||
+        current.activeAccount.id !== selected.id
+      )
+        throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
+    };
+    check();
+    const latest = store.getState().vault.accounts[selected.type][selected.id];
+    const paymentWatchPages = [
+      ...new Set([...(latest.paymentWatchPages ?? []), ...pages]),
+    ];
+    await persistPaymentAccountProfile(
+      { ...latest, paymentWatchPages },
+      selected.type,
+      check,
+      () => this.walletSessionGeneration === generation,
+      true
+    );
+  }
+
+  private async refreshSelectedPaymentProfile() {
+    const { activeNetwork, activeAccount, accounts } = store.getState().vault;
+    if (p2mrPaymentNetwork(activeNetwork) !== 'regtest') return;
+    const account = accounts[activeAccount.type]?.[activeAccount.id];
+    if (!account) return;
+    const migrate =
+      activeAccount.type === KeyringAccountType.Imported &&
+      !account.paymentProfile &&
+      account.paymentSuite === 'regtest-shrincs' &&
+      account.xpub === account.address;
+    if (!migrate && account.paymentProfile !== 'shrincs-pending') return;
+    const keyring = this.getActiveKeyring();
+    if (
+      !keyring.isUnlocked() ||
+      !(await this.getP2MRPaymentActive().catch(() => false))
+    )
+      return;
+    const generation = this.walletSessionGeneration;
+    const check = () => {
+      this.assertCurrentWalletSession(generation);
+      const vault = store.getState().vault;
+      if (
+        vault.activeNetwork !== activeNetwork ||
+        vault.activeAccount.id !== account.id ||
+        vault.activeAccount.type !== activeAccount.type ||
+        vault.accounts[activeAccount.type][account.id] !== account
+      )
+        throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
+    };
+    check();
+    const updated = migrate
+      ? await keyring.migrateSingleAddressP2MRPaymentAccount()
+      : await keyring.activateP2MRPaymentAccount();
+    check();
+    await persistPaymentAccountProfile(
+      updated,
+      activeAccount.type,
+      check,
+      () => this.walletSessionGeneration === generation
+    );
+  }
+
+  private updateUtxoReceivingAddress(): Promise<string> {
+    return this.retryPaymentAddress(() => this.issueUtxoReceivingAddress());
+  }
+
+  private async issueUtxoReceivingAddress(): Promise<string> {
+    await this.prepareSelectedPaymentPages();
     const owner = this.captureUtxoSigningContext();
     const { id, type } = owner.context.account;
-    const address = await owner.withRead((read) =>
-      owner.keyring.updateReceivingAddress(read)
-    );
+    const hd = owner.context.account.xpub.startsWith('p2mrw1:');
+    const { address, pages } = await owner.withRead(async (read) => {
+      if (hd) await read.assertP2MRPaymentActive(REGTEST_SHRINCS_GENESIS);
+      const address = await owner.keyring.updateReceivingAddress(read);
+      return { address, pages: hd ? read.paymentWatchPages() : [] };
+    });
     owner.assertWalletReviewCurrent();
+    if (hd) {
+      const account = store.getState().vault.accounts[type][id];
+      const generation = this.walletSessionGeneration;
+      const paymentWatchPages = [
+        ...new Set([...(account.paymentWatchPages ?? []), ...pages]),
+      ].filter((page) => page !== account.xpub);
+      await persistPaymentAccountProfile(
+        { ...account, address, paymentWatchPages },
+        type,
+        owner.assertWalletReviewCurrent,
+        () => this.walletSessionGeneration === generation
+      );
+      return address;
+    }
     store.dispatch(
       setAccountPropertyByIdAndType({
         id,
@@ -3837,10 +4062,44 @@ class MainController {
   private captureSentryWalletScope(): SentryWalletScope {
     this.assertWalletReadyForSigning();
     const { vault, vaultGlobal } = store.getState();
-    const rootPublicIdentity = vault.accounts.HDAccount?.[0]?.xpub;
+    const root = vault.accounts.HDAccount?.[0];
+    const rootPublicIdentity = root?.paymentIdentity ?? root?.xpub;
     if (!rootPublicIdentity)
       throw new Error('Unlock a seeded wallet to manage Sentry keys');
+    const account =
+      vault.accounts[vault.activeAccount.type]?.[vault.activeAccount.id];
     return {
+      ...(usesP2MRPaymentSigner(
+        vault.activeAccount.type,
+        account,
+        vault.activeNetwork
+      ) && {
+        selectedPaymentAddress: account.address,
+        ...(account.paymentProfile === 'p2mr-hd-v1' && {
+          latestP2MRChangeScript: async () => {
+            const signing = this.captureUtxoSigningContext();
+            if (
+              signing.context.account.id !== account.id ||
+              signing.context.account.xpub !== account.xpub ||
+              signing.context.account.type !== vault.activeAccount.type ||
+              signing.context.account.address !== account.address
+            )
+              throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
+            return this.getRetainedUtxoRecords()
+              .addressDiscovery(
+                {
+                  keyring: signing.keyring,
+                  assertCurrent: signing.assertCurrent,
+                },
+                this.utxoRecordOwner(
+                  vault.activeNetwork,
+                  signing.context.account
+                )
+              )
+              .latestP2MRChangeScript();
+          },
+        }),
+      }),
       rootPublicIdentity,
       network: vault.activeNetwork,
       identity: JSON.stringify({
@@ -3865,6 +4124,7 @@ class MainController {
   }
   public async importSentryKey(params: {
     label: string;
+    ownerMaster?: true;
     password: string;
     role?: SentryAuthorityRole;
     scheme: SentryAuthorityScheme;
@@ -3877,6 +4137,7 @@ class MainController {
   }
   public async importSentryKeys(params: {
     entries: Array<{ label: string; secretKey: string }>;
+    ownerMaster?: true;
     password: string;
     role?: SentryAuthorityRole;
     scheme: SentryAuthorityScheme;
@@ -4046,7 +4307,9 @@ class MainController {
     return this.getActiveKeyring().getActiveAccount();
   }
 
-  public createNewSeed(wordCount = 12) {
+  public createNewSeed(
+    wordCount: number = DEFAULT_GENERATED_PHRASE_WORD_COUNT
+  ) {
     if (!isRecoveryPhraseWordCount(wordCount)) {
       throw new RangeError('Unsupported BIP39 word count');
     }
@@ -4187,6 +4450,7 @@ class MainController {
   }
 
   private advanceWalletSession(): void {
+    this.freshP2mrState?.clear();
     this.walletSessionGeneration += 1;
     this.activeSelectedBalanceReads?.forEach((owner) => owner.abort());
     this.activeFiatReads?.forEach((owner) => owner.abort());
@@ -5242,6 +5506,8 @@ class MainController {
     }, 2000); // 2 seconds - enough time for all initialization
 
     check();
+    await this.refreshSelectedPaymentProfile();
+    check();
     return true;
   }
 
@@ -5606,9 +5872,45 @@ class MainController {
     };
   }
 
+  public async restoreLegacySyscoinAccount(
+    label: string | undefined,
+    accountIndex: number
+  ) {
+    const { keyring, assertCurrent } = this.accountMutationContext();
+    const network = store.getState().vault.activeNetwork;
+    if (
+      network.kind !== INetworkType.Syscoin ||
+      !p2mrPaymentNetwork(network) ||
+      !Number.isSafeInteger(accountIndex) ||
+      accountIndex < 0 ||
+      accountIndex >= 0x80000000
+    )
+      throw new Error('Select a valid Syscoin legacy HD account index');
+    const derived = await keyring.restoreLegacySyscoinAccount(
+      accountIndex,
+      label
+    );
+    assertCurrent();
+    if (
+      !derived.isImported ||
+      !derived.xpub ||
+      !derived.xprv ||
+      !derived.address
+    )
+      throw new Error('Legacy HD account restoration failed');
+    const account = { ...derived, legacySyscoinDerivationIndex: accountIndex };
+    await this.storeCreatedAccount(
+      account,
+      KeyringAccountType.Imported,
+      assertCurrent
+    );
+    return account;
+  }
+
   public async createAccount(
     label?: string,
-    accountType: KeyringAccountType = KeyringAccountType.HDAccount
+    accountType: KeyringAccountType = KeyringAccountType.HDAccount,
+    legacySyscoin = false
   ): Promise<IKeyringAccountState> {
     const { keyring, assertCurrent } = this.accountMutationContext();
     if (accountType === KeyringAccountType.SmartAccount) {
@@ -5616,12 +5918,17 @@ class MainController {
     }
 
     assertCompleteHDAccountData(store.getState().vault.accounts.HDAccount);
-    const newAccount = await keyring.addNewAccount(label);
+    const newAccount = legacySyscoin
+      ? await keyring.addNewAccount(label, { legacySyscoin: true })
+      : await keyring.addNewAccount(label);
     assertCurrent();
     assertCompleteHDAccountData(store.getState().vault.accounts.HDAccount);
 
     // Validate account creation was successful before storing in Redux
-    if (!newAccount.address || !newAccount.xpub) {
+    if (
+      !isPendingShrincsAccount(newAccount) &&
+      (!newAccount.address || !newAccount.xpub)
+    ) {
       console.error(
         '[MainController] Account creation returned invalid data:',
         {
@@ -5644,7 +5951,10 @@ class MainController {
     // Double-check the account was stored correctly
     const { accounts } = store.getState().vault;
     const storedAccount = accounts.HDAccount[newAccount.id];
-    if (!storedAccount?.xpub) {
+    if (
+      !storedAccount?.xpub &&
+      !(storedAccount && isPendingShrincsAccount(storedAccount))
+    ) {
       console.error(
         '[MainController] WARNING: Account stored without xpub, attempting repair...'
       );
@@ -6280,6 +6590,7 @@ class MainController {
         // session state; avoid full vault serialization on this hot path.
         store.dispatch(setIsSwitchingAccount(false));
         ownsSwitchingAccount = false;
+        await this.refreshSelectedPaymentProfile();
 
         // Defer heavy operations to prevent blocking the UI
         if (sync) {
@@ -7298,7 +7609,11 @@ class MainController {
         );
     }
     let importedRecovery;
-    if (accountType === KeyringAccountType.Imported && target?.xprv) {
+    if (
+      accountType === KeyringAccountType.Imported &&
+      target?.xprv &&
+      target.legacySyscoinDerivationIndex === undefined
+    ) {
       const profileId =
         await this.getActiveKeyring().getPrivateRecordProfileId();
       assertCurrent();
@@ -7605,6 +7920,130 @@ class MainController {
     return importedAccount;
   }
 
+  public async getShrincsOwnerAndPaymentActive() {
+    const { assertCurrent } = this.accountMutationContext();
+    const network = store.getState().vault.activeNetwork;
+    if (registeredPaymentNetwork(network) !== 'regtest') return false;
+    return this.withOwnedUtxoRead(
+      { kind: 'status', url: network.url },
+      assertCurrent,
+      (read) => read.getShrincsOwnerAndPaymentActive()
+    );
+  }
+
+  public async getP2MRPaymentActive(address?: string) {
+    const { assertCurrent } = this.accountMutationContext();
+    const network = store.getState().vault.activeNetwork;
+    const chain = registeredPaymentNetwork(network);
+    if (
+      !chain ||
+      (address !== undefined &&
+        p2mrAddressChain(address, network.chainId) !== network.chainId)
+    )
+      return false;
+    const guard = () => {
+      assertCurrent();
+      if (
+        store.getState().vault.activeNetwork !== network ||
+        registeredPaymentNetwork(network) !== chain
+      )
+        throw new Error('Account creation network changed. Please retry.');
+    };
+    return this.withOwnedUtxoRead(
+      { kind: 'status', url: network.url },
+      guard,
+      (read) =>
+        read.getP2MRPaymentActive(p2mrPaymentParameters(chain).genesisHash)
+    );
+  }
+
+  public async createP2MRPaymentAccount(label?: string, fresh = false) {
+    const { keyring, assertCurrent } = this.accountMutationContext();
+    const network = store.getState().vault.activeNetwork;
+    const chain = registeredPaymentNetwork(network);
+    if (!chain)
+      throw new Error('Select a verified Syscoin network for P2MR payments.');
+    const checkImportContext = () => {
+      assertCurrent();
+      const current = store.getState().vault.activeNetwork;
+      if (
+        current.kind !== network.kind ||
+        current.slip44 !== network.slip44 ||
+        current.chainId !== network.chainId ||
+        current.url !== network.url ||
+        registeredPaymentNetwork(current) !== chain
+      )
+        throw new Error('Account creation network changed. Please retry.');
+    };
+    await this.withOwnedUtxoRead(
+      { kind: 'status', url: network.url },
+      checkImportContext,
+      (read) =>
+        read.assertP2MRPaymentActive(p2mrPaymentParameters(chain).genesisHash)
+    );
+    const persist = async (
+      backup: string,
+      expected?: string,
+      paymentDerivationIndex?: number
+    ) => {
+      checkImportContext();
+      if (expected) {
+        const preview = await keyring.previewRegtestShrincsPaymentBackup(
+          backup
+        );
+        if (preview.publicKey !== expected)
+          throw Error('Fresh payment key mismatch.');
+        checkImportContext();
+      }
+      const imported = await importAccountWithRecovery(
+        keyring,
+        {
+          secret: backup,
+          label,
+          network: { kind: network.kind, slip44: network.slip44 },
+        },
+        checkImportContext
+      );
+      checkImportContext();
+      const account =
+        paymentDerivationIndex === undefined
+          ? imported.account
+          : { ...imported.account, paymentDerivationIndex };
+      await this.storeCreatedAccount(
+        account,
+        KeyringAccountType.Imported,
+        checkImportContext,
+        imported.recovery
+      );
+      return account;
+    };
+    if (fresh) {
+      if (
+        process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST !== '1' ||
+        fresh !== true ||
+        chain !== 'regtest'
+      )
+        throw Error('Fresh payment accounts require Syscoin regtest.');
+      // MV3 cannot load a new script chunk after the service worker is installed.
+      const { generateFreshP2mrHost } =
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        require('../../../wallet/freshP2mrHost') as typeof import('../../../wallet/freshP2mrHost');
+      return this.freshP2mr.enroll(
+        generateFreshP2mrHost,
+        checkImportContext,
+        persist
+      );
+    }
+    const generated =
+      chain === 'regtest'
+        ? await keyring.generateRegtestShrincsPaymentBackup()
+        : await keyring.generateP2MRPaymentBackup();
+    return persist(
+      generated.backup,
+      undefined,
+      generated.paymentDerivationIndex
+    );
+  }
   public validateWatchOnlyIdentifier(identifier: unknown): boolean {
     return isPublicWatchOnlyIdentifier(identifier);
   }
@@ -9686,7 +10125,12 @@ class MainController {
         // The wallet HMAC binds the exact witness data checked against the parents at review.
         // Confirm still reads the selected outpoints immediately before signing.
         const verifiedWitnessPsbt =
-          review && approvedPsbt.data.inputs.every((input) => input.witnessUtxo)
+          review &&
+          !approvedPsbt.txOutputs.some(({ script }) => isP2MRScript(script)) &&
+          approvedPsbt.data.inputs.every(
+            (input) =>
+              input.witnessUtxo && !isP2MRScript(input.witnessUtxo.script)
+          )
             ? {
                 psbt: approvedPsbt,
                 summary: {
@@ -13199,9 +13643,21 @@ class MainController {
           const startTime = Date.now();
 
           try {
+            const selected = store.getState().vault.activeAccount;
+            if (
+              currentAccount.paymentProfile === 'p2mr-hd-v1' &&
+              selected.type === activeAccount.type &&
+              selected.id === activeAccount.id &&
+              this.getActiveKeyring().isUnlocked()
+            ) {
+              await this.prepareSelectedPaymentPages();
+              assertCurrent();
+            }
             const updatedBalance =
               await this.balancesManager.utils.getBalanceUpdatedForAccount(
-                currentAccount,
+                store.getState().vault.accounts[activeAccount.type][
+                  activeAccount.id
+                ],
                 isBitcoinBased,
                 activeNetwork.url,
                 {
@@ -14900,21 +15356,29 @@ class MainController {
   // Transaction utilities from sysweb3-utils (previously from ControllerUtils)
   private txUtils = txUtils();
 
-  private verifySyscoinPsbt = async (
+  private async verifySyscoinPsbt(
     psbtData: any,
     read: ReturnType<typeof createOwnedUtxoBlockbookRead>,
     onFundingProgress?: (completed: number, total: number) => void
-  ) => {
+  ) {
     read.assertCurrent();
     const activeNetwork = store.getState().vault.activeNetwork;
-    return verifyPsbtEnvelope(
+    const verified = await verifyPsbtEnvelope(
       activeNetwork,
       psbtData,
       read,
       read.assertCurrent,
-      onFundingProgress
+      onFundingProgress,
+      async (transactionHex) => {
+        const id = psbtData?.sentryFeeAuthorization;
+        if (!id) throw new Error('SENTRY_FEE_AUTHORIZATION_REQUIRED');
+        const sentry = await this.getSentryController();
+        read.assertCurrent();
+        return sentry.getFeeParents(id, transactionHex);
+      }
     );
-  };
+    return verified;
+  }
 
   public async prepareSentryFeePsbt(
     psbtData: any,
@@ -14960,7 +15424,7 @@ class MainController {
   }
 
   private getSentryCollateralScope() {
-    const { vault } = store.getState();
+    const { vault, vaultGlobal } = store.getState();
     if (
       !vault.isBitcoinBased ||
       vault.activeNetwork.kind !== INetworkType.Syscoin
@@ -14972,9 +15436,15 @@ class MainController {
       )
     )
       return undefined;
-    const rootPublicIdentity = vault.accounts.HDAccount?.[0]?.xpub;
+    const root = vault.accounts.HDAccount?.[0];
+    const rootPublicIdentity = root?.paymentIdentity ?? root?.xpub;
     if (!rootPublicIdentity) return undefined;
-    const network = getSentryNetwork(vault.activeNetwork);
+    const network = getSentryNetwork(
+      withPinnedUtxoBackendChain(
+        vault.activeNetwork,
+        vaultGlobal?.networks?.syscoin?.[vault.activeNetwork.chainId]
+      )
+    );
     return {
       walletIdentity: rootPublicIdentity,
       genesisHash: SENTRY_NETWORKS[network].genesisHash,
@@ -14989,11 +15459,18 @@ class MainController {
   private async assertNoSentryCollateralInputs(
     psbtOrResolve:
       | { txInputs: { hash: Uint8Array; index: number }[] }
-      | (() => { txInputs: { hash: Uint8Array; index: number }[] })
+      | (() => { txInputs: { hash: Uint8Array; index: number }[] }),
+    authorizedCollateralInput?: { txid: string; vout: number }
   ) {
     const reservations = await this.getProtectedSentryOutpoints();
     const protectedIds = new Set(
-      reservations.map(({ txid, vout }) => `${txid}:${vout}`)
+      reservations
+        .filter(
+          ({ txid, vout }) =>
+            txid !== authorizedCollateralInput?.txid ||
+            vout !== authorizedCollateralInput.vout
+        )
+        .map(({ txid, vout }) => `${txid}:${vout}`)
     );
     if (!protectedIds.size) return;
     const psbt =
@@ -15030,8 +15507,8 @@ class MainController {
       [KeyringAccountType.HDAccount, KeyringAccountType.Imported].includes(
         signing.context.account.type
       ) &&
-      typeof selectedAccount?.xprv === 'string' &&
-      selectedAccount.xprv.length > 0;
+      !!selectedAccount &&
+      (!!selectedAccount.xprv || isMnemonicPaymentAccount(selectedAccount));
     const activeNetwork = { ...vault.activeNetwork };
     const config = getNetworkConfig(
       activeNetwork.slip44,
@@ -15309,6 +15786,21 @@ class MainController {
     const account = vault.accounts[selected.type]?.[selected.id];
     if (!vault.isBitcoinBased || !account)
       throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
+    if (
+      (account.paymentProfile ||
+        account.paymentSuite ||
+        p2mrAddressChain(account.address, vault.activeNetwork.chainId)) &&
+      (!isP2MRPaymentRegistration({
+        ...vault.activeNetwork,
+        utxoBackendChain: pin,
+      }) ||
+        !isAccountCompatibleWithNetwork(
+          account,
+          selected.type,
+          vault.activeNetwork
+        ))
+    )
+      throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
     const context: IUtxoSigningContext = {
       account: {
         id: selected.id,
@@ -15365,6 +15857,8 @@ class MainController {
         current.vault.activeAccount.type !== selected.type ||
         currentAccount?.address !== context.account.address ||
         currentAccount?.xpub !== context.account.xpub ||
+        currentAccount?.paymentProfile !== account.paymentProfile ||
+        currentAccount?.paymentSuite !== account.paymentSuite ||
         current.vault.activeNetwork.chainId !== context.chainId ||
         current.vault.activeNetwork.kind !== context.kind ||
         current.vault.activeNetwork.url !== context.rpcUrl ||
@@ -15391,7 +15885,8 @@ class MainController {
     };
     const assertSoftwareSpend = (
       inputScripts: readonly Uint8Array[],
-      outputs: readonly { script: Uint8Array }[] = []
+      outputs: readonly { script: Uint8Array }[] = [],
+      ownsPaymentScript?: (script: Uint8Array) => boolean
     ) => {
       assertWalletReviewCurrent();
       const current = store.getState().vault;
@@ -15404,11 +15899,42 @@ class MainController {
         selected.type !== KeyringAccountType.Trezor &&
         selectedAccount?.isLedgerWallet !== true &&
         selectedAccount?.isTrezorWallet !== true
-      )
+      ) {
+        const paymentNetwork = p2mrPaymentNetwork(context);
+        const ordinaryInputs = inputScripts.filter((script) => {
+          if (
+            paymentNetwork === 'regtest' &&
+            selectedAccount?.paymentProfile === 'p2mr-hd-v1' &&
+            (ownsPaymentScript?.(script) ||
+              ownsCachedPaymentScript(selectedAccount, script))
+          )
+            return false;
+          if (
+            !paymentNetwork ||
+            !isP2MRScript(script) ||
+            selected.type !== KeyringAccountType.Imported ||
+            !selectedAccount?.address ||
+            (paymentNetwork === 'regtest' &&
+              selectedAccount.paymentSuite !== 'regtest-shrincs')
+          )
+            return true;
+          const decoded = syscoinjs.utils.bitcoinjs.address.fromBech32(
+            selectedAccount.address
+          );
+          return (
+            decoded.version !== 2 ||
+            decoded.prefix !==
+              p2mrPaymentParameters(paymentNetwork).encoding.bech32Hrp ||
+            !Buffer.from(decoded.data).equals(Buffer.from(script.subarray(2)))
+          );
+        });
         assertUtxoSoftwareSpend(context, [
-          ...inputScripts,
-          ...outputs.map(({ script }) => script),
+          ...ordinaryInputs,
+          ...outputs
+            .map(({ script }) => script)
+            .filter((script) => !paymentNetwork || !isP2MRScript(script)),
         ]);
+      }
     };
     assertCurrent();
     return {
@@ -15437,6 +15963,15 @@ class MainController {
             operation(
               Object.freeze({
                 ...read,
+                getP2MRIssuedState: () => {
+                  read.assertCurrent();
+                  return this.getRetainedUtxoRecords()
+                    .addressDiscovery(
+                      { keyring, assertCurrent: read.assertCurrent },
+                      this.utxoRecordOwner(vault.activeNetwork, context.account)
+                    )
+                    .getP2MRIssuedState();
+                },
                 allocateUtxoAddress: (
                   select: Parameters<
                     ReturnType<
@@ -15496,13 +16031,17 @@ class MainController {
       ReturnType<MainController['getSentryController']>
     >;
     const host: PsbtSigningPorts = {
+      ledger: signing.context.account.type === KeyringAccountType.Ledger,
       network,
       sdk,
       assertCurrent,
       assertSoftwareSpend: signing.assertSoftwareSpend,
-      assertUnprotected: async (resolve, check) => {
+      assertUnprotected: async (resolve, check, authorizedCollateralInput) => {
         check();
-        await this.assertNoSentryCollateralInputs(resolve);
+        await this.assertNoSentryCollateralInputs(
+          resolve,
+          authorizedCollateralInput
+        );
         check();
       },
       withSignatureRelease: (operation) =>
@@ -15843,6 +16382,8 @@ class MainController {
     const network = {
       ...(configuredNetwork ?? store.getState().vault.activeNetwork),
     };
+    if (network.kind !== INetworkType.Ethereum)
+      throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
     const keyring = this.getActiveKeyring();
     const session = this.walletSessionGeneration;
     const generation = this.walletStateGeneration;

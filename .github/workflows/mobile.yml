@@ -51,6 +51,9 @@ on:
       - 'source/utils/watchOnlyIdentifier.ts'
       - 'source/assets/all_assets/favicon-128.png'
       - '.github/workflows/mobile.yml'
+      - '.github/actions/install-reviewed-sdk/action.yml'
+      - '.github/workflows/reviewed-sdk.yml'
+      - '.github/scripts/cache-reviewed-native-sdk.cjs'
       - '.github/scripts/configure-chromium-sandbox.sh'
       - '.github/scripts/verify-playwright-apt-cache.sh'
       - '.github/scripts/configure-playwright-apt-mirror.py'
@@ -70,7 +73,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  reviewed-sdk:
+    if: github.event_name == 'pull_request' && github.head_ref == 'codex/p2mr-sentry-wallet'
+    uses: ./.github/workflows/reviewed-sdk.yml
+    permissions:
+      contents: read
+
   foundation:
+    needs: reviewed-sdk
+    if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
     name: Mobile types, behavior and native bundles
     runs-on: ubuntu-latest
     # The measured full suite plus Android/iOS exports exceeds 30 minutes on hosted runners.
@@ -90,6 +101,8 @@ jobs:
           node-version-file: '.nvmrc'
           cache: npm
           cache-dependency-path: apps/mobile/package-lock.json
+      - uses: ./.github/actions/install-reviewed-sdk
+        if: needs.reviewed-sdk.result == 'success'
       - run: npm ci --ignore-scripts
       - run: npm run postinstall
       - run: node scripts/qualification-sdk.cjs
@@ -100,12 +113,18 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      - name: Exercise regtest creation, offline backup and signed payment
+        env:
+          EXPO_PUBLIC_PALI_SHRINCS_REGTEST: '1'
+        run: node --import ./scripts/register-shared-test-dependencies.mjs --test --test-name-pattern='native P2MR creation|opt-in native HD wallet' tests/utxoSend.integration.test.ts
       # These validate the platform dependency graphs, not native binaries or
       # device custody. Actual native custody is checked by its separate workflow.
       - run: npx --no-install expo export --platform android --max-workers 2 --output-dir dist-android
       - run: npx --no-install expo export --platform ios --max-workers 2 --output-dir dist-ios
 
   browser:
+    needs: reviewed-sdk
+    if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
     name: Mobile browser (${{ matrix.suite }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -138,6 +157,8 @@ jobs:
           node-version-file: '.nvmrc'
           cache: npm
           cache-dependency-path: apps/mobile/package-lock.json
+      - uses: ./.github/actions/install-reviewed-sdk
+        if: needs.reviewed-sdk.result == 'success'
       - run: npm ci --ignore-scripts
       - run: npm run postinstall
       - run: node scripts/qualification-sdk.cjs
