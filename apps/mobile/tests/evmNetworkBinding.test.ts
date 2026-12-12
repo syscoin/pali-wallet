@@ -52,10 +52,9 @@ function fixture(network:NativeNetworkRegistration,options:{block?:number;missin
  return {calls,rpc:new NativeTransferRpc({registration:network,fetch:fetcher}),reader:new EvmTransferReadRpc(network,{fetch:fetcher})};
 }
 
-test('saved registrations have immutable metadata and only Syscoin-family registrations enable sends',()=>{
+test('all saved EVM registrations use the same immutable context and native/token capability',()=>{
  for(const network of [...NATIVE_NETWORKS,custom]){
-  const enabled = ['syscoin-nevm','syscoin-nevm-testnet','zksys-testnet','zksys','zksys-mainnet','syscoin-gateway','rollux','rollux-testnet'].includes(network.id);
-  assert.deepEqual(getNativeSendCapabilities(network.id, [network]),{native:enabled,erc20:enabled});
+  assert.deepEqual(getNativeSendCapabilities(network.id, [network]),{native:true,erc20:true});
   const context=getNativeSendContext(network);assert.equal(context.chainId,network.chainId);assert.equal(context.rpcUrl,network.rpcUrl);assert.equal(context.registrationHash,network.registrationHash);
   assert.equal('settlement' in context,false);assert(Object.isFrozen(context));
   const f=fixture(network);assert.throws(()=>Object.assign(f.rpc,{context:{...context,rpcUrl:'https://wrong.invalid'}}));assert.throws(()=>Object.assign(f.rpc.context,{rpcUrl:'https://wrong.invalid'}));

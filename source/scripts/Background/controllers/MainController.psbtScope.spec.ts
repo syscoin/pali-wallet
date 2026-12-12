@@ -23,6 +23,7 @@ jest.mock('@sidhujag/sysweb3-keyring', () => ({
   },
 }));
 jest.mock('@sidhujag/sysweb3-keyring/cjs/utils/psbt.js', () => ({
+  ...jest.requireActual('@sidhujag/sysweb3-keyring/cjs/utils/psbt.js'),
   PsbtUtils: {
     toPali: (psbt: unknown) =>
       jest
@@ -48,6 +49,7 @@ import {
   findUtxoCoinByRegistration,
   getNetworkConfigFromCoin,
 } from '@sidhujag/sysweb3-network';
+import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
 import { webcrypto } from 'crypto';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 
@@ -388,6 +390,33 @@ describe('PSBT approval context', () => {
       .mockImplementation(() => syntheticPsbt(BigInt(1000)));
   });
   afterEach(() => jest.restoreAllMocks());
+
+  it('keeps ordinary Bitcoin signing available and confines a Syscoin payment account to its registered chain', async () => {
+    selectUtxoNetwork(0, 0, 'btc');
+    expect(wallet.captureUtxoSigningContext().context.chainId).toBe(0);
+    const account = state.vault.accounts.HDAccount[0];
+    account.address = syscoinUtils.bitcoinjs.address.toBech32(
+      Buffer.alloc(32, 7),
+      2,
+      'sys'
+    );
+    account.paymentProfile = 'p2mr-hd-v1';
+    account.slip44 = 57;
+    expect(() => wallet.captureUtxoSigningContext()).toThrow();
+    selectUtxoNetwork(57, 57, 'sys');
+    const approved = wallet.captureUtxoSigningContext();
+    expect(approved.context.chainId).toBe(57);
+    state.vaultGlobal.networks.syscoin[57].utxoBackendChain = 'test';
+    expect(() => approved.assertCurrent()).toThrow();
+    expect(() => wallet.captureUtxoSigningContext()).toThrow();
+    await expect(wallet.getP2MRPaymentActive(account.address)).resolves.toBe(
+      false
+    );
+    await expect(wallet.createP2MRPaymentAccount()).rejects.toThrow(
+      'verified Syscoin network'
+    );
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
 
   it('retains the replacement binding under its wallet scope after the quote document closes', async () => {
     const document = new AbortController();
@@ -1228,6 +1257,26 @@ describe('PSBT approval context', () => {
         getNetworkConfigFromCoin(coin).networks[
           shrincs ? 'testnet' : 'mainnet'
         ];
+      if (shrincs) {
+        let saved: string | undefined;
+        const storage = {
+          read: async () => saved,
+          compareAndSet: async (
+            _profile: string,
+            previous: string | undefined,
+            next: string,
+            check: () => void
+          ) => {
+            check();
+            if (saved !== previous) return false;
+            saved = next;
+            return true;
+          },
+        };
+        wallet.getRetainedUtxoRecords.mockReturnValue(
+          new UtxoSignedRecords(storage, storage)
+        );
+      }
       state.vault.accounts = {
         HDAccount: {},
         Imported: {},
@@ -1309,12 +1358,30 @@ describe('PSBT approval context', () => {
           BigInt(100000)
         );
         const txid = previous.getId();
+        const changeAddress = shrincs
+          ? parsePaymentWindow(account.xpub, coin.hashGenesisBlock, 'bcrt')
+              .change[0].address
+          : account.address;
         const statusRead = fetch.getMockImplementation()!;
         preparationActive = false;
         fetch.mockImplementation(async (url, init) => {
-          if (String(url).endsWith('/api/v2/utxo/' + account.address))
+          const path = decodeURIComponent(String(url));
+          if (
+            shrincs &&
+            path.endsWith(
+              '/api/v2/xpub/' + account.xpub + '?tokens=used&details=tokens'
+            )
+          )
+            return jsonFrom(url, { address: account.xpub, tokens: [] });
+          if (path.endsWith('/api/v2/utxo/' + account.xpub))
             return jsonFrom(url, [
-              { txid, vout: 0, value: '100000', confirmations: 10 },
+              {
+                txid,
+                vout: 0,
+                value: '100000',
+                address: account.address,
+                confirmations: 0,
+              },
             ]);
           if (String(url).endsWith('/api/v2/tx/' + txid))
             return jsonFrom(url, { hex: previous.toHex() });
@@ -1330,12 +1397,14 @@ describe('PSBT approval context', () => {
         };
         await expect(
           wallet.getEstimateSysTransactionFee(request)
-        ).rejects.toThrow(inactive);
+        ).rejects.toMatchObject({
+          message: expect.stringContaining(inactive),
+        });
         preparationActive = true;
         const quote = await wallet.getEstimateSysTransactionFee(request);
         const unsigned = actualPsbtUtils.fromPali(quote.psbt, network);
         expect(unsigned.txOutputs.map(({ address }) => address)).toContain(
-          account.address
+          changeAddress
         );
         const { getCanonicalOutputRecipient } = jest.requireActual(
           'utils/syscoinPsbtReview'
@@ -1346,11 +1415,11 @@ describe('PSBT approval context', () => {
         const change =
           decoded.vout[
             unsigned.txOutputs.findIndex(
-              ({ address }) => address === account.address
+              ({ address }) => address === changeAddress
             )
           ];
         expect(getCanonicalOutputRecipient(change, network)).toBe(
-          account.address
+          changeAddress
         );
         expect(
           getCanonicalOutputRecipient(change, { chainId: 5700, slip44: 1 })
@@ -1385,7 +1454,7 @@ describe('PSBT approval context', () => {
           }
         );
         expect(approval.review.outputs.map(({ address }) => address)).toContain(
-          account.address
+          changeAddress
         );
         approval.dispose();
         const sign = () =>

@@ -4,7 +4,7 @@ import { supportsUtxoSoftwareCustody } from '../core/utxoNetworks.ts';
 import type { NativeUtxoNetworkDraft, NativeUtxoNetworkEditDraft , NativeNetworkSelectionProof, NativeNetworkSelectionReceipt } from './accounts.ts';
 import type { NativeCustodyAuthority } from './authority.ts';
 import type { NativeWalletCatalogueSnapshot } from './walletCatalogue.ts';
-import { isSupportedSyscoinNetwork } from '../../../../source/shared/syscoinNetworkPolicy.ts';
+import { getNativeSendContext } from './networkContext.ts';
 import { snapshotNativeNetwork, nativeSigningEnabled, type EvmNetworkId } from './networkContext.ts';
 
 /** Public network-selection and verified registration capability. No signing handle crosses it. */
@@ -65,14 +65,14 @@ export function createNativeNetworkView(authority: Pick<NativeCustodyAuthority,
           revision: catalogue.revision,
           selectedId: catalogue.active.networkId,
           networks: Object.freeze([
-            ...catalogue.networks.filter(isSupportedSyscoinNetwork).map((registration) => Object.freeze({
+            ...catalogue.networks.map((registration) => Object.freeze({
               id: registration.id,
-              name: registration.name,
+              name: getNativeSendContext(registration).name,
               symbol: registration.symbol,
               testnet: registration.testnet,
               canSign: nativeSigningEnabled(registration.id, catalogue.networks), registration,
             })),
-            ...catalogue.utxoNetworks.filter(isSupportedSyscoinNetwork).map((network) => Object.freeze({
+            ...catalogue.utxoNetworks.map((network) => Object.freeze({
               id: network.id, name: network.name, symbol: network.symbol,
               testnet: network.testnet, canSign: utxoSendAvailable && supportsUtxoSoftwareCustody(network),
               utxoEndpoint: network.endpoint,

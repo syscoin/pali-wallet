@@ -57,7 +57,15 @@ it.each([
       context: { trusted: true },
     };
     await worker.onmessage({ data: { job } });
-    expect(mockFeeVerify).toHaveBeenCalledWith(job.request, job.context);
+    if (operation === 'updateService') {
+      expect(mockFeeVerify).toHaveBeenCalledWith(job.request, job.context);
+    } else {
+      expect(mockFeeVerify).toHaveBeenCalledWith(job.request, job.context, {
+        derivePublicKey: expect.any(Function),
+        sign: expect.any(Function),
+        verify: expect.any(Function),
+      });
+    }
     expect(mockFeeReview).toHaveBeenCalledWith(job.request, job.context);
     expect(worker.postMessage).toHaveBeenLastCalledWith({
       success: true,

@@ -283,6 +283,20 @@
       "reason": "UTXO protocol-family acronym for the network list section."
     },
     {
+      "file": "source/pages/Settings/SentryKeys.tsx",
+      "kind": "jsx-text",
+      "text": "SHRINCS (SHA-256)",
+      "count": 1,
+      "reason": "Signature scheme and hash algorithm in the Sentry key selector."
+    },
+    {
+      "file": "source/pages/Settings/SentryKeys.tsx",
+      "kind": "jsx-text",
+      "text": "SHRINCS (SHA-256) ·",
+      "count": 1,
+      "reason": "Signature scheme and hash algorithm preceding the translated owner master label."
+    },
+    {
       "file": "source/pages/SmartAccount/Hub.tsx",
       "kind": "prop:placeholder",
       "text": "0x",

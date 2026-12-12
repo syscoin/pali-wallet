@@ -14,8 +14,6 @@ import {
   cancelResponseBody,
 } from '../platformRpc.ts';
 
-import { isSupportedSyscoinNetwork } from '../../../../source/shared/syscoinNetworkPolicy.ts';
-
 const CATALOGUE_TIMEOUT_MS = 8000;
 
 export type NativeNetworkSuggestion = Readonly<{
@@ -54,16 +52,14 @@ function nativeSuggestions(chains: readonly ChainInfo[]): readonly NativeNetwork
   return suggestions;
 }
 
-export function withBundledNativeNetworkSuggestions(chains: readonly NativeNetworkSuggestion[] = [], supportedOnly = false): readonly NativeNetworkSuggestion[] {
+export function withBundledNativeNetworkSuggestions(chains: readonly NativeNetworkSuggestion[] = []): readonly NativeNetworkSuggestion[] {
   const bundled = nativeSuggestions(withBundledEvmChainSuggestions());
   const seen = new Set(bundled.map(({ chainId }) => chainId));
-  const suggestions = [...bundled, ...chains.filter(({ chainId }) => {
+  return [...bundled, ...chains.filter(({ chainId }) => {
     if (seen.has(chainId)) return false;
     seen.add(chainId);
     return true;
   })];
-  return supportedOnly ? suggestions.filter(({chainId, rpc}) =>
-    isSupportedSyscoinNetwork({kind: 'evm', chainId, rpcUrl: rpc[0].url})) : suggestions;
 }
 
 /** A network view owns one lazy lookup at a time. Only Retry replaces a failure. */
