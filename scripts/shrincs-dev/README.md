@@ -220,6 +220,9 @@ node --import ./scripts/register-shared-test-dependencies.mjs \
 ```
 
 Use an independently approved absolute executable path and its SHA-256.
+The command defaults to the v32 development guest. For the private v33 server
+fixture, append `v33` after the executable SHA-256. This selects the separately
+pinned native-payment guest from [OS #7](https://github.com/syscoin/zksync-os/pull/7).
 Build the fixture from server PR #403 at
 `64e6ae3ab996be0e6bae158d9207560cb42d64cc` with
 `scripts/prepare-ordinary-private-server.sh /tmp/ordinary-server`. In the

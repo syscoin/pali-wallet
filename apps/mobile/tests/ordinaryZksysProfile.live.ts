@@ -82,7 +82,8 @@ function inspectWire(raw: string, id: string) {
   };
 }
 
-const [fixturePath, approvedHash] = process.argv.slice(2);
+const [fixturePath, approvedHash, protocol = 'v32'] = process.argv.slice(2);
+assert.ok(protocol === 'v32' || protocol === 'v33', 'Select v32 or v33');
 assert.match(
   approvedHash ?? '',
   /^[a-f0-9]{64}$/,
@@ -94,7 +95,9 @@ const hash = createHash('sha256');
 for await (const chunk of createReadStream(fixture)) hash.update(chunk);
 assert.equal(hash.digest('hex'), approvedHash);
 const guestSha256 =
-  '0x2888ad5ded852452e9764dc733300c97e66c6c5cd7d101c4e3fc8c225f5d945a';
+  protocol === 'v33'
+    ? '0x27e3f0b3905621074951c8048ec6a30b5a754338855d80606569ce4ece2a5bfd'
+    : '0x2888ad5ded852452e9764dc733300c97e66c6c5cd7d101c4e3fc8c225f5d945a';
 const profileMarker =
   '0x758b3df79f0fdb1b63c5f8c924843ff083a27571457689eea1633e4e2d93f9f3';
 const contract = '0x1500000000000000000000000000000000000001';
