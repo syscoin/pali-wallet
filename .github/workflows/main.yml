@@ -9,7 +9,8 @@ jobs:
     if: >-
       github.event_name == 'pull_request' &&
       (github.head_ref == 'codex/p2mr-sentry-wallet' ||
-      github.base_ref == 'codex/p2mr-sentry-wallet')
+      github.base_ref == 'codex/p2mr-sentry-wallet' ||
+      github.base_ref == 'codex/pali-protect-p2mr-collateral')
     uses: ./.github/workflows/reviewed-sdk.yml
     permissions:
       contents: read

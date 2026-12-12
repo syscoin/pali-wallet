@@ -7,6 +7,7 @@ import {
   usesSentryP2MR,
 } from '../../shared/sentryKeyIdentity';
 import { CORE_OWNER_BACKUP_MAX } from '../../shared/sentryOwnerBackup';
+import { sentrySetupUrl } from '../../shared/sentrySetup';
 import { Button, Icon, PageActionFooter } from 'components/index';
 import { useController } from 'hooks/useController';
 import { RootState } from 'state/store';
@@ -81,6 +82,7 @@ const SentryKeys = () => {
   const isRemoval = mode === 'remove';
   const isRelease = mode === 'release';
   const isList = mode === 'list';
+  const setupUrl = sentrySetupUrl(settings);
   const isBatchImport = importMode === 'batch';
   const isSingleImport = importMode === 'single';
   const selectedRemovalKey = settings?.keys.find((key) => key.id === removeId);
@@ -426,9 +428,26 @@ const SentryKeys = () => {
       )}
       {isList && (
         <>
-          <p className="text-sm text-brand-gray200">
-            {t('sentry.manageYourNodesInSysnodeThisWalletAuthorizes')}
-          </p>
+          <section className="rounded-xl border border-brand-blue600 p-4">
+            <h3 className="font-medium">{t('sentry.addSentry')}</h3>
+            <p className="mt-2 text-sm text-brand-gray200">
+              {t('sentry.sentrySetupHelp')}
+            </p>
+            {setupUrl ? (
+              <a
+                className="mt-2 inline-flex min-h-11 items-center underline focus-visible:outline focus-visible:outline-2"
+                href={setupUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t('sentry.startSentryInSysnode')}
+              </a>
+            ) : (
+              <p className="mt-2 text-sm text-brand-gray200">
+                {t('sentry.useMatchingSentryDashboard')}
+              </p>
+            )}
+          </section>
           <div className="flex flex-wrap gap-3">
             <Button
               type="button"
@@ -514,10 +533,36 @@ const SentryKeys = () => {
               </button>
             </section>
           ))}
+          {settings?.linkedNodes
+            ?.filter(
+              (node) =>
+                !settings.collateral.some(
+                  ({ txid, vout }) =>
+                    txid === node.collateralOutpoint.txid &&
+                    vout === node.collateralOutpoint.vout
+                )
+            )
+            .map((node) => (
+              <section
+                key={node.proTxHash}
+                className="min-w-0 rounded-xl border border-brand-blue600 p-4"
+              >
+                <h3 className="font-medium">
+                  {node.service || t('sentry.registeredNode')}
+                </h3>
+                <p className="select-all break-all text-xs">{node.proTxHash}</p>
+                <p className="select-all break-all text-xs">
+                  {node.collateralOutpoint.txid}:{node.collateralOutpoint.vout}
+                </p>
+              </section>
+            ))}
           <section className="rounded-xl border border-brand-blue600 p-4">
             <h3 className="font-medium">{t('sentry.protectedCollateral')}</h3>
             <p className="mt-2 text-xs text-brand-gray200">
               {t('sentry.onlyLinkedVerifiedCollateralOutputsAreProtectedOther')}
+            </p>
+            <p className="mt-2 text-xs text-brand-gray200">
+              {t('sentry.moveColdCollateralHelp')}
             </p>
             {!settings?.collateral?.length && (
               <p className="mt-3 text-sm">
@@ -815,6 +860,9 @@ const SentryKeys = () => {
       {isRelease && release && (
         <section className="rounded-xl border border-warning-error p-4">
           <h3 className="font-medium">{t('sentry.unlockThisCollateral')}</h3>
+          <p className="text-sm text-brand-gray200">
+            {t('sentry.moveColdCollateralHelp')}
+          </p>
           <p className="mt-2 text-sm">
             {t('sentry.spendingThisOutputStopsTheSentryNodeAnd')}
           </p>

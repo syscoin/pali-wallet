@@ -53,8 +53,11 @@ export function createNativeDappSyscoinHost(ports: Readonly<{
         case 'sys_requestAccounts': return [owner.address];
         case 'wallet_getAccount':
         case 'sys_getAccount': {
-          const paymentCommitment = projectPaymentCommitment({ ...owner, isImported: owner.type === 'Imported' }, { ...network, kind: 'syscoin' });
-          return { id: owner.index, label: owner.label, address: owner.address, ...(!owner.xpub.startsWith('p2mrw1:') && {xpub: owner.xpub}), ...(paymentCommitment && { paymentCommitment }) };
+          const isImported = owner.type === 'Imported';
+          const paymentCommitment = projectPaymentCommitment({ ...owner, isImported }, { ...network, kind: 'syscoin' });
+          return { id: owner.index, label: owner.label, address: owner.address,
+            ...(isImported && { isImported }), ...(!owner.xpub.startsWith('p2mrw1:') && { xpub: owner.xpub }),
+            ...(paymentCommitment && { paymentCommitment }) };
         }
         case 'sys_isConnected': return true;
         case 'sys_getNetwork': return getUtxoSdkNetwork(network);
