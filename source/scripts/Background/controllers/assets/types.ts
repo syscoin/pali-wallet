@@ -1,6 +1,8 @@
 import { CustomJsonRpcProvider } from '@sidhujag/sysweb3-keyring';
 import { IKeyringAccountState } from '@sidhujag/sysweb3-keyring';
 
+import type { PaymentNetwork } from '../../../../shared/p2mrPaymentAddress';
+
 import { IAccountAssets } from 'state/vault/types';
 import {
   ITokenEthProps,
@@ -14,6 +16,7 @@ export type AssetReadOwner = Readonly<{
   assertCurrent(): void;
   identityContext?: string;
   signal: AbortSignal;
+  utxoPaymentNetwork?: PaymentNetwork;
 }>;
 
 // SYS TYPES

@@ -99,7 +99,6 @@ export function NativeAccounts({
   const { t } = useNativeTranslation();
   const [form, setForm] = useState<Form | null>(null);
   const [evmType, setEvmType] = useState<'pq' | 'legacy'>('pq');
-  const [fresh,setFresh]=useState(false);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -251,7 +250,7 @@ export function NativeAccounts({
       return;
     const request: NativeAccountRequest =
       form.kind === 'create'
-        ? { kind: framesRequired ? 'create-legacy-evm' : showPaymentTypes ? (payment.type === 'ecdsa' ? 'create-legacy' : fresh && freshRegtest && payment.activation === 'active' ? 'create-fresh-p2mr' : 'create') : form.kind, label: name.trim() }
+        ? { kind: framesRequired ? 'create-legacy-evm' : 'create', label: name.trim() }
         : form.kind === 'remove'
         ? { kind: 'remove', id: form.id! }
         : { kind: 'rename', id: form.id!, label: name.trim() };
@@ -358,8 +357,9 @@ export function NativeAccounts({
                 </Text>}
               </IdlePressable>
               <View style={s.actions}>
-                {freshRegtest && account.id === snapshot.active.accountId &&
-                  (account.paymentProfile || (account.type === 'Imported' && p2mrAddressChain(account.address))) &&
+                {p2mrAvailable && account.id === snapshot.active.accountId &&
+                  ((account.type === 'HDAccount' && account.paymentProfile) ||
+                    (freshRegtest && account.type === 'Imported' && p2mrAddressChain(account.address))) &&
                   <Button title={t('header.refresh')} onPress={() => void run(
                     {kind: 'refresh-payment', id: account.id}, controller.getContextRevision(), snapshot.revision)} />}
                 <IconButton
@@ -500,25 +500,16 @@ export function NativeAccounts({
                   </Card>}
                   {showPaymentTypes && <Card style={s.identity}>
                     <Text style={s.label}>{t('settings.paymentAccountType')}</Text>
-                    {(['p2mr', 'ecdsa'] as const).map(type => {
-                      return <IdlePressable key={type} accessibilityRole="radio"
-                        accessibilityState={{ checked: payment.type === type }}
-                        onPress={() => payment.select(type)} style={s.paymentOption}>
-                        <Text>
-                          {payment.type === type ? '◉' : '○'}  {type === 'p2mr' ? t('settings.p2mrRecommended') : 'ECDSA'}
-                        </Text>
-                      </IdlePressable>;
-                    })}
-                    {freshRegtest && payment.activation === 'active' && payment.type==='p2mr' && <IdlePressable accessibilityRole="checkbox" accessibilityState={{checked:fresh}} onPress={()=>setFresh(!fresh)}><Text>{fresh?'☑':'☐'} Use a fresh random key for short signatures. Export this payment key separately. Your wallet phrase cannot recover it.</Text></IdlePressable>}
+                    <Text>{t('settings.p2mrRecommended')}</Text>
                     {payment.activation !== 'active' && <Text accessibilityLiveRegion="polite" style={styles.muted}>
                       {t(payment.activation === 'checking' ? 'buttons.loading' :
                         payment.activation === 'inactive' ? 'settings.p2mrInactive' : 'settings.p2mrAvailabilityUnknown')}
                     </Text>}
                   </Card>}
-                  {form.kind !== 'rename' && !(form.kind==='create' && freshRegtest && fresh && payment.type==='p2mr') && (
+                  {form.kind !== 'rename' && (
                     <Notice
                       title={form.kind === 'create' && payment.type === 'p2mr' ? t('mobile.accounts.phrase') : t('mobile.accounts.derived')}
-                      body={form.kind === 'create' && payment.type === 'p2mr' ? t('settings.createP2MRPaymentAccountDescription') : t('mobile.accounts.derivedBody')}
+                      body={form.kind === 'create' && payment.type === 'p2mr' ? t('settings.createP2MRPaymentAccountDescription') : t('settings.phraseDerivedPaymentBackup')}
                     />
                   )}
                 </>
@@ -561,6 +552,7 @@ const s = StyleSheet.create({
   account: { padding: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },
   accountContent: { flex: 1, minWidth: 0, minHeight: 64, justifyContent: 'center' },
   identity: { padding: 18, gap: 12 },
+  paymentOption: { minHeight: 44, justifyContent: 'center' },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -570,7 +562,6 @@ const s = StyleSheet.create({
   name: { fontSize: 17, fontWeight: '600', flexShrink: 1 },
   selected: { color: colors.green, fontSize: 12 },
   kind: { color: colors.muted, fontSize: 12, lineHeight: 20, marginTop: 6 },
-  paymentOption: { minHeight: 44, justifyContent: 'center' },
   acknowledgement: { paddingVertical: 12 },
   address: { fontSize: 13, lineHeight: 22, color: colors.muted, marginTop: 10 },
   listAddress: { marginTop: 4 },

@@ -30,6 +30,33 @@ export const p2mrPaymentNetwork = (network?: {
     ? 'regtest'
     : undefined;
 
+export type PaymentNetwork = keyof typeof paymentNetworks;
+
+type PaymentStatusScope = Readonly<{
+  kind?: string;
+  chainId: number;
+  slip44: number;
+  url: string;
+}>;
+
+/** The keyring can request release rules, but cannot choose a different endpoint. */
+export function scopedPublicShrincsGenesis(
+  requested: PaymentStatusScope,
+  selected: PaymentStatusScope
+): string {
+  const chain = p2mrPaymentNetwork(selected);
+  if (
+    (chain !== 'mainnet' && chain !== 'testnet') ||
+    selected.kind !== 'syscoin' ||
+    requested.kind !== selected.kind ||
+    requested.chainId !== selected.chainId ||
+    requested.slip44 !== selected.slip44 ||
+    requested.url !== selected.url
+  )
+    throw new Error('SHRINCS payment network changed');
+  return p2mrPaymentParameters(chain).genesisHash;
+}
+
 export function usesP2MRPaymentSigner(
   type: string,
   account:
@@ -71,7 +98,8 @@ export function usesP2MRPaymentSigner(
 
 export function ownsCachedPaymentScript(
   account: { paymentWatchPages?: string[]; xpub: string },
-  script: Uint8Array
+  script: Uint8Array,
+  network: PaymentNetwork
 ) {
   if (
     !account.xpub.startsWith('p2mrw1:') ||
@@ -85,11 +113,8 @@ export function ownsCachedPaymentScript(
   ).join('');
   return [account.xpub, ...(account.paymentWatchPages ?? [])].some(
     (descriptor) => {
-      const page = parsePaymentWindow(
-        descriptor,
-        REGTEST_SHRINCS_GENESIS,
-        'bcrt'
-      );
+      const { genesisHash, encoding } = p2mrPaymentParameters(network);
+      const page = parsePaymentWindow(descriptor, genesisHash, encoding.bech32Hrp);
       return [...page.receive, ...page.change].some(
         (child) => child.root === root
       );
@@ -101,7 +126,8 @@ export function ownsCachedPaymentScript(
 export async function readPaymentWindowBalance(
   descriptors: readonly string[],
   read: (descriptor: string) => Promise<unknown>,
-  check: () => void
+  check: () => void,
+  network: PaymentNetwork
 ) {
   const pending = new Set<string>(),
     roots = new Set<string>();
@@ -109,11 +135,8 @@ export async function readPaymentWindowBalance(
     pendingDeltaUnits = BigInt(0);
   for (const descriptor of new Set(descriptors)) {
     check();
-    const window = parsePaymentWindow(
-      descriptor,
-      REGTEST_SHRINCS_GENESIS,
-      'bcrt'
-    );
+    const { genesisHash, encoding } = p2mrPaymentParameters(network);
+    const window = parsePaymentWindow(descriptor, genesisHash, encoding.bech32Hrp);
     for (const child of [...window.receive, ...window.change]) {
       if (roots.has(child.root))
         throw new Error('Overlapping HD payment windows');

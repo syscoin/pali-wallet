@@ -8,6 +8,7 @@ import { reviewUtxoTransactionOptions, snapshotUtxoRbf, type UtxoTransactionOpti
 import type { createNativeSentryCollateral } from './sentryNodeManagement.ts';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 
+import { p2mrPaymentNetwork } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { isSptDisplaySymbol, supportsSptUtxoChain } from '../../../../source/shared/sptInventory.ts';
 import { toEightDecimalBuilderAmount } from '../../../../source/utils/syscoinAssetAmount.ts';
 import {
@@ -211,6 +212,7 @@ export function createNativeUtxoSend(
         address: scope.account.address,
         xpub: scope.account.xpub,
         url: scope.network.url,
+        paymentNetwork: p2mrPaymentNetwork(scope.network),
         ...(reuseAddressDiscovery ? { reuseAddressDiscovery: true } : {}),
       },
       controller.signal,

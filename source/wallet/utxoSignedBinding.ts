@@ -430,7 +430,6 @@ export async function prepareUtxoSignedBinding(
     if (usesPaymentInput) {
       const selectedScript = toScript(scope.account.address);
       const hd =
-        paymentChain === 'regtest' &&
         scope.account.xpub.startsWith('p2mrw1:') &&
         (scope.account.type === 'HDAccount' ||
           scope.account.type === 'Imported');

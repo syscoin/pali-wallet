@@ -259,7 +259,8 @@ export function createSentryCollateralRegistry(
           entry.txid !== params.reservation.txid ||
           entry.vout !== params.reservation.vout ||
           entry.proTxHash !== params.reservation.proTxHash ||
-          entry.pendingRegistration !== params.reservation.pendingRegistration
+          entry.pendingRegistration !== params.reservation.pendingRegistration ||
+          entry.rolloverFor !== params.reservation.rolloverFor
       );
       if (remaining.length === items.length)
         throw new Error('Sentry collateral reservation was not found');

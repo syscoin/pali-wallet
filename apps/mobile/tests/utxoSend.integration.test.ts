@@ -1574,10 +1574,13 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
   assert(BigInt(next.feeSatoshis) >= BigInt(signed.virtualSize()), `fee ${next.feeSatoshis}, signed vsize ${signed.virtualSize()}`);
 });
 
-test('opt-in native HD wallet activates its pending account and spends receive and change funds after reopening', {
-  skip: process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST !== '1',
+for (const networkId of ['syscoin', 'utxo:5700', 'utxo:31337'] as const)
+test(`${networkId} native HD wallet activates its pending account and spends receive and change funds after reopening`, {
+  skip: networkId === 'utxo:31337' && process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST !== '1',
 }, async t => {
-  const network = getUtxoNetwork('utxo:31337'), check = () => {};
+  const network = getUtxoNetwork(networkId), check = () => {};
+  const tip = '2'.repeat(64);
+  let indexedTip = tip;
   const directory = await mkdtemp(join(tmpdir(), 'pali-native-hd-payment-'));
   const file = join(directory, 'wallet.sqlite');
   let active = false;
@@ -1590,9 +1593,10 @@ test('opt-in native HD wallet activates its pending account and spends receive a
     const method = parts[3], id = decodeURIComponent(parts[4] ?? '');
     const status = metadata(network);
     let body: unknown;
-    if (url.pathname === '/api/v2/') body = { ...status, backend: { ...status.backend, blocks: 123,
-      p2mr: {genesisHash: network.genesisHash, nextBlockHeight: 124, preparationActive: true, shrincsPaymentActive: active} } };
-    else if (method === 'block-index') body = {blockHash: network.genesisHash};
+    if (url.pathname === '/api/v2/') body = { ...status, backend: { ...status.backend, blocks: 123, bestBlockHash: tip,
+      p2mr: {genesisHash: network.genesisHash, nextBlockHeight: 124, preparationActive: true,
+        shrincsPaymentActive: active, paymentSignatureSuite: 'shrincs-sha256-v1'} } };
+    else if (method === 'block-index') body = {blockHash: id === '0' ? network.genesisHash : indexedTip};
     else if (method === 'xpub' && url.searchParams.get('details') === 'txids')
       body = { address: id, balance: id === initial ? '200000' : '0', unconfirmedBalance: '0', unconfirmedTxs: 0 };
     else if (method === 'xpub') body = {address: id, tokens: id === initial ? rows.map(r=>({path:r.path,name:r.address,transfers:1})) : []};
@@ -1621,16 +1625,25 @@ test('opt-in native HD wallet activates its pending account and spends receive a
   await owner.selectNetwork(network.id,owner.getSnapshot().revision,owner.getCatalogue()!.revision,check);
   assert.equal(owner.getSnapshot().account?.address,'');
   const accountId=owner.getCatalogue()!.active.accountId;
+  const activate = () => owner.manageAccounts({kind:'refresh-payment',id:accountId},owner.getSnapshot().revision,owner.getCatalogue()!.revision);
   active=true;
-  await owner.manageAccounts({kind:'refresh-payment',id:accountId},owner.getSnapshot().revision,owner.getCatalogue()!.revision);
+  if (networkId !== 'utxo:31337') {
+    indexedTip = '3'.repeat(64);
+    await assert.rejects(activate());
+    await owner.dispose();
+    owner=open(); await owner.initialize(); await owner.unlock();
+    assert.equal(owner.getSnapshot().account?.address,'');
+    indexedTip = tip;
+  }
+  await activate();
   const address=owner.getSnapshot().account!.address;
-  assert.match(address,/^bcrt1z/);
+  assert(address.startsWith(network.addressNetwork.bech32 + '1z'));
   await owner.dispose(); owner=open(); await owner.initialize(); await owner.unlock();
   assert.equal(owner.getSnapshot().account!.address,address);
   const account=(await runtime.openConnectionHost()).context().accounts.find(a=>a.id===accountId)!;
   initial=account.xpub!;
   const {parsePaymentWindow}=await import('@sidhujag/sysweb3-sentry/payment-window');
-  const page=parsePaymentWindow(initial,network.genesisHash,'bcrt');
+  const page=parsePaymentWindow(initial,network.genesisHash,network.addressNetwork.bech32);
   previous=new bitcoin.Transaction(); previous.addInput(Buffer.alloc(32,19),0);
   for(const child of [page.receive[0]!,page.change[0]!]) previous.addOutput(bitcoin.address.toOutputScript(child.address,network.addressNetwork),100000n);
   rows=[page.receive[0]!,page.change[0]!].map((child,i)=>({txid:previous!.getId(),vout:i,value:'100000',address:child.address,path:'p2mr/'+i+'/0',confirmations:10}));
@@ -1647,6 +1660,7 @@ test('opt-in native HD wallet activates its pending account and spends receive a
   const result=await send.confirm(review,{method:'device'});
   assert.equal(result.txid,signed!.getId());
   assert.deepEqual(signed!.ins.map((input: {witness: Uint8Array[]})=>input.witness[0]!.length),[5777,5777]);
+  if (networkId !== 'utxo:31337') return;
   const issuedReceive = new Set([next]), issuedChange = new Set([review.outputs[1]!.address]);
   for (let i = 0; i < 41; i++) {
     const receive = await runtime.readConnectionUtxoPublic('issueReceivingAddress',{accountId,xpub:initial},false,signal,check);

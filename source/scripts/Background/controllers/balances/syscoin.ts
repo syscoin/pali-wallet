@@ -21,6 +21,8 @@ const SyscoinBalanceController = (): ISysBalanceController => {
     if (currentAccount.paymentProfile === 'shrincs-pending')
       throw new Error('Payment address is not active');
     if (currentAccount.paymentProfile === 'p2mr-hd-v1') {
+      if (!owner?.utxoPaymentNetwork)
+        throw new Error('Payment balance requires the selected UTXO network');
       const result = await readPaymentWindowBalance(
         [currentAccount.xpub, ...(currentAccount.paymentWatchPages ?? [])],
         (descriptor) =>
@@ -31,7 +33,8 @@ const SyscoinBalanceController = (): ISysBalanceController => {
             true,
             owner?.signal
           ),
-        () => owner?.assertCurrent()
+        owner.assertCurrent,
+        owner.utxoPaymentNetwork
       );
       const total = BigNumber.from(result.confirmedUnits).add(
         result.pendingDeltaUnits
