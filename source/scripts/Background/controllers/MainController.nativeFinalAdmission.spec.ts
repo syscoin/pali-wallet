@@ -28,6 +28,7 @@ import { Transaction } from 'ethers/transaction';
 import { Wallet } from 'ethers/wallet';
 
 import { getController } from '..';
+import { EVM_NETWORK_DEFINITIONS } from '../../../shared/evmNetworks';
 import { EvmSignedRecords } from '../../../wallet/evmSignedRecords';
 import { walletPersistenceGate } from 'state/paliStorage';
 import { KeyringAccountType } from 'types/network';
@@ -51,20 +52,26 @@ function fixture(
       isBitcoinBased: false,
       activeAccount: { id: 0, type: accountType },
       activeNetwork: {
-        kind: 'ethereum',
-        chainId: 123,
-        slip44: 60,
-        url: 'https://native-final.invalid',
+        ...EVM_NETWORK_DEFINITIONS.find(
+          ({ network }) => network.chainId === 57057
+        )!.network,
       },
       accounts: {
         [accountType]: {
-          0: { address: signer.address, xpub: signer.signingKey.publicKey },
+          0: {
+            address: signer.address,
+            xpub: signer.signingKey.publicKey,
+            xprv: 'fixture ciphertext',
+            isImported: accountType === KeyringAccountType.Imported,
+          },
         },
         Ledger: {},
         Trezor: {},
         SmartAccount: {},
       },
-      accountTransactions: { [accountType]: { 0: { ethereum: { 123: [] } } } },
+      accountTransactions: {
+        [accountType]: { 0: { ethereum: { 57057: [] } } },
+      },
     },
     vaultGlobal: { activeSlip44: 60 },
   };
@@ -174,7 +181,7 @@ function fixture(
   const input = {
     from: signer.address,
     to: recipient,
-    chainId: 123,
+    chainId: 57057,
     nonce: 0,
     value: '1',
     data: '0x',
@@ -213,7 +220,6 @@ function fixture(
         undefined,
         {
           nativeReview: { id: review.id, scope },
-          clearNavigation: false,
         }
       );
     },
