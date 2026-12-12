@@ -1,4 +1,3 @@
-import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex } from '@noble/hashes/utils';
 import {
   importSentryAuthorityKey,
@@ -22,6 +21,7 @@ import {
 } from '@sidhujag/sysweb3-sentry/p2mr';
 
 import { assertSynchronousEvmFeeGuard } from '../shared/evmFeeGuard.ts';
+import { ownerBackupChecksum } from '../shared/sentryOwnerBackup.ts';
 import {
   CORE_OWNER_PREFIX,
   CORE_SHRINCS_OWNER_PREFIX,
@@ -43,18 +43,10 @@ import type {
   SentryCryptoJob,
   SentryCryptoResult,
 } from './sentryCryptoJobs.ts';
-import { sentryShrincsOwnerCrypto } from './sentryShrincsOwnerCrypto.ts';
-
-function ownerBackupChecksum(payload: string) {
-  const bytes = Uint8Array.from(payload.match(/../g)!, (pair) =>
-    parseInt(pair, 16)
-  );
-  try {
-    return bytesToHex(sha256(sha256(bytes)).subarray(0, 4));
-  } finally {
-    bytes.fill(0);
-  }
-}
+import {
+  sentryOwnerSigningCrypto,
+  sentryShrincsOwnerCrypto,
+} from './sentryShrincsOwnerCrypto.ts';
 
 /** Authenticate a Core export before returning the canonical master to the Sentry vault. */
 async function importOwnerMaster(encoded: string, genesisHash: string) {
@@ -196,7 +188,9 @@ export async function executeSentryCryptoJob<T extends SentryCryptoResult>(
       const { signature } = await regtestShrincsPaymentInWorker(
         job.secretKey,
         job.digest,
-        job.domain
+        job.domain,
+        job.reservedSlot,
+        job.expectedPublicKey
       );
       if (!signature) throw new Error('Regtest payment signing failed');
       return complete({ signature });
@@ -301,7 +295,7 @@ export async function executeSentryCryptoJob<T extends SentryCryptoResult>(
             job.context,
             job.key,
             job.authorizationId,
-            sentryShrincsOwnerCrypto
+            sentryOwnerSigningCrypto(job.reservedOwnerPublicKey)
           )
         : job.type === 'signVote'
         ? await signSentryGovernanceVote(

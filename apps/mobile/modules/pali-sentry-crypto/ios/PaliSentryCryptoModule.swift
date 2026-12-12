@@ -1,3 +1,4 @@
+import Security
 import CryptoKit
 import ExpoModulesCore
 import Foundation
@@ -472,9 +473,77 @@ private final class PrivateLoopbackPost: NSObject, URLSessionDataDelegate, @unch
   }
 }
 
+private enum CompactSlots {
+  static let lock = NSLock()
+
+  // ThisDeviceOnly keychain data can restore on the same phone. Library/Caches
+  // is excluded from device backups, so a restore or purge abandons that namespace.
+  static func installation() throws -> String {
+    let caches = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
+                                              appropriateFor: nil, create: true)
+    let path = caches.appendingPathComponent("org.pali.sentry-owner-slots.v1")
+    if !FileManager.default.fileExists(atPath: path.path) {
+      let fresh = UUID().uuidString
+      do { try Data(fresh.utf8).write(to: path, options: .withoutOverwriting) }
+      catch let error as CocoaError where error.code == .fileWriteFileExists { }
+    }
+    guard let value = String(data: try Data(contentsOf: path), encoding: .utf8),
+          let uuid = UUID(uuidString: value) else { throw SentryException() }
+    return uuid.uuidString
+  }
+
+  static func query(_ key: String) throws -> [String: Any] {
+    guard key.range(of: "^((sentry-owner-v1[.](master|leaf)|sys-payment-v1)[.][0-9a-f]{96}|sys-payment-watch-v1[.][0-9a-f]{64})$", options: .regularExpression) != nil
+      else { throw SentryException() }
+    return [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "org.pali.sentry-owner-slots.v1." + (try installation()),
+            kSecAttrAccount as String: key, kSecAttrSynchronizable as String: false]
+  }
+  static func read(_ key: String) throws -> String? {
+    return try read(query(key))
+  }
+  private static func read(_ match: [String: Any]) throws -> String? {
+    var request = match
+    request[kSecReturnData as String] = true
+    var result: CFTypeRef?
+    let status = SecItemCopyMatching(request as CFDictionary, &result)
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess, let data = result as? Data,
+          let value = String(data: data, encoding: .utf8) else { throw SentryException() }
+    return value
+  }
+  static func compare(_ key: String, _ previous: String?, _ next: String) throws -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    let format = key.hasPrefix("sys-payment-v1.")
+      ? "^sys-compact-utxo-v1:(pending|reserved|retired):[0-9a-f]{64}/[0-9a-f]{64}:[0-9a-f]{64}:[0-9]{1,10}:5220[0-9a-f]{64}$"
+      : key.hasPrefix("sys-payment-watch-v1.") ? "^(unowned|[0-9a-f]{96}:5220[0-9a-f]{64})$"
+      : "^(initial|active|retired|used|[0-9a-f]{96})$"
+    guard next.range(of: format, options: .regularExpression) != nil
+      else { throw SentryException() }
+    let match = try query(key)
+    guard try read(match) == previous else { return false }
+    let data = [kSecValueData as String: Data(next.utf8)]
+    let status: OSStatus
+    if previous != nil {
+      status = SecItemUpdate(match as CFDictionary, data as CFDictionary)
+    } else {
+      var row = match.merging(data) { _, rhs in rhs }
+      row[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+      status = SecItemAdd(row as CFDictionary, nil)
+      if status == errSecDuplicateItem { return false }
+    }
+    guard status == errSecSuccess else { throw SentryException() }
+    return true
+  }
+}
+
 public final class PaliSentryCryptoModule: Module {
   public func definition() -> ModuleDefinition {
     Name("PaliSentryCrypto")
+    AsyncFunction("readCompactSlot") { (key: String) throws -> String? in try CompactSlots.read(key) }
+    AsyncFunction("compareCompactSlot") { (key: String, previous: String?, next: String) throws -> Bool in
+      try CompactSlots.compare(key, previous, next)
+    }
     #if targetEnvironment(simulator)
     Constant("isIosSimulator") { true }
     #endif

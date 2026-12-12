@@ -33,6 +33,8 @@ export type SentryCryptoJob =
   | {
       digest: string;
       domain?: 'private-zksys';
+      expectedPublicKey?: string;
+      reservedSlot?: 0;
       secretKey: string;
       type: 'signRegtestShrincsPayment';
     }
@@ -78,6 +80,7 @@ export type SentryCryptoJob =
       context: SentryManagementContext;
       key: SentryAuthorityKey;
       request: SentryManagementRequest;
+      reservedOwnerPublicKey?: string;
       type: 'signManagement';
     }
   | {

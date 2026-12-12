@@ -317,7 +317,7 @@ const accountController: NativeAccountView = {
       catalogueRevision !== accountSnapshot.revision
     )
       throw Error('CANCELLED');
-    if (request.kind === 'create' || request.kind === 'create-smart' || request.kind === 'remove') {
+    if (request.kind === 'create' || request.kind === 'remove') {
       const captured = accountSnapshot, revision = accountContext, abort = new AbortController();
       accountAuthentication = abort;
       const check = () => { if (abort.signal.aborted || accountSnapshot !== captured || accountContext !== revision) throw Error('CANCELLED'); };

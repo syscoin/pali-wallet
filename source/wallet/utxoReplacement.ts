@@ -2,11 +2,15 @@ import { readPublicSyscoinFee } from '@sidhujag/sysweb3-keyring/cjs/transactions
 import { PsbtUtils } from '@sidhujag/sysweb3-keyring/cjs/utils/psbt.js';
 import { findUtxoCoinByRegistration } from '@sidhujag/sysweb3-network/cjs/coin-utils.js';
 import { getNetworkConfig } from '@sidhujag/sysweb3-network/cjs/networks.js';
+import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 import { coinSelect } from 'syscointx-js';
 
+export type { UtxoPaymentReplacementPort } from './utxoPaymentReplacement.ts';
+
 import { assertUtxoSoftwareSpend } from '../shared/utxoSoftwareCustody.ts';
 import { inspectUtxoRbf } from '../shared/utxoTransactionOptions.ts';
+import { isP2MRScript } from '../utils/p2mrPaymentPsbt.ts';
 import {
   assertPsbtWorkBudget,
   PSBT_WORK_LIMITS,
@@ -19,6 +23,11 @@ import {
 import { utxoInputOutpoints } from '../utils/utxoAcknowledgedInputs.ts';
 
 import type { createOwnedUtxoBlockbookRead } from './utxoBlockbookReads.ts';
+import {
+  paymentReplacementSeed,
+  preparePaymentReplacement,
+  type UtxoPaymentReplacementPort,
+} from './utxoPaymentReplacement.ts';
 import {
   createUtxoTransactionBinding,
   utxoSubmissionUrl,
@@ -46,6 +55,7 @@ type ReplacementRequest = Readonly<{
   kind: UtxoReplacementKind;
   onFundingProgress?: (completed: number, total: number) => void;
   ownedAddress?: string;
+  payment?: UtxoPaymentReplacementPort;
   predecessor: Predecessor;
   scope: UtxoSignedScope;
 }>;
@@ -121,6 +131,21 @@ function replacementCoin(owner: Predecessor['owner']) {
   return coin?.hashGenesisBlock === owner.genesisHash ? coin : undefined;
 }
 
+function hasPaymentAccount(owner: Predecessor['owner']) {
+  if (!owner.account.xpub.startsWith('p2mrw1:')) return false;
+  if (
+    owner.account.type !== 'HDAccount' ||
+    (owner.chainId !== 57 && owner.chainId !== 5700)
+  )
+    throw unsupported();
+  parsePaymentWindow(
+    owner.account.xpub,
+    owner.genesisHash,
+    owner.chainId === 57 ? 'sys' : 'tsys'
+  );
+  return true;
+}
+
 function readPredecessor(predecessor: Predecessor): Transaction {
   if (
     predecessor.operation !== 'wallet' ||
@@ -143,6 +168,8 @@ function readPredecessor(predecessor: Predecessor): Transaction {
     throw unsupported();
   const original: Transaction = bitcoinjs.Transaction.fromHex(raw);
   const outpoints = utxoInputOutpoints(original.ins);
+  const payment = hasPaymentAccount(predecessor.owner);
+  if (payment) paymentReplacementSeed(original, predecessor.owner.genesisHash);
   if (
     original.version !== 2 ||
     original.getId() !== predecessor.txid ||
@@ -153,13 +180,14 @@ function readPredecessor(predecessor: Predecessor): Transaction {
     original.ins.length > PSBT_WORK_LIMITS.inputs ||
     original.ins.some(({ script }) => script.length !== 0) ||
     !original.outs.length ||
-    original.outs.length > 2 ||
-    original.outs.some(
-      ({ script, value }) =>
-        value <= BigInt(0) ||
-        !script.length ||
-        script[0] === bitcoinjs.opcodes.OP_RETURN
-    ) ||
+    (!payment &&
+      (original.outs.length > 2 ||
+        original.outs.some(
+          ({ script, value }) =>
+            value <= BigInt(0) ||
+            !script.length ||
+            script[0] === bitcoinjs.opcodes.OP_RETURN
+        ))) ||
     !inspectUtxoRbf(original.ins) ||
     outpoints.length !== predecessor.outpoints.length ||
     outpoints.some((point, index) => point !== predecessor.outpoints[index])
@@ -174,6 +202,11 @@ export function availableUtxoReplacementKinds(
 ): readonly UtxoReplacementKind[] {
   try {
     const transaction = readPredecessor(predecessor);
+    if (hasPaymentAccount(predecessor.owner))
+      return paymentReplacementSeed(transaction, predecessor.owner.genesisHash)
+        ?.changeVout === 1
+        ? ['speed-up', 'cancel']
+        : ['cancel'];
     assertUtxoSoftwareSpend(
       predecessor.owner,
       transaction.outs.map(({ script }) => script)
@@ -251,6 +284,7 @@ export async function prepareUtxoReplacement({
   feeSatoshis,
   feeRateSatoshisPerVbyte,
   ownedAddress,
+  payment,
   isOwnedAddress,
   getPathHints,
   fetchPreviousTransaction,
@@ -308,6 +342,86 @@ export async function prepareUtxoReplacement({
     network.slip44 === 1 ? networks.testnet : networks.mainnet;
   const addressFromScript = (script: Uint8Array): string =>
     bitcoinjs.address.fromOutputScript(script, addressNetwork);
+  const paymentAccount = hasPaymentAccount(owner);
+  if (paymentAccount && !payment) throw unsupported();
+  async function readFunding() {
+    const psbt: Psbt = new bitcoinjs.Psbt({ network: addressNetwork });
+    psbt.setVersion(original.version);
+    psbt.setLocktime(original.locktime);
+    original.ins.forEach(({ hash, index, sequence }) =>
+      psbt.addInput({ hash, index, sequence })
+    );
+    const previousTransactions = await resolvePreviousTransactions(
+      psbt,
+      async (hash) => {
+        check();
+        try {
+          return await fetchPreviousTransaction(hash);
+        } finally {
+          check();
+        }
+      },
+      PSBT_WORK_LIMITS.bytes,
+      onFundingProgress &&
+        ((completed, total) => {
+          check();
+          onFundingProgress(completed, total);
+        })
+    );
+    check();
+    const funding = original.ins.map(({ index }, i) => {
+      const previous = previousTransactions[i]!;
+      const output = previous.outs[index]!;
+      if (
+        !(paymentAccount
+          ? isP2MRScript(output.script)
+          : isP2wpkh(output.script)) ||
+        output.value <= BigInt(0) ||
+        (network.chainId !== 0 &&
+          getExactAssetAllocations(previous).some(({ values }) =>
+            values.some(({ n }) => n === index)
+          ))
+      )
+        throw unsupported();
+      return output;
+    });
+    const inputsValue = funding.reduce(
+      (value, output) => value + output.value,
+      BigInt(0)
+    );
+    const previousFee = BigInt(previousFeeSatoshis);
+    if (
+      inputsValue -
+        original.outs.reduce(
+          (value, output) => value + output.value,
+          BigInt(0)
+        ) !==
+      previousFee
+    )
+      throw new Error(
+        'The retained fee differs from the verified previous outputs.'
+      );
+
+    return { psbt, previousTransactions, funding, inputsValue, previousFee };
+  }
+
+  if (paymentAccount && payment) {
+    return preparePaymentReplacement({
+      scope,
+      kind,
+      original,
+      ...(await readFunding()),
+      previousSize: BigInt(virtualSize),
+      feeSatoshis,
+      feeRateSatoshisPerVbyte,
+      payment,
+      check,
+      addressFromScript,
+      minimumFee,
+      maxFeeRate,
+      url,
+    });
+  }
   const wallet = {
     account,
     accountId: account.id,
@@ -372,61 +486,8 @@ export async function prepareUtxoReplacement({
     coinSelect.utils.dustThreshold({ scriptPubKey: targetScript }).toString()
   );
 
-  const psbt: Psbt = new bitcoinjs.Psbt({ network: addressNetwork });
-  psbt.setVersion(original.version);
-  psbt.setLocktime(original.locktime);
-  original.ins.forEach(({ hash, index, sequence }) =>
-    psbt.addInput({ hash, index, sequence })
-  );
-  const previousTransactions = await resolvePreviousTransactions(
-    psbt,
-    async (hash) => {
-      check();
-      try {
-        return await fetchPreviousTransaction(hash);
-      } finally {
-        check();
-      }
-    },
-    PSBT_WORK_LIMITS.bytes,
-    onFundingProgress &&
-      ((completed, total) => {
-        check();
-        onFundingProgress(completed, total);
-      })
-  );
-  check();
-  const funding = original.ins.map(({ index }, i) => {
-    const previous = previousTransactions[i]!;
-    const output = previous.outs[index]!;
-    if (
-      !isP2wpkh(output.script) ||
-      output.value <= BigInt(0) ||
-      (network.chainId !== 0 &&
-        getExactAssetAllocations(previous).some(({ values }) =>
-          values.some(({ n }) => n === index)
-        ))
-    )
-      throw unsupported();
-    return output;
-  });
-  const inputsValue = funding.reduce(
-    (value, output) => value + output.value,
-    BigInt(0)
-  );
-  const previousFee = BigInt(previousFeeSatoshis);
-  if (
-    inputsValue -
-      original.outs.reduce(
-        (value, output) => value + output.value,
-        BigInt(0)
-      ) !==
-    previousFee
-  )
-    throw new Error(
-      'The retained fee differs from the verified previous outputs.'
-    );
-
+  const { psbt, previousTransactions, funding, inputsValue, previousFee } =
+    await readFunding();
   const recipient = kind === 'speed-up' ? original.outs[0]! : undefined;
   if (recipient) psbt.addOutput(recipient);
   const available = inputsValue - (recipient?.value ?? BigInt(0));
@@ -529,7 +590,7 @@ export async function prepareUtxoReplacement({
   const quote: PsbtData = Object.freeze(PsbtUtils.toPali(psbt));
   assertPsbtWorkBudget(quote);
   check();
-  return Object.freeze({
+  const prepared = Object.freeze({
     kind,
     psbt: quote,
     review,
@@ -593,5 +654,10 @@ export async function prepareUtxoReplacement({
       check();
       return Object.freeze({ record });
     },
+  });
+  return Object.freeze({
+    ...prepared,
+    paymentSuccessor: undefined,
+    bindSignedVerified: async (signed: PsbtData) => prepared.bindSigned(signed),
   });
 }

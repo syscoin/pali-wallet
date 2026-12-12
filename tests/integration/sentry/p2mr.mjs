@@ -528,6 +528,7 @@ const voteContext = {
   nodes: [voteNode],
 };
 let voteRead = 0;
+const readManagement = host.readJson;
 host.readJson = async (url) => {
   const query = new URL(url).searchParams;
   assert.equal(query.get('proTxHashes'), nodeId);
@@ -567,3 +568,96 @@ console.log(
 );
 voteNode.boundCollateral = {coldKeyCommitment:sentryColdKeyCommitment(chain.genesisHash,voter.publicKey),bootstrapOwnerRoot:bootstrapRoot};
 await assert.rejects(votes.prepare(voteRequest,origin,scope,lifetime), /bound cold collateral key/);
+
+// Exercise the normal approval/signing path against an indexed Tanenbaum Core snapshot.
+{
+  const { createLocalSentryOwner, retireImportedSentryOwner } = await import('../../../source/wallet/sentryOwnerCustody.ts');
+  const { sentryOwnerSlots } = await import('../../../source/wallet/sentryOwnerSlots.ts');
+  const { readShrincsOwnerReleaseProfile } = await import('@sidhujag/sysweb3-sentry/p2mr');
+  const rows = new Map();
+  const store = { async update(key, decide) {
+    const value = decide(rows.get(key));
+    if (value === undefined) return false;
+    rows.set(key, value);
+    return true;
+  }};
+  const journal = () => sentryOwnerSlots(store);
+  const check = () => {};
+  let saved;
+  const destination = { vaultId: 'test', network: 'testnet', seed: 'fixture', assertCurrent: check };
+  await assert.rejects(createLocalSentryOwner(destination, 'Owner', () => assert.fail('inactive signer'),
+    () => assert.fail('inactive save'), journal(), async () => false), /requires active rules/);
+  await createLocalSentryOwner({ vaultId: 'test', network: 'testnet', seed: 'fixture', assertCurrent: check },
+    'Owner', executeSentryCryptoJob, async ({ entries }) => {
+      saved = { ...entries[0].key };
+      return [{ id: 'master', network: 'testnet', label: 'Owner', publicKey: saved.publicKey,
+        scheme: saved.scheme, role: saved.role, ownerMaster: true }];
+    }, journal(), async () => true);
+  metadata.key = saved;
+  metadata.keys = [{ id: 'master', network: 'testnet', label: 'Owner', publicKey: saved.publicKey,
+    scheme: saved.scheme, role: saved.role, ownerMaster: true }];
+  const bootstrap = sentryP2MRRoot(chain.genesisHash, 'owner', saved.publicKey, 0xc6);
+  const collateral = prior.clone();
+  collateral.outs[0].script = Buffer.from('5220' + boundCollateralP2MRRoot(chain.genesisHash, coldKeyCommitment, bootstrap), 'hex');
+  const point = {txid: collateral.getId(), vout: 0};
+  transactionsById.set(point.txid, collateral.toHex());
+  metadata.registration = {collateralTransactionHex: collateral.toHex(), collateralVout: 0, requiredCollateralSatoshis: network.collateralSatoshis};
+  delete metadata.node;
+  const boundCollateral = { coldKeyCommitment, bootstrapOwnerRoot: bootstrap };
+  const args = { ...domain, collateralOutpoint: point, boundCollateral, ownerLeafVersion: 0xc6,
+    outputs: [{valueSatoshis: network.collateralSatoshis, scriptHex: payout}] };
+  const draft = buildSentryRegistration(args);
+  const status = {chain: 'test', blocks: 102, bestBlockHash: 'ba'.repeat(32),
+    p2mr: {genesisHash: chain.genesisHash, nextBlockHeight: 103, preparationActive: true,
+      shrincsPaymentActive: true, paymentSignatureSuite: 'shrincs-sha256-v1', shrincsOwnerActive: false}};
+  const reopen = () => new SharedSentryOperationApprovals({ ...host, sentryOwnerSlots: journal(),
+    async readJson(url, ...args) {
+      const path = new URL(url).pathname;
+      if (path === '/api/v2/') return {backend: status, blockbook: {inSync: true, bestHeight: status.blocks}};
+      if (path === '/api/v2/block-index/' + status.blocks) return {blockHash: status.bestBlockHash};
+      return readManagement(url, ...args);
+    },
+  });
+  await assert.rejects(reopen().prepare(draft, origin, scope, lifetime), /requires active rules/);
+  status.p2mr.shrincsOwnerActive = true;
+  async function sign(request, length) {
+    const reopened = reopen();
+    const id = await reopened.prepare(request, origin, scope, lifetime);
+    status.blocks++;
+    status.p2mr.nextBlockHeight++;
+    const result = await reopened.sign({ id, keyId: 'master', password: 'fixture', authorizationId: 'owner' });
+    const signed = { ...request, transactionHex: result.transactionHex };
+    const ctx = {chain, network: network.encoding, allowOwnerPreparation: true, previousTransactions: [prev],
+      maxFeeSatoshis: '2000', node: metadata.node, registration: metadata.registration,
+      registeredCollateralTransactionHex: collateral.toHex(), shrincsOwnerReleaseProfile: readShrincsOwnerReleaseProfile(5700, status)};
+    assert.ok(await verifySentryManagementOperation(signed, ctx));
+    const payload = utils.bitcoinjs.Transaction.fromHex(signed.transactionHex).outs.find(out => out.script[0] === 0x6a).script;
+    const suffix = Buffer.from(payload).subarray(-length - 3);
+    assert.equal(suffix[0], 0xfd);
+    assert.equal(suffix.readUInt16LE(1), length);
+    assert.equal(suffix[3], length === 548 ? 0xfe : 0xff);
+    return reviewSentryManagementOperation(signed, ctx).fields;
+  }
+  const pendingWallet = reopen();
+  const pendingOwner = await pendingWallet.prepare(draft, origin, scope, lifetime);
+  status.p2mr.shrincsOwnerActive = false;
+  await assert.rejects(pendingWallet.sign({ id: pendingOwner, keyId: 'master', password: 'fixture', authorizationId: 'owner' }),
+    /requires active rules/);
+  status.p2mr.shrincsOwnerActive = true;
+  const registration = await sign(draft, 548);
+  const retry = await sign(draft, 5777);
+  assert.equal(retry.pqOwnerCommitment, registration.pqOwnerCommitment);
+  delete metadata.registration;
+  function confirm(fields, version) {
+    metadata.node = {...previouslyRegistered, collateralOutpoint: point, boundCollateral,
+      pqOwnerRecord: { commitment: fields.pqOwnerCommitment, keyVersion: version, leafVersion: 0xc6,
+        activatedHeight: status.blocks, derivationNonce: fields.pqOwnerDerivationNonce }};
+    return buildSentryRegistrarUpdate({chain, node: metadata.node, inputs, outputs: args.outputs, nextOwnerLeafVersion: 0xc6});
+  }
+  const first = confirm(registration, 1);
+  const second = confirm(await sign(first, 548), 2);
+  const third = confirm(await sign(second, 548), 3);
+  await retireImportedSentryOwner(saved, journal(), check);
+  await sign(third, 5777);
+  console.log('Canonical owner registration, retry, two reopened rotations and imported-key fallback verified');
+}

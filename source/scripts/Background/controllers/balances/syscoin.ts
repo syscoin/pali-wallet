@@ -36,9 +36,15 @@ const SyscoinBalanceController = (): ISysBalanceController => {
         owner.assertCurrent,
         owner.utxoPaymentNetwork
       );
-      const total = BigNumber.from(result.confirmedUnits).add(
-        result.pendingDeltaUnits
-      );
+      const extra =
+        currentAccount.paymentKeyDerivation === 'slip27-shrincs-v1'
+          ? await owner.readCompactBalance?.()
+          : undefined;
+      owner.assertCurrent();
+      const total = BigNumber.from(result.confirmedUnits)
+        .add(result.pendingDeltaUnits)
+        .add(extra?.confirmedUnits ?? 0)
+        .add(extra?.pendingDeltaUnits ?? 0);
       return total.gt(0) ? formatSyscoinValue(total) : '0';
     }
     const requestDetails = 'details=tokenBalances&tokens=used';

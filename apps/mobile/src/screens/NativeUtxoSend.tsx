@@ -96,6 +96,7 @@ function describe(error: unknown): string {
     return t('mobile.sendAssetViews.utxo.thisReviewIsNoLongerAvailableOpenANewReview');
   if (code === 'UTXO_OPTIONS_CHANGED') return t('mobile.sendAssetViews.utxo.transactionOptionsChangedReviewANewQuote');
   if (error && typeof error === 'object' && 'code' in error) {
+    if (error.code === 'PAYMENT_HISTORY_PENDING') return t('send.paymentHistoryPending');
     if (error.code === 'UTXO_NETWORK_CATCHING_UP') return t('send.networkCatchingUp');
     if (error.code === 'UTXO_SIGNED_OUTPOINT_PENDING')
       return t('mobile.sendAssetViews.utxo.aSavedTransferUsesTheseFundsCheckItsStatusBefore');
@@ -522,7 +523,6 @@ export function NativeUtxoSendScreen({
             <>
               {amountHero(summarizeReview(review))}
               {review.signsP2MRInputs && <Text style={styles.muted}>{t('settings.p2mrSigningConsent')}</Text>}
-              {review.signsP2MRInputs && process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' && network.chainId === 31337 && <Text style={styles.muted}>{t('settings.regtestShrincsFeeBasis')}</Text>}
               {replacementInfo}
               <Card style={s.insetCard}>
                 <Text style={styles.muted}>

@@ -50,7 +50,7 @@ import {
   setAccountPropertyByIdAndType,
 } from 'state/vault';
 import vaultCache from 'state/vaultCache';
-import { setActiveSlip44 } from 'state/vaultGlobal';
+import { setActiveSlip44, setNetwork } from 'state/vaultGlobal';
 import { INetworkType, KeyringAccountType } from 'types/network';
 import { chromeStorage } from 'utils/storageAPI';
 
@@ -164,6 +164,7 @@ beforeEach(() => {
       accountTransactions: groups(),
     } as any)
   );
+  store.dispatch(setNetwork({ network }));
   store.dispatch(setActiveSlip44(1));
   disk = {};
   jest.spyOn(chromeStorage, 'setItems').mockImplementation(async (items) => {
@@ -460,8 +461,20 @@ it('persists HD discovery pages before extension receive and change enter a new 
     value: jest.requireActual('crypto').webcrypto,
   });
   transport.mockRestore();
-  const before = process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
-  process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = '1';
+  const { SENTRY_NETWORKS } = jest.requireActual(
+    '../../../shared/sentryNetworks'
+  );
+  const status = async () => ({
+    chain: 'test',
+    blocks: 99,
+    p2mr: {
+      genesisHash: SENTRY_NETWORKS.testnet.genesisHash,
+      nextBlockHeight: 100,
+      preparationActive: true,
+      shrincsPaymentActive: true,
+      paymentSignatureSuite: 'shrincs-sha256-v1',
+    },
+  });
   const { SoftwareKeyring, createKeyringHost } = jest.requireActual(
     '@sidhujag/sysweb3-keyring/cjs/software.js'
   );
@@ -485,23 +498,17 @@ it('persists HD discovery pages before extension receive and change enter a new 
     }),
     {
       captureEvmSubmission: null,
-      requireRegtestShrincsPayment: async () => {},
+      readPublicShrincsPaymentStatus: status,
       deriveRegtestShrincsPaymentPublicKey: async (secret: string) =>
         (await regtestShrincsPaymentInWorker(secret)).publicKey,
     }
   );
   try {
-    const regtest = {
-      ...network,
-      chainId: 31337,
-      utxoBackendChain: 'regtest',
-      currency: 'rsys',
-    };
     const getVault = () => store.getState().vault;
     store.dispatch(
       restoreVaultSnapshot({
         ...getVault(),
-        activeNetwork: regtest,
+        activeNetwork: network,
         accounts: { ...getVault().accounts, HDAccount: {} },
       } as any)
     );
@@ -514,6 +521,13 @@ it('persists HD discovery pages before extension receive and change enter a new 
       restoreVaultSnapshot({
         ...getVault(),
         accounts: { ...getVault().accounts, HDAccount: { 0: root } },
+      } as any)
+    );
+    const active = await ring.activateP2MRPaymentAccount();
+    store.dispatch(
+      restoreVaultSnapshot({
+        ...getVault(),
+        accounts: { ...getVault().accounts, HDAccount: { 0: active } },
       } as any)
     );
     let counters = { receivingIndex: 19, changeIndex: 19 };
@@ -560,6 +574,8 @@ it('persists HD discovery pages before extension receive and change enter a new 
       assertCurrent: check,
       assertWalletReviewCurrent: check,
       context: {
+        ...network,
+        rpcUrl: network.url,
         account: { ...getVault().accounts.HDAccount[0], type: 'HDAccount' },
       },
       withRead: (op: (context: typeof read) => unknown) => op(read),
@@ -574,8 +590,5 @@ it('persists HD discovery pages before extension receive and change enter a new 
     await ring.destroy();
     if (originalCrypto)
       Object.defineProperty(globalThis, 'crypto', originalCrypto);
-    if (before === undefined)
-      delete process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
-    else process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = before;
   }
 }, 120000);

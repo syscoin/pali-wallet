@@ -183,7 +183,7 @@ for (const kind of ['native', 'smart', 'smart-signable', 'watch', 'activity'] as
         model, snapshot: { account: { address: account.addresses.ethereum, network: 'ethereum', revision: accountRevision }, status: 'available', units: '0', updatedAt: 1 },
         backupRequired, requiresBackup: () => backupRequired, onBackup() { backupRequests++; },
         accountLabel: 'Public account', onExit() { exits++; }, onLock() {}, onViewRecovery() {}, navigation: shell.navigation,
-        ...((kind === 'smart' || kind === 'smart-signable') ? { smartAccount: { chainId: 1, isDeployed: true, localEcdsa: false, managementAddress: '0x2222222222222222222222222222222222222222' }, onSend() { if (kind !== 'smart-signable') assert.fail('Smart account must not enter EOA send'); sent++; },
+        ...((kind === 'smart' || kind === 'smart-signable') ? { smartAccount: { chainId: 1, isDeployed: true, localEcdsa: false, managementAddress: '0x2222222222222222222222222222222222222222' }, onSend: kind === 'smart-signable' ? () => { sent++; } : undefined,
           ...(kind === 'smart-signable' ? { tokenView: {}, onSendToken() { tokenSent++; }, onSendCollectible() { collectibleSent++; } } : {}) } : {}),
       } : kind === 'activity' ? { controller: { async setView() {} },
         snapshot: { status: 'ready', rows: [], accountAddress: account.addresses.ethereum!, view: { filter: 'all', showZero: false, anchor: null, offset: 0 },

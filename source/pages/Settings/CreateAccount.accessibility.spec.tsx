@@ -3,7 +3,6 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 
 import { EVM_NETWORK_DEFINITIONS } from '../../shared/evmNetworks';
-
 import { INetworkType } from 'types/network';
 
 import CreateAccount from './CreateAccount';
@@ -183,26 +182,37 @@ it('creates phrase-backed Syscoin accounts without a random payment option', asy
   );
 });
 
-it('requires an explicit native legacy account index instead of creating a legacy key', async () => {
-  mockSyscoinPayment = true;
-  render(<CreateAccount />);
-  const label = 'settings.recoverLegacySyscoinAccount';
-  fireEvent.click(screen.getByRole('radio', { name: label }));
-  const recover = screen.getByRole('button', { name: label });
-  expect(recover).toHaveProperty('disabled', true);
-  fireEvent.click(recover);
-  expect(mockEmitter).not.toHaveBeenCalled();
-  fireEvent.change(
-    screen.getByRole('spinbutton', {
+it.each([0, 2])(
+  'recovers the original legacy Syscoin account at index %i',
+  async (index) => {
+    mockSyscoinPayment = true;
+    render(<CreateAccount />);
+    const label = 'settings.recoverLegacySyscoinAccount';
+    fireEvent.click(screen.getByRole('radio', { name: label }));
+    const recover = screen.getByRole('button', { name: label });
+    const field = screen.getByRole('spinbutton', {
       name: 'settings.legacySyscoinAccountIndex',
-    }),
-    { target: { value: '2' } }
-  );
-  fireEvent.click(recover);
-  await waitFor(() =>
-    expect(mockEmitter).toHaveBeenCalledWith(
-      ['wallet', 'restoreLegacySyscoinAccount'],
-      [undefined, 2]
-    )
-  );
-});
+    });
+    expect(field).toHaveProperty('value', '0');
+    expect(recover).toHaveProperty('disabled', false);
+    if (index !== 0) {
+      for (const invalid of ['', '-1', '1.5', '2147483648']) {
+        fireEvent.change(field, { target: { value: invalid } });
+        expect(recover).toHaveProperty('disabled', true);
+        fireEvent.click(recover);
+        expect(mockEmitter).not.toHaveBeenCalledWith(
+          ['wallet', 'restoreLegacySyscoinAccount'],
+          expect.anything()
+        );
+      }
+      fireEvent.change(field, { target: { value: String(index) } });
+    }
+    fireEvent.click(recover);
+    await waitFor(() =>
+      expect(mockEmitter).toHaveBeenCalledWith(
+        ['wallet', 'restoreLegacySyscoinAccount'],
+        [undefined, index]
+      )
+    );
+  }
+);

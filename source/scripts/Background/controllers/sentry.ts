@@ -14,6 +14,13 @@ import {
 } from '../../../shared/sentrySettings';
 import { withPasswordSentrySigningMaterial } from '../../../wallet/sentryApprovalHost.ts';
 import { SharedSentryOperationApprovals } from '../../../wallet/sentryOperationApprovals';
+import {
+  createLocalSentryOwner,
+  exportLocalSentryOwner,
+  retireImportedSentryOwner,
+} from '../../../wallet/sentryOwnerCustody';
+import { extensionSentryOwnerSlots } from '../../../wallet/sentryOwnerSlots';
+import { readSentryOwnerActivation } from '../../../wallet/shrincsActivation';
 import { AsyncMutex } from 'utils/asyncMutex';
 import {
   captureSentryCollateralAdmission,
@@ -161,6 +168,7 @@ export class SentryController {
       runExclusive: (operation) => this.mutex.runExclusive(operation),
     });
     this.operations = new SharedSentryOperationApprovals({
+      sentryOwnerSlots: extensionSentryOwnerSlots(),
       captureScope: host.captureScope,
       assertCurrent: (scope) => this.assertCurrent(scope),
       withSigningMaterial: (request, work) =>
@@ -318,6 +326,54 @@ export class SentryController {
     });
   }
 
+  public async generateOwner(params: { label: string; password: string }) {
+    const scope = this.host.captureScope();
+    const check = () => this.assertCurrent(scope);
+    return this.mutex.runExclusive(async () => {
+      check();
+      const network = getSentryNetwork(scope.network);
+      const seed = await this.host.getSeed(params.password);
+      check();
+      const vaultId = await getSentryVaultId(scope.rootPublicIdentity);
+      check();
+      return createLocalSentryOwner(
+        { vaultId, network, seed, assertCurrent: check },
+        params.label,
+        runSentryCrypto,
+        saveSentryKeys,
+        extensionSentryOwnerSlots(),
+        async () => {
+          const signal = new AbortController().signal;
+          const endpoint = scope.network.url.replace(/\/+$/, '');
+          return !!(await readSentryOwnerActivation(
+            SENTRY_NETWORKS[network].chainId,
+            (path) => readJson(endpoint + path, 65536, check, signal),
+            check
+          ));
+        }
+      );
+    });
+  }
+
+  public async exportOwner(params: { id: string; password: string }) {
+    const scope = this.host.captureScope();
+    const check = () => this.assertCurrent(scope);
+    return this.mutex.runExclusive(async () => {
+      check();
+      const network = getSentryNetwork(scope.network);
+      const seed = await this.host.getSeed(params.password);
+      check();
+      const vaultId = await getSentryVaultId(scope.rootPublicIdentity);
+      check();
+      return exportLocalSentryOwner(
+        { vaultId, network, id: params.id, seed, assertCurrent: check },
+        runSentryCrypto,
+        loadSentryKey,
+        extensionSentryOwnerSlots()
+      );
+    });
+  }
+
   public async importKey(params: {
     label: string;
     ownerMaster?: true;
@@ -354,20 +410,15 @@ export class SentryController {
       )
         throw new Error('An owner master requires the PQ owner role');
       const network = getSentryNetwork(scope.network);
-      if (
-        params.scheme === 'shrincs-sha256' &&
-        (network !== 'regtest' || params.role !== 'owner')
-      )
-        throw new Error('SHRINCS owner keys require Syscoin regtest');
+      if (params.scheme === 'shrincs-sha256' && params.role !== 'owner')
+        throw new Error('SHRINCS keys require the owner role');
       const entries = normalizeSentryKeyImportEntries(
         params.entries,
         params.scheme,
         (secretKey) => {
           const pair = syscoinUtils.bitcoinjs.ECPair.fromWIF(
             secretKey,
-            network === 'regtest'
-              ? syscoinUtils.bitcoinjs.networks.regtest
-              : syscoinUtils.syscoinNetworks[network]
+            syscoinUtils.syscoinNetworks[network]
           );
           if (!pair.privateKey) throw new Error('Unsupported key');
           return Buffer.from(pair.privateKey).toString('hex');
@@ -407,6 +458,9 @@ export class SentryController {
           );
         }
         this.assertCurrent(scope);
+        await retireImportedSentryOwner(key, extensionSentryOwnerSlots(), () =>
+          this.assertCurrent(scope)
+        );
         keys.push({ label: entry.label, key });
       }
       const vaultId = await getSentryVaultId(scope.rootPublicIdentity);

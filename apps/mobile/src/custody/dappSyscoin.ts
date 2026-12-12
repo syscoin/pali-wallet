@@ -3,7 +3,7 @@ import { UTXO_ACTIVITY_LIMITS } from '../core/utxoActivity.ts';
 import type { DappSyscoinReadRequest } from '../../../../source/shared/dappSyscoinReads.ts';
 import { projectDappSyscoinTransactions } from '../../../../source/shared/dappSyscoinReads.ts';
 import { sentryDappCapabilities } from '../../../../source/shared/sentryDappCapabilities.ts';
-import { SENTRY_NETWORKS } from '../../../../source/shared/sentryNetworks.ts';
+import { canonicalSentryNetwork, SENTRY_NETWORKS } from '../../../../source/shared/sentryNetworks.ts';
 import { createBlockbookAccountHistory, readHistoryCount } from '../../../../source/shared/blockbookAccountHistory.ts';
 import { assertPublicResponseBudget } from '../../../../source/utils/requestPayloadBudget.ts';
 import type { NativeConnectionAccount } from '../connections/host.ts';
@@ -61,13 +61,14 @@ export function createNativeDappSyscoinHost(ports: Readonly<{
         case 'sys_getPublicKey': return owner.xpub.startsWith('p2mrw1:') ? null : owner.xpub;
         case 'sys_isValidSYSAddress': try { normalizeUtxoAddress(request.params[0] as string, network); return true; } catch { return false; }
         case 'sys_getSentryCapabilities':
-          if (!Object.values(SENTRY_NETWORKS).some(value => value.chainId === network.chainId && value.genesisHash === network.genesisHash)) throw new Error('Sentry is unavailable on this network');
-          if (network.genesisHash !== SENTRY_NETWORKS.regtest.genesisHash) return sentryDappCapabilities();
           {
+            const selected = canonicalSentryNetwork(network.chainId);
+            if (!selected || SENTRY_NETWORKS[selected].genesisHash !== network.genesisHash)
+              throw new Error('Sentry is unavailable on this network');
             const exact = exactUtxoResponseFetch(ports.fetch);
             const reader = createOwnedUtxoBlockbookRead({kind: 'status', url: network.endpoint}, signal, check,
               (url, init) => { if (typeof url !== 'string' || !init) throw new Error('Invalid status request'); return exact(url, init); });
-            const active = await reader.getShrincsOwnerAndPaymentActive().catch(() => false);
+            const active = await reader.getShrincsOwnerAndPaymentActive(network.chainId).catch(() => false);
             check();
             return sentryDappCapabilities(active, owner.xpub.startsWith('p2mrw1:'));
           }

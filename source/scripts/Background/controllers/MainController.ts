@@ -143,6 +143,7 @@ import {
   isRecoveryPhraseWordCount,
 } from '../../../shared/recoveryPhrase';
 import { createRpcReadCapabilitiesOwner } from '../../../shared/rpcReadCapabilities';
+import { canonicalSentryNetwork } from '../../../shared/sentryNetworks';
 import {
   filterSmartAccountNativeRecipientOperations,
   isSmartAccountNativeRecipient,
@@ -247,6 +248,20 @@ import {
   createOwnedUtxoBlockbookRead,
   type UtxoBlockbookReadScope,
 } from '../../../wallet/utxoBlockbookReads';
+import { completePaymentHistoryForSweep } from '../../../wallet/utxoCompactDiscovery';
+import {
+  COMPACT_HISTORY_STORAGE_PREFIX,
+  extensionCompactHistoryCheckpointStore,
+} from '../../../wallet/utxoCompactHistoryStorage';
+import {
+  bindPaymentSuccessorReservation,
+  capturePaymentSuccessorPreview,
+  recordSignedPaymentSuccessor,
+  utxoCompactSuccessorJournal,
+  type UtxoCompactOutput,
+} from '../../../wallet/utxoCompactSuccessor';
+import { extensionUtxoCompactSuccessorStore } from '../../../wallet/utxoCompactSuccessorDb';
+import { walletPaymentReplacement } from '../../../wallet/utxoPaymentReplacementPort';
 import {
   availableUtxoReplacementKinds,
   prepareUtxoReplacement as buildUtxoReplacement,
@@ -759,6 +774,33 @@ type NativeBalanceUpdate =
   | { status: 'updated' | 'skipped' }
   | { error?: unknown; status: 'superseded' };
 
+type CompactPaymentReview = Readonly<{
+  inputs: ReturnType<
+    ReturnType<typeof createOwnedUtxoBlockbookRead>['paymentSuccessors']
+  >;
+  successor?: UtxoCompactOutput;
+}>;
+
+async function localPaymentWalletId(check: () => void) {
+  check();
+  // A phrase restore provisions a fresh vault salt. A normal lock and reopen keeps it.
+  const keys = await chromeStorage
+    .getItem('sysweb3-vault-keys')
+    .catch(() => undefined);
+  check();
+  if (typeof keys?.salt === 'string' && /^[0-9a-f]{32}$/.test(keys.salt))
+    return keys.salt as string;
+}
+
+async function compactSendJournal(check: () => void) {
+  const walletId = await localPaymentWalletId(check);
+  if (walletId)
+    return utxoCompactSuccessorJournal(
+      extensionUtxoCompactSuccessorStore(globalThis.indexedDB),
+      walletId
+    );
+}
+
 class MainController {
   // Map of keyrings indexed by slip44
   private keyrings: Map<number, KeyringManager> = new Map();
@@ -812,6 +854,7 @@ class MainController {
   private guardianNotificationScan?: Promise<void>;
   private smartOwnerInvalidators?: Set<() => void>;
   private utxoWalletReviewKey?: Promise<CryptoKey>;
+  private compactPaymentReviews?: Map<string, CompactPaymentReview>;
   private activeUtxoReads?: Set<AbortController>;
   private activeUtxoSpends?: Set<{ signal?: AbortSignal; url: string }>;
   private activeSelectedBalanceReads?: Set<AbortController>;
@@ -1057,6 +1100,7 @@ class MainController {
             key.startsWith('sysweb3-vault-') ||
             key.startsWith(EVM_SIGNED_RECORD_PREFIX) ||
             key.startsWith(UTXO_SIGNED_RECORD_PREFIX) ||
+            key.startsWith(COMPACT_HISTORY_STORAGE_PREFIX) ||
             key.startsWith('pali-slh-dsa-state:') ||
             key.startsWith('sentry-operator-v1:') ||
             key.startsWith('sentry-settings-v1:') ||
@@ -1234,7 +1278,18 @@ class MainController {
     this.initializeKeyring(initialSlip44);
 
     this.assetsManager = AssetsManager();
-    this.transactionsManager = TransactionsManager();
+    this.transactionsManager = TransactionsManager((signal, check) => {
+      const { accounts, activeAccount, activeNetwork } = store.getState().vault;
+      const account = accounts[activeAccount.type][activeAccount.id];
+      return this.readCompactPayment(
+        account,
+        activeAccount.type,
+        activeNetwork,
+        signal,
+        check,
+        (read) => read.paymentSuccessorAddresses()
+      );
+    });
     this.balancesManager = BalancesManager();
     this.cancellablePromises = new CancellablePromises();
     this.smartAccount = new SmartAccountController({
@@ -1560,6 +1615,10 @@ class MainController {
     binding: PreparedUtxoReplacement;
     expires: number;
     id: string;
+    payment?: {
+      inputs: CompactPaymentReview['inputs'];
+      pages: readonly string[];
+    };
     predecessor: UtxoRetainedSubmission;
     scope: string;
     signedScope: UtxoSignedScope;
@@ -1706,7 +1765,30 @@ class MainController {
         url: network.url,
       },
     };
-    const binding = await signing.withRead(async (read) => {
+    const { binding, payment } = await signing.withRead(async (read) => {
+      const selected =
+        store.getState().vault.accounts[context.account.type]?.[
+          context.account.id
+        ];
+      const networkName = p2mrPaymentNetwork(context);
+      const pq =
+        context.account.type === KeyringAccountType.HDAccount &&
+        selected?.paymentProfile === 'p2mr-hd-v1' &&
+        (networkName === 'mainnet' || networkName === 'testnet');
+      if (pq) {
+        for (const page of selected.paymentWatchPages ?? [])
+          read.authorizeP2MRWatchPage(page);
+      }
+      const replacement = pq
+        ? walletPaymentReplacement(
+            read,
+            owner.genesisHash,
+            (seed) => signing.keyring.derivePaymentSuccessor(read, seed),
+            () => signing.keyring.discoverPaymentSuccessorOutputs(read),
+            runSentryCrypto,
+            assertWalletReviewCurrent
+          )
+        : undefined;
       const rate = await readUtxoReplacementFee(network.url, read);
       read.assertCurrent();
       const prepared = await buildUtxoReplacement({
@@ -1716,6 +1798,7 @@ class MainController {
         feeRateSatoshisPerVbyte:
           rate === undefined ? undefined : String(utxoFeeRateUnits(rate)),
         ...utxoReplacementReads(scope, read),
+        payment: replacement?.port,
         isOwnedAddress: (address) => address === context.account.address,
         assertCurrent: assertWalletReviewCurrent,
         onFundingProgress,
@@ -1724,7 +1807,13 @@ class MainController {
         PsbtUtils.fromPali(prepared.psbt, network)
       );
       read.assertCurrent();
-      return prepared;
+      return {
+        binding: prepared,
+        payment: replacement && {
+          inputs: replacement.inputs,
+          pages: read.paymentWatchPages(),
+        },
+      };
     }, authority?.signal);
     authority?.assertCurrent();
     assertWalletReviewCurrent();
@@ -1737,6 +1826,7 @@ class MainController {
     this.utxoReplacementReview = {
       id,
       binding,
+      payment,
       predecessor,
       scope: signing.walletReviewScope,
       signedScope: scope,
@@ -1829,7 +1919,11 @@ class MainController {
       ).review;
       await assertPredecessorCurrent();
       const signed = await this.signReviewedSyscoinPsbt(
-        { psbt: binding.psbt, utxoFeeReview: feeReview },
+        {
+          psbt: binding.psbt,
+          utxoFeeReview: feeReview,
+          replacementPayment: review.payment,
+        },
         signing,
         signing.context.account.type === KeyringAccountType.Trezor
           ? {
@@ -1844,7 +1938,15 @@ class MainController {
             }
           : undefined
       );
-      const { record: bound } = binding.bindSigned(signed);
+      const { record: bound } = await binding.bindSignedVerified(signed);
+      if (binding.paymentSuccessor) {
+        await recordSignedPaymentSuccessor(
+          await compactSendJournal(assertCurrent),
+          binding.paymentSuccessor,
+          bound.txid,
+          assertCurrent
+        );
+      }
       assertCurrent();
       const record = Object.freeze({
         owner: predecessor.owner,
@@ -1869,10 +1971,11 @@ class MainController {
             session: { keyring: signing.keyring, assertCurrent },
             records: this.getRetainedUtxoRecords(),
             signal: review.abort.signal,
-            fetch: submission.trackPost(record, (input, init) => {
+            disposition: submission,
+            fetch: (input, init) => {
               markInvoked();
               return globalThis.fetch(input, init);
-            }),
+            },
           })
         );
       };
@@ -3746,8 +3849,33 @@ class MainController {
         journal.outpoints
       );
       return signing.withRead(async (read) => {
+        const payment = p2mrPaymentNetwork(signing.context);
+        const ordinaryPayment =
+          !authority &&
+          !params.token &&
+          signing.context.account.type === KeyringAccountType.HDAccount &&
+          signing.context.account.xpub.startsWith('p2mrw1:') &&
+          (payment === 'mainnet' || payment === 'testnet');
+        const capture = ordinaryPayment
+          ? capturePaymentSuccessorPreview(
+              SENTRY_NETWORKS[payment].genesisHash,
+              read.assertCurrent
+            )
+          : undefined;
+        const quoteRead = capture
+          ? {
+              ...read,
+              retainPaymentSuccessorPreview:
+                capture.retainPaymentSuccessorPreview,
+            }
+          : read;
         const result = await signing.transactions
-          .getEstimateSysTransactionFee({ ...params, excludedOutpoints }, read)
+          .getEstimateSysTransactionFee(
+            { ...params, excludedOutpoints },
+            params.nativeSweep
+              ? completePaymentHistoryForSweep(quoteRead)
+              : quoteRead
+          )
           .catch((error) => {
             read.assertCurrent();
             if (params.token || requiredPaymentWatchRange(error)) throw error;
@@ -3793,6 +3921,22 @@ class MainController {
           envelope
         );
         signing.assertWalletReviewCurrent();
+        if (capture) {
+          const successor = capture.forTransaction(
+            syscoinjs.utils.bitcoinjs.Transaction.fromBuffer(
+              psbt.data.globalMap.unsignedTx.toBuffer()
+            )
+          );
+          const outpoints = new Set(utxoInputOutpoints(psbt.txInputs));
+          const inputs = read
+            .paymentSuccessors()
+            .filter((entry) => outpoints.has(entry.txid + ':' + entry.vout));
+          if (inputs.length || successor) {
+            const reviews = (this.compactPaymentReviews ??= new Map());
+            reviews.set(utxoFeeReview.approvalTag, { inputs, successor });
+            if (reviews.size > 64) reviews.delete(reviews.keys().next().value!);
+          }
+        }
         return { ...result, psbt: envelope, utxoFeeReview };
       });
     });
@@ -4148,6 +4292,15 @@ class MainController {
     serviceUrl: string;
   }) {
     return (await this.getSentryController()).saveSettings(params);
+  }
+  public async exportSentryOwner(params: { id: string; password: string }) {
+    return (await this.getSentryController()).exportOwner(params);
+  }
+  public async generateSentryOwner(params: {
+    label: string;
+    password: string;
+  }) {
+    return (await this.getSentryController()).generateOwner(params);
   }
   public async importSentryKey(params: {
     label: string;
@@ -7879,13 +8032,13 @@ class MainController {
     const network = store.getState().vault.activeNetwork;
     if (
       network.kind !== INetworkType.Syscoin ||
-      p2mrPaymentNetwork(network) !== 'regtest'
+      !['mainnet', 'testnet'].includes(p2mrPaymentNetwork(network) ?? '')
     )
       return false;
     return this.withOwnedUtxoRead(
       { kind: 'status', url: network.url },
       assertCurrent,
-      (read) => read.getShrincsOwnerAndPaymentActive()
+      (read) => read.getShrincsOwnerAndPaymentActive(network.chainId)
     );
   }
 
@@ -9480,6 +9633,8 @@ class MainController {
           );
           assertCurrent();
         }
+        const compact =
+          review && this.compactPaymentReviews?.get(review.approvalTag);
         const approvedPsbt = PsbtUtils.fromPali(envelope, activeNetwork);
         // Reject a different unsigned envelope before resolving its inputs.
         // The actual fee is checked separately against verified prevouts.
@@ -9530,6 +9685,7 @@ class MainController {
             isLedger: params.isLedger,
             ...(review && { utxoFeeReview: review }),
             verifyAvailableInputs: ordinary,
+            compact,
           },
           signing,
           undefined,
@@ -9548,6 +9704,14 @@ class MainController {
         >;
         if (transactionBinding) {
           signedTransaction = transactionBinding.bindSigned(verifiedSignedPsbt);
+          if (compact?.successor) {
+            await recordSignedPaymentSuccessor(
+              await compactSendJournal(assertCurrent),
+              compact.successor,
+              signedTransaction.txid,
+              assertCurrent
+            );
+          }
         } else {
           const { transaction, feeSatoshis } =
             extractUtxoSignedTransaction(verifiedSignedPsbt);
@@ -12479,6 +12643,16 @@ class MainController {
                   assertCurrent,
                   identityContext: String(this.walletSessionGeneration),
                   utxoPaymentNetwork: p2mrPaymentNetwork(activeNetwork),
+                  readCompactBalance: () =>
+                    this.readCompactPaymentBalance(
+                      store.getState().vault.accounts[activeAccount.type][
+                        activeAccount.id
+                      ],
+                      activeAccount.type,
+                      activeNetwork,
+                      lifetime.signal,
+                      assertCurrent
+                    ),
                 }
               );
 
@@ -14245,12 +14419,7 @@ class MainController {
       vault.activeNetwork.kind !== INetworkType.Syscoin
     )
       return undefined;
-    if (
-      !Object.values(SENTRY_NETWORKS).some(
-        (network) => network.chainId === vault.activeNetwork.chainId
-      )
-    )
-      return undefined;
+    if (!canonicalSentryNetwork(vault.activeNetwork.chainId)) return undefined;
     const root = vault.accounts.HDAccount?.[0];
     const rootPublicIdentity = root?.paymentIdentity ?? root?.xpub;
     if (!rootPublicIdentity) return undefined;
@@ -14489,20 +14658,88 @@ class MainController {
     );
   }
 
+  private readCompactPaymentBalance(
+    account: IKeyringAccountState,
+    type: KeyringAccountType,
+    network: INetwork,
+    signal: AbortSignal,
+    check: () => void
+  ) {
+    return this.readCompactPayment(
+      account,
+      type,
+      network,
+      signal,
+      check,
+      (read) => read.successorBalance()
+    );
+  }
+
+  private readCompactPayment<T>(
+    account: IKeyringAccountState,
+    type: KeyringAccountType,
+    network: INetwork,
+    signal: AbortSignal | undefined,
+    check: () => void,
+    project: (read: ReturnType<typeof createOwnedUtxoBlockbookRead>) => T
+  ) {
+    return this.withOwnedUtxoRead(
+      {
+        kind: 'wallet',
+        url: network.url,
+        address: account.address,
+        xpub: account.xpub,
+        paymentNetwork: p2mrPaymentNetwork(network),
+      },
+      check,
+      async (read) => {
+        for (const descriptor of account.paymentWatchPages ?? [])
+          read.authorizeP2MRWatchPage(descriptor);
+        await this.getActiveKeyring().discoverPaymentSuccessorOutputs(read, {
+          id: account.id,
+          type,
+          expectedXpub: account.xpub,
+        });
+        check();
+        return project(read);
+      },
+      signal,
+      true
+    );
+  }
+
   private async withOwnedUtxoRead<T>(
     scope: UtxoBlockbookReadScope,
     assertCurrent: () => void,
     operation: (
       read: ReturnType<typeof createOwnedUtxoBlockbookRead>
     ) => Promise<T>,
-    approvalSignal?: AbortSignal
+    approvalSignal?: AbortSignal,
+    persistPaymentHistory = false
   ): Promise<T> {
     return this.withUtxoReadOwner(
       assertCurrent,
       (signal) =>
         withWalletBackend(scope.url, async () => {
+          const compactWallet =
+            persistPaymentHistory &&
+            scope.kind === 'wallet' &&
+            scope.xpub.startsWith('p2mrw1:') &&
+            (scope.paymentNetwork === 'mainnet' ||
+              scope.paymentNetwork === 'testnet');
+          const walletId =
+            compactWallet && (await localPaymentWalletId(assertCurrent));
           const read = createOwnedUtxoBlockbookRead(
-            scope,
+            scope.kind === 'wallet' && walletId
+              ? {
+                  ...scope,
+                  compactHistoryCheckpoint:
+                    extensionCompactHistoryCheckpointStore(
+                      chromeStorage,
+                      walletId
+                    ),
+                }
+              : scope,
             signal,
             assertCurrent,
             globalThis.fetch.bind(globalThis)
@@ -14808,7 +15045,8 @@ class MainController {
               })
             );
           },
-          approvalSignal ?? readSignal
+          approvalSignal ?? readSignal,
+          !authority
         ),
     };
   }
@@ -14834,7 +15072,14 @@ class MainController {
     params: Omit<
       Parameters<MainController['signSyscoinPsbt']>[0],
       'expectedContext'
-    > & { verifyAvailableInputs?: boolean },
+    > & {
+      compact?: CompactPaymentReview;
+      replacementPayment?: {
+        inputs: CompactPaymentReview['inputs'];
+        pages: readonly string[];
+      };
+      verifyAvailableInputs?: boolean;
+    },
     signing: ReturnType<MainController['captureUtxoSigningContext']>,
     sdk: PsbtSigningPorts['sdk'] = signing.transactions,
     verifiedWitnessPsbt?: VerifiedSigningPsbt
@@ -14893,6 +15138,30 @@ class MainController {
     };
     signing.assertSoftwareSpend([]);
     return signing.withRead(async (read) => {
+      const replacementPayment = params.replacementPayment;
+      if (replacementPayment) {
+        const networkName = p2mrPaymentNetwork(signing.context);
+        if (networkName !== 'mainnet' && networkName !== 'testnet')
+          throw new Error('Expected a public SYS payment network');
+        await read.assertP2MRPaymentActive(
+          SENTRY_NETWORKS[networkName].genesisHash
+        );
+        for (const page of replacementPayment.pages)
+          read.authorizeP2MRWatchPage(page);
+        read.authorizeReviewedPaymentSuccessors(replacementPayment.inputs);
+      }
+      const compact = params.compact;
+      if (compact?.inputs.length)
+        read.authorizeReviewedPaymentSuccessors(compact.inputs);
+      const signingRead = compact?.inputs.length
+        ? {
+            ...read,
+            reservePaymentSuccessor: bindPaymentSuccessorReservation(
+              await compactSendJournal(assertCurrent),
+              read.observeCompactOutput
+            ),
+          }
+        : read;
       const verified =
         verifiedWitnessPsbt ??
         (await this.verifySyscoinPsbt(params.psbt, read));
@@ -14910,12 +15179,27 @@ class MainController {
             } satisfies PsbtSigningPorts['sdk'],
           }
         : host;
-      return signVerifiedPsbt(confirmedHost, {
+      const ownedHost =
+        compact || replacementPayment
+          ? {
+              ...confirmedHost,
+              assertSoftwareSpend: (
+                inputs: readonly Uint8Array[],
+                outputs: readonly { script: Uint8Array }[]
+              ) =>
+                signing.assertSoftwareSpend(
+                  inputs,
+                  outputs,
+                  read.ownsPaymentScript
+                ),
+            }
+          : confirmedHost;
+      return signVerifiedPsbt(ownedHost, {
         psbt: PsbtUtils.toPali(verified.psbt),
         verified,
         review: params.utxoFeeReview ?? null,
         feeAuthorization: params.psbt?.sentryFeeAuthorization ?? null,
-        read,
+        read: signingRead,
         signal: read.signal,
         assertCurrent,
       });
@@ -16632,6 +16916,14 @@ class MainController {
           assertCurrent: assertReadCurrent,
           identityContext: String(this.walletSessionGeneration),
           utxoPaymentNetwork: p2mrPaymentNetwork(activeNetwork),
+          readCompactBalance: () =>
+            this.readCompactPaymentBalance(
+              storedAccount,
+              resolvedType,
+              activeNetwork,
+              signal,
+              assertReadCurrent
+            ),
         }
       )
     );

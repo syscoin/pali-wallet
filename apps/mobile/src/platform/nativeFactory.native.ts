@@ -1,3 +1,4 @@
+import { nativeCompactStore } from '../custody/nativeCompactStore.ts';
 import { bindRegtestShrincsPublicKey } from '../../../../source/wallet/p2mrPaymentSigner.ts';
 import { nativeActivityNotifications } from '../notifications/service';
 import { parseNativeAccountId } from '../custody/accountIdentity';
@@ -96,6 +97,8 @@ function factory(onStorageOpened?: (storage: OpenWalletStorage) => void, assertA
     isAuthenticationActive: isNativeCredentialPromptActive,
     deriveSentryPublicKey: createNativeSentryPublicKeyDeriver(),
     runSentryCrypto: createNativeSentryCryptoExecutor(),
+    compactPaymentStore: nativeCompactStore('sys-payment-v1.'),
+    paymentWatchStore: nativeCompactStore('sys-payment-watch-v1.'),
     trezorSessions,
     async createLedgerTransport(owner) {
       const { createNativeLedgerTransport } = await import('../hardware/ledgerTransport.native');
@@ -276,13 +279,6 @@ export function createNativeWalletControllers() {
         observeUtxo: (account, network, value) => { if (runtime === captured) rememberUtxo(captured, account, network, value); },
       });
       return Object.freeze({ ...connection, controls, reads, walletReads, syscoin, sentry: sentryRequests,
-        allocateSmartAccount: (...args: Parameters<typeof connection.allocateSmartAccount>) => {
-          if (runtime !== captured) return Promise.reject(new CustodyOperationError('CANCELLED'));
-          const [input, signal, check, committed, authentication] = args;
-          return authority.allocateConnectionSmartAccount(input, signal, () => {
-            assertSynchronousEvmFeeGuard(check); if (runtime !== captured) throw new CustodyOperationError('CANCELLED');
-          }, committed, authentication);
-        },
         psbt: { cancelHandoff: (job: object) => {
           return connection.cancelSigningHandoff(job);
         }, prepare: (request: NativePsbtRequest, signal: AbortSignal, check: () => void, handoff: import('../connections/signingHandoff.ts').NativeSigningHandoff, authentication: import('../custody/privateAuthentication.ts').NativePrivateAuthentication | null) => {
@@ -492,7 +488,7 @@ export function createNativeWalletControllers() {
         throw new CustodyOperationError('CANCELLED');
       }
     };
-    const assertCurrent = () => { assertBindingCurrent(); return assertOwner(); };
+    const assertCurrent = () => { assertBindingCurrent(); assertSynchronousEvmFeeGuard(assertOwner); };
     async function observeFailure<T>(action: () => Promise<T>): Promise<T> {
       try { return await action(); }
       catch (cause) {
@@ -534,6 +530,8 @@ export function createNativeWalletControllers() {
         ...manager,
         isAuthenticating: () => manager.isAuthenticating() && authentication.isAuthenticating(),
         dispose() { authentication.retire(); manager.dispose(); },
+        generateOwner: (...args) => observeFailure(() => manager.generateOwner(...args)),
+        exportOwner: (...args) => observeFailure(() => manager.exportOwner(...args)),
         confirmImport: (...args) => observeFailure(() => manager.confirmImport(...args)),
         confirmRemoval: (...args) => observeFailure(() => manager.confirmRemoval(...args)),
         saveSettings: (...args) => observeFailure(() => manager.saveSettings(...args)),

@@ -1,6 +1,11 @@
 name: Mobile native qualification
 
 on:
+  workflow_call:
+    inputs:
+      payment_history:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       full_slh:
@@ -81,14 +86,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-native-qualification-${{ github.ref }}${{ inputs.full_slh && '-full-slh' || '' }}
+  group: mobile-native-qualification-${{ github.ref }}${{ inputs.payment_history && '-sys-history' || '' }}${{ inputs.full_slh && '-full-slh' || '' }}
   cancel-in-progress: true
 
 env:
   EXPO_NO_TELEMETRY: '1'
   EXPO_NO_DOTENV: '1'
   PALI_NATIVE_QUALIFICATION: '1'
-  PALI_NATIVE_HTTP_QUALIFICATION: ${{ inputs.full_slh && '0' || '1' }}
+  PALI_NATIVE_HTTP_QUALIFICATION: ${{ (inputs.full_slh || inputs.payment_history) && '0' || '1' }}
+  PALI_PAYMENT_HISTORY_QUALIFICATION: ${{ inputs.payment_history && '1' || '0' }}
   PALI_NATIVE_FULL_SLH_QUALIFICATION: ${{ inputs.full_slh && '1' || '0' }}
 
 jobs:
@@ -106,6 +112,7 @@ jobs:
          github.head_ref == 'codex/v33-frame-account-cleanup-review' ||
          github.head_ref == 'codex/v33-legacy-evm-wallet-migration' ||
          github.head_ref == 'codex/v33-wallet-account-composition' ||
+         github.head_ref == 'codex/canonical-sentry-owner' ||
          github.head_ref == 'codex/utxo-compact-change-wallet-review' ||
          github.base_ref == 'codex/utxo-compact-change-wallet-review')))
     uses: ./.github/workflows/reviewed-sdk.yml
@@ -115,7 +122,7 @@ jobs:
   ios-build:
     needs: reviewed-sdk
     if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
-    name: Build iOS qualification app
+    name: ${{ inputs.payment_history && 'Build iOS SYS recovery app' || 'Build iOS qualification app' }}
     outputs:
       app_digest: ${{ steps.bundle.outputs.sha256 }}
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
@@ -173,10 +180,15 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/pali-native-ios"
           node qualification/ios-resource-sampler.cjs "$RUNNER_TEMP/pali-native-ios/resources-before-build.jsonl" --once || true
+          signing=(CODE_SIGNING_ALLOWED=NO)
+          if [[ "$PALI_PAYMENT_HISTORY_QUALIFICATION" == 1 ]]; then
+            signing=(CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=-
+              DEVELOPMENT_TEAM=PALIQADEMO "CODE_SIGN_ENTITLEMENTS=$PWD/qualification/payment-history-simulator.entitlements")
+          fi
           xcodebuild -workspace ios/PaliQualification.xcworkspace \
             -scheme PaliQualification -configuration Release -sdk iphonesimulator \
             -derivedDataPath "$RUNNER_TEMP/pali-native-ios-build" \
-            ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES -jobs 2 CODE_SIGNING_ALLOWED=NO build
+            ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES -jobs 2 "${signing[@]}" build
           node qualification/source-map-evidence.cjs preserve ios \
             "$RUNNER_TEMP/pali-native-ios-build/Build/Products/Release-iphonesimulator/PaliQualification.app/main.jsbundle" \
             "$SOURCEMAP_FILE" "$RUNNER_TEMP/pali-native-ios"
@@ -209,7 +221,7 @@ jobs:
   ios:
     needs: [reviewed-sdk, ios-build]
     if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
-    name: ${{ inputs.full_slh && 'iOS full SLH fixture protected-storage refusal (no durability claim)' || 'iOS Simulator HTTP, crypto and protected-storage refusal' }}
+    name: ${{ inputs.payment_history && 'iOS SYS recovery, replacement and confirmed change' || inputs.full_slh && 'iOS full SLH fixture protected-storage refusal (no durability claim)' || 'iOS Simulator HTTP, crypto and protected-storage refusal' }}
     runs-on: macos-26
     timeout-minutes: 90
     defaults:
@@ -230,7 +242,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Boot the disposable import simulator
-        if: ${{ !inputs.full_slh }}
+        if: ${{ !inputs.full_slh && !inputs.payment_history }}
         id: import_simulator
         timeout-minutes: 6
         shell: bash
@@ -269,7 +281,14 @@ jobs:
           [[ "$EXPECTED_APP_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           printf '%s  ios-qualification.tar\n' "$EXPECTED_APP_DIGEST" | shasum -a 256 -c -
           tar -xf ios-qualification.tar -C "$RUNNER_TEMP"
+      - name: Exercise restored SYS payments across iOS process restarts
+        if: inputs.payment_history
+        run: |
+          python3 qualification/run-payment-history-ios.py \
+            --app "$RUNNER_TEMP/PaliQualification.app" --runtime "$PALI_IOS_SIMULATOR_RUNTIME" \
+            --evidence "$RUNNER_TEMP/pali-native-ios/payment-history.json"
       - name: Verify native HTTP, crypto and expected protected-storage refusal
+        if: ${{ !inputs.payment_history }}
         env:
           QUALIFICATION_ARTIFACTS: ${{ runner.temp }}/pali-native-ios
           PALI_CI_IMPORT_DEVICE: ${{ steps.import_simulator.outputs.device }}
@@ -303,7 +322,7 @@ jobs:
   android:
     needs: reviewed-sdk
     if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
-    name: ${{ inputs.full_slh && 'Android full native SLH execution and cold restart' || 'Android native custody and cold restart' }}
+    name: ${{ inputs.payment_history && 'Android SYS recovery, replacement and confirmed change' || inputs.full_slh && 'Android full native SLH execution and cold restart' || 'Android native custody and cold restart' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     defaults:
@@ -436,11 +455,19 @@ jobs:
             sleep 3
           done
           exit 1
+      - name: Exercise restored SYS payments across Android force-stops
+        if: inputs.payment_history
+        run: |
+          serial=$(adb devices | awk '$1 ~ /^emulator-[0-9]+$/ && $2 == "device" {n++; s=$1} END {if (n!=1) exit 1; print s}')
+          python3 qualification/run-payment-history-android.py --serial "$serial" --avd PaliQualification \
+            android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/pali-native-android/payment-history"
       - name: Exercise native bridge and two-process persistence
+        if: ${{ !inputs.payment_history }}
         env:
           QUALIFICATION_ARTIFACTS: ${{ runner.temp }}/pali-native-android
         run: node --import ./scripts/register-shared-test-dependencies.mjs qualification/run-native.cjs android android/app/build/outputs/apk/release/app-release.apk
       - name: Exercise isolated Android watch notice permission and delivery
+        if: ${{ !inputs.payment_history }}
         timeout-minutes: 8
         shell: bash
         run: |

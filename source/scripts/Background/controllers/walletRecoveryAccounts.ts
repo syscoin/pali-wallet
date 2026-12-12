@@ -20,6 +20,8 @@ import {
   snapshotImportedRecoveryEntry,
 } from '../../../wallet/importedAccountRecovery';
 import { bindRegtestShrincsPublicKey } from '../../../wallet/p2mrPaymentSigner';
+import { retireImportedSentryOwner } from '../../../wallet/sentryOwnerCustody';
+import { extensionSentryOwnerSlots } from '../../../wallet/sentryOwnerSlots';
 import { createSlhDsaProfileStateCrypto } from '../../../wallet/slhDsaStateCrypto';
 import {
   UTXO_SIGNED_RECORD_PREFIX,
@@ -199,6 +201,11 @@ export async function prepareExtensionAccountRecovery(
               seed: phrase,
               assertCurrent,
             });
+            await retireImportedSentryOwner(
+              summary,
+              extensionSentryOwnerSlots(),
+              assertCurrent
+            );
           }
         }
         assertCurrent();

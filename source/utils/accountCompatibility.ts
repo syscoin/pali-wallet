@@ -1,4 +1,7 @@
-import { p2mrAddressChain } from '../shared/p2mrPublication.ts';
+import {
+  p2mrAddressChain,
+  usesRegtestPaymentFixture,
+} from '../shared/p2mrPublication.ts';
 
 import { isHexString } from './ethersV6Compat.ts';
 import type {
@@ -49,8 +52,7 @@ export const isAccountCompatibleWithNetwork = (
     return (
       (account.slip44 === undefined || account.slip44 === network.slip44) &&
       (account.paymentSuite === 'regtest-shrincs'
-        ? network.chainId === 31337 &&
-          process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
+        ? network.chainId === 31337 && usesRegtestPaymentFixture()
         : network.chainId === 57 || network.chainId === 5700)
     );
   if (typeof account.address !== 'string' || account.address.length === 0) {
@@ -64,7 +66,7 @@ export const isAccountCompatibleWithNetwork = (
       account.paymentSuite === 'regtest-shrincs' &&
       (network.chainId !== 31337 ||
         network.slip44 !== 1 ||
-        process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST !== '1')
+        !usesRegtestPaymentFixture())
     )
       return false;
     const paymentChain = p2mrAddressChain(account.address, network.chainId);

@@ -55,22 +55,6 @@ export const getDefaultUTXONetworks = (): Record<
   DefaultUtxoNetwork
 > => ({
   57: getSyscoinUTXOMainnetNetwork(),
-  // Accounts are grouped by SLIP-44. A development installation must have
-  // exactly one registration for test coin type 1.
-  ...(process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
-    ? {
-        31337: {
-          kind: utxoKind,
-          chainId: 31337,
-          slip44: 1,
-          currency: 'rsys',
-          label: 'Syscoin Regtest',
-          utxoBackendChain: 'regtest' as const,
-          url: 'http://127.0.0.1:9130/',
-          explorer: 'http://127.0.0.1:9130/',
-          default: false,
-        },
-      }
-    : { 5700: getSyscoinUTXOTestnetNetwork() }),
+  5700: getSyscoinUTXOTestnetNetwork(),
   0: getBitcoinMainnetNetwork(),
 });

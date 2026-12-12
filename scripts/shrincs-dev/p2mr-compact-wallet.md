@@ -1,30 +1,11 @@
-# Offline compact SYS change qualification
+# Compact SYS change tests
 
-This draft does not change normal wallet Send. It stages the dedicated
-slot-zero payment WASM operation, an extension-local strict IndexedDB CAS,
-and qualification with the separate recoverable-successor SDK candidate.
-The worker is not a grant: the exact locally created key and outpoint require
-a fresh confirmation check and a durable, irreversible reservation before
-the worker runs. Wallet recovery must never enroll an existing successor.
+Ordinary post-quantum Send creates change that can be recovered from the wallet phrase. When the device that created the change sees its output confirmed and unspent, it can use a 548-byte signature once. The device commits that reservation before signing. A restored wallet can find the same coins and spend them with a 5,777-byte signature. A later refund to that change address is also recoverable from the phrase and uses a 5,777-byte signature.
+
+The offline signer and journal tests use the keyring installed from the Pali lockfile and the checked-in WASM signer.
 
 ```sh
-node --test scripts/shrincs-dev/p2mr-compact-journal.test.mjs
-PALI_SUCCESSOR_SDK=/path/to/compiled/sysweb3-keyring node --test \
-  scripts/shrincs-dev/p2mr-compact-wallet.test.mjs
+node --test scripts/shrincs-dev/p2mr-compact-{journal,wallet}.test.mjs
 ```
 
-The second command uses real SDK signing and the rebuilt Pali WASM in
-mainnet-style and Tanenbaum-style offline fixtures. It verifies 5,777 bytes
-after restore, 548 bytes on exact confirmed fresh change, and 5,777 bytes
-when unconfirmed, on another installation, in a replacement, or after
-orphaning. It does not use real accounts, network endpoints or a transaction
-broadcast. It does not claim that a removed or rolled-back database can
-detect a whole-device snapshot rollback.
-
-Before enabling: qualify the recovery marker against Core and Blockbook,
-include it in the reviewed transaction and fee calculation, discover its
-successor output after phrase recovery even when the old payment was fully
-spent, connect strict native local storage, retire grants on explicit restore,
-and verify the actual extension and native Send and replacement paths. Fees
-must account for the larger stateless witness when the unsigned review cannot
-guarantee a compact grant. Legacy and current stateless paths remain intact.
+The fixtures cover Syscoin mainnet and Tanenbaum parameters. The fee quote covers the larger signature so an interrupted signing attempt can fall back without changing an approved fee. Public use depends on the selected network activating SHRINCS payments.

@@ -63,14 +63,15 @@ function store(initial?: Map<string, unknown>) {
 
 async function fixture(
   kind: 'ethereum' | 'syscoin' = 'ethereum',
-  regtest = false
+  syscoinTestnet = false
 ) {
   const storage = store();
   const network = {
     kind,
-    slip44: kind === 'ethereum' ? 60 : regtest ? 1 : 0,
-    chainId: kind === 'ethereum' ? 1 : regtest ? 31337 : 0,
-    currency: kind === 'ethereum' ? 'ETH' : regtest ? 'rsys' : 'Bitcoin',
+    slip44: kind === 'ethereum' ? 60 : syscoinTestnet ? 1 : 0,
+    chainId: kind === 'ethereum' ? 1 : syscoinTestnet ? 5700 : 0,
+    currency: kind === 'ethereum' ? 'ETH' : syscoinTestnet ? 'tsys' : 'Bitcoin',
+    ...(syscoinTestnet && { utxoBackendChain: 'test' }),
     label: 'Offline fixture',
     url: 'https://offline.invalid',
   };
@@ -496,12 +497,14 @@ it('preserves sparse imported IDs while the scratch SDK importer allocates its o
   }
 });
 
-it('restores a regtest SHRINCS key and its account identity without a signing port or network', async () => {
+it('restores a canonical Tanenbaum payment backup and its account identity offline', async () => {
   const f = await fixture('syscoin', true);
-  const { encodeRegtestShrincsBackup } = jest.requireActual(
+  const { p2mrPaymentBackupFromSeed } = jest.requireActual(
     '@sidhujag/sysweb3-sentry/p2mr'
   );
-  const secret = encodeRegtestShrincsBackup(new Uint8Array(48).fill(7));
+  const { backup: secret } = await p2mrPaymentBackupFromSeed(
+    new Uint8Array(48).fill(7)
+  );
   try {
     const imported = await importAccountWithRecovery(
       f.keyring,
@@ -521,11 +524,8 @@ it('restores a regtest SHRINCS key and its account identity without a signing po
     );
     expect(result.groups[0].accounts.Imported[0]).toMatchObject({
       address: imported.account.address,
-      paymentSuite: 'regtest-shrincs',
+      paymentCommitment: expect.stringMatching(/^[0-9a-f]{64}$/),
     });
-    expect(
-      result.groups[0].accounts.Imported[0].paymentCommitment
-    ).toBeUndefined();
     const restored = await openRecovered(result);
     try {
       expect(

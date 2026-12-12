@@ -266,7 +266,7 @@ test('actual runtime carries a disclosed Sentry operation into one child fee PSB
   const collateral = new bitcoin.Transaction(); collateral.addInput(Buffer.alloc(32, 19), 0); collateral.addOutput(Buffer.from('51', 'hex'), BigInt(100000));
   const node = { proTxHash: 'a1'.repeat(32), operatorPublicKey: operator.publicKey, service: '127.0.0.1:8369',
     operatorPayoutScript: '51', nevmAddress: '', collateralOutpoint: { txid: collateral.getId(), vout: 0 } };
-  let funding: InstanceType<typeof bitcoin.Transaction>, address = '', xpub = '', posts = 0, roleSignatures = 0, fundingReads = 0, contextReads = 0;
+  let funding: InstanceType<typeof bitcoin.Transaction>, address = '', xpub = '', fundingPath = '', posts = 0, roleSignatures = 0, fundingReads = 0, contextReads = 0;
   let held: { entered: ReturnType<typeof Promise.withResolvers<void>>; release: ReturnType<typeof Promise.withResolvers<void>>; signal?: AbortSignal } | undefined;
   t.mock.method(globalThis, 'fetch', () => { throw new Error('Ambient transport forbidden'); });
   const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, slhExecution: null, readEvmRetirement: null, ensureCryptoReady: async () => undefined,
@@ -288,7 +288,7 @@ test('actual runtime carries a disclosed Sentry operation into one child fee PSB
         body = { chain, node };
       } else if (path === `/api/v2/tx/${funding?.getId()}`) { fundingReads++; body = { hex: funding.toHex() }; }
       else if (path === `/api/v2/tx/${collateral.getId()}`) body = { hex: collateral.toHex() };
-      else if (path === `/api/v2/xpub/${xpub}`) body = { tokens: [{ name: address, path: "m/84'/57'/0'/0/0" }] };
+      else if (path === `/api/v2/xpub/${xpub}`) body = { tokens: [{ name: address, path: fundingPath }] };
       else throw new Error(`Unexpected public route ${path}`);
       const response = Response.json(body); Object.defineProperty(response, 'url', { value: url }); return response;
     },
@@ -302,6 +302,11 @@ test('actual runtime carries a disclosed Sentry operation into one child fee PSB
     await authority.initialize(); await authority.importPhrase(PHRASE);
     await runtime.backup.confirm(await runtime.backup.fingerprint()); await authority.refreshAuthenticatedMetadata();
     await authority.selectNetwork('syscoin', authority.getSnapshot().revision, authority.getCatalogue()!.revision, () => undefined);
+    // This case exercises a retained BIP84 fee payer. The normal new account is a pending P2MR account.
+    await authority.manageAccounts({kind:'create-legacy',label:'Sentry fee fixture'},
+      authority.getSnapshot().revision,authority.getCatalogue()!.revision);
+    const fundingAccount = authority.getCatalogue()!.accounts.find(item => item.id === authority.getCatalogue()!.active.accountId)!;
+    fundingPath = `m/84'/57'/${fundingAccount.index}'/0/0`;
     const context = (await runtime.openConnectionHost()).context();
     const account = context.accounts.find(value => value.id === context.activeAccountId)!;
     address = account.address; xpub = account.xpub!;
@@ -322,7 +327,7 @@ test('actual runtime carries a disclosed Sentry operation into one child fee PSB
       psbt.setVersion(raw.version); psbt.setLocktime(raw.locktime);
       raw.ins.forEach((input: { hash: Uint8Array; index: number; sequence: number }) => psbt.addInput({ hash: input.hash, index: input.index, sequence: input.sequence,
         witnessUtxo: { script, value: BigInt(100000) }, unknownKeyVals: [
-          { key: Buffer.from('path'), value: Buffer.from("m/84'/57'/0'/0/0") }, { key: Buffer.from('address'), value: Buffer.from(address) },
+          { key: Buffer.from('path'), value: Buffer.from(fundingPath) }, { key: Buffer.from('address'), value: Buffer.from(address) },
         ] }));
       raw.outs.forEach((output: { script: Uint8Array; value: bigint }) => psbt.addOutput({ script: output.script, value: output.value }));
       assert.equal(Buffer.from(psbt.data.globalMap.unsignedTx.toBuffer()).toString('hex'), result.transactionHex);

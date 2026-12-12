@@ -25,6 +25,9 @@ import {
 import { assertSynchronousEvmFeeGuard } from '../../../../source/shared/evmFeeGuard.ts';
 import { normalizeSentryServiceSettings, readSentryServiceSettings, type SentryServiceSettings } from '../../../../source/shared/sentrySettings.ts';
 
+import { createLocalSentryOwner, exportLocalSentryOwner, retireImportedSentryOwner } from '../../../../source/wallet/sentryOwnerCustody.ts';
+import { nativeSentryOwnerSlots } from './nativeSentryOwnerSlots.ts';
+
 type Role = SentryAuthorityKey['role'];
 type PublicKey = Readonly<SentryKeySummary>;
 type Secret = Uint8Array<ArrayBuffer>;
@@ -100,6 +103,7 @@ type Ports = Readonly<{
   authenticate(check: () => void, signal: AbortSignal): Promise<void>;
   derivePublicKey: DeriveSentryPublicKey;
   runCrypto?: RunSentryCrypto;
+  ownerActive?(check: () => void, signal: AbortSignal): Promise<boolean>;
   lifetime: AbortSignal;
   network: SentryNetwork;
   readSeed(check: () => void, signal: AbortSignal): Promise<string>;
@@ -329,6 +333,28 @@ export function createNativeSentryKeyManagement(ports: Ports) {
     list() {
       return ports.run(() => inventory());
     },
+    exportOwner(id: string) {
+      return ports.run(async () => {
+        if (!ports.runCrypto) throw invalid();
+        const assertCurrent = () => check();
+        assertCurrent();
+        const seed = await authenticating(lifetime, () => ports.readSeed(assertCurrent, lifetime));
+        assertCurrent();
+        return exportLocalSentryOwner({vaultId, network, seed, id, assertCurrent},
+          ports.runCrypto, vault.loadSentryKey, nativeSentryOwnerSlots());
+      });
+    },
+    generateOwner(label: string) {
+      return ports.run(async () => {
+        if (!ports.runCrypto) throw invalid();
+        const assertCurrent = () => check();
+        const seed = await authenticating(lifetime, () => ports.readSeed(assertCurrent, lifetime));
+        assertCurrent();
+        return createLocalSentryOwner({ vaultId, network, seed, assertCurrent }, label,
+          ports.runCrypto, vault.saveSentryKeys, nativeSentryOwnerSlots(),
+          () => ports.ownerActive?.(assertCurrent, lifetime) ?? Promise.resolve(false));
+      });
+    },
     prepareImport(input: string, role: Role, scheme: SentryAuthorityScheme, ownerMaster = false) {
       return ports.run(() =>
         prepare(async (approval) => {
@@ -337,7 +363,7 @@ export function createNativeSentryKeyManagement(ports: Ports) {
             if (
               typeof input !== 'string' ||
               (ownerMaster && (role !== 'owner' || !['slh-dsa-shake-128s','shrincs-sha256'].includes(scheme) || !ports.runCrypto)) ||
-              (scheme === 'shrincs-sha256' && (network !== 'regtest' || !ports.runCrypto)) ||
+              (scheme === 'shrincs-sha256' && (network === 'regtest' || !ports.runCrypto)) ||
               !isAllowedSentryKeyRoleScheme(role, scheme)
             )
               throw invalid();
@@ -419,6 +445,8 @@ export function createNativeSentryKeyManagement(ports: Ports) {
             },
           }));
           eraseSecrets(owned.approval);
+          for (const { key } of entries)
+            await retireImportedSentryOwner(key, nativeSentryOwnerSlots(), assertCurrent);
           const saved = await vault.saveSentryKeys({
             assertCurrent,
             entries,

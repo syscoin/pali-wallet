@@ -34,6 +34,8 @@ import type {
 } from './types.ts';
 
 const TABLE = `CREATE TABLE keyring_records (key TEXT PRIMARY KEY NOT NULL CHECK(typeof(key) = 'text' AND length(CAST(key AS BLOB)) BETWEEN 1 AND 256), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= CASE key WHEN '${ACCOUNT_RECORD_KEY}' THEN ${ACCOUNT_RECORD_LIMITS.valueBytes} WHEN '${UTXO_SIGNED_RECORD_KEY}' THEN ${UTXO_SIGNED_RECORD_BYTES} WHEN '${NATIVE_CONNECTION_STORAGE_KEY}' THEN ${CONNECTION_RECORD_LIMITS.valueBytes} ELSE 65536 END))`;
+const CHECKPOINT_BYTES = 1024 * 1024;
+const CHECKPOINT = `CREATE TABLE payment_history_checkpoints (wallet TEXT NOT NULL CHECK(length(wallet) = 64), scope TEXT NOT NULL CHECK(length(scope) = 64), checkpoint TEXT NOT NULL CHECK(typeof(checkpoint) = 'text' AND length(CAST(checkpoint AS BLOB)) <= ${CHECKPOINT_BYTES}), PRIMARY KEY(wallet, scope))`;
 const META = `CREATE TABLE wallet_metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= 1024))`;
 const SIGNED = `CREATE TABLE evm_signed_records (profile_id TEXT PRIMARY KEY NOT NULL CHECK(typeof(profile_id) = 'text' AND length(profile_id) = 66), wallet_binding TEXT NOT NULL CHECK(typeof(wallet_binding) = 'text' AND length(wallet_binding) = 64), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${EVM_SIGNED_RECORD_LIMITS.bytes}))`;
 const SENTRY_NODES_V1 = `CREATE TABLE sentry_node_records (key TEXT PRIMARY KEY NOT NULL CHECK(typeof(key) = 'text' AND key IN ('${SENTRY_NODE_SLOTS.mainnet}', '${SENTRY_NODE_SLOTS.testnet}')), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${SENTRY_NODE_LIMITS.valueBytes}))`;
@@ -309,6 +311,31 @@ export class SqliteWalletStorage implements OpenWalletStorage {
     });
   }
 
+  paymentHistoryCheckpoint(wallet: string): ReturnType<NonNullable<OpenWalletStorage['paymentHistoryCheckpoint']>> {
+    const validate = (key: string) => {
+      if (typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key)) throw failure();
+    };
+    validate(wallet);
+    return {
+      walletInstance: wallet,
+      load: scope => this.queued(async () => {
+        validate(scope);
+        const row = await this.db.getFirstAsync<{ checkpoint: string }>(
+          'SELECT checkpoint FROM payment_history_checkpoints WHERE wallet = ? AND scope = ?', [wallet, scope]);
+        return row?.checkpoint;
+      }),
+      save: (scope, checkpoint) => this.queued(async () => {
+        validate(scope);
+        if (typeof checkpoint !== 'string' || checkpoint.length > CHECKPOINT_BYTES) throw failure();
+        await this.transaction(async () => {
+          await this.db.runAsync('INSERT OR REPLACE INTO payment_history_checkpoints (wallet, scope, checkpoint) VALUES (?, ?, ?)',
+            [wallet, scope, checkpoint]);
+          await this.db.runAsync('DELETE FROM payment_history_checkpoints WHERE rowid IN (SELECT rowid FROM payment_history_checkpoints ORDER BY rowid DESC LIMIT -1 OFFSET 24)');
+        });
+      }),
+    };
+  }
+
   static async open(
     db: SqlConnection,
     digest: StorageDigest,
@@ -322,13 +349,15 @@ export class SqliteWalletStorage implements OpenWalletStorage {
     const storage = new SqliteWalletStorage(db, digest, now, monotonicMilliseconds, installationId);
     try {
       const tables = await db.getAllAsync<{ name: string; sql: string }>(
-        "SELECT CASE WHEN length(name) <= 64 THEN name ELSE NULL END AS name, CASE WHEN length(CAST(sql AS BLOB)) <= 1024 THEN sql ELSE NULL END AS sql FROM sqlite_master WHERE type IN ('table', 'view', 'trigger', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY name LIMIT 6"
+        "SELECT CASE WHEN length(name) <= 64 THEN name ELSE NULL END AS name, CASE WHEN length(CAST(sql AS BLOB)) <= 1024 THEN sql ELSE NULL END AS sql FROM sqlite_master WHERE type IN ('table', 'view', 'trigger', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY name LIMIT 7"
       );
       const sentryTable = tables.find(({ name }) => name === 'sentry_key_records');
       if (sentryTable && sentryTable.sql !== SENTRY && sentryTable.sql !== SENTRY_V1) throw failure();
       const nodeTable = tables.find(({ name }) => name === 'sentry_node_records');
       if (nodeTable && nodeTable.sql !== SENTRY_NODES && nodeTable.sql !== SENTRY_NODES_V1) throw failure();
-      const walletTables = tables.filter(({ name }) => !['sentry_key_records', 'sentry_node_records'].includes(name));
+      const checkpointTable = tables.find(({ name }) => name === 'payment_history_checkpoints');
+      if (checkpointTable && checkpointTable.sql !== CHECKPOINT) throw failure();
+      const walletTables = tables.filter(({ name }) => !['sentry_key_records', 'sentry_node_records', 'payment_history_checkpoints'].includes(name));
       const version = await db.getFirstAsync<{ user_version: number }>(
         'PRAGMA user_version'
       );
@@ -396,6 +425,11 @@ export class SqliteWalletStorage implements OpenWalletStorage {
         await db.execAsync(SENTRY_NODES.replace('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS '));
         const table = await db.getFirstAsync<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sentry_node_records'");
         if (table?.sql !== SENTRY_NODES) throw failure();
+      });
+      if (!checkpointTable) await storage.transaction(async () => {
+        await db.execAsync(CHECKPOINT.replace('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS '));
+        const table = await db.getFirstAsync<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'payment_history_checkpoints'");
+        if (table?.sql !== CHECKPOINT) throw failure();
       });
       await storage.readState();
       const signed = await storage.readSignedRows();
@@ -1280,6 +1314,7 @@ export class SqliteWalletStorage implements OpenWalletStorage {
           const secureDelete = await this.db.getFirstAsync<{ secure_delete: number }>('PRAGMA secure_delete');
           if (secureDelete?.secure_delete !== 1) throw failure();
           for (const sql of [
+            'DELETE FROM payment_history_checkpoints',
             'DELETE FROM sentry_node_records',
             'DELETE FROM sentry_key_records',
             'DELETE FROM evm_signed_records',

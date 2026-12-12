@@ -59,12 +59,12 @@ async function fixture(smart = true) {
   const listeners = new Set<() => void>();
   const trezor = { subscribe: () => () => undefined };
   let runtime: any = { catalogue: { getSnapshot: () => catalogue }, trezor };
-  const slhCounts = { opened: 0, installed: 0 };
-  let promptActive = false;
-  let slhAuthentication: privateAuthentication.NativePrivateAuthentication | null = null;
-  const slhOperation = { dispose() {} };
-  runtime.openSlhDsaAccount = async (check: () => void, _signal: AbortSignal, authentication: privateAuthentication.NativePrivateAuthentication | null) => { slhAuthentication = authentication; slhCounts.opened++; check(); return { installedKeys: [] }; };
-  runtime.openSlhDsaInstallation = async (_keyId: string, _purpose: string, _signal: AbortSignal, check: () => void) => { slhCounts.installed++; check(); return slhOperation; };
+  let policyOpened = 0, promptActive = false;
+  let policyAuthentication: privateAuthentication.NativePrivateAuthentication | null = null;
+  runtime.openGuardianPolicy = async (_draft: unknown, _signal: AbortSignal, check: () => void, authentication: privateAuthentication.NativePrivateAuthentication) => {
+    check(); policyOpened++; policyAuthentication = authentication;
+    return { dispose() {} };
+  };
   let locks = 0;
   class Authority {
     private readonly factory: { open(): Promise<unknown> };
@@ -229,8 +229,11 @@ async function fixture(smart = true) {
   const read = (signal = new AbortController().signal) =>
     controllers.readGuardianRecovery(signal, () => undefined);
   return {
-    rpc, controllers, slhCounts, slhOperation,
-    authentication: () => slhAuthentication,
+    rpc, controllers, policyOpened: () => policyOpened,
+    openPolicy: (guard: () => void, scope: privateAuthentication.NativePrivateAuthenticationScope) =>
+      controllers.openGuardianPolicy({action: 'set', guardian: '0x' + '22'.repeat(20), delaySeconds: 259200,
+        acknowledgedPendingOperationId: null}, new AbortController().signal, guard, scope),
+    authentication: () => policyAuthentication,
     prompt(active: boolean) { promptActive = active; },
     read,
     listeners,
@@ -377,29 +380,18 @@ for (const failure of ['rpc', 'storage', 'stale', 'old-runtime'] as const) test(
   } finally { operation.dispose(); }
 });
 
-test('native SLH factory rejects an async management owner before opening its private facade', async () => {
+test('native guardian policy rejects an async owner before opening its private facade', async () => {
   const f = await fixture();
-  await assert.rejects(f.controllers.openSlhDsaManagement(new AbortController().signal, async () => undefined, privateAuthentication.createNativePrivateAuthenticationScope()), /guard must be synchronous/);
-  assert.equal(f.slhCounts.opened, 0); assert.equal(f.slhCounts.installed, 0);
+  await assert.rejects(f.openPolicy(async () => undefined, privateAuthentication.createNativePrivateAuthenticationScope()), /guard must be synchronous/);
+  assert.equal(f.policyOpened(), 0);
 });
-
-test('native SLH factory rejects an async installation view before private installation', async () => {
-  const f = await fixture(), signal = new AbortController().signal;
-  const manager = await f.controllers.openSlhDsaManagement(signal, () => undefined, privateAuthentication.createNativePrivateAuthenticationScope());
-  assert.equal(f.slhCounts.opened, 1);
-  await assert.rejects(manager.openInstall('exact-public-key', 'replace', signal, async () => undefined), /guard must be synchronous/);
-  assert.equal(f.slhCounts.installed, 0);
-  assert.equal(await manager.openInstall('exact-public-key', 'replace', signal, () => undefined), f.slhOperation);
-  assert.equal(f.slhCounts.installed, 1);
-});
-
 
 test('native smart factory binds prompt ownership without recursing through the view guard', async () => {
   const f = await fixture();
   const scope = privateAuthentication.createNativePrivateAuthenticationScope();
   let interrupted = false;
   const guard = () => { if (interrupted) assert(scope.isAuthenticating()); };
-  await f.controllers.openSlhDsaManagement(new AbortController().signal, guard, scope);
+  await f.openPolicy(guard, scope);
   const binding = f.authentication(); assert(binding);
   await privateAuthentication.withNativePrivateAuthentication(binding, new AbortController().signal, () => undefined, async () => {
     f.prompt(true); interrupted = true;
@@ -412,7 +404,7 @@ test('native smart factory binds prompt ownership without recursing through the 
 test('native smart factory prompt ownership cannot survive an account revision change', async () => {
   const f = await fixture();
   const scope = privateAuthentication.createNativePrivateAuthenticationScope();
-  await f.controllers.openSlhDsaManagement(new AbortController().signal, () => undefined, scope);
+  await f.openPolicy(() => undefined, scope);
   const binding = f.authentication(); assert(binding);
   await assert.rejects(privateAuthentication.withNativePrivateAuthentication(binding, new AbortController().signal, () => undefined, async () => {
     f.prompt(true); f.change('account');

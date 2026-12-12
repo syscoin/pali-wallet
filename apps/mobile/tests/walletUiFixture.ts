@@ -16,6 +16,9 @@ let smartSubmissionLeaveCode: string | undefined;
 
 /** Leaf tests retain their native event ports; the real host has its own tests. */
 export function walletUiFixture(name: string, ports: Record<string, any>): Record<string, unknown> | undefined {
+  if (name === '../custody/nativeCompactStore.ts') return { nativeCompactStore: () => ({
+    update: () => { throw Error('Unexpected payment journal use in UI fixture'); },
+  }) };
   if (name === './src/platform/http' && !Object.hasOwn(ports, name)) return { walletFetch: async () => { throw new Error('No wallet HTTP fixture'); } };
   if ((name === '../core/utxoReadSession' || name === './src/core/utxoReadSession') && !Object.hasOwn(ports, name)) return { readNativeP2MRPaymentActive, readWatchP2MRPaymentActive };
   if (name === '../../../../source/shared/p2mrPublication') return p2mrPublication;

@@ -4,9 +4,16 @@ import { createHash } from 'node:crypto';
 import core from '../../scripts/shrincs-dev/sentry-owner-core-vector.json';
 import vector from '../../scripts/shrincs-dev/sentry-owner-vector.json';
 
+import { exportLocalSentryOwner } from './sentryOwnerCustody';
+import { sentryOwnerSlots } from './sentryOwnerSlots';
+import { SENTRY_NETWORKS } from '../shared/sentryNetworks';
+
 import { executeSentryCryptoJob } from './sentryCryptoExecution';
 import type { SentryAuthorityKey } from './sentryKeyVault';
-import { sentryShrincsOwnerCrypto as owner } from './sentryShrincsOwnerCrypto';
+import {
+  sentryOwnerSigningCrypto,
+  sentryShrincsOwnerCrypto as owner,
+} from './sentryShrincsOwnerCrypto';
 
 const context = 'SYS_SENTRY_SHRINCS_OWNER_V1';
 const seed = Uint8Array.from({ length: 48 }, (_, i) => i);
@@ -37,8 +44,7 @@ it('matches draft Python owner signatures and refuses payment contexts and chang
 });
 
 it('restores the Core backup only as opened and reproduces its owner root and signature', async () => {
-  const genesisHash =
-    '28a2c2d251f46fac05ade79085cbcb2ae4ec67ea24f1f1c7b40a348c00521194';
+  const genesisHash = SENTRY_NETWORKS.testnet.genesisHash;
   const job = {
     type: 'importOwnerMaster' as const,
     scheme: 'shrincs-sha256' as const,
@@ -85,4 +91,82 @@ it('restores the Core backup only as opened and reproduces its owner root and si
       () => undefined
     )
   ).rejects.toThrow();
+});
+
+it('signs slot zero exactly once in the owner context for the reserved public key', async () => {
+  const authorized = sentryOwnerSigningCrypto(vector.publicKey);
+  const proof = await authorized.sign(seed, digest, context);
+  expect(Buffer.from(proof).toString('hex')).toBe(vector.short);
+  await expect(authorized.sign(seed, digest, context)).rejects.toThrow();
+  const otherKey = sentryOwnerSigningCrypto('ab'.repeat(48));
+  await expect(otherKey.sign(seed, digest, context)).rejects.toThrow();
+  await expect(
+    sentryOwnerSigningCrypto(vector.publicKey).sign(seed, digest, '')
+  ).rejects.toThrow();
+});
+
+it('exports the exact Core backup only after retiring locally owned compact slots', async () => {
+  const guard = () => undefined;
+  const request = {
+    vaultId: 'fixture',
+    network: 'testnet' as const,
+    seed: 'fixture',
+    id: 'owner',
+    assertCurrent: guard,
+  };
+  const load = async () =>
+    executeSentryCryptoJob<SentryAuthorityKey>(
+      {
+        type: 'importOwnerMaster',
+        scheme: 'shrincs-sha256',
+        secretKey: core.backup,
+        genesisHash: SENTRY_NETWORKS.testnet.genesisHash,
+      },
+      guard
+    );
+  const rows = new Map<string, string>();
+  const slots = sentryOwnerSlots({
+    async update(key, decide) {
+      const next = decide(rows.get(key));
+      if (next === undefined) return false;
+      rows.set(key, next);
+      return true;
+    },
+  });
+  await slots.enroll(core.opening, guard);
+  const successor = '78'.repeat(48);
+  await slots.recordSuccessor(core.opening, successor, guard);
+  expect(
+    await exportLocalSentryOwner(request, executeSentryCryptoJob, load, slots)
+  ).toBe(core.backup);
+  expect(await slots.reserve(core.opening, core.opening, guard)).toBe(false);
+  expect(await slots.reserve(core.opening, successor, guard)).toBe(false);
+  await expect(
+    exportLocalSentryOwner(request, executeSentryCryptoJob, load, {
+      ...slots,
+      retireSigner: async () => {
+        throw Error('device storage unavailable');
+      },
+    })
+  ).rejects.toThrow('device storage unavailable');
+  let locked = false;
+  await expect(
+    exportLocalSentryOwner(
+      {
+        ...request,
+        assertCurrent: () => {
+          if (locked) throw Error('locked');
+        },
+      },
+      executeSentryCryptoJob,
+      load,
+      {
+        ...slots,
+        retireSigner: async () => {
+          locked = true;
+          return true;
+        },
+      }
+    )
+  ).rejects.toThrow('locked');
 });

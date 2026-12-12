@@ -1,3 +1,4 @@
+import { nativeSentryOwnerSlots } from './nativeSentryOwnerSlots.ts';
 import { assertSynchronousEvmFeeGuard } from '../../../../source/shared/evmFeeGuard.ts';
 import {
   abortable,
@@ -268,6 +269,7 @@ export function createNativeSentryApprovals(ports: Ports) {
     throw new Error('CANCELLED');
   const votes = new SharedSentryVoteApprovals(host);
   const operations = new SharedSentryOperationApprovals({
+    sentryOwnerSlots: nativeSentryOwnerSlots(),
     ...host,
     network: (captured) => {
       assertScope(captured);

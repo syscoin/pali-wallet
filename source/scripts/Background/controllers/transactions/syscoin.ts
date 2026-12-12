@@ -158,7 +158,12 @@ const storeActivitySnapshot = (
   accountActivitySnapshots.set(key, snapshot);
 };
 
-const SysTransactionController = (): ISysTransactionsController => {
+const SysTransactionController = (
+  readSuccessorAddresses?: (
+    signal: AbortSignal | undefined,
+    check: () => void
+  ) => Promise<readonly string[]>
+): ISysTransactionsController => {
   const fetchTransactionDetailsFromBlockbook: ISysTransactionsController['fetchTransactionDetailsFromBlockbook'] =
     async (txid, networkUrl, read) => {
       if (!txid || !networkUrl) return null;
@@ -188,17 +193,17 @@ const SysTransactionController = (): ISysTransactionsController => {
     signal?: AbortSignal
   ) => {
     const { activeAccount, accounts, activeNetwork } = store.getState().vault;
-    const account = accounts[activeAccount.type]?.[activeAccount.id];
-    const pages =
-      account?.xpub === identifier && account.paymentProfile === 'p2mr-hd-v1'
-        ? account.paymentWatchPages
-        : undefined;
+    const account = accounts?.[activeAccount.type]?.[activeAccount.id];
+    const hd =
+      account?.xpub === identifier && account.paymentProfile === 'p2mr-hd-v1';
+    const pages = hd ? account.paymentWatchPages ?? [] : [];
     const check = () => {
       assertHistoryReadCurrent(signal);
-      if (pages) {
+      if (hd) {
         const current = store.getState().vault;
         if (
           current.activeNetwork.url !== activeNetwork.url ||
+          networkUrl !== activeNetwork.url ||
           current.activeAccount.type !== activeAccount.type ||
           current.activeAccount.id !== activeAccount.id ||
           current.accounts[activeAccount.type]?.[activeAccount.id]?.xpub !==
@@ -207,26 +212,40 @@ const SysTransactionController = (): ISysTransactionsController => {
           throw new Error('HD history account changed');
       }
     };
+    check();
+    const addresses =
+      hd && account.paymentKeyDerivation === 'slip27-shrincs-v1'
+        ? (await readSuccessorAddresses?.(signal, check)) ?? []
+        : [];
+    check();
+    const sources = [...new Set([identifier, ...pages, ...addresses])];
     const fetch = (descriptor: string, cursor: number) =>
       fetchAccountHistory(
         networkUrl,
         descriptor,
-        getHistoryRequestOptions(networkUrl, descriptor, cursor, pageSize),
+        getHistoryRequestOptions(
+          networkUrl,
+          descriptor,
+          cursor === 1 && sources.length === 1 ? undefined : cursor,
+          pageSize
+        ),
         cursor > 1,
         {
           assertCurrent: check,
           fetch: (url, target, options, parseData) =>
-            fetchBackendAccountCached(url, target, options, parseData, signal),
+            signal
+              ? fetchBackendAccountCached(
+                  url,
+                  target,
+                  options,
+                  parseData,
+                  signal
+                )
+              : fetchBackendAccountCached(url, target, options, parseData),
         }
       );
-    return pages?.length
-      ? readPaymentWindowHistory(
-          [identifier, ...pages],
-          page,
-          pageSize,
-          fetch,
-          check
-        )
+    return sources.length > 1
+      ? readPaymentWindowHistory(sources, page, pageSize, fetch, check)
       : fetch(identifier, page);
   };
 

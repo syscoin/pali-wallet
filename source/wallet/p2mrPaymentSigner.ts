@@ -48,6 +48,27 @@ export function bindRegtestShrincsPayment(
       assertCurrent();
       return result.verified === true;
     },
+    async signReservedPaymentSuccessor(
+      secretKey: string,
+      digest: string,
+      expectedPublicKey: string,
+      assertCurrent: () => void
+    ) {
+      assertCurrent();
+      if (!execute) throw new Error('Payment worker unavailable');
+      const { signature } = await execute<{ signature: string }>(
+        {
+          type: 'signRegtestShrincsPayment',
+          secretKey,
+          digest,
+          expectedPublicKey,
+          reservedSlot: 0,
+        },
+        assertCurrent
+      );
+      assertCurrent();
+      return signature;
+    },
     async signRegtestShrincsPayment(
       secretKey: string,
       digest: string,

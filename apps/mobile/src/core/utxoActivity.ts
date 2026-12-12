@@ -22,6 +22,7 @@ import { assertPublicWatchOnlyIdentifier } from '../../../../source/utils/watchO
 import { isNativeAccountId } from '../custody/accountIdentity.ts';
 import { assertBaseUnits } from './amounts.ts';
 import { normalizeUtxoAddress } from './utxoAddresses.ts';
+import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
 import { hasUtxoEndpointOverride, resolveUtxoNetwork, type UtxoNetwork, type UtxoNetworkId } from './utxoNetworks.ts';
 import { openUtxoReadSession, utxoFetchOptions, utxoObject, type UtxoFetch, type UtxoReadSession } from './utxoReadSession.ts';
 
@@ -40,7 +41,7 @@ export type UtxoActivityPage = Readonly<{
   context: UtxoActivityContext; page: number; rows: readonly UtxoActivityRow[]; hasMore: boolean; emptyAccount: boolean;
 }>;
 /** Only the authority passes this private canonical source to its trusted reader. */
-export type UtxoActivitySource = Readonly<{ context: UtxoActivityContext; identifier: string; paymentWatchPages?: readonly string[]; isAccount: boolean; registration?: UtxoNetwork; assertCurrent?: () => void; readSentry?: true; readUnconfirmedActivity?: () => Promise<readonly UnconfirmedUtxoActivity[]>; readReplacementKinds?: (txids: readonly string[]) => Promise<ReadonlyMap<string, UtxoReplacementKind>> }>;
+export type UtxoActivitySource = Readonly<{ context: UtxoActivityContext; identifier: string; paymentWatchPages?: readonly string[]; readPaymentSuccessorAddresses?: (signal: AbortSignal, check: () => void) => Promise<readonly string[]>; isAccount: boolean; registration?: UtxoNetwork; assertCurrent?: () => void; readSentry?: true; readUnconfirmedActivity?: () => Promise<readonly UnconfirmedUtxoActivity[]>; readReplacementKinds?: (txids: readonly string[]) => Promise<ReadonlyMap<string, UtxoReplacementKind>> }>;
 export type UtxoActivityDetail = Readonly<{
   txid: string; row: UtxoActivityRow; from: readonly string[]; to: readonly string[];
   readSentryNode?: (signal: AbortSignal, assertCurrent: () => void) => Promise<SentryNodeObservation>;
@@ -171,7 +172,13 @@ export function createUtxoActivityReader(options: Readonly<{ fetch: UtxoFetch; t
     if (hasUtxoEndpointOverride(network) && typeof assertCurrent !== 'function') return fail('CHANGED');
     const owner = context(input.context, network), page = request.page, identifier = input.identifier, isAccount = input.isAccount;
     if (!Number.isSafeInteger(page) || page < 1 || typeof isAccount !== 'boolean') return fail();
-    if (isAccount) assertPublicWatchOnlyIdentifier(identifier);
+    const payment = isAccount && identifier.startsWith('p2mrw1:');
+    if (payment) {
+      const [initial, ...pages] = [identifier, ...(input.paymentWatchPages ?? [])].map(descriptor =>
+        parsePaymentWindow(descriptor, network.genesisHash, network.addressNetwork.bech32));
+      if (!initial || initial.receive[0]?.index !== 0 || initial.change[0]?.index !== 0 ||
+          ![initial, ...pages].some(page => page.receive.some(child => child.address === owner.address))) return fail('CHANGED');
+    } else if (isAccount) assertPublicWatchOnlyIdentifier(identifier);
     else if (normalizeUtxoAddress(identifier, network) !== owner.address) return fail();
     let workFailure: UtxoActivityError | null = null;
     const check = () => {
@@ -181,12 +188,15 @@ export function createUtxoActivityReader(options: Readonly<{ fetch: UtxoFetch; t
     };
     check(); let session: UtxoReadSession | undefined;
     try {
+      const addresses = new Set(payment ? await input.readPaymentSuccessorAddresses?.(signal, check) ?? [] : []);
+      check();
+      const sources = new Set([identifier, ...(input.paymentWatchPages ?? []), ...addresses]);
       session = await openUtxoReadSession(network, checked, signal, false, UTXO_ACTIVITY_LIMITS.bytes, UTXO_ACTIVITY_LIMITS.bytes, check);
       check(); const active = session, prefix = active.network.endpoint.replace(/\/$/, '');
       const fetchAccount = async (url: string, queriedIdentifier: string, query: string, _parseData: boolean) => {
         check();
-        if (url !== prefix || (queriedIdentifier !== identifier && !input.paymentWatchPages?.includes(queriedIdentifier))) return fail('CHANGED');
-        const raw = await sjsAccount(prefix, queriedIdentifier, query, isAccount, undefined, { signal,
+        if (url !== prefix || !sources.has(queriedIdentifier)) return fail('CHANGED');
+        const raw = await sjsAccount(prefix, queriedIdentifier, query, isAccount && !addresses.has(queriedIdentifier), undefined, { signal,
           fetch: async (target: string, init: RequestInit) => {
             check();
             if (init.method !== 'GET' || init.signal !== signal || !target.startsWith(prefix + '/api/v2/')) return fail();
@@ -205,8 +215,8 @@ export function createUtxoActivityReader(options: Readonly<{ fetch: UtxoFetch; t
       };
       const fetchHistory = (descriptor: string, cursor: number) => history.fetchAccountHistory(prefix, descriptor,
         history.getHistoryRequestOptions(prefix, descriptor, cursor, UTXO_ACTIVITY_LIMITS.pageSize), cursor > 1, {fetch: fetchAccount, assertCurrent: check});
-      const raw = utxoObject(input.paymentWatchPages?.length
-        ? await readPaymentWindowHistory([identifier, ...input.paymentWatchPages], page, UTXO_ACTIVITY_LIMITS.pageSize, fetchHistory, check)
+      const raw = utxoObject(sources.size > 1
+        ? await readPaymentWindowHistory([...sources], page, UTXO_ACTIVITY_LIMITS.pageSize, fetchHistory, check)
         : await fetchHistory(identifier, page));
       check();
       if (raw.address !== identifier || raw.page !== undefined && readHistoryCount(raw.page) !== page ||

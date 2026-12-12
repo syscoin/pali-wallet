@@ -107,8 +107,8 @@ export const SysProvider = (host: string) => {
     getSentryCapabilities: async () => {
       const network = store.getState().vault.activeNetwork;
       const account = getAccount();
-      if (getSentryNetwork(network) !== 'regtest' || !account)
-        return sentryDappCapabilities();
+      getSentryNetwork(network);
+      if (!account) return sentryDappCapabilities();
       const active = await getController()
         .wallet.getShrincsOwnerAndPaymentActive()
         .catch(() => false);

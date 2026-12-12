@@ -151,6 +151,7 @@ export type CatalogueMutation =
   | Readonly<{ kind: 'create'; account: IKeyringAccountState }>
   | Readonly<{ kind: 'import-ledger'; account: IKeyringAccountState }>
   | Readonly<{ kind: 'import-trezor'; account: IKeyringAccountState }>
+  | Readonly<{ kind: 'restore-legacy-syscoin'; account: IKeyringAccountState }>
   | Readonly<{ kind: 'create-smart'; account: IKeyringAccountState }>
   | Readonly<{ kind: 'mark-smart-deployed'; id: string }>
   | Readonly<{ kind: 'set-smart-module-record'; id: string; address: string; record: SmartAccountCustomModuleRecord | null }>
@@ -545,12 +546,17 @@ function decode(value: unknown, binding: string): NativeAccountRecord {
     }, account.paymentWatchPages);
   }
   for (const group of groups) {
-    for (const account of Object.values(group.accounts.Imported))
-      if (
-        account.xprv &&
-        !identities.has(`${group.activeNetwork.slip44}:${account.id}`)
-      )
-        return invalid();
+    for (const account of Object.values(group.accounts.Imported)) {
+      const hasBackup = identities.has(`${group.activeNetwork.slip44}:${account.id}`);
+      const index = account.legacySyscoinDerivationIndex;
+      if (index === undefined) {
+        if (account.xprv && !hasBackup) return invalid();
+      } else {
+        const chain = p2mrPaymentNetwork(group.activeNetwork);
+        if ((chain !== 'mainnet' && chain !== 'testnet') || hasBackup || !Number.isSafeInteger(index) ||
+            index < 0 || index >= 0x80000000 || !/^(?:zpub|vpub)/.test(account.xpub)) return invalid();
+      }
+    }
   }
   const record = { ...(raw as NativeAccountRecord), groups, networks };
   if (!softwareGroup(record).accounts.HDAccount[0])
@@ -853,7 +859,7 @@ export class NativeWalletCatalogue {
             infrastructurePending = infrastructurePending!.map(entry => entry === previous ? pending : entry);
           } else infrastructurePending = [...(infrastructurePending ?? []), pending];
         }
-      } else if (mutation.kind === 'create' || mutation.kind === 'create-smart' || mutation.kind === 'import' || mutation.kind === 'import-ledger' || mutation.kind === 'import-trezor') {
+      } else if (mutation.kind === 'create' || mutation.kind === 'create-smart' || mutation.kind === 'restore-legacy-syscoin' || mutation.kind === 'import' || mutation.kind === 'import-ledger' || mutation.kind === 'import-trezor') {
         const type =
           mutation.kind === 'create' ? KeyringAccountType.HDAccount
             : mutation.kind === 'create-smart' ? KeyringAccountType.SmartAccount : mutation.kind === 'import-ledger' ? KeyringAccountType.Ledger : mutation.kind === 'import-trezor' ? KeyringAccountType.Trezor : KeyringAccountType.Imported;

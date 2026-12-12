@@ -1,6 +1,5 @@
 import { scopedPublicShrincsGenesis } from '../shared/p2mrPaymentAddress';
 import { SENTRY_NETWORKS } from '../shared/sentryNetworks';
-
 import {
   classifyUtxoQuoteFundingError,
   UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED,
@@ -512,6 +511,26 @@ it.each([
         fetchStatus(bad).getP2MRPaymentActive(genesisHash)
       ).resolves.toBe(false);
     }
+    const id = chain === 'main' ? 57 : 5700;
+    const owner = {
+      ...good,
+      backend: {
+        ...good.backend,
+        p2mr: { ...good.backend.p2mr, shrincsOwnerActive: true },
+      },
+    };
+    await expect(
+      fetchStatus(good).getShrincsOwnerAndPaymentActive(id)
+    ).resolves.toBe(false);
+    await expect(
+      fetchStatus(owner).getShrincsOwnerAndPaymentActive(id)
+    ).resolves.toBe(true);
+    await expect(
+      fetchStatus(owner, 'e'.repeat(64)).getShrincsOwnerAndPaymentActive(id)
+    ).resolves.toBe(false);
+    await expect(
+      fetchStatus(owner).getShrincsOwnerAndPaymentActive(31337)
+    ).resolves.toBe(false);
     for (const next of [{ bestHeight: 1 }, { inSync: false }]) {
       await expect(
         fetchStatus({
@@ -562,24 +581,41 @@ it('will only read public HD payment windows on the captured network', async () 
   ).resolves.toBeDefined();
 });
 
-
 describe('public SHRINCS payment authority', () => {
   it.each([
     [57, 57, 'mainnet'],
     [5700, 1, 'testnet'],
-  ] as const)('binds the release profile to network %i and the owned URL', (chainId, slip44, chain) => {
-    const selected = { kind: 'syscoin', chainId, slip44, url };
-    expect(scopedPublicShrincsGenesis(selected, selected)).toBe(
-      SENTRY_NETWORKS[chain].genesisHash
-    );
-    for (const foreign of [
-      { ...selected, url: 'https://different.invalid' },
-      { ...selected, kind: 'ethereum' },
-      { ...selected, slip44: 2 },
-      { ...selected, chainId: chainId === 57 ? 5700 : 57 },
-    ])
-      expect(() => scopedPublicShrincsGenesis(foreign, selected)).toThrow(
-        'SHRINCS payment network changed'
+  ] as const)(
+    'binds the release profile to network %i and the owned URL',
+    (chainId, slip44, chain) => {
+      const selected = { kind: 'syscoin', chainId, slip44, url };
+      expect(scopedPublicShrincsGenesis(selected, selected)).toBe(
+        SENTRY_NETWORKS[chain].genesisHash
       );
+      for (const foreign of [
+        { ...selected, url: 'https://different.invalid' },
+        { ...selected, kind: 'ethereum' },
+        { ...selected, slip44: 2 },
+        { ...selected, chainId: chainId === 57 ? 5700 : 57 },
+      ])
+        expect(() => scopedPublicShrincsGenesis(foreign, selected)).toThrow(
+          'SHRINCS payment network changed'
+        );
+    }
+  );
+});
+
+it('preserves a pending history scan through an SDK transaction error', () => {
+  expect(
+    classifyUtxoQuoteFundingError(
+      {
+        code: 'TRANSACTION_CREATION_FAILED',
+        details: { code: 'PAYMENT_HISTORY_PENDING' },
+      },
+      { pending: [], submitted: new Set() }
+    )
+  ).toMatchObject({
+    code: 'PAYMENT_HISTORY_PENDING',
+    transactionNotBroadcast: true,
   });
 });

@@ -166,8 +166,13 @@ try {
     password,
     storedFrameBackup
   );
-  assert.equal((await liveFrame.frameOwner(0)).publicKey, originalFrameKey);
-  assert.equal((await liveFrame.frameOwner(0)).nextSignatureBytes, 564);
+  const assertRetainedFrameSlot = async () => {
+    const owner = await liveFrame.frameOwner(0);
+    assert.equal(owner.publicKey, originalFrameKey);
+    assert('nextSignatureBytes' in owner);
+    assert.equal(owner.nextSignatureBytes, 564);
+  };
+  await assertRetainedFrameSlot();
   const falseRotation = privateRpc({
     deployed: true,
     nonce: '0x2',
@@ -178,7 +183,7 @@ try {
     preparePrivateWalletFrame(host, liveFrame, falseRotation.client, intent),
     /Owner opening does not match/
   );
-  assert.equal((await liveFrame.frameOwner(0)).nextSignatureBytes, 564);
+  await assertRetainedFrameSlot();
 
   assert.equal(
     (await recoveredFrame.frameOwner(0)).publicKey,

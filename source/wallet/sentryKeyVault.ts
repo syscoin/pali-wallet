@@ -265,10 +265,10 @@ export function assertSentryKeyStore(
             entry.summary.role !== 'owner' ||
             (entry.summary.scheme !== 'slh-dsa-shake-128s' &&
               entry.summary.scheme !== 'shrincs-sha256'))) ||
-        !isAllowedSentryKeyRoleScheme(
-          entry.summary.role,
-          entry.summary.scheme
-        ) ||
+        // Older stores could contain role/scheme pairs that are no longer issued.
+        !roles.includes(entry.summary.role) ||
+        (entry.summary.scheme === 'shrincs-sha256' &&
+          entry.summary.role !== 'owner') ||
         typeof entry.summary.id !== 'string' ||
         !/^[a-f0-9-]{36}$/.test(entry.summary.id) ||
         typeof entry.summary.label !== 'string' ||

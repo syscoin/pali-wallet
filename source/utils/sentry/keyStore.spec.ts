@@ -165,9 +165,9 @@ it('does not overwrite a replaced Chrome bucket after its first read', async () 
 it('preserves older stored metadata while rejecting newly disallowed role and scheme pairs', async () => {
   const vaultId = await getSentryVaultId('xpub-one');
   const scope = { vaultId, network: 'mainnet' as const, seed, assertCurrent };
-  await saveSentryKey({ ...scope, label: 'Stored key', key });
+  const legacy = await saveSentryKey({ ...scope, label: 'Stored key', key });
   const stored = [...records.values()][0] as {
-    keys: Array<{ summary: { role: string } }>;
+    keys: Array<{ summary: { role: string; scheme: string } }>;
   };
   stored.keys[0]!.summary.role = 'voting';
   await expect(listSentryKeys(vaultId, 'mainnet')).resolves.toEqual([
@@ -180,14 +180,21 @@ it('preserves older stored metadata while rejecting newly disallowed role and sc
       key: { ...key, role: 'voting' },
     })
   ).rejects.toThrow('invalid key metadata');
-  await expect(
-    saveSentryKey({
-      ...scope,
-      label: 'Valid new key',
-      key: { ...key, publicKey: '56'.repeat(48) },
-    })
-  ).resolves.toMatchObject({ role: 'operator' });
+  await expect(loadSentryKey({ ...scope, id: legacy.id })).rejects.toThrow();
+  const validKey = { ...key, publicKey: '56'.repeat(48) };
+  const valid = await saveSentryKey({
+    ...scope,
+    label: 'Valid new key',
+    key: validKey,
+  });
+  expect(await loadSentryKey({ ...scope, id: valid.id })).toEqual(validKey);
   expect(await listSentryKeys(vaultId, 'mainnet')).toHaveLength(2);
+
+  const saved = [...records.values()][0] as typeof stored;
+  saved.keys[0]!.summary.scheme = 'shrincs-sha256';
+  await expect(listSentryKeys(vaultId, 'mainnet')).rejects.toThrow(
+    'Invalid Sentry key storage'
+  );
 });
 
 it('isolates identical operator keys across networks and wallet vaults', async () => {
@@ -660,13 +667,13 @@ it('persists an enrollment nonce across retries and refuses reuse after disclosu
 
 it('keeps a Core SHRINCS owner disclosed through storage and removal', async () => {
   const { ownerDisclosure } = await import('./keyStore');
-  const vaultId = await getSentryVaultId('regtest-owner');
-  const network = 'regtest';
+  const vaultId = await getSentryVaultId('testnet-owner');
+  const network = 'testnet';
   const imported = await executeSentryCryptoJob<SentryAuthorityKey>(
     {
       type: 'importOwnerMaster',
       scheme: 'shrincs-sha256',
-      genesisHash: SENTRY_NETWORKS.regtest.genesisHash,
+      genesisHash: SENTRY_NETWORKS.testnet.genesisHash,
       secretKey: core.backup,
     },
     assertCurrent
