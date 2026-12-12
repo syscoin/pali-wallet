@@ -25,11 +25,13 @@ export async function loadShrincsWorker() {
 export async function regtestShrincsPaymentInWorker(
   secretKey: string,
   digest?: string,
-  domain?: 'private-zksys'
+  domain?: 'private-zksys',
+  reservedSlot?: 0
 ) {
   if (
     !/^[0-9a-f]{96}$/.test(secretKey) ||
-    (digest !== undefined && !/^[0-9a-f]{64}$/.test(digest))
+    (digest !== undefined && !/^[0-9a-f]{64}$/.test(digest)) ||
+    (reservedSlot !== undefined && (reservedSlot !== 0 || !digest || domain !== undefined))
   ) {
     throw new Error('Invalid regtest SHRINCS payment input');
   }
@@ -42,7 +44,7 @@ export async function regtestShrincsPaymentInWorker(
       input.set(hexToBytes(digest), wasm.digest_address());
     if (
       wasm.run_payment(
-        digest === undefined ? 0 : 1,
+        digest === undefined ? 0 : reservedSlot === 0 ? 2 : 1,
         domain === 'private-zksys' ? 1 : 0
       ) !== 1
     ) {
@@ -57,7 +59,7 @@ export async function regtestShrincsPaymentInWorker(
     const start = wasm.signature_address();
     return {
       publicKey,
-      signature: bytesToHex(output.subarray(start, start + 5777)),
+      signature: bytesToHex(output.subarray(start, start + (reservedSlot === 0 ? 548 : 5777))),
     };
   } finally {
     seed.fill(0);
