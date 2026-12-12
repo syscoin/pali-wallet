@@ -95,15 +95,15 @@ test('HD account choice survives watch navigation and reload into its public vie
   await page.goto('/'); await openNative(page);
   await page.getByRole('button', { name: 'Accounts', exact: true }).click();
   await page.getByRole('button', { name: nativeAccountName('Account 2', 'Recovery phrase account', SECOND) }).click();
-  await expect(page.getByText('Account 2 · Ethereum', { exact: true })).toBeVisible();
+  await expect(page.getByText('Account 2 · Syscoin NEVM', { exact: true })).toBeVisible();
   await selectWatchFromNative(page);
   await page.getByRole('button', { name: 'Accounts', exact: true }).click();
   await page.getByRole('button', { name: 'Open wallet', exact: true }).click();
   await waitForPublicWallet(page);
-  await expect(page.getByText('Account 2 · Ethereum', { exact: true })).toBeVisible();
+  await expect(page.getByText('Account 2 · Syscoin NEVM', { exact: true })).toBeVisible();
   await page.reload();
   await waitForPublicWallet(page);
-  await expect(page.getByText('Account 2 · Ethereum', { exact: true })).toBeVisible();
+  await expect(page.getByText('Account 2 · Syscoin NEVM', { exact: true })).toBeVisible();
   expect((await fixture(page)).unlocks).toBe(1);
 });
 
@@ -114,11 +114,11 @@ for (const change of ['select', 'create', 'shared-select', 'stale-create'] as co
     await page.goto('/');
     await waitForPublicWallet(page);
     // A valid public hint selects its account; a missing account hint is ignored.
-    await expect(page.getByText(`${change === 'stale-create' ? 'Account 1' : 'Account 2'} · Ethereum`, { exact: true })).toBeVisible();
+    await expect(page.getByText(`${change === 'stale-create' ? 'Account 1' : 'Account 2'} · Syscoin NEVM`, { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Accounts', exact: true }).click();
     if (change === 'shared-select') {
       await page.getByRole('button', { name: nativeAccountName('Account 1', 'Recovery phrase account', ADDRESS) }).click();
-      await expect(page.getByText('Account 1 · Ethereum', { exact: true })).toBeVisible();
+      await expect(page.getByText('Account 1 · Syscoin NEVM', { exact: true })).toBeVisible();
       await page.getByRole('button', { name: 'Accounts', exact: true }).click();
     }
     await page.getByRole('button', { name: 'Manage wallet accounts', exact: true }).click();
@@ -141,10 +141,10 @@ for (const change of ['select', 'create', 'shared-select', 'stale-create'] as co
     await expect(page.getByRole('button', { name: `Select ${name}`, exact: true })).toContainText('Selected');
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await page.getByRole('button', { name: 'Back', exact: true }).click();
-    await expect(page.getByText(`${name} · Ethereum`, { exact: true })).toBeVisible();
+    await expect(page.getByText(`${name} · Syscoin NEVM`, { exact: true })).toBeVisible();
     await lockWallet(page);
     await unlockPublicWallet(page);
-    await expect(page.getByText(`${name} · Ethereum`, { exact: true })).toBeVisible();
+    await expect(page.getByText(`${name} · Syscoin NEVM`, { exact: true })).toBeVisible();
     expect(await page.evaluate(() => window.__watchFixture.selection())).toEqual({ kind: 'hd', id });
     await page.getByRole('button', { name: 'Receive', exact: true }).click();
     await expect(page.getByTestId('native-receive-address')).toHaveText(address);
@@ -176,10 +176,10 @@ test('backup-required public entry consumes the hint before backup completion an
   await expect(page.getByRole('button', { name: 'Select Savings', exact: true })).toContainText('Selected');
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(page.getByText('Savings · Ethereum', { exact: true })).toBeVisible();
+  await expect(page.getByText('Savings · Syscoin NEVM', { exact: true })).toBeVisible();
   await lockWallet(page);
   await unlockPublicWallet(page);
-  await expect(page.getByText('Savings · Ethereum', { exact: true })).toBeVisible();
+  await expect(page.getByText('Savings · Syscoin NEVM', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => window.__watchFixture.selection())).toEqual({ kind: 'hd', id: 'hd:60:1' });
   await page.getByRole('button', { name: 'Receive', exact: true }).click();
   await expect(page.getByTestId('native-receive-address')).toHaveText(SECOND);
@@ -197,7 +197,7 @@ test('interrupted native public reopen retains the selected account without a si
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
   await page.evaluate(() => window.__watchFixture.lifecycle('active'));
   await waitForPublicWallet(page);
-  await expect(page.getByText('Account 2 · Ethereum', { exact: true })).toBeVisible();
+  await expect(page.getByText('Account 2 · Syscoin NEVM', { exact: true })).toBeVisible();
   expect((await fixture(page)).signs).toBe(0);
 });
 
@@ -220,8 +220,8 @@ test('pending native public reopen cannot revive signing after exit and watch se
 test('an unconfirmed native review cannot authorize after switching to a public watch address', async ({ page }) => {
   await page.goto('/'); await openNative(page);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Ethereum address', exact: true }).fill(SECOND);
-  await page.getByRole('textbox', { name: 'Amount in ETH', exact: true }).fill('0.001');
+  await page.getByRole('textbox', { name: 'Syscoin NEVM address', exact: true }).fill(SECOND);
+  await page.getByRole('textbox', { name: 'Amount in SYS', exact: true }).fill('0.001');
   await page.getByRole('button', { name: 'Review transfer', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Confirm and send', exact: true })).toBeVisible();
   const reviewId = await page.evaluate(() => window.__watchFixture.reviewId());
@@ -239,8 +239,8 @@ test('an unconfirmed native review cannot authorize after switching to a public 
 test('review and pending signing are revoked before a watch account becomes active', async ({ page }) => {
   await page.goto('/'); await openNative(page);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Ethereum address', exact: true }).fill(SECOND);
-  await page.getByRole('textbox', { name: 'Amount in ETH', exact: true }).fill('0.001');
+  await page.getByRole('textbox', { name: 'Syscoin NEVM address', exact: true }).fill(SECOND);
+  await page.getByRole('textbox', { name: 'Amount in SYS', exact: true }).fill('0.001');
   await page.getByRole('button', { name: 'Review transfer', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Confirm and send', exact: true })).toBeVisible();
   await page.evaluate(() => window.__watchFixture.delaySign(true));

@@ -1,5 +1,4 @@
 import { isP2MRPaymentRegistration } from '../../../../source/shared/p2mrPaymentAddress.ts';
-import { isMnemonicPaymentAccount, isPendingShrincsAccount } from '../../../../source/wallet/accountRecords.ts';
 import { getAddress } from 'ethers/address';
 import { computeAddress } from 'ethers/transaction';
 import { parseUtxoPublicIdentifier } from '../core/utxoIdentifier.ts';
@@ -29,6 +28,8 @@ import {
   type ImportedRecoveryEntry,
 } from '../../../../source/wallet/importedAccountRecovery.ts';
 import {
+  isMnemonicPaymentAccount,
+  isPendingShrincsAccount,
   assertCompleteHDAccountData,
   assertAccountCreationAvailable,
   createAccountRecord,

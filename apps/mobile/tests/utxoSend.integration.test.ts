@@ -41,7 +41,6 @@ import { getUtxoNetwork, getUtxoSdkNetwork, projectUtxoRegistration, utxoRegistr
 import { SqliteWalletStorage } from '../src/storage/sqlite.ts';
 import { digest, INSTALLATION, nodeConnection } from './storageHelpers.ts';
 import { NativeCustodyAuthority } from '../src/custody/authority.ts';
-import { NATIVE_PUBLIC_SESSION_KEY } from '../src/custody/publicSession.ts';
 import { HdKeyExportFlow, keyExportRegistrationHash } from '../src/custody/hdKeyExport.ts';
 import { NativeRecoveryCoordinator } from '../src/custody/recovery.ts';
 import { createKeyringRuntimeFactory, type KeyringRuntime } from '../src/custody/keyringRuntime.ts';
@@ -1857,7 +1856,7 @@ test('opt-in native HD wallet activates its pending account and spends receive a
   const directory = await mkdtemp(join(tmpdir(), 'pali-native-hd-payment-'));
   const file = join(directory, 'wallet.sqlite');
   let active = false;
-  let rows: Array<{path: string; address: string; value: string; vout: number; confirmations: number; txid: string}> = [];
+  let rows: {path: string; address: string; value: string; vout: number; confirmations: number; txid: string}[] = [];
   let initial = '', previous: InstanceType<typeof bitcoin.Transaction> | undefined;
   let signed: InstanceType<typeof bitcoin.Transaction> | undefined;
   const fetcher: typeof fetch = async (input, init) => {

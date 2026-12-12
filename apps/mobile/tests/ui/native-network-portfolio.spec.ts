@@ -58,21 +58,22 @@ test('SYSX appears as an exact read-only balance on the selected Syscoin UTXO ac
 
 test('actual network view switches portfolio and Receive with generic Send available', async ({ page }) => {
   await page.goto('/?network-portfolio');
+  await page.evaluate(() => window.__nativeNetworkPortfolio.select('syscoin-nevm'));
   await expect(page.getByTestId('native-portfolio-balance')).toHaveText('1.234');
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
   await page.getByTestId('native-portfolio-receive').click();
   await page.getByRole('button', { name: 'Change', exact: true }).click();
-  await page.getByRole('radio', { name: 'Base, ETH, Chain ID 8453', exact: true }).click();
-  await expect(page.getByRole('radio', { name: 'Base, ETH, Chain ID 8453', exact: true })).toBeChecked();
+  await page.getByRole('radio', { name: 'Rollux, SYS, Chain ID 570', exact: true }).click();
+  await expect(page.getByRole('radio', { name: 'Rollux, SYS, Chain ID 570', exact: true })).toBeChecked();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(page.getByText('Account 1 · Base', { exact: true })).toBeVisible();
-  await expect(page.getByTestId('native-portfolio-balance')).toHaveAttribute('aria-label', 'Base balance 1.234 ETH');
+  await expect(page.getByText('Account 1 · Rollux', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('native-portfolio-balance')).toHaveAttribute('aria-label', 'Rollux balance 1.234 SYS');
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
   await expect(page.getByText('Sending is not available on this network yet.')).toHaveCount(0);
   await page.getByTestId('native-portfolio-receive').click();
-  await expect(page.getByTestId('native-receive-qr')).toHaveAttribute('aria-label', /QR code for Base address/);
-  await expect(page.getByText('Use Base for this address.', { exact: false })).toBeVisible();
-  expect(await page.evaluate(() => window.__nativeNetworkPortfolio.reads())).toEqual(['ethereum', 'base']);
+  await expect(page.getByTestId('native-receive-qr')).toHaveAttribute('aria-label', /QR code for Rollux address/);
+  await expect(page.getByText('Use Rollux for this address.', { exact: false })).toBeVisible();
+  expect(await page.evaluate(() => window.__nativeNetworkPortfolio.reads())).toEqual(['ethereum', 'syscoin-nevm', 'rollux']);
   expect(await page.evaluate(() => window.__nativeNetworkPortfolio.sends())).toBe(0);
 });
 
@@ -104,8 +105,8 @@ test('public address copy uses the selected network and OS browser clipboard', a
 });
 
 
-test('Bitcoin selection renders the scoped Receive address, exact balance and Send', async ({ page, context }, testInfo) => {
-  const address = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
+test('Syscoin selection renders the scoped Receive address, exact balance and Send', async ({ page, context }, testInfo) => {
+  const address = 'sys1qw508d6qejxtdg4y5r3zarvary0c5xw7kyhct58';
   await page.route('**/*', (route) => new URL(route.request().url()).origin === 'http://127.0.0.1:4179'
     ? route.continue() : route.abort());
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -113,23 +114,24 @@ test('Bitcoin selection renders the scoped Receive address, exact balance and Se
   await page.goto('/?network-portfolio');
   await page.getByTestId('native-portfolio-receive').click();
   await page.getByRole('button', { name: 'Change', exact: true }).click();
-  const bitcoin = page.getByRole('radio', { name: 'Bitcoin, BTC', exact: true });
-  await bitcoin.click();
-  await expect(bitcoin).toBeChecked();
+  await expect(page.getByRole('radio', { name: 'Bitcoin, BTC', exact: true })).toHaveCount(0);
+  const syscoin = page.getByRole('radio', { name: 'Syscoin Mainnet, SYS', exact: true });
+  await syscoin.click();
+  await expect(syscoin).toBeChecked();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(page.getByTestId('native-portfolio-balance')).toHaveAttribute('aria-label', 'Bitcoin balance 1.234 BTC');
-  await expect(page.getByText('Pending -0.00000123 BTC', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('native-portfolio-balance')).toHaveAttribute('aria-label', 'Syscoin Mainnet balance 1.234 SYS');
+  await expect(page.getByText('Pending -0.00000123 SYS', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   expect(await page.evaluate(() => window.__nativeNetworkPortfolio.sends())).toBe(1);
   await page.getByTestId('native-portfolio-receive').click();
   await expect(page.getByTestId('native-receive-address')).toHaveText(address);
-  await expect(page.getByTestId('native-receive-qr')).toHaveAttribute('aria-label', `QR code for Bitcoin address ${address}`);
+  await expect(page.getByTestId('native-receive-qr')).toHaveAttribute('aria-label', `QR code for Syscoin Mainnet address ${address}`);
   await page.getByTestId('native-receive-copy').click();
-  await expect(page.getByText('Bitcoin address copied.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Syscoin Mainnet address copied.', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(address);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath('native-bitcoin-receive.png'), fullPage: true });
-  expect(await page.evaluate(() => window.__nativeNetworkPortfolio.reads())).toEqual(['ethereum', 'bitcoin']);
+  await page.screenshot({ path: testInfo.outputPath('native-syscoin-receive.png'), fullPage: true });
+  expect(await page.evaluate(() => window.__nativeNetworkPortfolio.reads())).toEqual(['ethereum', 'syscoin']);
 });
 
 test('a quote arriving during a press keeps the selected Receive button in place', async ({ page }, testInfo) => {

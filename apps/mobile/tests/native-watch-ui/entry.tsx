@@ -54,7 +54,7 @@ globalThis.fetch = async (input, init) => {
       throw new Error('Unexpected quote request options');
     quoteRequests.push(url.href);
     if (quoteGate) await quoteGate.promise;
-    return Response.json(url.origin === 'https://api.coingecko.com' ? { ethereum: { usd: 100, eur: 200 } } : { rates: { usd: 100, eur: 200 } });
+    return Response.json(url.origin === 'https://api.coingecko.com' ? { ethereum: { usd: 100, eur: 200 }, syscoin: { usd: 100, eur: 200 } } : { rates: { usd: 100, eur: 200 } });
   }
   return (hasGuardianFixture ? await guardianFixture.fetch(input, init) : undefined) ??
     await activityFetch(input, init) ?? await evmActivityFetch(input, init) ?? fixtureFetch(input, init);

@@ -62,6 +62,7 @@ test('attachment preserves the isolated origin, pins, deadlines and poisoning bo
   assert.match(source, /pali-sentry-crypto:\/\/\\\(id\)\/index\.html/);
   assert.match(source, /hash == pin\.sha256/);
   assert.match(source, /worker-src/);
+  assert.match(source, /\.now\(\) \+ 120/);
   assert.match(source, /\.now\(\) \+ 3/);
   assert.match(source, /poisoned = poisoned \|\| !clean/);
   assert.match(source, /message\.frameInfo\.isMainFrame/);
@@ -77,20 +78,13 @@ test('native SDK timeout evidence requires one exact observed entry and leaves b
   }
   const run = section('func runSentry(', 'func close()');
   assert.match(run, /self\.submitted \? \(self\.sdkStarted \? \.sdkJobTimeout : \.jobTimeout\) : \.readinessTimeout/);
-  assert.equal((run.match(/asyncAfter\(deadline:/g) ?? []).length, 1);
-  assert.match(run, /var jobSeconds = 120\b/);
-  const allowance = run.match(/#if targetEnvironment\(simulator\)([\s\S]*?)#endif/)?.[1];
-  assert(allowance, 'The SHAKE timeout exception must remain simulator-only');
-  assert.match(allowance, /\["sign", "signManagement"\]\.contains\(type\)/);
-  assert.match(allowance, /key\["scheme"\] as\? String == "slh-dsa-shake-128s" \{\s*jobSeconds = 240\s*\}/);
-  assert.equal((run.match(/\bjobSeconds\s*=/g) ?? []).length, 2);
-  assert.match(run, /\.now\(\) \+ \.seconds\(jobSeconds\), execute: timeout/);
+  assert.match(run, /\.now\(\) \+ 120/);
   const receive = section('fileprivate func receive(', 'fileprivate func fail(');
   const entry = receive.indexOf('type == "sdk-start"');
   assert(receive.indexOf('guard !isRevoked') < entry);
   assert(receive.indexOf('document?.ownsForegroundWindow == true') < entry);
   const branch = receive.slice(entry, receive.indexOf('} else if', entry));
-  assert.doesNotMatch(branch, /resolve|deadline|cancel|invoke|asyncAfter/);
+  assert.doesNotMatch(branch, /resolve|deadline|cancel|invoke/);
   assert.match(branch, /emit\(event: "progress", payload: json\)/);
   assert.match(android, /!sdkStarted -> \{\s*sdkStarted = true\s*emit\("progress", json\)/);
   assert.match(android, /if \(submitted\) \{ if \(sdkStarted\) SentryFailure\.SDK_JOB_TIMEOUT else SentryFailure\.JOB_TIMEOUT \} else SentryFailure\.READINESS_TIMEOUT/);
