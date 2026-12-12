@@ -31,10 +31,22 @@ test('memory projection preserves units and refuses malformed or missing numeric
 test('CI bounds build parallelism and sampler cleanup preserves the qualification exit status', () => {
   const workflow = yaml.load(fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/mobile-native-qualification.yml'), 'utf8'));
   const build = workflow.jobs['ios-build'].steps.find(step => step.name === 'Build real iOS simulator binary');
-  assert.match(build.run, /-jobs 2 CODE_SIGNING_ALLOWED=NO build/);
   const run = workflow.jobs.ios.steps.find(step => step.env?.QUALIFICATION_ARTIFACTS).run;
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pali-resource-cleanup-'));
   try {
+    const capture = 'node() { :; }\nxcodebuild() { printf "%s\\n" "$@"; }\n';
+    for (const history of ['0', '1']) {
+      const result = spawnSync('/bin/bash', ['-e', '-c', capture + build.run], {
+        cwd: directory, encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: directory, PALI_PAYMENT_HISTORY_QUALIFICATION: history },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      const args = result.stdout.trim().split('\n');
+      const signing = history === '0' ? ['CODE_SIGNING_ALLOWED=NO'] : [
+        'CODE_SIGNING_ALLOWED=YES', 'CODE_SIGNING_REQUIRED=NO', 'CODE_SIGN_IDENTITY=-',
+        'DEVELOPMENT_TEAM=PALIQADEMO', `CODE_SIGN_ENTITLEMENTS=${fs.realpathSync(directory)}/qualification/payment-history-simulator.entitlements`,
+      ];
+      assert.deepEqual(args.slice(args.indexOf('-jobs')), ['-jobs', '2', ...signing, 'build']);
+    }
     fs.writeFileSync(path.join(directory, 'node'), '#!/bin/sh\nif [ "$1" = "qualification/ios-resource-sampler.cjs" ]; then if [ "$SAMPLER_FAIL" = 1 ]; then exit 55; fi; trap "exit 0" TERM; while :; do sleep 0.05; done; fi\nexit "$QUALIFICATION_EXIT"\n', { mode: 0o700 });
     for (const code of [0, 37]) for (const samplerFailure of ['0', '1']) {
       const result = spawnSync('/bin/bash', ['-e', '-c', run], {
