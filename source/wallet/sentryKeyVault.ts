@@ -138,7 +138,9 @@ function validOwnerDisclosures(value: unknown): boolean {
     entries.length <= 1000 &&
     entries.every(
       ([id, row]) =>
-        hash(id) &&
+        (isSentryAuthorityPublicKey('slh-dsa-shake-128s', id) ||
+          isSentryAuthorityPublicKey('shrincs-sha256', id)) &&
+        !/^0+$/.test(id) &&
         (row === true ||
           (row &&
             typeof row === 'object' &&

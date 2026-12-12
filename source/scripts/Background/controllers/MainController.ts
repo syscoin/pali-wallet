@@ -725,6 +725,32 @@ const supportsRetainedSpeedUpIntent = (
 
 const utxoRecordsByWallet = new WeakMap<MainController, UtxoSignedRecords>();
 
+// The SDK captures its lifecycle synchronously, before the first await. Only
+// the reviewed wallet call may enter it, once, even while a send is pending.
+const reviewedWalletSends = new WeakMap<
+  KeyringManager,
+  { nonce: NonNullable<EvmSubmissionContext['walletNonce']>; operation: string }
+>();
+
+function submitReviewedWalletSend<T>(
+  keyring: KeyringManager,
+  operation: 'send' | WalletTokenReviewPayload['type'],
+  nonce: NonNullable<EvmSubmissionContext['walletNonce']>,
+  submit: () => T
+): T {
+  if (reviewedWalletSends.has(keyring))
+    throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
+  reviewedWalletSends.set(keyring, {
+    operation: operation.toLowerCase(),
+    nonce,
+  });
+  try {
+    return submit();
+  } finally {
+    reviewedWalletSends.delete(keyring);
+  }
+}
+
 class EvmSubmissionError extends Error {
   readonly failure: Readonly<{
     signedTransactionHash?: string;
@@ -2596,7 +2622,21 @@ class MainController {
     context: EvmSubmissionContext
   ) {
     this.assertWalletReadyForSigning();
-    rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
+    const approval = reviewedWalletSends.get(keyring);
+    reviewedWalletSends.delete(keyring);
+    const { activeAccount, activeNetwork } = store.getState().vault;
+    if (
+      !approval ||
+      context.operation !== approval.operation ||
+      context.account.type !== activeAccount.type ||
+      context.account.id !== activeAccount.id ||
+      context.walletNonce?.nonce !== approval.nonce.nonce ||
+      context.walletNonce.source !== approval.nonce.source ||
+      context.review ||
+      context.origin ||
+      context.originalHash !== undefined
+    )
+      rejectLegacyEvmSigning(activeNetwork);
     const generation = this.walletSessionGeneration;
     const networkRequest = this.networkRequestGeneration;
     const navigation = getWalletNavigationScope();
@@ -9939,16 +9979,22 @@ class MainController {
       );
       check();
       signingEntered = true;
-      response = (await keyring.ethereumTransaction.sendFormattedTransaction(
-        prepared,
-        isLegacy,
-        {
-          assertCurrent: check,
-          selectedAccount: identity,
-          targetAccount: identity,
-          mode: 'reviewed-native',
-          walletNonce: reviewedNonce,
-        }
+      response = (await submitReviewedWalletSend(
+        keyring,
+        'send',
+        reviewedNonce,
+        () =>
+          keyring.ethereumTransaction.sendFormattedTransaction(
+            prepared,
+            isLegacy,
+            {
+              assertCurrent: check,
+              selectedAccount: identity,
+              targetAccount: identity,
+              mode: 'reviewed-native',
+              walletNonce: reviewedNonce,
+            }
+          )
       )) as unknown as IEvmTransactionResponse;
       // A successful broadcast is authoritative even if context has left the
       // send screen. Never copy the receipt into the replacement wallet.
@@ -12126,29 +12172,31 @@ class MainController {
       // fresh asset state and nonce under the journal's dispatch admission.
       authority.assertCurrent();
       legacy.assertCurrent();
-      switch (approval.type) {
-        case 'ERC20':
-          txResponse =
-            (await legacy.keyring.ethereumTransaction.sendSignedErc20Transaction(
-              approval.transaction,
-              authority
-            )) as unknown as IEvmTransactionResponse;
-          break;
-        case 'ERC721':
-          txResponse =
-            (await legacy.keyring.ethereumTransaction.sendSignedErc721Transaction(
-              approval.transaction,
-              authority
-            )) as unknown as IEvmTransactionResponse;
-          break;
-        case 'ERC1155':
-          txResponse =
-            (await legacy.keyring.ethereumTransaction.sendSignedErc1155Transaction(
-              approval.transaction,
-              authority
-            )) as unknown as IEvmTransactionResponse;
-          break;
-      }
+      txResponse = (await submitReviewedWalletSend(
+        legacy.keyring,
+        approval.type,
+        { nonce: authority.nonce, source: 'automatic' },
+        () => {
+          const sdk = legacy.keyring.ethereumTransaction;
+          switch (approval.type) {
+            case 'ERC20':
+              return sdk.sendSignedErc20Transaction(
+                approval.transaction,
+                authority
+              );
+            case 'ERC721':
+              return sdk.sendSignedErc721Transaction(
+                approval.transaction,
+                authority
+              );
+            case 'ERC1155':
+              return sdk.sendSignedErc1155Transaction(
+                approval.transaction,
+                authority
+              );
+          }
+        }
+      )) as unknown as IEvmTransactionResponse;
 
       // A published hash remains authoritative after a context switch. Do not
       // file it into a newly selected chain/account or a replacement seed.
