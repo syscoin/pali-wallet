@@ -27,7 +27,6 @@ import { registerVisualSummaryHooks, visualJourneyName } from './summaryHooks';
 const SELF_ADDRESS = VISUAL_FIXTURE_ADDRESS;
 
 let wallet: PaliWallet;
-let smartAccountCreated = false;
 let server: Awaited<ReturnType<typeof startUtxoFixtureServer>> | undefined;
 let routes: Awaited<ReturnType<typeof installVisualFixtureRoutes>> | undefined;
 let previousConfig: typeof E2E_CONFIG;
@@ -81,82 +80,7 @@ test.describe('visual baselines', () => {
     await wallet.importSeedAndCreatePassword();
     await wallet.switchNetwork(E2E_CONFIG.networkLabel);
 
-    // Create the smart account up front so every account list below renders
-    // the same set of rows regardless of test order.
-    await wallet.gotoRoute('#/settings/account/new');
-    await settle(600);
-    const createSmartAccount = wallet.page
-      .getByRole('button', { name: /create smart account/i })
-      .first();
-    const smartAccountsUnavailable = await wallet.page
-      .getByText(/smart accounts are not ready on this network yet/i)
-      .isVisible()
-      .catch(() => false);
-    if (
-      !smartAccountsUnavailable &&
-      (await createSmartAccount.isVisible().catch(() => false))
-    ) {
-      const unavailableMessage = wallet.page.getByText(
-        /smart accounts are not ready on this network yet/i
-      );
-      const rpcTimeoutMessage = wallet.page.getByText(
-        'Infrastructure RPC timed out. Refresh status before retrying.',
-        { exact: true }
-      );
-      const okButton = wallet.page
-        .getByRole('button', { name: /^ok$/i })
-        .first();
-      await createSmartAccount.click();
-      const outcome = await Promise.race([
-        unavailableMessage
-          .waitFor({
-            state: 'visible',
-            timeout: E2E_CONFIG.slowActionTimeoutMs,
-          })
-          .then(() => 'unavailable' as const),
-        rpcTimeoutMessage
-          .waitFor({
-            state: 'visible',
-            timeout: E2E_CONFIG.slowActionTimeoutMs,
-          })
-          .then(() => 'rpc-timeout' as const),
-        okButton
-          .waitFor({
-            state: 'visible',
-            timeout: E2E_CONFIG.slowActionTimeoutMs,
-          })
-          .then(() => 'dialog' as const),
-        wallet.page
-          .waitForURL(/#\/home/, { timeout: E2E_CONFIG.slowActionTimeoutMs })
-          .then(() => 'home' as const),
-      ]);
-      if (outcome === 'rpc-timeout') {
-        throw new Error(
-          'Visual fixture infrastructure RPC timed out after preflight; account creation was not retried'
-        );
-      }
-      if (outcome === 'dialog') {
-        await okButton.click();
-        await wallet.page.waitForURL(/#\/home/, { timeout: 30_000 });
-      }
-      if (outcome !== 'unavailable') {
-        smartAccountCreated = true;
-        // Smart-account creation lands with the new account active; switch
-        // back to Account 1 so home/send baselines use the HD account.
-        await wallet.ensureOnHome();
-        await wallet.page.locator('#general-settings-button').click();
-        await wallet.page
-          .getByText(/^Account 1 \(/)
-          .first()
-          .click();
-        await wallet.page.waitForTimeout(2500);
-      }
-    }
     await wallet.ensureOnHome();
-    expect(
-      smartAccountCreated,
-      'The funded visual fixture must have its local smart-account record'
-    ).toBe(true);
     await expect(
       wallet.page.getByText('0xfFC8...AD23822ca1A50C', { exact: true }),
       'Visual baselines require the same deterministic QA account identity'
@@ -212,9 +136,10 @@ test.describe('visual baselines', () => {
   });
 
   test('settings menu', async () => {
-    expect(smartAccountCreated).toBe(true);
     await wallet.ensureOnHome();
     await wallet.page.locator('#general-settings-button').click();
+    await expect(wallet.page.getByText(/^Account 1 \(/).first()).toBeVisible();
+    await expect(wallet.page.getByText(/^Smart Account/i)).toHaveCount(0);
     await settle(600);
     await expect(wallet.page).toHaveScreenshot(['settings-menu.png'], {
       mask: commonMasks(),
@@ -331,11 +256,11 @@ test.describe('visual baselines', () => {
   });
 
   test('manage accounts', async () => {
-    expect(smartAccountCreated).toBe(true);
     await wallet.gotoRoute('#/settings/manage-accounts');
     await expect(wallet.page.getByText(/^Account 1 \(/).first()).toBeVisible({
       timeout: 30_000,
     });
+    await expect(wallet.page.getByText(/^Smart Account/i)).toHaveCount(0);
     await settle(600);
     const currentCapture = test
       .info()
@@ -366,6 +291,46 @@ test.describe('visual baselines', () => {
     });
     await settle(600);
     await expect(wallet.page).toHaveScreenshot(['edit-account.png'], {
+      mask: commonMasks(),
+    });
+  });
+
+  test('account creation', async () => {
+    await wallet.gotoRoute('#/settings/account/new');
+    await expect(
+      wallet.page.getByRole('heading', { name: 'Frame accounts' })
+    ).toBeVisible();
+    await expect(
+      wallet.page.getByRole('button', { name: /create smart account/i })
+    ).toHaveCount(0);
+    await settle(600);
+    await expect(wallet.page).toHaveScreenshot(['account-new.png'], {
+      mask: commonMasks(),
+    });
+  });
+
+  test('advanced settings', async () => {
+    await wallet.gotoRoute('#/settings/advanced');
+    await expect(wallet.page.locator('#advanced-autolock')).toHaveAttribute(
+      'aria-invalid',
+      'false'
+    );
+    await settle(600);
+    await expect(wallet.page).toHaveScreenshot(['advanced.png'], {
+      mask: commonMasks(),
+    });
+  });
+
+  test('advanced settings invalid draft', async () => {
+    await wallet.gotoRoute('#/settings/advanced');
+    const lock = wallet.page.locator('#advanced-autolock');
+    await lock.fill('4');
+    await expect(lock).toHaveAttribute('aria-invalid', 'true');
+    await expect(
+      wallet.page.locator('#advanced-autolock-hint')
+    ).toHaveAttribute('role', 'alert');
+    await settle(600);
+    await expect(wallet.page).toHaveScreenshot(['advanced-invalid.png'], {
       mask: commonMasks(),
     });
   });
