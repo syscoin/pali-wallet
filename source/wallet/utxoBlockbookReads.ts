@@ -1,4 +1,5 @@
 import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
+import { bech32m } from 'bech32';
 
 import {
   boundedResponseText,
@@ -42,11 +43,27 @@ function fundingError(
   });
 }
 
-function parseFundingOutpoints(body: string): Map<string, unknown> {
+function isP2MRAddress(address: unknown): address is string {
+  if (typeof address !== 'string' || !/1z/i.test(address)) return false;
+  try {
+    const { words } = bech32m.decode(address);
+    return words[0] === 2 && bech32m.fromWords(words.slice(1)).length === 32;
+  } catch {
+    return false;
+  }
+}
+
+function parseFunding(
+  body: string,
+  paymentPaths: ReadonlyMap<string, string> | undefined,
+  singlePaymentAddress: string | undefined
+) {
   const payload = JSON.parse(body);
   const rows: unknown = Array.isArray(payload) ? payload : payload?.utxos;
   if (!Array.isArray(rows)) throw new Error('Invalid funding response');
   const outpoints = new Map<string, unknown>();
+  const seen = new Set<string>();
+  const eligible: unknown[] = [];
   for (const row of rows) {
     const { txid, txId, vout } = row ?? {};
     const hash = txid ?? txId;
@@ -64,6 +81,23 @@ function parseFundingOutpoints(body: string): Map<string, unknown> {
     )
       throw new Error('Invalid funding response');
     const point = `${hash.toLowerCase()}:${vout}`;
+    if (paymentPaths) {
+      if (seen.has(point)) throw new Error('Duplicate payment outpoint');
+      seen.add(point);
+      const expected = paymentPaths.get(row.address);
+      // Only roots in this wallet-derived payment page can be funding.
+      // P2MR envelopes do not identify a Sentry collateral leaf.
+      if (!expected) continue;
+      if (row.path !== undefined && row.path !== expected)
+        throw new Error('Invalid payment derivation path');
+    } else if (singlePaymentAddress) {
+      // Blockbook omits address on single-address UTXO responses.
+      if (row.address !== undefined && row.address !== singlePaymentAddress)
+        continue;
+    } else if (isP2MRAddress(row.address)) {
+      continue;
+    }
+    eligible.push(row);
     // A duplicate or asset carrier cannot explain native funds on a retry.
     outpoints.set(
       point,
@@ -73,7 +107,15 @@ function parseFundingOutpoints(body: string): Map<string, unknown> {
         : undefined
     );
   }
-  return outpoints;
+  return {
+    body:
+      eligible.length === rows.length
+        ? body
+        : JSON.stringify(
+            Array.isArray(payload) ? eligible : { ...payload, utxos: eligible }
+          ),
+    outpoints,
+  };
 }
 
 /** A background-owned Blockbook GET port for one captured wallet read. */
@@ -109,7 +151,13 @@ export function createOwnedUtxoBlockbookRead(
   }
   let addressDiscovery: string | undefined;
   let walletFunding: string | undefined;
-  const paymentFunding = new Set<string>();
+  const paymentFunding = new Map<string, Map<string, string>>();
+  const singlePaymentAddress =
+    scope.kind === 'wallet' &&
+    scope.xpub === scope.address &&
+    isP2MRAddress(scope.address)
+      ? scope.address
+      : undefined;
   const paymentPages = new Set<string>();
   const paymentRoots = new Set<string>();
   const changeRoots = new Set<string>();
@@ -196,11 +244,15 @@ export function createOwnedUtxoBlockbookRead(
     }
   }
 
-  async function readFunding(url: string) {
+  async function readFunding(path: string) {
     try {
-      const { body, status } = await read(url, true);
+      const { body, status } = await read(base + path, true);
       if (status === 200 && body !== null)
-        return { body, outpoints: parseFundingOutpoints(body) };
+        return parseFunding(
+          body,
+          paymentFunding.get(path),
+          singlePaymentAddress
+        );
     } catch {
       check();
     }
@@ -257,7 +309,11 @@ export function createOwnedUtxoBlockbookRead(
     for (const child of page.change) changeRoots.add(child.root);
     const encoded = encodeURIComponent(descriptor);
     const funding = '/api/v2/utxo/' + encoded;
-    paymentFunding.add(funding);
+    const paths = new Map<string, string>();
+    for (const [branch, children] of [page.receive, page.change].entries())
+      for (const child of children)
+        paths.set(child.address, `p2mr/${branch}/${child.index}`);
+    paymentFunding.set(funding, paths);
     allowed.add(funding);
     allowed.add('/api/v2/xpub/' + encoded + '?tokens=used&details=tokens');
   }
@@ -337,9 +393,9 @@ export function createOwnedUtxoBlockbookRead(
       const available = new Set<string>();
       const repeated = new Set<string>();
       for (const path of paymentFunding.size
-        ? paymentFunding
+        ? paymentFunding.keys()
         : [walletFunding]) {
-        const { outpoints: page } = await readFunding(base + path);
+        const { outpoints: page } = await readFunding(path);
         for (const [key, value] of page) {
           if (
             available.has(key) ||
@@ -375,7 +431,7 @@ export function createOwnedUtxoBlockbookRead(
 
       if (wallet && path.startsWith('/api/v2/utxo/')) {
         quotedFunding = undefined;
-        const { body, outpoints } = await readFunding(url);
+        const { body, outpoints } = await readFunding(path);
         check();
         if (paymentFunding.has(path)) {
           quotedPages.set(path, outpoints);
