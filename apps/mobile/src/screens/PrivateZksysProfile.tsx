@@ -4,7 +4,11 @@ import {
   privateReceiptJournal,
 } from '../../../../source/wallet/privateReceiptJournal';
 import { privateFrameSlots } from '../../../../source/wallet/privateFrameSlots';
-import React from 'react';
+import React, { useState } from 'react';
+import {
+  frameActivity,
+  framePaymentReview,
+} from '../../../../source/pages/Settings/framePaymentReview';
 import { usePrivateFreshSigner } from '../crypto/usePrivateFreshSigner';
 import * as SecureStore from 'expo-secure-store';
 import { AppState, Platform, TextInput } from 'react-native';
@@ -86,6 +90,21 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
     onLock,
     storage
   );
+  const payment = s.review
+    ? framePaymentReview(
+        'kind' in s.review ? s.review.kind : '',
+        s.review.summary
+      )
+    : undefined;
+  const [expandedReview, setExpandedReview] = useState<typeof s.review>();
+  const [backupAccount, setBackupAccount] = useState<typeof s.account>();
+  const showBackup = !!s.account && backupAccount === s.account;
+  const proposed = frameActivity(
+    s.review && 'intent' in s.review ? s.review.intent : undefined
+  );
+  const lookedUp = frameActivity(
+    'lookupIntent' in s ? s.lookupIntent : undefined
+  );
   const field = (k: keyof PrivateFields) => (
     <Card key={k}>
       <Text>{privateLabels[k]}</Text>
@@ -107,7 +126,11 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
   return (
     <Screen>
       {fresh.host}
-      <Header title="Private zkSYS payments" onBack={onBack} />
+      <Header
+        title="zkSYS Frames"
+        subtitle="Private node preview"
+        onBack={onBack}
+      />
       {!s.account ? (
         <>
           {field('password')}
@@ -124,8 +147,12 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
               Legacy enrollment address {s.enrollmentSender}
             </Text>
           )}
-          {s.sender && <Text selectable>Sender {s.sender}</Text>}
-          <Text selectable>Encrypted backup {s.account.backup}</Text>
+          {s.sender && <Text selectable>Receive to {s.sender}</Text>}
+          {action(
+            showBackup ? 'Hide encrypted backup' : 'Show encrypted backup',
+            () => setBackupAccount(showBackup ? undefined : s.account)
+          )}
+          {showBackup && <Text selectable>{s.account.backup}</Text>}
           {s.review ? (
             <>
               <Text>
@@ -141,11 +168,44 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
                   }
                 </Text>
               )}
-              {Object.entries(s.review.summary).map(([k, v]) => (
-                <Text key={k}>
-                  {k} {v}
-                </Text>
-              ))}
+              {payment ? (
+                <>
+                  {!s.reviewedReplacement && (
+                    <Text>{proposed?.title ?? payment.intent}</Text>
+                  )}
+                  <Card>
+                    {payment.primary.map(({ label, value }) => (
+                      <Text key={label} selectable>
+                        {label}: {value}
+                      </Text>
+                    ))}
+                  </Card>
+                  {action(
+                    expandedReview === s.review
+                      ? 'Hide frame details'
+                      : 'Show frame details',
+                    () =>
+                      setExpandedReview(
+                        expandedReview === s.review ? undefined : s.review
+                      )
+                  )}
+                  {expandedReview === s.review && (
+                    <Card>
+                      {payment.details.map(({ label, value }) => (
+                        <Text key={label} selectable>
+                          {label}: {value}
+                        </Text>
+                      ))}
+                    </Card>
+                  )}
+                </>
+              ) : (
+                Object.entries(s.review.summary).map(([k, v]) => (
+                  <Text key={k}>
+                    {k} {v}
+                  </Text>
+                ))
+              )}
               {s.replacements.length ? (
                 <>
                   <Text>
@@ -192,6 +252,7 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
               {s.replacementDraft && action('Back to payments', s.cancel)}
             </>
           )}
+          <Text>Activity</Text>
           {action('Refresh signed payments', () => void s.refresh())}
           {s.legacyId && (
             <Card>
@@ -232,6 +293,19 @@ export function PrivateZksysProfile({ onBack }: { onBack(): void }) {
                 )}
             </Card>
           ))}
+          {lookedUp && (
+            <Card>
+              <Text>
+                {lookedUp.title} · {lookedUp.status}
+              </Text>
+              <Text selectable>From: {lookedUp.sender}</Text>
+              <Text selectable>To: {lookedUp.recipient}</Text>
+              <Text selectable>Amount (base units): {lookedUp.amount}</Text>
+              {lookedUp.rotationConfirmed && (
+                <Text>Account key rotation confirmed</Text>
+              )}
+            </Card>
+          )}
           {s.lookupResult && <Text selectable>{s.lookupResult}</Text>}
           {s.receipt &&
             ('pending' in s.receipt ? (

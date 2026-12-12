@@ -16,10 +16,6 @@ import {
   projectWalletBalance,
   projectWalletTokens,
 } from '../../../../shared/dappWalletReads';
-import {
-  getSmartAccountModulesProjection,
-  SmartAccountModulesProjectionError,
-} from '../../../../shared/smartAccountModules.ts';
 import { hasLiveEoaCallsSequence } from '../../handlers/approvalSubmission';
 import { getController } from 'scripts/Background';
 import { EthProvider } from 'scripts/Provider/EthProvider';
@@ -498,22 +494,6 @@ export class WalletMethodHandler implements IMethodHandler {
           }
           return wallet.getSysAssetMetadata(params[0], activeNetwork.url);
 
-        case 'getSmartAccountModules': {
-          // Read-only module inventory for the connected smart account.
-          try {
-            return getSmartAccountModulesProjection(
-              account,
-              activeNetwork.chainId
-            );
-          } catch (error) {
-            if (error instanceof SmartAccountModulesProjectionError)
-              throw cleanErrorStack(
-                ethErrors.rpc.invalidRequest(error.message)
-              );
-            throw error;
-          }
-        }
-
         case 'getCallsStatus':
           if (!params || params.length < 1 || typeof params[0] !== 'string') {
             throw cleanErrorStack(
@@ -542,11 +522,8 @@ export class WalletMethodHandler implements IMethodHandler {
               accountAddress: account?.address,
               chain: {
                 chainId: activeNetwork.chainId,
-                batchSupported: true,
-                atomicSupported: Boolean(
-                  account?.isSmartAccount &&
-                    account.smartAccount?.chainId === activeNetwork.chainId
-                ),
+                batchSupported: false,
+                atomicSupported: false,
               },
             }
           );
@@ -604,23 +581,6 @@ export class WalletMethodHandler implements IMethodHandler {
         return { asset: params?.[0] || null };
       case 'addEthereumChain':
         return { chainConfig: params?.[0] };
-      case 'prepareSmartAccount':
-        return {
-          host,
-          request: params?.[0] || {},
-        };
-      case 'requestSmartAccountModuleInstall':
-        return {
-          action: 'install',
-          host,
-          module: params?.[0] || {},
-        };
-      case 'requestSmartAccountModuleUninstall':
-        return {
-          action: 'uninstall',
-          host,
-          module: params?.[0] || {},
-        };
       default:
         return {};
     }

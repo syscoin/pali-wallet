@@ -1,3 +1,4 @@
+import { formatUnits } from 'ethers/utils';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { pairOrdinaryProfile, usesOrdinaryNode } from './ordinaryZksysProfile';
@@ -35,6 +36,23 @@ type FrameReplacement = {
   kind: 'speed-up' | 'cancel';
   selected: Pick<PrivateReceiptRef, 'id' | 'genesis'>;
 };
+// The extension and mobile both render the result of this shared hook.
+function formatFramePaidFee({
+  fee,
+  paidAsset,
+}: {
+  fee: bigint | null;
+  paidAsset: 'SYS' | 'zkSYS' | null;
+}) {
+  if (
+    typeof fee !== 'bigint' ||
+    fee < BigInt(0) ||
+    (paidAsset !== 'SYS' && paidAsset !== 'zkSYS')
+  )
+    return 'Fee not verified';
+  // The pinned zkSYS tank and native SYS both settle in 18-decimal units.
+  return 'Fee ' + formatUnits(fee, 18).replace(/\.0$/, '') + ' ' + paidAsset;
+}
 export const frameReplacementLabels = {
   'speed-up': {
     review: 'Review speed-up',
@@ -122,6 +140,16 @@ export function usePrivateZksysProfile(
   const [replacements, setReplacements] = useState<readonly string[]>([]);
   const [replacementDraft, setReplacementDraft] = useState<FrameReplacement>();
   const [lookupResult, setLookupResult] = useState('');
+  const [lookupIntent, setLookupIntent] =
+    useState<
+      NonNullable<
+        Awaited<ReturnType<typeof lookupPrivateWalletFrame>>
+      >['intent']
+    >();
+  const clearLookup = () => {
+    setLookupResult('');
+    setLookupIntent(undefined);
+  };
   const [legacyId, setLegacyId] = useState('');
   const [showEnrollment, setShowEnrollment] = useState(false);
   const saved = useRef(''),
@@ -158,7 +186,7 @@ export function usePrivateZksysProfile(
     running.current = false;
     setReplacements([]);
     setAccount(undefined);
-    setLookupResult('');
+    clearLookup();
     setReview(undefined);
     setReceipt(undefined);
     setFields({ ...empty, backup: saved.current });
@@ -279,7 +307,7 @@ export function usePrivateZksysProfile(
     ) => {
       if (running.current || ref.sealed || !canUseFrameRecord(ref)) return;
       setError('');
-      setLookupResult('');
+      clearLookup();
       setReceipt(undefined);
       setReplacementDraft({
         fees: { feeCap: '', tip: '' },
@@ -320,6 +348,7 @@ export function usePrivateZksysProfile(
     error,
     busy: busy || !loaded,
     lookupResult,
+    lookupIntent,
     refresh: () =>
       operation(async (host) => {
         const records = await storage.list();
@@ -333,6 +362,7 @@ export function usePrivateZksysProfile(
     retry: (ref: PrivateReceiptRef) =>
       operation(async (host) => {
         if (!account || !canUseFrameRecord(ref)) return;
+        clearLookup();
         const rpc = pairNativeFrameNode(host, fields.manifest, fields.port);
         await retryPrivateWalletFrame(host, account, rpc, storage, ref);
         const included = await lookupPrivateWalletFrame(
@@ -345,23 +375,22 @@ export function usePrivateZksysProfile(
         const records = await storage.list();
         host.current();
         setEntries(records);
+        setLookupIntent(included?.intent);
         setLookupResult(
-          ref.id + (included ? ' · Included' : ' · Awaiting inclusion')
+          ref.id +
+            (included
+              ? ' · Included · ' + formatFramePaidFee(included)
+              : ' · Awaiting inclusion')
         );
       }),
     lookup: (ref: PrivateReceiptRef | 'legacy') =>
       operation(async (host) => {
         if (!account) return;
-        setLookupResult('');
+        clearLookup();
         if (native || (ref !== 'legacy' && ref.frame)) {
           if (!native || ref === 'legacy' || !ref.frame)
             throw Error('Select the frame payment and its paired genesis.');
           const rpc = pairNativeFrameNode(host, fields.manifest, fields.port);
-          if (
-            (await privateWalletFrameAddress(account)).toLowerCase() !==
-            ref.frame.sender.toLowerCase()
-          )
-            throw Error('Unlock the wallet that authorized this frame.');
           const result = await lookupPrivateWalletFrame(
             host,
             account,
@@ -372,6 +401,7 @@ export function usePrivateZksysProfile(
           const records = await storage.list();
           host.current();
           setEntries(records);
+          setLookupIntent(result?.intent);
           setLookupResult(
             result
               ? ref.id +
@@ -383,8 +413,8 @@ export function usePrivateZksysProfile(
                     : 'Application skipped') +
                   ' · Owner rotation ' +
                   result.rotation +
-                  ' · Fee ' +
-                  result.fee
+                  ' · ' +
+                  formatFramePaidFee(result)
               : ref.id + ' · Awaiting inclusion'
           );
           if (result) setReceipt(undefined);
@@ -432,7 +462,7 @@ export function usePrivateZksysProfile(
           );
         return;
       }
-      setLookupResult('');
+      clearLookup();
       setReceipt(undefined);
       if (k === 'manifest') setShowEnrollment(false);
       setFields((old) => ({ ...old, [k]: v }));
@@ -479,7 +509,7 @@ export function usePrivateZksysProfile(
       operation(async (host) => {
         if (!account) return;
         setReceipt(undefined);
-        setLookupResult('');
+        clearLookup();
         if (native) {
           const frame = replacementDraft
             ? await reviewPrivateFrameReplacement(
@@ -490,7 +520,14 @@ export function usePrivateZksysProfile(
                 replacementDraft.selected,
                 replacementDraft.kind
               )
-            : await reviewPrivateFramePayment(host, account, fields);
+            : await reviewPrivateFramePayment(
+                host,
+                account,
+                fields,
+                nativeSender?.backup === account.backup
+                  ? nativeSender.address
+                  : undefined
+              );
           host.current();
           setReplacements(
             'replacement' in frame ? frame.replacement.competingIds : []
@@ -579,7 +616,7 @@ export function usePrivateZksysProfile(
               const record = { genesis: summary.genesis, id, expected };
               await storage.signed(record);
               host.current();
-              setLookupResult('');
+              clearLookup();
               setEntries((old) => [
                 record,
                 ...old.filter(

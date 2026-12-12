@@ -1,3 +1,4 @@
+import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
 import { frameSlotSize, type PrivateFrameSlots } from './privateFrameSlots.ts';
 import type { FreshP2mrChannel } from './freshP2mrHost';
 export type FreshReservation = {
@@ -135,6 +136,8 @@ export async function createRetainedPrivateSigner(
             typeof value === 'bigint' ? value.toString() : value
           )
         );
+        if (encoded?.chainId !== PRIVATE_FRAME_CHAIN_ID.toString())
+          throw Error('This signer requires its paired private Frame profile.');
         const rotation = Number(encoded.rotation);
         const index = await frameIndex(rotation);
         const expected = frameSlotSize(index);

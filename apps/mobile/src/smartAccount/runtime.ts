@@ -25,8 +25,8 @@ import { buildSmartAccountErc20Transfer, snapshotSmartAccountExpectedErc20Transf
 import { assertSmartAccountSpendability } from '../../../../source/utils/smartAccount/assetSpendability.ts';
 import { getSmartAccountUserOpRequiredPrefund, SMART_ACCOUNT_ZERO_GAS_FEES } from '../../../../source/utils/smartAccount/account.ts';
 import { getZkSysGasTankAddress } from '../../../../source/utils/smartAccount/deploymentMetadata.ts';
-import { assertSmartAccountPayerFee, getSmartAccountPayerBudget } from '../../../../source/utils/smartAccount/cancellationFee.ts';
-import { SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED, type SmartAccountPayerBudget } from '../../../../source/shared/smartAccountFeeQuote.ts';
+import { getSmartAccountPayerBudget } from '../../../../source/utils/smartAccount/cancellationFee.ts';
+import { type SmartAccountPayerBudget } from '../../../../source/shared/smartAccountFeeQuote.ts';
 import type { SmartAccountPackedUserOperation } from '../../../../source/utils/smartAccount/account.ts';
 import { buildGuardianPolicyExecutions } from '../../../../source/utils/smartAccount/guardianPolicy.ts';
 import type { EvmFeeFunding } from '../../../../source/shared/evmFeeApproval.ts';
@@ -55,12 +55,7 @@ import {
   type NativeSmartAccountSigningOwner,
 } from './authenticatorSigning.ts';
 import {
-  submitSmartAccountOperation,
-  type SmartAccountSubmitHost,
-} from '../../../../source/utils/smartAccount/submitOperation.ts';
-import {
   canUseSmartAccountGasTank,
-  ensureSmartAccountDeploymentPrefund,
   getSmartAccountGasPayerCandidates,
   readSmartAccountDeploymentShortfall,
   selectSmartAccountGasPayer,
@@ -74,11 +69,9 @@ import type {
 import type { NativePreparedConnectionTransaction } from '../connections/transactionRuntime.ts';
 import type { NativeNetworkRegistration } from '../custody/networkContext.ts';
 import { EvmTransferReadRpc } from '../custody/evmTransferReadRpc.ts';
-import { EvmTransferReadError } from '../custody/evmFeeContracts.ts';
 import { snapshotEvmFeeChoice } from '../../../../source/shared/transactionFeeChoice.ts';
 import {
   NativeSmartAccountOperation,
-  SmartAccountPayerQuoteUnavailable,
   type NativeSmartAccountIntent,
   type PreparedSmartAccountOperation,
 } from './operation.ts';
@@ -88,7 +81,6 @@ import { createSmartAccountInfrastructureReader, SMART_ACCOUNT_INFRASTRUCTURE_CO
 
 const infrastructureReaders = new WeakMap<SmartAccountPayerWallet, ReturnType<typeof createSmartAccountInfrastructureReader>>();
 
-type Response = { hash: string; wait(): Promise<unknown> };
 export type NativeSmartPayerAdmission = (provider: unknown, currentSignedHash?: string, admission?: EvmAutoNonceSnapshot, signedRaw?: string) => Promise<void>;
 export type NativeSmartOperationPorts = Readonly<{
   intent: NativeSmartAccountIntent;
@@ -635,226 +627,10 @@ export function createNativeSmartOperation(
       }
       return signature.signature;
     },
-    async submit(
-      prepared,
-      signature,
-      signal,
-      assertCurrent,
-      reviewPayer,
-      onBroadcast,
-      onFundingConfirmed
-    ) {
-      if (prepared !== issued || combinedFeeReview && !payerBudget) throw new Error('SMART_OPERATION_EXPIRED');
-      const provider = pending.provider;
-      const assertContext = (id: string) => {
-        assertCurrent();
-        if (id !== contextId || prepared !== issued)
-          throw new Error('SMART_OPERATION_EXPIRED');
-      };
-      const send: SmartAccountSubmitHost<Response>['sendTransaction'] = async (
-        request,
-        _legacy,
-        target,
-        transactionMetadata,
-        options
-      ) => {
-        assertCurrent();
-        if (
-          !target ||
-          !options ||
-          typeof options.assertBeforeSign !== 'function' ||
-          typeof options.assertCurrentContext !== 'function' ||
-          ((transactionMetadata?.smartAccountExecution === true || transactionMetadata?.smartAccountDeploymentPrefund === true) &&
-            (typeof options.assertPendingState !== 'function' || typeof options.assertAssetState !== 'function')) ||
-          !options.feeFunding
-        )
-          throw new Error('SMART_OPERATION_EXPIRED');
-        const payer = getSmartAccountGasPayerCandidates(
-          ports.wallet,
-          prepared.gasPayer
-        ).find(
-          (candidate) =>
-            candidate.id === target.id && candidate.type === target.type
-        );
-        if (
-          !payer ||
-          payer.address.toLowerCase() !==
-            prepared.gasPayer.address.toLowerCase()
-        )
-          throw new Error('SMART_OPERATION_EXPIRED');
-        const guard = () => {
-          assertCurrent();
-          assertSynchronousEvmFeeGuard(options.assertBeforeSign);
-          assertSynchronousEvmFeeGuard(options.assertCurrentContext);
-        };
-        const quote = await ports.preparePayer(
-          request,
-          payer,
-          signal,
-          guard,
-          {
-            ...transactionMetadata,
-            ...(intent.kind === 'erc20-transfer'
-              ? { smartAccountToken: intent.token }
-              : intent.kind === 'nft-transfer'
-              ? { smartAccountNftStandard: intent.tokenStandard }
-              : {}),
-            smartAccountOperationHash: prepared.actionHash,
-          },
-          options.feeFunding,
-          transactionMetadata?.smartAccountExecution === true && options.assertPendingStateIncludesAssets !== true
-            ? options.assertAssetState : null,
-          (transactionMetadata?.smartAccountDeploymentPrefund === true || transactionMetadata?.smartAccountExecution === true)
-            ? (provider, hash, admission, signedRaw) => options.assertPendingState(provider, hash, admission, signedRaw)
-            : undefined,
-          options.assertPendingStateIncludesAssets,
-          options.smartAccountCancellation
-        ).catch((error: unknown) => {
-          if (payerBudget && transactionMetadata?.smartAccountDeploymentPrefund === true &&
-              error instanceof EvmTransferReadError && error.code === 'REVIEW_REQUIRED') {
-            guard();
-            throw new Error(SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED);
-          }
-          if (!(error instanceof EvmTransferReadError) || error.code !== 'UNAVAILABLE')
-            throw error;
-          guard();
-          // Any preceding funding receipt has settled before the execution
-          // quote. This payer transaction has not reached signing or dispatch.
-          throw new SmartAccountPayerQuoteUnavailable();
-        });
-        guard();
-        const funding = transactionMetadata?.smartAccountDeploymentPrefund === true;
-        if (payerBudget) {
-          assertSmartAccountPayerFee(quote, payerBudget, {
-            account: account.address, chainId, payer: payerBudget.address, purpose: funding ? 'fund' : 'submit',
-          }, SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED);
-        } else await reviewPayer(
-          {
-            transaction: quote.transaction,
-            maximumFeeUnits: quote.maximumFeeUnits,
-            coveredFeeUnits: quote.coveredFeeUnits,
-            maximumTotalUnits: quote.maximumTotalUnits,
-            purpose: funding
-              ? 'fund-account'
-              : 'submit-operation',
-          },
-          guard
-        );
-        if (transactionMetadata?.smartAccountExecution === true || transactionMetadata?.smartAccountDeploymentPrefund === true) {
-          if (options.assertPendingStateIncludesAssets !== true)
-            await pending.withReadPhase(phase => options.assertPendingState(phase.provider));
-        } else await pending.assertNonce(prepared.userOperation);
-        if (intent.kind === 'guardian-policy')
-          await ports.assertGuardianPolicy!(signal, guard);
-        await assertValidatorSwitch(guard);
-        guard();
-        let acknowledged: Promise<void> = Promise.resolve();
-        const hash = await quote.submit(guard, (hash) => {
-          onBroadcast(
-            hash,
-            transactionMetadata?.smartAccountExecution === true
-              ? 'submit-operation'
-              : 'fund-account'
-          );
-          acknowledged = Promise.resolve(options.onBroadcast?.({ hash }));
-          void acknowledged.catch(() => undefined);
-        }, { kind: 'transaction' });
-        await acknowledged;
-        guard();
-        return {
-          hash,
-          wait: async () => {
-            const receipt = await ports.waitForReceipt(
-              hash,
-              quote.transaction,
-              signal,
-              guard,
-              transactionMetadata?.smartAccountExecution === true
-                ? {
-                    operationHash: prepared.actionHash,
-                    operationNonce: prepared.userOperation.nonce,
-                    payer: quote.transaction.from,
-                  }
-                : undefined
-            );
-            if (funding) {
-              guard();
-              onFundingConfirmed(hash);
-            }
-            return receipt;
-          },
-        };
-      };
-      const submit = async () => {
-        const response = await submitSmartAccountOperation(
-          {
-            ...prepared,
-            accountId: account.id,
-            executionContextId: contextId,
-            signature,
-            waitForConfirmation:
-              intent.kind === 'deploy' ||
-              intent.kind === 'guardian-policy' ||
-              intent.kind === 'authenticator' || intent.kind === 'modules',
-          },
-          {
-            chainId,
-            provider,
-            pending,
-            async retainAuthorization(userOperation, payer, guard) {
-              guard();
-              if (!authorization || prepared !== issued) throw new Error('SMART_ACCOUNT_AUTHORIZATION_REQUIRED');
-              assertSmartAccountAuthorizationReceipt(authorization,{chainId,payer:payer.address,userOperation},guard);
-              return authorization;
-            },
-            assertExpectedExecutionContext: () => {
-              throw new Error('Unexpected dapp provenance');
-            },
-            assertSmartAccountExecutionContext: assertContext,
-            getExecutionContext: (id) => {
-              assertContext(id);
-              return {
-                accountId: account.id,
-                gasPrice: prepared.gasPrice,
-                ...(payerBudget ? { reviewedPayerBudget: payerBudget } : {}),
-                expectedErc20Transfers: prepared.expectedErc20Transfers,
-                userOperation: prepared.userOperation,
-                ...(cancellation ? {cancellation,replaceOuter:Boolean(cancellationPayer?.replaceOuter)} : {}),
-              };
-            },
-            getSmartAccountById: (id) => {
-              assertCurrent();
-              if (id !== account.id) throw new Error('SMART_OPERATION_EXPIRED');
-              return { account, metadata };
-            },
-            getWalletGasPayerAccount: (preferred, request, options) =>
-              selectSmartAccountGasPayer(
-                ports.wallet,
-                provider,
-                preferred,
-                request,
-                options
-              ),
-            getLocalNativeExecutionRecipients: () => [],
-            ensureDeploymentPrefund: (...args) =>
-              ensureSmartAccountDeploymentPrefund(provider, send, ...args),
-            sendTransaction: send,
-            invalidateMetadata: () => undefined,
-          },
-          assertCurrent
-        );
-        assertCurrent();
-        if (intent.kind === 'deploy') {
-          if ((await provider.getCode(account.address)) === '0x')
-            throw new Error('Smart account deployment not observed');
-          assertCurrent();
-          await ports.markDeployed(assertCurrent);
-        }
-        return response.hash;
-      };
-      return intent.kind === 'dapp-batch'
-        ? ports.submitBatch!(prepared, submit)
-        : submit();
+    async submit() {
+      throw Object.assign(new Error('Use a post-quantum Frame account to sign.'), {
+        transactionNotBroadcast: true,
+      });
     },
   });
 }

@@ -11,6 +11,8 @@ import {
   usePrivateZksysProfile,
   type PrivateFields,
 } from '../../wallet/usePrivateZksysProfile';
+import { frameActivity, framePaymentReview } from './framePaymentReview';
+
 const storeKey = 'privateZksysEncryptedAccount.v1';
 const read = async (k: string) =>
   (await chrome.storage.local.get(k))[k] as string | undefined;
@@ -60,6 +62,18 @@ export default function PrivateZksysProfile({
 }) {
   const { t } = useTranslation();
   const s = usePrivateZksysProfile(ports, onLock, storage);
+  const payment = s.review
+    ? framePaymentReview(
+        'kind' in s.review ? s.review.kind : '',
+        s.review.summary
+      )
+    : undefined;
+  const proposed = frameActivity(
+    s.review && 'intent' in s.review ? s.review.intent : undefined
+  );
+  const lookedUp = frameActivity(
+    'lookupIntent' in s ? s.lookupIntent : undefined
+  );
   const field = (key: keyof PrivateFields) => (
     <label key={key} className="block my-2">
       {privateLabels[key]}
@@ -86,7 +100,8 @@ export default function PrivateZksysProfile({
   );
   return (
     <section className="w-full break-all text-white">
-      <h2>{t('privatePayment.title')}</h2>
+      <h2>zkSYS Frames</h2>
+      <p>Private node preview</p>
       {!s.account ? (
         <>
           {field('password')}
@@ -102,7 +117,9 @@ export default function PrivateZksysProfile({
             <p>Legacy enrollment address {s.enrollmentSender}</p>
           )}
           {s.sender && (
-            <p>{t('privatePayment.sender', { sender: s.sender })}</p>
+            <p>
+              Receive to <code>{s.sender}</code>
+            </p>
           )}
           <details>
             <summary>{t('privatePayment.backup')}</summary>
@@ -123,11 +140,40 @@ export default function PrivateZksysProfile({
                   }
                 </p>
               )}
-              {Object.entries(s.review.summary).map(([k, v]) => (
-                <p key={k}>
-                  {k} {v}
-                </p>
-              ))}
+              {payment ? (
+                <>
+                  {!s.reviewedReplacement && (
+                    <p>{proposed?.title ?? payment.intent}</p>
+                  )}
+                  <dl className="space-y-2">
+                    {payment.primary.map(({ label, value }) => (
+                      <div key={label}>
+                        <dt>{label}</dt>
+                        <dd>{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <details className="my-2">
+                    <summary>Frame details</summary>
+                    <dl>
+                      {payment.details.map(({ label, value }) => (
+                        <div key={label}>
+                          <dt>{label}</dt>
+                          <dd>{value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </details>
+                </>
+              ) : (
+                Object.entries(s.review.summary).map(([key, value]) =>
+                  typeof value === 'string' || typeof value === 'number' ? (
+                    <p key={key}>
+                      {key} {value}
+                    </p>
+                  ) : null
+                )
+              )}
               {s.replacements.length ? (
                 <>
                   <p>
@@ -174,6 +220,7 @@ export default function PrivateZksysProfile({
               {s.replacementDraft && action('Back to payments', s.cancel)}
             </>
           )}
+          <h3>Activity</h3>
           {action('Refresh signed payments', () => void s.refresh())}
           {s.legacyId && (
             <div>
@@ -214,6 +261,30 @@ export default function PrivateZksysProfile({
                 )}
             </div>
           ))}
+          {lookedUp && (
+            <section>
+              <h4>
+                {lookedUp.title} · {lookedUp.status}
+              </h4>
+              <dl>
+                <div>
+                  <dt>From</dt>
+                  <dd>{lookedUp.sender}</dd>
+                </div>
+                <div>
+                  <dt>To</dt>
+                  <dd>{lookedUp.recipient}</dd>
+                </div>
+                <div>
+                  <dt>Amount (base units)</dt>
+                  <dd>{lookedUp.amount}</dd>
+                </div>
+              </dl>
+              {lookedUp.rotationConfirmed && (
+                <p>Account key rotation confirmed</p>
+              )}
+            </section>
+          )}
           {s.lookupResult && <output>{s.lookupResult}</output>}
           {s.receipt &&
             ('pending' in s.receipt ? (

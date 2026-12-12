@@ -1,5 +1,4 @@
 /** @jest-environment jsdom */
-import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 
@@ -10,12 +9,18 @@ import CreateAccount from './CreateAccount';
 const mockT = (key: string) => key;
 const mockEmitter = jest.fn();
 let mockLocation: any;
+let mockChainId: number;
+let mockKind: INetworkType;
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: mockT }),
 }));
 jest.mock('react-redux', () => ({
   useSelector: (select: any) =>
-    select({ vault: { activeNetwork: { kind: INetworkType.Ethereum } } }),
+    select({
+      vault: {
+        activeNetwork: { kind: mockKind, chainId: mockChainId },
+      },
+    }),
 }));
 jest.mock('react-router-dom', () => ({
   useNavigate: () => jest.fn(),
@@ -66,37 +71,21 @@ afterAll(() => {
 beforeEach(() => {
   mockEmitter.mockReset().mockResolvedValue({ address: 'synthetic-address' });
   mockLocation = { state: {} };
+  mockChainId = 57;
+  mockKind = INetworkType.Syscoin;
 });
 
-it.each([false, true])(
-  'names the optional account field through editing in smart-only mode=%s',
-  async (smartAccountOnly) => {
-    mockLocation = { state: { smartAccountOnly } };
-    render(<CreateAccount />);
-    const name = 'settings.label (settings.optional)';
-    const input = screen.getByRole('textbox', { name });
-    expect(input).toHaveAttribute('placeholder', name);
-    fireEvent.change(input, { target: { value: 'Travel account' } });
-    expect(input).toHaveAccessibleName(name);
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: smartAccountOnly
-          ? 'settings.createSmartAccount'
-          : 'buttons.create',
-      })
-    );
-    await waitFor(() => expect(mockEmitter).toHaveBeenCalledTimes(1));
-    expect(mockEmitter.mock.calls[0]).toEqual(
-      smartAccountOnly
-        ? [
-            ['wallet', 'createSmartAccount'],
-            [{ label: 'Travel account' }],
-            300000,
-          ]
-        : [['wallet', 'createAccount'], ['Travel account']]
-    );
-  }
-);
+it('keeps the optional name accessible when creating a native account', async () => {
+  render(<CreateAccount />);
+  const name = 'settings.label (settings.optional)';
+  const input = screen.getByRole('textbox', { name });
+  expect(input.getAttribute('placeholder')).toBe(name);
+  fireEvent.change(input, { target: { value: 'Travel account' } });
+  expect(screen.getByRole('textbox', { name })).toBe(input);
+  fireEvent.click(screen.getByRole('button', { name: 'buttons.create' }));
+  await waitFor(() => expect(mockEmitter).toHaveBeenCalledTimes(1));
+  expect(mockEmitter).toHaveBeenCalledWith(['wallet', 'createAccount'], ['Travel account']);
+});
 
 it('keeps the name optional when creating a normal account', async () => {
   render(<CreateAccount />);
@@ -106,4 +95,18 @@ it('keeps the name optional when creating a normal account', async () => {
     ['wallet', 'createAccount'],
     [undefined]
   );
+});
+
+it.each([
+  [5757, false], [5757, true], [57, false], [1, true], [8453, true],
+])('does not offer legacy creation on EVM chain %s (smart-only link: %s)', (chainId, smartAccountOnly) => {
+  mockKind = INetworkType.Ethereum;
+  mockChainId = chainId;
+  mockLocation = { state: { smartAccountOnly } };
+  render(<CreateAccount />);
+  expect(screen.getByRole('heading', { name: 'Frame accounts' })).toBeTruthy();
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'settings.createSmartAccount' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'buttons.create' })).toBeNull();
+  expect(mockEmitter).not.toHaveBeenCalled();
 });

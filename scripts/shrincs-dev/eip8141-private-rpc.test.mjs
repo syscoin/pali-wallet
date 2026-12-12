@@ -3,7 +3,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { pairPrivateFrameRpc } from '../../source/wallet/eip8141PrivateRpc.mjs';
+import {
+  pairPrivateFrameRpc,
+  privateFrameAccountProfile,
+} from '../../source/wallet/eip8141PrivateRpc.mjs';
+import {
+  NATIVE_ACCOUNT_FACTORY,
+  PRIVATE_SHRINCS_VERIFIER,
+} from '../../source/wallet/eip8141NativeAccount.mjs';
+import { decodeFrameTransaction } from '../../source/wallet/eip8141Frame.mjs';
+import { projectNativeFrameIntent } from '../../source/wallet/nativeFrameIntent.mjs';
 import { createFixtureSigner } from './development-signer.mjs';
 
 import {
@@ -91,6 +100,16 @@ test('private RPC obtains the deployment state, signs a reviewed spend and check
   );
   delete state.canonical;
   const prepared = await client.prepare(options);
+  const expectedAction = {
+    kind: 'native-transfer',
+    frameIndex: 4,
+    to: recipient,
+    value: '1',
+    data: '0x',
+    status: 'pending',
+  };
+  assert.deepEqual(prepared.review.intent.actions, [expectedAction]);
+  assert.equal(prepared.review.intent.deploymentStatus, 'pending');
   const signed = await prepared.authorize({
     approve: (review) =>
       review.action.target === recipient && review.nonce === 0n,
@@ -147,7 +166,47 @@ test('private RPC obtains the deployment state, signs a reviewed spend and check
     },
     transactions: [signed.id],
   });
-  assert.equal((await prepared.lookup(signed)).rotation, 1n);
+  const result = await prepared.lookup(signed);
+  assert.equal(result.rotation, 1n);
+  assert.deepEqual(result.intent.actions, [
+    { ...expectedAction, status: 'failed' },
+  ]);
+  assert.equal(result.intent.rotationStatus, 'success');
+  assert.equal(result.intent.deploymentStatus, 'success');
+  assert.equal(result.intent.status, 'failed');
+
+  const transaction = decodeFrameTransaction(signed.raw);
+  const projection = {
+    transaction,
+    account: prepared.review.sender,
+    receipt: state.receipt,
+    profile: {
+      chainId: 31337n,
+      verifier: PRIVATE_SHRINCS_VERIFIER,
+      factory: NATIVE_ACCOUNT_FACTORY,
+      creationCode: privateFrameAccountProfile.creationCode,
+    },
+  };
+  assert.equal(
+    projectNativeFrameIntent({ ...projection, account: recipient }).kind,
+    'unknown'
+  );
+  const badCode = { ...projection.profile, creationCode: '0x00' };
+  assert.equal(
+    projectNativeFrameIntent({ ...projection, profile: badCode }).kind,
+    'unknown'
+  );
+  const wrongReceipt = { ...state.receipt, transactionHash: genesis };
+  assert.equal(
+    projectNativeFrameIntent({ ...projection, receipt: wrongReceipt }).status,
+    'unknown'
+  );
+  state.receipt.transactionHash = genesis;
+  await assert.rejects(
+    prepared.lookup(signed),
+    /Unexpected private native transaction receipt/
+  );
+  state.receipt.transactionHash = signed.id;
   const saved = {
     genesis,
     id: signed.id,
@@ -165,10 +224,15 @@ test('private RPC obtains the deployment state, signs a reviewed spend and check
     receipt: stored,
     action,
     fee,
+    intent,
   } = await client.lookupSaved(JSON.parse(JSON.stringify(saved)));
   assert.equal(stored.transactionHash, signed.id);
   assert.equal(action, '0x0');
   assert.equal(fee, 9n);
+  assert.deepEqual(intent, result.intent);
+  state.raw = null;
+  assert.equal((await client.lookupSaved(saved)).intent.kind, 'unknown');
+  state.raw = signed.raw;
   state.receipt.frameFeePaid = '0xc';
   await assert.rejects(client.lookupSaved(saved), /gas price disagree/);
   state.receipt.frameFeePaid = '0x9';

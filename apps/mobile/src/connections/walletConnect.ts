@@ -1125,10 +1125,9 @@ export async function openWalletConnectTransport(options: {
           const key = `${binding.topic}:${checkedId(id)}`;
           const admitted = requests.get(key);
           if (!admitted || !matchesPending(binding, id, admitted) ||
-            !['wallet_prepareSmartAccount', 'wallet_changeAccount'].includes(admitted.wire.method) ||
+            admitted.wire.method !== 'wallet_changeAccount' ||
             !options.supportedMethods.includes(admitted.wire.method) ||
             !(/^(?:eip155:\d+|bip122:[0-9a-f]{32})$/.test(admitted.wire.chainId)) ||
-            admitted.wire.method === 'wallet_prepareSmartAccount' && !admitted.wire.chainId.startsWith('eip155:') ||
             typeof address !== 'string' || (admitted.wire.chainId.startsWith('eip155:') ? !/^0x[0-9a-fA-F]{40}$/.test(address) : !/^[A-Za-z0-9_-]{1,256}$/.test(address)) ||
             preparedAccountAttempts.has(admitted.wire) || updatingTopics.has(binding.topic)) return fail();
           expiresAt = admitted.wire.expiresAt;

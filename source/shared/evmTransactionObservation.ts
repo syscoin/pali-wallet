@@ -67,9 +67,12 @@ export function readEvmReceiptFeeUnits(
   const receipt = object(value);
   if (receipt.gasUsed === undefined || receipt.effectiveGasPrice === undefined)
     return null;
+  const type = receipt.type === undefined ? null : quantity(receipt.type);
+  // A Frame can pay from its zkSYS tank, and its effective price is
+  // rounded. Generic activity lacks the trusted deployment/asset context.
+  if (type === BigInt(6)) return null;
   let fee = quantity(receipt.gasUsed) * quantity(receipt.effectiveGasPrice);
-  const blobReceipt =
-    receipt.type !== undefined && quantity(receipt.type) === BigInt(3);
+  const blobReceipt = type === BigInt(3);
   if (
     blobReceipt ||
     receipt.blobGasUsed !== undefined ||

@@ -3,21 +3,14 @@ import { WalletBackHandler as BackHandler } from '../ui/WalletBackHandler';
 import { NativeAccountChangeReview } from './NativeAccountChangeReview';
 import type { NativePrivateAuthenticationScope } from '../custody/privateAuthentication';
 import { allowsPrivateAuthenticationInterruption } from './privateAuthenticationLifecycle';
-import { NativeInfrastructure as NativeInfrastructureScreen } from './NativeInfrastructure';
 import { PALI_RECOVERY_ALERTS_URL } from '../../../../source/shared/smartAccountLinks.ts';
 import { DEFAULT_GENERATED_PHRASE_WORD_COUNT, GENERATED_PHRASE_WORD_COUNTS, type GeneratedPhraseWordCount } from '../../../../source/shared/recoveryPhrase';
 import { getNativeGuardianRecoveryChoices } from '../smartAccount/guardianRecovery';
 import { NativeEncryptionReviewScreen } from './NativeEncryptionReview';
-import { NativeSlhDsaManagementScreen } from './NativeSlhDsaManagement';
-import { NativeSmartAccountModulesScreen } from './NativeSmartAccountModules';
 import { NativeSentryHub } from './NativeSentryHub';
 import { NativeSentryReview } from './NativeSentryReview';
-import { NativeSmartPreparationReview } from './NativeSmartPreparationReview';
 import { NativePsbtReview } from './NativePsbtReview';
-import { NativeSmartAccountSend } from './NativeSmartAccountSend';
 import { NativeSmartTransactionReviewScreen } from './NativeSmartTransactionReview';
-import { NativeSmartAccountOperationRoute } from './NativeSmartAccountOperation';
-import { NativeSmartAccountAuthenticator } from './NativeSmartAccountAuthenticator';
 import { findUtxoNetwork, supportsUtxoSoftwareCustody } from '../core/utxoNetworks';
 import { p2mrPaymentNetwork } from '../../../../source/utils/syscoinPsbtReview';
 import { isP2MRPaymentAddress, findWifAddressType, UTXO_IMPORT_LABELS, UTXO_IMPORT_TYPES, type UtxoImportAddressType } from '../core/utxoAddresses';
@@ -118,7 +111,7 @@ type NetworkReturn = Readonly<{ local: Controllers; origin: RootOrigin; sourceRe
 )>;
 type AccountNavigation = Readonly<{ local: Controllers; origin: RootOrigin; choice: NotificationChoice; sourceRevision: number; sourceCatalogueRevision: number }>;
 type RemovalScope = { local: Controllers; authority: CustodySnapshot; epoch: number; phase: 'reviewing' | 'working' | 'settled'; outcome?: RemovalScreenOutcome };
-type Stage = 'choose' | 'create' | 'import' | 'import-security' | 'backup-intro' | 'backup-auth' | 'words' | 'backup-complete' | 'backup-verify' | 'send' | 'accounts' | 'manage-hd' | 'networks' | 'security' | 'remove-wallet' | 'import-key' | 'recovery' | 'auto-lock' | 'connections' | 'ledger' | 'trezor' | 'smart-deploy' | 'smart-resume' | 'smart-authenticator' | 'slh-dsa' | 'smart-modules' | 'sentry-keys' | 'smart-infrastructure';
+type Stage = 'choose' | 'create' | 'import' | 'import-security' | 'backup-intro' | 'backup-auth' | 'words' | 'backup-complete' | 'backup-verify' | 'send' | 'accounts' | 'manage-hd' | 'networks' | 'security' | 'remove-wallet' | 'import-key' | 'recovery' | 'auto-lock' | 'connections' | 'ledger' | 'trezor' | 'sentry-keys';
 const INITIAL: CustodySnapshot = { phase: 'opening', revision: 0, presence: 'unknown', backup: 'unknown', account: null, error: null };
 const noBalanceSubscribe = () => () => undefined;
 const noBalanceSnapshot = () => null;
@@ -150,7 +143,7 @@ export type NativeWalletProps = { onExit(): void; accounts?: WatchWalletBridge; 
 
 function connectionsBlockNotificationNavigation(connections: NativeConnectionsSnapshot) {
   return (connections.status !== 'ready' && connections.status !== 'unavailable') || connections.proposals.length > 0 ||
-    !!connections.accountChangeReview || !!connections.preparationReview || !!connections.controlReview ||
+    !!connections.accountChangeReview || !!connections.controlReview ||
     !!connections.sentryReview || !!connections.psbtReview || !!connections.signingReview || !!connections.callsStatus;
 }
 
@@ -217,20 +210,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   const [networkView, setNetworkView] = useState<NativeNetworkView<EvmNetworkId> | null>(null);
   const [catalogue, setCatalogue] = useState<NativeWalletCatalogueSnapshot | null>(null);
   const [transferView, setTransferView] = useState<Controllers['transfers'] | null>(null);
-  const [openSmartSend, setOpenSmartSend] = useState<Controllers['openSmartAccountSend'] | null>(null);
-  const [openSmartCancellation, setOpenSmartCancellation] = useState<Controllers['openSmartAccountCancellation'] | null>(null);
-  const [canSignSmart, setCanSignSmart] = useState(false);
-  const [canManageSlh, setCanManageSlh] = useState(false);
-  const [canManageModules, setCanManageModules] = useState(false);
-  const [openSmartAccountModules, setOpenSmartAccountModules] = useState<Controllers['openSmartAccountModules'] | null>(null);
-  const [openSmartInfrastructure, setOpenSmartInfrastructure] = useState<Controllers['openSmartInfrastructure'] | null>(null);
-  const [openSlhDsaManagement, setOpenSlhDsaManagement] = useState<Controllers['openSlhDsaManagement'] | null>(null);
-  const [canUseWalletAuthenticator, setCanUseWalletAuthenticator] = useState(false);
-  const [openWalletAuthenticator, setOpenWalletAuthenticator] = useState<Controllers['openWalletAuthenticator'] | null>(null);
-  const [openSmartDeployment, setOpenSmartDeployment] = useState<Controllers['openSmartAccountDeployment'] | null>(null);
-  const [smartResumeId, setSmartResumeId] = useState<string | null>(null);
-  const [infrastructureResumeId, setInfrastructureResumeId] = useState<string | null>(null);
-  const [infrastructureReviewNext, setInfrastructureReviewNext] = useState(false);
   const [openUtxoSend, setOpenUtxoSend] = useState<Controllers['openUtxoSend'] | null>(null);
   const [tokenView, setTokenView] = useState<Controllers['tokens'] | null>(null);
   const [keyExportView, setKeyExportView] = useState<Controllers['keyExport'] | null>(null);
@@ -382,7 +361,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     guardianActivityHandoff.current = null;
     setRecoveryActivity(null); setResumeGuardianScope(null); setTransactionActivity(null);
     controllersRef.current?.keyExport.cancel(); controllersRef.current?.backup.cancel(); controllersRef.current?.authority.lock();
-    Keyboard.dismiss(); clearSecrets(); setSendDraft(null); setSmartResumeId(null); setInfrastructureResumeId(null); setInfrastructureReviewNext(false); if (!recoveryRef.current && !retainRemoval) setStage('choose'); setError('');
+    Keyboard.dismiss(); clearSecrets(); setSendDraft(null); if (!recoveryRef.current && !retainRemoval) setStage('choose'); setError('');
   }, [clearSecrets, controllersRef, permissionReturn]);
   const lockWallet = useCallback(() => {
     // Deliberate and idle locks survive reopening; background retirement does not.
@@ -421,34 +400,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     return publicSendContext(local.authority.getSnapshot(), local.authority.getCatalogue());
   };
   const sendContext = (origin: RootOrigin) => origin.publicDraft ? draftContext() : readyContext();
-  const openResumedSmartOperation = useCallback(async (assertView: () => void, signal: AbortSignal, authentication: NativePrivateAuthenticationScope) => {
-    if (AppState.currentState !== 'active') throw new Error('CANCELLED');
-    const local = controllersRef.current, origin = rootOrigin.current, id = smartResumeId;
-    const check = () => {
-      assertView();
-      if (!local || !id || !origin || origin.stage !== 'smart-resume' || signal.aborted ||
-          !mounted.current || controllersRef.current !== local || rootOrigin.current !== origin ||
-          epoch.current !== origin.epoch || (AppState.currentState !== 'active' && !allowsPrivateAuthenticationInterruption(authentication, AppState.currentState)) || readyContext()?.identity !== origin.identity)
-        throw new Error('CANCELLED');
-    };
-    check();
-    const operation = await local!.openResumedSmartAccountOperation(id!, signal, check, authentication);
-    try { check(); return operation; } catch (error) { await operation.dispose(); throw error; }
-  }, [readyContext, smartResumeId, controllersRef]);
-  const openResumedInfrastructure = useCallback(async (signal: AbortSignal, assertView: () => void, authentication: NativePrivateAuthenticationScope) => {
-    if (AppState.currentState !== 'active') throw new Error('CANCELLED');
-    const local = controllersRef.current, origin = rootOrigin.current, id = infrastructureResumeId;
-    const check = () => {
-      assertView();
-      if (!local || !id || !origin || origin.stage !== 'smart-infrastructure' || signal.aborted ||
-          !mounted.current || controllersRef.current !== local || rootOrigin.current !== origin ||
-          epoch.current !== origin.epoch || (AppState.currentState !== 'active' && !allowsPrivateAuthenticationInterruption(authentication, AppState.currentState)) || readyContext()?.identity !== origin.identity)
-        throw new Error('CANCELLED');
-    };
-    check();
-    const controller = await local!.openResumedSmartInfrastructure(id!, signal, check, authentication);
-    try { check(); return controller; } catch (error) { controller.dispose(); throw error; }
-  }, [readyContext, infrastructureResumeId, controllersRef]);
   const currentShellScope = () => {
     if (stage !== 'choose') return null;
     const local = controllersRef.current, state = local?.authority.getSnapshot(), saved = local?.authority.getCatalogue();
@@ -456,6 +407,10 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     return `${state.revision}:${saved.active.accountId}:${state.account.network}`;
   };
   const utxo = findUtxoNetwork(snapshot.account?.network, catalogue?.utxoNetworks);
+  // A saved EVM registration is not sufficient to authorize signing.
+  const framesRequired = !utxo && !!catalogue?.networks.some(
+    (network) => network.id === snapshot.account?.network
+  );
   const sendAvailable = sendBalance?.status === 'available' && sendBalance.units !== null && snapshot.account &&
     sameNativePortfolioAccount(sendBalance.account, { ...snapshot.account, revision: snapshot.revision })
     ? formatBaseUnits(sendBalance.units, utxo?.decimals ?? 18) : undefined;
@@ -520,11 +475,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
 
   const hasSigningAccount = selectedAccountType === 'HDAccount' || selectedAccountType === 'Imported' || selectedAccountType === 'Ledger' && !!ledgerConnection || selectedAccountType === 'Trezor' && !!trezorView;
   const canSign = !!snapshot.account && hasSigningAccount && nativeSigningEnabled(snapshot.account.network, catalogue?.networks);
-  const canReplaceSelectedSmart = !!snapshot.account && selectedAccountType === 'SmartAccount' && !!transferView &&
-    nativeSigningEnabled(snapshot.account.network, catalogue?.networks);
-  const canSendSmart = !!snapshot.account && selectedAccountType === 'SmartAccount' && !!openSmartSend && !!publicSource && !!balanceReader &&
-    canSignSmart &&
-    nativeSigningEnabled(snapshot.account.network, catalogue?.networks);
   const canSendUtxo = hasSigningAccount && !!openUtxoSend && !!utxo && supportsUtxoSoftwareCustody(utxo);
   const canSendSpt = canSendUtxo && !!utxo && supportsSptUtxoChain(utxo.chainId);
   const checkUtxoReplacement = useCallback(async (txid: string, assertCurrent: () => void) => {
@@ -700,17 +650,13 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     const current = custodyContext(owner, capturedCatalogue);
     if (stage !== 'choose' || AppState.currentState !== 'active' || !current) return;
     const origin = { tab: shell.tab, stage: next, ...current, epoch: epoch.current };
-    if (next === 'slh-dsa' && !local?.canManageSlhDsa()) return;
-    if (next === 'smart-modules' && !local?.canManageSmartAccountModules()) return;
-    if (next === 'smart-authenticator' && !local?.canUseWalletAuthenticator()) return;
     if (next === 'sentry-keys') {
       if (!local?.sentry.available()) return;
       setSentryScope(origin);
     }
     if (next === 'send') {
       if (!sendTarget || (sendTarget.kind === 'spt' ? !canSendSpt :
-        sendTarget.kind === 'utxo-replacement' ? !canSendUtxo : !canSign && !(canSendUtxo && sendTarget.kind === 'native' || canSendSmart && (sendTarget.kind === 'native' || sendTarget.kind === 'token' || sendTarget.kind === 'collectible') ||
-          canReplaceSelectedSmart && (sendTarget.kind === 'speed-up' || sendTarget.kind === 'cancel' || sendTarget.kind === 'cancel-saved')))) return;
+        sendTarget.kind === 'utxo-replacement' ? !canSendUtxo : !canSign && !(canSendUtxo && sendTarget.kind === 'native'))) return;
       const sender = owner?.account?.address.toLowerCase();
       const recipientPicker = sendTarget.kind === 'native' && canSign && local && sender &&
         capturedCatalogue?.accounts.some(({ address }) => address.toLowerCase() !== sender)
@@ -735,8 +681,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   const installPublicSendDraft = (target: PublicSendTarget, explicit = true) => {
     const local = controllersRef.current, current = draftContext();
     if (!local || !current || (target.kind === 'spt' ? !canSendSpt :
-      !canSign && !(canSendUtxo && (target.kind === 'native' || target.kind === 'utxo') ||
-        canSendSmart && (target.kind === 'native' || target.kind === 'token' || target.kind === 'collectible')))) return false;
+      !canSign && !(canSendUtxo && (target.kind === 'native' || target.kind === 'utxo')))) return false;
     if (explicit) onExplicitNavigation?.();
     cancelNotificationReturn();
     const origin: RootOrigin = { tab: shell.tab, stage: 'send', ...current, publicDraft: current, epoch: epoch.current };
@@ -1015,7 +960,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     if (AppState.currentState !== 'active' || !protectedScreen || busy ||
         snapshot.phase !== 'ready' || stage !== 'choose' || shell.immersive ||
         !connectionView || connectionSnapshot?.status !== 'ready' ||
-        connectionSnapshot.proposals.length || connectionSnapshot.accountChangeReview || connectionSnapshot.preparationReview || connectionSnapshot.controlReview || connectionSnapshot.sentryReview || connectionSnapshot.psbtReview || signingReview) return;
+        connectionSnapshot.proposals.length || connectionSnapshot.accountChangeReview || connectionSnapshot.controlReview || connectionSnapshot.sentryReview || connectionSnapshot.psbtReview || signingReview) return;
     const current = readyContext();
     if (!current) return;
     const capturedEpoch = epoch.current;
@@ -1026,7 +971,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       const scanCurrent = scanIntentExpiresAt !== null && scanIntentExpiresAt > Date.now();
       if ((!linkCurrent && !scanCurrent) || !active || !mounted.current || rootOrigin.current || epoch.current !== capturedEpoch ||
           AppState.currentState !== 'active' || readyContext()?.context !== current.context ||
-          connections.status !== 'ready' || connections.proposals.length || connections.accountChangeReview || connections.preparationReview || connections.controlReview || connections.sentryReview || connections.psbtReview || connections.signingReview) return;
+          connections.status !== 'ready' || connections.proposals.length || connections.accountChangeReview || connections.controlReview || connections.sentryReview || connections.psbtReview || connections.signingReview) return;
       rootOrigin.current = { tab: shell.tab, stage: 'connections', ...current, epoch: capturedEpoch };
       setStage('connections');
     });
@@ -1036,12 +981,8 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   const clearStage = () => {
     networkReturnOwner.current = null; setNetworkReturn(null); setReceiveContinuation(undefined);
     rootOrigin.current = null;
-    if (stage === 'smart-infrastructure' || stage === 'smart-deploy' || stage === 'smart-resume' || stage === 'smart-authenticator' || stage === 'slh-dsa' || stage === 'smart-modules' || stage === 'send' && selectedAccountType === 'SmartAccount') setCatalogue(controllersRef.current?.authority.getCatalogue() ?? null);
-    const local = controllersRef.current;
-    setCanSignSmart(local?.canSignSmartAccount() === true); setCanManageSlh(local?.canManageSlhDsa() === true); setCanManageModules(local?.canManageSmartAccountModules() === true);
-    setCanUseWalletAuthenticator(local?.canUseWalletAuthenticator() === true);
     setSendDraft(null);
-    setSmartResumeId(null); setInfrastructureResumeId(null); setInfrastructureReviewNext(false);
+
     setSentryScope(null);
     setStage('choose');
   };
@@ -1087,11 +1028,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   const sendTarget = stage === 'send' && sendDraft &&
     sendDraft.origin.context === (sendDraft.origin.publicDraft ? publicSendContext(snapshot, catalogue) : custodyContext(snapshot, catalogue))?.context
     ? sendDraft.target : undefined;
-  const canReplaceSmart = selectedAccountType === 'SmartAccount' && (sendTarget?.kind === 'speed-up' || sendTarget?.kind === 'cancel' || sendTarget?.kind === 'cancel-saved');
-  const openSelectedSmartCancellation = useCallback((assertCurrent: () => void, signal: AbortSignal, authentication: NativePrivateAuthenticationScope) => {
-    if (!openSmartCancellation || !sendTarget || sendTarget.kind !== 'cancel' && sendTarget.kind !== 'cancel-saved') throw Error('CANCELLED');
-    return openSmartCancellation(sendTarget.reference ?? { originalHash: sendTarget.hash }, assertCurrent, signal, authentication);
-  }, [openSmartCancellation, sendTarget]);
   const completedOrigin = rootOrigin.current;
   const viewCompletedTransaction = (hash: string) => {
     const context = readyContext();
@@ -1110,80 +1046,19 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     accountNavigation.current = null; setPortfolioSend(null); setPortfolioDetail(null);
     setControllerOwner(null);
     setSentry(null); setSentryScope(null);
-    if (rootOrigin.current?.stage === 'send' || rootOrigin.current?.stage === 'smart-resume') {
+    if (rootOrigin.current?.stage === 'send') {
       rootOrigin.current = null;
       setSendDraft(null);
-      setStage((current) => current === 'send' || current === 'smart-resume' ? 'choose' : current);
+      setStage((current) => current === 'send' ? 'choose' : current);
     }
     setCanRemoveWallet(false); setAuthenticationStatus(null); setCredentialPresent(null);
-    setCanSignSmart(false); setCanManageSlh(false); setOpenSlhDsaManagement(null); setCanManageModules(false); setOpenSmartAccountModules(null); setOpenSmartInfrastructure(null);
-    setCanUseWalletAuthenticator(false); setOpenWalletAuthenticator(null); setSmartResumeId(null); setInfrastructureResumeId(null); setInfrastructureReviewNext(false);
     setPublicSource(null); setBalanceReader(null); setRecipientResolver(undefined); setReadGuardianRecovery(null); setOpenGuardianPolicy(null); setInspectGuardianRemoval(null); setGuardianRecoveryController(null); setRecoveryActivity(null); setResumeGuardianScope(null); setAccountView(null); setTrezorView(null); setLedgerView(null); setLedgerConnection(null); setConnectionView(null); setConnectionSnapshot(null); setSigningReview(null); setNetworkView(null);
-    setTransactionActivity(null); setSaveIdle(null); setCatalogue(null); setTransferView(null); setOpenUtxoSend(null); setOpenSmartDeployment(null); setOpenSmartSend(null); setOpenSmartCancellation(null); setTokenView(null); setKeyExportView(null); setActivityView(null); setUtxoActivityView(null);
+    setTransactionActivity(null); setSaveIdle(null); setCatalogue(null); setTransferView(null); setOpenUtxoSend(null); setTokenView(null); setKeyExportView(null); setActivityView(null); setUtxoActivityView(null);
     bridge.current?.onNativeCatalogue(null);
   }, [controllersRef]);
   const attach = useCallback((local: Controllers) => {
     detachSubscriptions.current(); controllersRef.current = local;
     setCanRemoveWallet(!!local.removal);
-    setOpenSlhDsaManagement(() => async (signal: AbortSignal, assertView: () => void, authentication: NativePrivateAuthenticationScope) => {
-      if (AppState.currentState !== 'active') throw new Error('CANCELLED');
-      const origin = rootOrigin.current, address = local.authority.getSnapshot().account?.address;
-      const check = () => {
-        assertView();
-        if (!origin || origin.stage !== 'slh-dsa' || !address || !mounted.current || controllersRef.current !== local ||
-            rootOrigin.current !== origin || epoch.current !== origin.epoch || (AppState.currentState !== 'active' && !allowsPrivateAuthenticationInterruption(authentication, AppState.currentState)) ||
-            readyContext()?.identity !== origin.identity || local.authority.getSnapshot().account?.address !== address)
-          throw new Error('CANCELLED');
-      };
-      check(); const manager = await local.openSlhDsaManagement(signal, check, authentication); check(); return manager;
-    });
-    setOpenSmartInfrastructure(() => async (signal: AbortSignal, assertView: () => void, authentication: NativePrivateAuthenticationScope) => {
-      if (AppState.currentState !== 'active') throw new Error('CANCELLED');
-      const origin = rootOrigin.current, address = local.authority.getSnapshot().account?.address;
-      const check = () => {
-        assertView();
-        if (!origin || origin.stage !== 'smart-infrastructure' || !address || !mounted.current || controllersRef.current !== local ||
-            rootOrigin.current !== origin || epoch.current !== origin.epoch || (AppState.currentState !== 'active' && !allowsPrivateAuthenticationInterruption(authentication, AppState.currentState)) ||
-            readyContext()?.identity !== origin.identity || local.authority.getSnapshot().account?.address !== address)
-          throw new Error('CANCELLED');
-      };
-      check(); const manager = await local.openSmartInfrastructure(signal, check, authentication);
-      try { check(); return manager; } catch (error) { manager.dispose(); throw error; }
-    });
-    setOpenSmartAccountModules(() => async (signal: AbortSignal, assertView: () => void, authentication: NativePrivateAuthenticationScope) => {
-      if (AppState.currentState !== 'active') throw new Error('CANCELLED');
-      const origin = rootOrigin.current, address = local.authority.getSnapshot().account?.address;
-      const check = () => {
-        assertView();
-        if (!origin || origin.stage !== 'smart-modules' || !address || !mounted.current || controllersRef.current !== local ||
-            rootOrigin.current !== origin || epoch.current !== origin.epoch || (AppState.currentState !== 'active' && !allowsPrivateAuthenticationInterruption(authentication, AppState.currentState)) ||
-            readyContext()?.identity !== origin.identity || local.authority.getSnapshot().account?.address !== address)
-          throw new Error('CANCELLED');
-      };
-      check(); const manager = await local.openSmartAccountModules(signal, check, authentication); check(); return manager;
-    });
-    setOpenWalletAuthenticator(() => async (signal: AbortSignal, assertView: () => void, authentication: NativePrivateAuthenticationScope) => {
-      if (AppState.currentState !== 'active') throw new Error('CANCELLED');
-      const origin = rootOrigin.current;
-      const address = local.authority.getSnapshot().account?.address;
-      const check = () => {
-        assertView();
-        if (!origin || origin.stage !== 'smart-authenticator' || !address ||
-            !mounted.current || controllersRef.current !== local || rootOrigin.current !== origin ||
-            epoch.current !== origin.epoch || (AppState.currentState !== 'active' && !allowsPrivateAuthenticationInterruption(authentication, AppState.currentState)) ||
-            readyContext()?.identity !== origin.identity || local.authority.getSnapshot().account?.address !== address)
-          throw new Error('CANCELLED');
-      };
-      check();
-      const operation = await local.openWalletAuthenticator(signal, check, authentication);
-      try {
-        check();
-        return operation;
-      } catch (error) {
-        await operation.dispose().catch(() => undefined);
-        throw error;
-      }
-    });
     setReadGuardianRecovery(() => (signal: AbortSignal, assertView: () => void) => {
       const capturedEpoch = epoch.current;
       return local.readGuardianRecovery(signal, () => {
@@ -1204,8 +1079,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       if (!mounted.current || controllersRef.current !== local) return;
       setControllerOwner(local);
       setGuardianEpoch(epoch.current);
-      setCanSignSmart(local.canSignSmartAccount()); setCanManageSlh(local.canManageSlhDsa()); setCanManageModules(local.canManageSmartAccountModules());
-      setCanUseWalletAuthenticator(local.canUseWalletAuthenticator());
       {
         void local.authority.getAuthenticationStatus().then((status) => {
           if (mounted.current && controllersRef.current === local && local.authority.getSnapshot() === state) {
@@ -1217,8 +1090,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
         });
       }
       setSentry(local.sentry);
-      setSnapshot(state); setPublicSource(publicView); setBalanceReader(local.balanceReader); setRecipientResolver(local.recipientResolver); setConnectionView(local.connections); setTransferView(local.transfers); setOpenUtxoSend(() => local.openUtxoSend); setOpenSmartDeployment(() => local.openSmartAccountDeployment); setOpenSmartSend(() => local.openSmartAccountSend); setTokenView(local.tokens); setActivityView(local.activity); setUtxoActivityView(local.utxoActivity); setKeyExportView(local.keyExport); setNetworkView(networks);
-      setOpenSmartCancellation(() => local.openSmartAccountCancellation);
+      setSnapshot(state); setPublicSource(publicView); setBalanceReader(local.balanceReader); setRecipientResolver(local.recipientResolver); setConnectionView(local.connections); setTransferView(local.transfers); setOpenUtxoSend(() => local.openUtxoSend); setTokenView(local.tokens); setActivityView(local.activity); setUtxoActivityView(local.utxoActivity); setKeyExportView(local.keyExport); setNetworkView(networks);
       setAccountActivity(allActivity);
       setGuardianRecoveryController({
         hasIntent: () => local.guardianRecovery.hasIntent(),
@@ -1252,11 +1124,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       const nextCatalogue = local.authority.getCatalogue();
       setCatalogue(nextCatalogue); bridge.current?.onNativeCatalogue(nextCatalogue);
       const origin = rootOrigin.current;
-      if ((origin?.stage === 'smart-infrastructure' || origin?.stage === 'smart-authenticator' || origin?.stage === 'slh-dsa' || origin?.stage === 'smart-modules' || origin?.stage === 'smart-resume') && origin.identity !== custodyContext(state, nextCatalogue)?.identity) {
-        rootOrigin.current = null;
-        setSmartResumeId(null); setInfrastructureResumeId(null); setInfrastructureReviewNext(false);
-        setStage((current) => current === 'smart-infrastructure' || current === 'smart-authenticator' || current === 'slh-dsa' || current === 'smart-modules' || current === 'smart-resume' ? 'choose' : current);
-      }
       if (origin?.stage === 'sentry-keys' && origin.context !== custodyContext(state, nextCatalogue)?.context) {
         rootOrigin.current = null; setSentryScope(null);
         setStage((current) => current === 'sentry-keys' ? 'choose' : current);
@@ -1362,7 +1229,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
         return true;
       }
       // Full-screen leaf flows own their Back behavior regardless of listener order.
-      if (snapshot.phase === 'ready' && (stage === 'choose' || stage === 'connections') && (signingReview || connectionSnapshot?.accountChangeReview || connectionSnapshot?.preparationReview || connectionSnapshot?.controlReview || connectionSnapshot?.sentryReview || connectionSnapshot?.psbtReview)) return false;
+      if (snapshot.phase === 'ready' && (stage === 'choose' || stage === 'connections') && (signingReview || connectionSnapshot?.accountChangeReview || connectionSnapshot?.controlReview || connectionSnapshot?.sentryReview || connectionSnapshot?.psbtReview)) return false;
       if (stage === 'connections' && snapshot.phase === 'ready') {
         if (stage === 'connections') {
           scanFinished();
@@ -1370,7 +1237,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
         }
         closeStage(); return true;
       }
-      if ((stage === 'smart-infrastructure' || stage === 'smart-authenticator' || stage === 'slh-dsa' || stage === 'smart-modules' || stage === 'smart-deploy' || stage === 'smart-resume' || stage === 'send' && canSendSmart) && snapshot.phase === 'ready') return false;
       if (sentryRoute || stage === 'recovery' || stage === 'remove-wallet' || stage === 'auto-lock' ||
           stage === 'accounts' && accounts && snapshot.phase !== 'authenticating' ||
           stage === 'trezor' && trezorView && ['ready', 'authenticating'].includes(snapshot.phase) ||
@@ -1378,7 +1244,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
           stage === 'manage-hd' && accountView && ['ready', 'authenticating'].includes(snapshot.phase) ||
           stage === 'networks' && networkView && ['ready', 'authenticating'].includes(snapshot.phase) ||
           stage === 'security' && snapshot.phase === 'ready' && catalogue && snapshot.account && keyExportView ||
-          stage === 'send' && snapshot.phase === 'ready' && (transferView && canSign || canSendUtxo || canSendSmart) ||
+          stage === 'send' && snapshot.phase === 'ready' && (transferView && canSign || canSendUtxo) ||
           stage === 'import-key' && importScope && ['ready', 'authenticating'].includes(snapshot.phase) &&
             (snapshot.revision === importScope.contextRevision || importActiveToken === importScope.token && snapshot.revision === importScope.contextRevision + 1)) return false;
       if (snapshot.phase === 'ready' && stage === 'choose') shell.goBack(); else exit();
@@ -1673,7 +1539,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   };
   const recoveryNotice = recoveryOutcome && <Notice title={recoveryOutcome.kind === 'success' ? t("mobile.walletViews.walletRestored") : recoveryOutcome.kind === 'uncertain' ? t("mobile.walletViews.checkYourWallet") : t("mobile.walletViews.recoveryUpdate")} body={recoveryOutcomeText(recoveryOutcome, t) + (recoveryOutcome.cleanupFailed ? " " + t("mobile.walletViews.theWalletCouldNotBeReopenedCloseAndReopenPaliToUnlock") : '')} tone={recoveryOutcome.kind === 'success' ? undefined : 'amber'} />;
   const smartMetadataScope = !updatePhase && !locked && stage === 'choose' && shell.tab === 'wallet' && snapshot.phase === 'ready' &&
-    selectedCatalogueAccount?.smartAccount && !signingReview && !connectionSnapshot?.accountChangeReview && !connectionSnapshot?.preparationReview &&
+    selectedCatalogueAccount?.smartAccount && !signingReview && !connectionSnapshot?.accountChangeReview &&
     !connectionSnapshot?.psbtReview && !connectionSnapshot?.sentryReview && !connectionSnapshot?.controlReview && !connectionSnapshot?.callsStatus
     ? JSON.stringify([selectedCatalogueAccount.id, snapshot.account?.address, snapshot.account?.network,
       catalogue?.networks.find(network => network.id === snapshot.account?.network)]) : null;
@@ -1707,8 +1573,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
         checkRequest();
         const state = local.authority.getSnapshot(), saved = local.authority.getCatalogue();
         setCatalogue(saved);
-        setCanSignSmart(local.canSignSmartAccount()); setCanManageSlh(local.canManageSlhDsa());
-        setCanManageModules(local.canManageSmartAccountModules()); setCanUseWalletAuthenticator(local.canUseWalletAuthenticator());
         if (preserveDetail && detail?.owner === local && detail.detail.accountId === saved?.active.accountId && detail.detail.networkId === state.account?.network) {
           detail = { ...detail, context: `${state.revision}:${saved.active.accountId}:${state.account.network}` };
           latestPortfolioDetail.current = detail;
@@ -1835,8 +1699,6 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   }
   if ((stage === 'choose' || stage === 'connections') && snapshot.phase === 'ready' && connectionSnapshot?.accountChangeReview && connectionView)
     return <NativeAccountChangeReview key={connectionSnapshot.accountChangeReview.id} review={connectionSnapshot.accountChangeReview} controller={connectionView} onUnavailable={() => openStage('connections', undefined, false)} />;
-  if ((stage === 'choose' || stage === 'connections') && snapshot.phase === 'ready' && connectionSnapshot?.preparationReview && connectionView)
-    return <NativeSmartPreparationReview key={connectionSnapshot.preparationReview.id} review={connectionSnapshot.preparationReview} controller={connectionView} />;
   if ((stage === 'choose' || stage === 'connections') && snapshot.phase === 'ready' && connectionSnapshot?.psbtReview && connectionView)
     return <NativePsbtReview key={connectionSnapshot.psbtReview.id} review={connectionSnapshot.psbtReview} p2mrAccount={selectedAccountType === 'Imported' && !!utxo && isP2MRPaymentAddress(connectionSnapshot.psbtReview.address, utxo)} controller={connectionView} ledgerConnection={selectedAccountType === 'Ledger' ? ledgerConnection ?? undefined : undefined} />;
   if ((stage === 'choose' || stage === 'connections') && snapshot.phase === 'ready' && connectionSnapshot?.sentryReview && connectionView)
@@ -1915,19 +1777,8 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
             rootOrigin.current === origin && notificationView.current.stage === 'trezor' && AppState.currentState === 'active') clearStage();
         return;
       }
-      if (intent.kind === 'infrastructure') {
-        if (captured.accounts.find(account => account.id === intent.accountId)?.type !== 'Trezor') throw new Error('CANCELLED');
-        rootOrigin.current = {tab: shell.tab, stage: 'smart-infrastructure', ...current, epoch: epoch.current};
-        setInfrastructureResumeId(intent.id);
-        setStage('smart-infrastructure');
-        return;
-      }
-      if (intent.kind === 'smart-operation') {
-        rootOrigin.current = {tab: shell.tab, stage: 'smart-resume', ...current, epoch: epoch.current};
-        setSmartResumeId(intent.id);
-        setStage('smart-resume');
-        return;
-      }
+      // This wallet never resumes an unreleased ERC-4337 operation.
+      if (intent.kind === 'infrastructure' || intent.kind === 'smart-operation') throw new Error('UNSUPPORTED');
       const resume = trezorResumeDraft(intent);
       const target: SendTarget = resume.kind === 'utxo' ? { kind: 'utxo', asset: resume.asset }
         : resume.kind === 'utxo-replacement' ? { kind: 'utxo-replacement', replacement: resume.replacement }
@@ -1947,7 +1798,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       rootOrigin.current = null; setStage('choose');
     }} />;
   if (stage === 'manage-hd' && accountView && ['ready', 'authenticating'].includes(snapshot.phase))
-    return <NativeAccounts controller={accountView} freshRegtest={!!utxo && p2mrPaymentNetwork(utxo)==='regtest'} p2mrAvailable={!!utxo && !!p2mrPaymentNetwork(utxo)} networkLabel={utxo?.name} onTrezor={trezorView ? () => { trezorVisit.current = {}; setStage('trezor'); } : undefined} onLedger={ledgerView ? () => setStage('ledger') : undefined} onImport={canSign || canSendUtxo ? openImport : undefined} onBack={() => setStage(accounts ? 'accounts' : 'choose')} />;
+    return <NativeAccounts controller={accountView} framesRequired={framesRequired} freshRegtest={!!utxo && p2mrPaymentNetwork(utxo)==='regtest'} p2mrAvailable={!!utxo && !!p2mrPaymentNetwork(utxo)} networkLabel={utxo?.name} onTrezor={trezorView ? () => { trezorVisit.current = {}; setStage('trezor'); } : undefined} onLedger={ledgerView ? () => setStage('ledger') : undefined} onImport={canSign || canSendUtxo ? openImport : undefined} onBack={() => setStage(accounts ? 'accounts' : 'choose')} />;
   if (stage === 'import-key' && importScope && ['ready', 'authenticating'].includes(snapshot.phase) &&
       (snapshot.revision === importScope.contextRevision || importActiveToken === importScope.token && snapshot.revision === importScope.contextRevision + 1))
     return <NativeImport key={`${importScope.token}:${importScope.contextRevision}:${importScope.catalogueRevision}`} imports={importScope.imports} contextRevision={importScope.contextRevision} catalogueRevision={importScope.catalogueRevision}
@@ -2043,32 +1894,13 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       <Text style={[styles.muted, s.backupCompleteBody]}>{t("mobile.walletViews.keepYourRecoveryPhrasePrivateAndOffline")}</Text>
     </View>;
   }
-  else if (snapshot.phase === 'ready' && stage === 'slh-dsa' && openSlhDsaManagement) return <NativeSlhDsaManagementScreen ledgerConnection={ledgerConnection ?? undefined} open={openSlhDsaManagement} onBack={closeStage} />;
-  else if (snapshot.phase === 'ready' && stage === 'smart-infrastructure' && openSmartInfrastructure) return <NativeInfrastructureScreen mode={infrastructureResumeId ? {kind:'suite-resume',id:infrastructureResumeId,onContinue:() => {setInfrastructureResumeId(null); setInfrastructureReviewNext(true);}} : {kind:'new',reviewNext:infrastructureReviewNext}} ledgerConnection={selectedAccountType === 'Ledger' ? ledgerConnection ?? undefined : undefined} open={infrastructureResumeId ? openResumedInfrastructure : openSmartInfrastructure} onBack={closeStage} />;
-  else if (snapshot.phase === 'ready' && stage === 'smart-modules' && openSmartAccountModules) return <NativeSmartAccountModulesScreen ledgerConnection={ledgerConnection ?? undefined} open={openSmartAccountModules} onBack={closeStage} />;
-  else if (snapshot.phase === 'ready' && stage === 'smart-authenticator' && openWalletAuthenticator) return <NativeSmartAccountAuthenticator ledgerConnection={ledgerConnection ?? undefined}
-    open={openWalletAuthenticator} onBack={closeStage} />;
-  else if (snapshot.phase === 'ready' && stage === 'smart-deploy' && openSmartDeployment) return <NativeSmartAccountOperationRoute ledgerConnection={ledgerConnection ?? undefined}
-    open={openSmartDeployment} onBack={closeStage} onViewTransaction={viewCompletedTransaction} />;
-  else if (snapshot.phase === 'ready' && stage === 'smart-resume' && smartResumeId) return <NativeSmartAccountOperationRoute ledgerConnection={ledgerConnection ?? undefined}
-    key={smartResumeId} open={openResumedSmartOperation} onBack={closeStage} onViewTransaction={viewCompletedTransaction} />;
-  else if (snapshot.phase === 'ready' && canReplaceSmart && openSmartCancellation && (sendTarget?.kind === 'cancel' || sendTarget?.kind === 'cancel-saved'))
-    return <NativeSmartAccountOperationRoute key={sendTarget.hash} ledgerConnection={ledgerConnection ?? undefined}
-      open={openSelectedSmartCancellation} onBack={closeStage} onViewTransaction={viewCompletedTransaction} />;
-  else if (snapshot.phase === 'ready' && (sendTarget?.kind === 'native' || sendTarget?.kind === 'token' || sendTarget?.kind === 'collectible') && canSendSmart && openSmartSend && snapshot.account && publicSource && balanceReader && transferView)
-    return <NativeSmartAccountSend key={sendTarget.kind === 'token' ? sendTarget.token.contractAddress : sendTarget.kind}
-      feeRecommendations={signal => transferView.feeRecommendations(signal)}
-      assetChoices={accountPortfolio?.cachedAssets(snapshot.account.network)?.tokens} availableNative={sendAvailable} nativeBalance={sendBalance}
-      initialRecipient={sendDraft?.form?.kind === 'evm' ? sendDraft.form.recipient : undefined}
-      onChangeAsset={sendTarget.kind === 'native' || sendTarget.kind === 'token' ? changeSendAsset : undefined}
-      ledgerConnection={ledgerConnection ?? undefined} recipientResolver={recipientResolver} account={{ ...snapshot.account, revision: snapshot.revision }} source={publicSource} reader={balanceReader} tokenView={tokenView ?? undefined} token={sendTarget.kind === 'token' ? sendTarget.token : undefined} collectible={sendTarget.kind === 'collectible' ? sendTarget.collectible : undefined} open={openSmartSend} context={getNativeSendContext(snapshot.account.network, catalogue?.networks)} accountLabel={accountLabel} onBack={closeStage} onViewTransaction={viewCompletedTransaction} />;
-  else if (snapshot.phase === 'ready' && sendTarget && sendTarget.kind !== 'spt' && sendTarget.kind !== 'utxo' && sendTarget.kind !== 'utxo-replacement' && (canSign || canReplaceSmart) && transferView && snapshot.account) return <NativeSend availableAmount={sendAvailable} recipientResolver={recipientResolver} key={`${sendDraft?.resumeId ?? ''}:${sendTarget.kind === 'token' ? sendTarget.token.contractAddress : sendTarget.kind}`}
+  else if (snapshot.phase === 'ready' && sendTarget && sendTarget.kind !== 'spt' && sendTarget.kind !== 'utxo' && sendTarget.kind !== 'utxo-replacement' && (canSign) && transferView && snapshot.account) return <NativeSend availableAmount={sendAvailable} recipientResolver={recipientResolver} key={`${sendDraft?.resumeId ?? ''}:${sendTarget.kind === 'token' ? sendTarget.token.contractAddress : sendTarget.kind}`}
     assetChoices={accountPortfolio?.cachedAssets(snapshot.account.network)?.tokens}
     onChangeAsset={sendTarget.kind === 'native' || sendTarget.kind === 'token' ? changeSendAsset : undefined}
-    beforeClose={selectedAccountType === 'Trezor' || canReplaceSmart ? trezorView?.cancel : undefined}
+    beforeClose={selectedAccountType === 'Trezor' ? trezorView?.cancel : undefined}
     initialDraft={sendDraft?.form?.kind === 'evm' ? sendDraft.form : sendDraft?.resume && sendDraft.resume.kind !== 'utxo' && sendDraft.resume.kind !== 'utxo-replacement' ? sendDraft.resume.draft : undefined} draftNotice={sendDraft?.notice}
     account={{ ...snapshot.account, revision: snapshot.revision }}
-    ledgerConnection={selectedAccountType === 'Ledger' || canReplaceSmart ? ledgerConnection ?? undefined : undefined}
+    ledgerConnection={selectedAccountType === 'Ledger' ? ledgerConnection ?? undefined : undefined}
     tokenView={tokenView ?? undefined}
     controller={transferView} context={getNativeSendContext(snapshot.account.network, catalogue?.networks)}
     recipientPicker={sendDraft?.recipientPicker}
@@ -2104,17 +1936,13 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     hardwareRequest={trezorView ? <NativeTrezorResumeNotice controller={trezorView} onResume={() => openStage('trezor')} /> : undefined}
     smartAccount={selectedCatalogueAccount?.smartAccount}
     onRefreshSmartAccount={selectedCatalogueAccount?.smartAccount ? refreshVisibleSmartAccount : undefined}
-    onManageSmartAccountModules={selectedCatalogueAccount?.smartAccount?.isDeployed && canManageModules && openSmartAccountModules ? () => openStage('smart-modules') : undefined}
-    onManageSlhDsa={canManageSlh && openSlhDsaManagement ? () => openStage('slh-dsa') : undefined}
-    onUseWalletAuthenticator={canUseWalletAuthenticator && openWalletAuthenticator ? () => openStage('smart-authenticator') : undefined}
-    onDeploySmartAccount={selectedCatalogueAccount?.smartAccount && !selectedCatalogueAccount.smartAccount.isDeployed && openSmartDeployment ? () => openStage('smart-deploy') : undefined}
     reader={balanceReader ?? undefined}
     tokenView={tokenView ?? undefined}
     source={publicSource} accountLabel={accountLabel} onManageAccounts={accounts || accountView ? onAccounts : undefined} onExit={exit} onLock={lockWallet}
-    onSend={canSign || canSendUtxo || canSendSmart ? () => openSendDraft({ kind: 'native' }) : undefined}
+    onSend={canSign || canSendUtxo ? () => openSendDraft({ kind: 'native' }) : undefined}
     onSendSpt={canSendSpt ? asset => openSendDraft({ kind: 'spt', asset, maximumAmount: formatBaseUnits(sptBalanceTotalUnits(asset), asset.decimals) }) : undefined}
-    onSendToken={canSign || canSendSmart ? (token) => openSendDraft({ kind: 'token', token }) : undefined}
-    onSendCollectible={canSign || canSendSmart ? (collectible) => openSendDraft({ kind: 'collectible', collectible }) : undefined}
+    onSendToken={canSign ? (token) => openSendDraft({ kind: 'token', token }) : undefined}
+    onSendCollectible={canSign ? (collectible) => openSendDraft({ kind: 'collectible', collectible }) : undefined}
     onManageNetworks={networkView ? () => openStage('networks') : undefined}
     onChangeReceiveNetwork={networkView ? openReceiveNetwork : undefined} initialReceive={receiveContinuation} onReceiveIntentConsumed={consumePortfolioReceiveIntent}
     onViewRecovery={() => openStage('backup-intro')} onBackup={() => openStage('backup-intro')} onSecurity={() => openStage('security')}
@@ -2136,13 +1964,13 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       ? <AllNetworksActivity controller={accountActivity} accountLabel={accountLabel} navigation={shell.navigation}
           initialTarget={activityTarget ? { networkId: snapshot.account!.network, hash: activityTarget.hash } : undefined}
           onInitialTargetOpened={consumeActivityTarget}
-          onAction={canSign || canReplaceSelectedSmart ? openAccountActivityAction : undefined} />
+          onAction={canSign ? openAccountActivityAction : undefined} />
       : activityView && !utxo
       ? <NativeActivityScreen controller={activityView} accountLabel={accountLabel}
           initialHash={activityTarget?.hash} onInitialTargetOpened={consumeActivityTarget}
-          onCancelPending={canSign || canReplaceSelectedSmart ? (hash, reference) => openStage('send', { kind: 'cancel', hash, ...(reference ? { reference } : {}) }) : undefined}
-          onCancelSaved={canSign || selectedAccountType === 'SmartAccount' ? (hash) => openStage('send', { kind: 'cancel-saved', hash }) : undefined}
-          onSpeedUpPending={canSign || selectedAccountType === 'SmartAccount' ? (hash) => openStage('send', { kind: 'speed-up', hash }) : undefined}
+          onCancelPending={canSign ? (hash, reference) => openStage('send', { kind: 'cancel', hash, ...(reference ? { reference } : {}) }) : undefined}
+          onCancelSaved={canSign ? (hash) => openStage('send', { kind: 'cancel-saved', hash }) : undefined}
+          onSpeedUpPending={canSign ? (hash) => openStage('send', { kind: 'speed-up', hash }) : undefined}
           onBack={() => shell.finishLeave('wallet')} navigation={shell.navigation} />
       : <UnavailableActivity accountLabel={accountLabel} watchOnly={false} onBack={() => shell.select('wallet')} />;
     else if (shell.tab === 'tools') content = <RealTools accountLabel={accountLabel} guardianRecovery={guardianRecovery}
@@ -2156,8 +1984,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       onSentryKeys={sentryAvailable ? () => openStage('sentry-keys') : undefined}
       onBack={() => shell.select('wallet')} navigation={shell.navigation} />;
     else content = <RealSettings navigation={shell.navigation} notifications={notificationSettings} notificationReturn={notificationReturn} accountLabel={accountLabel} watchOnly={false} onSecurity={() => openStage('security')} backupRequired={snapshot.backup !== 'confirmed'} onBackup={() => openStage('backup-intro')} onConnections={connectionView ? () => openStage('connections') : undefined}
-      onInfrastructure={canSign && openSmartInfrastructure && !utxo && (selectedAccountType === 'HDAccount' || selectedAccountType === 'Imported' || selectedAccountType === 'Ledger' && !!ledgerConnection || selectedAccountType === 'Trezor' && !!trezorView) ? () => { setInfrastructureResumeId(null); setInfrastructureReviewNext(false); openStage('smart-infrastructure'); } : undefined}
-      activityReset={(canSign || canReplaceSelectedSmart || (utxo && utxoActivityView)) && catalogue && snapshot.account ? {
+      activityReset={(canSign || (utxo && utxoActivityView)) && catalogue && snapshot.account ? {
         scope: custodyContext(snapshot, catalogue)!.context,
         networkLabel: utxo?.name ?? getNativeNetwork(snapshot.account.network, catalogue.networks).name,
         utxo: !!utxo,

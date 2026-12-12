@@ -12,7 +12,6 @@ import {
 } from '../../../../shared/evmTransactionObservation.ts';
 import {
   matchesSmartAccountPayerBudget,
-  SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED,
   type SmartAccountFeeQuote,
 } from '../../../../shared/smartAccountFeeQuote.ts';
 import {
@@ -20,7 +19,6 @@ import {
   SMART_ACCOUNT_ZERO_GAS_FEES,
 } from '../../../../utils/smartAccount/account.ts';
 import {
-  assertSmartAccountPayerFee,
   getSmartAccountPayerBudget,
 } from '../../../../utils/smartAccount/cancellationFee';
 import {
@@ -52,7 +50,6 @@ import {
 import store, {
   persistSmartAccountMetadata as persistMetadata,
 } from 'state/store';
-import { setAccountPropertyByIdAndType } from 'state/vault';
 import {
   INetworkType,
   ISmartAccountMetadata,
@@ -81,12 +78,10 @@ import {
   aggregateContractCalls,
   AggregateCallResult,
   clearMulticall3AddressCache,
-  buildSLHDSAAuthenticator,
   getGuardianRecoveryDigestContext,
   getPaliErc7739PersonalSignHash,
   SmartAccountGuardianRecoveryDigestContext,
   SmartAccountGuardianRecoveryOperation,
-  encodeEcdsaValidatorInitData,
   CustomValidatorPreflightResult,
   getConfiguredAuthenticatorAddress,
   preflightCustomValidatorInstall,
@@ -96,22 +91,16 @@ import {
   PaliAuthConfig,
   PaliRecoveryTarget,
   PALI_SMART_ACCOUNT_VERSION,
-  PaliSmartAccountAuthenticatorSetup,
   ERC7579_MODULE_TYPE_VALIDATOR,
   ERC7579_MODULE_TYPE_EXECUTOR,
   PALI_ENTRYPOINT_V09_ABI,
   getPaliEntryPointAddress,
   paliGuardianRecoveryModuleInterface,
   paliSmartAccountInterface,
-  SmartAccountExecution,
   SmartAccountPackedUserOperation,
   SmartAccountUserOpGasEstimate,
-  getAvailablePaliModules,
-  SmartAccountAuthenticatorBuildResult,
-  toPaliSmartAccount,
 } from 'utils/smartAccount';
 import { assertSmartAccountSpendability } from 'utils/smartAccount/assetSpendability';
-import { deriveDefaultSmartAccount } from 'utils/smartAccount/bootstrap';
 import {
   getPaliInfrastructureContracts,
   type PaliInfrastructureContractId,
@@ -180,8 +169,6 @@ import {
   selectSmartAccountGasPayer,
   readSmartAccountNativeBalances,
   canUseSmartAccountGasTank,
-  ensureSmartAccountDeploymentPrefund,
-  type SmartAccountPrefundOptions,
 } from 'utils/smartAccount/payerPolicy';
 import {
   createSmartAccountPendingState,
@@ -195,10 +182,6 @@ import {
   SMART_ACCOUNT_EXECUTION_LIFETIME_MS,
 } from 'utils/smartAccount/prepareOperation';
 import { signSmartAccountEcdsaOperation } from 'utils/smartAccount/signOperation';
-import {
-  submitSmartAccountOperation,
-  type SmartAccountSubmitParams,
-} from 'utils/smartAccount/submitOperation';
 import { assertSmartAccountTargetsAllowed } from 'utils/smartAccount/targetPolicy';
 
 import {
@@ -210,7 +193,6 @@ import {
 } from './infrastructureJournal';
 import type {
   SmartAccountControllerAuthority,
-  SmartAccountControllerFeeReview,
 } from '../../../../shared/smartAccountControllerAuthority';
 import type {
   EvmSignedRecords,
@@ -1460,355 +1442,6 @@ class SmartAccountController {
     return { deployed, skipped };
   }
 
-  public async prepareSmartAccount(params: {
-    accountIndex?: number;
-    authenticator: PaliSmartAccountAuthenticatorSetup;
-    label?: string;
-  }) {
-    await this.assertSmartAccountSupported();
-    const { activeNetwork } = store.getState().vault;
-    const provider = this.ethereumTransaction?.web3Provider;
-    if (!provider) {
-      throw new Error(PROVIDER_UNAVAILABLE_ERROR);
-    }
-    const authenticator = this.buildAuthenticatorForCreation(
-      activeNetwork.chainId,
-      params.authenticator
-    );
-    const factoryAddress = getPaliSmartAccountFactoryAddress(
-      activeNetwork.chainId
-    );
-    const descriptor = this.deriveSmartAccountDescriptor(
-      params.accountIndex ??
-        this.getNextRecoverableAccountIndex(activeNetwork.chainId),
-      activeNetwork.chainId,
-      this.getWalletManagementAddress()
-    );
-    const metadata: ISmartAccountMetadata = {
-      ...authenticator.metadata,
-      auth: authenticator.auth,
-      availableModules: getAvailablePaliModules(activeNetwork.chainId),
-      chainId: activeNetwork.chainId,
-      contractVersion: PALI_SMART_ACCOUNT_VERSION,
-      deploymentAuth: {
-        data: authenticator.auth.data,
-        validator: authenticator.auth.validator,
-      },
-      deploymentSalt: descriptor.deploymentSalt,
-      descriptor,
-      factoryAddress,
-      isDeployed: false,
-    };
-
-    const accountParams = {
-      initData: authenticator.auth.data,
-      initialValidator: authenticator.auth.validator,
-      salt: descriptor.deploymentSalt,
-    };
-    const smartAccount = await toPaliSmartAccount({
-      auth: authenticator.auth,
-      chainId: activeNetwork.chainId,
-      deploySalt: descriptor.deploymentSalt,
-      factoryAddress,
-      provider,
-    });
-    const { factoryData: deploymentCalldata } =
-      await smartAccount.getFactoryArgs();
-
-    return {
-      accountParams,
-      address: smartAccount.address,
-      deploymentCalldata,
-      factoryAddress: metadata.factoryAddress,
-      metadata,
-    };
-  }
-
-  public captureSmartAccountBootstrap(assertOwner: () => void) {
-    assertOwner();
-    const context = this.infrastructureContext();
-    const managementOwner = this.getWalletManagementAddress();
-    const assertCurrent = () => {
-      assertOwner();
-      if (
-        !this.sameInfrastructureContext(
-          this.infrastructureContext(),
-          context
-        ) ||
-        this.getWalletManagementAddress() !== managementOwner
-      )
-        throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-    };
-    return {
-      assertCurrent,
-      deriveAccount: (accountIndex: number) =>
-        this.deriveSmartAccountRecord(
-          accountIndex,
-          context,
-          managementOwner,
-          assertCurrent
-        ),
-    };
-  }
-
-  private async deriveSmartAccountRecord(
-    accountIndex: number,
-    context: ReturnType<SmartAccountController['infrastructureContext']>,
-    managementOwner: string,
-    assertCurrent: () => void
-  ) {
-    return deriveDefaultSmartAccount({
-      accountIndex,
-      chainId: context.chainId,
-      managementAddress: managementOwner,
-      provider: context.provider,
-      assertInfrastructureSupported: () =>
-        this.assertInfrastructureSupported(context, assertCurrent),
-      assertCurrent,
-    });
-  }
-
-  public async registerSmartAccountOnChain(
-    params: {
-      accountId: number;
-      expectedContext?: IEvmTransactionContext;
-    },
-    sourceAuthority: SmartAccountControllerAuthority
-  ) {
-    let mayHaveSubmitted = false;
-    try {
-      const context = this.infrastructureContext();
-      const assertCurrent = () => {
-        if (
-          !sourceAuthority ||
-          !['document', 'worker'].includes(sourceAuthority.kind)
-        )
-          throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-        assertSynchronousEvmFeeGuard(sourceAuthority.assertCurrent);
-        if (sourceAuthority.signal.aborted)
-          throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-        try {
-          this.assertInfrastructureContext(context);
-          if (params.expectedContext) {
-            this.assertExpectedExecutionContext(
-              params.expectedContext,
-              params.accountId
-            );
-          }
-        } catch {
-          throw Object.assign(new Error(EVM_TRANSACTION_CONTEXT_CHANGED), {
-            transactionNotBroadcast: true,
-          });
-        }
-      };
-      assertCurrent();
-      const active = this.getSmartAccountById(params.accountId);
-      const metadata = active.metadata;
-      const accountAddress = getAddress(active.account.address);
-      if (this.pendingDeploymentAddresses.has(accountAddress)) {
-        mayHaveSubmitted = true;
-        throw new Error('Smart account registration is already pending.');
-      }
-      if (!metadata.descriptor) {
-        throw new Error(
-          'Smart account descriptor is required for deterministic deployment'
-        );
-      }
-      const provider = this.ethereumTransaction?.web3Provider;
-      if (!provider) {
-        throw new Error(PROVIDER_UNAVAILABLE_ERROR);
-      }
-
-      const deploymentState = await readSmartAccountDeploymentState({
-        account: active.account,
-        chainId: context.chainId,
-        provider,
-        assertCurrent,
-      });
-      if (deploymentState === 'undeployed') {
-        if (!metadata.auth) {
-          throw new Error(
-            'Smart account initial authenticator metadata is required for deployment'
-          );
-        }
-        // The factory gates createAccount on EntryPoint.senderCreator(), so
-        // explicit registration is a no-op UserOp whose initCode deploys the
-        // account through the canonical ERC-4337 path. The op is signed in the
-        // background with the account's local ECDSA owners (fresh accounts
-        // always carry the ECDSA bootstrap validator); other validator kinds
-        // deploy lazily with their first UI-signed execution.
-        this.pendingDeploymentAddresses.add(accountAddress);
-        let response: IEvmTransactionResponse;
-        try {
-          const prepared = await this.prepareSmartAccountExecutions(
-            [{ data: '0x', target: accountAddress, value: '0x0' }],
-            params.accountId,
-            { expectedContext: params.expectedContext }
-          );
-          assertCurrent();
-          const signature = await this.signActionHashWithLocalEcdsaOwners(
-            metadata,
-            prepared.actionHash,
-            prepared.executionContextId,
-            sourceAuthority
-          );
-          assertCurrent();
-          mayHaveSubmitted = true;
-          response = await this.submitSmartAccountExecution(
-            {
-              accountId: params.accountId,
-              expectedContext: params.expectedContext,
-              executionContextId: prepared.executionContextId,
-              executions: prepared.executions,
-              gasPayer: prepared.gasPayer,
-              maxFeePerGas: prepared.maxFeePerGas,
-              signature,
-              skipRapidPolling: true,
-              userOperation: prepared.userOperation,
-              waitForConfirmation: true,
-            },
-            sourceAuthority.assertCurrent,
-            sourceAuthority.confirmFee
-          );
-        } finally {
-          this.pendingDeploymentAddresses.delete(accountAddress);
-        }
-        // Publication has completed. A new selection/session must not receive
-        // the old account's metadata, but it cannot erase its accepted hash.
-        const acknowledged = {
-          address: accountAddress,
-          metadata,
-          transaction: response,
-        };
-        try {
-          assertCurrent();
-        } catch {
-          return acknowledged;
-        }
-        this.invalidateHydratedMetadata(accountAddress);
-        let hydratedMetadata: ISmartAccountMetadata;
-        try {
-          hydratedMetadata = await this.hydrateSmartAccountMetadata(
-            active.account,
-            { forceRefresh: true }
-          );
-          assertCurrent();
-        } catch {
-          return acknowledged;
-        }
-        store.dispatch(
-          setAccountPropertyByIdAndType({
-            id: active.account.id,
-            property: 'smartAccount',
-            type: PaliKeyringAccountType.SmartAccount,
-            value: hydratedMetadata,
-          })
-        );
-        try {
-          await this.deps.saveWalletState(
-            'register-smart-account-on-chain',
-            true,
-            true
-          );
-        } catch {
-          return { ...acknowledged, metadata: hydratedMetadata };
-        }
-
-        return {
-          address: accountAddress,
-          metadata: hydratedMetadata,
-          transaction: response,
-        };
-      }
-
-      const hydratedMetadata = await this.hydrateSmartAccountMetadata(
-        active.account
-      );
-      assertCurrent();
-      store.dispatch(
-        setAccountPropertyByIdAndType({
-          id: active.account.id,
-          property: 'smartAccount',
-          type: PaliKeyringAccountType.SmartAccount,
-          value: hydratedMetadata,
-        })
-      );
-      await this.deps.saveWalletState(
-        'refresh-already-registered-smart-account',
-        true,
-        true
-      );
-
-      return {
-        address: accountAddress,
-        metadata: hydratedMetadata,
-        transaction: null,
-      };
-    } catch (error) {
-      // The submission helper can prefund before handleOps. After entering it
-      // (or finding another live registration), retain its outcome unchanged.
-      if (mayHaveSubmitted) throw error;
-      const preflightError = new Error(
-        typeof error?.message === 'string'
-          ? error.message
-          : 'Smart account registration preflight failed'
-      );
-      if (typeof error?.code === 'number')
-        Object.assign(preflightError, { code: error.code });
-      throw Object.assign(preflightError, { transactionNotBroadcast: true });
-    }
-  }
-
-  private buildAuthenticatorForCreation(
-    chainId: number,
-    authenticator: PaliSmartAccountAuthenticatorSetup
-  ): SmartAccountAuthenticatorBuildResult {
-    switch (authenticator.id) {
-      case 'slh-dsa': {
-        return buildSLHDSAAuthenticator({
-          chainId,
-          config: authenticator.config,
-        });
-      }
-      case 'ecdsa': {
-        const owners = authenticator.config.owners.map((owner) =>
-          getAddress(owner)
-        );
-        const threshold = authenticator.config.threshold || 1;
-        const validator = getConfiguredAuthenticatorAddress(chainId, 'ecdsa');
-        const data = encodeEcdsaValidatorInitData(owners, threshold);
-
-        return {
-          auth: {
-            data,
-            module: 'ecdsa',
-            validator,
-          },
-          metadata: {
-            installedModules: [
-              {
-                address: getAddress(validator),
-                config: {
-                  owners,
-                  threshold,
-                },
-                data,
-                id: 'ecdsa',
-                type: 'validator',
-              },
-            ],
-          },
-        };
-      }
-      case 'composite':
-        throw new Error(
-          'Composite cannot be the initial smart-account authenticator because its child validators must be installed first.'
-        );
-      default:
-        throw new Error('Unsupported smart account authenticator');
-    }
-  }
-
   private deriveSmartAccountDescriptor(
     accountIndex: number,
     chainId: number,
@@ -2558,160 +2191,6 @@ class SmartAccountController {
     }
   }
 
-  public async submitSmartAccountExecution(
-    params: SmartAccountSubmitParams,
-    assertApprovalCurrent: () => void,
-    confirmFee?: SmartAccountControllerAuthority['confirmFee'],
-    allowInlinePayerBudget = false
-  ) {
-    const captured = this.infrastructureContext();
-    const assertCurrent = () => {
-      this.assertInfrastructureContext(captured);
-      this.assertSmartAccountExecutionContext(params.executionContextId);
-      this.assertCompositePossessionAccepted(params.executionContextId);
-      assertSynchronousEvmFeeGuard(assertApprovalCurrent);
-    };
-    assertCurrent();
-    this.assertExecutionFeeApproved(params.executionContextId);
-    const executionContext = this.executionContexts.get(
-      params.executionContextId
-    )!;
-    const { cancellation, pending } = executionContext;
-    const feeQuote = executionContext.entryPointFeeQuote;
-    const budget = feeQuote?.cancellationPayerBudget ?? feeQuote?.payerBudget;
-    if (
-      (feeQuote?.payerBudget && !allowInlinePayerBudget) ||
-      ((cancellation || budget) &&
-        (!budget ||
-          !params.gasPayer ||
-          params.gasPayer.id !== feeQuote!.feePayer.id ||
-          params.gasPayer.type !== feeQuote!.feePayer.type ||
-          params.gasPayer.address.toLowerCase() !==
-            feeQuote!.feePayer.address.toLowerCase() ||
-          params.maxFeePerGas !== executionContext.prepared?.maxFeePerGas ||
-          params.maxPriorityFeePerGas !==
-            executionContext.prepared?.maxPriorityFeePerGas))
-    )
-      throw Object.assign(new Error(EVM_TRANSACTION_CONTEXT_CHANGED), {
-        transactionNotBroadcast: true,
-      });
-    executionContext.entryPointFeeConsumed = true;
-    if (!pending)
-      throw Object.assign(new Error(EVM_TRANSACTION_CONTEXT_CHANGED), {
-        transactionNotBroadcast: true,
-      });
-    const confirmCurrentFee: SmartAccountControllerAuthority['confirmFee'] =
-      confirmFee
-        ? async (review) => {
-            assertCurrent();
-            const approved = await confirmFee(review);
-            assertCurrent();
-            return approved;
-          }
-        : undefined;
-    const payerConsent = (purpose: 'fund' | 'submit') =>
-      budget
-        ? async (review: SmartAccountControllerFeeReview) => {
-            assertCurrent();
-            assertSmartAccountPayerFee(
-              review,
-              budget,
-              {
-                account: executionContext.userOperation!.sender,
-                chainId: captured.chainId,
-                payer: feeQuote!.feePayer.address,
-                purpose,
-              },
-              cancellation
-                ? 'Cancellation fee exceeds the reviewed limits'
-                : SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED
-            );
-            return review.id;
-          }
-        : confirmCurrentFee;
-    return submitSmartAccountOperation(
-      params,
-      {
-        chainId: store.getState().vault.activeNetwork.chainId,
-        provider: pending.provider,
-        pending,
-        retainAuthorization: async (userOperation, payer, guard) => {
-          guard();
-          const context = this.executionContexts.get(
-            params.executionContextId
-          )!;
-          if (!context.authorizationAnchor)
-            throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-          return this.deps.retainSmartAccountAuthorization(
-            {
-              chainId: captured.chainId,
-              userOperation,
-              payer: payer.address,
-              observedAt: context.authorizationAnchor,
-              ...(context.cancellation
-                ? {
-                    replacesOperationHash:
-                      context.cancellation.authorization.operationHash,
-                  }
-                : {}),
-            },
-            guard
-          );
-        },
-        assertExpectedExecutionContext: (context, id) =>
-          this.assertExpectedExecutionContext(context, id),
-        assertSmartAccountExecutionContext: (id) =>
-          this.assertSmartAccountExecutionContext(id),
-        getExecutionContext: (id) => {
-          const context = this.executionContexts.get(id);
-          return context?.userOperation
-            ? {
-                ...context,
-                userOperation: context.userOperation,
-                ...(budget ? { reviewedPayerBudget: budget } : {}),
-                expectedErc20Transfers:
-                  context.prepared?.expectedErc20Transfers,
-              }
-            : undefined;
-        },
-        getSmartAccountById: (id) => this.getSmartAccountById(id),
-        getWalletGasPayerAccount: (preferred, transaction, options) =>
-          this.getWalletGasPayerAccount(
-            pending.provider,
-            preferred,
-            transaction,
-            options
-          ),
-        getLocalNativeExecutionRecipients: (executions) =>
-          this.getLocalNativeExecutionRecipients(executions),
-        ensureDeploymentPrefund: (...args) =>
-          this.ensureSmartAccountDeploymentPrefund(
-            ...args,
-            pending.provider,
-            payerConsent('fund')
-          ),
-        sendTransaction: (transaction, legacy, target, metadata, options) =>
-          this.deps.sendAndSaveEthTransaction(
-            transaction,
-            legacy,
-            target,
-            metadata,
-            {
-              ...options,
-              confirmFee: payerConsent('submit'),
-            }
-          ),
-        invalidateMetadata: (address) =>
-          this.invalidateHydratedMetadata(address),
-        reconcileMinedTransaction: async (hash) =>
-          this.deps.reconcileMinedTransaction(hash, captured.chainId, () =>
-            this.assertInfrastructureContext(captured)
-          ),
-      },
-      assertCurrent
-    );
-  }
-
   private async canUseZkSysGasTankForSmartAccountTx(
     provider: any,
     params: {
@@ -2722,85 +2201,6 @@ class SmartAccountController {
     }
   ) {
     return canUseSmartAccountGasTank(provider, params);
-  }
-
-  /**
-   * Ensures the (counterfactual) smart account can pay the EntryPoint
-   * prefund for a deployment userOp. Counts both the account's native
-   * balance and its existing EntryPoint deposit; any shortfall is topped
-   * up with a plain transfer from the gas payer. Unused prefund is
-   * credited back to the account's EntryPoint deposit after the op.
-   */
-  private async ensureSmartAccountDeploymentPrefund(
-    accountAddress: string,
-    userOperation: SmartAccountPackedUserOperation,
-    entryPointAddress: string,
-    gasPayer: { address: string; id: number; type: PaliKeyringAccountType },
-    chainId: number,
-    options: SmartAccountPrefundOptions,
-    provider: any,
-    confirmFee?: SmartAccountControllerAuthority['confirmFee']
-  ): Promise<void> {
-    return ensureSmartAccountDeploymentPrefund(
-      provider,
-      (transaction, legacy, target, metadata, saveOptions) =>
-        this.deps.sendAndSaveEthTransaction(
-          transaction,
-          legacy,
-          target,
-          metadata,
-          {
-            ...saveOptions,
-            confirmFee,
-          }
-        ),
-      accountAddress,
-      userOperation,
-      entryPointAddress,
-      gasPayer,
-      chainId,
-      options
-    );
-  }
-
-  private getLocalNativeExecutionRecipients(
-    executions: SmartAccountExecution[]
-  ): Array<{ id: number; type: PaliKeyringAccountType }> {
-    const { accounts } = store.getState().vault;
-    const recipientAddresses = new Set<string>();
-
-    executions.forEach((execution) => {
-      try {
-        if (BigNumber.from(execution.value || '0').isZero()) {
-          return;
-        }
-        recipientAddresses.add(getAddress(execution.target));
-      } catch {
-        // Ignore malformed/non-address execution targets for local tx ownership.
-      }
-    });
-
-    if (!recipientAddresses.size) {
-      return [];
-    }
-
-    const localRecipients: Array<{ id: number; type: PaliKeyringAccountType }> =
-      [];
-    Object.values(PaliKeyringAccountType).forEach((type) => {
-      Object.entries(accounts[type] || {}).forEach(
-        ([id, account]: [string, any]) => {
-          try {
-            if (recipientAddresses.has(getAddress(account.address))) {
-              localRecipients.push({ id: Number(id), type });
-            }
-          } catch {
-            // Ignore accounts without an EVM-compatible address.
-          }
-        }
-      );
-    });
-
-    return localRecipients;
   }
 
   public async prepareSmartAccountGuardianRegistration(params: unknown) {

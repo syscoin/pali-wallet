@@ -5,6 +5,7 @@ import {
   getBytes,
   hexlify,
   keccak256,
+  toQuantity,
 } from 'ethers';
 
 import {
@@ -12,6 +13,7 @@ import {
   confirmNativeAccountRotation,
   prepareNativeAccountAction,
   prepareNativeAccountDeployment,
+  PRIVATE_SHRINCS_VERIFIER,
 } from './eip8141NativeAccount.mjs';
 
 import {
@@ -19,6 +21,15 @@ import {
   frameSigningHash,
   frameTransactionId,
 } from './eip8141Frame.mjs';
+
+import { projectNativeFrameIntent } from './nativeFrameIntent.mjs';
+import {
+  frameGasTankPins,
+  quoteFrameFunding,
+  readFramePaidAsset,
+  readFrameTankCredit,
+} from './nativeFrameFunding.mjs';
+import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
 
 const implementation = '0x9571232F062B6661F4259779cDDB58654FD36469';
 export const privateAccountImplementation = implementation;
@@ -58,20 +69,79 @@ function ethQuantity(value) {
   return BigInt(value);
 }
 
-// The caller supplies the expected genesis hash from its trusted pairing
-// descriptor. Every state query then refers to one canonical block.
+function feeQuantity(value) {
+  if (
+    typeof value !== 'string' ||
+    !/^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/i.test(value)
+  )
+    throw new Error('Invalid native frame fee or balance quantity');
+  return BigInt(value);
+}
+
+// The private custody worker derives one private profile. A client for a
+// different registered chain may share the wire API, never the custody.
+let privateCustodyClients;
+
+export function requirePrivateFrameCustodyClient(client) {
+  if (!privateCustodyClients?.has(client))
+    throw Error('This signer requires its paired private Frame profile.');
+}
+
+// Every state query refers to one canonical block of the paired genesis.
 export function pairPrivateFrameRpc(request, expectedGenesisHash) {
+  const client = Object.freeze(
+    pairFrameRpc(
+      request,
+      expectedGenesisHash,
+      PRIVATE_FRAME_CHAIN_ID,
+      canonicalMarker
+    )
+  );
+  (privateCustodyClients ??= new WeakSet()).add(client);
+  return client;
+}
+
+// This entry point requires the wallet's approved 5757 deployment pins, not
+// a setting or dapp-provided descriptor. No public route is enabled by it.
+export function pairPinnedZksysFrameRpc(
+  request,
+  { expectedGenesisHash, profileMarker, gasTank }
+) {
+  const marker = word(profileMarker, 'profile marker');
+  if (marker === ZeroHash)
+    throw new Error('Invalid zkSYS Frame profile marker');
+  return pairFrameRpc(
+    request,
+    expectedGenesisHash,
+    5757n,
+    marker,
+    frameGasTankPins(gasTank)
+  );
+}
+
+function pairFrameRpc(
+  request,
+  expectedGenesisHash,
+  chainId,
+  profileMarker,
+  gasTank = null
+) {
   const genesis = word(expectedGenesisHash, 'genesis hash');
   if (genesis === ZeroHash)
     throw new Error('Invalid native frame genesis hash');
 
-  async function readAccount(senderAddress, blockHash) {
+  async function readAccount(
+    senderAddress,
+    blockHash,
+    includeNativeBalance = false,
+    receiptFeeAsset = undefined
+  ) {
     const sender = getAddress(senderAddress);
     const [chain, first] = await Promise.all([
       request('eth_chainId', []),
       request('eth_getBlockByNumber', ['0x0', false]),
     ]);
-    if (chain !== '0x7a69' || word(first?.hash, 'genesis hash') !== genesis)
+    if (chain !== toQuantity(chainId) || word(first?.hash, 'genesis hash') !== genesis)
       throw new Error('RPC endpoint does not match the paired private chain');
     const header =
       blockHash === undefined
@@ -96,24 +166,36 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
       return state;
     }
     const at = { blockHash: hash, requireCanonical: true };
-    const [marker, factoryCode, implCode, code, count] = await Promise.all([
-      request('eth_getStorageAt', [bootloader, markerSlot, at]),
-      request('eth_getCode', [NATIVE_ACCOUNT_FACTORY, at]),
-      request('eth_getCode', [implementation, at]),
-      request('eth_getCode', [sender, at]),
-      request('eth_getTransactionCount', [sender, at]),
-    ]);
+    const [marker, factoryCode, implCode, code, count, balance] =
+      await Promise.all([
+        request('eth_getStorageAt', [bootloader, markerSlot, at]),
+        request('eth_getCode', [NATIVE_ACCOUNT_FACTORY, at]),
+        request('eth_getCode', [implementation, at]),
+        request('eth_getCode', [sender, at]),
+        request('eth_getTransactionCount', [sender, at]),
+        includeNativeBalance
+          ? request('eth_getBalance', [sender, at])
+          : undefined,
+      ]);
     if (
-      word(marker, 'profile marker') !== canonicalMarker ||
+      word(marker, 'profile marker') !== profileMarker ||
       keccak256(factoryCode) !== factoryHash ||
       keccak256(implCode) !== implementationHash
     )
       throw new Error('Pinned native frame profile is unavailable');
     const nonce = ethQuantity(count);
+    const funding = includeNativeBalance
+      ? {
+          balance: feeQuantity(balance),
+          tankCredit: await readFrameTankCredit(request, gasTank, sender, at),
+        }
+      : {};
     if (code === '0x') {
       if (nonce !== 0n)
         throw new Error('The counterfactual account address is occupied');
       return canonical({
+        ...funding,
+        paidAsset: null,
         blockHash: hash,
         deployed: false,
         nonce,
@@ -124,16 +206,23 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
     }
     if (keccak256(code) !== proxyHash)
       throw new Error('Unexpected native account bytecode');
-    const [commitment, epoch, policy] = await Promise.all(
-      ['0x91ee7961', '0xc5dbd5a7', '0x3a5381b5'].map((data) =>
-        request('eth_call', [{ to: sender, data }, at])
-      )
-    );
+    const [[commitment, epoch, policy], paidAsset] = await Promise.all([
+      Promise.all(
+        ['0x91ee7961', '0xc5dbd5a7', '0x3a5381b5'].map((data) =>
+          request('eth_call', [{ to: sender, data }, at])
+        )
+      ),
+      receiptFeeAsset === undefined
+        ? null
+        : readFramePaidAsset(request, gasTank, receiptFeeAsset, at),
+    ]);
     const rotation = BigInt(word(epoch, 'owner rotation'));
     const validator = word(policy, 'validator');
     if (rotation >= 1n << 64n || !validator.startsWith('0x' + '00'.repeat(12)))
       throw new Error('Malformed native account policy');
     return canonical({
+      ...funding,
+      paidAsset,
       blockHash: hash,
       deployed: true,
       nonce,
@@ -148,6 +237,7 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
     if (receipt === null) return null;
     if (
       receipt.type !== '0x6' ||
+      word(receipt.transactionHash, 'receipt transaction ID') !== signed.id ||
       getAddress(receipt.from) !== getAddress(review.sender) ||
       !['0x0', '0x1'].includes(receipt.status)
     )
@@ -184,28 +274,68 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
       throw new Error('Invalid native frame application status');
     if (getAddress(receipt.payer) !== getAddress(review.sender))
       throw new Error('Unexpected private native transaction payer');
-    function feeQuantity(value) {
-      if (
-        typeof value !== 'string' ||
-        !/^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/i.test(value)
-      )
-        throw new Error('Invalid native frame fee quantity');
-      return BigInt(value);
+    // Some historical receipts do not carry an exact fee. Never replace it
+    // with gasUsed times effectiveGasPrice, which can round down.
+    const fee =
+      receipt.frameFeePaid == null ? null : feeQuantity(receipt.frameFeePaid);
+    if (fee !== null) {
+      const gas = ethQuantity(receipt.gasUsed);
+      if (gas === 0n || fee / gas !== feeQuantity(receipt.effectiveGasPrice))
+        throw new Error('Native frame fee and effective gas price disagree');
+      if (fee > review.maxFee)
+        throw new Error('Native frame receipt exceeds the reviewed fee');
     }
-    const gas = ethQuantity(receipt.gasUsed);
-    const fee = feeQuantity(receipt.frameFeePaid);
-    // A total fee cap can leave a remainder when converted to a unit price.
-    if (gas === 0n || fee / gas !== feeQuantity(receipt.effectiveGasPrice))
-      throw new Error('Native frame fee and effective gas price disagree');
-    if (fee > review.maxFee)
-      throw new Error('Native frame receipt exceeds the reviewed fee');
+    const state = await readAccount(
+      review.sender,
+      receipt.blockHash,
+      false,
+      fee === null ? undefined : receipt.frameFeeAsset
+    );
     const rotation = await confirmNativeAccountRotation(
       review,
       signed,
       receipt,
-      readAccount
+      async () => state
     );
-    return { receipt, rotation, fee, action };
+    // Display comes from the canonical signed envelope, not from persisted or
+    // dapp-supplied labels. Older nodes may not retain raw receipt history.
+    const raw =
+      signed.raw ??
+      (await request('eth_getRawTransactionByHash', [signed.id]).catch(
+        () => null
+      ));
+    let transaction;
+    try {
+      if (typeof raw === 'string') {
+        const decoded = decodeFrameTransaction(raw);
+        if (
+          frameTransactionId(decoded) === signed.id &&
+          frameSigningHash(decoded) === review.signingHash
+        )
+          transaction = decoded;
+      }
+    } catch {
+      // Receipt verification above is independent of historical display.
+    }
+    const intent = projectNativeFrameIntent({
+      transaction,
+      account: review.sender,
+      receipt,
+      profile: {
+        chainId,
+        verifier: PRIVATE_SHRINCS_VERIFIER,
+        factory: NATIVE_ACCOUNT_FACTORY,
+        creationCode: privateFrameAccountProfile.creationCode,
+      },
+    });
+    return {
+      receipt,
+      rotation,
+      fee,
+      paidAsset: state.paidAsset,
+      action,
+      intent,
+    };
   }
 
   return {
@@ -257,7 +387,7 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
       );
     },
     async resubmitExact(ref, raw, current) {
-      const tx = recoverSignedFrame(ref, raw, genesis);
+      const tx = recoverSignedFrame(ref, raw, genesis, chainId);
       const f = ref.frame;
       const state = await readAccount(f.sender);
       if (
@@ -289,23 +419,39 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
     },
     async prepare(options) {
       const profile = privateFrameAccountProfile;
+      const action = Object.freeze({ ...options.action });
+      const fees = Object.freeze({ ...options.fees });
+      const nativeValue = action.kind === 'execute' ? action.value : 0n;
       const { sender } = prepareNativeAccountDeployment(
         profile,
         options.userSalt,
-        options.initialOwner
+        options.initialOwner,
+        chainId
       );
-      const observe = async (address) => {
-        const state = await readAccount(address);
+      const readFunding = async (address) => {
+        const state = await readAccount(address, undefined, true);
         if (state.validator !== ZeroAddress)
           throw new Error('Account uses an installed custom validator');
-        return state;
+        return {
+          state,
+          expectedFeeAsset: quoteFrameFunding(state, nativeValue, fees.maxFee),
+        };
       };
-      const state = await observe(sender);
+      const { state, expectedFeeAsset } = await readFunding(sender);
+      const observe = async (address) => {
+        const latest = await readFunding(address);
+        if (latest.expectedFeeAsset !== expectedFeeAsset)
+          throw new Error('Frame fee source changed. Review the payment again.');
+        return latest.state;
+      };
       const prepared = prepareNativeAccountAction({
         ...options,
+        action,
+        fees,
         state,
         profile,
-      });
+      }, chainId);
+      const review = Object.freeze({ ...prepared.review, expectedFeeAsset });
       // Both native loopback transports cap the full JSON message at 64 KiB. A send
       // request is larger than the matching raw-transaction result for this fixed id.
       const overhead = JSON.stringify({
@@ -320,10 +466,14 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
         );
       let authorized;
       return {
-        review: prepared.review,
+        review,
         async authorize(callbacks) {
           authorized = Object.freeze(
-            await prepared.authorize({ ...callbacks, observe })
+            await prepared.authorize({
+              ...callbacks,
+              approve: () => callbacks.approve(review),
+              observe,
+            })
           );
           return authorized;
         },
@@ -358,13 +508,13 @@ export function pairPrivateFrameRpc(request, expectedGenesisHash) {
   };
 }
 
-export function recoverSignedFrame(ref, raw, genesis) {
+export function recoverSignedFrame(ref, raw, genesis, chainId = PRIVATE_FRAME_CHAIN_ID) {
   const tx = decodeFrameTransaction(raw);
   const f = ref.frame;
   if (
     ref.genesis !== genesis ||
     !f ||
-    tx.chainId !== 31337n ||
+    tx.chainId !== chainId ||
     frameTransactionId(tx) !== ref.id ||
     frameSigningHash(tx) !== f.signingHash ||
     getAddress(tx.sender) !== getAddress(f.sender) ||

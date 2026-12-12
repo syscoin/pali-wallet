@@ -527,25 +527,6 @@ export class EvmTransferReadRpc {
       return result;
     }, 'smart-account');
   }
-  prepareSmartAccount(accountIndex: number, managementAddress: string, signal: AbortSignal, guard: () => void) {
-    return this.operation(signal, guard, async (read) => {
-      const { deriveDefaultSmartAccount } = await import('../../../../source/utils/smartAccount/bootstrap.ts');
-      const chainId = Number(this.network.chainId);
-      return deriveDefaultSmartAccount({
-        accountIndex, chainId, managementAddress, assertCurrent: read.assertCurrent,
-        provider: {
-          async getNetwork() { return { chainId: quantity(await read('eth_chainId', [])) }; },
-          verifyConfiguredChainId: () => this.checkChain(read),
-          async call(transaction) {
-            const result = await read('eth_call', [transaction, 'latest']);
-            if (typeof result !== 'string' || !/^0x(?:[a-f\d]{2})*$/i.test(result)) return rejectRead('INVALID_RESPONSE');
-            return result;
-          },
-        },
-        assertInfrastructureSupported: () => this.checkSmartAccountInfrastructure(read),
-      });
-    }, 'smart-account');
-  }
   readGuardianRecoveryStatus(account: string, signal: AbortSignal, guard: () => void): Promise<NativeGuardianRecoveryStatus> {
     return this.readGuardianRecovery(account, undefined, signal, guard);
   }

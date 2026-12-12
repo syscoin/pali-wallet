@@ -60,8 +60,8 @@ function ResetActivity({ accountLabel, target, onBack }: {
   </Screen></SafeAreaView>;
 }
 
-export function RealSettings({ accountLabel, watchOnly, onSecurity, onAutoLock, onConnections, onInfrastructure, activityReset, notifications, notificationReturn, onLock, onUpdate, onBack, navigation, backupRequired = false, onBackup }: {
-  accountLabel: string; watchOnly: boolean; navigation?: ShellLeafNavigation; onSecurity?: () => void; onAutoLock?: () => void; onConnections?: () => void; onInfrastructure?: () => void; onLock(): void; onUpdate?(): void; onBack(): void;
+export function RealSettings({ accountLabel, watchOnly, onSecurity, onAutoLock, onConnections, activityReset, notifications, notificationReturn, onLock, onUpdate, onBack, navigation, backupRequired = false, onBackup }: {
+  accountLabel: string; watchOnly: boolean; navigation?: ShellLeafNavigation; onSecurity?: () => void; onAutoLock?: () => void; onConnections?: () => void; onLock(): void; onUpdate?(): void; onBack(): void;
   backupRequired?: boolean; onBackup?(): void;
   activityReset?: ActivityResetTarget;
   notifications?: NotificationSettingsTarget;
@@ -105,7 +105,8 @@ export function RealSettings({ accountLabel, watchOnly, onSecurity, onAutoLock, 
   useLayoutEffect(() => () => { languageOwner.current = null; notificationsOwner.current = null; }, []);
   useLayoutEffect(() => navigation?.registerBack(() => { back(); return true; }));
   useLayoutEffect(() => { navigation?.setImmersive(leaf !== null); return () => navigation?.setImmersive(false); }, [navigation, leaf]);
-  if (leaf === 'private-zksys' && !watchOnly && process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1') {
+  const showPrivateFrames = !watchOnly && process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1';
+  if (leaf === 'private-zksys' && showPrivateFrames) {
     // Release bundles omit the development profile and its host.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { PrivateZksysProfile } = require('./PrivateZksysProfile') as typeof import('./PrivateZksysProfile');
@@ -129,11 +130,10 @@ export function RealSettings({ accountLabel, watchOnly, onSecurity, onAutoLock, 
   }>
     <Header title={t('mobile.settings.title')} subtitle={accountLabel} onBack={navigation ? undefined : onBack} />
     {backupRequired && onBackup && <WalletBackupBadge onPress={onBackup} />}
-    {(onSecurity || onConnections || onInfrastructure) && <Card>
-      {!watchOnly && process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' && <Row title="Private zkSYS payments" icon="shield" dense onPress={() => setOpened({ leaf: 'private-zksys' })} />}
-      {onSecurity && <Row title={t('mobile.settings.securityTitle')} subtitle={t('mobile.settings.securitySubtitle')} icon="shield" onPress={onSecurity} dense last={!onConnections && !onInfrastructure} />}
-      {onConnections && <Row title={t('mobile.tools.connections')} subtitle={t('mobile.tools.connectionsBody')} icon="globe" onPress={onConnections} dense last={!onInfrastructure} />}
-      {onInfrastructure && <Row title={t('settings.smartAccountInfrastructure')} subtitle={t('settings.smartAccountInfrastructureCheckStatus')} icon="shield" onPress={onInfrastructure} dense last />}
+    {(showPrivateFrames || onSecurity || onConnections) && <Card>
+      {showPrivateFrames && <Row title="zkSYS Frames" subtitle="Private node preview" icon="shield" dense onPress={() => setOpened({ leaf: 'private-zksys' })} />}
+      {onSecurity && <Row title={t('mobile.settings.securityTitle')} subtitle={t('mobile.settings.securitySubtitle')} icon="shield" onPress={onSecurity} dense last={!onConnections} />}
+      {onConnections && <Row title={t('mobile.tools.connections')} subtitle={t('mobile.tools.connectionsBody')} icon="globe" onPress={onConnections} dense last />}
     </Card>}
     <Card>
       {notifications && <Row title={t('mobile.notifications.title')} subtitle={notificationValue} icon="activity" onPress={() => {

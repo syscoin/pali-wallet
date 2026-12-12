@@ -14,7 +14,7 @@ function fixture(dateLocale?: Intl.LocalesArgument) {
   let snapshot: NativeConnectionsSnapshot = {
     revision: 7, status: 'ready', connectionsEnabled: true, connectionSettingsBusy: false, pairingExpiresAt: null, accounts: [account], selectedAccountId: account.id,
     network: { id: 'ethereum', label: 'Ethereum', chainId: '1' }, proposals: [], sessions: [],
-    preparationReview: null, controlReview: null, psbtReview: null, sentryReview: null,
+    controlReview: null, psbtReview: null, sentryReview: null,
     signingReview: null, callsStatus: null, error: null,
   };
   const calls: { method: string; args: unknown[] }[] = [];

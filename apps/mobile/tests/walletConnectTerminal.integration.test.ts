@@ -212,14 +212,14 @@ test('actual SDK public history proves fresh original-expiry requests and fences
 test('actual SDK account update requires its encrypted peer ACK and retains the original request wire', { timeout: 5000 }, async (t) => {
   const f = await fixture(false, true);
   t.signal.addEventListener('abort', () => f.owner.abort(), { once: true });
-  f.options.supportedMethods.push('wallet_prepareSmartAccount');
+  f.options.supportedMethods.push('wallet_changeAccount');
   const transport = await openWalletConnectTransport(f.options);
   try {
     const client = f.client!, current = client.session.get(f.topic);
     const negotiated = {
       eip155: { ...current.namespaces.eip155!,
         accounts: [...current.namespaces.eip155!.accounts, 'eip155:137:0x' + '33'.repeat(20)],
-        methods: [...current.namespaces.eip155!.methods, 'wallet_prepareSmartAccount'],
+        methods: [...current.namespaces.eip155!.methods, 'wallet_changeAccount'],
         chains: ['eip155:1', 'eip155:137'],
       },
     };
@@ -246,7 +246,7 @@ test('actual SDK account update requires its encrypted peer ACK and retains the 
       }
     };
     const id = 54, params = { chainId: 'eip155:1', request: {
-      method: 'wallet_prepareSmartAccount', params: [{ authenticator: { id: 'ecdsa' } }], expiryTimestamp: Math.floor(Date.now() / 1000) + 300,
+      method: 'wallet_changeAccount', params: [{ authenticator: { id: 'ecdsa' } }], expiryTimestamp: Math.floor(Date.now() / 1000) + 300,
     } };
     await f.core.history.set(f.topic, { id, jsonrpc: '2.0', method: 'wc_sessionRequest', params });
     const historical = await f.core.history.get(f.topic, id);

@@ -16,7 +16,6 @@ import { useUtils } from 'hooks/useUtils';
 import { RootState } from 'state/store';
 import { getWalletNavigationScope, navigateBack } from 'utils/navigationState';
 
-import { SmartAccountInfrastructure } from './SmartAccountInfrastructure';
 
 const Advanced = () => {
   const { advancedSettings } = useSelector(
@@ -256,14 +255,12 @@ const Advanced = () => {
             })
           }
         >
-          {t('privatePayment.title')}
+          zkSYS Frames (private node preview)
         </button>
       )}
       <p className="mb-8 text-center text-white text-sm">
         {t('settings.hereYouCanEnable')}
       </p>
-
-      <SmartAccountInfrastructure />
 
       <DefaultModal
         show={confirmed}

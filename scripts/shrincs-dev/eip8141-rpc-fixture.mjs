@@ -43,6 +43,10 @@ export function privateRpc(bad = {}) {
       assert.equal(params[0], state.accepted);
       return state.receipt ?? null;
     }
+    if (method === 'eth_getRawTransactionByHash') {
+      assert.equal(params[0], state.accepted);
+      return state.raw ?? null;
+    }
     if (method === 'eth_chainId') return state.chain ?? '0x7a69';
     if (method === 'eth_getBlockByNumber') {
       if (params[0] === '0x0')
@@ -72,6 +76,8 @@ export function privateRpc(bad = {}) {
       return state.code ?? (state.deployed ? proxy : '0x');
     }
     if (method === 'eth_getTransactionCount') return state.nonce;
+    if (method === 'eth_getBalance')
+      return state.balance ?? '0xffffffffffffffff';
     if (method === 'eth_call') {
       const getters = {
         '0x91ee7961': state.commitment,

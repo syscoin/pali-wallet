@@ -6,7 +6,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 
 import { p2mrPaymentNetwork } from '../../shared/p2mrPaymentAddress';
 import { usePaymentAccountType } from '../../shared/usePaymentAccountType';
-import { Button, Icon, PageActionFooter } from 'components/index';
+import { Button, PageActionFooter } from 'components/index';
 import { CreatedAccountSuccessfully } from 'components/Modal/WarningBaseModal';
 import { useController } from 'hooks/useController';
 import { usePageLoadingState } from 'hooks/usePageLoadingState';
@@ -31,7 +31,8 @@ const CreateAccount = () => {
   const activeNetwork = useSelector(
     (state: RootState) => state.vault.activeNetwork
   );
-  const isSmartAccountSupported = activeNetwork.kind === INetworkType.Ethereum;
+  // Every EVM account in this wallet release uses the Frame account flow.
+  const framesRequired = activeNetwork.kind === INetworkType.Ethereum;
   const isP2MRPaymentSupported =
     !smartAccountOnly &&
     activeNetwork.kind === INetworkType.Syscoin &&
@@ -50,7 +51,14 @@ const CreateAccount = () => {
   );
 
   const onSubmit = async ({ label }: { label?: string }) => {
-    if (creationPending.current || isContextChanging || !payment.type) return;
+    if (
+      framesRequired ||
+      smartAccountOnly ||
+      creationPending.current ||
+      isContextChanging ||
+      !payment.type
+    )
+      return;
     creationPending.current = true;
     setLoading(true);
     setError('');
@@ -98,43 +106,16 @@ const CreateAccount = () => {
     }
   };
 
-  const createSmartAccount = async () => {
-    if (
-      loading ||
-      creationPending.current ||
-      isContextChanging ||
-      !isSmartAccountSupported
-    )
-      return;
-    creationPending.current = true;
-    setLoading(true);
-    setError('');
-
-    try {
-      const account = (await controllerEmitter(
-        ['wallet', 'createSmartAccount'],
-        [{ label: accountName.trim() ? accountName : undefined }],
-        300000
-      )) as any;
-
-      setAddress(account.address);
-    } catch (caughtError: any) {
-      const wasHandled = handleWalletLockedError(caughtError);
-      if (!wasHandled) {
-        const message =
-          caughtError?.message || t('settings.smartAccountCreateFailed');
-        setError(
-          message.includes('CREATE2') || message.includes('smart account')
-            ? t('settings.smartAccountCreateFailed')
-            : message
-        );
-        console.error('Error creating smart account:', caughtError);
-      }
-    } finally {
-      creationPending.current = false;
-      setLoading(false);
-    }
-  };
+  if (framesRequired || smartAccountOnly)
+    return (
+      <section className="space-y-3 text-center">
+        <h2>Frame accounts</h2>
+        <p>Creating a Frames account is not available in this build.</p>
+        <Button type="button" onClick={() => navigateBack(navigate, location)}>
+          {t('buttons.back')}
+        </Button>
+      </section>
+    );
 
   return (
     <>
@@ -156,7 +137,7 @@ const CreateAccount = () => {
           name="newaccount"
           autoComplete="off"
           disabled={loading}
-          onFinish={smartAccountOnly ? createSmartAccount : onSubmit}
+          onFinish={onSubmit}
         >
           <Form.Item
             name="label"
@@ -178,40 +159,6 @@ const CreateAccount = () => {
               id="account-name-input"
             />
           </Form.Item>
-
-          {isSmartAccountSupported && !smartAccountOnly && (
-            <button
-              type="button"
-              className="flex w-full cursor-pointer items-center justify-between gap-4 rounded-lg bg-alpha-whiteAlpha100 px-4 py-4 text-left hover:bg-brand-blue500 hover:bg-opacity-20"
-              disabled={loading || isContextChanging}
-              onClick={createSmartAccount}
-            >
-              <span className="flex min-w-0 flex-1 items-center gap-3">
-                <Icon
-                  name="Lock"
-                  isSvg
-                  size={30}
-                  className="shrink-0 opacity-90"
-                />
-                <span className="min-w-0">
-                  <span className="block text-sm font-medium text-white">
-                    {t('settings.createSmartAccount')}
-                  </span>
-                  <span className="mt-1 block text-xs text-brand-graylight">
-                    {t('settings.createSmartAccountDescription')}
-                  </span>
-                </span>
-              </span>
-              <span className="ml-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-alpha-whiteAlpha100">
-                <Icon
-                  name="arrowright"
-                  isSvg
-                  size={18}
-                  className="opacity-90"
-                />
-              </span>
-            </button>
-          )}
 
           {isP2MRPaymentSupported && (
             <fieldset
@@ -283,19 +230,12 @@ const CreateAccount = () => {
               variant="neutral"
               className="text-sm text-brand-royalblue"
               type="submit"
-              disabled={
-                loading ||
-                isContextChanging ||
-                !payment.type ||
-                (smartAccountOnly && !isSmartAccountSupported)
-              }
+              disabled={loading || isContextChanging || !payment.type}
               loading={loading}
               id="create-btn"
               fullWidth
             >
-              {smartAccountOnly
-                ? t('settings.createSmartAccount')
-                : t('buttons.create')}
+              {t('buttons.create')}
             </Button>
           </PageActionFooter>
         </Form>

@@ -126,21 +126,25 @@ describe('wallet setup signing capability admission', () => {
     wallet.resetRateLimit = jest.fn(async () => undefined);
   });
 
+  it('refuses a retired UserOperation submission before reading custody', async () => {
+    const assertCurrent = jest.fn();
+    const submit = jest.fn();
+    wallet.smartAccount = { submitSmartAccountExecution: submit };
+    await expect(
+      wallet.submitSmartAccountExecution({}, {
+        kind: 'document',
+        signal: new AbortController().signal,
+        assertCurrent,
+      })
+    ).rejects.toMatchObject({ transactionNotBroadcast: true });
+    expect(assertCurrent).not.toHaveBeenCalled();
+    expect(wallet.getActiveKeyring).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it.each([async () => undefined, () => true, false])(
-    'rejects non-synchronous smart-account approval guards before delegation',
+    'rejects non-synchronous owner-signing approval guards',
     async (guard) => {
-      const submit = jest.fn();
-      wallet.smartAccount = { submitSmartAccountExecution: submit };
-      await expect(
-        wallet.submitSmartAccountExecution(
-          {},
-          {
-            kind: 'document',
-            signal: new AbortController().signal,
-            assertCurrent: guard,
-          }
-        )
-      ).rejects.toThrow(/guard (must be synchronous|is not a function)/);
       await expect(
         wallet.signSmartAccountOperationOwnerInternal(
           'required-prepared-context',
@@ -148,7 +152,6 @@ describe('wallet setup signing capability admission', () => {
           guard
         )
       ).rejects.toThrow(/guard (must be synchronous|is not a function)/);
-      expect(submit).not.toHaveBeenCalled();
       expect(keyring.ethereumTransaction.ethSign).not.toHaveBeenCalled();
     }
   );

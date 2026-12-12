@@ -1,9 +1,12 @@
-import { getAddress } from 'ethers';
+import { toQuantity } from 'ethers';
 
+import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
 import { pairPrivateFrameRpc } from './eip8141PrivateRpc.mjs';
+import { normalizeNativeFrameCall } from './nativeFrameCallRequest.mjs';
 import {
   preparePrivateFrameReplacement,
   preparePrivateWalletFrame,
+  privateWalletFrameAddress,
 } from './privateFrameSigning.ts';
 import { privateLoopbackRpc } from './privateLoopbackRpc.ts';
 import type {
@@ -63,19 +66,63 @@ export async function reviewPrivateFramePayment(
     port: string;
     recipient: string;
     tip: string;
+  },
+  selectedSender?: string
+) {
+  host.current();
+  const sender = selectedSender ?? (await privateWalletFrameAddress(account));
+  host.current();
+  return reviewPrivateFrameCall(host, account, {
+    request: {
+      from: sender,
+      to: fields.recipient,
+      data: fields.calldata || '0x',
+      value: toQuantity(integer(fields.amount)),
+    },
+    selection: {
+      sender,
+      chainId: Number(PRIVATE_FRAME_CHAIN_ID),
+      genesis: privateFrameGenesis(fields.manifest),
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    },
+    fields,
+  });
+}
+
+// The selected account, chain, and lifetime are wallet-owned inputs. Only
+// request is supplied by an app. This adapter does not register a public
+// network, expose a dapp method, or enable alternative funding.
+export async function reviewPrivateFrameCall(
+  host: PrivateWalletHost,
+  account: PrivateWalletAccount,
+  {
+    request,
+    selection,
+    fields,
+  }: {
+    request: unknown;
+    selection: {
+      sender: string;
+      chainId: number;
+      genesis: string | undefined;
+      expiresAt: number;
+    };
+    fields: { manifest: string; port: string; feeCap: string; tip: string };
   }
 ) {
+  const { sender, chainId, genesis, expiresAt } = selection;
   const rpc = pairNativeFrameNode(host, fields.manifest, fields.port);
-  const data = fields.calldata || '0x';
-  if (!/^0x(?:[a-f0-9]{2})*$/i.test(data))
-    throw Error('Enter complete hex bytes for the application call.');
+  if (chainId !== Number(PRIVATE_FRAME_CHAIN_ID) || genesis !== rpc.genesis)
+    throw Error('Selected Frame network does not match the paired node.');
+  const checkRequest = () => {
+    if (!Number.isSafeInteger(expiresAt) || Date.now() >= expiresAt)
+      throw Error('Frame request expired. Review the payment again.');
+  };
+  checkRequest();
   const prepared = await preparePrivateWalletFrame(host, account, rpc, {
-    action: {
-      kind: 'execute',
-      target: getAddress(fields.recipient),
-      value: integer(fields.amount),
-      data,
-    },
+    action: normalizeNativeFrameCall(request, sender),
+    expectedSender: sender,
+    checkRequest,
     fees: { maxFee: integer(fields.feeCap), tip: integer(fields.tip) },
     limits: {
       deploy: { execution: BigInt(64000), state: BigInt(300000) },
@@ -87,6 +134,7 @@ export async function reviewPrivateFramePayment(
   });
   return {
     kind: 'native-frame' as const,
+    intent: prepared.review.intent,
     summary: frameSummary(rpc.genesis, prepared.review),
     prepared,
   };
@@ -113,6 +161,7 @@ export async function reviewPrivateFrameReplacement(
   const { replacement } = prepared;
   return {
     kind: 'native-frame-replacement' as const,
+    intent: prepared.review.intent,
     replacement,
     summary: {
       originalTransaction: replacement.originalId,
@@ -141,6 +190,7 @@ function frameSummary(
     calldata: review.action.data,
     signatureBytes: review.signatureBytes.toString(),
     totalFeeCap: review.maxFee.toString(),
+    expectedFeeAsset: review.expectedFeeAsset,
     priorityFeePerGas: review.tip.toString(),
     nonce: review.nonce.toString(),
     rotation: review.rotation.toString(),
