@@ -90,18 +90,16 @@ export function prepareNativeAccountDeployment(
   });
 }
 
-function frame(mode, flags, target, limits, value, data, minState = 0n) {
+function frame(mode, flags, target, limits, value, data, minState) {
+  const { execution, state = minState } = limits;
+  if (minState !== undefined && state < minState)
+    throw new Error('Insufficient zkSYS Frame state gas');
   return Object.freeze({
     mode,
     flags,
     target,
-    executionGas: limits.execution,
-    stateGas:
-      typeof limits.state === 'bigint' &&
-      limits.state >= 0n &&
-      limits.state < minState
-        ? minState
-        : limits.state,
+    executionGas: execution,
+    stateGas: state,
     value,
     data,
   });
@@ -203,12 +201,19 @@ export function prepareNativeAccountAction({
     throw new Error('Unsupported SHRINCS signature length');
   }
 
+  const tankProfile = chainId === 5757n && typeof state.tankCredit === 'bigint';
+  // The v33 guest charges 100M native for SHRINCS. At 100 native/gas
+  // allow 10M extra for validation plus the warm entry, only as a default.
+  const proofLimit =
+    tankProfile && limits.proof === undefined
+      ? { execution: 100n + 110000000n / 100n, state: 0n }
+      : limits.proof;
   const claim = concat([sha256(opening.publicKey), ZeroHash]);
   const proofFrame = frame(
     3,
     0,
     PRIVATE_SHRINCS_VERIFIER,
-    limits.proof,
+    proofLimit,
     0n,
     claim
   );
@@ -217,12 +222,12 @@ export function prepareNativeAccountAction({
     proofLength: BigInt(48 + signatureBytes),
   });
   const frames = [proof];
-  const tankProfile = chainId === 5757n && typeof state.tankCredit === 'bigint';
   if (!deployed) {
     // The counterfactual address can have prepaid credit and no native
     // account. CREATE2 then needs the account, two slots and 45 proxy bytes.
-    const birth =
-      tankProfile && state.balance === 0n ? (120n + 2n * 64n + 45n) * 1530n : 0n;
+    const birth = tankProfile
+      ? ((state.balance === 0n ? 120n : 0n) + 2n * 64n + 45n) * 1530n
+      : undefined;
     frames.push(
       frame(0, 0, deployment.factory, limits.deploy, 0n, deployment.data, birth)
     );
@@ -230,9 +235,7 @@ export function prepareNativeAccountAction({
   // APPROVE reserves payer and total credit writes, plus a possible distinct
   // tip recipient. The including block can select the tank even on a SYS quote.
   const tankState =
-    tankProfile && fees.maxFee > 0n
-      ? (fees.tip === 0n ? 2n : 3n) * 66n * 1530n
-      : 0n;
+    fees.maxFee > 0n ? (fees.tip === 0n ? 2n : 3n) * 66n * 1530n : 0n;
   frames.push(
     frame(
       1,
@@ -241,7 +244,7 @@ export function prepareNativeAccountAction({
       limits.verify,
       0n,
       concat([opening.salt, opening.publicKey, next.commitment]),
-      tankState
+      tankProfile ? tankState : undefined
     )
   );
   if (limits.rotate.execution < 64000n || limits.rotate.state < 100000n)

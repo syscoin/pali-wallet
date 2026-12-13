@@ -23,16 +23,16 @@ const recipient = getAddress('0x' + '7b'.repeat(20));
 const entireLiquidBalance = 77n;
 const reviewedFeeCap = 8000000000n;
 
-async function fixture() {
+async function fixture(tag = 182) {
   const wasm = await WebAssembly.compile(
     readFileSync(new URL('./private-signer.wasm', import.meta.url))
   );
-  const signer = await createFixtureSigner(wasm, Buffer.alloc(48, 182), true, 'zksys');
+  const signer = await createFixtureSigner(wasm, Buffer.alloc(48, tag), true, 'zksys');
   const initial = {
     publicKey: signer.publicKey,
-    salt: Buffer.alloc(32, 182),
+    salt: Buffer.alloc(32, tag),
   };
-  const successor = await createFixtureSigner(wasm, Buffer.alloc(48, 183), false, 'zksys');
+  const successor = await createFixtureSigner(wasm, Buffer.alloc(48, tag + 1), true, 'zksys');
   const mock = privateRpc({
     chain: '0x167d',
     marker,
@@ -45,11 +45,11 @@ async function fixture() {
     userSalt: toBeHex(2, 32),
     initialOwner: initial,
     owner: initial,
-    nextOwner: { publicKey: successor.publicKey, salt: Buffer.alloc(32, 183) },
+    nextOwner: { publicKey: successor.publicKey, salt: Buffer.alloc(32, tag + 1) },
     limits: {
-      deploy: { execution: 64000n, state: 300000n },
+      deploy: { execution: 64000n },
       proof: { execution: 250100n, state: 0n },
-      verify: { execution: 65536n, state: 0n },
+      verify: { execution: 65536n },
       rotate: { execution: 64000n, state: 100000n },
       send: { execution: 120000n, state: 250000n },
     },
@@ -90,7 +90,7 @@ async function fixture() {
     profileMarker: marker,
     gasTank: { address: tank, runtimeHash: keccak256(runtime) },
   });
-  return { client, review, state: mock.state, signer, called, tankCodeReads };
+  return { client, review, state: mock.state, signer, successor, wasm, called, tankCodeReads };
 }
 
 test('zero SYS plus tank credit covers a full zkSYS token Send without reducing its amount', async () => {
@@ -115,6 +115,7 @@ test('zero SYS plus tank credit covers a full zkSYS token Send without reducing 
   const tx = decodeFrameTransaction(signed.raw);
   assert.equal(tx.chainId, 5757n);
   assert.equal(tx.maxFee, reviewedFeeCap);
+  assert.equal(tx.frames[0].executionGas, 250100n);
   assert.equal(tx.frames[1].stateGas, 448290n);
   assert.equal(tx.frames[2].stateGas, 302940n);
   assert.deepEqual(tx.frames.map(({ mode, executionGas, stateGas }) =>
@@ -136,6 +137,35 @@ test('zero SYS plus tank credit covers a full zkSYS token Send without reducing 
   assert.equal(state.sent, 1);
   // Submission is mocked. This proves wallet review/signing preserves the
   // transfer and allows the funded tank; it is not a node settlement test.
+});
+
+test('5757 defaults reproduce both signed payments at 100 native per gas', async () => {
+  const { client, review, state, signer, successor, wasm } = await fixture(194);
+  delete review.limits.proof;
+  review.fees.maxFee = 2545705n * 1000n - 1n;
+  await assert.rejects(client.prepare(review), /fee cap does not fit/);
+  review.fees.maxFee = reviewedFeeCap;
+  const sign = async (key, maxGas, id) => {
+    const prepared = await client.prepare(review);
+    assert.equal(prepared.review.gasBudgets[0].executionGas, 1100100n);
+    assert.equal(prepared.review.maxGas, maxGas);
+    assert.equal(prepared.review.reservation, 1007n * maxGas);
+    const signed = await prepared.authorize({
+      approve: () => true,
+      sign: (digest) => key.sign(getBytes(digest)),
+      verify: (digest, proof) => key.verifyProof(getBytes(digest), getBytes(proof)),
+    });
+    assert.equal(signed.id, id);
+    return prepared.review.nextOwner;
+  };
+  const commitment = await sign(signer, 2545705n,
+    '0xb00b3825ac6f52f18d9ead72ff8b45ad361c78bed1ca6144cd4c2f2788761844');
+  Object.assign(state, { deployed: true, nonce: '0x2', rotation: 1n, commitment });
+  const next = await createFixtureSigner(wasm, Buffer.alloc(48, 196), false, 'zksys');
+  review.owner = review.nextOwner;
+  review.nextOwner = { publicKey: next.publicKey, salt: Buffer.alloc(32, 196) };
+  await sign(successor, 2029624n,
+    '0x551b1ea2d9d8a28dad85bdb953ad70a8bb89ebdcc66f67b47f76e43633432954');
 });
 
 test('confirmed Frames report the exact paid asset, not their quote, even on app revert', async () => {
@@ -274,9 +304,15 @@ test('5757 budgets keep higher limits and distinguish a zero tip from a capped t
   assert.equal(capped.review.reservation, minimum + 1n);
   assert.equal(capped.review.maxFee, minimum + 1n);
   review.fees.maxFee = reviewedFeeCap;
+  review.limits.verify.state = 302939n;
+  await assert.rejects(client.prepare(review), /Insufficient zkSYS Frame state gas/);
   review.limits.verify.state = 400000n;
+  review.limits.deploy.state = 448289n;
+  await assert.rejects(client.prepare(review), /Insufficient zkSYS Frame state gas/);
+  review.limits.proof.execution = 1200000n;
   review.limits.deploy.state = 500000n;
   const custom = await client.prepare(review);
+  assert.equal(custom.review.gasBudgets[0].executionGas, 1200000n);
   assert.equal(custom.review.gasBudgets[1].stateGas, 500000n);
   assert.equal(custom.review.gasBudgets[2].stateGas, 400000n);
 });
