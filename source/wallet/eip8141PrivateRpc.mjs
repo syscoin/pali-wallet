@@ -108,7 +108,7 @@ export function pairPinnedZksysFrameRpc(
   { expectedGenesisHash, profileMarker, gasTank }
 ) {
   const marker = word(profileMarker, 'profile marker');
-  if (marker === ZeroHash)
+  if (marker !== '0xf720218fa28ba623de48c9dcd9154cc40bbd14e2ece3b88479e0ea898b23f720')
     throw new Error('Invalid zkSYS Frame profile marker');
   return pairFrameRpc(
     request,
@@ -187,6 +187,7 @@ function pairFrameRpc(
     const funding = includeNativeBalance
       ? {
           balance: feeQuantity(balance),
+          ...(gasTank && { baseFee: feeQuantity(header.baseFeePerGas) }),
           tankCredit: await readFrameTankCredit(request, gasTank, sender, at),
         }
       : {};
@@ -432,18 +433,9 @@ function pairFrameRpc(
         const state = await readAccount(address, undefined, true);
         if (state.validator !== ZeroAddress)
           throw new Error('Account uses an installed custom validator');
-        return {
-          state,
-          expectedFeeAsset: quoteFrameFunding(state, nativeValue, fees.maxFee),
-        };
+        return state;
       };
-      const { state, expectedFeeAsset } = await readFunding(sender);
-      const observe = async (address) => {
-        const latest = await readFunding(address);
-        if (latest.expectedFeeAsset !== expectedFeeAsset)
-          throw new Error('Frame fee source changed. Review the payment again.');
-        return latest.state;
-      };
+      const state = await readFunding(sender);
       const prepared = prepareNativeAccountAction({
         ...options,
         action,
@@ -451,7 +443,21 @@ function pairFrameRpc(
         state,
         profile,
       }, chainId);
-      const review = Object.freeze({ ...prepared.review, expectedFeeAsset });
+      const quote = (snapshot) =>
+        quoteFrameFunding(
+          snapshot,
+          nativeValue,
+          fees.maxFee,
+          fees.tip,
+          prepared.review.maxGas
+        );
+      const review = Object.freeze({ ...prepared.review, ...quote(state) });
+      const observe = async (address) => {
+        const latest = await readFunding(address);
+        if (quote(latest).expectedFeeAsset !== review.expectedFeeAsset)
+          throw new Error('Frame fee source changed. Review the payment again.');
+        return latest;
+      };
       // Both native loopback transports cap the full JSON message at 64 KiB. A send
       // request is larger than the matching raw-transaction result for this fixed id.
       const overhead = JSON.stringify({

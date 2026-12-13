@@ -104,8 +104,11 @@ test('private custody rejects a different Frame profile before using wallet keys
   const host = { current() {} };
   const publicPair = pairPinnedZksysFrameRpc(unexpected, {
     expectedGenesisHash: genesis,
-    profileMarker: '0x' + '11'.repeat(32),
-    gasTank: { address: recipient, runtimeHash: '0x' + '22'.repeat(32) },
+    profileMarker: '0xf720218fa28ba623de48c9dcd9154cc40bbd14e2ece3b88479e0ea898b23f720',
+    gasTank: {
+      address: '0xb49943ea232624dd4aa63e18186076c6c99a68ef',
+      runtimeHash: '0x041faf31b2f3576502f25fd5d106eaf411611e42dc996c28872abe487cb6e269',
+    },
   });
   const journal = { list: unexpected, coordinate: unexpected };
   const ref = { genesis, id: '0x' + '44'.repeat(32) };

@@ -18,6 +18,7 @@ import {
   encodeFrameTransaction,
   frameSigningHash,
   frameTransactionId,
+  maxFrameGas,
 } from './eip8141Frame.mjs';
 import { projectNativeFrameIntent } from './nativeFrameIntent.mjs';
 import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
@@ -89,13 +90,18 @@ export function prepareNativeAccountDeployment(
   });
 }
 
-function frame(mode, flags, target, limits, value, data) {
+function frame(mode, flags, target, limits, value, data, minState = 0n) {
   return Object.freeze({
     mode,
     flags,
     target,
     executionGas: limits.execution,
-    stateGas: limits.state,
+    stateGas:
+      typeof limits.state === 'bigint' &&
+      limits.state >= 0n &&
+      limits.state < minState
+        ? minState
+        : limits.state,
     value,
     data,
   });
@@ -211,11 +217,22 @@ export function prepareNativeAccountAction({
     proofLength: BigInt(48 + signatureBytes),
   });
   const frames = [proof];
+  const tankProfile = chainId === 5757n && typeof state.tankCredit === 'bigint';
   if (!deployed) {
+    // The counterfactual address can have prepaid credit and no native
+    // account. CREATE2 then needs the account, two slots and 45 proxy bytes.
+    const birth =
+      tankProfile && state.balance === 0n ? (120n + 2n * 64n + 45n) * 1530n : 0n;
     frames.push(
-      frame(0, 0, deployment.factory, limits.deploy, 0n, deployment.data)
+      frame(0, 0, deployment.factory, limits.deploy, 0n, deployment.data, birth)
     );
   }
+  // APPROVE reserves payer and total credit writes, plus a possible distinct
+  // tip recipient. The including block can select the tank even on a SYS quote.
+  const tankState =
+    tankProfile && fees.maxFee > 0n
+      ? (fees.tip === 0n ? 2n : 3n) * 66n * 1530n
+      : 0n;
   frames.push(
     frame(
       1,
@@ -223,7 +240,8 @@ export function prepareNativeAccountAction({
       null,
       limits.verify,
       0n,
-      concat([opening.salt, opening.publicKey, next.commitment])
+      concat([opening.salt, opening.publicKey, next.commitment]),
+      tankState
     )
   );
   if (limits.rotate.execution < 64000n || limits.rotate.state < 100000n)
@@ -282,6 +300,7 @@ export function prepareNativeAccountAction({
         creationCode: profile.creationCode,
       },
     }),
+    ...(tankProfile && { maxGas: maxFrameGas(tx) }),
     maxFee: tx.maxFee,
     tip: tx.tip,
     gasBudgets: Object.freeze(

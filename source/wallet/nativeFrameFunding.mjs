@@ -18,7 +18,11 @@ function wordAmount(value) {
 export function frameGasTankPins(pin) {
   const address = getAddress(pin.address);
   const runtimeHash = hashWord(pin.runtimeHash, 'tank runtime hash');
-  if (address === '0x' + '00'.repeat(20) || runtimeHash === '0x' + '00'.repeat(32))
+  if (
+    address.toLowerCase() !== '0xb49943ea232624dd4aa63e18186076c6c99a68ef' ||
+    runtimeHash !==
+      '0x041faf31b2f3576502f25fd5d106eaf411611e42dc996c28872abe487cb6e269'
+  )
     throw new Error('Invalid Frame gas tank deployment');
   return Object.freeze({ address, runtimeHash });
 }
@@ -73,16 +77,38 @@ export async function readFramePaidAsset(request, pin, asset, at) {
 // Check the reviewed cap conservatively. The node chooses the actual asset
 // at inclusion; the quote neither writes a fee selector into the Frame nor
 // treats liquid ERC-20 tokens as prepaid tank credit.
-export function quoteFrameFunding({ balance, tankCredit }, nativeValue, maxFee) {
+export function quoteFrameFunding(
+  { balance, tankCredit, baseFee },
+  nativeValue,
+  maxFee,
+  tip,
+  maxGas
+) {
   if (balance < nativeValue)
     throw new Error('Native SYS balance does not cover the call value');
-  if (maxFee > 0n && tankCredit !== null && tankCredit >= maxFee)
-    return 'zkSYS';
-  if (balance - nativeValue < maxFee)
+  if (
+    balance - nativeValue < maxFee &&
+    (tankCredit === null || tankCredit < maxFee)
+  )
     throw new Error(
       tankCredit === null
         ? 'Native SYS balance does not cover the call value and total fee cap'
         : 'Neither the zkSYS gas tank nor the SYS balance covers the full fee cap'
     );
-  return 'SYS';
+  if (tankCredit === null) return { expectedFeeAsset: 'SYS' };
+  if (
+    maxFee < baseFee * maxGas ||
+    maxFee / maxGas < tip ||
+    maxFee / maxGas >= 1n << 128n
+  )
+    throw new Error('Frame fee cap does not fit the reviewed gas and price');
+  // The guest caps the aggregate priority fee by the remaining headroom.
+  // The reservation is a snapshot. Only a receipt determines the amount paid.
+  const priced = (baseFee + tip) * maxGas;
+  const reservation = priced < maxFee ? priced : maxFee;
+  return {
+    reservation,
+    expectedFeeAsset:
+      reservation > 0n && tankCredit >= reservation ? 'zkSYS' : 'SYS',
+  };
 }

@@ -2,6 +2,7 @@ import {
   concat,
   encodeRlp,
   decodeRlp,
+  getAddress,
   getBytes,
   hexlify,
   keccak256,
@@ -54,6 +55,43 @@ function address(value) {
 
 function typed(payload) {
   return concat([TYPE, encodeRlp(payload)]);
+}
+
+// The signed cap covers execution, the calldata floor, and separately budgeted
+// state. Include the reserved witness even before it is available to the signer.
+/** @param {FrameTransaction} tx */
+export function maxFrameGas(tx) {
+  const nonce = getBytes(
+    concat([
+      encodeRlp([]),
+      encodeRlp(tx.nonce === 0n ? '0x' : toBeHex(tx.nonce)),
+    ])
+  );
+  const tokens = (bytes) =>
+    BigInt(bytes.length + 3 * bytes.reduce((n, b) => n + Number(b !== 0), 0));
+  let intrinsic = 12000n + 4n * tokens(nonce),
+    floor = 12000n + 64n * BigInt(nonce.length),
+    execution = 0n,
+    state = 0n;
+  for (const f of tx.frames) {
+    const bytes = getBytes(f.data);
+    const claim = f.mode === 3 ? bytes.subarray(0, 64) : bytes;
+    const witness = f.proofLength ?? BigInt(bytes.length - claim.length);
+    const externalValue =
+      f.value !== 0n &&
+      f.target !== null &&
+      getAddress(f.target) !== getAddress(tx.sender);
+    const overhead = externalValue ? 6475n : 475n;
+    intrinsic += overhead + 4n * tokens(claim) + 16n * witness;
+    floor += overhead + 64n * (BigInt(claim.length) + witness);
+    execution += f.executionGas;
+    state += f.stateGas;
+  }
+  execution += intrinsic;
+  const charged = execution > floor ? execution : floor;
+  if (tx.chainId === 5757n && charged > 1n << 24n)
+    throw new Error('Frame exceeds the execution gas cap');
+  return charged + state;
 }
 
 /** @param {FrameTransaction} tx */

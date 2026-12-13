@@ -5,45 +5,47 @@ import { Interface, getAddress, getBytes, keccak256, toBeHex } from 'ethers';
 
 import { decodeFrameTransaction } from '../../source/wallet/eip8141Frame.mjs';
 import { pairPinnedZksysFrameRpc } from '../../source/wallet/eip8141PrivateRpc.mjs';
-import { privateRpc, block, genesis, header, recipient } from './eip8141-rpc-fixture.mjs';
+import { privateRpc, block, genesis, header } from './eip8141-rpc-fixture.mjs';
 import { createFixtureSigner } from './development-signer.mjs';
 
-const tank = getAddress('0x' + '6a'.repeat(20));
-const token = getAddress('0x' + '6b'.repeat(20));
-const runtime = '0x60006000fd'; // synthetic immutable tank code identity
-const marker = '0x' + '71'.repeat(32);
+const tank = getAddress('0xb49943ea232624dd4aa63e18186076c6c99a68ef');
+const token = getAddress('0x6ebb170f69d886916d9ee9e585ce39e626cbc35d');
+// ZkSysGasTank.sol, solc 0.8.28, IR, 200 runs, no metadata, canonical token immutable.
+const runtime = readFileSync(new URL('./eip8141-tank-runtime.hex', import.meta.url), 'utf8').trim();
+const marker = '0xf720218fa28ba623de48c9dcd9154cc40bbd14e2ece3b88479e0ea898b23f720';
 const at = { blockHash: block, requireCanonical: true };
 const tankAbi = new Interface([
   'function creditOf(address) view returns (uint256)',
   'function totalCredits() view returns (uint256)',
 ]);
 const tokenAbi = new Interface(['function transfer(address,uint256)']);
-const entireLiquidBalance = 1234567890000000000000n;
-const reviewedFeeCap = 20n;
+const recipient = getAddress('0x' + '7b'.repeat(20));
+const entireLiquidBalance = 77n;
+const reviewedFeeCap = 8000000000n;
 
 async function fixture() {
   const wasm = await WebAssembly.compile(
     readFileSync(new URL('./private-signer.wasm', import.meta.url))
   );
-  const signer = await createFixtureSigner(wasm, Buffer.alloc(48, 91), true, 'zksys');
+  const signer = await createFixtureSigner(wasm, Buffer.alloc(48, 182), true, 'zksys');
   const initial = {
     publicKey: signer.publicKey,
-    salt: Buffer.alloc(32, 92),
+    salt: Buffer.alloc(32, 182),
   };
-  const successor = await createFixtureSigner(wasm, Buffer.alloc(48, 93), false, 'zksys');
+  const successor = await createFixtureSigner(wasm, Buffer.alloc(48, 183), false, 'zksys');
   const mock = privateRpc({
     chain: '0x167d',
     marker,
     balance: '0x0',
     credit: reviewedFeeCap,
-    total: 1000n,
+    total: 10000000000n,
     tankRuntime: runtime,
   });
   const review = {
     userSalt: toBeHex(2, 32),
     initialOwner: initial,
     owner: initial,
-    nextOwner: { publicKey: successor.publicKey, salt: Buffer.alloc(32, 94) },
+    nextOwner: { publicKey: successor.publicKey, salt: Buffer.alloc(32, 183) },
     limits: {
       deploy: { execution: 64000n, state: 300000n },
       proof: { execution: 250100n, state: 0n },
@@ -52,7 +54,7 @@ async function fixture() {
       send: { execution: 120000n, state: 250000n },
     },
     // A nonzero tip is already inside the total cap.
-    fees: { maxFee: reviewedFeeCap, tip: 1n },
+    fees: { maxFee: reviewedFeeCap, tip: 7n },
     action: {
       kind: 'execute',
       target: token,
@@ -64,6 +66,8 @@ async function fixture() {
   const called = [];
   const tankCodeReads = [];
   const client = pairPinnedZksysFrameRpc(async (method, params) => {
+    if (method === 'eth_getBlockByNumber' && params[0] === 'latest')
+      return { ...header, baseFeePerGas: '0x3e8' };
     if (method === 'eth_getCode' && params[0] === tank) {
       assert.deepEqual(params[1], at);
       tankCodeReads.push(params[1]);
@@ -94,7 +98,7 @@ test('zero SYS plus tank credit covers a full zkSYS token Send without reducing 
   const prepared = await client.prepare(review);
   assert.equal(prepared.review.expectedFeeAsset, 'zkSYS');
   assert.equal(prepared.review.maxFee, reviewedFeeCap);
-  assert.equal(prepared.review.tip, 1n);
+  assert.equal(prepared.review.tip, 7n);
   assert.equal(prepared.review.action.value, 0n);
   const signed = await prepared.authorize({
     approve: (actual) => {
@@ -111,6 +115,13 @@ test('zero SYS plus tank credit covers a full zkSYS token Send without reducing 
   const tx = decodeFrameTransaction(signed.raw);
   assert.equal(tx.chainId, 5757n);
   assert.equal(tx.maxFee, reviewedFeeCap);
+  assert.equal(tx.frames[1].stateGas, 448290n);
+  assert.equal(tx.frames[2].stateGas, 302940n);
+  assert.deepEqual(tx.frames.map(({ mode, executionGas, stateGas }) =>
+    ({ mode, executionGas, stateGas })), prepared.review.gasBudgets);
+  // Replayed by the prepaid v33 forward VM and RISC-V guest.
+  assert.equal(prepared.review.maxGas, 1695729n);
+  assert.equal(prepared.review.reservation, 1707599103n);
   const send = tx.frames.at(-1);
   assert.equal(send.value, 0n);
   assert.equal(getAddress(send.target), token);
@@ -225,15 +236,16 @@ test('tank affordability never spends native value or silently replaces the revi
   );
   state.credit = reviewedFeeCap - 1n;
   await assert.rejects(client.prepare(review), /Neither/);
-  state.balance = '0x14';
+  state.balance = '0x' + reviewedFeeCap.toString(16);
+  state.credit = 1n;
   const native = await client.prepare(review);
   assert.equal(native.review.expectedFeeAsset, 'SYS');
-  state.credit = reviewedFeeCap;
+  state.credit = native.review.reservation;
   const tankPaid = await client.prepare(review);
   assert.equal(tankPaid.review.expectedFeeAsset, 'zkSYS');
   await assert.rejects(tankPaid.authorize({
     approve: () => {
-      state.credit -= 1n;
+      state.credit = 1n;
       return true;
     },
     sign: () => assert.fail('the funding source changed before signing'),
@@ -243,4 +255,28 @@ test('tank affordability never spends native value or silently replaces the revi
   state.tankRuntime = runtime;
   state.total = 0n;
   await assert.rejects(client.prepare(review), /Invalid Frame gas tank credit/);
+});
+
+test('5757 budgets keep higher limits and distinguish a zero tip from a capped tip', async () => {
+  const { client, review } = await fixture();
+  review.fees.tip = 0n;
+  const zero = await client.prepare(review);
+  assert.equal(zero.review.gasBudgets[2].stateGas, 201960n);
+  assert.equal(zero.review.reservation, zero.review.maxGas * 1000n);
+  review.fees.tip = 7n;
+  const tipped = await client.prepare(review);
+  assert.equal(tipped.review.maxGas - zero.review.maxGas, 100980n);
+  const minimum = tipped.review.maxGas * 1000n;
+  review.fees.maxFee = minimum - 1n;
+  await assert.rejects(client.prepare(review), /fee cap does not fit/);
+  review.fees.maxFee = minimum + 1n;
+  const capped = await client.prepare(review);
+  assert.equal(capped.review.reservation, minimum + 1n);
+  assert.equal(capped.review.maxFee, minimum + 1n);
+  review.fees.maxFee = reviewedFeeCap;
+  review.limits.verify.state = 400000n;
+  review.limits.deploy.state = 500000n;
+  const custom = await client.prepare(review);
+  assert.equal(custom.review.gasBudgets[1].stateGas, 500000n);
+  assert.equal(custom.review.gasBudgets[2].stateGas, 400000n);
 });
