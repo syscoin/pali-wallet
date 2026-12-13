@@ -158,8 +158,8 @@ describe('wallet content safety during background changes', () => {
             finishClear = resolve;
           })
       );
-      mockPath = '/settings/account/smart-account-policy';
-      mockReturnContext = { returnRoute: '/home/smart-account' };
+      mockPath = '/settings/edit-account';
+      mockReturnContext = { returnRoute: '/settings/manage-accounts' };
       const view = render(<AppLayout />);
       fireEvent.click(
         screen.getByRole('button', { name: `buttons.${action}` })

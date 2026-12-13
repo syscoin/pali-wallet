@@ -152,8 +152,8 @@ it.each([false, true])(
     expect(edit.classList.contains('shrink-0')).toBe(true);
     if (isSmartAccount) {
       expect(
-        screen.getByRole('button', { name: 'smartAccountHub.badge' })
-      ).toBeTruthy();
+        screen.queryByRole('button', { name: 'smartAccountHub.badge' })
+      ).toBeNull();
     }
   }
 );

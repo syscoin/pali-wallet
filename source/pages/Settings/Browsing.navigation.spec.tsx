@@ -652,7 +652,7 @@ describe('settings browsing context', () => {
     expect(mockEmitter).not.toHaveBeenCalled();
   });
 
-  it('keeps the nested edit chain and URL when opening smart-account policy', () => {
+  it('does not offer the retired policy route when editing a saved smart account', () => {
     mockState.vault.accounts.SmartAccount = {
       2: {
         id: 2,
@@ -673,25 +673,15 @@ describe('settings browsing context', () => {
       },
     };
     const view = render(EditAccount);
-    find(
-      view,
-      (element) =>
-        element.type === 'button' &&
-        element.props.className?.includes('text-left')
-    )!.props.onClick();
-    expect(mockNavigateWithContext).toHaveBeenCalledWith(
-      mockNavigate,
-      '/settings/account/smart-account-policy',
-      { id: 2, accountType: KeyringAccountType.SmartAccount },
-      expect.objectContaining({
-        returnRoute: '/settings/edit-account?view=account#details',
-        returnContext: parent,
-        state: { id: 2, accountType: KeyringAccountType.SmartAccount },
-        walletScope: expect.objectContaining({
-          account: expect.any(String),
-          network: expect.any(String),
-        }),
-      })
-    );
+    expect(view).toBeTruthy();
+    expect(
+      find(
+        view,
+        (element) =>
+          element.type === 'button' &&
+          element.props.className?.includes('text-left')
+      )
+    ).toBeFalsy();
+    expect(mockNavigateWithContext).not.toHaveBeenCalled();
   });
 });

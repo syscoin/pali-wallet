@@ -84,7 +84,7 @@ const CreateAccount = () => {
             : 'createAccount',
         ],
         [
-          label?.trim() || undefined,
+          label?.trim() ? label : undefined,
           ...(recoveringLegacy ? [legacyAccountIndex] : []),
         ]
       )) as any;

@@ -237,6 +237,20 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 describe.each([0, 2] as const)('native type %s final fee admission', (type) => {
+  it('retains an acknowledged hash without copying it to a replacement wallet', async () => {
+    const f = fixture(type, 'storage');
+    f.rpc.sendTransaction.mockImplementationOnce(async (raw) => {
+      f.wallet.walletSessionGeneration += 1;
+      return { hash: Transaction.from(raw).hash, nonce: 0 };
+    });
+    const result = await f.send();
+    expect(f.rpc.sendTransaction).toHaveBeenCalledTimes(1);
+    expect(result.hash).toBe(
+      Transaction.from(f.rpc.sendTransaction.mock.calls[0][0]).hash
+    );
+    expect(f.wallet.sendAndSaveTransaction).not.toHaveBeenCalled();
+  });
+
   it.each(['signing', 'storage'] as const)(
     'keeps unchanged exact bytes after %s',
     async (boundary) => {

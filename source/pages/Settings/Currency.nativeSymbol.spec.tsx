@@ -20,6 +20,7 @@ import { Provider } from 'react-redux';
 import { MemoryRouter } from 'react-router-dom';
 import ts from 'typescript';
 
+import { createExtensionEvmNetworks } from '../../shared/evmNetworks';
 import { NetworkMenu } from 'components/Header/Menus/NetworkMenu';
 import Currency from 'pages/Settings/Currency';
 import CustomRPC from 'pages/Settings/CustomRPC';
@@ -145,6 +146,7 @@ const renderPage = (
 const saveAndActivateSymbol = async (chainId: number, symbol: string) => {
   const user = userEvent.setup();
   rpcChainId = chainId;
+  url = createExtensionEvmNetworks()[chainId].url;
   const existing = store.getState().vaultGlobal.networks.ethereum[chainId];
   if (existing) expect(existing.default).toBe(false);
   renderPage(
@@ -168,13 +170,13 @@ const saveAndActivateSymbol = async (chainId: number, symbol: string) => {
       String(chainId)
     );
   }
-  const rpc = screen.getByPlaceholderText('settings.rpcUrlPlaceholder');
-  await user.clear(rpc);
-  await user.type(rpc, url);
   const symbolInput = screen.getByPlaceholderText('settings.symbol');
   expect(symbolInput).toBeEnabled();
   await user.clear(symbolInput);
   await user.type(symbolInput, symbol);
+  const rpc = screen.getByPlaceholderText('settings.rpcUrlPlaceholder');
+  await user.clear(rpc);
+  await user.type(rpc, url);
   const explorer = document.querySelector(
     'input#rpc_explorer'
   ) as HTMLInputElement;
@@ -247,6 +249,9 @@ beforeEach(async () => {
     actions.rehydrate({ ...clone(initial.vaultGlobal), activeSlip44: 57 })
   );
 
+  const registry = clone(store.getState().vaultGlobal.networks);
+  delete registry.ethereum[5757];
+  store.dispatch(actions.setNetworks(registry));
   const transport = jest.requireActual('node-fetch');
   server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
@@ -286,7 +291,7 @@ beforeEach(async () => {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   if (!address || typeof address === 'string') throw Error('No loopback port');
-  url = `http://127.0.0.1:${address.port}`;
+  const loopback = `http://127.0.0.1:${address.port}`;
   global.fetch = async (target: any, options?: any) => {
     if (String(target) !== url && String(target) !== url + '/api/v2')
       throw Error('Disallowed nonfixture request: ' + String(target));
@@ -296,7 +301,10 @@ beforeEach(async () => {
           rule.condition.urlFilter === `|${new URL(String(target)).origin}/`
       )
     ).toBe(true);
-    return transport(target, { ...options, redirect: 'error' });
+    return transport(loopback + String(target).slice(url.length), {
+      ...options,
+      redirect: 'error',
+    });
   };
   global.MessageChannel = class {
     port1 = { onmessage: null as (() => void) | null };
@@ -535,8 +543,8 @@ it('keeps TSYS when the ordinary chain 5700 symbol is unchanged', async () => {
 });
 
 it('keeps the custom symbol on a newly registered non-5700 EVM network', async () => {
-  expect(store.getState().vaultGlobal.networks.ethereum[31337]).toBeUndefined();
-  await saveAndActivateSymbol(31337, 'LOCAL');
+  expect(store.getState().vaultGlobal.networks.ethereum[5757]).toBeUndefined();
+  await saveAndActivateSymbol(5757, 'LOCAL');
   renderPage(<Currency />, '/settings/currency');
   expect(
     within(balanceCard()).getByText('LOCAL', { exact: true })
@@ -544,7 +552,7 @@ it('keeps the custom symbol on a newly registered non-5700 EVM network', async (
   expect(within(balanceCard()).queryByText('TSYS', { exact: true })).toBeNull();
 });
 
-it.each([5700, 31337])(
+it.each([5700, 5757])(
   'retains the complete 32-letter native unit and amount after normal registration on chain %i',
   async (chainId) => {
     const symbol = 'ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEF';

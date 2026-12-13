@@ -20,6 +20,7 @@ import { Provider } from 'react-redux';
 import * as ts from 'typescript';
 
 import { mapEvmExplorerTransaction } from '../../../shared/evmHistory';
+import { createExtensionEvmNetworks } from '../../../shared/evmNetworks';
 import { ConnectionStatusIndicator } from 'components/Header/ConnectionStatusIndicator';
 import { NetworkMenu } from 'components/Header/Menus/NetworkMenu';
 import CustomRPC from 'pages/Settings/CustomRPC';
@@ -54,7 +55,7 @@ const mockLocation = {
     isEditing: true,
     isDefault: false,
     chain: INetworkType.Ethereum,
-    selected: { kind: INetworkType.Ethereum, chainId: 31337 },
+    selected: { kind: INetworkType.Ethereum, chainId: 5700 },
     customRpcDraftId: '00000000-0000-4000-8000-000000000123',
   },
 };
@@ -137,18 +138,19 @@ jest.mock('components/index', () => ({
   Icon: () => null,
 }));
 
+const evmNetworks = createExtensionEvmNetworks();
 const OLD = {
-  chainId: 31337,
+  chainId: 5700,
   kind: INetworkType.Ethereum,
   slip44: 60,
   label: 'Normal custom network',
   currency: 'eth',
-  url: 'https://old-quality.synthetic.invalid',
+  url: evmNetworks[5700].url + '/',
   explorer: 'https://explorer.synthetic.invalid/',
   apiUrl: '',
   default: false,
 };
-const NEW_URL = 'https://new-quality.synthetic.invalid';
+const NEW_URL = evmNetworks[5700].url;
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
 const originalChrome = global.chrome,
   originalFetch = global.fetch;
@@ -250,7 +252,10 @@ beforeEach(async () => {
     },
   } as any;
   global.fetch = jest.fn(async (url: any, options: any) => {
-    if (![OLD.url, NEW_URL].includes(url) || options?.method !== 'POST')
+    if (
+      ![OLD.url, evmNetworks[nextChain].url].includes(url) ||
+      options?.method !== 'POST'
+    )
       throw Error('Denied non-fixture HTTP');
     const body = JSON.parse(options.body);
     if (body.method === 'eth_chainId') {
@@ -550,7 +555,12 @@ it('normal CustomRPC save and menu activation do not attribute old endpoint late
 
 it('a real different-chain activation clears old quality', async () => {
   await oldSlowRead();
-  const other = { ...OLD, chainId: 31338, label: 'Other chain', url: NEW_URL };
+  const other = {
+    ...OLD,
+    chainId: 57,
+    label: 'Other chain',
+    url: evmNetworks[57].url,
+  };
   nextChain = other.chainId;
   store.dispatch(
     actions.setNetworks({
@@ -639,11 +649,11 @@ it.each([
 );
 
 it.each([
-  ['acknowledged', 31338],
-  ['account changed', 31339],
-  ['refused', 31340],
-  ['already in submitted snapshot', 31341],
-  ['changed back during acknowledgement', 31342],
+  ['acknowledged', 57],
+  ['account changed', 5757],
+  ['refused', 1],
+  ['already in submitted snapshot', 57057],
+  ['changed back during acknowledgement', 57],
 ] as const)(
   'handles changed EVM history while the real switch storage callback is held: %s',
   async (outcome, chainId) => {
@@ -652,7 +662,7 @@ it.each([
     const target = {
       ...OLD,
       chainId,
-      url: NEW_URL,
+      url: evmNetworks[chainId].url,
       apiUrl: 'https://history.synthetic.invalid/api',
     };
     nextChain = target.chainId;

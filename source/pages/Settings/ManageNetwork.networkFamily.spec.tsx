@@ -22,6 +22,7 @@ import { Provider } from 'react-redux';
 import { MemoryRouter } from 'react-router-dom';
 import ts from 'typescript';
 
+import { createExtensionEvmNetworks } from '../../shared/evmNetworks';
 import { NetworkMenu } from 'components/Header/Menus/NetworkMenu';
 import CustomRPC from 'pages/Settings/CustomRPC';
 import { clearCustomRpcDrafts } from 'pages/Settings/customRpcDraft';
@@ -139,13 +140,13 @@ const renderPage = (page: React.ReactNode) =>
 
 const registerBothFamilies = async () => {
   const user = userEvent.setup();
-  expect(store.getState().vaultGlobal.networks.syscoin[2]).toBeUndefined();
-  expect(store.getState().vaultGlobal.networks.ethereum[2]).toBeUndefined();
+  expect(store.getState().vaultGlobal.networks.syscoin[5700]).toBeUndefined();
+  expect(store.getState().vaultGlobal.networks.ethereum[5700]).toBeUndefined();
   renderPage(<CustomRPC />);
   await user.click(
     screen.getByRole('switch', { name: 'settings.networkFamilyLabel' })
   );
-  await user.type(screen.getByRole('combobox'), 'Multiplex Litecoin');
+  await user.type(screen.getByRole('combobox'), 'Multiplex TSYS');
   await user.type(
     screen.getByPlaceholderText('settings.blockbookUrlPlaceholder'),
     url
@@ -154,14 +155,14 @@ const registerBothFamilies = async () => {
   await waitFor(() =>
     expect(
       screen.getByPlaceholderText('settings.chainIdAutoDetectedUtxo')
-    ).toHaveValue('2')
+    ).toHaveValue('5700')
   );
   await user.click(screen.getByRole('button', { name: 'buttons.save' }));
   await waitFor(() =>
-    expect(store.getState().vaultGlobal.networks.syscoin[2]).toMatchObject({
+    expect(store.getState().vaultGlobal.networks.syscoin[5700]).toMatchObject({
       url,
-      chainId: 2,
-      slip44: 2,
+      chainId: 5700,
+      slip44: 1,
       kind: INetworkType.Syscoin,
       default: false,
     })
@@ -173,6 +174,7 @@ const registerBothFamilies = async () => {
     screen.getByRole('switch', { name: 'settings.networkFamilyLabel' })
   ).toHaveAttribute('aria-checked', 'false');
   await user.type(screen.getByRole('combobox'), 'Multiplex EVM');
+  await user.type(screen.getByPlaceholderText('settings.symbol'), 'EXP');
   await user.type(
     screen.getByPlaceholderText('settings.rpcUrlPlaceholder'),
     url
@@ -181,14 +183,13 @@ const registerBothFamilies = async () => {
   await waitFor(() =>
     expect(
       screen.getByPlaceholderText('settings.chainIdCustomEvm')
-    ).toHaveValue('2')
+    ).toHaveValue('5700')
   );
-  await user.type(screen.getByPlaceholderText('settings.symbol'), 'EXP');
   await user.click(screen.getByRole('button', { name: 'buttons.save' }));
   await waitFor(() =>
-    expect(store.getState().vaultGlobal.networks.ethereum[2]).toMatchObject({
+    expect(store.getState().vaultGlobal.networks.ethereum[5700]).toMatchObject({
       url,
-      chainId: 2,
+      chainId: 5700,
       slip44: 60,
       kind: INetworkType.Ethereum,
       default: false,
@@ -196,8 +197,8 @@ const registerBothFamilies = async () => {
   );
   const saved = await loadState();
   for (const family of ['syscoin', 'ethereum'] as const) {
-    expect(saved.vaultGlobal.networks[family][2]).toEqual(
-      store.getState().vaultGlobal.networks[family][2]
+    expect(saved.vaultGlobal.networks[family][5700]).toEqual(
+      store.getState().vaultGlobal.networks[family][5700]
     );
   }
   expect(mockAlert.error).not.toHaveBeenCalled();
@@ -225,11 +226,16 @@ beforeEach(async () => {
   walletPersistenceGate.blocked = false;
   records = {};
   requests = [];
-  // Ordinary initial state only; both colliding records must enter through UI.
+  // Register both sides of 5700 through the actual form.
   store.dispatch(restoreVaultSnapshot(clone(initial.vault)));
   store.dispatch(
     actions.rehydrate({ ...clone(initial.vaultGlobal), activeSlip44: 57 })
   );
+
+  const registry = clone(store.getState().vaultGlobal.networks);
+  delete registry.ethereum[5700];
+  delete registry.syscoin[5700];
+  store.dispatch(actions.setNetworks(registry));
 
   const transport = jest.requireActual('node-fetch');
   server = createServer(async (request, response) => {
@@ -246,15 +252,15 @@ beforeEach(async () => {
     if (request.method === 'GET' && request.url === '/api/v2/') {
       response.end(
         JSON.stringify({
-          blockbook: { coin: 'Litecoin', network: 'LTC' },
-          backend: { chain: 'main' },
+          blockbook: { coin: 'Syscoin Testnet', network: 'tSYS' },
+          backend: { chain: 'test' },
         })
       );
     } else if (
       request.method === 'GET' &&
       request.url === '/api/v2/block-index/0'
     ) {
-      const coin = findUtxoCoinByRegistration({ chainId: 2, slip44: 2 })!;
+      const coin = findUtxoCoinByRegistration({ chainId: 5700, slip44: 1 })!;
       response.end(JSON.stringify({ blockHash: coin.hashGenesisBlock }));
     } else if (
       request.method === 'POST' &&
@@ -262,7 +268,7 @@ beforeEach(async () => {
       parsed?.method === 'eth_chainId'
     ) {
       response.end(
-        JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: '0x2' })
+        JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: '0x1644' })
       );
     } else {
       response.statusCode = 400;
@@ -272,7 +278,8 @@ beforeEach(async () => {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   if (!address || typeof address === 'string') throw Error('No loopback port');
-  url = `http://127.0.0.1:${address.port}`;
+  url = createExtensionEvmNetworks()[5700].url;
+  const loopback = `http://127.0.0.1:${address.port}`;
   global.fetch = async (target: any, options?: any) => {
     if (
       ![url, url + '/api/v2/', url + '/api/v2/block-index/0'].includes(
@@ -286,7 +293,19 @@ beforeEach(async () => {
           rule.condition.urlFilter === `|${new URL(String(target)).origin}/`
       )
     ).toBe(true);
-    return transport(target, { ...options, redirect: 'error' });
+    // Registration requires the same endpoint for both families. Keep the
+    // actual HTTP traffic on loopback and verify it did not redirect there.
+    const localUrl = loopback + String(target).slice(url.length);
+    const response = await transport(localUrl, {
+      ...options,
+      redirect: 'error',
+    });
+    expect(response.url).toBe(new URL(localUrl).href);
+    return new transport.Response(response.body, {
+      url: target,
+      headers: response.headers,
+      status: response.status,
+    });
   };
   global.MessageChannel = class {
     port1 = { onmessage: null as (() => void) | null };
@@ -383,7 +402,7 @@ beforeEach(async () => {
   // Session/keyring operations are synthetic; network SDK parsing, controller
   // activation, vault hydration, and its native commit barrier remain real.
   // No real derivation, signatures, or SDK keyring activation is claimed.
-  for (const slip44 of [57, 2, 60]) {
+  for (const slip44 of [57, 1, 60]) {
     const keyring: any = {
       unlocked: slip44 === 57,
       isUnlocked: () => keyring.unlocked,
@@ -402,7 +421,7 @@ beforeEach(async () => {
       createFirstAccount: async () => ({
         id: 0,
         label: 'Synthetic public fixture',
-        address: slip44 === 60 ? `0x${'11'.repeat(20)}` : 'ltc1synthetic',
+        address: slip44 === 60 ? `0x${'11'.repeat(20)}` : 'tsys1synthetic',
         xpub: 'synthetic-public-xpub-' + slip44,
         xprv: '',
         slip44,
@@ -514,7 +533,7 @@ it.each(['syscoin', 'ethereum'] as const)(
   'distinguishes the inactive opposite family after an ordinary %s network switch',
   async (family) => {
     const user = userEvent.setup();
-    const target = store.getState().vaultGlobal.networks[family][2];
+    const target = store.getState().vaultGlobal.networks[family][5700];
     const source = store.getState().vault.activeNetwork;
     renderPage(<NetworkMenu />);
     await user.click(
@@ -561,7 +580,7 @@ it.each(['syscoin', 'ethereum'] as const)(
     const other =
       store.getState().vaultGlobal.networks[
         family === 'syscoin' ? 'ethereum' : 'syscoin'
-      ][2];
+      ][5700];
     const inactiveRow = screen.getByText(other.label).closest('li')!;
     expect(inactiveRow).not.toHaveTextContent('components.activeStatus');
     expect(
