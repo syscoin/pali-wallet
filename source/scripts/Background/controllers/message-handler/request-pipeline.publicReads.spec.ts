@@ -313,6 +313,17 @@ it('keeps per-origin admission limits on simultaneous public reads', async () =>
   await expect(request('eth_blockNumber')).resolves.toBe('0x2a');
 });
 
+it('refuses legacy signatures from a connected origin before opening a popup', async () => {
+  await expect(
+    request('personal_sign', CONNECTED_HOST, 2, ['0x74657374', ACCOUNT])
+  ).resolves.toMatchObject({ error: { code: 4200 } });
+  expect(popupPromise).not.toHaveBeenCalled();
+  expect(getPipelineInstance()?.getQueueLength()).toBe(0);
+});
+
+const requestEncryptionKey = (host: string, tabId: number) =>
+  request('eth_getEncryptionPublicKey', host, tabId, [ACCOUNT]);
+
 it('still serializes two popup approvals from different connected origins', async () => {
   const firstReply = deferred<null>();
   const secondReply = deferred<null>();
@@ -320,15 +331,9 @@ it('still serializes two popup approvals from different connected origins', asyn
     .mocked(popupPromise)
     .mockReturnValueOnce(firstReply.promise)
     .mockReturnValueOnce(secondReply.promise);
-  const first = request('personal_sign', CONNECTED_HOST, 2, [
-    '0x74657374',
-    ACCOUNT,
-  ]);
+  const first = requestEncryptionKey(CONNECTED_HOST, 2);
   await jest.advanceTimersByTimeAsync(100);
-  const second = request('personal_sign', OTHER_HOST, 3, [
-    '0x74657374',
-    ACCOUNT,
-  ]);
+  const second = requestEncryptionKey(OTHER_HOST, 3);
   try {
     await flush();
     expect(popupPromise).toHaveBeenCalledTimes(1);
@@ -349,7 +354,6 @@ it('still serializes two popup approvals from different connected origins', asyn
 it.each(['pipeline queue', 'popup delay'])(
   'retires an original connected request after grant removal and restoration during the %s',
   async (waiting) => {
-    const params = ['0x74657374', ACCOUNT];
     const blocking = deferred<null>();
     const windowCheck = deferred<void>();
     let first: Promise<unknown> | undefined;
@@ -360,12 +364,12 @@ it.each(['pipeline queue', 'popup delay'])(
     }
     if (waiting === 'pipeline queue') {
       jest.mocked(popupPromise).mockReturnValueOnce(blocking.promise);
-      first = request('personal_sign', OTHER_HOST, 3, params);
+      first = requestEncryptionKey(OTHER_HOST, 3);
       await jest.advanceTimersByTimeAsync(100);
       expect(popupPromise).toHaveBeenCalledTimes(1);
     }
     jest.mocked(popupPromise).mockResolvedValueOnce('stale approval');
-    const result = request('personal_sign', CONNECTED_HOST, 2, params);
+    const result = requestEncryptionKey(CONNECTED_HOST, 2);
     await flush();
     if (first) expect(getPipelineInstance()?.getQueueLength()).toBe(1);
     else expect(requestCoordinator.isActive()).toBe(true);
@@ -399,10 +403,7 @@ it.each(['while queued', 'after dequeue'])(
       MethodRoute.WatchAsset
     );
     await jest.advanceTimersByTimeAsync(100);
-    const result = request('personal_sign', CONNECTED_HOST, 2, [
-      '0x74657374',
-      ACCOUNT,
-    ]);
+    const result = requestEncryptionKey(CONNECTED_HOST, 2);
     await flush();
     expect(getPipelineInstance()?.isCurrentlyProcessing()).toBe(true);
     if (when === 'after dequeue') {
