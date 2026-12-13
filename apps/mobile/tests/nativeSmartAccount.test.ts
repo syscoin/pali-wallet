@@ -1,6 +1,5 @@
 import { Wallet } from 'ethers/wallet';
-import { captureNativePublicSessionRecord, createNativePublicSessionRecord, nativePublicSessionSlhStates, nativePublicRecordDomains, NATIVE_PUBLIC_SESSION_KEY } from '../src/custody/publicSession.ts';
-import { serializePreparedEvmTransaction } from '@sidhujag/sysweb3-keyring/cjs/transactions/evm-envelope.js';
+import { captureNativePublicSessionRecord, createNativePublicSessionRecord, nativePublicSessionSlhStates, NATIVE_PUBLIC_SESSION_KEY } from '../src/custody/publicSession.ts';
 import { createTrezorSessions } from '../src/hardware/trezorSessions.ts';
 import type { NativeTrezorClient } from '../src/hardware/trezorHost.ts';
 import { bindNativePrivateAuthentication, createNativePrivateAuthenticationScope } from '../src/custody/privateAuthentication.ts';
@@ -25,15 +24,11 @@ import type { NativeSlhPublicState, NativeSlhExecutionCapability } from '../src/
 import { getSLHDSAKeyId, getSLHDSAStateStorageKey, SLH_DSA_SIGNATURE_LIMIT } from '../../../source/utils/slhDsa/constants.ts';
 import { prepareSmartAccountMessage, encodeSmartAccountMessageSignature } from '../../../source/utils/smartAccount/messageSigning.ts';
 import { getPaliErc7739PersonalSignHash } from '../../../source/utils/smartAccount/erc7739.ts';
-import { encodeSmartAccountAuthenticatorSignature } from '../../../source/utils/smartAccount/signature.ts';
 import { readDappMessageRequest, type DappMessageRequest } from '../../../source/shared/dappMessageRequest.ts';
 import { assertDappTypedDataValid } from '../../../source/shared/dappTypedDataValidation.ts';
-import type { NativeSmartAccountOperation } from '../src/smartAccount/operation.ts';
 import { createDappSigningApproval } from '../../../source/wallet/dappSigningApproval.ts';
-import { decodeNftSafeTransferData } from '../../../source/shared/nftTransfer.ts';
-import { decodeErc20Transfer } from '../../../source/shared/erc20.ts';
 import { getSmartAccountUserOpHash } from '../../../source/utils/smartAccount/userOperationHash.ts';
-import { encodeEcdsaValidatorInitData, encodeSmartAccountValidatorNonceKey, getPaliSmartAccountDescriptor, getConfiguredAuthenticatorAddress } from '../../../source/utils/smartAccount/account.ts';
+import { encodeEcdsaValidatorInitData, getPaliSmartAccountDescriptor, getConfiguredAuthenticatorAddress } from '../../../source/utils/smartAccount/account.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -45,7 +40,7 @@ import { EvmSignedRecords, inspectEvmSignedBundle } from '../../../source/wallet
 import type { NativeNetworkRegistration } from '../src/custody/networkContext.ts';
 import { getCreate2Address } from 'ethers/address';
 import { keccak256 } from 'ethers/crypto';
-import { concat, getBytes, hexlify } from 'ethers/utils';
+import { concat, hexlify } from 'ethers/utils';
 import { NativeCustodyAuthority } from '../src/custody/authority.ts';
 import { loadNativeKeyringSdk } from '../src/custody/keyringSdk.ts';
 import { createKeyringRuntimeFactory, type KeyringRuntime, type KeyringRuntimeDependencies } from '../src/custody/keyringRuntime.ts';
@@ -55,14 +50,13 @@ import { NativeTransferRpc } from '../src/custody/transferRpc.ts';
 import { NativeRecoveryCoordinator } from '../src/custody/recovery.ts';
 import { inspectRecoveryCatalogue, NativeWalletCatalogue, WALLET_CATALOGUE_KEY, type NativeInfrastructurePending, type NativeAccountRecord } from '../src/custody/walletCatalogue.ts';
 import { NativePortfolioController } from '../src/portfolio/nativePortfolio.ts';
-import { ACTIVITY_STORAGE_KEY } from '../src/activity/historyStore.ts';
 import { digest, INSTALLATION, nodeConnection, type SqlHook } from './storageHelpers.ts';
 import { createGuardianRecoveryFixture } from './native-watch-ui/guardianRecoveryFixture.ts';
 import { GUARDIAN_FIXTURE_RUNTIME } from './guardianRecoveryRuntime.ts';
 import { importedKeyIdentity } from '../src/custody/importedAccounts.ts';
 import { derivePaliSmartAccountDeployment } from '../../../source/utils/smartAccount/counterfactual.ts';
 import { getAvailablePaliModules } from '../../../source/utils/smartAccount/capabilities.ts';
-import { PALI_SMART_ACCOUNT_VERSION, getPaliSmartAccountFactoryAddress, getPaliEntryPointAddress, paliEntryPointInterface, paliEcdsaValidatorInterface, paliCompositeValidatorInterface, paliSlhDsaValidatorInterface, paliSmartAccountInterface, paliSmartAccountFactoryInterface, paliGuardianRecoveryModuleInterface } from '../../../source/utils/smartAccount/contracts.ts';
+import { PALI_SMART_ACCOUNT_VERSION, getPaliSmartAccountFactoryAddress, getPaliEntryPointAddress, paliEntryPointInterface, paliEcdsaValidatorInterface, paliCompositeValidatorInterface, paliSlhDsaValidatorInterface, paliSmartAccountInterface, paliSmartAccountFactoryInterface } from '../../../source/utils/smartAccount/contracts.ts';
 import { getZkSysGasTankAddress, PALI_ACCOUNT_PROXY_CREATION_CODE, PALI_CANONICAL_FACTORY_ADDRESS, PALI_INFRASTRUCTURE_METADATA_BY_ID, PALI_CREATE2_DEPLOYER_ADDRESS, type PaliInfrastructureContractId } from '../../../source/utils/smartAccount/deploymentMetadata.ts';
 import { getNativeNetwork } from '../src/custody/networkContext.ts';
 import { SMART_ACCOUNT_INFRASTRUCTURE_CODE_ADDRESSES } from '../../../source/utils/smartAccount/infrastructureObservation.ts';
@@ -764,24 +758,6 @@ async function fixture(hooks: { before?: SqlHook; after?: SqlHook } = {}, record
   };
 }
 
-async function assertRetainedSmartSendRecords(
-  f: Awaited<ReturnType<typeof fixture>>,
-  expectedOuterTransactions: number
-) {
-  const identity = (await f.storage.recovery.readIdentity())!.root!;
-  const retained = await f.storage.signedRecords.read(identity.profileId);
-  assert(retained, 'the signed authorization remains durable after admission refuses submission');
-  assert.equal(f.signatures.length, 1);
-  assert.equal(f.payerSignatures.length, expectedOuterTransactions);
-  assert.equal(inspectEvmSignedBundle(retained, identity.profileId).transactions, expectedOuterTransactions + 1);
-  const physical = JSON.parse(retained) as {
-    entries: { hash: string }[];
-    authorizations: { operationHash: string }[];
-  };
-  assert.deepEqual(physical.authorizations.map(entry => entry.operationHash), f.signatures.map(proof => proof.digest));
-  assert.deepEqual(physical.entries.map(entry => entry.hash), f.payerSignatures.map(raw => Transaction.from(raw).hash!));
-}
-
 async function readyLedgerInfrastructure(hooks: {before?: SqlHook; after?: SqlHook} = {}) {
   const device = nativeSmartLedgerDevice(), deviceTransactions: string[] = [];
   let f!: Awaited<ReturnType<typeof fixture>>;
@@ -833,331 +809,24 @@ async function readyLedgerInfrastructure(hooks: {before?: SqlHook; after?: SqlHo
   } catch (error) {await connection?.dispose(); await picker.dispose(); await f.close(); throw error;}
 }
 
-for (const uncertain of [false, true]) test(`Ledger infrastructure private SDK preserves reservation, exact signed bytes and reopen reconciliation (${uncertain})`, async () => {
+test('Ledger can observe missing Smart infrastructure without reserving a payer or requesting a signature', async () => {
   const owned = await readyLedgerInfrastructure(), {f} = owned;
   let controller: Awaited<ReturnType<KeyringRuntime['openSmartInfrastructure']>> | undefined;
   try {
-    f.initialEoaNonce(7); f.infrastructureCode('ecdsaValidator', false); f.infrastructureCode('factory', false); f.holdReceipts();
-    if (uncertain) f.infrastructureResponseLost();
-    controller = await f.runtime.openSmartInfrastructure(new AbortController().signal, () => undefined, null);
-    await controller.refresh(controller.getSnapshot().revision); await controller.reviewNext(controller.getSnapshot().revision);
-    const review = controller.getSnapshot().feeReview!; assert(review, JSON.stringify(controller.getSnapshot()));
-    assert.equal(Number(review.transaction.nonce), 7); assert.equal(owned.deviceTransactions.length, 0);
-    const before = f.runtime.catalogue.getSnapshot()!, payer = before.accounts.find(account => account.id === before.active.accountId)!;
     await owned.connect();
-    f.onBroadcast(() => {
-      const current = f.runtime.catalogue.getSnapshot()!;
-      assert.equal(current.accounts.find(account => account.id === current.active.accountId), payer);
-      assert.equal(f.runtime.ledger.isConnected(), true);
-    });
-    await controller.confirm(review.id);
-    assert.equal(controller.getSnapshot().phase, uncertain ? 'unknown' : 'pending', JSON.stringify(controller.getSnapshot()));
-    assert.equal(owned.deviceTransactions.length, 1); assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 1);
-    const transaction = Transaction.from(f.submitted[0]);
-    assert.equal(transaction.from, owned.device.wallets[0]!.address); assert.equal(transaction.unsignedSerialized, owned.deviceTransactions[0]);
-    assert.equal(transaction.nonce, 7); assert.equal(transaction.data, review.transaction.data);
-    assert.equal(f.infrastructureBroadcasts[0]!.pending.entry.nonce, 7);
-    assert.equal(f.infrastructureBroadcasts[0]!.pending.payer.xpub, owned.device.wallets[0]!.signingKey.publicKey.toLowerCase());
-    assert.equal(f.runtime.ledger.isConnected(), true, 'hash acknowledgement must preserve only this owned Ledger proof');
-    await controller.reviewNext(controller.getSnapshot().revision);
-    assert.equal(owned.deviceTransactions.length, 1); assert.equal(f.submitted.length, 1);
-    controller.dispose(); controller = undefined; f.onBroadcast(() => undefined);
-    await f.reopen(); await f.owner.unlock();
+    f.infrastructureCode('ecdsaValidator', false);
     controller = await f.runtime.openSmartInfrastructure(new AbortController().signal, () => undefined, null);
     await controller.refresh(controller.getSnapshot().revision);
-    assert.equal(controller.getSnapshot().phase, 'pending', JSON.stringify(controller.getSnapshot()));
+    assert.deepEqual(controller.getSnapshot().status!.observation.missing, ['ecdsaValidator']);
     await controller.reviewNext(controller.getSnapshot().revision);
-    assert.equal(owned.deviceTransactions.length, 1); assert.equal(f.submitted.length, 1);
-    f.showReceipts(); await controller.refresh(controller.getSnapshot().revision);
-    assert.equal(controller.getSnapshot().phase, 'ready', JSON.stringify(controller.getSnapshot()));
-    assert.deepEqual(((await f.inspectRecovery()).record as {infrastructurePending: unknown[]}).infrastructurePending, []);
-    f.infrastructureCode('ecdsaValidator', true);
-    await controller.reviewNext(controller.getSnapshot().revision);
-    assert.equal(controller.getSnapshot().feeReview!.contract.id, 'factory'); assert.equal(Number(controller.getSnapshot().feeReview!.transaction.nonce), 8);
-    assert.equal(owned.deviceTransactions.length, 1);
-  } finally {controller?.dispose(); await owned.close();}
-});
-
-for (const failure of ['disconnected', 'rejected', 'disconnect-during-device'] as const) test(`Ledger infrastructure private SDK ${failure} cannot broadcast and clears its exact unsent attempt`, async () => {
-  const owned = await readyLedgerInfrastructure(), {f} = owned;
-  let controller: Awaited<ReturnType<KeyringRuntime['openSmartInfrastructure']>> | undefined;
-  try {
-    f.infrastructureCode('factory', false);
-    controller = await f.runtime.openSmartInfrastructure(new AbortController().signal, () => undefined, null);
-    await controller.refresh(controller.getSnapshot().revision); await controller.reviewNext(controller.getSnapshot().revision);
-    const review = controller.getSnapshot().feeReview!; assert(review);
-    if (failure !== 'disconnected') await owned.connect();
-    if (failure === 'rejected') owned.beforeDevice(async () => {throw Error('Ledger user rejected');});
-    if (failure === 'disconnect-during-device') owned.beforeDevice(() => owned.disconnect());
-    await controller.confirm(review.id);
-    assert.equal(controller.getSnapshot().phase, 'failed', JSON.stringify(controller.getSnapshot()));
-    assert.equal(owned.deviceTransactions.length, failure === 'disconnected' ? 0 : 1);
-    assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 0);
-    assert.equal(f.runtime.ledger.isConnected(), false, 'a rejected or disconnected device must lose its verified proof');
-    if (failure === 'disconnected') assert.equal(f.runtime.catalogue.getSnapshot(), null, 'unadmitted hardware still follows the generic locking policy');
-    else assert(f.runtime.catalogue.getSnapshot(), 'an SDK-proven signing refusal must leave the current custody session available');
-    assert.deepEqual(((await f.inspectRecovery()).record as {infrastructurePending: unknown[]}).infrastructurePending, []);
-  } finally {controller?.dispose(); await owned.close();}
-});
-
-for (const failure of ['context-retired', 'unproven-retirement'] as const) test(`Ledger infrastructure private SDK ${failure} keeps an uncertain attempt and never trusts public failure flags`, async () => {
-  const owned = await readyLedgerInfrastructure(), {f} = owned;
-  let controller: Awaited<ReturnType<KeyringRuntime['openSmartInfrastructure']>> | undefined;
-  try {
-    f.infrastructureCode('factory', false); f.holdReceipts();
-    controller = await f.runtime.openSmartInfrastructure(new AbortController().signal, () => undefined, null);
-    await controller.refresh(controller.getSnapshot().revision); await controller.reviewNext(controller.getSnapshot().revision);
-    const review = controller.getSnapshot().feeReview!; assert(review); await owned.connect();
-    owned.beforeDevice(async () => {
-      if (failure === 'context-retired') f.owner.lock();
-      else {owned.failRetirement(); throw Error('Ledger user rejected');}
-    });
-    await controller.confirm(review.id);
-    assert.equal(controller.getSnapshot().phase, 'unknown', JSON.stringify(controller.getSnapshot()));
-    assert.equal(f.runtime.catalogue.getSnapshot(), null); assert.equal(f.runtime.ledger.isConnected(), false);
-    assert.equal(owned.deviceTransactions.length, 1); assert.equal(f.submitted.length, 0);
-    controller.dispose(); controller = undefined;
-    if (failure === 'unproven-retirement') await f.reopenQuarantined(); else await f.reopen();
-    await f.owner.unlock();
-    const stored = (await f.inspectRecovery()).record as {infrastructurePending: readonly NativeInfrastructurePending[]};
-    assert.equal(stored.infrastructurePending.length, 1); assert.equal(stored.infrastructurePending[0]!.entry.transactionHash, undefined);
-    controller = await f.runtime.openSmartInfrastructure(new AbortController().signal, () => undefined, null);
-    await controller.refresh(controller.getSnapshot().revision); await controller.reviewNext(controller.getSnapshot().revision);
-    assert.equal(controller.getSnapshot().phase, 'pending', JSON.stringify(controller.getSnapshot()));
-    assert.equal(owned.deviceTransactions.length, 1); assert.equal(f.submitted.length, 0);
-  } finally {controller?.dispose(); await owned.close();}
-});
-
-test('Ledger infrastructure private SDK drains retired pre-signer cleanup before physical storage closes', async () => {
-  const lifetime = new AbortController(), cleanup = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  let armed = false, retired = false, beforeRevision = -1;
-  const owned = await readyLedgerInfrastructure({before: async (kind, sql) => {
-    if (retired && kind === 'run' && sql.startsWith('UPDATE keyring_records')) {cleanup.resolve(); await release.promise;}
-  }}), {f} = owned;
-  let controller: Awaited<ReturnType<KeyringRuntime['openSmartInfrastructure']>> | undefined;
-  let confirmation: Promise<void> | undefined, closing: Promise<void> | undefined;
-  try {
-    f.infrastructureCode('factory', false);
-    controller = await f.runtime.openSmartInfrastructure(lifetime.signal, () => {
-      if (armed && (f.runtime.catalogue.getSnapshot()?.revision ?? -1) > beforeRevision) {armed = false; retired = true; lifetime.abort();}
-    }, null);
-    await controller.refresh(controller.getSnapshot().revision); await controller.reviewNext(controller.getSnapshot().revision);
-    const review = controller.getSnapshot().feeReview!; assert(review); await owned.connect();
-    beforeRevision = f.runtime.catalogue.getSnapshot()!.revision;
-    const closes = f.physicalStorageCloses; armed = true;
-    confirmation = controller.confirm(review.id);
-    await Promise.race([cleanup.promise, confirmation.then(() => {throw Error('confirmation settled without Ledger unsigned cleanup');})]);
-    let closed = false; closing = f.owner.dispose().then(() => {closed = true;});
-    await new Promise<void>(resolve => setImmediate(resolve));
-    assert.equal(closed, false); assert.equal(f.physicalStorageCloses, closes);
-    assert.equal(owned.deviceTransactions.length, 0); assert.equal(f.runtime.catalogue.getSnapshot(), null);
-    release.resolve(); await confirmation; await closing;
-    assert.equal(f.physicalStorageCloses, closes + 1);
-    controller = undefined; await f.reopen(); await f.owner.unlock();
-    assert.deepEqual(((await f.inspectRecovery()).record as {infrastructurePending: unknown[]}).infrastructurePending, []);
+    assert.equal(controller.getSnapshot().phase, 'failed');
+    assert.equal(controller.getSnapshot().feeReview, null);
+    assert.equal(owned.deviceTransactions.length, 0);
+    assert.equal(f.infrastructureBroadcasts.length, 0);
+    assert.equal(f.signatures.length, 0);
+    assert.equal(f.payerSignatures.length, 0);
     assert.equal(f.submitted.length, 0);
-  } finally {release.resolve(); await confirmation?.catch(() => undefined); await closing?.catch(() => undefined); controller?.dispose(); await owned.close();}
-});
-
-for (const uncertain of [false, true]) test(`native infrastructure private SDK reserves the reviewed nonce and reconciles after reopen without duplicate submission (${uncertain})`, async () => {
-  const f = await fixture({}, true);
-  let controller: Awaited<ReturnType<KeyringRuntime['openSmartInfrastructure']>> | undefined;
-  try {
-    f.initialEoaNonce(7);
-    f.infrastructureCode('ecdsaValidator', false); f.infrastructureCode('factory', false);
-    f.holdReceipts();
-    if (uncertain) f.infrastructureResponseLost();
-    controller = await f.runtime.openSmartInfrastructure(new AbortController().signal, () => undefined, null);
-    await controller.refresh(controller.getSnapshot().revision);
-    assert.equal(controller.getSnapshot().phase, 'ready', JSON.stringify(controller.getSnapshot()));
-    assert.deepEqual(controller.getSnapshot().status!.observation.missing, ['ecdsaValidator', 'factory']);
-    await controller.reviewNext(controller.getSnapshot().revision);
-    const review = controller.getSnapshot().feeReview!;
-    assert(review, JSON.stringify(controller.getSnapshot()));
-    assert.equal(review.contract.id, 'ecdsaValidator'); assert.equal(Number(review.transaction.nonce), 7);
-    const contracts = await import('../../../source/utils/smartAccount/deployment.ts');
-    const contract = contracts.getPaliInfrastructureContracts(57).find(contract => contract.id === 'ecdsaValidator')!;
-    assert.equal(review.transaction.data, contract.deployCalldata);
-    assert.equal(review.transaction.to!.toLowerCase(), PALI_CREATE2_DEPLOYER_ADDRESS.toLowerCase());
-    assert.equal(BigInt(review.transaction.value), 0n);
-    assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 0);
-    const before = f.runtime.catalogue.getSnapshot()!;
-    const payer = before.accounts.find(account => account.id === before.active.accountId)!;
-    f.onBroadcast(() => {
-      const current = f.runtime.catalogue.getSnapshot()!;
-      assert.equal(current.accounts.find(account => account.id === current.active.accountId), payer,
-        'a pending-only reservation must preserve the captured SDK selected-context object');
-    });
-    await controller.confirm(review.id);
-    assert.equal(controller.getSnapshot().phase, uncertain ? 'unknown' : 'pending', JSON.stringify(controller.getSnapshot()));
-    assert.equal(f.submitted.length, 1); assert.equal(f.payerSignatures.length, 1);
-    assert.equal(f.infrastructureBroadcasts.length, 1);
-    const raw = Transaction.from(f.submitted[0]);
-    const captured = f.infrastructureBroadcasts[0]!;
-    assert.equal(captured.rawTransaction, f.payerSignatures[0]);
-    assert.equal(raw.from!.toLowerCase(), payer.address.toLowerCase()); assert.equal(raw.nonce, Number(review.transaction.nonce));
-    assert.equal(raw.to!.toLowerCase(), PALI_CREATE2_DEPLOYER_ADDRESS.toLowerCase()); assert.equal(raw.data, review.transaction.data);
-    assert.equal(captured.pending.entry.nonce, raw.nonce); assert.equal(captured.pending.entry.contractId, review.contract.id);
-    assert.equal(captured.pending.entry.payerAddress.toLowerCase(), raw.from!.toLowerCase());
-    assert.equal(captured.pending.entry.transactionHash, undefined, 'hash acknowledgement follows the existing submit boundary');
-    const stored = (await f.inspectRecovery()).record as { infrastructurePending: readonly NativeInfrastructurePending[] };
-    assert.equal(stored.infrastructurePending[0]!.entry.transactionHash, raw.hash);
-    await controller.reviewNext(controller.getSnapshot().revision);
-    assert.equal(f.payerSignatures.length, 1); assert.equal(f.submitted.length, 1);
-    controller.dispose(); controller = undefined;
-    f.onBroadcast(() => undefined);
-    await f.reopen(); await f.owner.unlock();
-    controller = await f.runtime.openSmartInfrastructure(new AbortController().signal, () => undefined, null);
-    await controller.refresh(controller.getSnapshot().revision);
-    assert.equal(controller.getSnapshot().phase, 'pending', JSON.stringify(controller.getSnapshot()));
-    assert.equal(controller.getSnapshot().status!.pending!.transactionHash, raw.hash);
-    await controller.reviewNext(controller.getSnapshot().revision);
-    assert.equal(f.payerSignatures.length, 1); assert.equal(f.submitted.length, 1);
-    const receiptReads = f.calls.filter(method => method === 'eth_getTransactionReceipt').length;
-    f.showReceipts();
-    await controller.refresh(controller.getSnapshot().revision);
-    assert.equal(controller.getSnapshot().phase, 'ready', JSON.stringify(controller.getSnapshot()));
-    assert(f.calls.filter(method => method === 'eth_getTransactionReceipt').length > receiptReads);
-    assert.deepEqual(((await f.inspectRecovery()).record as { infrastructurePending: unknown[] }).infrastructurePending, []);
-    f.infrastructureCode('ecdsaValidator', true);
-    await controller.reviewNext(controller.getSnapshot().revision);
-    assert.equal(controller.getSnapshot().feeReview!.contract.id, 'factory');
-    assert.equal(Number(controller.getSnapshot().feeReview!.transaction.nonce), 8);
-    assert.equal(f.payerSignatures.length, 1); assert.equal(f.submitted.length, 1);
-    f.infrastructureCode('factory', true);
-    await controller.refresh(controller.getSnapshot().revision);
-    assert.equal(controller.getSnapshot().phase, 'complete', JSON.stringify(controller.getSnapshot()));
-  } finally { controller?.dispose(); await f.close(); }
-});
-
-test('native infrastructure private SDK retains a broadcast reservation when its route retires before acknowledgement', async () => {
-  const f = await fixture({}, true), lifetime = new AbortController();
-  let controller: Awaited<ReturnType<KeyringRuntime['openSmartInfrastructure']>> | undefined;
-  try {
-    f.initialEoaNonce(9); f.infrastructureCode('factory', false); f.holdReceipts();
-    controller = await f.runtime.openSmartInfrastructure(lifetime.signal, () => undefined, null);
-    await controller.refresh(controller.getSnapshot().revision);
-    await controller.reviewNext(controller.getSnapshot().revision);
-    const review = controller.getSnapshot().feeReview!; assert(review, JSON.stringify(controller.getSnapshot()));
-    f.onBroadcast(() => lifetime.abort());
-    await controller.confirm(review.id);
-    assert.equal(f.submitted.length, 1); assert.equal(f.payerSignatures.length, 1);
-    const reserved = ((await f.inspectRecovery()).record as { infrastructurePending: readonly NativeInfrastructurePending[] }).infrastructurePending[0]!;
-    assert.equal(reserved.entry.nonce, 9); assert.equal(reserved.entry.transactionHash, undefined);
-    controller.dispose(); controller = undefined; f.onBroadcast(() => undefined);
-    await f.reopen(); await f.owner.unlock();
-    controller = await f.runtime.openSmartInfrastructure(new AbortController().signal, () => undefined, null);
-    await controller.refresh(controller.getSnapshot().revision);
-    assert.equal(controller.getSnapshot().phase, 'pending', JSON.stringify(controller.getSnapshot()));
-    await controller.reviewNext(controller.getSnapshot().revision);
-    assert.equal(f.payerSignatures.length, 1); assert.equal(f.submitted.length, 1);
-    f.showReceipts(); await controller.refresh(controller.getSnapshot().revision);
-    assert.equal(controller.getSnapshot().phase, 'ready', JSON.stringify(controller.getSnapshot()));
-    assert.deepEqual(((await f.inspectRecovery()).record as { infrastructurePending: unknown[] }).infrastructurePending, []);
-    assert.equal(f.payerSignatures.length, 1); assert.equal(f.submitted.length, 1);
-  } finally { controller?.dispose(); await f.close(); }
-});
-
-test('native infrastructure private SDK clears a durable unsent reservation when shared fee refresh rejects before signing', async () => {
-  let armed = false, journalWrites = 0;
-  const f = await fixture({ after(kind, sql) {
-    if (armed && kind === 'run' && sql.startsWith('UPDATE keyring_records')) journalWrites++;
-  } }, true);
-  let controller: Awaited<ReturnType<KeyringRuntime['openSmartInfrastructure']>> | undefined;
-  try {
-    f.infrastructureCode('factory', false);
-    controller = await f.runtime.openSmartInfrastructure(new AbortController().signal, () => undefined, null);
-    await controller.refresh(controller.getSnapshot().revision);
-    await controller.reviewNext(controller.getSnapshot().revision);
-    const review = controller.getSnapshot().feeReview!; assert(review, JSON.stringify(controller.getSnapshot()));
-    f.gasSponsored(); // An ordinary EOA has no Smart-account sponsorship route.
-    armed = true;
-    await controller.confirm(review.id);
-    armed = false;
-    assert.equal(controller.getSnapshot().phase, 'failed', 'successful private unsent cleanup must not publish phantom broadcast uncertainty');
-    assert.equal(journalWrites, 4, 'reserve and exact unsent clear each atomically write the catalogue and its unchanged public checkpoint');
-    assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 0);
-    assert.deepEqual(((await f.inspectRecovery()).record as { infrastructurePending: unknown[] }).infrastructurePending, []);
-    await controller.refresh(controller.getSnapshot().revision);
-    assert.equal(controller.getSnapshot().phase, 'ready', JSON.stringify(controller.getSnapshot()));
-    assert.equal(controller.getSnapshot().status!.pending, null);
-  } finally { controller?.dispose(); await f.close(); }
-});
-
-test('native infrastructure private SDK drains admitted unsigned cleanup after route retirement before physical storage close', async () => {
-  const lifetime = new AbortController();
-  let armed = false, retiredAfterReserve = false, beforeRevision = -1;
-  const cleanup = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  const f = await fixture({ before: async (kind, sql) => {
-    if (retiredAfterReserve && kind === 'run' && sql.startsWith('UPDATE keyring_records')) {
-      cleanup.resolve(); await release.promise;
-    }
-  } }, true);
-  let controller: Awaited<ReturnType<KeyringRuntime['openSmartInfrastructure']>> | undefined;
-  let confirmation: Promise<void> | undefined, closing: Promise<void> | undefined;
-  try {
-    f.infrastructureCode('factory', false);
-    controller = await f.runtime.openSmartInfrastructure(lifetime.signal, () => {
-      if (armed && (f.runtime.catalogue.getSnapshot()?.revision ?? -1) > beforeRevision) {
-        armed = false; retiredAfterReserve = true; lifetime.abort();
-      }
-    }, null);
-    await controller.refresh(controller.getSnapshot().revision); await controller.reviewNext(controller.getSnapshot().revision);
-    const review = controller.getSnapshot().feeReview!; assert(review, JSON.stringify(controller.getSnapshot()));
-    beforeRevision = f.runtime.catalogue.getSnapshot()!.revision;
-    const closes = f.physicalStorageCloses;
-    armed = true;
-    confirmation = controller.confirm(review.id);
-    await Promise.race([cleanup.promise, confirmation.then(() => { throw Error('confirmation settled without exact unsigned cleanup'); })]);
-    let closeSettled = false;
-    closing = f.owner.dispose().then(() => { closeSettled = true; });
-    await new Promise<void>(resolve => setImmediate(resolve));
-    assert.equal(closeSettled, false, 'physical close must join the entire admitted confirmation span');
-    assert.equal(f.physicalStorageCloses, closes);
-    assert.equal(f.runtime.catalogue.getSnapshot(), null, 'cleanup must not revive the locked source');
-    assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 0);
-    release.resolve(); await confirmation; await closing;
-    assert.equal(f.physicalStorageCloses, closes + 1);
-    controller = undefined;
-    await f.reopen(); await f.owner.unlock();
-    assert.deepEqual(((await f.inspectRecovery()).record as { infrastructurePending: unknown[] }).infrastructurePending, []);
-    assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 0);
-  } finally {
-    release.resolve(); await confirmation?.catch(() => undefined); await closing?.catch(() => undefined);
-    controller?.dispose(); await f.close();
-  }
-});
-
-test('a failed main-catalogue adoption after detached cleanup quarantines custody until reopen', async () => {
-  let armed = false, writes = 0, committed = false, reads = 0, injected = false;
-  const f = await fixture({
-    after(kind, sql) {
-      if (armed && kind === 'run' && sql.startsWith('UPDATE keyring_records')) writes++;
-      if (armed && kind === 'exec' && sql === 'COMMIT' && writes === 4) committed = true;
-    },
-    before(kind, sql) {
-      if (committed && kind === 'get' && sql.includes('FROM keyring_records WHERE key = ?') && ++reads === 2) {
-        committed = false; injected = true; throw Error('Main catalogue adoption read failed');
-      }
-    },
-  }, true);
-  let controller: Awaited<ReturnType<KeyringRuntime['openSmartInfrastructure']>> | undefined;
-  try {
-    f.infrastructureCode('factory', false);
-    controller = await f.runtime.openSmartInfrastructure(new AbortController().signal, () => {}, null);
-    await controller.refresh(controller.getSnapshot().revision); await controller.reviewNext(controller.getSnapshot().revision);
-    const review = controller.getSnapshot().feeReview!; assert(review);
-    f.gasSponsored(); armed = true;
-    await controller.confirm(review.id); armed = false;
-    assert(injected, 'the fault must occur after the detached mutation readback, during main adoption');
-    assert.equal(controller.getSnapshot().phase, 'unknown');
-    await assert.rejects(f.runtime.session.readSelectedAddress(), /CLEANUP_FAILED|CANCELLED|NOT_READY/);
-    assert.equal(f.runtime.catalogue.getSnapshot(), null);
-    assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 0);
-    controller.dispose(); controller = undefined;
-    await f.reopenQuarantined(); await f.owner.unlock();
-    assert.deepEqual(((await f.inspectRecovery()).record as { infrastructurePending: unknown[] }).infrastructurePending, []);
-  } finally { controller?.dispose(); await f.close(); }
+  } finally { controller?.dispose(); await owned.close(); }
 });
 
 test('a previously saved smart account retains its owner and address on selection and cold unlock', async () => {
@@ -1210,11 +879,9 @@ test('a saved funded Smart account remains readable while the retired native sig
   } finally { await f.close(); }
 });
 
-for (const delayedMetadata of [false, 'stale', 'unavailable'] as const) test(`wallet authenticator rotates the exact ECDSA owner and preserves confirmed state (delayed metadata ${delayedMetadata})`, async () => {
+test('a deployed account can inspect its previous ECDSA owner without rotating it', async () => {
   const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
   try {
-    const target = f.owner.getSnapshot().account!.address;
     await f.change({ kind: 'create', label: 'Previous owner',});
     const previous = f.owner.getSnapshot().account!.address;
     await f.loadSavedSmartAccount('Wallet authenticator');
@@ -1223,115 +890,11 @@ for (const delayedMetadata of [false, 'stale', 'unavailable'] as const) test(`wa
     f.fundedSmart();
     await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
     assert.equal(f.runtime.canUseWalletAuthenticator(), true);
-    operation = await f.runtime.openWalletAuthenticator('replace', new AbortController().signal, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize');
-    const intent = operation.getSnapshot().intent;
-    assert.equal(intent.kind, 'authenticator');
-    if (intent.kind !== 'authenticator') throw Error('Wrong intent');
-    assert.equal(intent.command.targetModule.id, 'ecdsa');
-    if (intent.command.targetModule.id !== 'ecdsa') throw Error('Wrong target');
-    assert.deepEqual(intent.command.targetModule.config.owners.map(owner => owner.toLowerCase()), [target.toLowerCase()]);
-    assert.equal(intent.command.executions.length, 1);
-    const rotation = paliSmartAccountInterface.decodeFunctionData('rotateValidator', intent.command.executions[0]!.data);
-    assert.equal(rotation[0].toLowerCase(), getConfiguredAuthenticatorAddress(57, 'ecdsa').toLowerCase());
-    assert.equal(rotation[1], '0x');
-    assert.equal(rotation[2], encodeEcdsaValidatorInitData([target], 1));
-    f.onBroadcast(() => {
-      if (!delayedMetadata) f.observedEcdsaOwners([target], 1);
-      if (delayedMetadata === 'unavailable') f.guardianStatus('unavailable');
-    });
-    const submitting = operation.authorize(operation.getSnapshot().revision);
-    for (let i = 0; i < 300 && !operation.getSnapshot().payerReview && operation.getSnapshot().phase !== 'failed'; i++)
-      await new Promise(resolve => setTimeout(resolve, 5));
-    assert(operation.getSnapshot().payerReview, JSON.stringify(operation.getSnapshot()));
-    operation.confirmPayer(operation.getSnapshot().payerReview!.id);
-    await submitting;
-    assert.equal(operation.getSnapshot().phase, 'complete');
-    assert.equal(operation.getSnapshot().metadataRefresh, delayedMetadata ? 'failed' : 'complete');
-    const hash = operation.getSnapshot().transactionHash;
-    assert(hash);
-    assert.equal(f.submitted.length, 1);
-    assert.equal(f.signatures.length, 1);
-    if (delayedMetadata) {
-      if (delayedMetadata === 'unavailable') f.guardianStatus('no-policy');
-      f.observedEcdsaOwners([target], 1);
-      await operation.retryMetadata();
-      assert.equal(operation.getSnapshot().metadataRefresh, 'complete');
-      assert.equal(operation.getSnapshot().transactionHash, hash);
-      await operation.authorize(operation.getSnapshot().revision);
-      assert.equal(f.submitted.length, 1);
-      assert.equal(f.signatures.length, 1);
-    }
-    const stored = savedSmartAccount((await f.inspectRecovery()).record).smartAccount;
-    assert.equal(stored.auth.data, encodeEcdsaValidatorInitData([target], 1));
-    await f.reopen(); await f.owner.unlock();
-    assert.equal(savedSmartAccount((await f.inspectRecovery()).record).smartAccount.auth.data, stored.auth.data);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-for (const revoked of ['lifetime', 'selection', 'source-config'] as const) test(`wallet authenticator refuses ${revoked} change before dispatch`, async () => {
-  const f = await fixture({}, true);
-  const lifetime = new AbortController();
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    const target = f.owner.getSnapshot().account!.address;
-    await f.change({ kind: 'create', label: 'Previous owner',});
-    const previous = f.owner.getSnapshot().account!.address;
-    await f.loadSavedSmartAccount('Wallet authenticator');
-    f.guardianStatus('no-policy'); f.observedEcdsaOwners([previous], 1); f.fundedSmart();
-    operation = await f.runtime.openWalletAuthenticator('replace', lifetime.signal, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize');
-    if (revoked === 'lifetime') {
-      lifetime.abort();
-      await operation.authorize(operation.getSnapshot().revision);
-      assert.equal(f.signatures.length, 0);
-    } else {
-      const submitting = operation.authorize(operation.getSnapshot().revision);
-      for (let i = 0; i < 300 && !operation.getSnapshot().payerReview && operation.getSnapshot().phase !== 'failed'; i++)
-        await new Promise(resolve => setTimeout(resolve, 5));
-      assert(operation.getSnapshot().payerReview);
-      if (revoked === 'selection') await f.change({ kind: 'select', id: 'hd:60:0' });
-      else f.observedEcdsaOwners([target], 1);
-      operation.confirmPayer(operation.getSnapshot().payerReview!.id);
-      await submitting;
-      assert.equal(f.signatures.length, 1);
-    }
+    await assert.rejects(f.runtime.openWalletAuthenticator('replace', new AbortController().signal, () => undefined, null), { code: 'NOT_READY' });
+    assert.equal(f.signatures.length, 0);
+    assert.equal(f.payerSignatures.length, 0);
     assert.equal(f.submitted.length, 0);
-    assert.equal(operation.getSnapshot().phase, 'failed');
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-test('wallet authenticator disposal drains held owner signing before another wallet operation', async () => {
-  const f = await fixture({}, true);
-  const entered = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  let operation: NativeSmartAccountOperation | undefined;
-  let submitting: Promise<void> | undefined;
-  try {
-    await f.change({ kind: 'create', label: 'Previous owner',});
-    const previous = f.owner.getSnapshot().account!.address;
-    await f.loadSavedSmartAccount('Wallet authenticator');
-    f.guardianStatus('no-policy'); f.observedEcdsaOwners([previous], 1); f.fundedSmart();
-    operation = await f.runtime.openWalletAuthenticator('replace', new AbortController().signal, () => undefined, null);
-    await operation.prepare();
-    f.onSignature(async () => { entered.resolve(); await release.promise; });
-    submitting = operation.authorize(operation.getSnapshot().revision);
-    await entered.promise;
-    const disposing = Promise.resolve(operation.dispose());
-    let disposed = false;
-    void disposing.then(() => { disposed = true; });
-    await new Promise<void>(resolve => setImmediate(resolve));
-    await assert.rejects(f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined), /BUSY/);
-    assert.equal(disposed, false);
-    release.resolve();
-    await Promise.all([submitting, disposing]);
-    f.owner.lock();
-    await f.owner.unlock();
-    await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
-    assert.equal(f.submitted.length, 0);
-  } finally { release.resolve(); await submitting; operation?.dispose(); await f.close(); }
+  } finally { await f.close(); }
 });
 
 test('a smart account remains selected on its chain and uses shared compatible-account fallback on another chain', async () => {
@@ -1372,1025 +935,40 @@ test('recovery lists smart accounts on every saved chain and preserves their met
   } finally { await f.close(); }
 });
 
-
-test('real smart deployment reviews both payer costs once before durable SDK submission', { timeout: 45_000 }, async () => {
-  const f = await fixture();
-  let deployment: Awaited<ReturnType<KeyringRuntime['openSmartAccountDeployment']>> | undefined;
-  try {
-    const owner = f.owner.getSnapshot().account!.address;
-    await f.loadSavedSmartAccount('Deploy fixture');
-    const smart = f.owner.getCatalogue()!.accounts.find(account => account.type === 'SmartAccount')!;
-    deployment = await f.runtime.openSmartAccountDeployment(() => undefined, null);
-    const submissionAtWire: boolean[] = [];
-    const fundingConfirmationAtWire: (true | undefined)[] = [];
-    f.onBroadcast(async () => {
-      const snapshot = deployment!.getSnapshot();
-      submissionAtWire.push(snapshot.userOperationSubmissionStarted);
-      fundingConfirmationAtWire.push(snapshot.fundingConfirmed);
-      if (f.submitted.length === 1) await new Promise(resolve => setTimeout(resolve, 1750));
-    });
-    await deployment.prepare();
-    assert.equal(deployment.getSnapshot().phase, 'authorize');
-    assert.equal(f.submitted.length, 0);
-    const ready = deployment.getSnapshot();
-    assert(ready.payerBudget);
-    assert.equal(ready.payerBudget.address.toLowerCase(), owner.toLowerCase());
-    assert(BigInt(ready.maximumPrefundUnits!) > 0n);
-    assert(BigInt(ready.payerBudget.maximumFeeWei) > 0n);
-    assert(BigInt(ready.payerBudget.maximumPrefundWei) > 0n);
-    assert(BigInt(ready.payerBudget.maximumPrefundFeeWei) > 0n);
-    // Anvil 1.7.1 reports 21,001 for this transfer; the approved 25,200 covers it.
-    f.fundingGasEstimate(21_001n);
-    const beforeAuthorization = f.calls.length;
-    await deployment.authorize(ready.revision);
-    assert.deepEqual(f.calls.slice(beforeAuthorization).filter(method =>
-      method === 'eth_gasPrice' || method === 'eth_maxPriorityFeePerGas'), [],
-      'prefund and handleOps reuse the approved prices');
-    assert.equal(deployment.getSnapshot().phase, 'complete', JSON.stringify(deployment.getSnapshot()));
-    assert.equal(f.submitted.length, 2);
-    assert.deepEqual(submissionAtWire, [false, true], 'funding must not retire the UserOperation review');
-    assert.deepEqual(fundingConfirmationAtWire, [undefined, true], 'only the funding receipt confirms funding');
-    const funding = Transaction.from(f.submitted[0]!);
-    const execution = Transaction.from(f.submitted[1]!);
-    assert.equal(funding.from, owner);
-    assert.equal(funding.to, smart.address);
-    assert(funding.value > 0n);
-    assert.equal(funding.gasLimit, 25_200n);
-    assert.equal(funding.gasLimit * funding.maxFeePerGas!, BigInt(ready.payerBudget.maximumPrefundFeeWei));
-    assert(execution.gasLimit > funding.gasLimit);
-    assert.equal(execution.from, owner);
-    assert.equal(execution.nonce, funding.nonce + 1);
-    assert.equal(f.runtime.catalogue.getSnapshot()!.accounts.find(account => account.id === smart.id)!.smartAccount!.isDeployed, true);
-    deployment.dispose(); deployment = undefined;
-    await f.reopen();
-    await f.owner.unlock();
-    const recovered = f.owner.getCatalogue()!.accounts.find(account => account.id === smart.id)!;
-    assert.equal(recovered.address, smart.address);
-    assert.equal(recovered.smartAccount!.isDeployed, true);
-    assert.equal(recovered.smartAccount!.managementAddress.toLowerCase(), owner.toLowerCase());
-  } finally { deployment?.dispose(); await f.close(); }
-});
-
-
-for (const cancel of ['owner', 'lock'] as const) test(`real deployment ${cancel} retirement rejects the prepared fee review`, async () => {
-  const f = await fixture();
-  let current = true;
-  let deployment: Awaited<ReturnType<KeyringRuntime['openSmartAccountDeployment']>> | undefined;
-  try {
-    await f.loadSavedSmartAccount('Cancelled deployment');
-    deployment = await f.runtime.openSmartAccountDeployment(() => { assert(current, 'owner retired'); }, null);
-    await deployment.prepare();
-    const ready = deployment.getSnapshot();
-    assert(ready.payerBudget);
-    if (cancel === 'owner') current = false; else f.owner.lock();
-    await deployment.authorize(ready.revision);
-    assert.equal(deployment.getSnapshot().phase, 'failed');
-    assert.equal(f.submitted.length, 0);
-  } finally { deployment?.dispose(); await f.close(); }
-});
-
-for (const failure of [null, 'invalid-code', 'owner-loss'] as const)
-  test(`existing smart deployment refreshes without signing (${failure ?? 'healthy'})`, async () => {
-    const f = await fixture();
-    let current = true;
-    let deployment: Awaited<ReturnType<KeyringRuntime['openSmartAccountDeployment']>> | undefined;
-    try {
-      await f.loadSavedSmartAccount('Existing deployment');
-      const before = f.owner.getCatalogue()!.accounts.find(account => account.type === 'SmartAccount')!;
-      f.deployed(failure === 'invalid-code' ? '0x0' : '0x6000');
-      if (failure === 'owner-loss') f.onSmartCodeRead(() => { current = false; });
-      const reads = f.calls.length;
-      deployment = await f.runtime.openSmartAccountDeployment(() => { assert(current, 'Owner ended'); }, null);
-      await deployment.prepare();
-      assert.equal(deployment.getSnapshot().phase, failure ? 'failed' : 'complete');
-      assert.equal(deployment.getSnapshot().transactionHash, null);
-      assert.equal(deployment.getSnapshot().maximumPrefundUnits, null);
-      assert.equal(f.submitted.length, 0);
-      assert.equal(f.calls.slice(reads).some(method => ['eth_estimateGas', 'eth_gasPrice', 'eth_getTransactionCount', 'eth_sendRawTransaction'].includes(method)), false);
-      const after = f.owner.getCatalogue()!.accounts.find(account => account.id === before.id)!;
-      assert.deepEqual(after.smartAccount, { ...before.smartAccount, isDeployed: !failure });
-      if (!failure) {
-        deployment.dispose(); deployment = undefined;
-        await f.reopen(); await f.owner.unlock();
-        assert.deepEqual(f.owner.getCatalogue()!.accounts.find(account => account.id === before.id)!.smartAccount, after.smartAccount);
-      }
-    } finally { deployment?.dispose(); await f.close(); }
-  });
-
-test('restart after the deployment receipt refreshes metadata without another transaction', { timeout: 45_000 }, async () => {
-  const f = await fixture();
-  let deployment: Awaited<ReturnType<KeyringRuntime['openSmartAccountDeployment']>> | undefined;
-  try {
-    await f.loadSavedSmartAccount('Interrupted deployment');
-    const smartId = f.owner.getCatalogue()!.active.accountId;
-    deployment = await f.runtime.openSmartAccountDeployment(() => undefined, null);
-    await deployment.prepare();
-    f.interruptAfterReceipt();
-    f.onBroadcast(async () => {
-      if (f.submitted.length === 1) await new Promise(resolve => setTimeout(resolve, 1750));
-    });
-    await deployment.authorize(deployment.getSnapshot().revision);
-    assert.equal(deployment.getSnapshot().phase, 'failed');
-    assert.equal(f.submitted.length, 2);
-    deployment.dispose();
-    await f.reopen(); await f.owner.unlock();
-    assert.equal(f.owner.getCatalogue()!.accounts.find(account => account.id === smartId)!.smartAccount!.isDeployed, false);
-    deployment = await f.runtime.openSmartAccountDeployment(() => undefined, null);
-    await deployment.prepare();
-    assert.equal(deployment.getSnapshot().phase, 'complete');
-    assert.equal(deployment.getSnapshot().transactionHash, null);
-    assert.equal(f.submitted.length, 2);
-    assert.equal(f.owner.getCatalogue()!.accounts.find(account => account.id === smartId)!.smartAccount!.isDeployed, true);
-  } finally { deployment?.dispose(); await f.close(); }
-});
-
-
-test('Smart Activity speeds up the exact outer transaction using its original local fee payer', async () => {
+for (const deployed of [false, true]) test(`saved Smart accounts cannot deploy or dispatch UserOperations (deployed ${deployed})`, async () => {
   const f = await fixture({}, true);
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  let transfers: NativeTransfers | undefined;
   try {
-    const payer = f.owner.getSnapshot().account!.address;
-    await f.loadSavedSmartAccount('Smart sender');
-    const smart = f.owner.getCatalogue()!.accounts.find(account => account.type === 'SmartAccount')!;
-    f.fundedSmart(); f.holdReceipts(); f.deployed();
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-    await operation.prepare();
-    assert(operation.getSnapshot().payerBudget);
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(operation.getSnapshot().payerReview, null);
-    assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-    operation.dispose(); operation = undefined;
-    const original = Transaction.from(f.submitted[0]!);
-    const ownerProofs = f.signatures.length;
-    transfers = new NativeTransfers(f.owner, () => f.runtime.transfers, { rpc: f.transferRpc });
-    // The pending balance already reflects the original payer transaction.
-    f.pendingPayerBalance(1n);
-    await transfers.prepareSpeedUp(original.hash!);
-    assert.equal(f.submitted.length, 1, 'review must not broadcast the replacement');
-    const review = transfers.getSnapshot().review;
-    assert(review, JSON.stringify(transfers.getSnapshot()));
-    assert.equal(review.from, payer);
-    assert.equal(review.execution?.smartAccount, smart.address);
-    assert.equal(f.owner.getSnapshot().account!.address, smart.address);
-    await transfers.confirm(review.id, { method: 'device' });
-    assert.equal(transfers.getSnapshot().phase, 'pending', JSON.stringify(transfers.getSnapshot()));
-    assert.equal(f.submitted.length, 2);
-    const replacement = Transaction.from(f.submitted[1]!);
-    for (const field of ['to', 'from', 'value', 'data', 'nonce', 'type'] as const)
-      assert.deepEqual(replacement[field], original[field], field);
-    assert.equal(f.signatures.length, ownerProofs, 'outer fee replacement must not request a new Smart owner proof');
-    assert.equal(f.owner.getSnapshot().account!.address, smart.address);
-    f.assertNoSigningKeys();
-    await transfers.prepareSpeedUp(replacement.hash!);
-    const staleReview = transfers.getSnapshot().review!;
-    f.owner.lock();
-    await assert.rejects(transfers.confirm(staleReview.id, { method: 'device' }));
-    assert.equal(f.submitted.length, 2, 'locking retires the payer replacement before another signature or broadcast');
-    assert.equal(f.signatures.length, ownerProofs);
-    f.assertNoSigningKeys();
-  } finally { operation?.dispose(); transfers?.dispose(); await f.close(); }
-});
-
-test('native unhydrated preparations retain canonical infrastructure cache checks', async () => {
-  const f = await fixture();
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  try {
-    await f.loadSavedSmartAccount('Infrastructure cache');
-    f.fundedSmart(); f.deployed();
-    f.rpcBatches.length = 0;
-    const prepare = async () => {
-      operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-      await operation.prepare();
-      assert.equal(operation.getSnapshot().phase, 'authorize', JSON.stringify(operation.getSnapshot()));
-      operation.dispose(); operation = undefined;
-    };
-    const codeBatches = () => f.rpcBatches.filter(batch => batch.length === SMART_ACCOUNT_INFRASTRUCTURE_CODE_ADDRESSES.length && batch.every(method => method === 'eth_getCode')).length;
-    await prepare();
-    assert.equal(codeBatches(), 1);
-    await prepare();
-    assert.equal(codeBatches(), 1, 'same-head second operation reuses only infrastructure code');
-    f.advanceHead();
-    await prepare();
-    assert.equal(codeBatches(), 2, 'unhydrated account still checks all infrastructure at a new head');
-    assert.equal(f.submitted.length, 0);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-for (const deployed of [true, false]) for (const maximum of [true, false]) test(`native transfer observes deployment before choosing infrastructure policy (deployed=${deployed},maximum=${maximum})`, async () => {
-  const f = await fixture();
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  try {
-    await f.loadSavedSmartAccount('Infrastructure policy');
-    f.fundedSmart(); f.guardianStatus('no-policy');
-    const prepare = async () => {
-      operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', maximum ? { kind: 'maximum' } : { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-      await operation.prepare();
-    };
-    await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
-    await prepare();
-    assert.equal(operation!.getSnapshot().phase, 'authorize');
-    operation!.dispose(); operation = undefined;
-    f.infrastructureCode('slhDsaValidator', false);
-    if (!deployed) { f.deployed(); f.undeployed(); }
-    f.advanceHead(); f.rpcBatches.length = 0;
-    await prepare();
-    const catalogueReads = f.rpcBatches.filter(batch => batch.length === SMART_ACCOUNT_INFRASTRUCTURE_CODE_ADDRESSES.length && batch.every(method => method === 'eth_getCode')).length;
-    if (deployed) {
-      assert.equal(operation!.getSnapshot().phase, 'authorize', JSON.stringify(operation!.getSnapshot()));
-      assert.equal(catalogueReads, 0);
-    } else {
-      assert.equal(operation!.getSnapshot().phase, 'failed');
-      assert.equal(catalogueReads, 1, 'empty account code requires the complete deployment catalogue');
+    await f.loadSavedSmartAccount('Saved account');
+    if (deployed) f.deployed();
+    f.fundedSmart();
+    const reads = f.credentialReads;
+    const recipient = '0x' + '22'.repeat(20);
+    await assert.rejects(f.runtime.openSmartAccountDeployment(() => undefined, null), { code: 'NOT_READY' });
+    for (const amount of [{ kind: 'exact', amount: '1' }, { kind: 'maximum' }] as const) {
+      await assert.rejects(f.runtime.openSmartAccountSend(recipient, amount, () => undefined, null), { code: 'NOT_READY' });
     }
-    assert.equal(f.submitted.length, 0);
-    assert.equal(f.signatures.length, 0);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-for (const alreadyDeployed of [false, true]) test(`one Smart Send confirmation covers both fees and submits the exact value (${alreadyDeployed ? 'deployed' : 'counterfactual'})`, async () => {
-  const f = await fixture({}, true);
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  try {
-    const payer = f.owner.getSnapshot().account!.address;
-    await f.loadSavedSmartAccount('Smart sender');
-    const smart = f.owner.getCatalogue()!.accounts.find(account => account.type === 'SmartAccount')!;
-    f.fundedSmart(); f.holdReceipts();
-    if (alreadyDeployed) f.deployed();
-    const recipient = '0x2222222222222222222222222222222222222222';
-    operation = await f.runtime.openSmartAccountSend(recipient, { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-    const initialReads = { ...f.spendabilityReads };
-    await operation.prepare();
-    const ready = operation.getSnapshot();
-    assert.equal(ready.phase, 'authorize', JSON.stringify(ready));
-    assert.equal(ready.userOperationSubmissionStarted, false);
-    assert.deepEqual(ready.intent, { kind: 'native-transfer', recipient, amountUnits: '9' });
-    assert.equal(f.submitted.length, 0);
-    assert.equal(ready.authorization!.initCode === '0x', alreadyDeployed);
-    assert(ready.payerBudget && BigInt(ready.payerBudget.maximumFeeWei) > 0n);
-    assert(ready.maximumPrefundUnits && BigInt(ready.maximumPrefundUnits) > 0n);
-    assert.equal(ready.payerBudget.address, payer);
-    assert.equal(f.payerSignatures.length, 0);
-    assert.equal(f.signatures.length, 0);
-    let submissionAtWire = false;
-    f.onBroadcast(() => { submissionAtWire = operation!.getSnapshot().userOperationSubmissionStarted; });
-    const unsubscribe = operation.subscribe(() => assert.equal(operation!.getSnapshot().payerReview, null));
-    try { await operation.authorize(ready.revision); } finally { unsubscribe(); }
-    assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-    assert.equal(f.submitted.length, 1);
-    assert.equal(submissionAtWire, true, 'the actual handleOps POST must publish its admission');
-    const outer = Transaction.from(f.submitted[0]!);
-    assert.equal(outer.from, payer);
-    assert.equal(outer.value, 0n);
-    assert(outer.gasLimit * outer.maxFeePerGas! <= BigInt(ready.payerBudget.maximumFeeWei));
-    const entryPoint = new Interface(['function handleOps((address sender,uint256 nonce,bytes initCode,bytes callData,bytes32 accountGasLimits,uint256 preVerificationGas,bytes32 gasFees,bytes paymasterAndData,bytes signature)[] ops,address beneficiary)']);
-    const [ops] = entryPoint.decodeFunctionData('handleOps', outer.data);
-    assert.equal(ops[0].sender, smart.address);
-    assert.equal(ops[0].callData, ready.authorization!.callData);
-    const [, execution] = paliSmartAccountInterface.decodeFunctionData('execute', ops[0].callData);
-    assert.equal('0x' + execution.slice(2, 42), recipient);
-    assert.equal(BigInt('0x' + execution.slice(42, 106)), 9n);
-    assert.equal(f.calls.includes('eth_getTransactionReceipt'), false);
-    // Preparation, owner signing, payer review and durable dispatch each observe spendability.
-    // Counterfactual sends also recheck before prefunding and in prefund calculation.
-    const expectedReads = alreadyDeployed ? 4 : 6;
-    assert.equal(f.spendabilityReads.native - initialReads.native, expectedReads);
-    assert.equal(f.spendabilityReads.deposit - initialReads.deposit, alreadyDeployed ? expectedReads : expectedReads + 1);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-for (const fee of ['funding', 'submission'] as const) test(`standalone deploy can retry immediately after closing its fee review and rejects a higher ${fee} fee`, async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Deploy fee cap');
-    operation = await f.runtime.openSmartAccountDeployment(() => undefined, null);
-    await operation.prepare();
-    assert(operation.getSnapshot().payerBudget);
-    operation.cancel();
-    await operation.dispose();
+    assert.equal(f.credentialReads, reads);
+    assert.equal(f.signedDisclosures.length, 0);
     assert.equal(f.signatures.length, 0);
     assert.equal(f.payerSignatures.length, 0);
     assert.equal(f.submitted.length, 0);
-    operation = await f.runtime.openSmartAccountDeployment(() => undefined, null);
-    await operation.prepare();
-    const ready = operation.getSnapshot();
-    assert.equal(ready.phase, 'authorize');
-    assert(ready.payerBudget);
-    if (fee === 'funding') f.fundingGasEstimate(25_201n);
-    else f.payerGasEstimate(2_000_000n);
-    await operation.authorize(ready.revision);
-    assert.equal(operation.getSnapshot().error, 'PALI_SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED');
-    const fundingTransactions = fee === 'funding' ? 0 : 1;
-    assert.equal(f.payerSignatures.length, fundingTransactions);
-    assert.equal(f.submitted.length, fundingTransactions);
-    assert.equal(operation.getSnapshot().userOperationSubmissionStarted, false);
-    if (fundingTransactions) assert.equal(operation.getSnapshot().fundingConfirmed, true);
-  } finally { await operation?.dispose(); await f.close(); }
+  } finally { await f.close(); }
 });
 
-test('Smart Send refuses an increased payer fee after combined confirmation', async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Payer cap');
-    f.fundedSmart(); f.deployed(); f.holdReceipts();
-    operation = await f.runtime.openSmartAccountSend('0x' + '22'.repeat(20), { kind: 'exact', amount: '0.001' }, () => undefined, null);
-    await operation.prepare();
-    const ready = operation.getSnapshot();
-    assert.equal(ready.phase, 'authorize');
-    assert(ready.payerBudget);
-    assert.equal(f.signatures.length, 0);
-    f.payerGasEstimate(2_000_000n);
-    await operation.authorize(ready.revision);
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(operation.getSnapshot().error, 'PALI_SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED');
-    assert.equal(f.signatures.length, 1);
-    assert.equal(f.payerSignatures.length, 0);
-    assert.equal(f.submitted.length, 0);
-  } finally { await operation?.dispose(); await f.close(); }
-});
-
-for (const boundary of ['before-authentication', 'during-signing', 'payer-quote']) test(`Smart native spendability rejects balance loss ${boundary}`, async () => {
-  const f = await fixture({}, true);
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  try {
-    await f.loadSavedSmartAccount('Spendability sender');
-    f.fundedSmart(); f.deployed(); f.holdReceipts();
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize');
-    if (boundary === 'before-authentication') f.smartBalance(8n);
-    if (boundary === 'during-signing') f.onSignature(() => { f.smartBalance(8n); });
-    if (boundary === 'payer-quote') f.onNextPayerEstimate(() => f.smartBalance(8n));
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(f.signatures.length, boundary === 'before-authentication' ? 0 : 1);
-    assert.equal(f.submitted.length, 0);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-test('smart native send can retry a preset fee when the fee endpoint recovers', async () => {
+test('Smart send rejects malformed payments before the retired dispatch route', async () => {
   const f = await fixture();
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Smart sender');
-    const open = () => f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222',
-      { kind: 'exact', amount: '1', feeChoice: { kind: 'high' } }, () => undefined, null);
-    f.wrongChain();
-    await assert.rejects(open(), { code: 'FEE_UNAVAILABLE' });
-    f.wrongChain(false);
-    operation = await open();
-    assert.equal(f.submitted.length, 0);
-  } finally { await operation?.dispose(); await f.close(); }
-});
-
-test('smart native sends reject invalid input and blocked recipients before authorizing', async () => {
-  const f = await fixture();
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
     await f.loadSavedSmartAccount('Smart sender');
     for (const [recipient, amount] of [['bad', '1'], ['0x2222222222222222222222222222222222222222', '1e2'], ['0x2222222222222222222222222222222222222222', '0']])
       await assert.rejects(f.runtime.openSmartAccountSend(recipient!, { kind: 'exact', amount: amount! }, () => undefined, null), { code: 'INVALID_INPUT' });
-    f.blockRecipient();
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '1' }, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(operation.getSnapshot().authorization, null);
-    assert.equal(f.submitted.length, 0);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-
-for (const outcome of ['allow', 'cancel'] as const) {
-  test(`Smart MAX waits for recipient policy before starting RPC reads (${outcome})`, async () => {
-    const f = await fixture();
-    let operation: NativeSmartAccountOperation | undefined;
-    const policyStarted = Promise.withResolvers<void>();
-    const policyResult = Promise.withResolvers<void>();
-    try {
-      await f.loadSavedSmartAccount('Smart sender');
-      f.fundedSmart();
-      f.onRecipientPolicy(() => {
-        policyStarted.resolve();
-        return policyResult.promise;
-      });
-      operation = await f.runtime.openSmartAccountSend(
-        '0x2222222222222222222222222222222222222222', { kind: 'maximum' }, () => undefined, null
-      );
-      const before = f.calls.length;
-      const prepare = operation.prepare();
-      await Promise.race([
-        policyStarted.promise,
-        prepare.then(() => { throw new Error('Recipient policy was not checked'); }),
-      ]);
-      assert.deepEqual(f.calls.slice(before), []);
-      if (outcome === 'cancel') {
-        await operation.dispose();
-        await prepare;
-        policyResult.resolve();
-        assert.deepEqual(f.calls.slice(before), []);
-      } else {
-        policyResult.resolve();
-        await prepare;
-        assert.equal(operation.getSnapshot().phase, 'authorize', JSON.stringify(operation.getSnapshot()));
-        assert(f.calls.slice(before).includes('eth_chainId'));
-      }
-      assert.equal(f.signatures.length, 0);
-      assert.equal(f.submitted.length, 0);
-    } finally {
-      policyResult.resolve();
-      await operation?.dispose();
-      await f.close();
-    }
-  });
-}
-
-test('locking a native Smart send during its payer quote stops broadcast', async () => {
-  const f = await fixture();
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  try {
-    await f.loadSavedSmartAccount('Smart sender');
-    f.fundedSmart();
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.01' }, () => undefined, null);
-    await operation.prepare();
-    f.onNextPayerEstimate(() => f.owner.lock());
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(f.submitted.length, 0);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-for (const failure of ['simulation', 'before-forwarding', 'after-acceptance'] as const)
-test(`native Smart payer reservation distinguishes simulation refusal from a gateway error (${failure})`, async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  let transfers: NativeTransfers | undefined;
-  try {
-    const recipient = '0x' + '22'.repeat(20);
-    await f.loadSavedSmartAccount('Smart payer refusal');
-    f.fundedSmart(); f.deployed(); f.checkAuthorizationAtDisclosure();
-    if (failure === 'simulation') f.rejectSimulationParent();
-    else f.rejectSmartSendAcknowledgement(failure);
-    operation = await f.runtime.openSmartAccountSend(recipient, { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-    await operation.prepare();
-    const prepared = operation.getSnapshot();
-    assert.equal(prepared.phase, 'authorize');
-    await operation.authorize(prepared.revision);
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(f.payerSignatures.length, 1);
-    assert(f.calls.includes('eth_simulateV1'));
-    assert.equal(f.calls.includes('eth_sendRawTransaction'), failure !== 'simulation');
-    assert.equal(f.submitted.length, failure === 'after-acceptance' ? 1 : 0);
-
-    await operation.dispose();
-    operation = undefined;
-    await f.reopen();
-    await f.owner.unlock();
-    const signal = new AbortController().signal;
-    const activity = await f.runtime.activity!.load(() => undefined, signal);
-    assert.deepEqual(activity.locals.map(row => row.hash), failure === 'simulation'
-      ? [] : [Transaction.from(f.payerSignatures[0]!).hash]);
-    assert.deepEqual(activity.smartAuthorizations?.entries.map(entry => entry.operationHash), [prepared.userOperationHash]);
-    assert.deepEqual(activity.smartAuthorizations?.withOuterOperationHashes, failure === 'simulation'
-      ? [] : [prepared.userOperationHash]);
-
-    if (failure === 'simulation') {
-      await f.change({ kind: 'select', id: 'hd:60:0' });
-      transfers = new NativeTransfers(f.owner, () => f.runtime.transfers, { rpc: f.transferRpc });
-      await transfers.prepare(recipient, '0.000000000000000001');
-      assert.equal(transfers.getSnapshot().review?.nonce, '0', 'the payer can review another send at its unused nonce');
-    }
-  } finally { transfers?.dispose(); await operation?.dispose(); await f.close(); }
-});
-
-test('native deployment simulation refusal preserves its confirmed prefund and inner authorization', async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Deployment simulation refusal');
-    operation = await f.runtime.openSmartAccountDeployment(() => undefined, null);
-    await operation.prepare();
-    const prepared = operation.getSnapshot();
-    assert.equal(prepared.phase, 'authorize');
-    assert.notEqual(prepared.authorization?.initCode, '0x');
-    f.rejectSimulationParent();
-    await operation.authorize(prepared.revision);
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(operation.getSnapshot().fundingConfirmed, true);
-    assert.equal(f.payerSignatures.length, 2);
-    assert.deepEqual(f.submitted, [f.payerSignatures[0]]);
-    const signal = new AbortController().signal;
-    const smartActivity = await f.runtime.activity!.load(() => undefined, signal);
-    assert.deepEqual(smartActivity.smartAuthorizations?.entries.map(row => row.operationHash), [prepared.userOperationHash]);
-    assert.deepEqual(smartActivity.smartAuthorizations?.withOuterOperationHashes, []);
-
-    await operation.dispose();
-    operation = undefined;
-    await f.change({ kind: 'select', id: 'hd:60:0' });
-    const payerActivity = await f.runtime.activity!.load(() => undefined, signal);
-    assert.deepEqual(payerActivity.locals.map(row => row.hash), [Transaction.from(f.submitted[0]!).hash]);
-  } finally { await operation?.dispose(); await f.close(); }
-});
-
-test('native standalone authorization is encrypted before signed RPC disclosure and survives interrupted payer quoting', async () => {
- const f=await fixture({},true); let operation:NativeSmartAccountOperation|undefined;
- const held=f.holdNextPayerEstimate();
- try {
-  await f.loadSavedSmartAccount('Retention'); f.fundedSmart(); f.deployed(); f.holdReceipts(); f.checkAuthorizationAtDisclosure();
-  const smart=f.owner.getSnapshot().account!;
-  operation=await f.runtime.openSmartAccountSend('0x'+'22'.repeat(20),{kind:'exact',amount:'0.000000000000000009'},()=>undefined,null);
-  await operation.prepare(); const reviewed=operation.getSnapshot(), reads=f.credentialReads, leases=f.secretLeases;
-  const sending=operation.authorize(reviewed.revision);
-  await held.wait(sending);
-  assert.equal(f.credentialReads-reads,1); assert.equal(f.secretLeases-leases,1); f.assertNoSigningKeys();
-  const identity=(await f.storage.recovery.readIdentity())!.root!, encrypted=await f.storage.signedRecords.read(identity.profileId); assert(encrypted);
-  assert.equal(JSON.parse(encrypted).entries.length,0,'standalone authorization has no synthetic payer transaction');
-  assert.equal(JSON.parse(encrypted).authorizations.length,1);
-  assert(f.signedDisclosures.length>0);
-  const row=await new EvmSignedRecords(f.storage.signedRecords).readSmartAccountAuthorizationExact({keyring:f.sdkHost.getPrivateRecordAccess(nativePublicRecordDomains(captureNativePublicSessionRecord(await f.storage.keyringStorage.get(NATIVE_PUBLIC_SESSION_KEY)).version)),assertCurrent:()=>assert(f.sdkHost.hasPublicSession())},'1',smart.address,reviewed.userOperationHash!); assert(row);
-  assert.equal(row.operationNonce,reviewed.authorization!.nonce); assert.equal(row.userOperation.callData,reviewed.authorization!.callData);
-  assert.deepEqual(row.observedAt,{number:'16',hash:'0x'+'aa'.repeat(32)});
-  assert.equal(row.userOperation.signature, '0x');
-  assert(f.signedDisclosures.every(value=>value.operationHash===row.operationHash&&keccak256(value.signature)===row.signatureDigest));
-  assert(f.signedDisclosures.every(value=>!encrypted.includes(value.signature))); assert(!encrypted.includes(row.userOperation.callData));
-  operation.cancel(); held.release(); await sending; await operation.dispose(); operation=undefined;
-  assert.equal(f.submitted.length,0); assert.equal(f.payerSignatures.length,0);
-  await f.reopen(); await f.owner.unlock();
-  assert.equal(await f.storage.signedRecords.read(identity.profileId),encrypted);
-  const retained=await f.captureOriginalJournal();
-  assert((await retained.readAuthorizations!(true)).some(value=>value.operationHash===row.operationHash));
-  const canonical=Promise.withResolvers<void>();f.onInnerNonceRead(tag=>{if(tag==='latest')canonical.resolve();});
-  const signed=f.signatures.length, prompts=f.credentialReads;
-  operation=await f.runtime.openSmartAccountSend('0x'+'22'.repeat(20),{kind:'exact',amount:'0.000000000000000009'},()=>undefined,null);
-  const blocked=Promise.withResolvers<void>();const unwatch=operation.subscribe(()=>{if(operation!.getSnapshot().error==='Waiting for the network to include the earlier pending operation.')blocked.resolve();});
-  const preparing=operation.prepare();await Promise.all([canonical.promise,blocked.promise]);unwatch();assert.equal(operation.getSnapshot().phase,'preparing');operation.cancel();await preparing;
-  assert.equal(f.signatures.length,signed);assert.equal(f.credentialReads,prompts);assert.equal(f.submitted.length,0);
-  assert.equal(await f.storage.signedRecords.read(identity.profileId),encrypted,'ordinary preparation cannot consume/remove the old authorization');
-  await operation.dispose(); operation = undefined;
-  let invalidations = 0;
-  await f.runtime.resetActivity(() => undefined, () => { invalidations++; });
-  assert.equal(invalidations, 1);
-  assert.equal(f.owner.getSnapshot().account!.address, smart.address);
-  const activities = await f.runtime.listSmartAccountAuthorizations({ maximum: 20 }, new AbortController().signal, () => undefined);
-  assert.deepEqual(activities.entries, []);
-  assert.equal(f.submitted.length, 0);
- }finally{held.release(); await operation?.dispose(); await f.close();}
-});
-
-for (const committed of [false,true]) test(`native standalone storage refusal prevents signed RPC disclosure (committed: ${committed})`, async()=>{
- let armed=false,wrote=false;
- const f=await fixture({before(kind,sql){if(armed&&!committed&&kind==='run'&&sql.startsWith('INSERT INTO evm_signed_records'))throw Error('Synthetic retention storage full');},after(kind,sql){if(!armed)return;if(kind==='run'&&sql.startsWith('INSERT INTO evm_signed_records'))wrote=true;if(committed&&wrote&&kind==='exec'&&sql==='COMMIT'){armed=false;throw Error('Synthetic lost retention acknowledgement');}}},true);
- let operation:NativeSmartAccountOperation|undefined;
- try{
-  await f.loadSavedSmartAccount('Retention failure');f.fundedSmart();f.deployed();f.checkAuthorizationAtDisclosure();
-  operation=await f.runtime.openSmartAccountSend('0x'+'22'.repeat(20),{kind:'exact',amount:'0.000000000000000009'},()=>undefined,null);
-  await operation.prepare();const reviewed=operation.getSnapshot(), estimates=f.estimatedSenders.length;
-  armed=true; await operation.authorize(reviewed.revision);armed=false;
-  assert.equal(operation.getSnapshot().phase,'failed');assert.equal(f.signatures.length,1);assert.equal(f.payerSignatures.length,0);assert.equal(f.submitted.length,0);
-  assert.equal(f.signedDisclosures.length,0);assert.equal(f.estimatedSenders.length,estimates);f.assertNoSigningKeys();
-  await operation.dispose();operation=undefined;
-  if(committed)await f.reopenQuarantined();else await f.reopen();await f.owner.unlock();
-  const identity=(await f.storage.recovery.readIdentity())!.root!,saved=await f.storage.signedRecords.read(identity.profileId);
-  if(committed){assert(saved);assert.equal(JSON.parse(saved).authorizations[0].operationHash,reviewed.userOperationHash);assert.equal(JSON.parse(saved).entries.length,0);}else assert.equal(saved,undefined);
- }finally{armed=false;await operation?.dispose();await f.close();}
-});
-
-test('native standalone retention rechecks owner cancellation inside the held SQLite commit and discloses nothing', async()=>{
- const entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>(); let armed=false;
- const f=await fixture({async before(kind,sql){if(armed&&kind==='run'&&sql.startsWith('INSERT INTO evm_signed_records')){armed=false;entered.resolve();await release.promise;}}},true);
- let operation:NativeSmartAccountOperation|undefined;
- try{
-  await f.loadSavedSmartAccount('Retired retention');f.fundedSmart();f.deployed();f.checkAuthorizationAtDisclosure();
-  operation=await f.runtime.openSmartAccountSend('0x'+'22'.repeat(20),{kind:'exact',amount:'0.000000000000000009'},()=>undefined,null);
-  await operation.prepare();armed=true;const sending=operation.authorize(operation.getSnapshot().revision);
-  await entered.promise; operation.cancel();release.resolve();await sending;
-  assert.equal(operation.getSnapshot().phase,'failed');assert.equal(f.signatures.length,1);assert.equal(f.signedDisclosures.length,0);assert.equal(f.payerSignatures.length,0);assert.equal(f.submitted.length,0);f.assertNoSigningKeys();
-  await operation.dispose();operation=undefined;await f.reopen();await f.owner.unlock();
-  const identity=(await f.storage.recovery.readIdentity())!.root!;assert.equal(await f.storage.signedRecords.read(identity.profileId),undefined);
- }finally{armed=false;release.resolve();await operation?.dispose();await f.close();}
-});
-
-async function inspectSmartSendAtPayerQuote(
-  f: Awaited<ReturnType<typeof fixture>>, operation: NativeSmartAccountOperation, check: () => void | Promise<void>
-) {
-  const held = f.holdNextPayerEstimate();
-  const pending = operation.authorize(operation.getSnapshot().revision);
-  try {
-    await held.wait(pending);
-    await check();
-  } finally { held.release(); }
-  await pending;
-}
-
-function retireSmartSendAtPayerQuote(f: Awaited<ReturnType<typeof fixture>>, operation: NativeSmartAccountOperation) {
-  return inspectSmartSendAtPayerQuote(f, operation, () => operation.cancel());
-}
-
-test('interrupted standalone registration cannot be cancelled and can be retried after clearing Activity', async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Registration retry');
-    f.fundedSmart();
-    operation = await f.runtime.openSmartAccountDeployment(() => undefined, null);
-    await operation.prepare();
-    const hash = operation.getSnapshot().userOperationHash!;
-    await retireSmartSendAtPayerQuote(f, operation);
-    assert.equal(f.signatures.length, 1);
-    assert.equal(f.submitted.length, 0);
-    await operation.dispose();
-    const saved = () => f.runtime.listSmartAccountAuthorizations({ maximum: 20 }, new AbortController().signal, () => undefined);
-    assert.equal((await saved()).entries[0]?.operationHash, hash);
-    const reads = f.credentialReads;
-    operation = await f.runtime.openSmartAccountCancellation({ originalHash: hash }, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(operation.getSnapshot().error, 'SMART_ACCOUNT_REGISTRATION_CANNOT_BE_CANCELLED');
-    assert.equal(f.credentialReads, reads);
-    assert.equal(f.signatures.length, 1);
+    assert.equal(f.signatures.length, 0);
     assert.equal(f.payerSignatures.length, 0);
     assert.equal(f.submitted.length, 0);
-    await operation.dispose();
-    await f.runtime.resetActivity(() => undefined, () => undefined);
-    assert.equal((await saved()).entries.length, 0);
-    operation = await f.runtime.openSmartAccountDeployment(() => undefined, null);
-    await operation.prepare();
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-    assert.equal(f.submitted.length, 1);
-  } finally { await operation?.dispose(); await f.close(); }
+  } finally { await f.close(); }
 });
 
-for(const path of ['standalone','pending-outer','consumed-outer','pending-counterfactual'] as const)test(`native Smart cancellation revokes the same inner nonce using ${path} delivery`,async()=>{
- const f=await fixture({},true);let original:NativeSmartAccountOperation|undefined,cancel:NativeSmartAccountOperation|undefined;
- const complete=async(operation:NativeSmartAccountOperation,confirm:boolean)=>{
-  const ready=Promise.withResolvers<void>();const unwatch=operation.subscribe(()=>{const state=operation.getSnapshot();if(state.payerReview){ready.resolve();if(confirm)operation.confirmPayer(state.payerReview.id);}else if(state.phase==='failed')ready.reject(Error(JSON.stringify(state)));});
-  const pending=operation.authorize(operation.getSnapshot().revision);await ready.promise;if(!confirm)operation.cancel();await pending;unwatch();
- };
- try{
-  await f.loadSavedSmartAccount('Revocation');f.fundedSmart();if(path!=='pending-counterfactual')f.deployed();f.holdReceipts();f.checkAuthorizationAtDisclosure();
-  const smart=f.owner.getSnapshot().account!,signal=new AbortController();
-  original=await f.runtime.openSmartAccountSend('0x'+'22'.repeat(20),{kind:'exact',amount:'0.000000000000000009'},()=>undefined,null);
-  await original.prepare();const first=original.getSnapshot();
-  if(path==='standalone')await retireSmartSendAtPayerQuote(f,original);else await original.authorize(first.revision);
-  if(path!=='standalone')assert.equal(original.getSnapshot().phase,'complete',JSON.stringify(original.getSnapshot()));
-  await original.dispose();original=undefined;
-  const outer=f.submitted[0]?Transaction.from(f.submitted[0]):undefined;
-  if(path==='pending-counterfactual')f.undeployed();
-  if(path==='consumed-outer')f.consumePayerNonce(1);
-  const prompts=f.credentialReads,lease=f.secretLeases;
-  const activity = f.runtime.activity!;
-  const { scope, smartAuthorizations: page } = await activity.load(() => undefined);
-  assert(page);
-  assert.equal(page.entries.length,1);assert.equal(page.entries[0]!.operationHash,first.userOperationHash);
-  assert.equal(page.entries[0]!.operationNonce, first.authorization!.nonce);
-  assert.equal((await activity.observeSmartAuthorization!(scope, first.userOperationHash!, () => undefined, signal.signal)).kind,'pending');
-  assert(!JSON.stringify(page).includes('signature'));assert(!JSON.stringify(page).includes(first.authorization!.callData));
-  const reference={originalHash:outer?.hash ?? first.userOperationHash!};
-  cancel=await f.runtime.openSmartAccountCancellation(reference,()=>undefined,null);await cancel.prepare();
-  assert.equal(cancel.getSnapshot().phase,'authorize',JSON.stringify(cancel.getSnapshot()));
-  assert.equal(cancel.getSnapshot().authorization!.nonce,first.authorization!.nonce);assert.equal(f.credentialReads,prompts,'authenticated record preparation does not prompt for an OS secret');
-  const transactionStart=f.submitted.length;await complete(cancel,true);
-  assert.equal(cancel.getSnapshot().phase,'complete',JSON.stringify(cancel.getSnapshot()));
-  assert.equal(f.credentialReads-prompts,2,'new current-policy proof and payer keep their separate existing OS authorizations');assert.equal(f.secretLeases-lease,2);f.assertNoSigningKeys();
-  assert.equal(f.submitted.length,transactionStart+1);
-  const revoke=Transaction.from(f.submitted.at(-1)!);const [ops,beneficiary]=paliEntryPointInterface.decodeFunctionData('handleOps',revoke.data);
-  const cancellationRow = (await activity.load(() => undefined)).locals.find(row => row.hash === revoke.hash);
-  assert.equal(cancellationRow?.operation, 'cancel');
-  assert.equal(cancellationRow?.originalHash, outer?.hash);
-  assert.equal(cancellationRow?.smartAccount?.operations[0]?.operationHash, cancel.getSnapshot().userOperationHash);
-  assert.equal(ops[0].nonce.toString(),first.authorization!.nonce);assert.equal(ops[0].sender.toLowerCase(),smart.address.toLowerCase());assert.equal(beneficiary,revoke.from);
-  const [,execution]=paliSmartAccountInterface.decodeFunctionData('execute',ops[0].callData);
-  assert.equal(execution.toLowerCase(),'0x'+smart.address.slice(2).toLowerCase()+'0'.repeat(64));assert.equal(revoke.value,0n);
-  if(path==='pending-outer'||path==='pending-counterfactual'){assert.equal(revoke.nonce,outer!.nonce);assert.equal(revoke.from,outer!.from);assert(revoke.maxFeePerGas!>outer!.maxFeePerGas!);assert(revoke.maxPriorityFeePerGas!>outer!.maxPriorityFeePerGas!);}else assert.equal(revoke.nonce,path==='standalone'?0:1);
-  if(path==='pending-counterfactual')assert.equal(ops[0].initCode,first.authorization!.initCode);
-  const retained=await f.runtime.listSmartAccountAuthorizations({maximum:20},signal.signal,()=>undefined);
-  assert.equal(retained.entries.length,2);assert.equal(retained.entries[0]!.replacesOperationHash,first.userOperationHash);
-  f.advanceSmartNonce();const publicReads=f.credentialReads,publicLeases=f.secretLeases;
-  const status=await f.runtime.readSmartAccountAuthorizationStatus(first.userOperationHash!,signal.signal,()=>undefined);
-  assert.equal(f.credentialReads,publicReads,'manual status and near-cap retirement use only the existing public record capability');assert.equal(f.secretLeases,publicLeases);
-  assert.equal(status.kind,'nonce-consumed','without an exact event, canonical nonce consumption proves neither original payment nor cancellation success');
-  assert.equal((await f.runtime.listSmartAccountAuthorizations({maximum:20},signal.signal,()=>undefined)).entries.length,2);
- }finally{await original?.dispose();await cancel?.dispose();await f.close();}
-});
-
-for(const change of ['inner nonce','current validator','wrong operation','cancelled owner'] as const)test(`native Smart cancellation refuses ${change} without a new private proof`,async()=>{
- const f=await fixture({},true);let original:NativeSmartAccountOperation|undefined,cancel:NativeSmartAccountOperation|undefined;
- try{
-  await f.loadSavedSmartAccount('Revocation guard');f.fundedSmart();f.deployed();f.holdReceipts();
-  original=await f.runtime.openSmartAccountSend('0x'+'22'.repeat(20),{kind:'exact',amount:'0.000000000000000009'},()=>undefined,null);await original.prepare();
-  const first=original.getSnapshot();await retireSmartSendAtPayerQuote(f,original);await original.dispose();original=undefined;
-  const signed=f.signatures.length,reads=f.credentialReads;let current=true;
-  if(change==='inner nonce')f.advanceSmartNonce();if(change==='current validator'){f.observedComposite();f.retainActiveValidator('composite');}
-  if(change==='wrong operation'){
-   await assert.rejects(f.runtime.openSmartAccountCancellation({originalHash:first.userOperationHash!,operationHash:'0x'+'99'.repeat(32)},()=>undefined,null));
-  }else{
-   cancel=await f.runtime.openSmartAccountCancellation({originalHash:first.userOperationHash!},()=>{if(!current)throw Error('Retired owner');},null);
-   if(change==='cancelled owner')current=false;
-   await cancel.prepare();assert.equal(cancel.getSnapshot().phase,'failed',JSON.stringify(cancel.getSnapshot()));
-  }
-  assert.equal(f.signatures.length,signed);assert.equal(f.credentialReads,reads);assert.equal(f.submitted.length,0);assert.equal(f.payerSignatures.length,0);f.assertNoSigningKeys();
- }finally{await original?.dispose();await cancel?.dispose();await f.close();}
-});
-
-
-test('fresh absent code overrides saved deployed metadata for a Smart send', async () => {
+test('a saved Smart account cannot authorize a transfer of an owned ERC20', async () => {
   const f = await fixture();
-  let deployment: Awaited<ReturnType<KeyringRuntime['openSmartAccountDeployment']>> | undefined;
-  let send: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  try {
-    await f.loadSavedSmartAccount('Reorg fixture');
-    f.deployed();
-    deployment = await f.runtime.openSmartAccountDeployment(() => undefined, null);
-    await deployment.prepare();
-    assert.equal(deployment.getSnapshot().phase, 'complete');
-    assert.equal(f.owner.getCatalogue()!.accounts.find(account => account.type === 'SmartAccount')!.smartAccount!.isDeployed, true);
-    deployment.dispose(); deployment = undefined;
-    f.undeployed(); f.fundedSmart();
-    send = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.1' }, () => undefined, null);
-    await send.prepare();
-    assert.equal(send.getSnapshot().phase, 'authorize', JSON.stringify(send.getSnapshot()));
-    assert.notEqual(send.getSnapshot().authorization!.initCode, '0x');
-    assert.equal(f.submitted.length, 0);
-  } finally { send?.dispose(); deployment?.dispose(); await f.close(); }
-});
-
-for (const change of ['deployed', 'malformed', 'account', 'network'] as const) test(`a deployment observed between preparation reads is handled without a self-call (${change})`, async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  let reads = 0;
-  try {
-    await f.loadSavedSmartAccount('Deployment race');
-    f.fundedSmart();
-    f.onSmartCodeRead(async () => {
-      reads++;
-      if (reads === 1) f.deployed(change === 'malformed' ? '0x0' : '0x6000');
-      if (reads === 2 && change === 'account') await f.change({ kind: 'select', id: 'hd:60:0' });
-      if (reads === 2 && change === 'network') await f.selectNetwork('zksys-testnet');
-    });
-    operation = await f.runtime.openSmartAccountDeployment(() => undefined, null);
-    await operation.prepare();
-    assert.equal(reads, 2);
-    assert.equal(operation.getSnapshot().phase, change === 'deployed' ? 'complete' : 'failed');
-    assert.equal(operation.getSnapshot().authorization, null);
-    assert.equal(operation.getSnapshot().maximumPrefundUnits, null);
-    assert.equal(f.signatures.length, 0);
-    assert.equal(f.submitted.length, 0);
-    if (change === 'deployed') {
-      const smart = f.owner.getCatalogue()!.accounts.find(account => account.type === 'SmartAccount')!;
-      assert.equal(smart.smartAccount!.isDeployed, true);
-      await f.reopen(); await f.owner.unlock();
-      assert.equal(f.owner.getCatalogue()!.accounts.find(account => account.type === 'SmartAccount')!.smartAccount!.isDeployed, true);
-    }
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-for (const point of ['before-commit', 'lost-ack'] as const) test(`deployment race requires acknowledged owned persistence (${point})`, async () => {
-  let armed = false;
-  const fail: SqlHook = (kind, sql) => {
-    if (armed && kind === 'exec' && sql === 'COMMIT') { armed = false; throw Error('interrupted deployment metadata'); }
-  };
-  const f = await fixture(point === 'before-commit' ? { before: fail } : { after: fail }, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  let reads = 0;
-  try {
-    await f.loadSavedSmartAccount('Deployment persistence');
-    f.fundedSmart();
-    f.onSmartCodeRead(() => {
-      if (++reads === 1) { f.deployed(); armed = true; }
-    });
-    operation = await f.runtime.openSmartAccountDeployment(() => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(operation.getSnapshot().authorization, null);
-    assert.equal(f.signatures.length, 0);
-    assert.equal(f.submitted.length, 0);
-    assert.equal(f.owner.getCatalogue(), null);
-    operation.dispose(); operation = undefined;
-    await f.reopenQuarantined(); await f.owner.unlock();
-    assert.equal(f.owner.getCatalogue()!.accounts.find(account => account.type === 'SmartAccount')!.smartAccount!.isDeployed, point === 'lost-ack');
-  } finally { armed = false; operation?.dispose(); await f.close(); }
-});
-
-
-for (const loseCredit of [false, true]) test(`gas-tank deployment with zero payer balance preserves fee coverage (${loseCredit ? 'credit-lost' : 'funded'})`, async () => {
-  const f = await fixture();
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountDeployment']>> | undefined;
-  try {
-    await f.selectNetwork('zksys-testnet');
-    await f.loadSavedSmartAccount('Sponsored smart account');
-    f.gasSponsored();
-    operation = await f.runtime.openSmartAccountDeployment(() => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize', JSON.stringify(operation.getSnapshot()));
-    const ready = operation.getSnapshot();
-    assert.equal(ready.payerBudget?.gasTank, true);
-    assert.equal(ready.payerBudget.maximumPrefundWei, '0');
-    if (loseCredit) f.loseGasCredit();
-    await operation.authorize(ready.revision);
-    assert.equal(operation.getSnapshot().phase, loseCredit ? 'failed' : 'complete', JSON.stringify(operation.getSnapshot()));
-    assert.equal(f.submitted.length, loseCredit ? 0 : 1);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-
-for (const success of [true, false]) test(`Smart Activity survives reopen and displays the inner ${success ? 'success' : 'revert'}`, async () => {
-  const f = await fixture();
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  try {
-    const payer = f.owner.getSnapshot().account!.address;
-    await f.loadSavedSmartAccount('Activity sender');
-    f.fundedSmart(); f.deployed(); f.holdReceipts();
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-    await operation.prepare();
-    assert(operation.getSnapshot().payerBudget);
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(operation.getSnapshot().payerReview, null);
-    assert.equal(operation.getSnapshot().phase, 'complete');
-    operation.dispose();
-    await f.reopen(); await f.owner.unlock();
-    const loaded = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    assert.equal(loaded.locals.length, 1);
-    const row = loaded.locals[0]!;
-    assert.equal(row.hash, Transaction.from(f.submitted[0]!).hash);
-    assert.equal(row.amountUnits, '9');
-    assert.equal(row.recipient, '0x2222222222222222222222222222222222222222');
-    assert.equal(row.smartAccount?.payer?.toLowerCase(), payer.toLowerCase());
-    assert.equal(row.inspectionOnly, undefined);
-    assert.equal(row.speedUpEligible, true);
-    assert.equal(row.reviewNavigation?.speedUp, true);
-    await f.change({ kind: 'select', id: 'hd:60:0' });
-    const payerBefore = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    await f.change({ kind: 'select', id: 'smart:60:0' });
-    f.showReceipts(success);
-    const scoped = f.runtime.activity!.forScope!({ accountId: row.accountId, address: loaded.scope.address,
-      networkId: loaded.scope.network.id, registrationHash: loaded.scope.network.registrationHash }, () => undefined);
-    const scopedLoaded = await scoped.load(() => undefined, new AbortController().signal);
-    assert.equal(scopedLoaded.locals[0]!.inspectionOnly, true);
-    const scopedObservation = await scoped.observeLocal!(scopedLoaded.locals[0]!, () => undefined, new AbortController().signal);
-    assert.equal(scopedObservation.status === 'mined' && scopedObservation.outcome, success ? 'confirmed' : 'reverted');
-    const observed = await f.runtime.activity!.observeLocal!(row, () => undefined, new AbortController().signal);
-    assert.equal(observed.status === 'mined' && observed.outcome, success ? 'confirmed' : 'reverted');
-    const archived = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    assert.equal(archived.locals[0]!.phase, success ? 'confirmed' : 'reverted');
-    const pendingPage = await f.runtime.activity!.loadSavedPending!(archived.scope, undefined, () => undefined);
-    assert.equal(pendingPage.records.length, 0);
-    // Observing the inner operation must not rewrite the outer payer's retained phase.
-    await f.change({ kind: 'select', id: 'hd:60:0' });
-    const payerView = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    assert.equal(payerView.locals[0]!.phase, payerBefore.locals[0]!.phase);
-    await f.change({ kind: 'select', id: 'smart:60:0' });
-    f.reorg();
-    const transient = await f.runtime.activity!.observeLocal!(row, () => undefined, new AbortController().signal, undefined, true);
-    assert.equal(transient.status, 'missing');
-    const afterTransient = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    assert.deepEqual(afterTransient.saved.archived, archived.saved.archived);
-    assert.equal(afterTransient.locals[0]!.phase, archived.locals[0]!.phase);
-    const missing = await f.runtime.activity!.observeLocal!(row, () => undefined, new AbortController().signal);
-    assert.equal(missing.status, 'missing');
-    const pending = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    assert.equal(pending.locals[0]!.phase, 'submitted');
-    assert.equal(pending.saved.archived[0]!.phase, 'submitted');
-    f.showReceipts(success);
-    await f.runtime.activity!.observeLocal!(row, () => undefined, new AbortController().signal);
-    await f.removeCompletedJournalBytes();
-    const retired = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    assert.equal(retired.locals.length, 0);
-    const archivedRow = retired.saved.archived[0]!;
-    assert.deepEqual(archivedRow.smartAccount?.operations, row.smartAccount?.operations);
-    const checkedAgain = await f.runtime.activity!.observeLocal!(archivedRow, () => undefined, new AbortController().signal);
-    assert.equal(checkedAgain.status === 'mined' && checkedAgain.outcome, success ? 'confirmed' : 'reverted');
-    f.reorg();
-    assert.equal((await f.runtime.activity!.observeLocal!(archivedRow, () => undefined, new AbortController().signal)).status, 'missing');
-    await f.reopen(); await f.owner.unlock();
-    const afterRestart = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    assert.equal(afterRestart.saved.archived[0]!.phase, 'submitted');
-    assert.deepEqual(afterRestart.saved.archived[0]!.smartAccount!.operations, row.smartAccount!.operations);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-
-for (const sponsored of [false, true]) test(`Smart native MAX uses the shared reserve and exact final approval (${sponsored ? 'gas credit' : 'payer fees'})`, async () => {
-  const f = await fixture();
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  try {
-    if (sponsored) await f.selectNetwork('zksys-testnet');
-    await f.loadSavedSmartAccount('MAX sender');
-    f.fundedSmart(); f.deployed(); f.holdReceipts();
-    if (sponsored) f.gasSponsored();
-    const recipient = '0x2222222222222222222222222222222222222222';
-    operation = await f.runtime.openSmartAccountSend(recipient, { kind: 'maximum' }, () => undefined, null);
-    await operation.prepare();
-    const ready = operation.getSnapshot();
-    assert.equal(ready.phase, 'authorize', JSON.stringify(ready));
-    assert.equal(ready.intent.kind, 'native-transfer');
-    if (ready.intent.kind !== 'native-transfer') assert.fail('MAX did not resolve to an exact transfer');
-    const expected = BigInt('0x1000000000000000') - BigInt(ready.maximumPrefundUnits!) - 1000000000000n;
-    assert.equal(ready.intent.amountUnits, expected.toString());
-    assert.equal(f.submitted.length, 0);
-    assert(operation.getSnapshot().payerBudget);
-    await operation.authorize(ready.revision);
-    assert.equal(operation.getSnapshot().payerReview, null);
-    assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-    const [operations] = paliEntryPointInterface.decodeFunctionData('handleOps', Transaction.from(f.submitted[0]!).data);
-    const [, execution] = paliSmartAccountInterface.decodeFunctionData('execute', operations[0].callData);
-    assert.equal(BigInt('0x' + execution.slice(42, 106)), expected);
-    assert.equal(ready.maximumPrefundUnits === '0', sponsored);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-
-test('Smart native MAX refines when amount calldata raises the required prefund', async () => {
-  const f = await fixture();
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.selectNetwork('zksys-testnet');
-    await f.loadSavedSmartAccount('MAX sender');
-    const balance = 75_295_480_000_000_000n;
-    const reserve = 1_000_000_000_000n;
-    const maxFeePerGas = 55_000_000_000n;
-    const feeChoice = {
-      kind: 'custom' as const,
-      type: 2 as const,
-      maxFeePerGas: maxFeePerGas.toString(),
-      maxPriorityFeePerGas: '1',
-    };
-    f.smartBalance(balance);
-    f.deployed();
-
-    const estimates: { amount: bigint; gas: bigint }[] = [];
-    f.estimateInnerGas((data) => {
-      const [, execution] = paliSmartAccountInterface.decodeFunctionData(
-        'execute', data
-      );
-      const bytes = getBytes('0x' + execution.slice(42, 106));
-      // This chain keeps the transaction estimate, including calldata costs.
-      const gas = 25_000n + BigInt(bytes.filter((byte) => byte !== 0).length) * 12n;
-      estimates.push({ amount: BigInt(hexlify(bytes)), gas });
-      return gas;
-    });
-    const recipient = '0x2222222222222222222222222222222222222222';
-    operation = await f.runtime.openSmartAccountSend(
-      recipient,
-      { kind: 'exact', amount: '0.001', feeChoice },
-      () => undefined,
-      null
-    );
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize');
-    await operation.dispose();
-    operation = undefined;
-
-    estimates.length = 0;
-    operation = await f.runtime.openSmartAccountSend(
-      recipient,
-      { kind: 'maximum', feeChoice },
-      () => undefined,
-      null
-    );
-    await operation.prepare();
-    const ready = operation.getSnapshot();
-    assert.equal(ready.phase, 'authorize', JSON.stringify(ready));
-    if (ready.intent.kind !== 'native-transfer')
-      assert.fail('MAX did not resolve to an exact transfer');
-    assert(ready.maximumPrefundUnits);
-    const finalAmount = BigInt(ready.intent.amountUnits);
-    assert.equal(
-      finalAmount + BigInt(ready.maximumPrefundUnits) + reserve,
-      balance
-    );
-    const first = estimates[0]!;
-    const final = estimates.at(-1)!;
-    assert.equal(first.amount, 1n);
-    assert.equal(final.amount, finalAmount);
-    assert((final.gas - first.gas) * maxFeePerGas > reserve);
-    assert.equal(f.submitted.length, 0);
-  } finally {
-    await operation?.dispose();
-    await f.close();
-  }
-});
-
-test('native Smart preparation batches all ten infrastructure reads', async () => {
-  const f = await fixture();
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Infrastructure batch');
-    f.fundedSmart(); f.deployed();
-    f.rpcBatches.length = 0;
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', {
-      kind: 'exact', amount: '0.000001',
-    }, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize');
-    assert(f.rpcBatches.some(methods => methods.length === 10 && methods.every(method => method === 'eth_getCode')));
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-test('Smart ERC20 send preserves 255-decimal base units through approval, signing and Activity', async () => {
-  const f = await fixture();
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
     await f.loadSavedSmartAccount('Token sender');
     const metadata = { contractAddress: '0x5555555555555555555555555555555555555555', decimals: 255, name: 'Exact token', symbol: 'EXACT' };
@@ -2399,36 +977,12 @@ test('Smart ERC20 send preserves 255-decimal base units through approval, signin
     await f.runtime.tokens!.add(registry.revision, metadata, () => undefined);
     f.fundedSmart(); f.deployed(); f.holdReceipts();
     const recipient = '0x2222222222222222222222222222222222222222';
-    operation = await f.runtime.openSmartAccountSend(recipient, { kind: 'erc20', contractAddress: metadata.contractAddress,
-      amount: '0.' + '0'.repeat(254) + '9' }, () => undefined, null);
-    await operation.prepare();
-    const ready = operation.getSnapshot();
-    assert.equal(ready.phase, 'authorize', JSON.stringify(ready));
-    assert.equal(ready.intent.kind, 'erc20-transfer');
-    if (ready.intent.kind !== 'erc20-transfer') assert.fail('Not an ERC20 review');
-    assert.equal(ready.intent.amountUnits, '9');
-    assert.deepEqual(ready.intent.token, metadata);
+    await assert.rejects(f.runtime.openSmartAccountSend(recipient, { kind: 'erc20', contractAddress: metadata.contractAddress,
+      amount: '0.' + '0'.repeat(254) + '9' }, () => undefined, null), { code: 'NOT_READY' });
+    assert.equal(f.signatures.length, 0);
+    assert.equal(f.payerSignatures.length, 0);
     assert.equal(f.submitted.length, 0);
-    assert(operation.getSnapshot().payerBudget);
-    await operation.authorize(ready.revision);
-    assert.equal(operation.getSnapshot().payerReview, null);
-    assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-    const [ops] = paliEntryPointInterface.decodeFunctionData('handleOps', Transaction.from(f.submitted[0]!).data);
-    const [, payload] = paliSmartAccountInterface.decodeFunctionData('execute', ops[0].callData);
-    assert.equal('0x' + payload.slice(2, 42), metadata.contractAddress);
-    assert.equal(BigInt('0x' + payload.slice(42, 106)), 0n);
-    assert.deepEqual(decodeErc20Transfer('0x' + payload.slice(106)), { recipient, amountUnits: '9' });
-    operation.dispose(); await f.reopen(); await f.owner.unlock();
-    const activity = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    assert.equal(activity.locals[0]!.amountUnits, '9');
-    assert.deepEqual(activity.locals[0]!.token, metadata);
-    assert.equal(activity.locals[0]!.recipient, recipient);
-    f.showReceipts();
-    const observed = await f.runtime.activity!.observeLocal!(activity.locals[0]!, () => undefined, new AbortController().signal);
-    assert.equal(observed.status === 'mined' && observed.outcome, 'confirmed');
-    const saved = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    assert.deepEqual(saved.saved.archived[0]!.token, metadata);
-  } finally { operation?.dispose(); await f.close(); }
+  } finally { await f.close(); }
 });
 
 test('Smart ERC20 send requires the selected account owned token catalogue', async () => {
@@ -2442,111 +996,10 @@ test('Smart ERC20 send requires the selected account owned token catalogue', asy
   } finally { await f.close(); }
 });
 
-test('counterfactual Smart ERC20 balance loss after owner signing prevents deployment prefunding', async () => {
-  const f = await fixture({}, true);
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  try {
-    await f.loadSavedSmartAccount('Token prefund guard');
-    const token = { contractAddress: '0x5555555555555555555555555555555555555555', decimals: 0, name: 'Token', symbol: 'TOKEN' };
-    f.tokenBalance(token.contractAddress, 9n, token.decimals);
-    const registry = await f.runtime.tokens!.load(() => undefined);
-    await f.runtime.tokens!.add(registry.revision, token, () => undefined);
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', {
-      kind: 'erc20', contractAddress: token.contractAddress, amount: '9',
-    }, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize');
-    assert.notEqual(operation.getSnapshot().authorization!.initCode, '0x');
-    f.onSignature(() => f.tokenBalance(token.contractAddress, 0n, token.decimals));
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(operation.getSnapshot().payerReview, null);
-    assert.equal(f.signatures.length, 1);
-    assert.equal(f.submitted.length, 0);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-for (const boundary of ['payer-signing', 'payer-persistence'] as const) test(`counterfactual Smart ERC20 balance loss during ${boundary} prevents prefund broadcast`, async () => {
-  let loseBalance: (() => void) | undefined;
-  let changed = false;
-  let readsAtChange = 0;
-  const f = await fixture({ after(kind, sql) {
-    if (boundary === 'payer-persistence' && kind === 'run' && sql.startsWith('INSERT INTO evm_signed_records') && loseBalance) {
-      changed = true;
-      loseBalance();
-      loseBalance = undefined;
-    }
-  } }, true);
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  try {
-    await f.loadSavedSmartAccount('Late token prefund guard');
-    const token = { contractAddress: '0x5555555555555555555555555555555555555555', decimals: 0, name: 'Token', symbol: 'TOKEN' };
-    f.tokenBalance(token.contractAddress, 9n, token.decimals);
-    const registry = await f.runtime.tokens!.load(() => undefined);
-    await f.runtime.tokens!.add(registry.revision, token, () => undefined);
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', {
-      kind: 'erc20', contractAddress: token.contractAddress, amount: '9',
-    }, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize');
-    assert.notEqual(operation.getSnapshot().authorization!.initCode, '0x');
-    assert(BigInt(operation.getSnapshot().payerBudget!.maximumPrefundWei) > 0n);
-    const lose = () => { changed = true; readsAtChange = f.spendabilityReads.token; f.tokenBalance(token.contractAddress, 0n, token.decimals); };
-    if (boundary === 'payer-signing') f.onPayerSignature(lose);
-    else f.onNextPayerEstimate(() => { loseBalance = lose; });
-    f.onBroadcast(() => operation!.cancel());
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(changed, true, 'the failure is injected after the payer quote');
-    assert.equal(f.payerSignatures.length, 1);
-    assert(f.spendabilityReads.token > readsAtChange, 'final admission observes the changed token balance');
-    assert.equal(operation.getSnapshot().phase, 'failed', JSON.stringify(operation.getSnapshot()));
-    assert.equal(f.submitted.length, 0);
-    // The exact signed prefund and its standalone owner authorization both remain durable.
-    await assertRetainedSmartSendRecords(f, 1);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-
-for (const change of ['balance', 'nonce'] as const) for (const boundary of ['payer-quote', 'payer-signing', 'payer-persistence'] as const) test(`deployed Smart final admission rejects ${change} change during ${boundary}`, async () => {
-  let changeState: (() => void) | undefined;
-  let changed = false;
-  const f = await fixture({ after(kind, sql) {
-    if (boundary === 'payer-persistence' && kind === 'run' && sql.startsWith('INSERT INTO evm_signed_records') && changeState) {
-      changeState(); changeState = undefined;
-    }
-  } }, true);
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  try {
-    await f.loadSavedSmartAccount('Late native admission');
-    f.fundedSmart(); f.deployed(); f.holdReceipts();
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize');
-    assert.equal(operation.getSnapshot().authorization!.initCode, '0x');
-    const mutate = () => { changed = true; if (change === 'balance') f.smartBalance(8n); else f.advanceSmartNonce(); };
-    if (boundary === 'payer-quote') f.onNextPayerEstimate(mutate);
-    else if (boundary === 'payer-signing') f.onPayerSignature(mutate);
-    else f.onNextPayerEstimate(() => { changeState = mutate; });
-    f.onBroadcast(() => operation!.cancel());
-    await operation.authorize(operation.getSnapshot().revision);
-    assert(changed, 'the fixture must reach the payer boundary');
-    assert.equal(f.payerSignatures.length, boundary === 'payer-quote' ? 0 : 1);
-    assert.equal(operation.getSnapshot().phase, change === 'nonce' ? 'authorize' : 'failed', JSON.stringify(operation.getSnapshot()));
-    if (change === 'nonce') {
-      assert.equal(BigInt(operation.getSnapshot().authorization!.nonce) & ((1n << 64n) - 1n), 1n);
-      assert.equal(operation.getSnapshot().transactionHash, null);
-    }
-    assert.equal(f.submitted.length, 0);
-    await assertRetainedSmartSendRecords(f, boundary === 'payer-quote' ? 0 : 1);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-for (const standard of ['ERC-721', 'ERC-1155'] as const) test(`Smart ${standard} uses the shared safe transfer and retains inner failure after restart`, async () => {
+for (const standard of ['ERC-721', 'ERC-1155'] as const) test(`a saved Smart account cannot authorize a ${standard} transfer`, async () => {
   const f = await fixture();
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   try {
     await f.loadSavedSmartAccount('Collectible sender');
-    const smart = f.owner.getCatalogue()!.accounts.find(account => account.type === 'SmartAccount')!;
     const contractAddress = '0x5555555555555555555555555555555555555555', tokenId = ((1n << 256n) - 1n).toString();
     const collectible = standard === 'ERC-721' ? { contractAddress, tokenStandard: standard } : { contractAddress, tokenStandard: standard, tokenId };
     const registry = await f.runtime.tokens!.load(() => undefined);
@@ -2554,34 +1007,11 @@ for (const standard of ['ERC-721', 'ERC-1155'] as const) test(`Smart ${standard}
     f.fundedSmart(); f.deployed(); f.holdReceipts();
     const recipient = '0x2222222222222222222222222222222222222222';
     const amountUnits = standard === 'ERC-721' ? '1' : '900719925474099312345';
-    operation = await f.runtime.openSmartAccountSend(recipient, { kind: 'nft', collectible, tokenId, amountUnits }, () => undefined, null);
-    await operation.prepare();
-    const ready = operation.getSnapshot();
-    assert.equal(ready.phase, 'authorize', JSON.stringify(ready));
-    assert.equal(ready.intent.kind, 'nft-transfer');
-    if (ready.intent.kind !== 'nft-transfer') assert.fail('Missing NFT intent');
-    assert.equal(ready.intent.from, smart.address);
-    assert.equal(ready.intent.tokenId, tokenId);
-    assert.equal(ready.intent.amountUnits, amountUnits);
-    assert(operation.getSnapshot().payerBudget);
-    await operation.authorize(ready.revision);
-    assert.equal(operation.getSnapshot().payerReview, null);
-    assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-    const [ops] = paliEntryPointInterface.decodeFunctionData('handleOps', Transaction.from(f.submitted[0]!).data);
-    const [, execution] = paliSmartAccountInterface.decodeFunctionData('execute', ops[0].callData);
-    assert.equal('0x' + execution.slice(2, 42), contractAddress);
-    assert.deepEqual(decodeNftSafeTransferData('0x' + execution.slice(106), ready.intent), ready.intent);
-    operation.dispose(); await f.reopen(); await f.owner.unlock();
-    const activity = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    assert.deepEqual(activity.locals[0]!.collectibleTransfer, ready.intent);
-    f.showReceipts(false);
-    const observed = await f.runtime.activity!.observeLocal!(activity.locals[0]!, () => undefined, new AbortController().signal);
-    assert.equal(observed.status === 'mined' && observed.outcome, 'reverted');
-    await f.removeCompletedJournalBytes();
-    const history = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    assert.deepEqual(history.saved.archived[0]!.collectibleTransfer, ready.intent);
-    assert.equal((await f.runtime.activity!.observeLocal!(history.saved.archived[0]!, () => undefined, new AbortController().signal)).status, 'mined');
-  } finally { operation?.dispose(); await f.close(); }
+    await assert.rejects(f.runtime.openSmartAccountSend(recipient, { kind: 'nft', collectible, tokenId, amountUnits }, () => undefined, null), { code: 'NOT_READY' });
+    assert.equal(f.signatures.length, 0);
+    assert.equal(f.payerSignatures.length, 0);
+    assert.equal(f.submitted.length, 0);
+  } finally { await f.close(); }
 });
 
 test('Smart NFT requests cannot replace the owned contract, standard, fixed ID or network scope', async () => {
@@ -2601,9 +1031,8 @@ test('Smart NFT requests cannot replace the owned contract, standard, fixed ID o
   } finally { await f.close(); }
 });
 
-for (const [data, self] of [['0x', false], ['0x12345678', false], ['0x', true]] as const) test(`real Smart dapp zero-value call ${data} preserves exact execution and Activity after restart (self ${self})`, async () => {
+for (const [data, self] of [['0x', false], ['0x12345678', false], ['0x', true]] as const) test(`Smart dapp transaction remains unavailable (data ${data}, self ${self})`, async () => {
   const f = await fixture();
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
   let approval: ReturnType<typeof createDappSigningApproval> | undefined;
   try {
     await f.loadSavedSmartAccount('Dapp account');
@@ -2618,139 +1047,19 @@ for (const [data, self] of [['0x', false], ['0x12345678', false], ['0x', true]] 
     }), subscribe: (changed) => f.owner.subscribe(() => { changed(); }) });
     const recipient = self ? selected.address : '0x2222222222222222222222222222222222222222';
     const request = { from: selected.address, to: recipient, value: '0x0', data, maxFeePerGas: '0x3', maxPriorityFeePerGas: '0x1' };
-    const prepared = await host.prepareTransaction({ handoff: nonSuiteSigningHandoff, accountId: selected.id, networkId: 'syscoin-nevm', transaction: request, approval }, () => undefined, null);
-    assert('operation' in prepared); operation = prepared.operation;
-    await operation.prepare(); const ready = operation.getSnapshot();
-    assert.equal(ready.phase, 'authorize', JSON.stringify(ready));
-    assert.deepEqual(ready.intent, { kind: 'dapp-call', recipient, amountUnits: '0', data, maxFeePerGas: '3', maxPriorityFeePerGas: '1' });
+    await assert.rejects(host.prepareTransaction({ handoff: nonSuiteSigningHandoff, accountId: selected.id, networkId: 'syscoin-nevm', transaction: request, approval }, () => undefined, null), { code: 'NOT_READY' });
+    assert.equal(f.signatures.length, 0);
+    assert.equal(f.payerSignatures.length, 0);
     assert.equal(f.submitted.length, 0);
-    assert(operation.getSnapshot().payerBudget);
-    await operation.authorize(ready.revision);
-    assert.equal(operation.getSnapshot().payerReview, null);
-    assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-    assert.equal(f.submitted.length, 1);
-    const [ops] = paliEntryPointInterface.decodeFunctionData('handleOps', Transaction.from(f.submitted[0]!).data);
-    const [, execution] = paliSmartAccountInterface.decodeFunctionData('execute', ops[0].callData);
-    assert.equal('0x' + execution.slice(2, 42), recipient.toLowerCase());
-    assert.equal(BigInt('0x' + execution.slice(42, 106)), 0n);
-    assert.equal('0x' + execution.slice(106), data);
-    operation.dispose(); approval.dispose(); await f.reopen(); await f.owner.unlock();
-    const activity = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    assert.equal(activity.locals[0]!.contractInteraction, true);
-    assert.equal(activity.locals[0]!.amountUnits, '0');
-    assert.equal(activity.locals[0]!.recipient, recipient);
-    f.showReceipts(false);
-    const observed = await f.runtime.activity!.observeLocal!(activity.locals[0]!, () => undefined, new AbortController().signal);
-    assert.equal(observed.status === 'mined' && observed.outcome, 'reverted');
-    await f.removeCompletedJournalBytes();
-    const saved = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    assert.equal(saved.saved.archived[0]!.contractInteraction, true);
-    assert.equal(saved.saved.archived[0]!.phase, 'reverted');
-  } finally { operation?.dispose(); approval?.dispose(); await f.close(); }
+  } finally { approval?.dispose(); await f.close(); }
 });
 
-
-for (const existing of [false, true]) test(`a second real Smart send waits for canonical predecessor inclusion (${existing ? 'deployed' : 'first deployment'})`, { timeout: 20_000 }, async ({ signal }) => {
-  const f = await fixture({}, true);
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  const cancel = () => operation?.cancel();
-  signal.addEventListener('abort', cancel, { once: true });
-  try {
-    signal.throwIfAborted();
-    await f.loadSavedSmartAccount('Queued Smart');
-    f.fundedSmart(); f.holdReceipts();
-    if (existing) f.deployed();
-    const nonces: bigint[] = [];
-    for (let index = 0; index < 2; index++) {
-      operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-      if (index === 0) await operation.prepare();
-      else {
-        const waiting = Promise.withResolvers<void>();
-        const nonceTags: string[] = [];
-        f.onInnerNonceRead(tag => nonceTags.push(tag));
-        const unsubscribe = operation.subscribe(() => {
-          const state = operation!.getSnapshot();
-          if (state.error === 'Waiting for the network to include the earlier pending operation.') waiting.resolve();
-          else if (state.phase === 'failed') waiting.reject(Error(JSON.stringify(state)));
-        });
-        const preparing = operation.prepare();
-        try {
-          await waiting.promise;
-          assert.equal(operation.getSnapshot().phase, 'preparing');
-          assert.equal(operation.getSnapshot().authorization, null);
-          assert.equal(operation.getSnapshot().payerReview, null);
-          assert(nonceTags.includes('latest'), 'pending-only nonce advancement cannot release a retained authorization');
-          assert.equal(f.signatures.length, 1);
-          assert.equal(f.payerSignatures.length, 1);
-          assert.equal(f.submitted.length, 1);
-          f.showReceipts();
-          await preparing;
-        } finally { unsubscribe(); }
-      }
-      const ready = operation.getSnapshot();
-      assert.equal(ready.phase, 'authorize', JSON.stringify(ready));
-      nonces.push(BigInt(ready.authorization!.nonce));
-      assert.equal(ready.authorization!.initCode === '0x', existing || index > 0);
-      assert(operation.getSnapshot().payerBudget);
-      await operation.authorize(ready.revision);
-      assert.equal(operation.getSnapshot().payerReview, null);
-      assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-      await operation.dispose();
-    }
-    assert.equal(nonces[1], nonces[0]! + 1n);
-    assert.equal(f.signatures.length, 2);
-    assert.equal(f.payerSignatures.length, 2);
-    assert.equal(f.submitted.length, 2);
-  } finally { signal.removeEventListener('abort', cancel); await operation?.dispose(); await f.close(); }
-});
-
-
-test('a changed pending nonce during payer quoting requires fresh Smart authorization', async () => {
-  const f = await fixture();
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  try {
-    await f.loadSavedSmartAccount('Fresh nonce');
-    f.fundedSmart(); f.deployed(); f.holdReceipts();
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-    await operation.prepare();
-    const old = operation.getSnapshot();
-    f.onNextPayerEstimate(f.advanceSmartNonce);
-    await operation.authorize(old.revision);
-    const fresh = operation.getSnapshot();
-    assert.equal(fresh.phase, 'authorize', JSON.stringify(fresh));
-    assert.equal(BigInt(fresh.authorization!.nonce), BigInt(old.authorization!.nonce) + 1n);
-    assert.notEqual(fresh.userOperationHash, old.userOperationHash);
-    assert.equal(f.submitted.length, 0);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-
-for (const phase of ['inner-sign', 'payer-quote']) test(`changed RPC chain refuses Smart ${phase}`, async () => {
-  const f = await fixture();
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  try {
-    await f.loadSavedSmartAccount('Chain bound');
-    f.fundedSmart(); f.deployed(); f.holdReceipts();
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize');
-    if (phase === 'inner-sign') f.wrongChain();
-    else f.onNextPayerEstimate(f.wrongChain);
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(f.submitted.length, 0);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-
-for (const outcome of ['success', 'revert', 'lock-after-broadcast']) test(`real Smart atomic calls preserve ordered execution and restarted status (${outcome})`, async () => {
+test('reserving an atomic batch does not enable retired Smart operations', async () => {
   const f = await fixture();
   let approval: ReturnType<typeof createDappSigningApproval> | undefined;
-  let operation: NativeSmartAccountOperation | undefined;
   try {
     await f.loadSavedSmartAccount('Batch account');
     f.fundedSmart(); f.deployed(); f.holdReceipts();
-    if (outcome === 'lock-after-broadcast') f.onBroadcast(() => f.owner.lock());
     const host = await f.runtime.openConnectionHost(), selected = host.context().accounts.find(account => account.type === 'SmartAccount')!;
     assert.equal('supportsAtomicCalls' in host, false);
     const origin = 'https://batch.example', bundleId = '0x0102', reservationId = 'reserved';
@@ -2758,29 +1067,11 @@ for (const outcome of ['success', 'revert', 'lock-after-broadcast']) test(`real 
     approval = createDappSigningApproval({ readScope: () => ({ account: { id: selected.index, type: selected.type, address: selected.address, xpub: selected.xpub }, grant, network: host.context().network, isBitcoinBased: false, sessionGeneration: host.sessionGeneration() }), subscribe: changed => f.owner.subscribe(() => changed()) });
     assert.equal(await host.calls.reserveSendCallsBundle(origin, bundleId, { atomic: true, smartAccount: true, chainId: 57 }, reservationId, selected.address), true);
     const calls = [{ to: '0x' + '22'.repeat(20), value: '0x9', data: '0x12345678' }, { to: '0x' + '33'.repeat(20), value: '0x0', data: '0x' }];
-    const prepared = await host.prepareCalls({ handoff: nonSuiteSigningHandoff, accountId: selected.id, networkId: 'syscoin-nevm', calls: { version: '2.0.0', from: selected.address, chainId: '0x39', atomicRequired: true, calls }, origin, bundleId, reservationId, approval }, () => undefined, null);
-    operation = prepared.operation; await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize', JSON.stringify(operation.getSnapshot()));
+    await assert.rejects(host.prepareCalls({ handoff: nonSuiteSigningHandoff, accountId: selected.id, networkId: 'syscoin-nevm', calls: { version: '2.0.0', from: selected.address, chainId: '0x39', atomicRequired: true, calls }, origin, bundleId, reservationId, approval }, () => undefined, null), { code: 'NOT_READY' });
+    assert.equal(f.signatures.length, 0);
+    assert.equal(f.payerSignatures.length, 0);
     assert.equal(f.submitted.length, 0);
-    assert(operation.getSnapshot().payerBudget);
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(operation.getSnapshot().payerReview, null);
-    assert.equal(operation.getSnapshot().phase, outcome === 'lock-after-broadcast' ? 'failed' : 'complete', JSON.stringify(operation.getSnapshot()));
-    assert.equal(f.submitted.length, 1);
-    assert.deepEqual((await host.calls.getStoredSendCallsBundle(origin, bundleId))!.txHashes, [Transaction.from(f.submitted[0]!).hash]);
-    const [ops] = paliEntryPointInterface.decodeFunctionData('handleOps', Transaction.from(f.submitted[0]!).data);
-    const [mode, encoded] = paliSmartAccountInterface.decodeFunctionData('execute', ops[0].callData);
-    assert.equal(mode.slice(2, 4), '01');
-    const [executions] = coder.decode(['tuple(address target,uint256 value,bytes callData)[]'], encoded);
-    assert.deepEqual([...executions].map(call => ({ to: call.target.toLowerCase(), value: '0x' + call.value.toString(16), data: call.callData })), calls);
-    if (outcome !== 'lock-after-broadcast') assert.equal((await host.readCallsStatus(origin, bundleId, () => undefined)).status, 100);
-    operation.dispose(); approval.dispose(); await f.reopen(); await f.owner.unlock(); f.showReceipts(outcome !== 'revert');
-    const restarted = await f.runtime.openConnectionHost();
-    const status = await restarted.readCallsStatus(origin, bundleId, () => undefined);
-    assert.equal(status.status, outcome !== 'revert' ? 200 : 500);
-    assert.equal(status.receipts?.[0]?.transactionHash, Transaction.from(f.submitted[0]!).hash);
-    assert.equal(await restarted.calls.reserveSendCallsBundle(origin, bundleId, { atomic: true, smartAccount: true, chainId: 57 }, 'other', selected.address), false);
-  } finally { operation?.dispose(); approval?.dispose(); await f.close(); }
+  } finally { approval?.dispose(); await f.close(); }
 });
 
 const savedSmartAccount = (record: unknown) => (record as any).groups.find((group: any) => group.key === '60').accounts.SmartAccount[0];
@@ -2970,7 +1261,6 @@ test('cancellation while metadata SQL is held cannot commit or publish the new p
 
 test('observing an external ECDSA owner cannot grant native signing authority', async () => {
   const f = await fixture();
-  let operation: NativeSmartAccountOperation | undefined;
   try {
     await f.loadSavedSmartAccount('Externally controlled account');
     f.guardianStatus(); f.externalOwner();
@@ -2979,80 +1269,15 @@ test('observing an external ECDSA owner cannot grant native signing authority', 
     assert.deepEqual(metadata.installedModules.find((module: any) => module.id === 'ecdsa').config.owners, ['0x' + '66'.repeat(20)]);
     f.deployed();
     f.fundedSmart();
-    operation = await f.runtime.openSmartAccountSend('0x' + '44'.repeat(20), { kind: 'exact', amount: '0.001' }, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize');
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(operation.getSnapshot().phase, 'failed');
+    await assert.rejects(f.runtime.openSmartAccountSend('0x' + '44'.repeat(20), { kind: 'exact', amount: '0.001' }, () => undefined, null), { code: 'NOT_READY' });
+    assert.equal(f.signatures.length, 0);
+    assert.equal(f.payerSignatures.length, 0);
     assert.equal(f.submitted.length, 0);
-  } finally { operation?.dispose(); await f.close(); }
+  } finally { await f.close(); }
 });
 
-for (const existing of [false, true]) test(`guardian policy ${existing ? 'update' : 'install'} uses the shared operation and commits verified metadata`, async () => {
+test('guardian changes still require acknowledgement before retired dispatch', async () => {
   const f = await fixture();
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Guardian policy');
-    f.fundedSmart(); f.guardianStatus(existing ? 'installed' : 'no-policy');
-    const guardian = '0x' + '77'.repeat(20), delaySeconds = 259200;
-    f.onBroadcast(() => {
-      if (Transaction.from(f.submitted.at(-1)!).to !== getPaliEntryPointAddress(57)) return;
-      f.guardianStatus('installed').configure(guardian, delaySeconds);
-    });
-    assert.equal(f.runtime.canManageGuardianPolicy(), true);
-    operation = await f.runtime.openGuardianPolicy({ action: 'set', guardian, delaySeconds, acknowledgedPendingOperationId: null }, new AbortController().signal, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize', operation.getSnapshot().error ?? '');
-    const intent = operation.getSnapshot().intent;
-    assert.equal(intent.kind, 'guardian-policy');
-    if (intent.kind === 'guardian-policy') assert.equal(intent.command.kind, existing ? 'update' : 'install');
-    const sending = operation.authorize(operation.getSnapshot().revision);
-    for (let i = 0; i < 300 && !operation.getSnapshot().payerReview && operation.getSnapshot().phase !== 'failed'; i++) await new Promise(resolve => setTimeout(resolve, 5));
-    assert(operation.getSnapshot().payerReview, JSON.stringify(operation.getSnapshot()));
-    operation.confirmPayer(operation.getSnapshot().payerReview!.id);
-    await sending;
-    assert.equal(operation.getSnapshot().phase, 'complete', operation.getSnapshot().error ?? '');
-    assert.equal(operation.getSnapshot().metadataRefresh, 'complete');
-    assert.equal(f.submitted.length, 1);
-    const policy = savedSmartAccount((await f.inspectRecovery()).record).smartAccount.installedModules.find((module: any) => module.id === 'guardian-recovery');
-    assert.deepEqual(policy.config.guardians, [guardian]);
-    assert.equal(policy.config.delaySeconds, delaySeconds);
-    await f.reopen(); await f.owner.unlock();
-    assert.deepEqual(savedSmartAccount((await f.inspectRecovery()).record).smartAccount.installedModules.find((module: any) => module.id === 'guardian-recovery'), policy);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-for (const mode of ['unavailable', 'stale'] as const) test(`guardian policy preserves the confirmed transaction when metadata is ${mode} and only re-reads on retry`, async () => {
-  const f = await fixture();
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Guardian metadata retry');
-    f.fundedSmart(); f.guardianStatus('no-policy');
-    const guardian = '0x' + '77'.repeat(20), delaySeconds = 259200;
-    f.onBroadcast(() => { if (Transaction.from(f.submitted.at(-1)!).to === getPaliEntryPointAddress(57)) f.guardianStatus(mode === 'unavailable' ? 'unavailable' : 'installed'); });
-    operation = await f.runtime.openGuardianPolicy({ action: 'set', guardian, delaySeconds, acknowledgedPendingOperationId: null }, new AbortController().signal, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize');
-    const sending = operation.authorize(operation.getSnapshot().revision);
-    for (let i = 0; i < 300 && !operation.getSnapshot().payerReview && operation.getSnapshot().phase !== 'failed'; i++) await new Promise(resolve => setTimeout(resolve, 5));
-    assert(operation.getSnapshot().payerReview, JSON.stringify(operation.getSnapshot()));
-    operation.confirmPayer(operation.getSnapshot().payerReview!.id); await sending;
-    assert.equal(operation.getSnapshot().phase, 'complete');
-    assert.equal(operation.getSnapshot().metadataRefresh, 'failed');
-    const hash = operation.getSnapshot().transactionHash;
-    assert.equal(f.submitted.length, 1);
-    f.guardianStatus('installed').configure(guardian, delaySeconds);
-    await operation.retryMetadata();
-    assert.equal(operation.getSnapshot().metadataRefresh, 'complete');
-    assert.equal(operation.getSnapshot().transactionHash, hash);
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(f.submitted.length, 1);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-test('guardian policy requires the current pending recovery acknowledgement and rechecks it after fee consent', async () => {
-  const f = await fixture();
-  let operation: NativeSmartAccountOperation | undefined;
   try {
     await f.loadSavedSmartAccount('Guardian pending change');
     f.fundedSmart(); f.guardianStatus();
@@ -3060,78 +1285,16 @@ test('guardian policy requires the current pending recovery acknowledgement and 
     await assert.rejects(f.runtime.openGuardianPolicy(draft, new AbortController().signal, () => undefined, null), /GUARDIAN_POLICY_CONFIRMATION_REQUIRED/);
     assert.equal(f.owner.getSnapshot().phase, 'ready');
     f.guardianStatus('installed');
-    operation = await f.runtime.openGuardianPolicy(draft, new AbortController().signal, () => undefined, null);
-    await operation.prepare();
-    const sending = operation.authorize(operation.getSnapshot().revision);
-    for (let i = 0; i < 300 && !operation.getSnapshot().payerReview && operation.getSnapshot().phase !== 'failed'; i++) await new Promise(resolve => setTimeout(resolve, 5));
-    assert(operation.getSnapshot().payerReview, JSON.stringify(operation.getSnapshot()));
-    f.guardianStatus();
-    operation.confirmPayer(operation.getSnapshot().payerReview!.id); await sending;
-    assert.equal(operation.getSnapshot().phase, 'failed');
+    await assert.rejects(f.runtime.openGuardianPolicy(draft, new AbortController().signal, () => undefined, null), { code: 'NOT_READY' });
+    assert.equal(f.signatures.length, 0);
+    assert.equal(f.payerSignatures.length, 0);
     assert.equal(f.submitted.length, 0);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-test('guardian policy binds an acknowledged pending recovery and refuses a changed epoch before signing', async () => {
-  const f = await fixture();
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Bound guardian policy');
-    f.fundedSmart();
-    const fixture = f.guardianStatus();
-    const observation = await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
-    assert(observation?.pending);
-    operation = await f.runtime.openGuardianPolicy({ action: 'set', guardian: '0x' + '77'.repeat(20), delaySeconds: 259200,
-      acknowledgedPendingOperationId: observation.pending.operationId }, new AbortController().signal, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize');
-    fixture.configure('0x' + '88'.repeat(20), 604800);
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(f.submitted.length, 0);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-test('an unsuccessful UserOperation cannot report a completed guardian policy from its successful outer receipt', { timeout: 45_000 }, async ({ signal }) => {
-  const f = await fixture();
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Reverted guardian policy');
-    f.fundedSmart(); f.guardianStatus('no-policy'); f.showReceipts(false);
-    operation = await f.runtime.openGuardianPolicy({ action: 'set', guardian: '0x' + '77'.repeat(20), delaySeconds: 259200,
-      acknowledgedPendingOperationId: null }, signal, () => undefined, null);
-    await operation.prepare();
-    const current = operation;
-    const payerReviews: string[] = [];
-    const unsubscribe = current.subscribe(() => {
-      const review = current.getSnapshot().payerReview;
-      if (!review) return;
-      payerReviews.push(review.purpose);
-      if (payerReviews.length === 1 && review.purpose === 'submit-operation') current.confirmPayer(review.id);
-      else current.cancel();
-    });
-    const cancel = () => current.cancel();
-    signal.addEventListener('abort', cancel, { once: true });
-    try {
-      signal.throwIfAborted();
-      await current.authorize(current.getSnapshot().revision);
-      signal.throwIfAborted();
-    } finally {
-      signal.removeEventListener('abort', cancel);
-      unsubscribe();
-    }
-    assert.deepEqual(payerReviews, ['submit-operation'], JSON.stringify(current.getSnapshot()));
-    assert.equal(f.submitted.length, 1);
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(operation.getSnapshot().metadataRefresh, undefined);
-    assert(operation.getSnapshot().transactionHash);
-  } finally { operation?.dispose(); await f.close(); }
+  } finally { await f.close(); }
 });
 
 for (const acknowledged of [false, true]) test(`guardian policy snapshots the draft before asynchronous reads (acknowledged ${acknowledged})`, async () => {
   const f = await fixture();
   let held: ReturnType<typeof f.guardianStatus> | undefined;
-  let operation: NativeSmartAccountOperation | undefined;
   try {
     await f.loadSavedSmartAccount('Immutable guardian draft');
     f.guardianStatus();
@@ -3141,45 +1304,19 @@ for (const acknowledged of [false, true]) test(`guardian policy snapshots the dr
     const draft = { action: 'set' as const, guardian: '0x' + '77'.repeat(20), delaySeconds: 259200,
       acknowledgedPendingOperationId: acknowledged ? observation.pending.operationId : null };
     const pending = f.runtime.openGuardianPolicy(draft, new AbortController().signal, () => undefined, null);
-    const refused = acknowledged ? null : assert.rejects(pending, /GUARDIAN_POLICY_CONFIRMATION_REQUIRED/);
+    const refused = assert.rejects(pending, acknowledged ? /NOT_READY/ : /GUARDIAN_POLICY_CONFIRMATION_REQUIRED/);
     for (let i = 0; held.methods().length === 0 && i < 200; i++) await new Promise(resolve => setTimeout(resolve, 5));
     assert(held.methods().length);
     draft.guardian = '0x' + '88'.repeat(20);
     draft.delaySeconds = 604800;
     draft.acknowledgedPendingOperationId = observation.pending.operationId;
     held.select('healthy', GUARDIAN_FIXTURE_RUNTIME);
-    if (refused) await refused;
-    else {
-      operation = await pending;
-      const intent = operation.getSnapshot().intent;
-      assert.equal(intent.kind, 'guardian-policy');
-      if (intent.kind === 'guardian-policy' && intent.command.kind !== 'remove') {
-        assert.equal(intent.command.guardian, '0x' + '77'.repeat(20));
-        assert.equal(intent.command.delaySeconds, 259200);
-      }
-    }
+    await refused;
     assert.equal(f.submitted.length, 0);
-  } finally { held?.release(); operation?.dispose(); await f.close(); }
+  } finally { held?.release(); await f.close(); }
 });
 
-
 const removalDraft = { action: 'remove' as const, recoveryLossAcknowledged: true as const, acknowledgedPendingOperationId: null };
-async function confirmPolicyOperation(operation: NativeSmartAccountOperation) {
-  await operation.prepare();
-  assert.equal(operation.getSnapshot().phase, 'authorize', operation.getSnapshot().error ?? '');
-  const intent = operation.getSnapshot().intent;
-  if (intent.kind === 'authenticator' && (intent.command.purpose === 'add-to-combined' || intent.command.sourceModule === 'composite')) {
-    assert(operation.getSnapshot().payerBudget);
-    await operation.authorize(operation.getSnapshot().revision);
-    return;
-  }
-  const pending = operation.authorize(operation.getSnapshot().revision);
-  for (let i = 0; i < 300 && !operation.getSnapshot().payerReview && operation.getSnapshot().phase !== 'failed'; i++)
-    await new Promise(resolve => setTimeout(resolve, 5));
-  assert(operation.getSnapshot().payerReview, JSON.stringify(operation.getSnapshot()));
-  operation.confirmPayer(operation.getSnapshot().payerReview!.id);
-  await pending;
-}
 
 test('guardian removal requires explicit loss consent and the current pending recovery acknowledgement', async () => {
   const f = await fixture();
@@ -3192,89 +1329,6 @@ test('guardian removal requires explicit loss consent and the current pending re
     assert.equal(f.submitted.length, 0);
     assert.equal(f.owner.getSnapshot().phase, 'ready');
   } finally { await f.close(); }
-});
-
-for (const lag of [false, true]) test(`guardian removal commits canonical absence and preserves its receipt through metadata lag (${lag})`, async () => {
-  const f = await fixture();
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Remove guardian');
-    f.fundedSmart(); f.guardianStatus('installed');
-    if (!lag) f.onBroadcast(() => { f.guardianStatus('no-policy'); });
-    operation = await f.runtime.openGuardianPolicy(removalDraft, new AbortController().signal, () => undefined, null);
-    assert.equal(operation.getSnapshot().intent.kind, 'guardian-policy');
-    await confirmPolicyOperation(operation);
-    assert.equal(operation.getSnapshot().phase, 'complete', operation.getSnapshot().error ?? '');
-    assert.equal(operation.getSnapshot().metadataRefresh, lag ? 'failed' : 'complete');
-    const hash = operation.getSnapshot().transactionHash;
-    assert(hash); assert.equal(f.submitted.length, 1);
-    const [operations] = paliEntryPointInterface.decodeFunctionData('handleOps', Transaction.from(f.submitted[0]).data);
-    const [, executionCalldata] = paliSmartAccountInterface.decodeFunctionData('execute', operations[0].callData);
-    const execution = getBytes(executionCalldata);
-    assert.equal(hexlify(execution.slice(0, 20)).toLowerCase(), operations[0].sender.toLowerCase());
-    assert.equal(BigInt(hexlify(execution.slice(20, 52))), 0n);
-    const removal = paliSmartAccountInterface.decodeFunctionData('uninstallModule', hexlify(execution.slice(52)));
-    assert.equal(removal[0], 2n);
-    assert.equal(removal[1].toLowerCase(), getConfiguredAuthenticatorAddress(57, 'guardian-recovery').toLowerCase());
-    assert.equal(removal[2], '0x');
-    if (lag) {
-      f.guardianStatus('no-policy');
-      await operation.retryMetadata();
-      assert.equal(operation.getSnapshot().metadataRefresh, 'complete');
-      assert.equal(operation.getSnapshot().transactionHash, hash);
-    }
-    assert.equal(savedSmartAccount((await f.inspectRecovery()).record).smartAccount.installedModules.some((module: any) => module.id === 'guardian-recovery'), false);
-    operation.dispose(); operation = undefined;
-    await f.reopen(); await f.owner.unlock();
-    assert.equal((await f.runtime.inspectGuardianRemoval(new AbortController().signal, () => undefined)).status, 'removed');
-    assert.equal(f.submitted.length, 1);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-test('unresolved guardian removal is recovered from the signed journal after restart and cannot be submitted twice', async () => {
-  const f = await fixture();
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Pending guardian removal');
-    f.fundedSmart(); f.guardianStatus('installed'); f.holdReceipts();
-    operation = await f.runtime.openGuardianPolicy(removalDraft, new AbortController().signal, () => undefined, null);
-    await operation.prepare();
-    const pending = operation.authorize(operation.getSnapshot().revision);
-    for (let i = 0; i < 300 && !operation.getSnapshot().payerReview; i++) await new Promise(resolve => setTimeout(resolve, 5));
-    assert(operation.getSnapshot().payerReview);
-    operation.confirmPayer(operation.getSnapshot().payerReview!.id);
-    for (let i = 0; i < 300 && !f.submitted.length; i++) await new Promise(resolve => setTimeout(resolve, 5));
-    assert.equal(f.submitted.length, 1);
-    operation.dispose(); await pending; operation = undefined;
-    await f.reopen(); await f.owner.unlock();
-    const status = await f.runtime.inspectGuardianRemoval(new AbortController().signal, () => undefined);
-    assert.equal(status.status, 'pending'); assert.equal(status.transactions.length, 1);
-    await assert.rejects(f.runtime.openGuardianPolicy(removalDraft, new AbortController().signal, () => undefined, null), /GUARDIAN_REMOVAL_PENDING/);
-    f.showReceipts(false);
-    assert.equal((await f.runtime.inspectGuardianRemoval(new AbortController().signal, () => undefined)).status, 'retry-ready');
-    operation = await f.runtime.openGuardianPolicy(removalDraft, new AbortController().signal, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize');
-    assert.equal(f.submitted.length, 1);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-
-test('guardian removal inner failure never reports removal from a successful outer receipt', async () => {
-  const f = await fixture();
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Failed removal');
-    f.fundedSmart(); f.guardianStatus('installed'); f.showReceipts(false);
-    operation = await f.runtime.openGuardianPolicy(removalDraft, new AbortController().signal, () => undefined, null);
-    await confirmPolicyOperation(operation);
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(operation.getSnapshot().metadataRefresh, undefined);
-    assert(operation.getSnapshot().transactionHash);
-    assert.equal(f.submitted.length, 1);
-    assert.equal((await f.runtime.inspectGuardianRemoval(new AbortController().signal, () => undefined)).status, 'retry-ready');
-    assert.equal(savedSmartAccount((await f.inspectRecovery()).record).smartAccount.installedModules.some((module: any) => module.id === 'guardian-recovery'), true);
-  } finally { operation?.dispose(); await f.close(); }
 });
 
 for (const cancel of ['owner', 'signal', 'lock'] as const) test(`guardian removal inspection refuses a held read after ${cancel}`, async () => {
@@ -3297,7 +1351,6 @@ for (const cancel of ['owner', 'signal', 'lock'] as const) test(`guardian remova
     assert.equal(f.submitted.length, 0);
   } finally { held?.release(); await f.close(); }
 });
-
 
 test('guardian removal inspection rechecks the policy after a held retained-record read', async () => {
   let armed = false;
@@ -3323,7 +1376,7 @@ test('guardian removal inspection rechecks the policy after a held retained-reco
   } finally { release(); await f.close(); }
 });
 
-for (const delayedMetadata of [false, true]) test(`native guardian recovery persists before proof signing and resumes through canonical execution (${delayedMetadata})`, async () => {
+test('Guardian proofs remain tied to the saved intent when the retired payer refuses dispatch', async () => {
   const f = await fixture({}, true);
   let recovery: Awaited<ReturnType<KeyringRuntime['openGuardianRecovery']>> | undefined;
   try {
@@ -3341,47 +1394,17 @@ for (const delayedMetadata of [false, true]) test(`native guardian recovery pers
     assert(intent); assert.equal(f.submitted.length, 0);
     assert.equal(((await f.inspectRecovery()).record as { guardianRecoveryIntents: unknown[] }).guardianRecoveryIntents.length, 1);
     await recovery.prepare(); assert.equal(recovery.getSnapshot().phase, 'authorize');
-    f.onBroadcast(() => {
-      const transaction = Transaction.from(f.submitted.at(-1)!);
-      const call = paliGuardianRecoveryModuleInterface.parseTransaction({ data: transaction.data });
-      if (call?.name === 'scheduleRecovery') status.recover(intent.operation, 'pending');
-      if (call?.name === 'executeRecovery') { status.recover(intent.operation, 'executed'); f.recoveredOwner(delayedMetadata ? '0x' + '77'.repeat(20) : replacement.address); }
-    });
-    await recovery.review(); assert.equal(recovery.getSnapshot().phase, 'review', JSON.stringify(recovery.getSnapshot()));
+    await recovery.review();
+    assert.equal(recovery.getSnapshot().phase, 'failed');
+    assert.equal(recovery.getSnapshot().feeReview, null);
     assert.equal(f.signatures.length, 2);
     assert(f.signatures.every(proof => proof.intentPersisted && proof.digest === intent.operation.hash));
     assert.equal(recoverAddress(intent.operation.hash, f.signatures[0]!.signature).toLowerCase(), replacement.address.toLowerCase());
     assert.equal(recoverAddress(intent.operation.hash, f.signatures[1]!.signature).toLowerCase(), guardian.address.toLowerCase());
-    await recovery.confirm(recovery.getSnapshot().feeReview!.id);
-    const schedule = paliGuardianRecoveryModuleInterface.decodeFunctionData('scheduleRecovery', Transaction.from(f.submitted[0]).data);
-    assert.equal(recoverAddress(intent.operation.hash, schedule[4][0].signature).toLowerCase(), guardian.address.toLowerCase());
-    assert.equal(recovery.getSnapshot().phase, 'waiting', JSON.stringify(recovery.getSnapshot()));
-    assert.equal(f.submitted.length, 1);
-    recovery.dispose(); recovery = undefined;
-    await f.reopen(); await f.owner.unlock();
-    recovery = await f.runtime.openGuardianRecovery({ kind: 'resume' }, new AbortController().signal, () => undefined, null);
-    await recovery.prepare(); assert.equal(recovery.getSnapshot().phase, 'waiting');
-    status.recover(intent.operation, 'ready');
-    await recovery.refresh(); assert.equal(recovery.getSnapshot().phase, 'ready', JSON.stringify(recovery.getSnapshot()));
-    await recovery.review(); assert.equal(recovery.getSnapshot().phase, 'review', JSON.stringify(recovery.getSnapshot()));
-    await recovery.confirm(recovery.getSnapshot().feeReview!.id);
-    assert.equal(recovery.getSnapshot().phase, 'complete', JSON.stringify(recovery.getSnapshot()));
-    if (delayedMetadata) {
-      assert.equal(recovery.getSnapshot().metadataRefresh, 'failed');
-      assert(f.runtime.getGuardianRecoveryIntent());
-      assert.equal(f.owner.getSnapshot().phase, 'ready');
-      f.recoveredOwner(replacement.address);
-      await recovery.retryMetadata();
-      assert.equal(f.submitted.length, 2);
-    }
-    assert.equal(recovery.getSnapshot().metadataRefresh, 'complete', JSON.stringify(recovery.getSnapshot()));
-    assert.equal(f.runtime.getGuardianRecoveryIntent(), null);
-    assert.equal(f.submitted.length, 2);
-    const final = savedSmartAccount((await f.inspectRecovery()).record);
-    assert.equal(final.smartAccount.auth.data.toLowerCase(), intent.target.auth.data.toLowerCase());
+    assert.equal(f.payerSignatures.length, 0);
+    assert.equal(f.submitted.length, 0);
   } finally { recovery?.dispose(); await f.close(); }
 });
-
 
 async function startNativeRecovery() {
   const f = await fixture({}, true);
@@ -3419,8 +1442,8 @@ async function smartGuardianRecoveryFixture(composite = false, hooks: { before?:
   } catch (error) { await f.close(); throw error; }
 }
 
-for (const composite of [false, true]) test(`native Smart guardian uses shared ERC1271 proof and a durable separate payer (${composite})`, async () => {
-  const { f, guardian, owner, replacement, payer, policy, open } = await smartGuardianRecoveryFixture(composite);
+for (const composite of [false, true]) test(`Smart guardian binds the separate payer before dispatch refusal (${composite})`, async () => {
+  const { f, guardian, owner, replacement, payer, open } = await smartGuardianRecoveryFixture(composite);
   let controller: Awaited<ReturnType<typeof open>> | undefined;
   try {
     controller = await open();
@@ -3428,43 +1451,16 @@ for (const composite of [false, true]) test(`native Smart guardian uses shared E
     assert.equal(intent.guardian.id, guardian.id); assert.equal(intent.payer.id, payer.id);
     await controller.prepare(); await controller.review();
     const review = controller.getSnapshot();
-    assert.equal(review.phase, 'review', JSON.stringify(review));
-    assert.equal(review.feeReview!.transaction.from.toLowerCase(), payer.address.toLowerCase());
-    assert(f.estimatedSenders.length > 0 && f.estimatedSenders.every(address => address.toLowerCase() === payer.address.toLowerCase()));
+    assert.equal(review.phase, 'failed');
+    assert.equal(review.feeReview, null);
     assert.equal(f.signatures.length, 2);
     assert(f.signatures.every(proof => proof.intentPersisted));
     assert.equal(recoverAddress(intent.operation.hash, f.signatures[0]!.signature).toLowerCase(), replacement.address.toLowerCase());
     const actionHash = getPaliErc7739PersonalSignHash({ accountAddress: guardian.address, chainId: intent.operation.chainId, hash: intent.operation.hash });
     assert.equal(f.signatures[1]!.digest, actionHash);
     assert.equal(recoverAddress(actionHash, f.signatures[1]!.signature).toLowerCase(), owner.address.toLowerCase());
-    f.holdReceipts();
-    await controller.confirm(review.feeReview!.id);
-    assert.equal(controller.getSnapshot().phase, 'waiting', JSON.stringify(controller.getSnapshot()));
-    assert.equal(f.submitted.length, 1);
-    const transaction = Transaction.from(f.submitted[0]);
-    assert.equal(transaction.from!.toLowerCase(), payer.address.toLowerCase());
-    const schedule = paliGuardianRecoveryModuleInterface.decodeFunctionData('scheduleRecovery', transaction.data);
-    assert.equal(schedule[4][0].guardian.toLowerCase(), guardian.address.toLowerCase());
-    assert.equal(schedule[4][0].signature, encodeSmartAccountAuthenticatorSignature({
-      validator: getConfiguredAuthenticatorAddress(57, composite ? 'composite' : 'ecdsa'),
-      signature: composite ? coder.encode(['bytes[]'], [[f.signatures[1]!.signature, '0x']]) : f.signatures[1]!.signature,
-    }));
-    controller.dispose(); controller = undefined;
-    await f.reopen(); await f.owner.unlock();
-    controller = await f.runtime.openGuardianRecovery({ kind: 'resume' }, new AbortController().signal, () => undefined, null);
-    await controller.prepare(); await controller.review();
-    assert.equal(controller.getSnapshot().phase, 'waiting', JSON.stringify(controller.getSnapshot()));
-    assert.equal(controller.getSnapshot().transactionHash, transaction.hash);
-    assert.equal(f.signatures.length, 2); assert.equal(f.submitted.length, 1);
-    policy.recover(intent.operation, 'ready'); f.showReceipts();
-    await controller.refresh(); await controller.review();
-    assert.equal(controller.getSnapshot().feeReview!.transaction.from.toLowerCase(), payer.address.toLowerCase());
-    f.onBroadcast(() => { policy.recover(intent.operation, 'executed'); f.recoveredOwner(replacement.address); });
-    await controller.confirm(controller.getSnapshot().feeReview!.id);
-    assert.equal(controller.getSnapshot().phase, 'complete', JSON.stringify(controller.getSnapshot()));
-    assert.equal(f.runtime.getGuardianRecoveryIntent(), null);
-    assert.equal(f.signatures.length, 2); assert.equal(f.submitted.length, 2);
-    assert(f.submitted.every(raw => Transaction.from(raw).from!.toLowerCase() === payer.address.toLowerCase()));
+    assert.equal(f.payerSignatures.length, 0);
+    assert.equal(f.submitted.length, 0);
   } finally { controller?.dispose(); await f.close(); }
 });
 
@@ -3510,64 +1506,23 @@ test('native Smart guardian refuses unsatisfied composite and undeployed policie
   } finally { await f.close(); }
 });
 
-test('native recovery uses an explicitly selected imported payer for an EOA guardian', async () => {
+test('saved recovery retains the selected imported payer without broadcasting', async () => {
   const { f, controller: initial, guardian, replacement } = await startNativeRecovery();
   let controller: typeof initial | undefined;
   try {
     await initial.prepare(); await initial.abandon(); initial.dispose();
     controller = await f.runtime.openGuardianRecovery({ kind: 'start', guardianId: guardian.id, replacement: { kind: 'software' as const, accountId: replacement.id }, payerId: replacement.id }, new AbortController().signal, () => undefined, null);
     await controller.prepare(); await controller.review();
-    const review = controller.getSnapshot().feeReview!; assert(review);
-    assert.equal(review.transaction.from.toLowerCase(), replacement.address.toLowerCase());
-    f.holdReceipts(); await controller.confirm(review.id);
-    assert.equal(f.submitted.length, 1);
-    const transaction = Transaction.from(f.submitted[0]);
-    assert.equal(transaction.from!.toLowerCase(), replacement.address.toLowerCase());
-    const schedule = paliGuardianRecoveryModuleInterface.decodeFunctionData('scheduleRecovery', transaction.data);
+    assert.equal(controller.getSnapshot().phase, 'failed');
+    assert.equal(controller.getSnapshot().feeReview, null);
     const intent = f.runtime.getGuardianRecoveryIntent()!;
     assert.equal(intent.payer.id, replacement.id);
-    assert.equal(recoverAddress(intent.operation.hash, schedule[4][0].signature).toLowerCase(), guardian.address.toLowerCase());
+    assert.equal(f.signatures.length, 2);
+    assert.equal(recoverAddress(intent.operation.hash, f.signatures[1]!.signature).toLowerCase(), guardian.address.toLowerCase());
+    assert.equal(f.payerSignatures.length, 0);
+    assert.equal(f.submitted.length, 0);
   } finally { initial.dispose(); controller?.dispose(); await f.close(); }
 });
-
-for (const changed of ['metadata', 'owner', 'payer'] as const)
-  test(`native Smart guardian rejects ${changed} changed after fee review before payer signing`, async () => {
-    const { f, guardian, open } = await smartGuardianRecoveryFixture();
-    const controller = await open();
-    try {
-      await controller.prepare(); await controller.review();
-      const review = controller.getSnapshot().feeReview!; assert(review);
-      assert.equal(f.signatures.length, 2); assert.equal(f.payerSignatures.length, 0);
-      if (changed === 'metadata') f.smartGuardian(guardian.address, ['0x' + '77'.repeat(20)]);
-      else f.replaceSoftwareOwner('HDAccount', changed === 'owner' ? 0 : 1);
-      await controller.confirm(review.id);
-      assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 0);
-      assert(f.runtime.getGuardianRecoveryIntent());
-    } finally { controller.dispose(); await f.close(); }
-  });
-
-for (const changed of ['Smart policy', 'recovery policy'] as const)
-  test(`native Smart guardian rechecks ${changed} after durable payer signing before broadcast`, async () => {
-    let armed = false;
-    let revoke: () => void = () => undefined;
-    const { f, guardian, policy, open } = await smartGuardianRecoveryFixture(false, { after(kind, sql) {
-      if (armed && kind === 'run' && sql.startsWith('INSERT INTO evm_signed_records')) { armed = false; revoke(); }
-    } });
-    const controller = await open();
-    try {
-      await controller.prepare(); await controller.review();
-      const review = controller.getSnapshot().feeReview!; assert(review);
-      revoke = () => {
-        if (changed === 'Smart policy') f.smartGuardian(guardian.address, ['0x' + '77'.repeat(20)]);
-        else policy.configure(guardian.address, 1200);
-      };
-      armed = true;
-      await controller.confirm(review.id);
-      assert.equal(armed, false, 'the regression must revoke authority after the actual signed-record write');
-      assert.equal(f.payerSignatures.length, 1); assert.equal(f.submitted.length, 0);
-      assert(f.runtime.getGuardianRecoveryIntent());
-    } finally { controller.dispose(); await f.close(); }
-  });
 
 test('clearing a canceled pre-sign recovery preserves both keys and only removes local tracking', async () => {
   const { f, controller, guardian, replacement } = await startNativeRecovery();
@@ -3587,24 +1542,22 @@ test('clearing a canceled pre-sign recovery preserves both keys and only removes
   } finally { controller.dispose(); await f.close(); }
 });
 
-test('an uncertain scheduled recovery survives restart without signing a second transaction', async () => {
-  const { f, controller } = await startNativeRecovery();
+test('a saved pending recovery is observed across restart without further proof or submission', async () => {
+  const { f, controller, policy } = await startNativeRecovery();
   let resumed: typeof controller | undefined;
   try {
-    f.holdReceipts();
-    f.onBroadcast(() => { throw new Error('Connection lost after delivery'); });
-    await controller.review();
-    await controller.confirm(controller.getSnapshot().feeReview!.id);
-    assert.equal(controller.getSnapshot().phase, 'unknown');
-    const hash = controller.getSnapshot().transactionHash;
-    assert(hash); assert.equal(f.submitted.length, 1); assert.equal(f.signatures.length, 2);
-    controller.dispose(); await f.reopen(); await f.owner.unlock();
+    const intent = f.runtime.getGuardianRecoveryIntent()!;
+    controller.dispose();
+    await f.reopen();
+    policy.recover(intent.operation, 'pending');
+    await f.owner.unlock();
     resumed = await f.runtime.openGuardianRecovery({ kind: 'resume' }, new AbortController().signal, () => undefined, null);
-    await resumed.prepare(); await resumed.review();
+    await resumed.prepare();
     assert.equal(resumed.getSnapshot().phase, 'waiting');
-    assert.equal(resumed.getSnapshot().transactionHash, hash);
     assert.equal(resumed.getSnapshot().canAbandon, false);
-    assert.equal(f.submitted.length, 1); assert.equal(f.signatures.length, 2);
+    assert.equal(f.runtime.getGuardianRecoveryIntent()?.operation.hash, intent.operation.hash);
+    assert.equal(f.submitted.length, 0);
+    assert.equal(f.signatures.length, 0);
   } finally { resumed?.dispose(); controller.dispose(); await f.close(); }
 });
 
@@ -3623,7 +1576,6 @@ test('locking during new recovery observation cannot persist an intent or sign',
   } finally { held?.release(); await f.close(); }
 });
 
-
 test('a different active recovery prevents signing the saved intent until status changes', async () => {
   const { f, controller, policy } = await startNativeRecovery();
   try {
@@ -3635,7 +1587,6 @@ test('a different active recovery prevents signing the saved intent until status
     assert.equal(f.signatures.length, 0); assert.equal(f.submitted.length, 0);
   } finally { controller.dispose(); await f.close(); }
 });
-
 
 async function smartMessageApproval(f: Awaited<ReturnType<typeof fixture>>) {
   const host = await f.runtime.openConnectionHost();
@@ -3861,52 +1812,6 @@ for (const method of ['eth_signTypedData', 'eth_signTypedData_v3'] as const) tes
   } finally { connection?.approval.dispose(); await f.close(); }
 });
 
-
-test('one Smart owner consent shares its OS read across two SDK leases; payer and next action require fresh reads', async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.change({ kind: 'create', label: 'Second transaction owner',});
-    await f.loadSavedSmartAccount('Two transaction owners');
-    const owners = f.owner.getCatalogue()!.accounts.filter(account => account.type === 'HDAccount' && account.slip44 === 60);
-    assert.equal(owners.length, 2);
-    f.deployed(); f.fundedSmart(); f.holdReceipts();
-    f.observedEcdsaOwners(owners.map(owner => owner.address), 2);
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222',
-      { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize', JSON.stringify(operation.getSnapshot()));
-    const reads = f.credentialReads, leases = f.secretLeases;
-    await inspectSmartSendAtPayerQuote(f, operation, async () => {
-      assert.equal(f.credentialReads - reads, 1, 'one reviewed owner proof has one OS read');
-      assert.equal(f.secretLeases - leases, 2);
-      assert.equal(f.completedSecretLeases, f.secretLeases); f.assertNoSigningKeys();
-      assert.equal(f.signatures.length, 2);
-      assert.deepEqual(f.signatures.map(signed => signed.address.toLowerCase()), owners.map(owner => owner.address.toLowerCase()));
-      assert.equal(f.submitted.length, 0);
-    });
-    assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-    assert.equal(f.credentialReads - reads, 2, 'separate payer signing performs a fresh OS read');
-    assert.equal(f.completedSecretLeases, f.secretLeases); f.assertNoSigningKeys();
-    assert.equal(f.submitted.length, 1);
-    const outer = Transaction.from(f.submitted[0]!);
-    const [operations] = paliEntryPointInterface.decodeFunctionData('handleOps', outer.data);
-    const signatures = f.signatures.map(signed => signed.signature);
-    assert(operations[0].signature.endsWith(coder.encode(['bytes[]'], [signatures]).slice(2)));
-    signatures.forEach((signature, index) => {
-      assert.equal(recoverAddress(f.signatures[index]!.digest, signature).toLowerCase(), owners[index]!.address.toLowerCase());
-    });
-    const connection = await smartMessageApproval(f);
-    try {
-      await connection.host.signMessage({ handoff: nonSuiteSigningHandoff, accountId: connection.selected.id, networkId: 'syscoin-nevm',
-        request: { method: 'personal_sign', address: connection.selected.address, message: 'A fresh, separately reviewed action' }, approval: connection.approval }, null);
-      assert.equal(f.credentialReads - reads, 3, 'a new action cannot reuse the previous owner or payer credential');
-      assert.equal(f.completedSecretLeases, f.secretLeases); f.assertNoSigningKeys();
-    } finally { connection.approval.dispose(); }
-
-  } finally { operation?.dispose(); await f.close(); }
-});
-
 test('Smart message signing assembles the configured local ECDSA threshold using the existing SDK', async () => {
   const f = await fixture({}, true);
   let connection: Awaited<ReturnType<typeof smartMessageApproval>> | undefined;
@@ -3951,10 +1856,6 @@ test('executed recovery followed by a later owner change can retire tracking wit
   let resumed: typeof controller | undefined;
   try {
     const intent = f.runtime.getGuardianRecoveryIntent()!;
-    f.onBroadcast(() => policy.recover(intent.operation, 'pending'));
-    await controller.review();
-    await controller.confirm(controller.getSnapshot().feeReview!.id);
-    assert.equal(f.submitted.length, 1);
     controller.dispose();
     await f.reopen();
     policy.recover(intent.operation, 'executed');
@@ -4000,8 +1901,8 @@ test('executed recovery followed by a later owner change can retire tracking wit
         .getCatalogue()!
         .accounts.some((account) => account.id === replacement.id)
     );
-    assert.equal(f.submitted.length, 1);
-    assert.equal(f.signatures.length, 2);
+    assert.equal(f.submitted.length, 0);
+    assert.equal(f.signatures.length, 0);
     await f.reopen();
     await f.owner.unlock();
     assert.equal(f.runtime.getGuardianRecoveryIntent(), null);
@@ -4060,7 +1961,6 @@ test('revoking an executed recovery clear during its fresh observation preserves
     await f.close();
   }
 });
-
 
 async function compositeMessageFixture(ownerThreshold = 2, childThreshold = 1, ecdsaFirst = false) {
   const f = await fixture({}, true);
@@ -4175,26 +2075,6 @@ for (const threshold of [1, 2]) test(`plain ECDSA Smart messages keep configured
   } finally { connection?.approval.dispose(); await f.close(); }
 });
 
-test('plain ECDSA Smart transactions keep configured inverse owner order before payer signing', async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.change({ kind: 'create', label: 'Configured first transaction owner',});
-    await f.loadSavedSmartAccount('Ordered transaction owners');
-    const owners = f.owner.getCatalogue()!.accounts.filter(account => account.type === 'HDAccount' && account.slip44 === 60).reverse();
-    f.deployed(); f.fundedSmart(); f.holdReceipts(); f.observedEcdsaOwners(owners.map(owner => owner.address), 2);
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-    await operation.prepare(); assert.equal(operation.getSnapshot().phase, 'authorize');
-    await inspectSmartSendAtPayerQuote(f, operation, async () => {
-      assert.deepEqual(f.signatures.map(signed => signed.address.toLowerCase()), owners.map(owner => owner.address.toLowerCase()));
-      assert.equal(f.signatures.length, 2); assert.equal(f.submitted.length, 0);
-      operation!.cancel();
-    });
-    assert.equal(f.submitted.length, 0);
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-
 test('native SLH stays explicitly unavailable until full primitive/cache qualification', async () => {
   const f = await fixture();
   try {
@@ -4230,7 +2110,6 @@ test('real selected Smart metadata prevents fresh SLH setup over an installed ke
     assert.throws(() => account.hydrateInstalled(account.installedKeys[0]!.keyId), /CANCELLED|SESSION_RETIRED/);
   } finally { await f.close(); }
 });
-
 
 test('fresh SLH setup derives only the verified descriptor index, independently of the Smart display id', async () => {
   let executionCalls = 0;
@@ -4273,7 +2152,6 @@ test('fresh SLH setup refuses a missing descriptor at facade admission before SD
     assert.equal(executionCalls, 0);
   } finally { await f.close(); }
 });
-
 
 /** Public primitive double; the host, SDK profile encryption, signer and SQLite stay real. */
 function slhSmartBackend(onRetire: () => Promise<void> = async () => undefined) {
@@ -4453,45 +2331,8 @@ test('previously used uninstalled SLH key explicitly rebuilds missing cache with
   } finally { connection?.approval.dispose(); await f.close(); }
 });
 
-for (const delayedMetadata of [false, true]) test(`SLH installation uses exact prepared target and preserves confirmed hash (${delayedMetadata})`, async () => {
+test('SLH installation rejects missing keys and leaves prepared state unused on retired dispatch', async () => {
   const backend = slhSmartBackend(), f = await fixture({}, true, backend.capability);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Install prepared signer');
-    const facade = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null), key = await facade.prepareFresh(() => undefined);
-    f.guardianStatus('no-policy'); f.fundedSmart();
-    operation = await f.runtime.openSlhDsaInstallation(key.keyId, 'replace', new AbortController().signal, () => undefined, null);
-    const intent = operation.getSnapshot().intent;
-    assert.equal(intent.kind, 'authenticator');
-    if (intent.kind !== 'authenticator') throw Error('Wrong intent');
-    assert.equal(intent.command.targetModule.id, 'slh-dsa');
-    if (intent.command.targetModule.id !== 'slh-dsa') throw Error('Wrong target');
-    assert.equal(intent.command.targetModule.config.pkRoot, key.pkRoot);
-    assert.equal(intent.command.targetModule.config.pkSeed, key.pkSeed);
-    assert.equal(intent.command.targetModule.config.keyId, key.keyId);
-    f.onBroadcast(() => { if (!delayedMetadata) f.observedSlh(key); });
-    await confirmPolicyOperation(operation);
-    assert.equal(operation.getSnapshot().phase, 'complete');
-    assert.equal(operation.getSnapshot().metadataRefresh, delayedMetadata ? 'failed' : 'complete');
-    const hash = operation.getSnapshot().transactionHash; assert(hash);
-    assert.equal(f.submitted.length, 1); assert.equal(f.signatures.length, 1); assert.deepEqual(backend.actions, []);
-    if (delayedMetadata) {
-      f.observedSlh(key); await operation.retryMetadata();
-      assert.equal(operation.getSnapshot().metadataRefresh, 'complete');
-      assert.equal(operation.getSnapshot().transactionHash, hash);
-      await operation.authorize(operation.getSnapshot().revision);
-      assert.equal(f.submitted.length, 1); assert.equal(f.signatures.length, 1);
-    }
-    assert.equal(f.runtime.canSignSmartAccount(), true); assert.equal(f.runtime.canUseWalletAuthenticator(), true);
-    const installed = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null);
-    assert.equal((await installed.hydrateInstalled(key.keyId)).signatureCount, 0);
-    await assert.rejects(Promise.resolve().then(() => installed.prepareFresh(() => undefined)), /NOT_READY/);
-  } finally { await operation?.dispose(); await f.close(); }
-});
-
-test('SLH installation refuses a missing saved key and retains uncertain submission without a second transaction', async () => {
-  const backend = slhSmartBackend(), f = await fixture({}, true, backend.capability);
-  let operation: NativeSmartAccountOperation | undefined;
   try {
     await f.loadSavedSmartAccount('Uncertain signer installation');
     const facade = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null), key = await facade.prepareFresh(() => undefined);
@@ -4499,16 +2340,12 @@ test('SLH installation refuses a missing saved key and retains uncertain submiss
     const missing = getSLHDSAKeyId({ pkSeed: key.pkSeed, pkRoot: `0x${'55'.repeat(16)}${'00'.repeat(16)}` });
     await assert.rejects(f.runtime.openSlhDsaInstallation(missing, 'replace', new AbortController().signal, () => undefined, null), /NOT_READY/);
     assert.equal(f.signatures.length, 0); assert.equal(f.submitted.length, 0);
-    operation = await f.runtime.openSlhDsaInstallation(key.keyId, 'replace', new AbortController().signal, () => undefined, null);
-    f.holdReceipts(); f.onBroadcast(() => { throw Error('Reply lost after dispatch'); });
-    await confirmPolicyOperation(operation);
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.match(operation.getSnapshot().error!, /Check the account and Activity/);
-    const hash = operation.getSnapshot().transactionHash; assert(hash);
-    assert.equal(operation.getSnapshot().userOperationSubmissionStarted, true);
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(operation.getSnapshot().transactionHash, hash); assert.equal(f.submitted.length, 1); assert.equal(f.signatures.length, 1);
-  } finally { await operation?.dispose(); await f.close(); }
+    await assert.rejects(f.runtime.openSlhDsaInstallation(key.keyId, 'replace', new AbortController().signal, () => undefined, null), { code: 'NOT_READY' });
+    assert.equal(backend.actions.length, 0);
+    assert.equal(f.signatures.length, 0);
+    assert.equal(f.payerSignatures.length, 0);
+    assert.equal(f.submitted.length, 0);
+  } finally { await f.close(); }
 });
 
 test('healthy wallet lock waits for the captured SLH execution to drain', async () => {
@@ -4604,42 +2441,9 @@ for (const method of ['personal_sign', 'eth_signTypedData_v4'] as const) test(`a
   } finally { release.resolve(); connection?.approval.dispose(); await f.close(); }
 });
 
-for (const retire of [false, true]) test(`actual Smart UserOperation cannot sign its payer before SLH usage COMMIT (retire ${retire})`, async () => {
-  const backend = slhSmartBackend();
-  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  let armed = false, signerWrite = false;
-  const f = await fixture({ before: async (kind, sql) => {
-    if (armed && kind === 'run' && /^(?:INSERT INTO|UPDATE) keyring_records /.test(sql)) signerWrite = true;
-    if (armed && signerWrite && kind === 'exec' && sql === 'COMMIT') { armed = false; entered.resolve(); await release.promise; }
-  } }, true, backend.capability);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    const key = await provisionSlhSmart(f); f.fundedSmart();
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-    await operation.prepare(); assert.equal(operation.getSnapshot().phase, 'authorize');
-    armed = true;
-    const held = retire ? null : f.holdNextPayerEstimate();
-    const work = operation.authorize(operation.getSnapshot().revision);
-    await entered.promise;
-    assert.equal(operation.getSnapshot().payerReview, null);
-    assert.equal(f.submitted.length, 0); assert.equal(backend.actions.length, 1);
-    if (retire) operation.cancel();
-    release.resolve();
-    if (held) {
-      try { await held.wait(work); operation.cancel(); } finally { held.release(); }
-    }
-    await work;
-    if (retire) await f.reopen();
-    const facade = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null);
-    assert.equal((await facade.hydrateInstalled(key.keyId)).signatureCount, 1);
-    assert.equal(f.submitted.length, 0); assert.equal(f.signatures.length, 0);
-  } finally { release.resolve(); operation?.dispose(); await f.close(); }
-});
-
 for (const method of ['message', 'operation'] as const) test(`actual Smart ${method} refuses missing installed SLH state before signing or payment`, async () => {
   const backend = slhSmartBackend(), f = await fixture({}, true, backend.capability);
   let connection: Awaited<ReturnType<typeof smartMessageApproval>> | undefined;
-  let operation: NativeSmartAccountOperation | undefined;
   try {
     await f.loadSavedSmartAccount('Missing SLH private state');
     f.observedSlh({ pkSeed: `0x${'33'.repeat(16)}${'00'.repeat(16)}`, pkRoot: `0x${'44'.repeat(16)}${'00'.repeat(16)}` });
@@ -4649,14 +2453,11 @@ for (const method of ['message', 'operation'] as const) test(`actual Smart ${met
       connection = await smartMessageApproval(f);
       await assert.rejects(connection.host.signMessage({ handoff: nonSuiteSigningHandoff, accountId: connection.selected.id, networkId: 'syscoin-nevm', approval: connection.approval, request: { method: 'personal_sign', address: connection.selected.address, message: 'Missing key' } }, null), { code: 'OPERATION_FAILED' });
     } else {
-      operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-      await operation.prepare(); await operation.authorize(operation.getSnapshot().revision);
-      assert.equal(operation.getSnapshot().phase, 'failed'); assert.equal(operation.getSnapshot().payerReview, null);
+      await assert.rejects(f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null), { code: 'NOT_READY' });
     }
     assert.deepEqual(backend.actions, []); assert.equal(f.submitted.length, 0); assert.equal(f.signatures.length, 0);
-  } finally { connection?.approval.dispose(); operation?.dispose(); await f.close(); }
+  } finally { connection?.approval.dispose(); await f.close(); }
 });
-
 
 for (const retirement of ['revoke-before', 'network-before', 'lock-before', 'revoke-after-dispatch'] as const) test(`actual SLH Smart message preserves original approval lifetime (${retirement})`, async () => {
   const backend = slhSmartBackend();
@@ -4691,7 +2492,6 @@ for (const retirement of ['revoke-before', 'network-before', 'lock-before', 'rev
     }
   } finally { release.resolve(); connection?.approval.dispose(); await f.close(); }
 });
-
 
 test('actual Smart credential recovery preserves SLH encrypted high-water state and signing without rederivation', async () => {
   const backend = slhSmartBackend(), f = await fixture({}, true, backend.capability);
@@ -4756,152 +2556,6 @@ async function connectLedgerSmart(f: Awaited<ReturnType<typeof readyLedgerSmartO
   await f.connection.start(); await f.connection.select(f.connection.getSnapshot().devices[0]!.id); await f.connection.finishConnection();
 }
 
-test('Smart speed-up refuses a frozen inner gas shortfall before broadcasting', async () => {
-  const owned = await readyLedgerSmartOwner(), { f } = owned;
-  let operation: NativeSmartAccountOperation | undefined, transfers: NativeTransfers | undefined;
-  try {
-    await connectLedgerSmart(owned); f.holdReceipts(); f.deployed();
-    operation = await f.runtime.openSmartAccountSend('0x' + '55'.repeat(20), { kind: 'exact', amount: '0.000001' }, () => undefined, null);
-    await operation.prepare();
-    const stop = operation.subscribe(() => { const review = operation!.getSnapshot().payerReview; if (review) operation!.confirmPayer(review.id); });
-    try { await operation.authorize(operation.getSnapshot().revision); } finally { stop(); }
-    assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-    const original = Transaction.from(f.submitted[0]!);
-    await operation.dispose(); operation = undefined;
-    transfers = new NativeTransfers(f.owner, () => f.runtime.transfers, { rpc: f.transferRpc });
-    await transfers.prepareSpeedUp(original.hash!);
-    const review = transfers.getSnapshot().review; assert(review, JSON.stringify(transfers.getSnapshot()));
-    f.failInnerExecution();
-    const before = f.calls.filter(method => method === 'eth_simulateV1').length;
-    await assert.rejects(transfers.confirm(review.id, { method: 'device' }));
-    assert.equal(f.calls.filter(method => method === 'eth_simulateV1').length, before + 1, 'speed-up must simulate once');
-    assert.notEqual(transfers.getSnapshot().phase, 'pending', JSON.stringify(transfers.getSnapshot()));
-    assert.equal(f.submitted.length, 1);
-  } finally { await operation?.dispose(); transfers?.dispose(); await owned.close(); }
-});
-
-test('Smart speed-up with no RPC body refuses a payer nonce consumed after review', async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined, transfers: NativeTransfers | undefined;
-  try {
-    await f.loadSavedSmartAccount('Retained speed-up');
-    f.fundedSmart(); f.deployed(); f.holdReceipts();
-    operation = await f.runtime.openSmartAccountSend('0x' + '55'.repeat(20), { kind: 'exact', amount: '0.000001' }, () => undefined, null);
-    await operation.prepare();
-    const stop = operation.subscribe(() => { const review = operation!.getSnapshot().payerReview; if (review) operation!.confirmPayer(review.id); });
-    try { await operation.authorize(operation.getSnapshot().revision); } finally { stop(); }
-    assert.equal(operation.getSnapshot().phase, 'complete');
-    const original = Transaction.from(f.submitted[0]!);
-    await operation.dispose(); operation = undefined;
-    f.hideTransactionBody(original.hash!);
-    transfers = new NativeTransfers(f.owner, () => f.runtime.transfers, { rpc: f.transferRpc });
-    await transfers.prepareSpeedUp(original.hash!);
-    const review = transfers.getSnapshot().review; assert(review);
-    const signatures = f.payerSignatures.length;
-    f.consumePayerNonce(original.nonce + 1);
-    await assert.rejects(transfers.confirm(review.id, { method: 'device' }));
-    assert.equal(f.payerSignatures.length, signatures);
-    assert.equal(f.submitted.length, 1);
-  } finally { await operation?.dispose(); transfers?.dispose(); await f.close(); }
-});
-
-test('Smart fee replacement uses only the retained software payer despite a disconnected Ledger owner', async () => {
-  const owned = await readyLedgerSmartOwner(), { f, device } = owned;
-  let operation: NativeSmartAccountOperation | undefined, transfers: NativeTransfers | undefined;
-  let connection: NativeLedgerAccounts<'connect'> | undefined;
-  try {
-    await connectLedgerSmart(owned); f.holdReceipts(); f.deployed();
-    operation = await f.runtime.openSmartAccountSend('0x' + '55'.repeat(20), { kind: 'exact', amount: '0.000001' }, () => undefined, null);
-    await operation.prepare();
-    const stop = operation.subscribe(() => { const review = operation!.getSnapshot().payerReview; if (review) operation!.confirmPayer(review.id); });
-    try { await operation.authorize(operation.getSnapshot().revision); } finally { stop(); }
-    assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-    const original = Transaction.from(f.submitted[0]!);
-    await operation.dispose(); operation = undefined;
-    await f.reopen(); await f.owner.unlock();
-    f.hideTransactionBody(original.hash!);
-    connection = new NativeLedgerAccounts(f.owner, () => f.runtime.ledger, 'connect');
-    assert.equal(connection.isConnected(), false, 'normal Smart owner signing still needs the disconnected Ledger');
-    assert.deepEqual(f.runtime.ledger.getConnectionTargets(), ['ledger:60:0']);
-    const signatures = device.signatures.length;
-    const pendingActivity = await f.runtime.activity!.load(() => undefined);
-    const pendingRow = pendingActivity.locals.find(row => row.hash === original.hash);
-    assert(pendingRow?.retainedSmartSpeedUp, 'retained Smart activity offers review when the RPC body is missing');
-    assert.equal((await f.runtime.activity!.observeLocal!(pendingRow, () => undefined, new AbortController().signal)).status, 'missing');
-    transfers = new NativeTransfers(f.owner, () => f.runtime.transfers, { rpc: f.transferRpc });
-    await transfers.prepareSpeedUp(original.hash!);
-    const review = transfers.getSnapshot().review; assert(review, JSON.stringify(transfers.getSnapshot()));
-    assert.equal(review.execution?.smartAccount, f.owner.getSnapshot().account!.address);
-    assert.equal(review.replacement?.originalMaximumFeeUnits, (original.gasLimit * original.maxFeePerGas!).toString());
-    assert(BigInt(review.maximumFeeUnits) > BigInt(review.replacement.originalMaximumFeeUnits));
-    assert.deepEqual(f.runtime.ledger.getConnectionTargets(), []);
-    assert.equal(connection.isConnected(), true, 'the UI connection gate needs no Ledger for this software payer');
-    await transfers.confirm(review.id, { method: 'device' });
-    assert.equal(transfers.getSnapshot().phase, 'pending', JSON.stringify(transfers.getSnapshot()));
-    assert.equal(device.signatures.length, signatures, 'the retained payer signs, not the Smart owner');
-    assert.equal(f.submitted.length, 2);
-    const speedUp = Transaction.from(f.submitted[1]!);
-    assert.equal(speedUp.from, original.from);
-    assert.equal(speedUp.to, original.to);
-    assert.equal(speedUp.nonce, original.nonce);
-    assert.equal(speedUp.gasLimit, original.gasLimit);
-    assert.equal(speedUp.value, original.value);
-    assert.equal(speedUp.data, original.data, 'the existing inner authorization stays byte-for-byte');
-    const spedUp = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    assert.equal(spedUp.locals.find(row => row.hash === speedUp.hash)?.originalHash, original.hash);
-    transfers.cancel();
-    await transfers.prepareCancellation(speedUp.hash!);
-    const cancelReview = transfers.getSnapshot().review; assert(cancelReview);
-    await transfers.confirm(cancelReview.id, { method: 'device' });
-    assert.equal(transfers.getSnapshot().phase, 'pending', JSON.stringify(transfers.getSnapshot()));
-    const cancelHash = Transaction.from(f.submitted[2]!).hash!;
-    const cancelled = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    const cancellation = cancelled.locals.find(row => row.hash === cancelHash); assert(cancellation);
-    assert.equal(cancellation.operation, 'cancel'); assert.equal(cancellation.originalHash, speedUp.hash);
-    assert.equal(cancellation.smartAccount?.cancellation, true);
-    assert.equal(cancellation.smartAccount?.payer.toLowerCase(), original.from!.toLowerCase());
-    const saved = await f.runtime.activity!.loadSavedPending!(cancelled.scope, undefined, () => undefined);
-    assert(saved.records.some(row => row.hash === cancelHash));
-    f.showReceipts();
-    const observation = await f.runtime.activity!.observeLocal!(cancellation, () => undefined, new AbortController().signal);
-    assert.equal(observation.status === 'mined' && observation.outcome, 'confirmed');
-    const observed = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    assert.equal(observed.locals.find(row => row.hash === cancelHash)?.phase, 'confirmed');
-    assert.equal(observed.locals.find(row => row.hash === cancelHash)?.smartAccount?.cancellation, true);
-    const archiveDocument = await f.storage.keyringStorage.get(ACTIVITY_STORAGE_KEY) as {
-      archived: { hash: string; smartAccount?: { cancellation?: true } }[];
-    };
-    const archived = archiveDocument.archived.find(row => row.hash === cancelHash);
-    assert(archived?.smartAccount?.cancellation);
-    for (const hint of ['operation', 'transactionType', 'originalHash', 'inspectionOnly', 'speedUpEligible', 'reviewNavigation'])
-      assert.equal(Object.hasOwn(archived, hint), false, `transient ${hint} does not enter the archive`);
-    f.assertNoSigningKeys();
-    transfers.cancel();
-    assert.deepEqual(f.runtime.ledger.getConnectionTargets(), ['ledger:60:0']);
-    assert.equal(connection.isConnected(), false, 'leaving replacement restores normal Smart owner requirements');
-
-    await f.runtime.resetActivity(() => undefined, () => undefined);
-    const activities = f.runtime.activity!;
-    const cleared = await activities.load(() => undefined, new AbortController().signal);
-    assert.deepEqual(cleared.locals, []);
-    assert.deepEqual(cleared.saved.archived, []);
-    assert.deepEqual((await activities.loadSavedPending!(cleared.scope, undefined, () => undefined)).records, []);
-    assert.equal(await activities.loadTarget!(cleared.scope, cancelHash, () => undefined), null);
-
-    await f.reopen(); await f.owner.unlock();
-    const reopened = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    assert.equal(reopened.scope.address, cleared.scope.address);
-    assert.deepEqual(reopened.locals, []);
-    const payer = f.owner.getCatalogue()!.accounts.find(account => account.address === original.from);
-    assert(payer);
-    await f.change({ kind: 'select', id: payer.id });
-    const payerActivity = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    assert(!payerActivity.locals.some(row => row.hash === original.hash));
-    assert(!payerActivity.locals.some(row => row.hash === speedUp.hash));
-    assert(!payerActivity.locals.some(row => row.hash === cancelHash));
-  } finally { await operation?.dispose(); transfers?.dispose(); await connection?.dispose(); await owned.close(); }
-});
-
 test('Ledger Smart owner connection verifies every planned key while preserving selected Smart account and consent', async () => {
   const owned = await readyLedgerSmartOwner(2), {f, device} = owned;
   try {
@@ -4915,22 +2569,13 @@ test('Ledger Smart owner connection verifies every planned key while preserving 
     assert.equal(f.owner.getCatalogue(), catalogue);
     assert.equal(f.owner.getCatalogue()!.active.accountId, active);
     assert.equal(device.signatures.length, 0, 'connecting never authorizes or signs');
-    const operation = await f.runtime.openSmartAccountSend('0x' + '55'.repeat(20), {kind: 'exact', amount: '0.000001'}, () => undefined, null);
-    try {
-      await operation.prepare(); assert.equal(operation.getSnapshot().phase, 'authorize');
-      const pending = operation.authorize(operation.getSnapshot().revision);
-      for (let i=0; i<300 && !['complete', 'failed'].includes(operation.getSnapshot().phase); i++) {
-        const review = operation.getSnapshot().payerReview; if (review) operation.confirmPayer(review.id);
-        await new Promise(resolve => setTimeout(resolve, 5));
-      }
-      await pending;
-      assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-      assert.deepEqual(device.signatures.map(entry => entry.index), [0, 1]);
-      assert(device.signatures.every(entry => entry.digest === operation.getSnapshot().userOperationHash));
-      assert.equal(f.owner.getCatalogue()!.active.accountId, active);
-      assert(f.submitted.length > 0);
-    } finally {await operation.dispose();}
-  } finally {await owned.close();}
+    await assert.rejects(f.runtime.openSmartAccountSend('0x' + '55'.repeat(20), {kind: 'exact', amount: '0.000001'}, () => undefined, null), { code: 'NOT_READY' });
+    assert.equal(device.signatures.length, 0);
+    assert.equal(f.owner.getCatalogue()!.active.accountId, active);
+    assert.equal(f.signatures.length, 0);
+    assert.equal(f.payerSignatures.length, 0);
+    assert.equal(f.submitted.length, 0);
+  } finally { await owned.close(); }
 });
 
 test('Ledger Smart owner connection rejects a mismatched later owner before any signing or funding', async () => {
@@ -4945,70 +2590,6 @@ test('Ledger Smart owner connection rejects a mismatched later owner before any 
     assert.equal(device.signatures.length, 0); assert.equal(f.submitted.length, 0);
     assert.equal(f.owner.getCatalogue()!.active.accountId, active);
   } finally {await owned.close();}
-});
-
-test('Ledger Smart owner cannot sign before verified connection and an incompatible proof cannot prefund', async () => {
-  const owned = await readyLedgerSmartOwner(), {f, device} = owned;
-  try {
-    const catalogue = f.owner.getCatalogue(), reads = f.credentialReads;
-    const blocked = await f.runtime.openSmartAccountSend('0x' + '55'.repeat(20), {kind: 'exact', amount: '0.000001'}, () => undefined, null);
-    try {await blocked.prepare(); await blocked.authorize(blocked.getSnapshot().revision); assert.equal(blocked.getSnapshot().phase, 'failed');}
-    finally {await blocked.dispose();}
-    assert.equal(device.signatures.length, 0); assert.equal(f.submitted.length, 0);
-    assert.equal(f.owner.getSnapshot().phase, 'ready');
-    assert.equal(f.runtime.catalogue.getSnapshot(), catalogue, 'a missing connection is a retryable prerequisite');
-    assert.equal(f.credentialReads, reads, 'preflight cannot open a software credential');
-    await connectLedgerSmart(owned); device.wrongProof(); f.smartBalance(10n ** 12n);
-    const operation = await f.runtime.openSmartAccountSend('0x' + '55'.repeat(20), {kind: 'exact', amount: '0.000001'}, () => undefined, null);
-    try {await operation.prepare(); await operation.authorize(operation.getSnapshot().revision); assert.equal(operation.getSnapshot().phase, 'failed');}
-    finally {await operation.dispose();}
-    assert.equal(f.submitted.length, 0, 'wrong owner digest is rejected before prefunding or any wire POST');
-  } finally {await owned.close();}
-});
-
-test('a Ledger disconnect after the first Smart owner proof still retires the admitted signing operation', async () => {
-  const owned = await readyLedgerSmartOwner(), {f, device} = owned;
-  let operation: NativeSmartAccountOperation | undefined;
-  let disconnecting: Promise<void> | undefined;
-  try {
-    const software = f.owner.getCatalogue()!.accounts.find(account => account.type === 'HDAccount' && account.slip44 === 60)!;
-    f.observedEcdsaOwners([software.address, device.wallets[0]!.address], 2);
-    await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
-    await connectLedgerSmart(owned);
-    operation = await f.runtime.openSmartAccountSend('0x' + '55'.repeat(20), {kind: 'exact', amount: '0.000001'}, () => undefined, null);
-    await operation.prepare();
-    f.afterSecretLease(() => { f.afterSecretLease(); disconnecting = owned.disconnect(); });
-    await operation.authorize(operation.getSnapshot().revision); await disconnecting;
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(f.signatures.length, 1); assert.equal(device.signatures.length, 0);
-    assert.equal(operation.getSnapshot().payerReview, null); assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 0);
-    assert.equal(f.runtime.catalogue.getSnapshot(), null, 'a disconnect after admission retains fail-closed retirement');
-    assert.equal(f.completedSecretLeases, f.secretLeases); f.assertNoSigningKeys();
-  } finally { f.afterSecretLease(); await operation?.dispose(); await owned.close(); }
-});
-
-test('an unrelated disconnected Ledger does not block the selected software-only Smart signing plan', async () => {
-  const owned = await readyLedgerSmartOwner(), {f, device} = owned;
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    const software = f.owner.getCatalogue()!.accounts.find(account => account.type === 'HDAccount' && account.slip44 === 60)!;
-    assert(f.owner.getCatalogue()!.accounts.some(account => account.type === 'Ledger'));
-    f.observedEcdsaOwners([software.address], 1);
-    await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
-    assert.deepEqual(f.runtime.ledger.getConnectionTargets(), []);
-    operation = await f.runtime.openSmartAccountSend('0x' + '55'.repeat(20), {kind: 'exact', amount: '0.000001'}, () => undefined, null);
-    await operation.prepare();
-    const current = operation;
-    const unsubscribe = current.subscribe(() => {
-      const payer = current.getSnapshot().payerReview;
-      if (payer) current.confirmPayer(payer.id);
-    });
-    try { await current.authorize(current.getSnapshot().revision); }
-    finally { unsubscribe(); }
-    assert.equal(current.getSnapshot().phase, 'complete', JSON.stringify(current.getSnapshot()));
-    assert.equal(f.signatures.length, 1); assert.equal(device.signatures.length, 0);
-    assert(f.submitted.length > 0); f.assertNoSigningKeys();
-  } finally { await operation?.dispose(); await owned.close(); }
 });
 
 test('Ledger Smart owner dapp personal and V4 signing uses exact typed intents without selecting the owner account', async () => {
@@ -5078,7 +2659,6 @@ for (const mutation of ['Ledger public key', 'Smart policy'] as const) test(`Led
     assert.equal(owned.device.signatures.length, 0); assert.equal(f.submitted.length, 0);
   } finally {await owned.close();}
 });
-
 
 async function readyTrezorSmartOwner(slhFactory: NativeSlhExecutionCapability | null = null, count: 1 | 2 = 1, hooks: { before?: SqlHook; after?: SqlHook } = {}) {
   const device = nativeSmartTrezorDevice(), f = await fixture(hooks, true, slhFactory, undefined, device.sessions);
@@ -5219,46 +2799,6 @@ for (const ecdsaFirst of [false, true]) test(`mixed SLH Trezor message resumes w
     assert.equal(device.signatures.length, 2); assert.equal(backend.active, 0); f.assertNoSigningKeys(); continuation.terminal();
   } finally { release.resolve(); await continuation?.dispose(); connection?.approval.dispose(); await close(); }
 });
-for (const ecdsaFirst of [false, true]) test(`mixed SLH Trezor UserOperation finishes owner proof before payer signing (ECDSA first ${ecdsaFirst})`, async () => {
-  const { f, device, close, backend, usage } = await mixedTrezorSlhFixture(ecdsaFirst);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    operation = await f.runtime.openSmartAccountSend('0x' + '55'.repeat(20), { kind: 'exact', amount: '0.000001' }, () => undefined, null);
-    await operation.prepare(); const reads = f.credentialReads;
-    await inspectSmartSendAtPayerQuote(f, operation, async () => {
-      assert.equal(backend.actions.length, 1); assert.equal(await usage(), 1); assert.equal(device.signatures.length, 2);
-      assert.equal(f.credentialReads, reads + 1); assert.equal(f.submitted.length, 0); assert.equal(backend.active, 0);
-      operation!.cancel();
-    }); f.assertNoSigningKeys();
-  } finally { await operation?.dispose(); await close(); }
-});
-
-for (const ecdsaFirst of [false, true]) test(`mixed SLH Trezor UserOperation resumes without repeating committed proof (ECDSA first ${ecdsaFirst})`, async () => {
-  const { f, device, close, backend, usage } = await mixedTrezorSlhFixture(ecdsaFirst);
-  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  let original: NativeSmartAccountOperation | undefined, resumed: NativeSmartAccountOperation | undefined;
-  try {
-    device.onBeforeCallback(async request => { if (request.method === 'ethereumSignTypedData' && device.signatures.length === 2) { entered.resolve(); await release.promise; } });
-    original = await f.runtime.openSmartAccountSend('0x' + '55'.repeat(20), { kind: 'exact', amount: '0.000001' }, () => undefined, null);
-    await original.prepare(); const signing = original.authorize(original.getSnapshot().revision);
-    await Promise.race([entered.promise, signing.then(() => { throw Error('Expected Suite departure'); })]);
-    const expiresAt = device.sessions.getSnapshot()!.expiresAt;
-    assert.equal(backend.actions.length, ecdsaFirst ? 0 : 1);
-    assert.equal(backend.active, 0); f.assertNoSigningKeys();
-    original.background(); f.runtime.trezor.background(); f.owner.lock(); await signing;
-    release.resolve(); await new Promise(resolve => setImmediate(resolve)); f.assertNoSigningKeys();
-    await f.owner.unlock(); const draft = await f.runtime.trezor.resumeSend();
-    assert.equal(draft.kind, 'smart-operation'); const reads = f.credentialReads;
-    resumed = await f.runtime.resumeSmartAccountOperation(draft.id, new AbortController().signal, () => undefined, null);
-    await resumed.prepare(); assert.equal(resumed.getSnapshot().phase, 'authorize'); assert(resumed.authorizationExpiresAt <= expiresAt);
-    await inspectSmartSendAtPayerQuote(f, resumed, async () => {
-      assert.equal(backend.actions.length, 1); assert.equal(await usage(), 1); assert.equal(device.signatures.length, 2);
-      assert.equal(f.credentialReads, reads + (ecdsaFirst ? 1 : 0), 'cached SLH proof does not reopen protected signing material');
-      assert.equal(backend.active, 0); assert.equal(f.submitted.length, 0); f.assertNoSigningKeys();
-      resumed!.cancel();
-    });
-  } finally { release.resolve(); await original?.dispose(); await resumed?.dispose(); await close(); }
-});
 
 test('changed mixed SLH Trezor message cannot replay an earlier committed proof', async () => {
   const { f, device, close, backend } = await mixedTrezorSlhFixture(false);
@@ -5335,21 +2875,18 @@ test('multiple native Trezor owners sign in the exact shared threshold order thr
   }finally{await continuation?.dispose();connection?.approval.dispose();await close();}
 });
 
-test('two native Trezor owner proofs complete before payer signing',async()=>{
-  const {f,device,close}=await readyTrezorSmartOwner(null,2);let operation:NativeSmartAccountOperation|undefined;
-  try{
-    const selected=f.owner.getCatalogue()!.active.accountId;
-    operation=await f.runtime.openSmartAccountSend('0x'+'55'.repeat(20),{kind:'exact',amount:'0.000001'},()=>undefined, null);
-    await operation.prepare();assert.equal(operation.getSnapshot().phase,'authorize');
-    assert.equal(device.signatures.length,0);assert.equal(operation.getSnapshot().payerReview,null);
-    await inspectSmartSendAtPayerQuote(f, operation, async () => {
-      assert.deepEqual(device.signatures.map(value=>value.index),[1,0]);
-      for(const entry of device.signatures)assert.equal(recoverAddress(operation!.getSnapshot().userOperationHash!,entry.signature).toLowerCase(),device.wallets[entry.index]!.address.toLowerCase());
-      assert.equal(f.submitted.length,0);assert.equal(device.sessions.getSnapshot(),null);
-    });
-    assert.equal(operation.getSnapshot().phase,'complete',JSON.stringify(operation.getSnapshot()));
-    assert.equal(f.submitted.length,1);assert.equal(f.owner.getCatalogue()!.active.accountId,selected);
-  }finally{await operation?.dispose();await close();}
+test('Trezor owners never enter a signing job for retired UserOperations', async () => {
+  const {f,device,close} = await readyTrezorSmartOwner(null, 2);
+  try {
+    const selected = f.owner.getCatalogue()!.active.accountId;
+    await assert.rejects(f.runtime.openSmartAccountSend('0x'+'55'.repeat(20),{kind:'exact',amount:'0.000001'},()=>undefined, null), { code: 'NOT_READY' });
+    assert.equal(f.owner.getCatalogue()!.active.accountId, selected);
+    assert.equal(device.signatures.length, 0);
+    assert.equal(device.sessions.getSnapshot(), null);
+    assert.equal(f.signatures.length, 0);
+    assert.equal(f.payerSignatures.length, 0);
+    assert.equal(f.submitted.length, 0);
+  } finally { await close(); }
 });
 
 for(const change of ['none','message','policy'] as const)test(`partial native Trezor owner proofs resume only their exact approved operation (${change})`,async()=>{
@@ -5385,30 +2922,6 @@ for(const change of ['none','message','policy'] as const)test(`partial native Tr
   }finally{release.resolve();await continuation?.dispose();connection?.approval.dispose();await close();}
 });
 
-
-for (const ownerKind of ['software', 'external'] as const)
-  test(`an unrelated saved Trezor account does not own the ${ownerKind} Smart operation lifecycle`, async () => {
-    const { f, device, close } = await readyTrezorSmartOwner();
-    let operation: NativeSmartAccountOperation | undefined;
-    try {
-      const owner = ownerKind === 'software'
-        ? f.owner.getCatalogue()!.accounts.find(account => account.type === 'HDAccount')!.address
-        : '0x' + '66'.repeat(20);
-      f.observedEcdsaOwners([owner], 1);
-      await f.runtime.refreshSmartAccountMetadata(new AbortController().signal, () => undefined);
-      f.deployed(); f.fundedSmart();
-      operation = await f.runtime.openSmartAccountSend('0x' + '44'.repeat(20), { kind: 'exact', amount: '0.001' }, () => undefined, null);
-      await operation.prepare();
-      assert.equal(operation.getSnapshot().phase, 'authorize');
-      if (ownerKind === 'software') f.onNextPayerEstimate(() => f.owner.lock());
-      await operation.authorize(operation.getSnapshot().revision);
-      assert.equal(operation.getSnapshot().phase, 'failed');
-      assert.equal(device.signatures.length, 0);
-      assert.equal(f.submitted.length, 0);
-      await assert.rejects(f.runtime.trezor.resumeSend());
-    } finally { await operation?.dispose(); await close(); }
-  });
-
 test('native Smart Trezor dapp typed signing preserves selected Smart and the original journal capability', async () => {
   const {f,device,close} = await readyTrezorSmartOwner();
   let connection: Awaited<ReturnType<typeof smartMessageApproval>> | undefined;
@@ -5427,28 +2940,6 @@ test('native Smart Trezor dapp typed signing preserves selected Smart and the or
     assert.deepEqual(await journal.read(true),[]); assert.equal(f.submitted.length,0);
     assert.equal(device.sessions.getSnapshot(),null); assert(device.counts().disposals>0);
   } finally {await continuation?.dispose();connection?.approval.dispose();await close();}
-});
-
-test('native Smart Trezor UserOperation keeps original expiry and binds one combined review to the verified proof', async () => {
-  const {f,device,close} = await readyTrezorSmartOwner();
-  let connection: Awaited<ReturnType<typeof smartMessageApproval>> | undefined, operation: NativeSmartAccountOperation | undefined;
-  let continuation: ReturnType<typeof ownedSmartSdkHandoff> | undefined;
-  try {
-    connection=await smartMessageApproval(f); const selected=f.owner.getCatalogue()!.active.accountId, journal=await f.captureOriginalJournal();
-    const deadline=Date.now()+60000;
-    continuation=ownedSmartSdkHandoff(connection,'fresh-smart-uo',deadline,'eth_sendTransaction');
-    const handoff=continuation.handoff;
-    const result=await connection.host.prepareTransaction({handoff,accountId:selected,networkId:'syscoin-nevm',transaction:{from:connection.selected.address,to:'0x'+'55'.repeat(20),value:'0x1',data:'0x'},approval:connection.approval},connection.approval.assertCurrent, null);
-    assert('operation' in result); operation=result.operation;
-    await operation.prepare(); assert.equal(operation.getSnapshot().phase,'authorize'); assert(operation.authorizationExpiresAt<=deadline);
-    assert(operation.getSnapshot().payerBudget);
-    await inspectSmartSendAtPayerQuote(f, operation, async () => {
-      continuation!.terminal(); assert.equal(device.signatures.length,1); assert.equal(f.submitted.length,0);
-      assert.equal(f.owner.getCatalogue()!.active.accountId,selected); assert.deepEqual(await journal.read(true),[]);
-    });
-    assert.equal(operation.getSnapshot().phase,'complete'); assert.equal(f.submitted.length,1); assert((await journal.read(true)).length>0);
-    assert.equal(device.sessions.getSnapshot(),null);
-  } finally {await operation?.dispose();await continuation?.dispose();connection?.approval.dispose();await close();}
 });
 
 for(const failure of ['wrong key','changed policy','cancelled raw callback'] as const) test(`native Smart Trezor ${failure} cannot release a proof or prefund`,async()=>{
@@ -5500,7 +2991,6 @@ test('native Smart Trezor return creates a fresh private message approval after 
   }finally{release.resolve();await continuation?.dispose();connection?.approval.dispose();await close();}
 });
 
-
 test('native Smart Trezor return after network change discards the old public transcript',async()=>{
   const {f,device,close}=await readyTrezorSmartOwner(),entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
   let connection:Awaited<ReturnType<typeof smartMessageApproval>>|undefined;
@@ -5517,476 +3007,41 @@ test('native Smart Trezor return after network change discards the old public tr
   }finally{release.resolve();await continuation?.dispose();connection?.approval.dispose();await close();}
 });
 
-test('local Smart Trezor wallet send resumes through a fresh operation and one combined fee review',async()=>{
-  const {f,device,close}=await readyTrezorSmartOwner(),entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
-  let original:NativeSmartAccountOperation|undefined,resumed:NativeSmartAccountOperation|undefined;
-  try{
-    assert.equal(f.runtime.canSignSmartAccount(),true);const selected=f.owner.getCatalogue()!.active.accountId;
-    device.onBeforeCallback(async request=>{if(request.method==='ethereumSignTypedData'){entered.resolve();await release.promise;}});
-    original=await f.runtime.openSmartAccountSend('0x'+'55'.repeat(20),{kind:'exact',amount:'0.000001'},()=>undefined, null);
-    await original.prepare();assert.equal(original.getSnapshot().phase,'authorize');
-    const signing=original.authorize(original.getSnapshot().revision);await entered.promise;const suiteDeadline=device.sessions.getSnapshot()!.expiresAt;
-    original.background();f.runtime.trezor.background();f.owner.lock();await signing;
-    release.resolve();await new Promise(resolve=>setImmediate(resolve));assert.equal(device.sessions.getSnapshot()?.phase,'response-ready');
-    await f.owner.unlock();const draft=await f.runtime.trezor.resumeSend();assert.equal(draft.kind,'smart-operation');assert.equal(draft.accountId,selected);
-    resumed=await f.runtime.resumeSmartAccountOperation(draft.id,new AbortController().signal,()=>undefined, null);assert.notEqual(resumed,original);
-    await resumed.prepare();assert.equal(resumed.getSnapshot().phase,'authorize');assert(resumed.authorizationExpiresAt<=suiteDeadline);
-    assert.equal(device.signatures.length,1);assert.equal(f.submitted.length,0);assert.equal(f.owner.getCatalogue()!.active.accountId,selected);
-    assert(resumed.getSnapshot().payerBudget);
-    await resumed.authorize(resumed.getSnapshot().revision);
-    assert.equal(resumed.getSnapshot().phase,'complete');assert.equal(f.submitted.length,1);
-  }finally{release.resolve();await original?.dispose();await resumed?.dispose();await close();}
-});
-
-
-test('native Smart cancellation Suite return reloads only the authenticated reference and retains before payer review',async()=>{
- const {f,device,close}=await readyTrezorSmartOwner(),entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
- let original:NativeSmartAccountOperation|undefined,cancel:NativeSmartAccountOperation|undefined,resumed:NativeSmartAccountOperation|undefined;
- try{
-  f.holdReceipts();f.checkAuthorizationAtDisclosure();
-  original=await f.runtime.openSmartAccountSend('0x'+'55'.repeat(20),{kind:'exact',amount:'0.000001'},()=>undefined,null);await original.prepare();
-  const first=original.getSnapshot();await retireSmartSendAtPayerQuote(f,original);await original.dispose();original=undefined;
-  cancel=await f.runtime.openSmartAccountCancellation({originalHash:first.userOperationHash!},()=>undefined,null);await cancel.prepare();const quoted=cancel.getSnapshot();
-  assert.equal(quoted.authorization!.nonce,first.authorization!.nonce);
-  device.onBeforeCallback(async request=>{if(request.method==='ethereumSignTypedData'){
-   f.recordFinancialProof(quoted.userOperationHash!,device.signatures.at(-1)!.signature);entered.resolve();await release.promise;
-  }});
-  const revoking=cancel.authorize(quoted.revision);await Promise.race([entered.promise,revoking.then(()=>{throw Error('Expected cancellation Suite departure');})]);
-  cancel.background();f.runtime.trezor.background();f.owner.lock();await revoking;release.resolve();await new Promise(resolve=>setImmediate(resolve));
-  await f.owner.unlock();const draft=await f.runtime.trezor.resumeSend();assert.equal(draft.kind,'smart-operation');
-  resumed=await f.runtime.resumeSmartAccountOperation(draft.id,new AbortController().signal,()=>undefined,null);await resumed.prepare();
-  const resumedState=resumed.getSnapshot();assert.equal(resumedState.phase,'authorize',JSON.stringify(resumedState));assert.deepEqual(resumedState.intent.kind==='cancel-operation'&&resumedState.intent.reference,{originalHash:first.userOperationHash});
-  assert.equal(resumed.getSnapshot().userOperationHash,quoted.userOperationHash);assert.equal(device.signatures.length,2);
-  const payerReady=Promise.withResolvers<void>();const unwatch=resumed.subscribe(()=>{const state=resumed!.getSnapshot();if(state.payerReview)payerReady.resolve();else if(state.phase==='failed')payerReady.reject(Error(JSON.stringify(state)));});
-  const continuation=resumed.authorize(resumed.getSnapshot().revision);await payerReady.promise;unwatch();
-  assert.equal(device.signatures.length,2,'accepted cancellation device proof is reused only for the same rebuilt intent');
-  const page=await f.runtime.listSmartAccountAuthorizations({maximum:20},new AbortController().signal,()=>undefined);assert.equal(page.entries.length,2);assert.equal(page.entries[0]!.replacesOperationHash,first.userOperationHash);
-  assert(f.signedDisclosures.some(value=>value.operationHash===quoted.userOperationHash));assert.equal(f.submitted.length,0);assert.equal(f.payerSignatures.length,0);f.assertNoSigningKeys();
-  resumed.cancel();await continuation;
- }finally{release.resolve();await original?.dispose();await cancel?.dispose();await resumed?.dispose();await close();}
-});
-
-async function suspendedLocalTrezorSend(bundle:Awaited<ReturnType<typeof readyTrezorSmartOwner>>){
-  const {f,device}=bundle,entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
-  let operation:NativeSmartAccountOperation|undefined;
-  try{
-    device.onBeforeCallback(async request=>{if(request.method==='ethereumSignTypedData'){entered.resolve();await release.promise;}});
-    operation=await f.runtime.openSmartAccountSend('0x'+'55'.repeat(20),{kind:'exact',amount:'0.000001'},()=>undefined, null);
-    await operation.prepare();const hash=operation.getSnapshot().userOperationHash;
-    const signing=operation.authorize(operation.getSnapshot().revision);
-    await Promise.race([entered.promise,signing.then(()=>{throw Error('Expected Suite signing launch');})]);
-    operation.background();f.runtime.trezor.background();f.owner.lock();await signing;release.resolve();await new Promise(resolve=>setImmediate(resolve));
-    await f.owner.unlock();const resume=await f.runtime.trezor.resumeSend();assert.equal(resume.kind,'smart-operation');
-    return {operation,resume,hash};
-  }catch(error){await operation?.dispose();throw error;}finally{release.resolve();}
-}
-
-for(const change of ['nonce','owner policy','cancel'] as const)test(`local Smart Trezor ${change} after unlock cannot reuse the old approval or signed callback`,async()=>{
-  const bundle=await readyTrezorSmartOwner(),{f,device}=bundle;let suspended:Awaited<ReturnType<typeof suspendedLocalTrezorSend>>|undefined,resumed:NativeSmartAccountOperation|undefined;
-  try{
-    suspended=await suspendedLocalTrezorSend(bundle);const before=device.signatures.length;
-    if(change==='owner policy')f.mutateSelectedSmart(account=>{account.smartAccount!.auth={...account.smartAccount!.auth!,data:encodeEcdsaValidatorInitData([device.wallets[1]!.address],1)};});
-    if(change==='cancel')await f.runtime.trezor.cancel();
-    if(change!=='nonce')await assert.rejects(f.runtime.resumeSmartAccountOperation(suspended.resume.id,new AbortController().signal,()=>undefined, null));
-    else{
-      f.advanceSmartNonce();resumed=await f.runtime.resumeSmartAccountOperation(suspended.resume.id,new AbortController().signal,()=>undefined, null);
-      await resumed.prepare();assert.equal(resumed.getSnapshot().phase,'authorize');assert.notEqual(resumed.getSnapshot().userOperationHash,suspended.hash);
-      await resumed.authorize(resumed.getSnapshot().revision);assert.equal(resumed.getSnapshot().phase,'failed');
-    }
-    for(let i=0;i<10&&device.sessions.getSnapshot();i++)await new Promise(resolve=>setImmediate(resolve));
-    assert.equal(device.signatures.length,before);assert.equal(f.submitted.length,0);assert.equal(device.sessions.getSnapshot(),null);
-  }finally{await suspended?.operation.dispose();await resumed?.dispose();await bundle.close();}
-});
-
-test('an accepted local Smart Trezor signature cannot become resumable during payer quoting',async()=>{
-  const {f,device,close}=await readyTrezorSmartOwner();let operation:NativeSmartAccountOperation|undefined;
-  try{
-    operation=await f.runtime.openSmartAccountSend('0x'+'55'.repeat(20),{kind:'exact',amount:'0.000001'},()=>undefined, null);await operation.prepare();
-    await inspectSmartSendAtPayerQuote(f, operation, () => {
-      assert.equal(device.signatures.length,1);
-      operation!.background();f.owner.lock();
-    });
-    await f.owner.unlock();
-    await assert.rejects(f.runtime.trezor.resumeSend());assert.equal(device.sessions.getSnapshot(),null);assert.equal(f.submitted.length,0);
-  }finally{await operation?.dispose();await close();}
-});
-
-
-for(const action of ['guardian-policy','wallet-authenticator','slh-installation','modules'] as const)test(`local Smart Trezor ${action} rebuilds with the original validated builder and durable records`,async()=>{
-  const backend=action==='slh-installation'?slhSmartBackend():null;
-  const {f,device,close}=await readyTrezorSmartOwner(backend?.capability??null),entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
-  let original:NativeSmartAccountOperation|undefined,resumed:NativeSmartAccountOperation|undefined;
-  try{
-    const selected=f.owner.getCatalogue()!.active.accountId;
-    device.onBeforeCallback(async request=>{if(request.method==='ethereumSignTypedData'){entered.resolve();await release.promise;}});
-    if(action==='guardian-policy')original=await f.runtime.openGuardianPolicy({action:'set',guardian:'0x'+'77'.repeat(20),delaySeconds:259200,acknowledgedPendingOperationId:null},new AbortController().signal,()=>undefined, null);
-    else if(action==='wallet-authenticator')original=await f.runtime.openWalletAuthenticator('replace', new AbortController().signal,()=>undefined, null);
-    else if(action==='modules'){
-      f.customValidator(CUSTOM_MODULE); const draft=customModuleDraft();
-      f.onSmartCodeRead(()=>{draft.address='0x9999999999999999999999999999999999999999';draft.initData='0x5678';});
-      original=await f.runtime.openSmartAccountModuleChange(draft,new AbortController().signal,()=>undefined, null);
-      f.onSmartCodeRead(()=>undefined);
-    }
-    else{
-      const signer=await f.runtime.openSlhDsaAccount(()=>undefined,new AbortController().signal, null),key=await signer.prepareFresh(()=>undefined);
-      original=await f.runtime.openSlhDsaInstallation(key.keyId, 'replace',new AbortController().signal,()=>undefined, null);
-    }
-    await original.prepare();assert.equal(original.getSnapshot().phase,'authorize');
-    const signing=original.getSnapshot().intent.kind==='modules'?authorizeReviewedModule(original):original.authorize(original.getSnapshot().revision);await Promise.race([entered.promise,signing.then(()=>{throw Error('Expected Suite authorization');})]);
-    const deadline=device.sessions.getSnapshot()!.expiresAt;original.background();f.owner.lock();await signing;release.resolve();await new Promise(resolve=>setImmediate(resolve));
-    await f.owner.unlock();const draft=await f.runtime.trezor.resumeSend();assert.equal(draft.kind,'smart-operation');
-    resumed=await f.runtime.resumeSmartAccountOperation(draft.id,new AbortController().signal,()=>undefined, null);await resumed.prepare();
-    assert.equal(resumed.getSnapshot().phase,'authorize');assert(resumed.authorizationExpiresAt<=deadline);assert.equal(f.owner.getCatalogue()!.active.accountId,selected);
-    assert.equal(device.signatures.length,1);assert.equal(f.submitted.length,0);
-    assert.equal(resumed.getSnapshot().intent.kind,action==='guardian-policy'?'guardian-policy':action==='modules'?'modules':'authenticator');
-    if(action==='modules'){const intent=resumed.getSnapshot().intent;assert.equal(intent.kind,'modules');if(intent.kind!=='modules')throw Error('Wrong intent');assert.equal(intent.command.targetAddress,CUSTOM_MODULE);assert.equal(intent.command.draft.kind,'install-custom');if(intent.command.draft.kind==='install-custom')assert.equal(intent.command.draft.initData,'0x1234');}
-    if(action==='slh-installation')assert.equal(backend!.actions.length,0,'restoring review does not use a private SLH signing capability');
-  }finally{release.resolve();await original?.dispose();await resumed?.dispose();await close();}
-});
-
 const CUSTOM_MODULE = '0x7777777777777777777777777777777777777777';
 const customModuleDraft = () => ({ kind: 'install-custom' as const, address: CUSTOM_MODULE, name: 'Custom fixture', initData: '0x1234' });
 
-function authorizeReviewedModule(operation: NativeSmartAccountOperation) {
-  const review = operation.getSnapshot();
-  assert.equal(review.intent.kind, 'modules');
-  if (review.intent.kind !== 'modules') throw Error('Not a module review');
-  return operation.authorizeModuleChange(review.revision, review.intent.command.draft.kind === 'install-custom'
-    ? { kind: 'install-custom', riskAcknowledged: true } : { kind: review.intent.command.draft.kind });
-}
-
-async function confirmModuleOperation(operation: NativeSmartAccountOperation) {
-  await operation.prepare();
-  assert.equal(operation.getSnapshot().phase, 'authorize', JSON.stringify(operation.getSnapshot()));
-  const intent = operation.getSnapshot().intent;
-  if (intent.kind === 'modules' && intent.command.draft.kind === 'composite') {
-    assert(operation.getSnapshot().payerBudget);
-    await authorizeReviewedModule(operation);
-    assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-    return;
-  }
-  const authorizing = authorizeReviewedModule(operation);
-  for (let i = 0; i < 300 && !operation.getSnapshot().payerReview && operation.getSnapshot().phase !== 'failed'; i++)
-    await new Promise(resolve => setTimeout(resolve, 5));
-  assert(operation.getSnapshot().payerReview, JSON.stringify(operation.getSnapshot()));
-  operation.confirmPayer(operation.getSnapshot().payerReview!.id);
-  await authorizing;
-  assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-}
-
-for (const deployed of [false, true]) test(`dapp custom module consent uses the shared operation with deployed=${deployed}`, async () => {
+for (const deployed of [false, true]) test(`dapp module install is unavailable when deployed=${deployed}`, async () => {
   const f = await fixture({}, true);
   let connection: Awaited<ReturnType<typeof smartMessageApproval>> | undefined;
-  let operation: NativeSmartAccountOperation | undefined;
   try {
     await f.loadSavedSmartAccount('Dapp modules');
     if (deployed) f.guardianStatus('no-policy');
     f.fundedSmart(); f.customValidator(CUSTOM_MODULE);
     connection = await smartMessageApproval(f);
-    const prepared = await connection.host.prepareModuleChange({ accountId: connection.selected.id, networkId: 'syscoin-nevm',
+    await assert.rejects(connection.host.prepareModuleChange({ accountId: connection.selected.id, networkId: 'syscoin-nevm',
       request: normalizeSmartAccountModuleRequest('wallet_requestSmartAccountModuleInstall', [{ address: CUSTOM_MODULE, initData: '0x1234', name: 'Fixture module', riskAcknowledged: true }]),
-      approval: connection.approval, handoff: nonSuiteSigningHandoff }, connection.approval.assertCurrent, null);
-    operation = prepared.operation;
-    await operation.prepare();
-    const review = operation.getSnapshot();
-    assert.equal(review.phase, 'authorize', JSON.stringify(review));
-    assert.equal(review.intent.kind, 'modules');
-    if (review.intent.kind !== 'modules') throw Error('Wrong intent');
-    assert.equal(review.intent.command.sourceIsDeployed, deployed);
-    assert.equal(review.intent.command.removalPolicy, 'active-composite');
-    await assert.rejects(operation.authorize(review.revision), /Explicit module authorization/);
-    await assert.rejects(operation.authorizeModuleChange(review.revision, { kind: 'install-custom', riskAcknowledged: false } as never), /Explicit module authorization/);
-    assert.equal(f.signatures.length, 0); assert.equal(f.submitted.length, 0);
-    f.onBroadcast(() => { f.guardianStatus('no-policy'); f.customValidator(CUSTOM_MODULE, true); });
-    const work = authorizeReviewedModule(operation);
-    for (let i = 0; i < 300 && !operation.getSnapshot().payerReview && operation.getSnapshot().phase !== 'failed'; i++)
-      await new Promise(resolve => setTimeout(resolve, 5));
-    assert(operation.getSnapshot().payerReview, JSON.stringify(operation.getSnapshot()));
-    operation.confirmPayer(operation.getSnapshot().payerReview!.id); await work;
-    assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-    assert.equal(operation.getSnapshot().metadataRefresh, 'complete');
-    assert.equal(f.signatures.length, 1); assert.equal(f.submitted.length, 1);
-    connection.approval.assertCurrent();
-    const raw = Transaction.from(f.submitted[0]!);
-    const [operations] = paliEntryPointInterface.decodeFunctionData('handleOps', raw.data);
-    assert.equal(operations[0].initCode === '0x', deployed);
-  } finally { await operation?.dispose(); connection?.approval.dispose(); await f.close(); }
+      approval: connection.approval, handoff: nonSuiteSigningHandoff }, connection.approval.assertCurrent, null), { code: 'NOT_READY' });
+    assert.equal(f.signatures.length, 0);
+    assert.equal(f.payerSignatures.length, 0);
+    assert.equal(f.submitted.length, 0);
+  } finally { connection?.approval.dispose(); await f.close(); }
 });
 
-test('dapp Trezor module installation preserves private approval through signed discovery and canonical reconciliation', async () => {
-  const { f, device, close } = await readyTrezorSmartOwner();
-  let connection: Awaited<ReturnType<typeof smartMessageApproval>> | undefined;
-  let operation: NativeSmartAccountOperation | undefined;
-  let continuation:ReturnType<typeof ownedSmartSdkHandoff>|undefined;
-  try {
-    f.customValidator(CUSTOM_MODULE);
-    connection = await smartMessageApproval(f);
-    const deadline = Date.now() + 60000;
-    continuation=ownedSmartSdkHandoff(connection,'module-trezor',deadline,'wallet_requestSmartAccountModuleInstall');
-    const handoff=continuation.handoff;
-    const prepared = await connection.host.prepareModuleChange({ accountId: connection.selected.id, networkId: 'syscoin-nevm',
-      request: normalizeSmartAccountModuleRequest('wallet_requestSmartAccountModuleInstall', [{ address: CUSTOM_MODULE, name: 'Trezor module', initData: '0x1234' }]),
-      approval: connection.approval, handoff }, connection.approval.assertCurrent, null);
-    operation = prepared.operation;
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize');
-    assert(operation.authorizationExpiresAt <= deadline);
-    f.onBroadcast(() => f.customValidator(CUSTOM_MODULE, true));
-    const signing = authorizeReviewedModule(operation);
-    for (let attempt = 0; attempt < 1000 && !operation.getSnapshot().payerReview && operation.getSnapshot().phase !== 'failed'; attempt++)
-      await new Promise(resolve => setTimeout(resolve, 5));
-    assert.equal(operation.getSnapshot().phase, 'review-fee', JSON.stringify(operation.getSnapshot()));
-    continuation.terminal(); assert.equal(device.signatures.length, 1); assert.equal(f.submitted.length, 0);
-    connection.approval.assertCurrent();
-    operation.confirmPayer(operation.getSnapshot().payerReview!.id); await signing;
-    assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-    assert.equal(operation.getSnapshot().metadataRefresh, 'complete');
-    assert.equal(f.submitted.length, 1); assert.equal(device.signatures.length, 1);
-    assert.equal(f.owner.getCatalogue()!.active.accountId, connection.selected.id);
-    connection.approval.assertCurrent();
-  } finally { await operation?.dispose(); await continuation?.dispose(); connection?.approval.dispose(); await close(); }
-});
-
-for (const delayed of [false, true]) test(`module management custom install survives restart and metadata-only retry (delayed=${delayed})`, async () => {
+test('module management refuses active-validator removal and does not persist new modules', async () => {
   const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Modules');
-    f.guardianStatus('no-policy'); f.fundedSmart(); f.customValidator(CUSTOM_MODULE);
-    operation = await f.runtime.openSmartAccountModuleChange(customModuleDraft(), new AbortController().signal, () => undefined, null);
-    const before = savedSmartAccount((await f.inspectRecovery()).record).smartAccount;
-    assert.equal(before.customModules?.length ?? 0, 0, 'opening a review does not persist abandoned discovery routes');
-    assert(!before.installedModules?.some((module: SmartAccountInstalledModule) => module.address === CUSTOM_MODULE));
-    f.onBroadcast(() => { if (!delayed) f.customValidator(CUSTOM_MODULE, true); });
-    await confirmModuleOperation(operation);
-    assert.equal(operation.getSnapshot().metadataRefresh, delayed ? 'failed' : 'complete');
-    if (delayed) {
-      f.customValidator(CUSTOM_MODULE, true); await operation.retryMetadata();
-      assert.equal(operation.getSnapshot().metadataRefresh, 'complete');
-    }
-    await authorizeReviewedModule(operation);
-    assert.equal(f.submitted.length, 1); assert.equal(f.signatures.length, 1);
-    assert.equal(savedSmartAccount((await f.inspectRecovery()).record).smartAccount.customModules?.[0]?.address, CUSTOM_MODULE);
-    await operation.dispose(); operation = undefined;
-    await f.reopen(); await f.owner.unlock();
-    const observed = await f.runtime.readSmartAccountModules(new AbortController().signal, () => undefined);
-    assert.equal(observed.auth?.module, 'ecdsa');
-    assert.equal(observed.installedModules?.find(module => module.address === CUSTOM_MODULE)?.id, 'custom');
-    assert.equal(observed.customModules?.[0]?.initData, '0x1234');
-  } finally { await operation?.dispose(); await f.close(); }
-});
-
-test('module management rejects stale owner before signing and active-validator removal', async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
   try {
     await f.loadSavedSmartAccount('Modules');
     f.guardianStatus('no-policy'); f.fundedSmart(); f.customValidator(CUSTOM_MODULE);
     await assert.rejects(f.runtime.openSmartAccountModuleChange({ kind: 'uninstall', address: getConfiguredAuthenticatorAddress(57, 'ecdsa') }, new AbortController().signal, () => undefined, null), /modules changed/);
-    operation = await f.runtime.openSmartAccountModuleChange(customModuleDraft(), new AbortController().signal, () => undefined, null);
-    await operation.prepare(); assert.equal(operation.getSnapshot().phase, 'authorize');
-    f.observedEcdsaOwners(['0x8888888888888888888888888888888888888888'], 1);
-    await authorizeReviewedModule(operation);
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(f.signatures.length, 0); assert.equal(f.submitted.length, 0);
-  } finally { await operation?.dispose(); await f.close(); }
-});
-
-test('module management composite uses shared execution and reconciles its exact rule', async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Modules');
-    f.guardianStatus('no-policy'); f.fundedSmart();
-    const children = [getConfiguredAuthenticatorAddress(57, 'ecdsa')];
-    operation = await f.runtime.openSmartAccountModuleChange({ kind: 'composite', children, threshold: 1 }, new AbortController().signal, () => undefined, null);
-    f.onBroadcast(() => f.observedCompositeChildren(children));
-    await confirmModuleOperation(operation);
-    assert.equal(operation.getSnapshot().metadataRefresh, 'complete');
-    assert.equal(f.submitted.length, 1); assert.equal(f.signatures.length, 2);
-    assert.equal(f.possessionViews.length, 1);
-    assert.notEqual(f.signatures[0]!.digest, f.signatures[1]!.digest, 'possession cannot authorize the financial UserOp');
-    const observed = await f.runtime.readSmartAccountModules(new AbortController().signal, () => undefined);
-    assert.equal(observed.auth?.module, 'composite');
-    assert.equal(f.runtime.canSignSmartAccount(), true);
-    await operation.dispose();
-    operation = await f.runtime.openWalletAuthenticator('replace', new AbortController().signal, () => undefined, null);
-    await operation.prepare();
-    const direct = operation.getSnapshot();
-    assert.equal(direct.phase, 'authorize'); assert(direct.payerBudget);
-    assert.equal(direct.intent.kind, 'authenticator');
-    if (direct.intent.kind === 'authenticator') assert.equal(direct.intent.command.sourceModule, 'composite');
-    operation.cancel(); assert.equal(f.submitted.length, 1);
-  } finally { await operation?.dispose(); await f.close(); }
-});
-
-test('combined rule reviews both fees before any proof and rejects an outer fee above that approval', async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Combined fees');
-    f.guardianStatus('no-policy'); f.fundedSmart();
-    const draft = { kind: 'composite' as const, children: [getConfiguredAuthenticatorAddress(57, 'ecdsa')], threshold: 1 };
-    const open = () => f.runtime.openSmartAccountModuleChange(draft, new AbortController().signal, () => undefined, null);
-    operation = await open();
-    await operation.prepare();
-    const review = operation.getSnapshot();
-    assert.equal(review.phase, 'authorize');
-    assert(BigInt(review.maximumPrefundUnits!) > 0n);
-    assert(BigInt(review.payerBudget!.maximumFeeWei) > 0n);
-    operation.cancel(); await operation.dispose();
-    assert.equal(f.possessionViews.length, 0); assert.equal(f.signatures.length, 0);
-    assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 0);
-    operation = await open(); await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize');
-    f.payerGasEstimate(2_000_000n);
-    await authorizeReviewedModule(operation);
-    assert.equal(operation.getSnapshot().error, 'PALI_SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED');
-    assert.equal(f.possessionViews.length, 1); assert.equal(f.signatures.length, 2);
-    assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 0);
-  } finally { await operation?.dispose(); await f.close(); }
-});
-
-test('module management cancellation while saving a discovery record rolls back before commit', async () => {
-  let armed = false, writes = 0;
-  const lifetime = new AbortController();
-  const f = await fixture({ after(kind, sql) {
-    if (armed && kind === 'run' && sql.startsWith('UPDATE keyring_records') && ++writes === 1) {
-      armed = false; lifetime.abort();
-    }
-  } }, true);
-  try {
-    await f.loadSavedSmartAccount('Modules');
-    f.guardianStatus('no-policy'); f.customValidator(CUSTOM_MODULE);
-    const operation = await f.runtime.openSmartAccountModuleChange(customModuleDraft(), lifetime.signal, () => undefined, null);
-    try {
-      await operation.prepare(); assert.equal(operation.getSnapshot().phase, 'authorize');
-      armed = true;
-      await authorizeReviewedModule(operation);
-      assert.equal(operation.getSnapshot().phase, 'failed');
-    } finally { await operation.dispose(); }
-    assert.equal(writes, 1, 'revocation occurs during the authorized discovery update');
-    assert.equal(savedSmartAccount((await f.inspectRecovery()).record).smartAccount.customModules?.length ?? 0, 0);
-    assert.equal(f.signatures.length, 1); assert.equal(f.submitted.length, 0);
-    assert.equal(f.runtime.catalogue.getSnapshot(), null, 'a revoked write quarantines its runtime even after SQL rollback');
-    await assert.rejects(f.runtime.session.readSelectedAddress(), /CLEANUP_FAILED|CANCELLED|NOT_READY/);
-    await f.reopenQuarantined(); await f.owner.unlock();
-    assert.equal(savedSmartAccount((await f.inspectRecovery()).record).smartAccount.customModules?.length ?? 0, 0);
+    await assert.rejects(f.runtime.openSmartAccountModuleChange(customModuleDraft(), new AbortController().signal, () => undefined, null), { code: 'NOT_READY' });
+    const before = savedSmartAccount((await f.inspectRecovery()).record).smartAccount;
+    assert.equal(before.customModules?.length ?? 0, 0, 'opening a review does not persist abandoned discovery routes');
+    assert(!before.installedModules?.some((module: SmartAccountInstalledModule) => module.address === CUSTOM_MODULE));
+    assert.equal(f.signatures.length, 0);
+    assert.equal(f.payerSignatures.length, 0);
+    assert.equal(f.submitted.length, 0);
   } finally { await f.close(); }
 });
-
-test('module management confirmed custom uninstall retires its discovery record', async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Modules');
-    f.guardianStatus('no-policy'); f.fundedSmart(); f.customValidator(CUSTOM_MODULE);
-    operation = await f.runtime.openSmartAccountModuleChange(customModuleDraft(), new AbortController().signal, () => undefined, null);
-    f.onBroadcast(() => f.customValidator(CUSTOM_MODULE, true));
-    await confirmModuleOperation(operation); await operation.dispose(); operation = undefined;
-    operation = await f.runtime.openSmartAccountModuleChange({ kind: 'uninstall', address: CUSTOM_MODULE }, new AbortController().signal, () => undefined, null);
-    f.onBroadcast(() => f.customValidator(CUSTOM_MODULE, false));
-    await confirmModuleOperation(operation);
-    assert.equal(operation.getSnapshot().metadataRefresh, 'complete');
-    assert.equal(f.submitted.length, 2); assert.equal(f.signatures.length, 2);
-    const observed = await f.runtime.readSmartAccountModules(new AbortController().signal, () => undefined);
-    assert.equal(observed.customModules?.length, 0);
-    assert(!observed.installedModules?.some(module => module.address === CUSTOM_MODULE));
-  } finally { await operation?.dispose(); await f.close(); }
-});
-
-test('module management follows the extension self-target blacklist policy', async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Modules');
-    f.guardianStatus('no-policy'); f.customValidator(CUSTOM_MODULE); f.blockRecipient();
-    operation = await f.runtime.openSmartAccountModuleChange(customModuleDraft(), new AbortController().signal, () => undefined, null);
-    await operation.prepare(); assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(f.signatures.length, 0); assert.equal(f.submitted.length, 0);
-    assert.equal(savedSmartAccount((await f.inspectRecovery()).record).smartAccount.customModules?.length ?? 0, 0);
-  } finally { await operation?.dispose(); await f.close(); }
-});
-
-for (const boundary of ['before-review', 'before-sign'] as const) test(`custom validator installed by another client is refused ${boundary} without prompting an owner`, async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Modules');
-    f.guardianStatus('no-policy'); f.fundedSmart(); f.customValidator(CUSTOM_MODULE);
-    operation = await f.runtime.openSmartAccountModuleChange(customModuleDraft(), new AbortController().signal, () => undefined, null);
-    assert.equal(savedSmartAccount((await f.inspectRecovery()).record).smartAccount.customModules?.length ?? 0, 0);
-    if (boundary === 'before-review') f.customValidator(CUSTOM_MODULE, true);
-    await operation.prepare();
-    if (boundary === 'before-sign') {
-      assert.equal(operation.getSnapshot().phase, 'authorize');
-      f.customValidator(CUSTOM_MODULE, true);
-      const work = authorizeReviewedModule(operation);
-      for (let i = 0; i < 300 && !operation.getSnapshot().payerReview && operation.getSnapshot().phase !== 'failed'; i++)
-        await new Promise(resolve => setTimeout(resolve, 5));
-      if (operation.getSnapshot().payerReview) operation.cancel();
-      await work;
-    }
-    assert.equal(operation.getSnapshot().phase, 'failed', 'an already-installed target must be rejected at the current boundary');
-    assert.equal(f.signatures.length, 0); assert.equal(f.submitted.length, 0);
-    assert.equal(savedSmartAccount((await f.inspectRecovery()).record).smartAccount.customModules?.length ?? 0, 0, 'an early rejection must not persist a discovery record');
-  } finally { await operation?.dispose(); await f.close(); }
-});
-
-test('a custom installation during payer review is refused before wire submission', async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Modules');
-    f.guardianStatus('no-policy'); f.fundedSmart(); f.customValidator(CUSTOM_MODULE);
-    operation = await f.runtime.openSmartAccountModuleChange(customModuleDraft(), new AbortController().signal, () => undefined, null);
-    await operation.prepare(); assert.equal(operation.getSnapshot().phase, 'authorize');
-    const work = authorizeReviewedModule(operation);
-    for (let i = 0; i < 300 && !operation.getSnapshot().payerReview && operation.getSnapshot().phase !== 'failed'; i++)
-      await new Promise(resolve => setTimeout(resolve, 5));
-    assert(operation.getSnapshot().payerReview);
-    f.customValidator(CUSTOM_MODULE, true);
-    operation.confirmPayer(operation.getSnapshot().payerReview!.id); await work;
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(f.signatures.length, 1); assert.equal(f.submitted.length, 0);
-  } finally { await operation?.dispose(); await f.close(); }
-});
-
-for (const kind of ['exact', 'maximum'] as const) test(`ordinary Smart ${kind} send prepares and signs with freshly hydrated composite metadata`, async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Externally deployed account');
-    // Cached constructor metadata remains undeployed/ECDSA. Another client has
-    // deployed the account and activated composite authentication on-chain.
-    f.guardianStatus('no-policy'); f.fundedSmart();
-    f.observedCompositeChildren([getConfiguredAuthenticatorAddress(57, 'ecdsa')]);
-    const cached = savedSmartAccount((await f.inspectRecovery()).record).smartAccount;
-    assert.equal(cached.isDeployed, false); assert.equal(cached.auth.module, 'ecdsa');
-    operation = await f.runtime.openSmartAccountSend('0x5555555555555555555555555555555555555555', kind === 'exact' ? { kind, amount: '0.000001' } : { kind }, () => undefined, null);
-    await operation.prepare();
-    const review = operation.getSnapshot();
-    assert.equal(review.phase, 'authorize', JSON.stringify(review));
-    const validator = getConfiguredAuthenticatorAddress(57, 'composite');
-    assert.equal(BigInt(review.authorization!.nonce) >> 64n, BigInt(encodeSmartAccountValidatorNonceKey(validator)), 'nonce and gas preparation must use the newly observed authenticator');
-    assert(operation.getSnapshot().payerBudget);
-    await operation.authorize(review.revision);
-    assert.equal(operation.getSnapshot().payerReview, null);
-    assert.equal(operation.getSnapshot().phase, 'complete');
-    assert.equal(f.submitted.length, 1); assert.equal(f.signatures.length, 1);
-    const transaction = Transaction.from(f.submitted[0]!);
-    const [operations] = paliEntryPointInterface.decodeFunctionData('handleOps', transaction.data);
-    assert.equal(operations[0].nonce, BigInt(review.authorization!.nonce), 'the submitted envelope must retain the reviewed composite nonce');
-    const [childProofs] = coder.decode(['bytes[]'], operations[0].signature);
-    assert.deepEqual([...childProofs], [f.signatures[0]!.signature], 'the submitted composite proof must preserve its configured ECDSA child');
-    const op = operations[0];
-    const submittedHash = getSmartAccountUserOpHash({ sender: op.sender, nonce: op.nonce.toString(), initCode: op.initCode, callData: op.callData,
-      accountGasLimits: op.accountGasLimits, preVerificationGas: op.preVerificationGas.toString(), gasFees: op.gasFees, paymasterAndData: op.paymasterAndData, signature: op.signature }, 1);
-    assert.equal(submittedHash, review.userOperationHash); assert.equal(f.signatures[0]!.digest, submittedHash);
-    assert.equal(recoverAddress(submittedHash, childProofs[0]).toLowerCase(), f.signatures[0]!.address.toLowerCase());
-  } finally { await operation?.dispose(); await f.close(); }
-});
-
 
 /** Simulate native prompt focus events while exercising actual credential acquisition. */
 function ownedSmartAuthentication(f: Awaited<ReturnType<typeof fixture>>) {
@@ -6005,37 +3060,7 @@ function ownedSmartAuthentication(f: Awaited<ReturnType<typeof fixture>>) {
   return { scope, binding, guard, requests: () => requests, retire() { live = false; scope.retire(); } };
 }
 
-test('owned smart authentication survives owner and payer prompt interruptions without extra submissions', async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Owned authentication');
-    const auth = ownedSmartAuthentication(f);
-    operation = await f.runtime.openSmartAccountDeployment(auth.guard, auth.binding);
-    await operation.prepare();
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-    assert.equal(auth.requests(), 3, 'one owner proof and two separately approved payer signatures');
-    assert.equal(f.signatures.length, 1); assert.equal(f.submitted.length, 2);
-    assert.equal(auth.scope.isAuthenticating(), false);
-  } finally { await operation?.dispose(); await f.close(); }
-});
-
-test('owned smart authentication rejects a retired scope before signing', async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Retired authentication');
-    const auth = ownedSmartAuthentication(f);
-    operation = await f.runtime.openSmartAccountDeployment(auth.guard, auth.binding);
-    await operation.prepare(); auth.scope.retire();
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(auth.requests(), 0); assert.equal(f.signatures.length, 0); assert.equal(f.submitted.length, 0);
-  } finally { await operation?.dispose(); await f.close(); }
-});
-
-test('owned smart authentication also reaches infrastructure payer credentials', async () => {
+test('reading missing infrastructure cannot authorize a software payer', async () => {
   const f = await fixture({}, true);
   let controller: Awaited<ReturnType<KeyringRuntime['openSmartInfrastructure']>> | undefined;
   try {
@@ -6044,9 +3069,10 @@ test('owned smart authentication also reaches infrastructure payer credentials',
     controller = await f.runtime.openSmartInfrastructure(new AbortController().signal, auth.guard, auth.binding);
     await controller.refresh(controller.getSnapshot().revision);
     await controller.reviewNext(controller.getSnapshot().revision);
-    const review = controller.getSnapshot().feeReview; assert(review);
-    await controller.confirm(review.id);
-    assert.equal(auth.requests(), 1); assert.equal(f.submitted.length, 1);
+    assert.equal(controller.getSnapshot().phase, 'failed');
+    assert.equal(controller.getSnapshot().feeReview, null);
+    assert.equal(auth.requests(), 0);
+    assert.equal(f.submitted.length, 0);
     assert.equal(auth.scope.isAuthenticating(), false);
   } finally { controller?.dispose(); await f.close(); }
 });
@@ -6062,7 +3088,6 @@ test('owned smart authentication reaches standalone SLH setup credentials', asyn
     f.assertNoSigningKeys();
   } finally { await f.close(); }
 });
-
 
 test('owned smart authentication reaches both guardian recovery proofs', async () => {
   const f = await fixture({}, true);
@@ -6080,7 +3105,8 @@ test('owned smart authentication reaches both guardian recovery proofs', async (
     recovery = await f.runtime.openGuardianRecovery({ kind: 'start', guardianId: guardian.id, replacement: { kind: 'software' as const, accountId: replacement.id }, payerId: guardian.id },
       new AbortController().signal, auth.guard, auth.binding);
     await recovery.prepare(); await recovery.review();
-    assert.equal(recovery.getSnapshot().phase, 'review', JSON.stringify(recovery.getSnapshot()));
+    assert.equal(recovery.getSnapshot().phase, 'failed');
+    assert.equal(recovery.getSnapshot().feeReview, null);
     assert.equal(auth.requests(), 2); assert.equal(f.signatures.length, 2); assert.equal(f.submitted.length, 0);
     assert.equal(auth.scope.isAuthenticating(), false);
   } finally { recovery?.dispose(); await f.close(); }
@@ -6171,210 +3197,21 @@ async function readyTrezorInfrastructure() {
   } catch (error) {await f.close(); await device.sessions.dispose(); throw error;}
 }
 
-async function suspendTrezorInfrastructure(bundle: Awaited<ReturnType<typeof readyTrezorInfrastructure>>) {
-  const {f, device} = bundle, entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  let controller: Awaited<ReturnType<KeyringRuntime['openSmartInfrastructure']>> | undefined;
-  try {
-    f.initialEoaNonce(7); f.infrastructureCode('factory', false); f.holdReceipts();
-    device.onBeforeCallback(async method => {if (method === 'ethereumSignTransaction') {entered.resolve(); await release.promise;}});
-    controller = await f.runtime.openSmartInfrastructure(new AbortController().signal, () => undefined, null);
-    await controller.refresh(controller.getSnapshot().revision); await controller.reviewNext(controller.getSnapshot().revision);
-    const review = controller.getSnapshot().feeReview!; assert(review);
-    const confirmation = controller.confirm(review.id);
-    await Promise.race([entered.promise, confirmation.then(() => {throw Error(`No Suite signing launch: ${JSON.stringify(controller?.getSnapshot())}`);})]);
-    const pending = ((await f.inspectRecovery()).record as {infrastructurePending: readonly NativeInfrastructurePending[]}).infrastructurePending[0]!;
-    const job = device.sessions.getSnapshot()!.job;
-    controller.background(); f.runtime.trezor.background(); f.owner.lock(); await confirmation;
-    release.resolve(); await new Promise<void>(resolve => setImmediate(resolve));
-    await f.owner.unlock();
-    const resume = await f.runtime.trezor.resumeSend(); assert.equal(resume.kind, 'infrastructure');
-    return {controller, review, pending, resume, job};
-  } catch (error) {controller?.dispose(); throw error;}
-  finally {release.resolve();}
-}
-
-test('Trezor infrastructure private SDK deploys through its existing live EOA session', async () => {
+test('Trezor infrastructure inspection cannot start a signing session', async () => {
   const bundle = await readyTrezorInfrastructure(), {f, device} = bundle;
   let controller: Awaited<ReturnType<KeyringRuntime['openSmartInfrastructure']>> | undefined;
   try {
     f.initialEoaNonce(7); f.infrastructureCode('factory', false); f.holdReceipts();
     controller = await f.runtime.openSmartInfrastructure(new AbortController().signal, () => undefined, null);
     await controller.refresh(controller.getSnapshot().revision); await controller.reviewNext(controller.getSnapshot().revision);
-    const review = controller.getSnapshot().feeReview!; assert(review);
-    await controller.confirm(review.id);
-    assert.equal(controller.getSnapshot().phase, 'pending', JSON.stringify(controller.getSnapshot()));
-    assert.equal(device.unsignedTransactions.length, 1); assert.equal(f.submitted.length, 1); assert.equal(f.payerSignatures.length, 0);
-    assert.equal(Transaction.from(f.submitted[0]).unsignedSerialized, serializePreparedEvmTransaction(review.transaction));
-    assert.equal(Transaction.from(f.submitted[0]).from, device.wallet.address);
-    assert.equal(device.sessions.getSnapshot(), null); assert.deepEqual(device.callbackErrors, []);
-  } finally {controller?.dispose(); await bundle.close();}
-});
-
-for (const uncertain of [false, true]) test(`Trezor infrastructure private SDK resumes the same durable attempt after fresh consent (${uncertain})`, async () => {
-  const bundle = await readyTrezorInfrastructure(), {f, device} = bundle;
-  let suspended: Awaited<ReturnType<typeof suspendTrezorInfrastructure>> | undefined;
-  let resumed: Awaited<ReturnType<KeyringRuntime['openResumedSmartInfrastructure']>> | undefined;
-  try {
-    suspended = await suspendTrezorInfrastructure(bundle);
-    const clients = device.counts().clients;
-    resumed = await f.runtime.openResumedSmartInfrastructure(suspended.resume.id, new AbortController().signal, () => undefined, null);
-    const review = resumed.getSnapshot().feeReview!; assert(review, JSON.stringify(resumed.getSnapshot()));
-    assert.equal(review.kind, 'suite-resume'); assert.equal(resumed.getSnapshot().phase, 'review');
-    assert.equal(serializePreparedEvmTransaction(review.transaction), serializePreparedEvmTransaction(suspended.review.transaction));
-    assert(review.expiresAtMonotonicMilliseconds <= suspended.review.expiresAtMonotonicMilliseconds, 'fresh review must never renew the original expiry');
-    assert(review.expiresAtMonotonicMilliseconds > performance.now());
-    assert.equal(device.counts().clients, clients, 'opening the new review must not accept the retained terminal SDK job');
-    assert.equal(device.sessions.getSnapshot()!.phase, 'response-ready');
-    assert.equal(device.sessions.getSnapshot()!.job, suspended.job);
-    assert.equal(device.unsignedTransactions.length, 1); assert.equal(f.submitted.length, 0);
-    assert.deepEqual(((await f.inspectRecovery()).record as {infrastructurePending: readonly NativeInfrastructurePending[]}).infrastructurePending, [suspended.pending]);
-    if (uncertain) f.infrastructureResponseLost();
-    await resumed.confirm(review.id);
-    assert.equal(resumed.getSnapshot().phase, uncertain ? 'unknown' : 'pending', JSON.stringify(resumed.getSnapshot()));
-    assert.equal(device.unsignedTransactions.length, 1, 'the resumed SDK must replay the captured exact signing response');
-    assert.equal(f.submitted.length, 1); assert.equal(f.payerSignatures.length, 0);
-    const transaction = Transaction.from(f.submitted[0]);
-    assert.equal(transaction.unsignedSerialized, device.unsignedTransactions[0]); assert.equal(transaction.nonce, 7); assert.equal(transaction.from, device.wallet.address);
-    assert.equal(f.infrastructureBroadcasts[0]!.pending.entry.attemptId, suspended.pending.entry.attemptId);
-    assert.equal(device.sessions.getSnapshot(), null); assert.deepEqual(device.callbackErrors, []);
-    suspended.controller.dispose(); suspended = undefined; resumed.dispose(); resumed = undefined;
-    await f.reopen(); await f.owner.unlock();
-    await assert.rejects(f.runtime.openResumedSmartInfrastructure('missing-continuation', new AbortController().signal, () => undefined, null));
-    resumed = await f.runtime.openSmartInfrastructure(new AbortController().signal, () => undefined, null);
-    await resumed.refresh(resumed.getSnapshot().revision); await resumed.reviewNext(resumed.getSnapshot().revision);
-    assert.equal(resumed.getSnapshot().phase, 'pending'); assert.equal(f.submitted.length, 1);
-    f.showReceipts(); await resumed.refresh(resumed.getSnapshot().revision);
-    assert.deepEqual(((await f.inspectRecovery()).record as {infrastructurePending: unknown[]}).infrastructurePending, []);
-  } finally {suspended?.controller.dispose(); resumed?.dispose(); await bundle.close();}
-});
-
-for (const changed of ['automatic-nonce', 'insufficient-funds', 'network', 'cold-reopen'] as const) test(`Trezor infrastructure private SDK ${changed} cannot consume its old signing job or clear its entered reservation`, async () => {
-  const bundle = await readyTrezorInfrastructure(), {f, device} = bundle;
-  let suspended: Awaited<ReturnType<typeof suspendTrezorInfrastructure>> | undefined;
-  let resumed: Awaited<ReturnType<KeyringRuntime['openResumedSmartInfrastructure']>> | undefined;
-  try {
-    suspended = await suspendTrezorInfrastructure(bundle);
-    const clients = device.counts().clients;
-    if (changed === 'automatic-nonce') f.initialEoaNonce(8);
-    if (changed === 'insufficient-funds') f.gasSponsored();
-    if (changed === 'network') await f.selectNetwork('ethereum');
-    if (changed === 'cold-reopen') {await f.reopen(); await f.owner.unlock();}
-    if (changed === 'network' || changed === 'cold-reopen')
-      await assert.rejects(f.runtime.openResumedSmartInfrastructure(suspended.resume.id, new AbortController().signal, () => undefined, null));
-    else {
-      resumed = await f.runtime.openResumedSmartInfrastructure(suspended.resume.id, new AbortController().signal, () => undefined, null);
-      assert.notEqual(resumed.getSnapshot().phase, 'review');
-    }
-    assert.equal(device.counts().clients, clients); assert.equal(device.unsignedTransactions.length, 1); assert.equal(f.submitted.length, 0);
-    const stored = (await f.inspectRecovery()).record as {infrastructurePending: readonly NativeInfrastructurePending[]};
-    assert.deepEqual(stored.infrastructurePending, [suspended.pending]);
-  } finally {suspended?.controller.dispose(); resumed?.dispose(); await bundle.close();}
-});
-
-for (const poisoned of [false, true]) test(`Trezor infrastructure private SDK holds fresh unlock behind the original client disposal (${poisoned})`, async () => {
-  const bundle = await readyTrezorInfrastructure(), {f, device} = bundle;
-  const entered = Promise.withResolvers<void>(), callback = Promise.withResolvers<void>();
-  const draining = Promise.withResolvers<void>(), disposal = Promise.withResolvers<void>();
-  let controller: Awaited<ReturnType<KeyringRuntime['openSmartInfrastructure']>> | undefined;
-  let resumed: Awaited<ReturnType<KeyringRuntime['openResumedSmartInfrastructure']>> | undefined;
-  let confirmation: Promise<void> | undefined, unlock: Promise<void> | undefined;
-  try {
-    f.initialEoaNonce(7); f.infrastructureCode('factory', false); f.holdReceipts();
-    device.onBeforeCallback(async method => {if (method === 'ethereumSignTransaction') {entered.resolve(); await callback.promise;}});
-    controller = await f.runtime.openSmartInfrastructure(new AbortController().signal, () => undefined, null);
-    await controller.refresh(controller.getSnapshot().revision); await controller.reviewNext(controller.getSnapshot().revision);
-    const review = controller.getSnapshot().feeReview!; assert(review);
-    confirmation = controller.confirm(review.id);
-    await Promise.race([entered.promise, confirmation.then(() => {throw Error('No Suite signing launch');})]);
-    const job = device.sessions.getSnapshot()!.job;
-    const saved = ((await f.inspectRecovery()).record as {infrastructurePending: readonly NativeInfrastructurePending[]}).infrastructurePending;
-    device.onBeforeDispose(async () => {draining.resolve(); await disposal.promise; if (poisoned) throw Error('SDK disposal unproven');});
-    controller.background(); f.runtime.trezor.background(); f.owner.lock();
-    await draining.promise;
-    const clients = device.counts().clients, quotes = f.calls.filter(method => method === 'eth_estimateGas').length;
-    let unlocked = false;
-    unlock = f.owner.unlock().then(() => {unlocked = true;});
-    void unlock.catch(() => undefined);
-    await new Promise<void>(resolve => setImmediate(resolve));
-    assert.equal(unlocked, false); assert.notEqual(f.owner.getSnapshot().phase, 'ready');
-    assert.equal(f.runtime.catalogue.getSnapshot(), null); assert.equal(device.sessions.getSnapshot()!.job, job);
-    assert.equal(device.counts().clients, clients); assert.equal(f.calls.filter(method => method === 'eth_estimateGas').length, quotes);
-    assert.equal(f.submitted.length, 0);
-    disposal.resolve(); callback.resolve();
-    await confirmation;
-    if (poisoned) {
-      await assert.rejects(unlock);
-      assert.notEqual(f.owner.getSnapshot().phase, 'ready');
-      await f.reopenQuarantined(); await f.owner.unlock();
-      await assert.rejects(f.runtime.openResumedSmartInfrastructure('retired-infrastructure', new AbortController().signal, () => undefined, null));
-    } else {
-      await unlock;
-      const resume = await f.runtime.trezor.resumeSend(); assert.equal(resume.kind, 'infrastructure');
-      resumed = await f.runtime.openResumedSmartInfrastructure(resume.id, new AbortController().signal, () => undefined, null);
-      assert.equal(resumed.getSnapshot().phase, 'review', JSON.stringify(resumed.getSnapshot()));
-      assert(resumed.getSnapshot().feeReview!.expiresAtMonotonicMilliseconds <= review.expiresAtMonotonicMilliseconds, 'drain and unlock must never renew the original expiry');
-      assert(resumed.getSnapshot().feeReview!.expiresAtMonotonicMilliseconds > performance.now());
-      assert.equal(device.sessions.getSnapshot()!.job, job); assert.equal(device.counts().clients, clients);
-    }
-    assert.deepEqual(((await f.inspectRecovery()).record as {infrastructurePending: readonly NativeInfrastructurePending[]}).infrastructurePending, saved);
-    assert.equal(device.unsignedTransactions.length, 1); assert.equal(f.submitted.length, 0);
-  } finally {
-    disposal.resolve(); callback.resolve(); await confirmation?.catch(() => undefined); await unlock?.catch(() => undefined);
-    controller?.dispose(); resumed?.dispose();
-    if (poisoned) {
-      await f.close();
-      await assert.rejects(device.sessions.dispose(), {message: 'SDK disposal unproven'});
-    } else await bundle.close();
-  }
-});
-
-for (const refusal of ['Failure_ActionCancelled', 'Failure_ProcessError'] as const) test(`foreground Trezor infrastructure ${refusal} leaves the mounted controller usable`, async () => {
-  const bundle = await readyTrezorInfrastructure(), {f, device} = bundle;
-  let controller: Awaited<ReturnType<KeyringRuntime['openSmartInfrastructure']>> | undefined;
-  try {
-    f.infrastructureCode('factory', false); f.holdReceipts();
-    device.rejectSigning(refusal);
-    controller = await f.runtime.openSmartInfrastructure(new AbortController().signal, () => undefined, null);
-    await controller.refresh(controller.getSnapshot().revision); await controller.reviewNext(controller.getSnapshot().revision);
-    const review = controller.getSnapshot().feeReview!; assert(review);
-    await controller.confirm(review.id);
-    assert.equal(controller.getSnapshot().phase, 'failed', JSON.stringify(controller.getSnapshot()));
+    assert.equal(controller.getSnapshot().phase, 'failed');
     assert.equal(controller.getSnapshot().feeReview, null);
-    assert(controller.getSnapshot().error, 'the mounted screen receives the failure');
-    assert.equal(device.unsignedTransactions.length, 0); assert.equal(f.submitted.length, 0);
-    assert.equal(f.payerSignatures.length, 0); f.assertNoSigningKeys();
-    assert.equal(device.sessions.getSnapshot(), null, 'the failed physical request is retired');
-    const pending = ((await f.inspectRecovery()).record as {infrastructurePending: readonly NativeInfrastructurePending[]}).infrastructurePending;
-    assert.equal(pending.length, 0, 'SDK-proven pre-broadcast failure releases only the exact unsent reservation');
-    const before = controller.getSnapshot().revision;
-    await controller.refresh(before);
-    assert.equal(controller.getSnapshot().phase, 'ready');
-    assert(controller.getSnapshot().revision > before, 'Refresh remains usable without reopening the screen');
-    await controller.reviewNext(controller.getSnapshot().revision);
-    assert.equal(controller.getSnapshot().phase, 'review');
-    assert.notEqual(controller.getSnapshot().feeReview!.id, review.id);
-    assert.equal(device.methods.filter(method => method === 'ethereumSignTransaction').length, 1, 'new review never signs automatically');
-    assert.equal(f.submitted.length, 0); assert.deepEqual(device.callbackErrors, []);
+    assert.equal(device.unsignedTransactions.length, 0);
+    assert.equal(f.signatures.length, 0);
+    assert.equal(f.payerSignatures.length, 0);
+    assert.equal(f.submitted.length, 0);
+    assert.equal(device.sessions.getSnapshot(), null); assert.deepEqual(device.callbackErrors, []);
   } finally {controller?.dispose(); await bundle.close();}
-});
-
-
-test('cancelling a two-owner proof after its first SDK lease clears reuse before another owner or payer', async () => {
-  const f = await fixture({}, true); let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.change({ kind: 'create', label: 'Second cancelled owner' });
-    await f.loadSavedSmartAccount('Cancelled aggregate proof');
-    const owners = f.owner.getCatalogue()!.accounts.filter(account => account.type === 'HDAccount' && account.slip44 === 60);
-    f.deployed(); f.fundedSmart(); f.observedEcdsaOwners(owners.map(owner => owner.address), 2);
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-    await operation.prepare(); const reads = f.credentialReads, leases = f.secretLeases;
-    f.afterSecretLease(() => { f.afterSecretLease(); f.owner.lock(); });
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(f.credentialReads - reads, 1); assert.equal(f.secretLeases - leases, 1);
-    assert.equal(f.signatures.length, 1); assert.equal(f.payerSignatures.length, 0); assert.equal(f.submitted.length, 0);
-    assert.equal(f.completedSecretLeases, f.secretLeases); f.assertNoSigningKeys();
-  } finally { f.afterSecretLease(); await operation?.dispose(); await f.close(); }
 });
 
 test('a Ledger prompt between software owners clears the aggregate credential before the next SDK lease', async () => {
@@ -6400,7 +3237,7 @@ test('a Ledger prompt between software owners clears the aggregate credential be
   } finally { connection?.approval.dispose(); await owned.close(); }
 });
 
-test('Smart guardian aggregate proof shares one OS read but replacement and payer remain separate approvals', async () => {
+test('aggregate Guardian proofs share one OS read without acquiring payer credentials', async () => {
   const { f, guardian, owner, payer, open } = await smartGuardianRecoveryFixture(false);
   let controller: Awaited<ReturnType<typeof open>> | undefined;
   try {
@@ -6408,46 +3245,14 @@ test('Smart guardian aggregate proof shares one OS read but replacement and paye
     controller = await open(); await controller.prepare();
     const reads = f.credentialReads, leases = f.secretLeases;
     await controller.review();
-    assert.equal(controller.getSnapshot().phase, 'review');
+    assert.equal(controller.getSnapshot().phase, 'failed');
+    assert.equal(controller.getSnapshot().feeReview, null);
     assert.equal(f.credentialReads - reads, 2, 'replacement and aggregate guardian proofs each require their own OS authorization');
     assert.equal(f.secretLeases - leases, 3, 'the two guardian owners still use separate SDK leases');
     assert.equal(f.completedSecretLeases, f.secretLeases); f.assertNoSigningKeys();
     assert.equal(f.signatures.length, 3);
-    f.holdReceipts(); await controller.confirm(controller.getSnapshot().feeReview!.id);
-    assert.equal(controller.getSnapshot().phase, 'waiting');
-    assert.equal(f.credentialReads - reads, 3, 'the distinct payer consent does not reuse either proof credential');
-    assert.equal(f.completedSecretLeases, f.secretLeases); f.assertNoSigningKeys();
-    assert.equal(f.submitted.length, 1);
-  } finally { await controller?.dispose(); await f.close(); }
-});
-
-for (const kind of ['exact', 'maximum'] as const) test(`Smart ${kind} preserves custom UserOperation fees through MAX/review/signing`, async () => {
-  const f = await fixture(); let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Custom fees'); f.fundedSmart(); f.deployed(); f.holdReceipts();
-    const fees = { kind: 'custom' as const, type: 2 as const, maxFeePerGas: '7', maxPriorityFeePerGas: '2' };
-    const opening = f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', kind === 'exact'
-      ? { kind, amount: '0.000001', feeChoice: fees } : { kind, feeChoice: fees }, () => undefined, null);
-    fees.maxFeePerGas = '99';
-    operation = await opening; await operation.prepare();
-    const review = operation.getSnapshot(); assert.equal(review.phase, 'authorize', JSON.stringify(review));
-    assert.equal(review.intent.feeChoice?.kind, 'custom');
-    assert.equal((review.intent.feeChoice as typeof fees).maxFeePerGas, '7');
-    if (kind === 'maximum') {
-      assert.equal(review.intent.kind, 'native-transfer');
-      assert.equal(review.intent.kind === 'native-transfer' && review.intent.amountUnits,
-        (BigInt('0x1000000000000000') - BigInt(review.maximumPrefundUnits!) - 1000000000000n).toString());
-    }
-    const stop = operation.subscribe(() => { const payer = operation!.getSnapshot().payerReview; if (payer) operation!.confirmPayer(payer.id); });
-    try { await operation.authorize(review.revision); } finally { stop(); }
-    assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-    const tx = Transaction.from(f.submitted[0]!);
-    const [operations] = paliEntryPointInterface.decodeFunctionData('handleOps', tx.data);
-    const packed = BigInt(operations[0].gasFees);
-    assert.equal(packed & ((1n << 128n) - 1n), 7n); assert.equal(packed >> 128n, 2n);
-    assert.equal(tx.maxFeePerGas, 7n); assert.equal(tx.maxPriorityFeePerGas, 2n);
-    f.assertNoSigningKeys();
-  } finally { await operation?.dispose(); await f.close(); }
+    assert.equal(f.submitted.length, 0);
+  } finally { controller?.dispose(); await f.close(); }
 });
 
 test('Smart send refuses an EOA gas-limit override before any signing or fee read', async () => {
@@ -6462,270 +3267,16 @@ test('Smart send refuses an EOA gas-limit override before any signing or fee rea
   } finally { await f.close(); }
 });
 
-test('Smart fee recommendations use the existing public read and resolve urgency before authorization', async () => {
-  const f = await fixture(); let operation: NativeSmartAccountOperation | undefined;
+test('retired Smart fee recommendations cannot reach credential access', async () => {
+  const f = await fixture();
   const transfers = new NativeTransfers(f.owner, () => f.runtime.transfers, { rpc: f.transferRpc });
   try {
     await f.loadSavedSmartAccount('Urgency fees'); f.fundedSmart(); f.deployed();
     const reads = f.credentialReads;
-    const rates = await transfers.feeRecommendations(new AbortController().signal);
-    assert.equal(rates.type, 2); assert.equal(f.credentialReads, reads);
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222',
-      { kind: 'exact', amount: '0.000001', feeChoice: { kind: 'high' } }, () => undefined, null);
-    await operation.prepare();
-    const choice = operation.getSnapshot().intent.feeChoice;
-    assert(choice?.kind === 'custom' && choice.type === 2 && rates.type === 2);
-    assert(BigInt(choice.maxFeePerGas) >= BigInt(rates.maxFeePerGas));
-    assert.equal(f.credentialReads, reads); assert.equal(f.submitted.length, 0);
-  } finally { transfers.dispose(); await operation?.dispose(); await f.close(); }
-});
-
-
-for (const keepActive of [true, false]) test(`SLH additive setup retains the original active method and verifies receipt metadata (${keepActive})`, async () => {
-  const backend = slhSmartBackend(), f = await fixture({}, true, backend.capability);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Combined SLH setup');
-    const facade = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null);
-    const key = await facade.prepareFresh(() => undefined);
-    f.guardianStatus('no-policy'); f.fundedSmart();
-    operation = await f.runtime.openSlhDsaInstallation(key.keyId, 'add-to-combined', new AbortController().signal, () => undefined, null);
-    const intent = operation.getSnapshot().intent; assert.equal(intent.kind, 'authenticator');
-    if (intent.kind !== 'authenticator') throw Error('Wrong intent');
-    assert.equal(intent.command.purpose, 'add-to-combined'); assert.equal(intent.command.sourceModule, 'ecdsa');
-    assert.equal(intent.command.targetModule.id, 'slh-dsa'); assert.equal(intent.command.executions.length, 2);
-    assert.equal(paliSmartAccountInterface.parseTransaction({data:intent.command.executions[0]!.data})?.name, 'installModule');
-    const restore = paliSmartAccountInterface.decodeFunctionData('rotateValidator', intent.command.executions[1]!.data);
-    assert.equal(restore[0].toLowerCase(), getConfiguredAuthenticatorAddress(57, 'ecdsa').toLowerCase());
-    f.onBroadcast(() => { f.observedSlh(key); if (keepActive) f.retainActiveValidator('ecdsa'); });
-    await confirmPolicyOperation(operation);
-    assert.equal(operation.getSnapshot().phase, 'complete'); assert(operation.getSnapshot().transactionHash);
-    assert.equal(operation.getSnapshot().metadataRefresh, keepActive ? 'complete' : 'failed');
-    assert.equal(f.submitted.length, 1); assert.deepEqual(backend.actions, []);
-    if (keepActive) {
-      const account = savedSmartAccount((await f.inspectRecovery()).record);
-      assert.equal(account.smartAccount!.auth!.module, 'ecdsa');
-      assert(account.smartAccount!.installedModules?.some((module: SmartAccountInstalledModule) => module.id === 'slh-dsa'));
-      await assert.rejects(f.runtime.openSlhDsaInstallation(key.keyId, 'add-to-combined', new AbortController().signal, () => undefined, null), /already installed/);
-      await operation.dispose(); operation = undefined;
-      await f.reopen(); await f.owner.unlock();
-      const restored = await f.runtime.openSlhDsaAccount(() => undefined, new AbortController().signal, null);
-      assert.equal((await restored.hydrateInstalled(key.keyId)).keyId, key.keyId);
-      assert.equal((await restored.hydrateInstalled(key.keyId)).signatureCount, 0); assert.equal(backend.setups, 1);
-    }
-  } finally { await operation?.dispose(); await f.close(); }
-});
-
-for (const boundary of ['payer-signing', 'payer-persistence'] as const) test(`sponsored native final admission rejects credit loss during ${boundary}`, async () => {
-  let loseCredit: (() => void) | undefined;
-  const f = await fixture({ after(kind, sql) {
-    if (boundary === 'payer-persistence' && kind === 'run' && sql.startsWith('INSERT INTO evm_signed_records') && loseCredit) { loseCredit(); loseCredit = undefined; }
-  } }, true);
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  try {
-    await f.selectNetwork('zksys-testnet');
-    await f.loadSavedSmartAccount('Late sponsored admission');
-    f.fundedSmart(); f.deployed(); f.holdReceipts(); f.gasSponsored();
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().payerBudget?.gasTank, true);
-    let changed = false;
-    const mutate = () => { changed = true; f.loseGasCredit(); };
-    if (boundary === 'payer-signing') f.onPayerSignature(mutate); else f.onNextPayerEstimate(() => { loseCredit = mutate; });
-    await operation.authorize(operation.getSnapshot().revision);
-    assert(changed);
-    assert.equal(f.payerSignatures.length, 1);
+    await assert.rejects(transfers.feeRecommendations(new AbortController().signal), { code: 'NOT_READY' });
+    assert.equal(f.credentialReads, reads);
     assert.equal(f.submitted.length, 0);
-    assert.equal(operation.getSnapshot().phase, 'failed');
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-test('unknown pending payer transaction stops preparation before signing and can be retried after confirmation', async () => {
-  const f = await fixture({}, true);
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Pending payer');
-    f.fundedSmart(); f.deployed(); f.externalPayerPending(1);
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.match(operation.getSnapshot().error!, /earlier fee-payer transaction must confirm/);
-    assert.equal(f.signatures.length, 0);
-    assert.equal(f.payerSignatures.length, 0);
-    assert.equal(f.submitted.length, 0);
-    await operation.dispose();
-    f.initialEoaNonce(1); f.externalPayerPending(0);
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize', JSON.stringify(operation.getSnapshot()));
-  } finally { await operation?.dispose(); await f.close(); }
-});
-
-for (const sponsored of [false, true]) test(`counted native warm Smart payer phases (${sponsored ? 'sponsored' : 'ordinary'})`, async () => {
-  const f = await fixture({}, true);
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  try {
-    if (sponsored) await f.selectNetwork('zksys-testnet');
-    await f.loadSavedSmartAccount('Counted payer phases');
-    f.fundedSmart(); f.deployed();
-    f.mutateSelectedSmart(account => {
-      account.smartAccount!.isDeployed = true;
-      account.smartAccount!.installedModules = [{ type: 'validator', id: 'ecdsa', address: getConfiguredAuthenticatorAddress(Number(account.smartAccount!.chainId), 'ecdsa'), config: { owners: [f.owner.getCatalogue()!.accounts.find(account => account.id === 'hd:60:0')!.address], threshold: 1 } }];
-    });
-    f.deployed(); f.holdReceipts();
-    if (sponsored) f.gasSponsored();
-    f.calls.length = 0; f.rpcBatches.length = 0;
-    const measure = () => ({ methods: f.calls.length,
-      http: f.calls.length - f.rpcBatches.reduce((sum, batch) => sum + batch.length - 1, 0),
-      chains: f.calls.filter(method => method === 'eth_chainId').length });
-    const delta = (before: ReturnType<typeof measure>) => { const after = measure(); return { methods: after.methods - before.methods, http: after.http - before.http, chains: after.chains - before.chains }; };
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-    const start = measure(); await operation.prepare(); const preparation = delta(start);
-    assert.equal(operation.getSnapshot().phase, 'authorize');
-    const reviewed = measure();
-    await operation.authorize(operation.getSnapshot().revision);
-    const payerMethods = f.calls.slice(reviewed.methods);
-    assert.equal(payerMethods.filter(method => method === 'eth_gasPrice' || method === 'eth_maxPriorityFeePerGas').length, 0);
-    assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-    assert.equal(f.submitted.length, 1);
-    // Includes one early simulation capability check and the exact canonical payer nonce.
-    assert.deepEqual(measure(), { methods: 57, http: sponsored ? 42 : 39, chains: 10 });
-    console.log('NATIVE_PHASE_COUNTS', JSON.stringify({ sponsored, preparation, confirmation: delta(reviewed), total: measure() }));
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-for (const boundary of ['payer-signing', 'payer-persistence'] as const) test(`Smart final admission refuses a larger inner estimate after ${boundary}`, async () => {
-  let afterPersist: (() => void) | undefined;
-  const f = await fixture({ after(kind, sql) {
-    if (kind === 'run' && sql.startsWith('INSERT INTO evm_signed_records')) afterPersist?.();
-  } }, true);
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  let transfers: NativeTransfers | undefined;
-  try {
-    const recipient = '0x2222222222222222222222222222222222222222';
-    await f.loadSavedSmartAccount('Inner gas admission');
-    f.fundedSmart(); f.deployed(); f.holdReceipts();
-    f.mutateSelectedSmart(account => {
-      account.smartAccount!.isDeployed = true;
-      account.smartAccount!.installedModules = [{ type: 'validator', id: 'ecdsa', address: getConfiguredAuthenticatorAddress(Number(account.smartAccount!.chainId), 'ecdsa'), config: { owners: [f.owner.getCatalogue()!.accounts.find(account => account.id === 'hd:60:0')!.address], threshold: 1 } }];
-    });
-    operation = await f.runtime.openSmartAccountSend(recipient, { kind: 'exact', amount: '0.000000000000000009' }, () => undefined, null);
-    await operation.prepare();
-    const prepared = operation.getSnapshot();
-    assert.equal(prepared.phase, 'authorize');
-    if (boundary === 'payer-signing') f.onPayerSignature(f.increaseInnerGas);
-    else f.onNextPayerEstimate(() => { afterPersist = f.increaseInnerGas; });
-    const beforeAdmission = f.calls.length;
-    await operation.authorize(prepared.revision);
-    assert.equal(operation.getSnapshot().phase, 'failed');
-    assert.equal(f.signatures.length, 1);
-    assert.equal(f.payerSignatures.length, 1);
-    assert.equal(f.submitted.length, 0);
-    const admissionCalls = f.calls.slice(beforeAdmission);
-    assert(admissionCalls.includes('eth_simulateV1'));
-    assert.equal(admissionCalls.includes('eth_sendRawTransaction'), false);
-
-    await operation.dispose();
-    operation = undefined;
-    await f.reopen();
-    await f.owner.unlock();
-    const activity = await f.runtime.activity!.load(() => undefined, new AbortController().signal);
-    assert.deepEqual(activity.locals, []);
-    assert.deepEqual(activity.smartAuthorizations?.entries.map(entry => entry.operationHash), [prepared.userOperationHash]);
-    assert.deepEqual(activity.smartAuthorizations?.withOuterOperationHashes, []);
-
-    await f.change({ kind: 'select', id: 'hd:60:0' });
-    transfers = new NativeTransfers(f.owner, () => f.runtime.transfers, { rpc: f.transferRpc });
-    await transfers.prepare(recipient, '0.000000000000000001');
-    assert.equal(transfers.getSnapshot().review?.nonce, String(Transaction.from(f.payerSignatures[0]!).nonce));
-  } finally { transfers?.dispose(); await operation?.dispose(); await f.close(); }
-});
-
-for (const standard of ['ERC20', 'ERC-721', 'ERC-1155'] as const)
-for (const codeBytes of [1, 20 * 1024]) test(`counted native Smart asset payer phases (${standard}, code ${codeBytes})`, async () => {
-  const f = await fixture({}, true);
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  try {
-    await f.loadSavedSmartAccount('Counted asset');
-    const contractAddress = '0x5555555555555555555555555555555555555555';
-    const registry = await f.runtime.tokens!.load(() => undefined);
-    if (standard === 'ERC20') {
-      f.tokenBalance(contractAddress, 9n, 0);
-      await f.runtime.tokens!.add(registry.revision, { contractAddress, name: 'Asset', symbol: 'ASSET', decimals: 0 }, () => undefined);
-    } else {
-      f.nftBalance(contractAddress, standard, 9n);
-      await f.runtime.tokens!.addCollectible!(registry.revision, standard === 'ERC-721'
-        ? { contractAddress, tokenStandard: standard } : { contractAddress, tokenStandard: standard, tokenId: '0' }, () => undefined);
-    }
-    f.fundedSmart(); f.deployed(); f.holdReceipts();
-    f.assetCode(contractAddress, codeBytes);
-    f.mutateSelectedSmart(account => {
-      account.smartAccount!.isDeployed = true;
-      account.smartAccount!.installedModules = [{ type: 'validator', id: 'ecdsa', address: getConfiguredAuthenticatorAddress(Number(account.smartAccount!.chainId), 'ecdsa'), config: { owners: [f.owner.getCatalogue()!.accounts.find(account => account.id === 'hd:60:0')!.address], threshold: 1 } }];
-    });
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', standard === 'ERC20'
-      ? { kind: 'erc20', contractAddress, amount: '1' }
-      : { kind: 'nft', collectible: standard === 'ERC-721'
-        ? { contractAddress, tokenStandard: standard } : { contractAddress, tokenStandard: standard, tokenId: '0' }, tokenId: '0', amountUnits: '1' }, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize', JSON.stringify(operation.getSnapshot()));
-    f.calls.length = 0; f.rpcBatches.length = 0;
-    await operation.authorize(operation.getSnapshot().revision);
-    assert.equal(operation.getSnapshot().phase, 'complete', JSON.stringify(operation.getSnapshot()));
-    assert.equal(f.submitted.length, 1);
-    const counts = { methods: f.calls.length,
-      http: f.calls.length - f.rpcBatches.reduce((sum, batch) => sum + batch.length - 1, 0),
-      chains: f.calls.filter(method => method === 'eth_chainId').length };
-    // The final canonical check is fresh even when this phase already read its parent.
-    assert.deepEqual(counts, { methods: standard === 'ERC20' ? 50 : 53, http: standard === 'ERC20' ? 35 : 41, chains: 8 });
-    console.log('NATIVE_ASSET_CONFIRM_COUNTS', JSON.stringify({ standard, ...counts }));
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-for (const standard of ['ERC20', 'ERC-721', 'ERC-1155'] as const)
-for (const boundary of ['payer-quote', 'payer-signing', 'payer-persistence'] as const)
-test(`deployed Smart ${standard} final admission rejects asset loss during ${boundary}`, async () => {
-  let loseBalance: (() => void) | undefined, changed = false;
-  const f = await fixture({ after(kind, sql) {
-    if (boundary === 'payer-persistence' && kind === 'run' && sql.startsWith('INSERT INTO evm_signed_records') && loseBalance) {
-      loseBalance(); loseBalance = undefined;
-    }
-  } }, true);
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  try {
-    await f.loadSavedSmartAccount('Late asset loss');
-    const contractAddress = '0x5555555555555555555555555555555555555555';
-    const registry = await f.runtime.tokens!.load(() => undefined);
-    if (standard === 'ERC20') {
-      f.tokenBalance(contractAddress, 9n, 0);
-      await f.runtime.tokens!.add(registry.revision, { contractAddress, name: 'Asset', symbol: 'ASSET', decimals: 0 }, () => undefined);
-    } else {
-      f.nftBalance(contractAddress, standard, 9n);
-      await f.runtime.tokens!.addCollectible!(registry.revision, standard === 'ERC-721'
-        ? { contractAddress, tokenStandard: standard } : { contractAddress, tokenStandard: standard, tokenId: '0' }, () => undefined);
-    }
-    f.fundedSmart(); f.deployed(); f.holdReceipts();
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', standard === 'ERC20'
-      ? { kind: 'erc20', contractAddress, amount: '1' }
-      : { kind: 'nft', collectible: standard === 'ERC-721'
-        ? { contractAddress, tokenStandard: standard } : { contractAddress, tokenStandard: standard, tokenId: '0' }, tokenId: '0', amountUnits: '1' }, () => undefined, null);
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize', JSON.stringify(operation.getSnapshot()));
-    const lose = () => {
-      changed = true;
-      if (standard === 'ERC20') f.tokenBalance(contractAddress, 0n, 0);
-      else f.nftBalance(contractAddress, standard, 0n);
-    };
-    if (boundary === 'payer-quote') f.onNextPayerEstimate(lose);
-    else if (boundary === 'payer-signing') f.onPayerSignature(lose);
-    else f.onNextPayerEstimate(() => { loseBalance = lose; });
-    await operation.authorize(operation.getSnapshot().revision);
-    assert(changed);
-    assert.equal(f.payerSignatures.length, boundary === 'payer-quote' ? 0 : 1);
-    assert.equal(f.submitted.length, 0);
-    assert.equal(operation.getSnapshot().phase, 'failed', JSON.stringify(operation.getSnapshot()));
-    await assertRetainedSmartSendRecords(f, boundary === 'payer-quote' ? 0 : 1);
-  } finally { operation?.dispose(); await f.close(); }
+  } finally { transfers.dispose(); await f.close(); }
 });
 
 for (const standard of ['native', 'ERC20', 'ERC-721', 'ERC-1155'] as const)
@@ -6766,50 +3317,9 @@ for (const codeBytes of standard === 'native' ? [1] : [1, 20 * 1024]) test(`coun
   } finally { transfers.dispose(); await f.close(); }
 });
 
-
-for (const boundary of ['prepare', 'owner-signing', 'after-owner-signing', 'payer-quote', 'payer-signing', 'payer-persistence'] as const)
-test(`Smart ERC20 reviewed precision rejects changes at ${boundary}`, async () => {
-  let changePrecision: (() => void) | undefined;
-  const f = await fixture({ after(kind, sql) {
-    if (boundary === 'payer-persistence' && kind === 'run' && sql.startsWith('INSERT INTO evm_signed_records') && changePrecision) {
-      changePrecision(); changePrecision = undefined;
-    }
-  } }, true);
-  let operation: Awaited<ReturnType<KeyringRuntime['openSmartAccountSend']>> | undefined;
-  try {
-    await f.loadSavedSmartAccount('Precision admission');
-    const token = { contractAddress: '0x5555555555555555555555555555555555555555', name: 'Token', symbol: 'TKN', decimals: 0 };
-    f.tokenBalance(token.contractAddress, 9n, 0);
-    const registry = await f.runtime.tokens!.load(() => undefined);
-    await f.runtime.tokens!.add(registry.revision, token, () => undefined);
-    f.fundedSmart(); f.deployed(); f.holdReceipts();
-    operation = await f.runtime.openSmartAccountSend('0x2222222222222222222222222222222222222222', { kind: 'erc20', contractAddress: token.contractAddress, amount: '1' }, () => undefined, null);
-    const change = () => f.tokenBalance(token.contractAddress, 9n, 18);
-    if (boundary === 'prepare') change();
-    await operation.prepare();
-    if (boundary !== 'prepare') {
-      assert.equal(operation.getSnapshot().phase, 'authorize');
-      if (boundary === 'owner-signing') change();
-      if (boundary === 'after-owner-signing') f.onSignature(change);
-      if (boundary === 'payer-quote') f.onNextPayerEstimate(change);
-      if (boundary === 'payer-signing') f.onPayerSignature(change);
-      if (boundary === 'payer-persistence') f.onNextPayerEstimate(() => { changePrecision = change; });
-      await operation.authorize(operation.getSnapshot().revision);
-    }
-    assert.equal(operation.getSnapshot().phase, 'failed', JSON.stringify(operation.getSnapshot()));
-    assert.equal(f.submitted.length, 0);
-    assert.equal(f.signatures.length, boundary === 'prepare' || boundary === 'owner-signing' ? 0 : 1);
-    if (boundary === 'payer-signing' || boundary === 'payer-persistence') {
-      assert.equal(f.payerSignatures.length, 1);
-      await assertRetainedSmartSendRecords(f, 1);
-    }
-  } finally { operation?.dispose(); await f.close(); }
-});
-
-test('Smart approval display observes a repeated token contract once per request', async () => {
+test('retired Smart batch approvals stop before token metadata RPC or signer access', async () => {
   const f = await fixture({}, true);
   let approval: ReturnType<typeof createDappSigningApproval> | undefined;
-  let operation: NativeSmartAccountOperation | undefined;
   try {
     await f.loadSavedSmartAccount('Repeated display metadata');
     const contract = '0x' + '66'.repeat(20);
@@ -6824,53 +3334,16 @@ test('Smart approval display observes a repeated token contract once per request
     const calls = [{ to: contract, data: '0x12345678', value: '0x0' },
       { to: contract, data: abi.encodeFunctionData('approve', ['0x' + '22'.repeat(20), 7]), value: '0x0' },
       { to: contract, data: abi.encodeFunctionData('transfer', ['0x' + '33'.repeat(20), 8]), value: '0x0' }];
+    const reads = f.credentialReads;
     f.calls.length = 0; f.rpcBatches.length = 0;
-    const prepared = await host.prepareCalls({ handoff: nonSuiteSigningHandoff, accountId: selected.id, networkId: 'syscoin-nevm', calls: { version: '2.0.0', from: selected.address, chainId: '0x39', atomicRequired: true, calls }, origin, bundleId, reservationId, approval }, () => undefined, null);
-    operation = prepared.operation;
-    assert.equal(f.calls.filter(method => method === 'eth_getCode').length, 1);
-    assert.equal(f.calls.filter(method => method === 'eth_chainId').length, 2);
-    assert.equal(f.calls.length, 11);
-    assert.equal(f.calls.length - f.rpcBatches.reduce((total, batch) => total + batch.length - 1, 0), 5);
-    assert.equal(prepared.batchApprovals?.[0], null);
-    assert.equal(prepared.batchApprovals?.[1]?.amountUnits, '7');
-    assert.equal(prepared.batchAssetTransfers?.[2]?.items[0]?.units, '8');
+    await assert.rejects(host.prepareCalls({
+      handoff: nonSuiteSigningHandoff, accountId: selected.id, networkId: 'syscoin-nevm',
+      calls: { version: '2.0.0', from: selected.address, chainId: '0x39', atomicRequired: true, calls },
+      origin, bundleId, reservationId, approval,
+    }, () => undefined, null), { code: 'NOT_READY' });
+    assert.equal(f.calls.length, 0);
+    assert.equal(f.rpcBatches.length, 0);
+    assert.equal(f.credentialReads, reads);
     assert.equal(f.submitted.length, 0);
-    operation.dispose();
-    f.calls.length = 0; f.rpcBatches.length = 0;
-    const repeated = await host.prepareCalls({ handoff: nonSuiteSigningHandoff, accountId: selected.id, networkId: 'syscoin-nevm', calls: { version: '2.0.0', from: selected.address, chainId: '0x39', atomicRequired: true, calls }, origin, bundleId, reservationId, approval }, () => undefined, null);
-    operation = repeated.operation;
-    assert.equal(f.calls.length, 11, 'a subsequent request must reobserve its own metadata');
-    assert.equal(f.calls.filter(method => method === 'eth_chainId').length, 2);
-  } finally { operation?.dispose(); approval?.dispose(); await f.close(); }
-});
-
-for (const count of [1, 10, 20]) test(`Smart ERC20 batch classification groups ${count} independent contracts`, async () => {
-  const f = await fixture({}, true);
-  let approval: ReturnType<typeof createDappSigningApproval> | undefined;
-  let operation: NativeSmartAccountOperation | undefined;
-  try {
-    await f.loadSavedSmartAccount('Counted asset batch');
-    f.fundedSmart(); f.deployed(); f.holdReceipts();
-    f.mutateSelectedSmart(account => {
-      account.smartAccount!.isDeployed = true;
-      account.smartAccount!.installedModules = [{ type: 'validator', id: 'ecdsa', address: getConfiguredAuthenticatorAddress(57, 'ecdsa'), config: { owners: [f.owner.getCatalogue()!.accounts.find(account => account.id === 'hd:60:0')!.address], threshold: 1 } }];
-    });
-    const contracts = Array.from({ length: count }, (_, i) => '0x' + (100 + i).toString(16).padStart(40, '0'));
-    contracts.forEach(contract => f.tokenBalance(contract, 9n, 18));
-    const host = await f.runtime.openConnectionHost(), selected = host.context().accounts.find(account => account.type === 'SmartAccount')!;
-    const origin = 'https://batch.example', bundleId = '0x0102', reservationId = 'reserved';
-    const grant = { accountId: selected.index, accountType: selected.type as import('../../../source/types/network.ts').KeyringAccountType, chain: 'ethereum' as import('../../../source/types/network.ts').INetworkType, chainId: 57, host: origin, date: 1 };
-    approval = createDappSigningApproval({ readScope: () => ({ account: { id: selected.index, type: selected.type, address: selected.address, xpub: selected.xpub }, grant, network: host.context().network, isBitcoinBased: false, sessionGeneration: host.sessionGeneration() }), subscribe: changed => f.owner.subscribe(() => changed()) });
-    assert.equal(await host.calls.reserveSendCallsBundle(origin, bundleId, { atomic: true, smartAccount: true, chainId: 57 }, reservationId, selected.address), true);
-    const calls = contracts.map(to => ({ to, value: '0x0', data: new Interface(['function transfer(address,uint256)']).encodeFunctionData('transfer', ['0x2222222222222222222222222222222222222222', 1]) }));
-    const prepared = await host.prepareCalls({ handoff: nonSuiteSigningHandoff, accountId: selected.id, networkId: 'syscoin-nevm', calls: { version: '2.0.0', from: selected.address, chainId: '0x39', atomicRequired: true, calls }, origin, bundleId, reservationId, approval }, () => undefined, null);
-    operation = prepared.operation;
-    f.calls.length = 0; f.rpcBatches.length = 0;
-    await operation.prepare();
-    assert.equal(operation.getSnapshot().phase, 'authorize', JSON.stringify(operation.getSnapshot()));
-    const classification = f.rpcBatches.filter(batch => batch.length === count * 2 && batch.every(method => method === 'eth_call'));
-    assert.equal(classification.length, 1, JSON.stringify(f.rpcBatches));
-    const counts = { methods: f.calls.length, http: f.calls.length - f.rpcBatches.reduce((sum, batch) => sum + batch.length - 1, 0) };
-    console.log('SMART_BATCH_CLASSIFICATION_COUNTS', JSON.stringify({ count, ...counts }));
-  } finally { operation?.dispose(); approval?.dispose(); await f.close(); }
+  } finally { approval?.dispose(); await f.close(); }
 });

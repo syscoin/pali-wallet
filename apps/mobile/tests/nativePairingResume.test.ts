@@ -782,28 +782,28 @@ for (const deployed of [false, true]) test(`Smart account history stays readable
   } finally { f.dispose(); }
 });
 
-test('controlled Smart accounts expose the existing guardian-status tool through the actual wallet Tools branch', async () => {
+test('saved Smart accounts expose Guardian status and alerts without the retired policy editor', async () => {
   const f = await mounted(true, true);
-  f.showTools();
-  const tools = find(f.render(), (node) => node.type === 'RealTools');
-  assert.ok(tools?.props.guardianRecovery);
-  assert.equal(tools.props.guardianRecovery.address, '0x' + '11'.repeat(20));
-  await tools.props.guardianRecovery.read(new AbortController().signal, () => undefined);
-  assert.equal(f.guardianReads(), 1);
-  assert.equal(tools.props.guardianRecovery.manage.chainId, 57);
-  await tools.props.guardianRecovery.recovery.openRecoveryAlerts();
-  assert.deepEqual(f.openedLinks(), [PALI_RECOVERY_ALERTS_URL]);
-  const draft = { action: 'set', guardian: '0x' + '55'.repeat(20), delaySeconds: 259200, acknowledgedPendingOperationId: null };
-  await tools.props.guardianRecovery.manage.open(draft, new AbortController().signal, () => undefined, privateAuthentication.createNativePrivateAuthenticationScope());
-  assert.equal(f.guardianOpens(), 1);
-  f.ready();
-  await assert.rejects(tools.props.guardianRecovery.read(new AbortController().signal, () => undefined), /CANCELLED/);
-  assert.equal(f.guardianReads(), 1);
-  await assert.rejects(tools.props.guardianRecovery.manage.open(draft, new AbortController().signal, () => undefined, privateAuthentication.createNativePrivateAuthenticationScope()), /CANCELLED/);
-  assert.equal(f.guardianOpens(), 1);
-  await assert.rejects(tools.props.guardianRecovery.recovery.openRecoveryAlerts(), /CANCELLED/);
-  assert.equal(f.openedLinks().length, 1);
-  f.dispose();
+  try {
+    f.showTools();
+    const tools = find(f.render(), (node) => node.type === 'RealTools');
+    const guardian = tools?.props.guardianRecovery;
+    assert.ok(guardian);
+    assert.equal(guardian.address, '0x' + '11'.repeat(20));
+    assert.equal(guardian.manage, undefined);
+    assert.equal(guardian.recovery.chainId, 57);
+    assert.equal(guardian.recovery.readOnly, true);
+    await guardian.read(new AbortController().signal, () => undefined);
+    assert.equal(f.guardianReads(), 1);
+    await guardian.recovery.openRecoveryAlerts();
+    assert.deepEqual(f.openedLinks(), [PALI_RECOVERY_ALERTS_URL]);
+    f.ready();
+    await assert.rejects(guardian.read(new AbortController().signal, () => undefined), /CANCELLED/);
+    assert.equal(f.guardianReads(), 1);
+    await assert.rejects(guardian.recovery.openRecoveryAlerts(), /CANCELLED/);
+    assert.equal(f.openedLinks().length, 1);
+    assert.equal(f.guardianOpens(), 0);
+  } finally { f.dispose(); }
 });
 
 test('ordinary controlled EOAs do not gain a guardian-status entry', async () => {
