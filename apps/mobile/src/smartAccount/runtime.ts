@@ -205,9 +205,7 @@ export function createNativeSmartOperation(
   let issued: PreparedSmartAccountOperation | undefined;
   let payerBudget: SmartAccountPayerBudget & Readonly<{ address: string }> | undefined;
   let observedAt: SmartAccountAuthorizationBlock | undefined;
-  let authorization: SmartAccountAuthorizationReceipt | undefined;
   let pending: SmartAccountPendingState;
-  const contextId = 'native-smart-account-operation';
   let policySignal: AbortSignal;
   const check = () => assertSynchronousEvmFeeGuard(ports.assertCurrent);
   const pendingRecords = cancellation ? smartAccountCancellationPendingRecords(ports.pendingRecords,cancellation,check) : ports.pendingRecords;
@@ -616,7 +614,6 @@ export function createNativeSmartOperation(
         proofCurrent();
         const retained = resolveSmartAccountAuthorization(receipt,{chainId,payer:prepared.gasPayer.address,userOperation},proofCurrent);
         assertSmartAccountAuthorizationReceipt(receipt,{chainId,payer:prepared.gasPayer.address,userOperation:retained},proofCurrent);
-        authorization=receipt;
         pending=pending.withAuthorization(receipt);
         return {...signed,signature:retained.signature};
       },proposal?{compositePossession:true}:undefined);
