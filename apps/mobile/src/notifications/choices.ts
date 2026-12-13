@@ -12,7 +12,7 @@ export type NotificationChoice = Readonly<{
 
 /** Reuses saved public identities; never derives an account or changes selection. */
 export function nativeNotificationChoices(snapshot: NativeMonitoringSnapshot): readonly NotificationChoice[] {
-  return Object.freeze(snapshot.accounts.flatMap(({ account, identifier, isAccount, kind, chainId }) => {
+  return Object.freeze(snapshot.accounts.flatMap(({ account, identifier, isAccount, paymentWatchPages, kind, chainId }) => {
     if (!account.address) return [];
     const networks = kind === 'utxo'
       ? snapshot.utxoNetworks.filter(network => network.chainId === chainId && network.slip44 === account.slip44)
@@ -24,7 +24,7 @@ export function nativeNotificationChoices(snapshot: NativeMonitoringSnapshot): r
       scope: Object.freeze({ id: `native:${account.id}:${network.id}`, accountId: account.id,
         accountType: account.type, accountAddress: account.address,
         network: network.kind === 'utxo' ? utxoRegistrationData(network) : network,
-        ...(kind === 'utxo' ? { identifier, isAccount } : { guardian: account.type === 'SmartAccount' }),
+        ...(kind === 'utxo' ? { identifier, isAccount, ...(paymentWatchPages && { paymentWatchPages }) } : { guardian: account.type === 'SmartAccount' }),
       }),
     }));
   }));

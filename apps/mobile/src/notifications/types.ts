@@ -10,6 +10,7 @@ export type NativeNotificationScope = Readonly<{
   accountAddress: string;
   network: NativeNetworkRegistration | UtxoRegistration;
   identifier?: string;
+  paymentWatchPages?: readonly string[];
   isAccount?: boolean;
   guardian?: boolean;
 }>;

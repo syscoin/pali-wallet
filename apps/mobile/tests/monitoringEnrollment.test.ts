@@ -3,6 +3,7 @@ import test from 'node:test';
 import { NativeWalletCatalogue, WALLET_CATALOGUE_KEY } from '../src/custody/walletCatalogue.ts';
 import { getNativeNetwork } from '../src/custody/networkContext.ts';
 import { getUtxoNetwork, getUtxoSdkNetwork } from '../src/core/utxoNetworks.ts';
+import { parseUtxoPublicIdentifier } from '../src/core/utxoIdentifier.ts';
 import { createPublicAccountStorage, PUBLIC_ACCOUNTS_KEY } from '../src/core/publicAccountStorage.ts';
 import { WatchOnlyAuthority } from '../src/core/watchOnlyAuthority.ts';
 import { nativeNotificationChoices, watchNotificationChoices } from '../src/notifications/choices.ts';
@@ -87,6 +88,22 @@ test('monitoring projects every saved group without derivation or writes, preser
     for (const group of before.groups) for (const type of Object.values(group.accounts)) for (const account of Object.values(type))
       if (account.xprv) assert(!encoded.includes(account.xprv), 'encrypted key material stays within custody');
     assert(Object.isFrozen(monitoring) && Object.isFrozen(monitoring.accounts) && monitoring.accounts.every(Object.isFrozen));
+
+    const network = getUtxoNetwork('syscoin');
+    const xpub = `p2mrw1:${network.genesisHash}:0:0:${'11'.repeat(32)}:${'22'.repeat(32)}`;
+    const page = `p2mrw1:${network.genesisHash}:1:1:${'33'.repeat(32)}:${'44'.repeat(32)}`;
+    const saved = structuredClone(record);
+    Object.assign(saved.groups.find(group => group.key === '57')!.accounts.HDAccount[0]!, {
+      paymentProfile: 'p2mr-hd-v1', address: parseUtxoPublicIdentifier(xpub, network).address, xpub, paymentWatchPages: [page],
+    });
+    const issued = new NativeWalletCatalogue({ ...storage, async get() { return saved; } });
+    await issued.reconcile({ walletFingerprint: binding, ...fixture.identity }, current);
+    const alerts = nativeNotificationChoices(issued.getMonitoringSnapshot()!);
+    const payment = alerts.find(choice => choice.scope.accountId === 'hd:57:0')!.scope;
+    assert.equal(payment.identifier, xpub);
+    assert.deepEqual(payment.paymentWatchPages, [page]);
+    assert(Object.isFrozen(payment.paymentWatchPages));
+    assert(alerts.every(({ scope }) => scope === payment || scope.paymentWatchPages === undefined));
   } finally { await fixture.close(); }
 });
 

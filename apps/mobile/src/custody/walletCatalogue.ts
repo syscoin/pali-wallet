@@ -3,7 +3,7 @@ import { isP2MRPaymentRegistration, p2mrPaymentNetwork } from '../../../../sourc
 import { assertSupportedSyscoinNetwork } from '../../../../source/shared/syscoinNetworkPolicy.ts';
 import { getAddress } from 'ethers/address';
 import { computeAddress } from 'ethers/transaction';
-import { parseUtxoPublicIdentifier } from '../core/utxoIdentifier.ts';
+import { matchesUtxoHistoryAccount, parseUtxoPublicIdentifier } from '../core/utxoIdentifier.ts';
 import { normalizeUtxoAddress } from '../core/utxoAddresses.ts';
 import { findUtxoNetwork, getUtxoSdkNetwork, isCustomUtxoNetworkId, mergeUtxoNetworks, projectUtxoRegistration, supportsUtxoSoftwareCustody, UTXO_NETWORKS, utxoRegistrationData,
   type UtxoNetwork, type UtxoRegistration } from '../core/utxoNetworks.ts';
@@ -80,7 +80,8 @@ export type NativeWalletCatalogueSnapshot = Readonly<{
 /** Public identifiers for explicitly enrolled activity monitoring; never key material. */
 export type NativeMonitoringSnapshot = Readonly<{
   revision: number;
-  accounts: readonly Readonly<{ account: NativeCatalogueAccount; identifier: string; isAccount: boolean; kind: 'evm' | 'utxo'; chainId: number }>[];
+  accounts: readonly Readonly<{ account: NativeCatalogueAccount; identifier: string; isAccount: boolean;
+    paymentWatchPages?: readonly string[]; kind: 'evm' | 'utxo'; chainId: number }>[];
   networks: readonly NativeNetworkRegistration[];
   utxoNetworks: readonly UtxoNetwork[];
 }>;
@@ -749,13 +750,19 @@ export class NativeWalletCatalogue {
   }
   getMonitoringSnapshot(): NativeMonitoringSnapshot | null {
     if (!this.record || this.uncertain) return null;
+    const utxoNetworks = catalogueUtxoNetworks(this.record.networks);
     return Object.freeze({ revision: this.record.revision,
-      networks: Object.freeze(catalogueEvmNetworks(this.record)),
-      utxoNetworks: catalogueUtxoNetworks(this.record.networks),
+      networks: Object.freeze(catalogueEvmNetworks(this.record)), utxoNetworks,
       accounts: Object.freeze(this.record.groups.flatMap(group => publicAccounts(group).map(account => {
         const original = group.accounts[account.type][account.index]!;
         const utxo = group.activeNetwork.kind === 'syscoin';
+        const pages = utxo && original.paymentProfile === 'p2mr-hd-v1' ? original.paymentWatchPages : undefined;
+        if (pages?.length) {
+          const network = utxoNetworks.find(item => item.chainId === group.activeNetwork.chainId && item.slip44 === account.slip44);
+          if (!network || !Array.isArray(pages) || !matchesUtxoHistoryAccount(original.xpub, network, account.address, pages)) return invalid();
+        }
         return Object.freeze({ account, identifier: utxo ? original.xpub : account.address,
+          ...(pages?.length && { paymentWatchPages: Object.freeze([...pages]) }),
           isAccount: utxo && original.xpub !== original.address,
           kind: utxo ? 'utxo' as const : 'evm' as const, chainId: group.activeNetwork.chainId });
       }))),

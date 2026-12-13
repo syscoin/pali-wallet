@@ -32,7 +32,7 @@ test('notification coverage matches the exact registered explorer and explicitly
   assert.deepEqual(notificationCapabilities({ ...scope(), network: getUtxoNetwork('bitcoin') }), { transactions: true, guardian: false });
 });
 
-test('P2MR alerts retain the account window and reject a window from a different account', () => {
+test('P2MR alerts read saved public windows after a storage round trip', async t => {
   const network = getUtxoNetwork('syscoin');
   const identifier = `p2mrw1:${network.genesisHash}:0:0:${'11'.repeat(32)}:${'22'.repeat(32)}`;
   const { address } = parseUtxoPublicIdentifier(identifier, network);
@@ -40,6 +40,35 @@ test('P2MR alerts retain the account window and reject a window from a different
     network: utxoRegistrationData(network), identifier, isAccount: true };
   assert.equal(normalizeNotificationScope(enrollment).identifier, identifier);
   assert.throws(() => normalizeNotificationScope({ ...enrollment, identifier: identifier.replace('11'.repeat(32), '33'.repeat(32)) }));
+  const page = `p2mrw1:${network.genesisHash}:1:1:${'33'.repeat(32)}:${'44'.repeat(32)}`;
+  const pages = [page];
+  const enrolled = normalizeNotificationScope({ ...enrollment, paymentWatchPages: pages });
+  pages.length = 0;
+  const saved = normalizeNotificationScope(JSON.parse(JSON.stringify(enrolled)));
+  assert.deepEqual(saved.paymentWatchPages, [page]);
+  assert(Object.isFrozen(saved.paymentWatchPages));
+  assert.throws(() => normalizeNotificationScope({ ...saved, paymentWatchPages: [page.replace(network.genesisHash, '00'.repeat(32))] }));
+  assert.throws(() => normalizeNotificationScope({ ...saved, paymentWatchPages: ['not a public window'] }));
+  assert.throws(() => normalizeNotificationScope({ ...saved, isAccount: false, identifier: address }));
+  assert.throws(() => normalizeNotificationScope({ ...scope(), paymentWatchPages: [page] }));
+
+  const calls: string[] = [], txid = 'ab'.repeat(32);
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const path = new URL(url).pathname;
+    if (path === '/api/v2/') return Response.json({ blockbook: { coin: network.blockbookCoin, network: network.symbol,
+      decimals: 8, initialSync: false, inSync: true, inSyncMempool: true, bestHeight: 200 }, backend: { chain: 'main' } });
+    if (path === '/api/v2/block-index/0') return Response.json({ blockHash: network.genesisHash });
+    assert(path.startsWith('/api/v2/xpub/'));
+    const descriptor = decodeURIComponent(path.split('/').at(-1)!);
+    calls.push(descriptor);
+    const transactions = descriptor === page ? [{ txid, blockHeight: 200, blockHash: 'cd'.repeat(32), confirmations: 1,
+      blockTime: 1700000000, addressValueIn: '0', addressValueOut: '50', valueIn: '51', value: '50', fees: '1' }] : [];
+    return Response.json({ address: descriptor, txs: transactions.length, unconfirmedTxs: 0, page: 1,
+      totalPages: 1, itemsOnPage: 20, transactions });
+  });
+  const result = await createNotificationReader()(saved, null, new AbortController().signal, () => {});
+  assert.deepEqual(calls, [identifier, page]);
+  assert.deepEqual(result.transactions.map(row => 'txid' in row && row.txid), [txid]);
 });
 
 test('a network without transaction coverage cannot turn a resolved absent guardian read into success', async t => {
