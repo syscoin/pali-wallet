@@ -49,6 +49,7 @@ export type NativeGuardianRecoveryTool = NativeGuardianRecoveryChoices & {
   chainId: number;
   currency: string;
   hasIntent: boolean;
+  readOnly: boolean;
   open(
     draft: NativeGuardianRecoveryDraft,
     signal: AbortSignal,
@@ -150,7 +151,8 @@ export function NativeGuardianRecovery({
       const current = owner.current;
       if (
         draft.kind === 'start' &&
-        (!policySupported ||
+        (port.readOnly ||
+          !policySupported ||
           !port.guardians.some(
             (account) =>
               account.id === draft.guardianId &&
@@ -289,6 +291,7 @@ export function NativeGuardianRecovery({
       <NativeGuardianRecoveryView
         controller={controller}
         address={address}
+        readOnly={port.readOnly}
         chainId={port.chainId}
         currency={port.currency}
         networkLabel={networkLabel}
@@ -302,7 +305,7 @@ export function NativeGuardianRecovery({
       <Screen
         footer={
           <>
-            {!port.hasIntent && (
+            {!port.readOnly && !port.hasIntent && (
               <Button
                 title={t('mobile.recoveryStatusViews.guardian.reviewRecovery')}
                 disabled={
@@ -514,6 +517,7 @@ function AccountChoice({
 
 export function NativeGuardianRecoveryView({
   controller,
+  readOnly,
   address,
   chainId,
   currency,
@@ -523,6 +527,7 @@ export function NativeGuardianRecoveryView({
   onBack,
 }: {
   controller: NativeGuardianRecoveryController;
+  readOnly: boolean;
   address: string;
   chainId: number;
   currency: string;
@@ -567,6 +572,8 @@ export function NativeGuardianRecoveryView({
     ? guardianRecoveryTerminalNotice(state.terminalReason)
     : null;
   const pending = state.phase === 'preparing' || state.phase === 'submitting';
+  const canAuthorize = !readOnly && (state.phase === 'authorize' || state.phase === 'ready');
+  const showReview = !readOnly && state.phase === 'review' && !!state.feeReview;
   const observedOperation = state.observation?.knownOperation;
   const recoveryTiming = observedOperation &&
     (observedOperation.status === 'pending' || observedOperation.status === 'ready')
@@ -580,7 +587,7 @@ export function NativeGuardianRecoveryView({
       <Screen
         footer={
           <>
-            {(state.phase === 'authorize' || state.phase === 'ready') && (
+            {canAuthorize && (
               <Button
                 title={
                   state.action === 'finalize'
@@ -590,7 +597,7 @@ export function NativeGuardianRecoveryView({
                 onPress={() => void act(() => controller.review())}
               />
             )}
-            {state.phase === 'review' && state.feeReview && (
+            {showReview && (
               <Button
                 title={
                   state.action === 'finalize'
@@ -656,7 +663,7 @@ export function NativeGuardianRecoveryView({
             tone="amber"
           />
         )}
-        {(state.phase === 'authorize' || state.phase === 'ready') && (
+        {canAuthorize && (
           <>
             <Notice
               title={
@@ -672,7 +679,7 @@ export function NativeGuardianRecoveryView({
             />
           </>
         )}
-        {state.phase === 'review' && state.feeReview && (
+        {showReview && (
             <Notice
               title={
                 state.action === 'finalize'
@@ -713,7 +720,7 @@ export function NativeGuardianRecoveryView({
           )}
           <Text style={s.label}>{t('mobile.recoveryStatusViews.guardian.smartAccountChainID')}{' '}{chainId}</Text>
         </Card>
-        {state.phase === 'review' && state.feeReview && (
+        {showReview && (
           <>
             <Card style={s.card}>
               <Text style={s.label}>{t('mobile.infrastructure.feePayer')}</Text>

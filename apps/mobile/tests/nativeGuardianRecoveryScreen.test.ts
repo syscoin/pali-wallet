@@ -431,6 +431,9 @@ test('saved review and Activity use the captured payer while proofs and submissi
     assert(intentIndex >= 0 && intentIndex < identityIndex, 'Recovery intent precedes exact account identities');
     assert.match(text(initial), /ready after 3 days/);
     assert(!initial.some(element => element.type === 'Button' && element.props.title === 'Clear local recovery tracking'));
+    const saved = screenElements(fixture.render({ ...props, readOnly: true }));
+    assert(text(saved).includes(guardian.address));
+    assert(!saved.some(element => element.props.title === 'Authorize recovery'));
     assert.equal(preparations, 0);
     assert.equal(submissions, 0);
     button(render(), 'Authorize recovery').props.onPress();
@@ -447,7 +450,8 @@ test('saved review and Activity use the captured payer while proofs and submissi
       )
     );
     assert(text(feeReview).includes(payer.address));
-    button(feeReview, 'Confirm schedule').props.onPress();
+    assert(!screenElements(fixture.render({ ...props, readOnly: true })).some(element => element.props.title === 'Confirm schedule'));
+    button(render(), 'Confirm schedule').props.onPress();
     await tick();
     assert.equal(submissions, 1);
     button(render(), 'View saved transaction').props.onPress();

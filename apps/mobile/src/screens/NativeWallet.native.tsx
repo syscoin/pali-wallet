@@ -62,7 +62,7 @@ import { formatBaseUnits } from '../core/amounts';
 import { NativeCustodyFeedback } from './NativeCustodyFeedback';
 import { NativeNetworks } from './NativeNetworks';
 import { createNativeNetworkView, type NativeNetworkView } from '../custody/networkView';
-import { getNativeNetwork, getNativeSendContext, legacyEvmWalletEnabled, type EvmNetworkId } from '../custody/networkContext';
+import { getNativeNetwork, getNativeSendContext, legacyEvmWalletEnabled, nativeSigningEnabled, type EvmNetworkId } from '../custody/networkContext';
 import { NativeAccounts } from './NativeAccounts';
 import { NativeLedger } from './NativeLedger';
 import { NativeTrezor, NativeTrezorResumeNotice } from './NativeTrezor';
@@ -424,10 +424,12 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   const consumeActivityTarget = useCallback(() => {
     setTransactionActivity(current => current === activityTarget ? null : current);
   }, [activityTarget]);
+  const guardianSigning = selectedAccountType === 'SmartAccount' && snapshot.account &&
+    nativeSigningEnabled(snapshot.account.network, catalogue?.networks);
   const guardianRecovery = selectedAccountType === 'SmartAccount' && snapshot.account && readGuardianRecovery && guardianContext ? {
     scope: `${guardianEpoch}:${guardianContext}`,
     address: snapshot.account.address,
-    manage: openGuardianPolicy && inspectGuardianRemoval ? {
+    manage: guardianSigning && openGuardianPolicy && inspectGuardianRemoval ? {
       ledgerConnection: ledgerConnection ?? undefined,
       chainId: Number(getNativeNetwork(snapshot.account.network, catalogue?.networks).chainId),
       inspectRemoval: (signal: AbortSignal, assertView: () => void) => inspectGuardianRemoval(signal, () => {
@@ -450,6 +452,8 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
           throw new Error('CANCELLED');
         await Linking.openURL(PALI_RECOVERY_ALERTS_URL);
       },
+      // Saved recovery records still support status, alerts and local cleanup.
+      readOnly: !guardianSigning,
       hasIntent: guardianRecoveryController.hasIntent(),
       onActivity: (payerId: string, chainId: number, hash: string) => openRecoveryActivity(payerId, chainId, hash),
       open: (draft: Parameters<Controllers['guardianRecovery']['open']>[0], signal: AbortSignal, assertView: () => void, authentication: NativePrivateAuthenticationScope) => guardianRecoveryController.open(draft, signal, () => {
