@@ -14,7 +14,7 @@ import { activityRowKey, activityRowTimestamp, findActivityRow, NativeActivity, 
 import { ActivityExplorerReader } from '../src/activity/explorerReader.ts';
 import { activityAssetIcon } from '../src/activity/assetIcon.ts';
 import { getEvmTransactionDisplayInfo, type EvmDisplayTokenMetadata } from '../../../source/shared/evmTransactionDisplay.ts';
-import { EVM_TRANSACTION_HISTORY_SOURCE, mapEvmExplorerTokenTransfer, mapEvmExplorerTransaction } from '../../../source/shared/evmHistory.ts';
+import * as evmHistory from '../../../source/shared/evmHistory.ts';
 import { activityRowDirection, matchesActivityView, zeroOnlyActivity } from '../src/activity/activityFiltering.ts';
 import { observeEvmTransaction } from '../../../source/shared/evmTransactionObservation.ts';
 
@@ -152,7 +152,7 @@ function fixture(initialHash?: string, held = false, props: Record<string, unkno
     '../activity/nativeActivity': { activityRowKey, activityRowTimestamp, findActivityRow },
     '../activity/assetIcon': { activityAssetIcon },
     '../../../../source/shared/erc20': { formatTokenUnits: () => '0' },
-    '../../../../source/shared/evmHistory': { EVM_TRANSACTION_HISTORY_SOURCE },
+    '../../../../source/shared/evmHistory': evmHistory,
     '../activity/activityFiltering': {
       activityRowDirection, matchesActivityView, zeroOnlyActivity,
     },
@@ -304,7 +304,7 @@ test('native-to-token swaps retain the displayed ETH debit and Received filterin
 test('an already loaded indexed transaction opens without waiting for saved inventory', async () => {
   const owner = '0x' + '22'.repeat(20);
   const scope = createActivityScope('a'.repeat(64), 'hd:60:0', owner, 'ethereum');
-  const indexed = mapEvmExplorerTransaction({ hash, from: owner, to: '0x' + '33'.repeat(20), value: '1',
+  const indexed = evmHistory.mapEvmExplorerTransaction({ hash, from: owner, to: '0x' + '33'.repeat(20), value: '1',
     blockNumber: '123', timeStamp: '1700000000', nonce: '0', isError: '0', input: '0x' }, 1);
   let savedReads = 0, detailReads = 0;
   const held = new Promise<never>(() => {});
@@ -349,7 +349,7 @@ test('a pending Activity arrival cannot replace manually opened details', async 
 test('a watch notification opens when its transaction arrives on the first explorer page', async () => {
   const owner = '0x' + '22'.repeat(20);
   const scope = createActivityScope('a'.repeat(64), 'hd:60:0', owner, 'ethereum');
-  const indexed = mapEvmExplorerTransaction({ hash, from: '0x' + '33'.repeat(20), to: owner, value: '1',
+  const indexed = evmHistory.mapEvmExplorerTransaction({ hash, from: '0x' + '33'.repeat(20), to: owner, value: '1',
     blockNumber: '123', timeStamp: '1700000000', nonce: '0', isError: '0', input: '0x' }, 1);
   const entered = Promise.withResolvers<void>(), page = Promise.withResolvers<void>();
   const runtime: NativeActivityRuntime = {
@@ -484,12 +484,29 @@ test('common Activity accessibility labels retain localized direction with visib
   }
 });
 
+test('a Frame without a unique target leaves the recipient unavailable in Activity details', async () => {
+  for (const chainId of [5757, 57057, 1]) {
+    const indexed = evmHistory.mapEvmExplorerTransaction({ hash, from: '0x' + '22'.repeat(20), to: '', type: '6',
+      blockNumber: '123', timeStamp: '1700000000', nonce: '0', isError: '0', value: '0', input: '0x' }, chainId);
+    const row = { hash, indexed, indexedStatus: 'confirmed', checking: false, unavailable: false };
+    const f = fixture();
+    try {
+      f.rows([row]);
+      const list = all(f.render()).find(node => node.type === 'FlatList'); assert(list);
+      list.props.renderItem({ item: row, index: 0 }).props.onPress(); await settle();
+      const detail = all(f.render()).find(node => node.type === 'TransactionDetailLayout'); assert(detail);
+      const to = detail.props.rows.find((item: { label: string }) => item.label === englishI18n.t('send.to'));
+      assert.equal(to.value, englishI18n.t(chainId === 1 ? 'transactions.replay.creation' : 'mobile.activityViews.nativeActivity.notAvailable'));
+    } finally { f.dispose(); }
+  }
+});
+
 test('decoded ERC1155 batches retain total units and per-token quantities in Activity with privacy controls', async () => {
   const owner = '0x' + '22'.repeat(20), recipient = '0x' + '33'.repeat(20), contract = '0x' + '55'.repeat(20);
   const input = id('safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)').slice(0, 10) +
     AbiCoder.defaultAbiCoder().encode(['address', 'address', 'uint256[]', 'uint256[]', 'bytes'],
       [owner, recipient, ['7', '8'], ['2', '5'], '0x']).slice(2);
-  const indexed = mapEvmExplorerTransaction({ hash, from: owner, to: contract, value: '0', input,
+  const indexed = evmHistory.mapEvmExplorerTransaction({ hash, from: owner, to: contract, value: '0', input,
     blockNumber: '123', timeStamp: '1700000000', nonce: '0', isError: '0' }, 1);
   const display = await getEvmTransactionDisplayInfo(indexed, 'ETH', {
     chainId: 1, assets: [{ chainId: 1, contractAddress: contract, isNft: true, tokenSymbol: 'ITEM' }],
@@ -523,7 +540,7 @@ for (const [standard, tokenId, quantity] of [
   ['ERC-1155', (2n ** 256n - 1n).toString(), (2n ** 255n).toString()],
 ] as const) test(`explorer-only ${standard} activity preserves token ID and exact quantity in details`, async () => {
   const contract = '0x' + '55'.repeat(20);
-  const indexed = mapEvmExplorerTokenTransfer({
+  const indexed = evmHistory.mapEvmExplorerTokenTransfer({
     hash, from: '0x' + '44'.repeat(20), to: '0x' + '22'.repeat(20),
     contractAddress: contract, value: quantity, tokenID: tokenId,
     tokenType: standard, tokenSymbol: 'ART', timeStamp: '1700000000',
@@ -1010,7 +1027,7 @@ function localizedController(mode: 'ready' | 'initial' | 'partial' | 'older' | '
   const candidate = (index: number) => {
     const rowHash = '0x' + index.toString(16).padStart(64, '0');
     return { hash: rowHash, blockNumber: String(1000 - index), timestamp: 1700000000000 - index * 1000, tokenHint: false,
-      indexed: mapEvmExplorerTransaction({ hash: rowHash, from: owner, to: '0x' + '33'.repeat(20), value: '1',
+      indexed: evmHistory.mapEvmExplorerTransaction({ hash: rowHash, from: owner, to: '0x' + '33'.repeat(20), value: '1',
         blockNumber: String(1000 - index), timeStamp: String(1700000000 - index), nonce: String(index), isError: '0', input: '0x' }, 1) };
   };
   const runtime: NativeActivityRuntime = {
