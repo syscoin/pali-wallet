@@ -3051,7 +3051,7 @@ export class NativeConnectionsController {
         deliver: async (result, assertCurrent, onDispatch) => {
           await this.transport!.respond(message.session.binding, message.wire.id, { result }, assertCurrent, () => {
             onDispatch();
-            message.dispatched = true;
+            this.markDispatched(message);
           });
         },
       });
@@ -3083,14 +3083,17 @@ export class NativeConnectionsController {
     if (snapshot.metadataRefresh !== 'complete') return null;
     return { action: message.request.action, address: snapshot.intent.command.targetAddress, success: true };
   }
+  private markDispatched(message: PendingSigning) {
+    message.dispatched = true;
+    queueMicrotask(() => { if (this.requests.get(message.id) === message) this.publish(); });
+  }
   private async deliverSigningResult(message: PendingSigning, result: unknown): Promise<void> {
     const approval = message.approval;
     if (!approval) return failure('REQUEST_EXPIRED');
     approval.assertCurrent();
     message.resultReady = true;
     await this.transport!.respond(message.session.binding, message.wire.id, { result }, approval.assertCurrent, () => {
-      message.dispatched = true;
-      queueMicrotask(() => { if (this.requests.get(message.id) === message) this.publish(); });
+      this.markDispatched(message);
     });
     await this.retireRequest(message, false);
   }
