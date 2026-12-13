@@ -1,6 +1,8 @@
 import { RpcResponseIntegrityError } from '@sidhujag/sysweb3-keyring/cjs/providers';
 import { EthereumTransactions } from '@sidhujag/sysweb3-keyring/cjs/transactions/ethereum';
+import { Wallet } from 'ethers/wallet';
 
+import { EVM_NETWORK_DEFINITIONS } from '../../../shared/evmNetworks';
 import { createRpcReadCapabilitiesOwner } from '../../../shared/rpcReadCapabilities';
 import { BigNumber } from 'utils/ethersV6Compat';
 import { getWalletNavigationScope } from 'utils/navigationState';
@@ -58,7 +60,8 @@ let mockState: any;
 let mockEstimate: jest.Mock;
 let mockFreshProviders: any[];
 const mockListeners = new Set<() => void>();
-const ADDRESS = '0x1111111111111111111111111111111111111111';
+const signer = new Wallet('0x' + '1'.padStart(64, '0'));
+const ADDRESS = signer.address;
 const TO = '0x2222222222222222222222222222222222222222';
 const tx = { from: ADDRESS, to: TO, value: '0x1', data: '0x' };
 const deferred = () => {
@@ -88,13 +91,20 @@ beforeEach(() => {
     vault: {
       isBitcoinBased: false,
       activeNetwork: {
-        kind: 'ethereum',
-        chainId: 5700,
-        slip44: 60,
-        url: 'https://synthetic.invalid',
+        ...EVM_NETWORK_DEFINITIONS.find(
+          ({ network }) => network.chainId === 5700
+        )!.network,
       },
       activeAccount: { type: 'HDAccount', id: 0 },
-      accounts: { HDAccount: { 0: { address: ADDRESS, xpub: 'public-only' } } },
+      accounts: {
+        HDAccount: {
+          0: {
+            address: ADDRESS,
+            xpub: signer.signingKey.publicKey,
+            xprv: 'fixture ciphertext',
+          },
+        },
+      },
     },
     vaultGlobal: {
       activeSlip44: 60,
