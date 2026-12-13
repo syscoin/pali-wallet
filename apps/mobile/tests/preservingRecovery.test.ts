@@ -321,6 +321,7 @@ test('real SDK recovery preserves imported ciphertext, account IDs and three-cha
   const collection = { contractAddress: `0x${'33'.repeat(20)}`, tokenStandard: 'ERC-721' as const };
   const item = { contractAddress: `0x${'44'.repeat(20)}`, tokenStandard: 'ERC-1155' as const, tokenId: ((1n << 256n) - 1n).toString() };
   try {
+    await selectNetwork(f, 'ethereum');
     await f.owner.manageAccounts({ kind: 'create', label: 'Second HD',}, f.owner.getSnapshot().revision, f.owner.getCatalogue()!.revision);
     await f.owner.importAccount({ privateKey: KEY, expectedAddress: importedWallet.address, label: 'Imported private account' }, f.owner.getSnapshot().revision, f.owner.getCatalogue()!.revision, new AbortController().signal, createTestPrivateAuthentication(() => undefined));
     await f.owner.importAccount({ privateKey: KEY2, expectedAddress: importedWallet2.address, label: 'Second imported account' }, f.owner.getSnapshot().revision, f.owner.getCatalogue()!.revision, new AbortController().signal, createTestPrivateAuthentication(() => undefined));
@@ -678,6 +679,7 @@ test('unknown saved data refuses preserving recovery without overwriting records
 test('mobile dispatch rejects missing or changed approval before retaining or broadcasting a transaction', async () => {
   const f = await fixture();
   try {
+    await selectNetwork(f, 'ethereum');
     const approval = {
       type: 2 as const, accessList: [], chainId: '1', nonce: '0', from: sourceWallet.address,
       to: importedWallet.address, value: '1', gasLimit: '21000', data: '0x',
@@ -1853,6 +1855,7 @@ test('UTXO custody uses SDK groups, preserves EVM selection and survives real ph
   const manage = (request: Parameters<NativeCustodyAuthority['manageAccounts']>[0]) =>
     f.owner.manageAccounts(request, f.owner.getSnapshot().revision, f.owner.getCatalogue()!.revision);
   try {
+    await selectNetwork(f, 'ethereum');
     await manage({ kind: 'create', label: 'EVM account two',});
     const evm = f.owner.getSnapshot().account!;
     assert.equal(f.owner.getCatalogue()?.active.accountId, 'hd:60:1');
@@ -1870,6 +1873,14 @@ test('UTXO custody uses SDK groups, preserves EVM selection and survives real ph
       const group = (await accountRecord(f)).groups.find((value) => value.key === String(network.slip44))!;
       const first = group.accounts.HDAccount[0]!;
       assert.equal(group.activeNetwork.chainId, network.chainId);
+      if (id !== 'bitcoin') {
+        assert.equal(first.paymentProfile, 'shrincs-pending');
+        assert.match(first.paymentIdentity!, /^[0-9a-f]{64}$/);
+        assert.equal(first.address, '');
+        assert.equal(first.xpub, '');
+        assert(!JSON.stringify(f.owner.getCatalogue()).includes(first.paymentIdentity!));
+        continue;
+      }
       assert.equal(parseUtxoPublicIdentifier(first.xpub, id).address, account.address);
       assert.equal(first.address, account.address);
       assert(!JSON.stringify(f.owner.getCatalogue()).includes(first.xpub));
@@ -2020,7 +2031,7 @@ test('UTXO custody lock revokes the sole staged owner before a held derivation r
     assert.deepEqual(await accountRecord(f), before);
     await f.reopen();
     await f.owner.unlock();
-    assert.equal(f.owner.getSnapshot().account?.network, 'ethereum');
+    assert.equal(f.owner.getSnapshot().account?.network, 'syscoin-nevm');
     await selectNetwork(f, 'bitcoin');
     assert.equal(f.owner.getCatalogue()?.active.accountId, 'hd:0:0');
   } finally {
@@ -2062,7 +2073,7 @@ for (const fault of ['CAS miss', 'lost COMMIT acknowledgement']) {
       f.setHook(); f.setAfter();
       await f.reopen(fault === 'lost COMMIT acknowledgement');
       await f.owner.unlock();
-      assert.equal(f.owner.getSnapshot().account?.network, fault === 'CAS miss' ? 'ethereum' : 'bitcoin');
+      assert.equal(f.owner.getSnapshot().account?.network, fault === 'CAS miss' ? 'syscoin-nevm' : 'bitcoin');
       assert.equal((await accountRecord(f)).groups.length, fault === 'CAS miss' ? 1 : 2);
       assert.equal(f.unlockedKeyrings(), 0);
       assert.equal(f.publicKeyrings(), 1);
@@ -2104,6 +2115,8 @@ test('UTXO custody reopens and recovers using current defaults when saved endpoi
   let recovery: NativeRecoveryCoordinator | undefined;
   try {
     await selectNetwork(f, 'syscoin');
+    await f.owner.manageAccounts({ kind: 'restore-legacy-syscoin', index: 0, label: 'Retained SYS' },
+      f.owner.getSnapshot().revision, f.owner.getCatalogue()!.revision);
     await selectNetwork(f, bitcoin.id);
     const account = f.owner.getSnapshot().account!;
     const root = (await f.store.recovery.readIdentity())!.root;

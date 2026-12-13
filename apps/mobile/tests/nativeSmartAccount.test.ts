@@ -2595,7 +2595,7 @@ test('Smart NFT requests cannot replace the owned contract, standard, fixed ID o
     await assert.rejects(f.runtime.openSmartAccountSend(to, { kind: 'nft', collectible, tokenId: '8', amountUnits: '1' }, () => undefined, null));
     await assert.rejects(f.runtime.openSmartAccountSend(to, { kind: 'nft', collectible: { ...collectible, contractAddress: to }, tokenId: '7', amountUnits: '1' }, () => undefined, null), { code: 'NOT_READY' });
     await assert.rejects(f.runtime.openSmartAccountSend(to, { kind: 'nft', collectible: { contractAddress: collectible.contractAddress, tokenStandard: 'ERC-721' }, tokenId: '7', amountUnits: '1' }, () => undefined, null), { code: 'NOT_READY' });
-    await f.selectNetwork('base');
+    await f.selectNetwork('ethereum');
     await assert.rejects(f.runtime.openSmartAccountSend(to, { kind: 'nft', collectible, tokenId: '7', amountUnits: '1' }, () => undefined, null));
     assert.equal(f.submitted.length, 0);
   } finally { await f.close(); }
@@ -5020,7 +5020,7 @@ test('Ledger Smart owner dapp personal and V4 signing uses exact typed intents w
     const requests = [readDappMessageRequest('personal_sign', ['Ledger Smart message', selected.address], selected.address)!,
       readDappMessageRequest('eth_signTypedData_v4', [selected.address, {types: {EIP712Domain: [], Message: [{name:'text',type:'string'}]}, primaryType:'Message', domain:{}, message:{text:'Ledger Smart typed'}}], selected.address)!];
     for(const request of requests) {
-      const prepared = prepareSmartAccountMessage({accountAddress:selected.address,chainId:1,request});
+      const prepared = prepareSmartAccountMessage({accountAddress:selected.address,chainId:57,request});
       const signature = await connection.host.signMessage({ handoff: nonSuiteSigningHandoff,accountId:selected.id, networkId:connection.host.context().networkId, request, approval:connection.approval}, null);
       assert.match(signature, /^0x[0-9a-f]+$/i);
       assert.equal(device.signatures.at(-1)!.digest, prepared.actionHash);
@@ -5134,7 +5134,7 @@ for(const ledgerFirst of [false,true]) test(`Ledger and Trezor Smart owners foll
   try{
     connection=await smartMessageApproval(f);continuation=ownedSmartSdkHandoff(connection,'mixed-hardware-order',Date.now()+120000,'personal_sign');
     const request:DappMessageRequest={method:'personal_sign',address:connection.selected.address,message:'Two hardware owners'};
-    const prepared=prepareSmartAccountMessage({accountAddress:connection.selected.address,chainId:1,request});
+    const prepared=prepareSmartAccountMessage({accountAddress:connection.selected.address,chainId:57,request});
     const result=await connection.host.signMessage({handoff:continuation.handoff,accountId:connection.selected.id,networkId:'syscoin-nevm',request,approval:connection.approval},null);
     const proofs=owners.map(owner=>owner===ledger.wallets[1]!.address?ledger.wallets[1]!.signingKey.sign(prepared.actionHash).serialized:trezor.signatures[0]!.signature);
     assert.equal(result,encodeSmartAccountMessageSignature(prepared,{validator:getConfiguredAuthenticatorAddress(57,'ecdsa'),signature:coder.encode(['bytes[]'],[proofs])}));
@@ -5324,7 +5324,7 @@ test('multiple native Trezor owners sign in the exact shared threshold order thr
     continuation=ownedSmartSdkHandoff(connection,'two-smart-owners',Date.now()+120000,'personal_sign');
     const selected=f.owner.getCatalogue()!.active.accountId;
     const request:DappMessageRequest={method:'personal_sign',address:connection.selected.address,message:'Both reviewed Trezor owners'};
-    const prepared=prepareSmartAccountMessage({accountAddress:connection.selected.address,chainId:1,request});
+    const prepared=prepareSmartAccountMessage({accountAddress:connection.selected.address,chainId:57,request});
     const result=await connection.host.signMessage({handoff:continuation.handoff,accountId:selected,networkId:'syscoin-nevm',request,approval:connection.approval}, null);
     assert.deepEqual(device.signatures.map(value=>value.index),[1,0]);
     for(const entry of device.signatures)assert.equal(recoverAddress(prepared.actionHash,entry.signature).toLowerCase(),device.wallets[entry.index]!.address.toLowerCase());
@@ -5375,7 +5375,7 @@ for(const change of ['none','message','policy'] as const)test(`partial native Tr
     const work=connection.host.signMessage({handoff,accountId:connection.selected.id,networkId:'syscoin-nevm',approval:connection.approval,
       request:change==='message'?{...request,message:'Different unapproved operation'}:request}, null);
     if(change==='none'){
-      const result=await work,prepared=prepareSmartAccountMessage({accountAddress:connection.selected.address,chainId:1,request});
+      const result=await work,prepared=prepareSmartAccountMessage({accountAddress:connection.selected.address,chainId:57,request});
       assert.equal(result,encodeSmartAccountMessageSignature(prepared,{validator:getConfiguredAuthenticatorAddress(57,'ecdsa'),signature:coder.encode(['bytes[]'],[device.signatures.map(value=>value.signature)])}));
       continuation.terminal();
     }else{await assert.rejects(work);await continuation.retired();assert(continuation.canceled.length>0);}
@@ -5512,7 +5512,7 @@ test('native Smart Trezor return after network change discards the old public tr
     const request=readDappMessageRequest('personal_sign',['0x6162',connection.selected.address],connection.selected.address)!;
     const signing=connection.host.signMessage({handoff,accountId:connection.selected.id,networkId:'syscoin-nevm',request,approval:connection.approval}, null),rejected=assert.rejects(signing);
     await entered.promise;continuation.suspend();f.owner.lock();await rejected;release.resolve();await new Promise(resolve=>setImmediate(resolve));
-    connection.approval.dispose();await f.owner.unlock();await f.selectNetwork('base');
+    connection.approval.dispose();await f.owner.unlock();await f.selectNetwork('ethereum');
     await assert.rejects(f.runtime.trezor.resumeSend());assert.equal(f.submitted.length,0);assert.equal(device.sessions.getSnapshot(),null);
   }finally{release.resolve();await continuation?.dispose();connection?.approval.dispose();await close();}
 });
@@ -6257,7 +6257,7 @@ for (const changed of ['automatic-nonce', 'insufficient-funds', 'network', 'cold
     const clients = device.counts().clients;
     if (changed === 'automatic-nonce') f.initialEoaNonce(8);
     if (changed === 'insufficient-funds') f.gasSponsored();
-    if (changed === 'network') await f.selectNetwork('base');
+    if (changed === 'network') await f.selectNetwork('ethereum');
     if (changed === 'cold-reopen') {await f.reopen(); await f.owner.unlock();}
     if (changed === 'network' || changed === 'cold-reopen')
       await assert.rejects(f.runtime.openResumedSmartInfrastructure(suspended.resume.id, new AbortController().signal, () => undefined, null));
