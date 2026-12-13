@@ -22,17 +22,13 @@ jest.mock('utils/smartAccount/adapter', () => ({
 import { smartAccountAddressFixture } from 'tests/fixtures/smartAccountAddress';
 import { createSmartAccountJournalFixture } from 'tests/fixtures/smartAccountJournal';
 
-import { SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED } from '../../../../shared/smartAccountFeeQuote';
 import store from 'state/store';
 import { INetworkType, KeyringAccountType } from 'types/network';
-import { BigNumber, Contract, Interface } from 'utils/ethersV6Compat';
+import { Contract, Interface } from 'utils/ethersV6Compat';
 import {
-  buildSmartAccountUserOperation,
-  getPaliEntryPointAddress,
   paliEntryPointInterface,
   encodeEcdsaValidatorInitData,
   encodeSmartAccountGasFees,
-  encodeSmartAccountGasLimits,
   estimateSmartAccountUserOpGas,
   toPaliSmartAccount,
 } from 'utils/smartAccount';
@@ -100,43 +96,10 @@ describe('smart-account execution approval context', () => {
   };
   const prepare = () =>
     controller.prepareSmartAccountExecutions(calls, 7, { expectedContext });
-  const submit = async (
-    prepared: any,
-    changes: any = {},
-    assertCurrent: () => void = workerAuthority().assertCurrent,
-    allowWalletSendPayerBudget = false
-  ) => {
-    controller.approveSmartAccountExecutionFeeQuote(
-      prepared.executionContextId,
-      prepared.entryPointFeeQuote
-    );
-    return controller.submitSmartAccountExecution(
-      {
-        accountId: 7,
-        executionContextId: prepared.executionContextId,
-        executions: prepared.executions,
-        expectedContext,
-        gasPayer: payer,
-        gasPrice: prepared.gasPrice,
-        maxFeePerGas: prepared.maxFeePerGas,
-        maxPriorityFeePerGas: prepared.maxPriorityFeePerGas,
-        signature: '0x1234',
-        userOperation: prepared.userOperation,
-        ...changes,
-      },
-      assertCurrent,
-      undefined,
-      allowWalletSendPayerBudget
-    );
-  };
-
   it.each([async () => undefined, () => true, false])(
-    'rejects non-synchronous required guards in submission and local signing facades',
+    'rejects non-synchronous required guards in the local signing facade',
     async (guard) => {
       const prepared = await prepare();
-      await expect(submit(prepared, {}, guard as never)).rejects.toThrow(
-        /guard (must be synchronous|is not a function)/
-      );
       await expect(
         controller.signActionHashWithLocalEcdsaOwners(
           metadata,
@@ -148,17 +111,6 @@ describe('smart-account execution approval context', () => {
       expect(send).not.toHaveBeenCalled();
     }
   );
-
-  const workerAuthority = () => {
-    const snapshot = controller.infrastructureContext();
-    return {
-      kind: 'worker' as const,
-      signal: new AbortController().signal,
-      assertCurrent() {
-        controller.assertInfrastructureContext(snapshot);
-      },
-    };
-  };
 
   beforeEach(() => {
     pendingBaseFee = null;
@@ -281,61 +233,21 @@ describe('smart-account execution approval context', () => {
     controller.assertSmartAccountExecutionTargetsAllowed = jest.fn();
     controller.getWalletGasPayerCandidates = jest.fn(() => []);
     controller.getWalletGasPayerAccount = jest.fn().mockResolvedValue(payer);
-    controller.getLocalNativeExecutionRecipients = jest.fn(() => []);
   });
 
-  it.each(['approved', 'over-budget', 'funding changed'] as const)(
-    'admits only the exact payer quote covered by the wallet Send budget (%s)',
-    async (result) => {
-      const prepared = await controller.prepareSmartAccountExecutions(
-        calls,
-        7,
-        {
-          includePayerBudget: true,
-        }
-      );
-      const { payerBudget } = prepared.entryPointFeeQuote;
-      expect(payerBudget).toMatchObject({
-        gasTank: false,
-        maximumFeeWei: '420000000000000',
-        maximumPrefundWei: '0',
-        maximumPrefundFeeWei: '0',
-      });
-      send.mockImplementation(async (tx, _legacy, _payer, _meta, options) => {
-        options.assertCurrentContext();
-        const gasLimit =
-          BigInt(payerBudget.maximumFeeWei) / BigInt(tx.maxFeePerGas) +
-          (result === 'over-budget' ? BigInt(1) : BigInt(0));
-        const fee = gasLimit * BigInt(tx.maxFeePerGas);
-        const covered = result === 'funding changed' ? fee : BigInt(0);
-        const approved = await options.confirmFee({
-          id: 'exact-review',
-          coveredFeeUnits: covered.toString(),
-          maximumFeeUnits: fee.toString(),
-          maximumTotalUnits: (fee - covered).toString(),
-          transaction: {
-            ...tx,
-            chainId: String(tx.chainId),
-            gasLimit: gasLimit.toString(),
-            type: 2,
-            value: '0',
-          },
-          validForMs: 10_000,
-        });
-        expect(approved).toBe('exact-review');
-        return { hash: HASH };
-      });
-      const sending = submit(prepared, {}, () => undefined, true);
-      if (result === 'approved')
-        await expect(sending).resolves.toEqual({ hash: HASH });
-      else
-        await expect(sending).rejects.toMatchObject({
-          message: SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED,
-          transactionNotBroadcast: true,
-        });
-      expect(send).toHaveBeenCalledTimes(1);
-    }
-  );
+  it('quotes the payer budget without performing the removed outer send', async () => {
+    const prepared = await controller.prepareSmartAccountExecutions(calls, 7, {
+      includePayerBudget: true,
+    });
+    const { payerBudget } = prepared.entryPointFeeQuote;
+    expect(payerBudget).toMatchObject({
+      gasTank: false,
+      maximumFeeWei: '420000000000000',
+      maximumPrefundWei: '0',
+      maximumPrefundFeeWei: '0',
+    });
+    expect(send).not.toHaveBeenCalled();
+  });
 
   it('binds the payer budget to the reviewed quote and wallet document', async () => {
     const prepared = await controller.prepareSmartAccountExecutions(calls, 7, {
@@ -351,9 +263,6 @@ describe('smart-account execution approval context', () => {
         }
       )
     ).toThrow('Smart account fee quote changed');
-    await expect(submit(prepared)).rejects.toMatchObject({
-      transactionNotBroadcast: true,
-    });
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -380,25 +289,6 @@ describe('smart-account execution approval context', () => {
       maximumPrefundWei: '299999999999999',
     });
     expect(send).not.toHaveBeenCalled();
-    send.mockImplementation(async (_tx, _legacy, _payer, _meta, options) => {
-      options.assertCurrentContext();
-      return { hash: HASH, wait: async () => undefined };
-    });
-    await submit(prepared, {}, () => undefined, true);
-    expect(send.mock.calls[0][0].gasLimit).toBe('25200');
-    expect(
-      send.mock.calls.map(([tx]) => ({
-        to: tx.to,
-        maxFeePerGas: tx.maxFeePerGas,
-        maxPriorityFeePerGas: tx.maxPriorityFeePerGas,
-      }))
-    ).toEqual(
-      [ADDRESS, getPaliEntryPointAddress(1)].map((to) => ({
-        to,
-        maxFeePerGas: '1000000000',
-        maxPriorityFeePerGas: '1',
-      }))
-    );
   });
 
   it('uses freshly observed deployment and caches hydrated metadata under the exact context', async () => {
@@ -746,419 +636,18 @@ describe('smart-account execution approval context', () => {
     }
   );
 
-  describe('registration admission before execution preparation', () => {
-    const registration = () => {
-      jest.mocked(store.dispatch).mockClear();
-      const gate = deferred<string>();
-      provider.getCode = jest.fn(() => gate.promise);
-      const registeredMetadata = { ...metadata };
-      controller.getSmartAccountById = jest.fn(() => ({
-        account: state.vault.accounts.SmartAccount[7],
-        metadata: registeredMetadata,
-      }));
-      controller.prepareSmartAccountExecutions = jest.fn(async () => ({
-        accountId: 0,
-        actionHash: HASH,
-        executions: calls,
-        executionContextId: 'registration-fixture',
-      }));
-      controller.signActionHashWithLocalEcdsaOwners = jest.fn(
-        async () => '0x1234'
-      );
-      controller.submitSmartAccountExecution = jest.fn(async () => ({
-        hash: HASH,
-      }));
-      controller.hydrateSmartAccountMetadata = jest.fn(
-        async () => registeredMetadata
-      );
-      controller.deps.saveWalletState = jest.fn();
-      return gate;
-    };
-
-    it('does not read a substituted saved identity from the RPC as an already deployed account', async () => {
-      registration();
-      state.vault.accounts.SmartAccount[7].address = TARGET;
-      state.vault.accounts.SmartAccount[7].xpub = TARGET;
-      await expect(
-        controller.registerSmartAccountOnChain(
-          { accountId: 7 },
-          workerAuthority()
-        )
-      ).rejects.toMatchObject({
-        message: 'Smart account address could not be verified',
-        transactionNotBroadcast: true,
-      });
-      expect(provider.getCode).not.toHaveBeenCalled();
-      expect(controller.hydrateSmartAccountMetadata).not.toHaveBeenCalled();
-      expect(controller.submitSmartAccountExecution).not.toHaveBeenCalled();
-    });
-
-    it.each(['account', 'RPC', 'session'])(
-      'does not sign registration after %s changes during the code read',
-      async (axis) => {
-        const gate = registration();
-        const operation = controller.registerSmartAccountOnChain(
-          {
-            accountId: 7,
-            expectedContext,
-          },
-          workerAuthority()
-        );
-        const rejected = expect(operation).rejects.toMatchObject({
-          transactionNotBroadcast: true,
-        });
-        mutate(axis);
-        gate.resolve('0x');
-        await rejected;
-        expect(controller.prepareSmartAccountExecutions).not.toHaveBeenCalled();
-        expect(
-          controller.signActionHashWithLocalEcdsaOwners
-        ).not.toHaveBeenCalled();
-        expect(store.dispatch).not.toHaveBeenCalled();
-      }
+  it('keeps registration, deployment prefunding and submission outside the preparation controller', async () => {
+    const prepared = await prepare();
+    controller.approveSmartAccountExecutionFeeQuote(
+      prepared.executionContextId,
+      prepared.entryPointFeeQuote
     );
-
-    it('does not sign registration when only its approval document changed during the code read', async () => {
-      const gate = registration();
-      const document = new AbortController();
-      const operation = controller.registerSmartAccountOnChain(
-        { accountId: 7 },
-        {
-          kind: 'document',
-          signal: document.signal,
-          assertCurrent() {
-            if (document.signal.aborted)
-              throw new Error('Approval document changed');
-          },
-        }
-      );
-      const rejected = expect(operation).rejects.toMatchObject({
-        message: 'Approval document changed',
-        transactionNotBroadcast: true,
-      });
-      document.abort();
-      gate.resolve('0x');
-      await rejected;
-      expect(controller.prepareSmartAccountExecutions).not.toHaveBeenCalled();
-      expect(
-        controller.signActionHashWithLocalEcdsaOwners
-      ).not.toHaveBeenCalled();
-      expect(controller.submitSmartAccountExecution).not.toHaveBeenCalled();
-    });
-
-    it('passes the document owner to the local signer and discards its stale reply before submission', async () => {
-      const gate = registration();
-      const signed = deferred<string>();
-      const started = deferred<void>();
-      const document = new AbortController();
-      const assertCurrent = () => {
-        if (document.signal.aborted)
-          throw new Error('Approval document changed');
-      };
-      controller.signActionHashWithLocalEcdsaOwners.mockImplementationOnce(
-        () => {
-          started.resolve();
-          return signed.promise;
-        }
-      );
-      const operation = controller.registerSmartAccountOnChain(
-        { accountId: 7 },
-        { kind: 'document', assertCurrent, signal: document.signal }
-      );
-      const rejected = expect(operation).rejects.toMatchObject({
-        message: 'Approval document changed',
-        transactionNotBroadcast: true,
-      });
-      gate.resolve('0x');
-      await started.promise;
-      expect(
-        controller.signActionHashWithLocalEcdsaOwners
-      ).toHaveBeenCalledWith(
-        expect.any(Object),
-        HASH,
-        'registration-fixture',
-        expect.objectContaining({ assertCurrent, signal: document.signal })
-      );
-      document.abort();
-      signed.resolve('0x1234');
-      await rejected;
-      expect(controller.submitSmartAccountExecution).not.toHaveBeenCalled();
-      expect(controller.pendingDeploymentAddresses.has(ADDRESS)).toBe(false);
-    });
-
-    it('registers the unchanged context and propagates its original approval', async () => {
-      const gate = registration();
-      const operation = controller.registerSmartAccountOnChain(
-        {
-          accountId: 7,
-          expectedContext,
-        },
-        workerAuthority()
-      );
-      gate.resolve('0x');
-      await expect(operation).resolves.toMatchObject({
-        transaction: { hash: HASH },
-      });
-      expect(controller.prepareSmartAccountExecutions).toHaveBeenCalledWith(
-        expect.any(Array),
-        7,
-        { expectedContext }
-      );
-      expect(controller.submitSmartAccountExecution).toHaveBeenCalledWith(
-        expect.objectContaining({ expectedContext }),
-        expect.any(Function),
-        undefined
-      );
-      expect(store.dispatch).toHaveBeenCalledTimes(1);
-    });
-
-    it('classifies a genuine failed code read as unsent without mutating or forwarding arbitrary RPC fields', async () => {
-      registration();
-      const failure = Object.freeze(
-        Object.assign(new Error('Code read unavailable'), {
-          code: -32002,
-          data: { privateProviderDetail: true },
-          transactionNotBroadcast: false,
-          transactionHash: HASH,
-        })
-      );
-      provider.getCode.mockRejectedValueOnce(failure).mockResolvedValue('0x');
-      const error = await controller
-        .registerSmartAccountOnChain(
-          { accountId: 7, expectedContext },
-          workerAuthority()
-        )
-        .catch((reason: unknown) => reason);
-      expect(error).toBeInstanceOf(Error);
-      expect(error).not.toBe(failure);
-      expect(error).toMatchObject({
-        message: 'Code read unavailable',
-        code: -32002,
-        transactionNotBroadcast: true,
-      });
-      expect(error).not.toHaveProperty('data');
-      expect(error).not.toHaveProperty('transactionHash');
-      expect(failure.transactionNotBroadcast).toBe(false);
-      expect(controller.prepareSmartAccountExecutions).not.toHaveBeenCalled();
-      expect(controller.submitSmartAccountExecution).not.toHaveBeenCalled();
-      await expect(
-        controller.registerSmartAccountOnChain(
-          {
-            accountId: 7,
-            expectedContext,
-          },
-          workerAuthority()
-        )
-      ).resolves.toMatchObject({ transaction: { hash: HASH } });
-      expect(controller.getSmartAccountById).toHaveBeenCalledWith(7);
-      expect(controller.submitSmartAccountExecution).toHaveBeenCalledTimes(1);
-    });
-
-    it('classifies an unavailable provider before registration as definitely unsent', async () => {
-      registration();
-      const authority = workerAuthority();
-      transaction.web3Provider = undefined;
-      await expect(
-        controller.registerSmartAccountOnChain(
-          {
-            accountId: 7,
-            expectedContext,
-          },
-          authority
-        )
-      ).rejects.toMatchObject({
-        message: 'Web3 provider not available',
-        transactionNotBroadcast: true,
-      });
-      expect(controller.submitSmartAccountExecution).not.toHaveBeenCalled();
-    });
-
-    it.each(['prepare', 'sign'])(
-      'classifies a failed %s before submit and releases only its unsent reservation',
-      async (stage) => {
-        registration();
-        provider.getCode.mockResolvedValue('0x');
-        const method =
-          stage === 'prepare'
-            ? controller.prepareSmartAccountExecutions
-            : controller.signActionHashWithLocalEcdsaOwners;
-        method.mockRejectedValueOnce(
-          Object.freeze(new Error('Preflight unavailable'))
-        );
-        await expect(
-          controller.registerSmartAccountOnChain(
-            {
-              accountId: 7,
-              expectedContext,
-            },
-            workerAuthority()
-          )
-        ).rejects.toMatchObject({
-          message: 'Preflight unavailable',
-          transactionNotBroadcast: true,
-        });
-        expect(controller.submitSmartAccountExecution).not.toHaveBeenCalled();
-        expect(controller.pendingDeploymentAddresses.has(ADDRESS)).toBe(false);
-        await expect(
-          controller.registerSmartAccountOnChain(
-            {
-              accountId: 7,
-              expectedContext,
-            },
-            workerAuthority()
-          )
-        ).resolves.toMatchObject({ transaction: { hash: HASH } });
-        expect(controller.submitSmartAccountExecution).toHaveBeenCalledTimes(1);
-      }
+    expect(controller).not.toHaveProperty('registerSmartAccountOnChain');
+    expect(controller).not.toHaveProperty(
+      'ensureSmartAccountDeploymentPrefund'
     );
-
-    it('refreshes an already deployed canonical account without preparing or signing another operation', async () => {
-      registration();
-      provider.getCode.mockResolvedValue('0x6000');
-      await expect(
-        controller.registerSmartAccountOnChain(
-          {
-            accountId: 7,
-            expectedContext,
-          },
-          workerAuthority()
-        )
-      ).resolves.toMatchObject({ address: ADDRESS, transaction: null });
-      expect(controller.prepareSmartAccountExecutions).not.toHaveBeenCalled();
-      expect(
-        controller.signActionHashWithLocalEcdsaOwners
-      ).not.toHaveBeenCalled();
-      expect(controller.submitSmartAccountExecution).not.toHaveBeenCalled();
-      expect(controller.deps.saveWalletState).toHaveBeenCalledWith(
-        'refresh-already-registered-smart-account',
-        true,
-        true
-      );
-    });
-
-    it.each(['hydration', 'persistence'])(
-      'classifies an already-deployed %s failure as unsent when no submit was entered',
-      async (stage) => {
-        registration();
-        provider.getCode.mockResolvedValue('0x6000');
-        (stage === 'hydration'
-          ? controller.hydrateSmartAccountMetadata
-          : controller.deps.saveWalletState
-        ).mockRejectedValueOnce(new Error('Refresh unavailable'));
-        await expect(
-          controller.registerSmartAccountOnChain(
-            {
-              accountId: 7,
-              expectedContext,
-            },
-            workerAuthority()
-          )
-        ).rejects.toMatchObject({
-          message: 'Refresh unavailable',
-          transactionNotBroadcast: true,
-        });
-        expect(controller.submitSmartAccountExecution).not.toHaveBeenCalled();
-      }
-    );
-
-    it.each([undefined, false, true, 'hash'])(
-      'preserves the exact downstream submission error and its outcome (%s)',
-      async (outcome) => {
-        registration();
-        provider.getCode.mockResolvedValue('0x');
-        const failure = Object.freeze(
-          Object.assign(
-            new Error('Submission result'),
-            outcome === 'hash'
-              ? { transactionHash: HASH }
-              : outcome === undefined
-              ? {}
-              : { transactionNotBroadcast: outcome }
-          )
-        );
-        controller.submitSmartAccountExecution.mockRejectedValueOnce(failure);
-        await expect(
-          controller.registerSmartAccountOnChain(
-            {
-              accountId: 7,
-              expectedContext,
-            },
-            workerAuthority()
-          )
-        ).rejects.toBe(failure);
-        expect(controller.pendingDeploymentAddresses.has(ADDRESS)).toBe(false);
-        expect(controller.hydrateSmartAccountMetadata).not.toHaveBeenCalled();
-      }
-    );
-
-    it('does not classify a pre-existing pending registration as safely unsent or remove its reservation', async () => {
-      registration();
-      controller.pendingDeploymentAddresses.add(ADDRESS);
-      const error = await controller
-        .registerSmartAccountOnChain(
-          { accountId: 7, expectedContext },
-          workerAuthority()
-        )
-        .catch((reason: unknown) => reason);
-      expect(error.message).toBe(
-        'Smart account registration is already pending.'
-      );
-      expect(error).not.toHaveProperty('transactionNotBroadcast');
-      expect(controller.pendingDeploymentAddresses.has(ADDRESS)).toBe(true);
-      expect(provider.getCode).not.toHaveBeenCalled();
-      expect(controller.submitSmartAccountExecution).not.toHaveBeenCalled();
-    });
-
-    it.each(['account', 'RPC', 'session'])(
-      'preserves registration ACK but skips stale %s metadata',
-      async (axis) => {
-        const code = registration();
-        const entered = deferred<void>();
-        const acknowledged = deferred<{ hash: string }>();
-        controller.submitSmartAccountExecution.mockImplementation(async () => {
-          entered.resolve();
-          return acknowledged.promise;
-        });
-        const operation = controller.registerSmartAccountOnChain(
-          {
-            accountId: 7,
-            expectedContext,
-          },
-          workerAuthority()
-        );
-        code.resolve('0x');
-        await entered.promise;
-        mutate(axis);
-        acknowledged.resolve({ hash: HASH });
-        await expect(operation).resolves.toMatchObject({
-          transaction: { hash: HASH },
-        });
-        expect(controller.hydrateSmartAccountMetadata).not.toHaveBeenCalled();
-        expect(store.dispatch).not.toHaveBeenCalled();
-      }
-    );
-
-    it.each(['hydration', 'persistence'])(
-      'does not erase a registration ACK on %s failure',
-      async (stage) => {
-        const gate = registration();
-        (stage === 'hydration'
-          ? controller.hydrateSmartAccountMetadata
-          : controller.deps.saveWalletState
-        ).mockRejectedValue(new Error('local refresh failed'));
-        const operation = controller.registerSmartAccountOnChain(
-          {
-            accountId: 7,
-            expectedContext,
-          },
-          workerAuthority()
-        );
-        gate.resolve('0x');
-        await expect(operation).resolves.toMatchObject({
-          transaction: { hash: HASH },
-        });
-      }
-    );
+    expect(controller).not.toHaveProperty('submitSmartAccountExecution');
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('derives batch outcome identity from the issued operation context', async () => {
@@ -1211,159 +700,7 @@ describe('smart-account execution approval context', () => {
     }
   });
 
-  it('rejects a changed UserOperation before exposing a signature to estimation', async () => {
-    const prepared = await prepare();
-    await expect(
-      submit(prepared, {
-        userOperation: { ...prepared.userOperation, callData: '0x1234' },
-      })
-    ).rejects.toMatchObject({ transactionNotBroadcast: true });
-    expect(provider.estimateGas).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it('requires the preparation token when submitting an external approval', async () => {
-    const prepared = await prepare();
-    await expect(
-      submit(prepared, { executionContextId: undefined })
-    ).rejects.toMatchObject({ transactionNotBroadcast: true });
-    expect(provider.estimateGas).not.toHaveBeenCalled();
-  });
-
-  it('rejects an account switch while selecting the outer gas payer', async () => {
-    const prepared = await prepare();
-    const gate = deferred<any>();
-    controller.getWalletGasPayerAccount.mockReturnValue(gate.promise);
-    const submitting = submit(prepared);
-    const rejected = expect(submitting).rejects.toMatchObject({
-      transactionNotBroadcast: true,
-    });
-    mutate('account');
-    gate.resolve(payer);
-    await rejected;
-    expect(provider.estimateGas).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it.each(['account', 'RPC', 'session', 'provider'])(
-    'does not submit after %s changes during outer estimation',
-    async (axis) => {
-      const prepared = await prepare();
-      const gate = deferred<string>();
-      const actualSend = send;
-      controller.deps.sendAndSaveEthTransaction = async (...args) => {
-        mutate(axis);
-        await gate.promise;
-        args[4].assertCurrentContext();
-        return actualSend(...args);
-      };
-      const submitting = submit(prepared);
-      const rejected = expect(submitting).rejects.toMatchObject({
-        transactionNotBroadcast: true,
-      });
-      gate.resolve('200000');
-      await rejected;
-      expect(send).not.toHaveBeenCalled();
-    }
-  );
-
-  it('does not start handleOps if only the approval document changes during outer estimation', async () => {
-    const prepared = await prepare();
-    const entered = deferred<void>();
-    const estimate = deferred<string>();
-    const document = new AbortController();
-    const actualSend = send;
-    controller.deps.sendAndSaveEthTransaction = async (...args) => {
-      entered.resolve();
-      await estimate.promise;
-      args[4].assertBeforeSign();
-      return actualSend(...args);
-    };
-    const operation = submit(prepared, {}, () => {
-      if (document.signal.aborted)
-        throw Object.assign(new Error('Approval document changed'), {
-          transactionNotBroadcast: true,
-        });
-    });
-    const result = operation.catch((error: unknown) => error);
-    await entered.promise;
-    document.abort();
-    estimate.resolve('200000');
-    await expect(result).resolves.toMatchObject({
-      message: 'Approval document changed',
-      transactionNotBroadcast: true,
-    });
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it('submits an unchanged approval with an immutable outer sender and chain', async () => {
-    const prepared = await prepare();
-    await expect(submit(prepared)).resolves.toEqual({ hash: HASH });
-    expect(send).toHaveBeenCalledWith(
-      expect.objectContaining({ chainId: 1, from: OWNER }),
-      false,
-      { id: payer.id, type: payer.type },
-      expect.objectContaining({ smartAccountExecutionFrom: ADDRESS }),
-      expect.objectContaining({ assertCurrentContext: expect.any(Function) })
-    );
-  });
-
-  it.each([false, true])(
-    'marks the real prefund sender boundary only when a topup is needed (already funded=%s)',
-    async (alreadyFunded) => {
-      const onSubmissionAttempt = jest.fn();
-      const fundingHash = `0x${'ef'.repeat(32)}`;
-      const reconcileMinedTransaction = jest.fn().mockResolvedValue(undefined);
-      const wait = jest.fn().mockResolvedValue(undefined);
-      provider.getBalance = jest
-        .fn()
-        .mockResolvedValue(BigNumber.from(alreadyFunded ? 2 : 0));
-      (Contract as unknown as jest.Mock).mockImplementation(() => ({
-        balanceOf: jest.fn().mockResolvedValue(0),
-      }));
-      send.mockImplementation(async () => {
-        expect(onSubmissionAttempt).toHaveBeenCalledTimes(1);
-        return { hash: fundingHash, wait };
-      });
-      const userOperation = buildSmartAccountUserOperation({
-        accountGasLimits: encodeSmartAccountGasLimits({
-          callGasLimit: 1,
-          verificationGasLimit: 1,
-        }),
-        callData: '0x',
-        gasFees: encodeSmartAccountGasFees({
-          maxFeePerGas: 1,
-          maxPriorityFeePerGas: 0,
-        }),
-        nonce: '0',
-        preVerificationGas: '0',
-        sender: ADDRESS,
-      });
-      await controller.ensureSmartAccountDeploymentPrefund(
-        ADDRESS,
-        userOperation,
-        TARGET,
-        payer,
-        1,
-        {
-          assertBeforeSign: () => undefined,
-          assertCurrentContext: () => undefined,
-          onAcknowledged: () => undefined,
-          onSubmissionAttempt,
-          reconcileMinedTransaction,
-        },
-        provider
-      );
-      expect(onSubmissionAttempt).toHaveBeenCalledTimes(alreadyFunded ? 0 : 1);
-      expect(send).toHaveBeenCalledTimes(alreadyFunded ? 0 : 1);
-      expect(wait).toHaveBeenCalledTimes(alreadyFunded ? 0 : 1);
-      expect(reconcileMinedTransaction.mock.calls).toEqual(
-        alreadyFunded ? [] : [[fundingHash]]
-      );
-    }
-  );
-
-  it('preserves an explicit legacy price below a higher provider recommendation through the UserOp and outer send', async () => {
+  it('preserves an explicit legacy price below a higher provider recommendation in the prepared UserOp', async () => {
     const prepared = await controller.prepareSmartAccountExecutions(calls, 7, {
       expectedContext,
       feeOverrides: { gasPrice: '13' },
@@ -1379,17 +716,7 @@ describe('smart-account execution approval context', () => {
         maxPriorityFeePerGas: '13',
       })
     );
-    await expect(submit(prepared)).resolves.toEqual({ hash: HASH });
-    expect(provider.estimateGas).not.toHaveBeenCalled();
-    expect(send).toHaveBeenCalledWith(
-      expect.objectContaining({ gasPrice: '13', from: OWNER }),
-      true,
-      { id: payer.id, type: payer.type },
-      expect.any(Object),
-      expect.any(Object)
-    );
-    expect(send.mock.calls[0][0]).not.toHaveProperty('maxFeePerGas');
-    expect(send.mock.calls[0][0]).not.toHaveProperty('maxPriorityFeePerGas');
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('keeps an explicit zero legacy price instead of treating it as an absent override', async () => {
@@ -1411,9 +738,7 @@ describe('smart-account execution approval context', () => {
         maxPriorityFeePerGas: '0',
       })
     );
-    await submit(prepared);
-    expect(send.mock.calls[0][0].gasPrice).toBe('0');
-    expect(send.mock.calls[0][1]).toBe(true);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('rejects an explicit legacy price below a known protocol base fee without substituting the recommendation', async () => {
@@ -1469,30 +794,5 @@ describe('smart-account execution approval context', () => {
     feeOverrides.gasPrice = '99';
     gate.resolve();
     expect((await preparing).gasPrice).toBe('13');
-  });
-
-  it.each([undefined, '14'])(
-    'rejects a changed or missing prepared legacy price before estimation: %s',
-    async (gasPrice) => {
-      const prepared = await controller.prepareSmartAccountExecutions(
-        calls,
-        7,
-        { expectedContext, feeOverrides: { gasPrice: '13' } }
-      );
-      await expect(submit(prepared, { gasPrice })).rejects.toMatchObject({
-        transactionNotBroadcast: true,
-      });
-      expect(provider.estimateGas).not.toHaveBeenCalled();
-      expect(send).not.toHaveBeenCalled();
-    }
-  );
-
-  it('cannot replace an EIP-1559 preparation with a legacy outer send', async () => {
-    const prepared = await prepare();
-    await expect(submit(prepared, { gasPrice: '13' })).rejects.toMatchObject({
-      transactionNotBroadcast: true,
-    });
-    expect(provider.estimateGas).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
   });
 });
