@@ -7,25 +7,25 @@ import { createBoundedRpcFetch } from './boundedRpcFetch.ts';
 import { createSmartAccountInfrastructureReader } from '../../../../source/utils/smartAccount/infrastructureObservation.ts';
 import { createRpcReadCapabilitiesOwner } from '../../../../source/shared/rpcReadCapabilities.ts';
 import { DEFAULT_GENERATED_PHRASE_WORD_COUNT, isGeneratedPhraseWordCount, isRecoveryPhraseWordCount, type GeneratedPhraseWordCount } from '../../../../source/shared/recoveryPhrase.ts';
-import { buildSmartAccountBuiltinInstall, assertSmartAccountBuiltinInstallApplied, type SmartAccountAuthenticatorPurpose } from '../../../../source/utils/smartAccount/moduleCommands.ts';
+import { buildSmartAccountBuiltinInstall, type SmartAccountAuthenticatorPurpose } from '../../../../source/utils/smartAccount/moduleCommands.ts';
 import { isAccountCompatibleWithNetwork } from '../../../../source/utils/accountCompatibility.ts';
 import type { PaliRecoveryTarget } from '../../../../source/utils/smartAccount/account.ts';
 import { AUTOMATIC_FEE, chooseEvmFees, snapshotEvmFeeChoice, snapshotUtxoFeeChoice } from '../../../../source/shared/transactionFeeChoice.ts';
 import { bytesToHex } from '../../../../source/utils/passkey/base64url.ts';
-import type { ISmartAccountMetadata, SmartAccountValidatorModule, SmartAccountCustomModuleRecord } from '../../../../source/types/network.ts';
+import type { ISmartAccountMetadata, SmartAccountValidatorModule } from '../../../../source/types/network.ts';
 import { assertNativePrivateAuthentication, nativePrivateAuthenticationScope, withNativePrivateAuthentication, type NativePrivateAuthentication } from './privateAuthentication.ts';
 import { createNativeInfrastructure, getNativeInfrastructureContinuation, type NativeInfrastructureHandoffCapture } from './nativeInfrastructure.ts';
 import { isOperationAuthenticationCancellation } from '../core/operationAuthentication.ts';
 import { NativeCredentialAction } from './credentialAction.ts';
 import type { NativeInfrastructureController } from '../smartAccount/infrastructure.ts';
 import { normalizeSmartAccountModuleRequest } from '../../../../source/shared/smartAccountModuleRequest.ts';
-import { buildNativeSmartModuleCommand, snapshotNativeSmartModuleDraft, assertNativeSmartModuleCommandApplied, type NativeSmartModuleDraft, type NativeSmartModuleDeploymentAdmission } from '../smartAccount/modules.ts';
+import { buildNativeSmartModuleCommand, snapshotNativeSmartModuleDraft, type NativeSmartModuleDraft, type NativeSmartModuleDeploymentAdmission } from '../smartAccount/modules.ts';
 import { preflightCustomValidatorInstall, type CustomValidatorPreflightResult } from '../../../../source/utils/smartAccount/custom.ts';
 import { NativeSigningHandoffs, captureNativeSigningContinuation, completeNativeSigningOwnerStep, retireNativeSigningHandoff, sameSigningResumeOwner, type NativeSigningHandoff, type LocalSigningResumeScope, type LocalSigningHandoffDescriptor, type LocalInfrastructureHandoffDescriptor, requireNativeSigningHandoff } from '../connections/signingHandoff.ts';
 import { signNativeSmartTrezorOwner } from '../hardware/smartOwnerSigning.ts';
 import { NativeOwnerProofReceipts, type NativeOwnerProofIdentity } from '../smartAccount/ownerProofReceipts.ts';
 import { snapshotNativeSmartLocalAction } from '../smartAccount/localAction.ts';
-import { assertSmartAccountCancellation, assertSmartAccountCancellationOperation, captureSmartAccountCancellation, smartAccountCancellationMetadata, type SmartAccountCancellation, type SmartAccountCancellationRequest, type SmartAccountCancellationDispatch } from '../../../../source/wallet/smartAccountCancellation.ts';
+import { assertSmartAccountCancellation, assertSmartAccountCancellationOperation, smartAccountCancellationMetadata, type SmartAccountCancellationRequest, type SmartAccountCancellationDispatch } from '../../../../source/wallet/smartAccountCancellation.ts';
 import { getSmartAccountUserOpHash } from '../../../../source/utils/smartAccount/userOperationHash.ts';
 import type { SmartAccountAuthorizationSummary } from '../../../../source/wallet/smartAccountAuthorization.ts';
 import { observeSmartAccountAuthorization, type SmartAccountAuthorizationObservation } from '../../../../source/utils/smartAccount/authorizationStatus.ts';
@@ -33,14 +33,14 @@ import { signSmartAccountOwnerIntent, type SmartAccountOwnerSigningSdk } from '.
 import { createSmartAccountRawSigningIntent } from '../../../../source/utils/smartAccount/ownerSigningIntent.ts';
 import { getPaliErc7739PersonalSignHash } from '../../../../source/utils/smartAccount/erc7739.ts';
 import { encodeSmartAccountAuthenticatorSignature } from '../../../../source/utils/smartAccount/signature.ts';
-import { captureCompositePolicyChange, compositeSourceConfiguration, createCompositePolicyPossession, type CompositePolicyChange } from '../../../../source/utils/smartAccount/compositePossession.ts';
+import { captureCompositePolicyChange, createCompositePolicyPossession, type CompositePolicyChange } from '../../../../source/utils/smartAccount/compositePossession.ts';
 import { supportsDappEncryptionAccount } from '../../../../source/shared/dappEncryptionRequest.ts';
 import { bindEoaCallsSignedLifecycle, captureEoaCallsSignedMetadata, readRetainedEoaCall, recoverRetainedEoaCallsAttempt, settleEoaCallsSignedSubmission } from '../../../../source/wallet/dappCallsBundles.ts';
 import { sentrySettingsStorageKey } from '../../../../source/shared/sentrySettings.ts';
 import { buildECDSAAuthenticator, buildSLHDSAAuthenticator, type SmartAccountAuthenticatorBuildResult } from '../../../../source/utils/smartAccount/authenticators.ts';
 import { getSLHDSAStateStorageKey } from '../../../../source/utils/slhDsa/constants.ts';
 import { parseSLHDSAStateStorageKey } from '../../../../source/wallet/slhDsaState.ts';
-import { assertSmartAccountValidatorSwitchApplied, buildSmartAccountValidatorSwitch } from '../../../../source/utils/smartAccount/validatorSwitch.ts';
+import { buildSmartAccountValidatorSwitch } from '../../../../source/utils/smartAccount/validatorSwitch.ts';
 import type { EvmGasPolicy } from '../../../../source/shared/evmDappPreparation.ts';
 import { Contract } from '../../../../source/utils/ethersV6Compat.ts';
 import { hexlify, toUtf8Bytes } from 'ethers/utils';
@@ -80,11 +80,9 @@ import type {
 import { snapshotNftTransferSelection } from './nftTransferAdmission.ts';
 import { decodeRetainedNftTransfer } from '../../../../source/shared/nftTransfer.ts';
 import { EVM_FEE_APPROVAL_LIFETIME_MS, NATIVE_EVM_FEE_FUNDING, type EvmFeeFunding } from '../../../../source/shared/evmFeeApproval.ts';
-import { blacklistService } from '../../../../source/utils/security/blacklistService.ts';
 import type { IBlacklistCheckResult } from '../../../../source/types/security.ts';
 import { parseTokenAmount } from '../../../../source/shared/erc20.ts';
 import { parseDecimalAmount } from '../core/amounts.ts';
-import { createNativeSmartOperation } from '../smartAccount/runtime.ts';
 import { createSmartAccountCallsExecutions, normalizeDappCallsRequest } from '../../../../source/shared/dappCalls.ts';
 import { captureSmartAccountCallsIdentity } from '../../../../source/shared/dappCallsStatus.ts';
 import type { SmartAccountLocalOwner } from '../../../../source/utils/smartAccount/signOperation.ts';
@@ -92,7 +90,7 @@ import type { NativeSmartOperationPorts, NativeSmartPayerAdmission } from '../sm
 import { signNativeSmartAccountActionHash, canSignNativeSmartAccountActionHash, getNativeSmartAccountSigningPlan, type NativeSmartAccountSigningOwner } from '../smartAccount/authenticatorSigning.ts';
 import type { SmartAccountAuthenticatorPorts } from '../../../../source/utils/smartAccount/authenticatorDispatch.ts';
 import type { SLHDSADispatchApproval } from '../../../../source/utils/slhDsa/types.ts';
-import { SMART_ACCOUNT_EXECUTION_LIFETIME_MS, requireSmartAccountAuthenticator } from '../../../../source/utils/smartAccount/prepareOperation.ts';
+import { requireSmartAccountAuthenticator } from '../../../../source/utils/smartAccount/prepareOperation.ts';
 import { createNativeSlhDsaRuntime, readNativeSlhPublicStates, type NativeSlhPublicStates, type NativeSlhDsaRuntime, type NativeSlhExecutionCapability, type NativeSlhInstalledKey } from '../smartAccount/slhDsaRuntime.ts';
 import { SLH_DSA_PROFILE_STATE_DOMAIN } from '../../../../source/wallet/slhDsaStateCrypto.ts';
 import { normalizeSLHDSAPublicKeyField } from '../../../../source/utils/slhDsa/hex.ts';
@@ -141,7 +139,7 @@ import { sameRecoverySnapshot } from '../storage/recoverySnapshot.ts';
 import { EvmSignedRecords, createEvmSignedRecordLifecycle, assertEvmVerifiedSmartAccountReplacement, isEvmVerifiedSmartAccountReplacement, type EvmVerifiedSmartAccountReplacement, type EvmVerifiedReplacementBinding, type EvmSignedRetirementReadMethod, type EvmSignedRetirementReadForChain } from '../../../../source/wallet/evmSignedRecords.ts';
 import { UTXO_SIGNED_RECORD_KEY } from '../../../../source/wallet/utxoSignedBundle.ts';
 import { observeRetainedEvmTransaction } from '../../../../source/wallet/evmSignedReplay.ts';
-import { observeSmartAccountActivity, observeSmartAccountOperations } from '../../../../source/wallet/smartAccountActivity.ts';
+import { observeSmartAccountOperations } from '../../../../source/wallet/smartAccountActivity.ts';
 import { getObservedEvmTerminalPhase } from '../../../../source/shared/evmTransactionObservation.ts';
 import { assertNativeRecordDomains } from './recoveryInventory.ts';
 import { captureInfrastructureCleanupStorage } from './infrastructureCleanup.ts';
@@ -4812,286 +4810,19 @@ export function createKeyringRuntimeFactory(
         const localSmartScope = async (captured: number, check: () => void, action?:NativeSmartLocalAction): Promise<LocalSigningResumeScope> => {
           check();const wallet=await dataBinding(captured,check);check();return readLocalSmartScope(wallet,action);
         };
-        const openSmartAccountOperation = async (intent: NativeSmartAccountIntent, assertOwner: () => void, origin: SmartOperationOrigin, authentication: NativePrivateAuthentication | null, submitBatch?: NativeSmartOperationPorts['submitBatch'], assertGuardianPolicy?: NativeSmartOperationPorts['assertGuardianPolicy']): Promise<NativeSmartAccountOperation> => {
+        const openSmartAccountOperation = async (
+          _intent: NativeSmartAccountIntent,
+          _assertOwner: () => void,
+          origin: SmartOperationOrigin,
+          authentication: NativePrivateAuthentication | null,
+          _submitBatch?: NativeSmartOperationPorts['submitBatch'],
+          _assertGuardianPolicy?: NativeSmartOperationPorts['assertGuardianPolicy'],
+        ): Promise<NativeSmartAccountOperation> => {
           if (authentication !== null) assertNativePrivateAuthentication(authentication);
-            if (!origin || !['dapp','local-new','local-resume'].includes(origin.kind)) throw new KeyringRuntimeError('INVALID_INPUT');
-            if (origin.kind==='dapp') requireNativeSigningHandoff(origin.handoff);
-            if (active || reserved || !catalogueSnapshot || !keyring.hasPublicSession() ||
-                !nativeSigningEnabled(catalogueSnapshot.active.networkId, catalogueSnapshot.networks)) throw new KeyringRuntimeError('NOT_READY');
-            let snapshot = catalogueSnapshot!, selected = selectedAccount();
-            const ring = keyring, captured = generation;
-            const network = getNativeNetwork(snapshot.active.networkId, snapshot.networks);
-            let account = state.accounts.SmartAccount[selected.index];
-            if (selected.type !== 'SmartAccount' || !account?.smartAccount ||
-                account.smartAccount.chainId !== Number(network.chainId)) throw new KeyringRuntimeError('INVALID_INPUT');
-            requireSmartAccountAddressIdentity(account, Number(network.chainId));
-            const accountAddress = account.address, accountId = account.id;
-            const check = () => {
-              current(captured); checkGuard(assertOwner);
-              if (keyring !== ring || !ring.hasPublicSession() || catalogueSnapshot !== snapshot || selectedAccount() !== selected ||
-                  state.accounts.SmartAccount[selected.index] !== account) throw new KeyringRuntimeError('CANCELLED');
-            };
-            check();
-            const rpc = new EvmTransferReadRpc(network, { infrastructureReader, capabilities: transferReadCapabilities.get(network.registrationHash, network.rpcUrl), fetch: transferFetch });
-            const pendingRecords = await signedRecords.captureSmartAccountPendingRecords(
-              { keyring: transactionRecordKeyring(ring, check), assertCurrent: check }, network.chainId, account.address);
-            check();
-            let cancellation: SmartAccountCancellation | undefined;
-            if (intent.kind === 'cancel-operation') {
-              const session={keyring:transactionRecordKeyring(ring,check),assertCurrent:check};
-              const { originalHash, operationHash } = intent.reference;
-              const authorization = await signedRecords.readSmartAccountAuthorizationExact(session, network.chainId, account.address, operationHash ?? originalHash);
-              const exact = await signedRecords.readSmartAccountReplayExact(session, network.chainId, account.address, originalHash);
-              const outer = exact?.entry ?? (authorization
-                ? (await signedRecords.findSmartAccountAuthorizationOuter(session, network.chainId, account.address, authorization.operationHash))?.entry
-                : undefined);
-              check();
-              if (!authorization&&!outer) throw new KeyringRuntimeError('NOT_READY');
-              let observedAt=authorization?.observedAt;
-              if(!observedAt){
-                const lifetime=new AbortController();
-                try{
-                  const value=await rpc.smartAccountRead('eth_getBlockByNumber',['latest',false],lifetime.signal,check) as {number:string;hash:string};
-                  if(!value||typeof value.number!=='string'||!/^0x(?:0|[1-9a-f][0-9a-f]*)$/.test(value.number)||typeof value.hash!=='string'||!/^0x[0-9a-f]{64}$/i.test(value.hash))throw new KeyringRuntimeError('NOT_READY');
-                  observedAt={number:BigInt(value.number).toString(),hash:value.hash.toLowerCase()};
-                }finally{lifetime.abort();}
-              }
-              cancellation=captureSmartAccountCancellation({account:account.address,authorization:authorization??undefined,outer,chainId:Number(network.chainId),
-                observedAt,referenceHash:intent.reference.originalHash,operationHash:intent.reference.operationHash});
-              check();
-            }
-            const ownerInventory = captureSmartSigningOwners();
-            const proposedPolicy=intent.kind==='modules'?captureCompositePolicyChange({accountAddress:account.address,metadata:account.smartAccount,executions:intent.command.executions}):null;
-            // Suite continuation owns only an actual Trezor signing plan. Ordinary
-            // wallet operations keep their existing authorization/cancellation path.
-            const localTrezor = origin.kind !== 'dapp' &&
-              ownerInventory.localOwners.some(owner => owner.type === 'Trezor') &&
-              canSignNativeSmartAccountActionHash(account.smartAccount, ownerInventory.localOwners, nativeSigningAvailability(account.smartAccount)) &&
-              (getNativeSmartAccountSigningPlan(account.smartAccount, ownerInventory.localOwners, nativeSigningAvailability(account.smartAccount))!
-                .authenticators.some(entry => entry.owners.some(owner => owner.type === 'Trezor')) || proposedPolicyHasTrezor(proposedPolicy));
-            const saved=origin.kind==='local-resume'?origin.descriptor:null;
-            const deadline=origin.kind==='dapp'?origin.handoff.expiresAt:saved?.expiresAt??Date.now()+SMART_ACCOUNT_EXECUTION_LIFETIME_MS;
-            const scope=localTrezor?await localSmartScope(captured,check,origin.kind==='local-new'?origin.action:saved?.action):null;check();
-            if(saved&&(!scope||localSmartHandoffs.localDescriptor(saved.id)!==saved||!sameSigningResumeOwner(saved.scope,scope)||scope.unlockGeneration<=saved.scope.unlockGeneration))throw new KeyringRuntimeError('CANCELLED');
-            let operation!:NativeSmartAccountOperation;
-            let disposeOriginal:()=>Promise<void>;
-            const id=saved?.id??`local-smart-${++trezorSequence}`;
-            const localEntry: Parameters<NativeSigningHandoffs['captureLocal']>[0] | null = origin.kind!=='dapp'&&localTrezor?{id,scope:scope!,action:origin.kind==='local-new'?origin.action:origin.descriptor.action,
-              expiresAt:deadline,order:0,assertCurrent:check,
-              eligible:()=>operation?.getSnapshot().phase==='preparing-fee'&&!operation.getSnapshot().transactionHash&&!operation.getSnapshot().userOperationSubmissionStarted,
-              drain:()=>disposeOriginal(),retire:()=>{if(localSmartContext?.handoff===handoff)localSmartContext=undefined;void disposeOriginal().catch(()=>undefined);},
-            }:null;
-            const handoff: NativeSigningHandoff | null = origin.kind==='dapp'?origin.handoff:localEntry?
-              saved?localSmartHandoffs.resumeLocal(localEntry,snapshotNativeSmartLocalAction,saved):localSmartHandoffs.captureLocal(localEntry,snapshotNativeSmartLocalAction):null;
-            const signOwnerProof = smartOwnerProofSequence(handoff);
-            try {
-            operation=createNativeSmartOperation({
-              intent, pendingRecords, ...(cancellation?{cancellation}:{}), authorizationExpiresAt: Math.min(deadline, Date.now() + SMART_ACCOUNT_EXECUTION_LIFETIME_MS),
-              // Dapp departure belongs to the connection queue; wallet actions use this local owner.
-              background: localTrezor?backgroundLocalSmart:()=>undefined,
-              signingOwners: ownerInventory.localOwners, slhDsaKeyIds: availableSlhKeyIds(account.smartAccount), assertOwnerCurrent(owner) {
-                const record = ownerInventory.ownerRecords.get(`${owner.type}:${owner.id}`);
-                check(); if (!record || state.accounts[owner.type][owner.id] !== record || record.address.toLowerCase() !== owner.address.toLowerCase()) throw new KeyringRuntimeError('CANCELLED');
-              }, ...(submitBatch ? { submitBatch } : {}), ...(assertGuardianPolicy ? { assertGuardianPolicy } : {}),
-              checkAddress: dependencies.checkSmartAccountAddress ?? (address => blacklistService.checkAddress(address)),
-              account: account as IKeyringAccountState & { smartAccount: NonNullable<IKeyringAccountState['smartAccount']> },
-              wallet: state, network, rpc, assertCurrent: check,
-              captureCompositePossession(proposal,preparedActionHash) {
-                check();return signOwnerProof.captureCompositePossession(proposal,preparedActionHash,id,deadline);
-              },
-              slhDsa: slhCapability === null ? null : (metadata, intent, assertCurrent, signal) => {
-                const guard = () => { check(); checkGuard(assertCurrent); };
-                return signOwnerProof.slh(metadata, intent, ownerInventory,
-                  slhDsaSigningPort(captured, metadata, accountId, intent.actionHash, guard, null, signal, authentication, intent.purpose === 'policy-possession'), guard);
-              },
-              withOwnerProof(signal, assertCurrent, work, options) {
-                check(); checkGuard(assertCurrent);
-                if (signal.aborted) throw new KeyringRuntimeError('CANCELLED');
-                const smartAccount = account?.smartAccount;
-                if (!smartAccount) throw new KeyringRuntimeError('CANCELLED');
-                const plan = getNativeSmartAccountSigningPlan(smartAccount, ownerInventory.localOwners, nativeSigningAvailability(smartAccount));
-                if (plan?.authenticators.some(entry => entry.owners.some(owner => owner.type === 'Ledger')) && !ledger.isConnected())
-                  throw new KeyringRuntimeError('NOT_READY');
-                return run(async ownerGeneration => {
-                  const guard = () => { current(ownerGeneration); check(); checkGuard(assertCurrent);
-                    if (signal.aborted) throw new KeyringRuntimeError('CANCELLED'); };
-                  guard(); const result = await (options?.compositePossession ? signOwnerProof.withDeferredCompletion(work) : work()); guard(); return result;
-                });
-              },
-              async retainAuthorization(userOperation, payer, observedAt, assertCurrent) {
-                const guard = () => { check(); checkGuard(assertCurrent); };
-                guard();
-                return signedRecords.retainSmartAccountAuthorization(
-                  { keyring: transactionRecordKeyring(ring, guard), assertCurrent: guard },
-                  { chainId: Number(network.chainId), observedAt, payer: payer.address, userOperation,
-                    ...(cancellation?{replacesOperationHash:cancellation.authorization.operationHash}:{}) }
-                );
-              },
-              async signOwner(address, digest, owner, assertCurrent, intent, signal, metadata) {
-                if (owner.type === 'Ledger' && !ledger.isConnected()) throw new KeyringRuntimeError('NOT_READY');
-                  const guard = () => { current(captured); check(); checkGuard(assertCurrent); };
-                  guard();
-                  const target = state.accounts[owner.type]?.[owner.id];
-                  if ((owner.type !== 'HDAccount' && owner.type !== 'Imported' && owner.type !== 'Ledger' && owner.type !== 'Trezor') || !target ||
-                      target.address.toLowerCase() !== address.toLowerCase()) throw new KeyringRuntimeError('INVALID_INPUT');
-                  if (intent.actionHash !== digest) throw new KeyringRuntimeError('INVALID_INPUT');
-                  const signingOwner: NativeSmartAccountSigningOwner = {id:owner.id,type:owner.type as NativeSmartAccountSigningOwner['type'],address};
-                  const signature = await signOwnerProof.owner(signingOwner, metadata, intent, ownerInventory, guard, async (accept, position) => {
-                    let trezorPort: NonNullable<SmartAccountOwnerSigningSdk['trezor']> | null = null;
-                    if (owner.type === 'Trezor') {
-                      requireNativeSigningHandoff(handoff);
-                      if (!position) throw new KeyringRuntimeError('INVALID_INPUT');
-                      trezorPort = smartTrezorSigningPort({id:owner.id,type:'Trezor',address}, metadata, intent, signal, guard, handoff, accept, position);
-                    }
-                    return signSmartAccountOwnerIntent({
-                      intent, selectedSmart: { id: selected.index, type: selected.type, expectedAddress: selected.address },
-                      owner: { ...owner, address }, authority: { assertCurrent: guard, signal },
-                      sdk: smartOwnerSigningPorts(signingOwner, signal, guard, ring, trezorPort, authentication),
-                    });
-                  });
-                  guard();
-                  return signature;
-              },
-              preparePayer(request, payer, signal, assertCurrent, metadata, funding, assertAssetState, assertFinalAdmission, finalAdmissionIncludesAssets, cancellationDispatch) {
-                check(); checkGuard(assertCurrent);
-                const owned = snapshot.accounts.find(candidate => candidate.index === payer.id && candidate.type === payer.type);
-                if (!owned || owned.address.toLowerCase() !== payer.address.toLowerCase()) throw new KeyringRuntimeError('INVALID_INPUT');
-                const payerRecord = state.accounts[payer.type]?.[payer.id];
-                const guard = () => {
-                  check(); checkGuard(assertCurrent);
-                  if (state.accounts[payer.type]?.[payer.id] !== payerRecord || payerRecord?.address.toLowerCase() !== owned.address.toLowerCase())
-                    throw new KeyringRuntimeError('CANCELLED');
-                };
-                return prepareOwnedEvmTransaction(request, owned, selected, signal, guard, metadata, funding, { kind: 'estimate' }, null, assertAssetState, authentication, assertFinalAdmission, finalAdmissionIncludesAssets,cancellationDispatch);
-              },
-              async waitForReceipt(hash, transaction, signal, assertCurrent, operation) {
-                const guard = () => { check(); checkGuard(assertCurrent); if (signal.aborted) throw new KeyringRuntimeError('CANCELLED'); };
-                for (;;) {
-                  guard();
-                  if (operation) {
-                    const observed = await observeSmartAccountActivity({ ...operation, hash, account: accountAddress,
-                      chainId: network.chainId, nonce: Number(transaction.nonce) },
-                    (method, params) => rpc.retirementRead(method, params, signal, guard), guard);
-                    guard();
-                    if (observed.status === 'mined') {
-                      if (observed.outcome !== 'confirmed') throw new Error('Smart account operation did not succeed');
-                      return observed;
-                    }
-                    if (BigInt(observed.latestNonce) > BigInt(transaction.nonce)) throw new Error('Smart account transaction nonce was consumed');
-                  }
-                  const observed = operation ? null : await rpc.receipt({ hash, from: transaction.from, to: transaction.to, nonce: transaction.nonce }, signal, guard);
-                  guard();
-                  if (observed) {
-                    if (observed.status !== 'included' || observed.outcome !== 'succeeded') throw new Error('Smart account transaction did not succeed');
-                    return observed;
-                  }
-                  await new Promise<void>((resolve, reject) => {
-                    const abort = () => { clearTimeout(timer); reject(new KeyringRuntimeError('CANCELLED')); };
-                    const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, 3000);
-                    signal.addEventListener('abort', abort, { once: true });
-                    if (signal.aborted) abort();
-                  });
-                }
-              },
-              async rememberCustomModule(signal, assertCurrent) {
-                if (intent.kind !== 'modules' || intent.command.draft.kind !== 'install-custom') throw new KeyringRuntimeError('INVALID_INPUT');
-                const draft = intent.command.draft, guard = () => { check(); checkGuard(assertCurrent); if (signal.aborted) throw new KeyringRuntimeError('CANCELLED'); };
-                const preflight = await preflightModuleInstall(draft.address, signal, guard, intent.command.deploymentAdmission); guard();
-                if (!preflight.ok) throw new Error('Custom validator preflight changed');
-                const record = { address: draft.address, name: draft.name, initData: draft.initData, moduleType: 1, compositeCompatible: preflight.compositeCompatible };
-                await run(async () => {
-                  guard();
-                  const next = await catalogue.mutate(snapshot.revision, { kind: 'set-smart-module-record', id: selected.id, address: draft.address, record }, guard);
-                  guard(); publishAccounts(next);
-                  snapshot = next; selected = selectedAccount(); account = state.accounts.SmartAccount[selected.index]!;
-                });
-                guard(); return record;
-              },
-              async markDeployed(assertCurrent) {
-                const guard = () => { check(); checkGuard(assertCurrent); };
-                guard();
-                const next = await catalogue.mutate(snapshot.revision, { kind: 'mark-smart-deployed', id: selected.id }, guard);
-                guard();
-                publishAccounts(next);
-                snapshot = next;
-                selected = selectedAccount();
-                account = state.accounts.SmartAccount[selected.index]!;
-              },
-              async refreshMetadata(signal, assertCurrent) {
-                const observation = await refreshSmartAccountMetadata(signal, assertCurrent);
-                snapshot = catalogueSnapshot!;
-                selected = selectedAccount();
-                account = state.accounts.SmartAccount[selected.index]!;
-                if (intent.kind === 'modules') {
-                  assertNativeSmartModuleCommandApplied(intent.command, account.smartAccount!);
-                  if (intent.command.draft.kind === 'uninstall' && account.smartAccount!.customModules?.some((module: SmartAccountCustomModuleRecord) => module.address.toLowerCase() === intent.command.targetAddress.toLowerCase())) {
-                    const guard = () => { check(); checkGuard(assertCurrent); if (signal.aborted) throw new KeyringRuntimeError('CANCELLED'); };
-                    await run(async () => {
-                      guard();
-                      const next = await catalogue.mutate(snapshot.revision, { kind: 'set-smart-module-record', id: selected.id, address: intent.command.targetAddress, record: null }, guard);
-                      guard(); publishAccounts(next); snapshot = next; selected = selectedAccount(); account = state.accounts.SmartAccount[selected.index]!;
-                    });
-                  }
-                }
-                if (intent.kind === 'authenticator') {
-                  if (intent.command.purpose === 'add-to-combined') assertSmartAccountBuiltinInstallApplied(intent.command, account.smartAccount!);
-                  else assertSmartAccountValidatorSwitchApplied(intent.command, account.smartAccount!);
-                }
-                if (intent.kind === 'guardian-policy') {
-                  if (intent.command.kind === 'remove') {
-                    if (!observation || observation.exists) throw new Error('Guardian removal metadata has not caught up');
-                  } else if (!observation?.exists || observation.threshold !== 1 || observation.guardians.length !== 1 ||
-                    observation.guardians[0]?.toLowerCase() !== intent.command.guardian.toLowerCase() ||
-                    observation.delaySeconds !== intent.command.delaySeconds || observation.expirationSeconds !== intent.command.delaySeconds * 2)
-                    throw new Error('Guardian policy metadata has not caught up');
-                }
-              },
-            });
-            if (proposedPolicy) {
-              const sourceConfiguration = compositeSourceConfiguration(account.smartAccount!);
-              const proposedOwners = proposedPolicy.children.flatMap(child => {
-                if (child.id !== 'ecdsa' || !child.data) return [];
-                const childMetadata: ISmartAccountMetadata = { ...proposedPolicy.smartAccount,
-                  auth: { module: child.id, validator: child.address, data: child.data } };
-                return getNativeSmartAccountSigningPlan(childMetadata, ownerInventory.localOwners, nativeSigningAvailability(childMetadata))?.authenticators.flatMap(entry => entry.owners) ?? [];
-              }).filter((owner): owner is NativeSmartAccountSigningOwner => owner.type === 'Ledger');
-              const capturedTargets = () => {
-                check();
-                if ((!account?.smartAccount || compositeSourceConfiguration(account.smartAccount) !== sourceConfiguration)) throw new KeyringRuntimeError('CANCELLED');
-                for (const owner of proposedOwners) {
-                  const record = ownerInventory.ownerRecords.get(`${owner.type}:${owner.id}`);
-                  if (!record || state.accounts[owner.type][owner.id] !== record || record.address.toLowerCase() !== owner.address.toLowerCase()) throw new KeyringRuntimeError('CANCELLED');
-                }
-                return proposedOwners;
-              };
-              compositeLedgerOwners = capturedTargets;
-              const disposeTargets = operation.dispose.bind(operation);
-              operation.dispose = async () => {
-                if (compositeLedgerOwners === capturedTargets) compositeLedgerOwners = undefined;
-                await disposeTargets();
-              };
-            }
-            if(localTrezor){
-              requireNativeSigningHandoff(handoff);
-              disposeOriginal=operation.dispose.bind(operation);
-              const owned:LocalSmartContext={handoff,operation,disposeOriginal};
-              localSmartContext=owned;
-              operation.dispose=async()=>{
-                const suspended=handoff.isSuspended();if(localSmartContext===owned)localSmartContext=undefined;
-                retireNativeSigningHandoff(handoff);
-                await disposeOriginal();
-                if(!suspended&&pendingTrezor?.operation==='smart-operation'&&pendingTrezor.resume?.id===handoff.id)await cancelTrezor();
-              };
-              if(saved)localSmartHandoffs.discard(saved,false);
-            }
-            check();
-            return operation;
-            } catch (error) {
-              if (handoff) retireNativeSigningHandoff(handoff);
-              if (localSmartContext?.handoff === handoff) localSmartContext = undefined;
-              try { if (saved) localSmartHandoffs.discard(saved); } finally { await operation?.dispose(); }
-              throw error;
-            }
+          if (!origin || !['dapp', 'local-new', 'local-resume'].includes(origin.kind)) throw new KeyringRuntimeError('INVALID_INPUT');
+          if (origin.kind === 'dapp') requireNativeSigningHandoff(origin.handoff);
+          // Saved ERC-4337 accounts retain their history, but do not authorize Frame transactions.
+          throw new KeyringRuntimeError('NOT_READY');
         };
         const openGuardianPolicy = async (draft: NativeGuardianPolicyDraft, signal: AbortSignal, assertOwner: () => void, origin: SmartOperationOrigin, authentication: NativePrivateAuthentication | null): Promise<NativeSmartAccountOperation> => {
             const action = draft && Object.getOwnPropertyDescriptor(draft, 'action')?.value;
