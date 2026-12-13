@@ -20,6 +20,7 @@ import {
 } from 'react-router-dom';
 import { smartAccountAddressFixture } from 'tests/fixtures/smartAccountAddress';
 
+import { createExtensionEvmNetworks } from '../../shared/evmNetworks';
 import { AppLayout } from 'components/Layout/AppLayout';
 import { useControllerStateSync } from 'hooks/useControllerStateSync';
 import { Faucet } from 'pages/Faucet/Faucet';
@@ -175,26 +176,27 @@ const NETWORK = {
   slip44: 60,
   currency: 'tsys',
   label: 'Syscoin NEVM Testnet',
-  url: 'https://synthetic-nevm.invalid',
+  url: createExtensionEvmNetworks()[5700].url,
 };
-const ROLLUX = {
+const MAINNET = {
   ...NETWORK,
-  chainId: 570,
+  chainId: 57,
   currency: 'sys',
-  label: 'Rollux',
-  url: 'https://synthetic-rollux.invalid',
+  label: 'Syscoin NEVM',
+  url: createExtensionEvmNetworks()[57].url,
 };
 const UNSUPPORTED = {
   ...NETWORK,
   chainId: 1,
   currency: 'eth',
   label: 'Synthetic unsupported',
-  url: 'https://synthetic-other.invalid',
+  url: createExtensionEvmNetworks()[1].url,
 };
 const UTXO = {
   ...NETWORK,
   kind: INetworkType.Syscoin,
   slip44: 1,
+  utxoBackendChain: 'test',
   label: 'Syscoin UTXO Testnet',
   url: 'https://synthetic-blockbook.invalid',
 };
@@ -804,7 +806,7 @@ it('faucet success retains native keyboard Close navigation without copying', as
 
 it('healthy: a completed supported-network change before request uses the latest target', async () => {
   await mount();
-  await publishNetwork(ROLLUX);
+  await publishNetwork(MAINNET);
   expect(screen.getByTestId('pathname').textContent).toBe('/faucet');
   expect(
     sentMessages.some((message) => message.type === 'CONTROLLER_NETWORK_CHANGE')
@@ -812,7 +814,7 @@ it('healthy: a completed supported-network change before request uses the latest
   const finish = deferred();
   request();
   expect(axios.get).toHaveBeenCalledWith(
-    `https://chains.tools/api/faucet/claim?networkKey=rollux-mainnet&walletAddress=${A}`,
+    `https://chains.tools/api/faucet/claim?networkKey=nevm-mainnet&walletAddress=${A}`,
     expect.objectContaining({
       timeout: FAUCET_REQUEST_TIMEOUT_MS,
       signal: expect.any(AbortSignal),
@@ -820,7 +822,9 @@ it('healthy: a completed supported-network change before request uses the latest
   );
   await finish();
   expect(
-    screen.getByText('Some $SYS has just been sent to your Rollux wallet.')
+    screen.getByText(
+      'Some $SYS has just been sent to your Syscoin NEVM wallet.'
+    )
   ).toBeTruthy();
 });
 
@@ -866,7 +870,7 @@ it('desired: a pending prior-network success is not attributed to the newly sele
   await mount();
   const finish = deferred();
   request();
-  await publishNetwork(ROLLUX);
+  await publishNetwork(MAINNET);
   await finish();
   expect(screen.getByTestId('pathname').textContent).toBe('/faucet');
   expect(axios.get).toHaveBeenCalledWith(
@@ -877,7 +881,9 @@ it('desired: a pending prior-network success is not attributed to the newly sele
     })
   );
   expect(
-    screen.queryByText('Some $SYS has just been sent to your Rollux wallet.')
+    screen.queryByText(
+      'Some $SYS has just been sent to your Syscoin NEVM wallet.'
+    )
   ).toBeNull();
 });
 
@@ -913,7 +919,7 @@ it('desired: settling onto UTXO with the same numeric chain ID cannot request th
 it('healthy: actual switching status patch keeps same-view faucet actions inert without claiming', async () => {
   await mount();
   await publish((background) => {
-    background.dispatch(startSwitchNetwork(ROLLUX));
+    background.dispatch(startSwitchNetwork(MAINNET));
   });
   const requestButton = screen.getByRole('button', { name: 'Request Now' });
   expect(requestButton.closest('[inert]')).not.toBeNull();
@@ -966,7 +972,7 @@ it('retires pending success after only the RPC URL changes', async () => {
   await mount();
   const finish = deferred();
   request();
-  await publishNetwork({ ...NETWORK, url: 'https://other-nevm.invalid' });
+  await publishNetwork({ ...NETWORK, url: NETWORK.url + '/' });
   await finish();
   expect(screen.queryByText(HASH)).toBeNull();
   expect(screen.getByRole('button', { name: 'Request Now' })).toBeTruthy();
@@ -977,7 +983,7 @@ it('does not revive a pending request after network A to B to A', async () => {
   await mount();
   const finish = deferred();
   request();
-  await publishNetwork(ROLLUX);
+  await publishNetwork(MAINNET);
   await publishNetwork(NETWORK);
   await finish();
   expect(screen.queryByText(HASH)).toBeNull();
@@ -1032,7 +1038,7 @@ it.each(['account', 'network', 'unmount'])(
     await finish();
     const callback = mockAlarms.mock.calls[0][0].callback;
     if (departure === 'account') await selectAccountB();
-    if (departure === 'network') await publishNetwork(ROLLUX);
+    if (departure === 'network') await publishNetwork(MAINNET);
     if (departure === 'unmount')
       fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     mockEmitter.mockClear();
@@ -1231,7 +1237,7 @@ it.each(['account', 'network', 'unmount'])(
     request();
     const signal = (axios.get as jest.Mock).mock.calls[0][1].signal;
     if (departure === 'account') await selectAccountB();
-    else if (departure === 'network') await publishNetwork(ROLLUX);
+    else if (departure === 'network') await publishNetwork(MAINNET);
     else fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(signal.aborted).toBe(true);
     await finish();
