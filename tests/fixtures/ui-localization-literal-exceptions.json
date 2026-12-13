@@ -283,18 +283,32 @@
       "reason": "UTXO protocol-family acronym for the network list section."
     },
     {
-      "file": "source/pages/SmartAccount/Hub.tsx",
-      "kind": "prop:placeholder",
-      "text": "0x",
+      "file": "source/pages/Settings/Advanced.tsx",
+      "kind": "jsx-text",
+      "text": "zkSYS Frames (",
       "count": 1,
-      "reason": "Literal hexadecimal calldata prefix, not a natural-language placeholder."
+      "reason": "Protocol name preceding the localized private node preview label."
     },
     {
-      "file": "source/pages/SmartAccount/Hub.tsx",
-      "kind": "prop:placeholder",
-      "text": "0x...",
+      "file": "source/pages/Settings/PrivateZksysProfile.tsx",
+      "kind": "jsx-text",
+      "text": "zkSYS Frames",
       "count": 1,
-      "reason": "Literal hexadecimal address-format hint for the public guardian account field."
+      "reason": "Protocol name shared by the extension and the node."
+    },
+    {
+      "file": "source/pages/Settings/SentryKeys.tsx",
+      "kind": "jsx-text",
+      "text": "SHRINCS (SHA-256)",
+      "count": 1,
+      "reason": "Exact signature scheme and hash algorithm."
+    },
+    {
+      "file": "source/pages/Settings/SentryKeys.tsx",
+      "kind": "jsx-text",
+      "text": "SHRINCS (SHA-256) ·",
+      "count": 1,
+      "reason": "Exact signature scheme preceding the localized owner label."
     },
     {
       "file": "source/pages/Start/Start.tsx",

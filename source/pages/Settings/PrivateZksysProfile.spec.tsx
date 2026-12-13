@@ -18,7 +18,15 @@ const mockReview = {
   },
 };
 jest.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string) => {
+      const [group, label] = key.split('.');
+      return (
+        jest.requireActual('../../assets/locales/en.json')[group]?.[label] ??
+        key
+      );
+    },
+  }),
 }));
 jest.mock('../../utils/sentry/backgroundPaymentWorker', () => ({}));
 jest.mock('../../wallet/privateFreshClient', () => ({}));
@@ -54,7 +62,7 @@ jest.mock('../../wallet/usePrivateZksysProfile', () => ({
 }));
 
 it('opens the real extension Frames profile in a payment review, showing intent before optional rotation details', () => {
-  render(<PrivateZksysProfile onBack={() => {}} />);
+  render(<PrivateZksysProfile onBack={jest.fn()} />);
   expect(screen.getByRole('heading', { name: 'zkSYS Frames' })).toBeTruthy();
   expect(screen.getByText('Private node preview')).toBeTruthy();
   expect(screen.getByText('Send native funds')).toBeTruthy();
@@ -70,7 +78,7 @@ it('opens the real extension Frames profile in a payment review, showing intent 
 });
 
 it('keeps application failure distinct from successful key rotation in verified Activity details', () => {
-  render(<PrivateZksysProfile onBack={() => {}} />);
+  render(<PrivateZksysProfile onBack={jest.fn()} />);
   expect(screen.getByText('Contract call · Action reverted')).toBeTruthy();
   expect(screen.getByText('Activity sender')).toBeTruthy();
   expect(screen.getByText('Activity recipient')).toBeTruthy();

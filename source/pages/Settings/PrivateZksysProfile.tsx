@@ -2,8 +2,8 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { runBackgroundPaymentWorker } from '../../utils/sentry/backgroundPaymentWorker';
-import { createFreshPrivateSigner } from '../../wallet/privateFreshClient';
 import { extensionPrivateFrameSlots } from '../../wallet/privateFrameSlotDb';
+import { createFreshPrivateSigner } from '../../wallet/privateFreshClient';
 import { privateReceiptJournal } from '../../wallet/privateReceiptJournal';
 import {
   privateLabels,
@@ -11,6 +11,7 @@ import {
   usePrivateZksysProfile,
   type PrivateFields,
 } from '../../wallet/usePrivateZksysProfile';
+
 import { frameActivity, framePaymentReview } from './framePaymentReview';
 
 const storeKey = 'privateZksysEncryptedAccount.v1';
@@ -101,7 +102,7 @@ export default function PrivateZksysProfile({
   return (
     <section className="w-full break-all text-white">
       <h2>zkSYS Frames</h2>
-      <p>Private node preview</p>
+      <p>{t('privatePayment.preview')}</p>
       {!s.account ? (
         <>
           {field('password')}
@@ -114,11 +115,13 @@ export default function PrivateZksysProfile({
           {s.canShowEnrollment &&
             action('Show legacy enrollment address', s.showLegacyEnrollment)}
           {s.enrollmentSender && (
-            <p>Legacy enrollment address {s.enrollmentSender}</p>
+            <p>
+              {t('privatePayment.enrollment')} {s.enrollmentSender}
+            </p>
           )}
           {s.sender && (
             <p>
-              Receive to <code>{s.sender}</code>
+              {t('privatePayment.receiveTo')} <code>{s.sender}</code>
             </p>
           )}
           <details>
@@ -154,7 +157,7 @@ export default function PrivateZksysProfile({
                     ))}
                   </dl>
                   <details className="my-2">
-                    <summary>Frame details</summary>
+                    <summary>{t('privatePayment.details')}</summary>
                     <dl>
                       {payment.details.map(({ label, value }) => (
                         <div key={label}>
@@ -207,7 +210,10 @@ export default function PrivateZksysProfile({
                         .description
                     }
                   </p>
-                  <p>Signed payment {s.replacementDraft.selected.id}</p>
+                  <p>
+                    {t('privatePayment.signed')}{' '}
+                    {s.replacementDraft.selected.id}
+                  </p>
                 </>
               )}
               {s.connectionFields.map(field)}
@@ -220,7 +226,7 @@ export default function PrivateZksysProfile({
               {s.replacementDraft && action('Back to payments', s.cancel)}
             </>
           )}
-          <h3>Activity</h3>
+          <h3>{t('buttons.activity')}</h3>
           {action('Refresh signed payments', () => void s.refresh())}
           {s.legacyId && (
             <div>
@@ -268,20 +274,20 @@ export default function PrivateZksysProfile({
               </h4>
               <dl>
                 <div>
-                  <dt>From</dt>
+                  <dt>{t('send.from')}</dt>
                   <dd>{lookedUp.sender}</dd>
                 </div>
                 <div>
-                  <dt>To</dt>
+                  <dt>{t('send.to')}</dt>
                   <dd>{lookedUp.recipient}</dd>
                 </div>
                 <div>
-                  <dt>Amount (base units)</dt>
+                  <dt>{t('privatePayment.baseAmount')}</dt>
                   <dd>{lookedUp.amount}</dd>
                 </div>
               </dl>
               {lookedUp.rotationConfirmed && (
-                <p>Account key rotation confirmed</p>
+                <p>{t('privatePayment.rotationConfirmed')}</p>
               )}
             </section>
           )}

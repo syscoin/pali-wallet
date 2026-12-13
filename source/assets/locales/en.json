@@ -1,5 +1,12 @@
 {
   "privatePayment": {
+    "preview": "Private node preview",
+    "enrollment": "Legacy enrollment address",
+    "receiveTo": "Receive to",
+    "details": "Frame details",
+    "signed": "Signed payment",
+    "baseAmount": "Amount (base units)",
+    "rotationConfirmed": "Account key rotation confirmed",
     "backup": "Encrypted backup",
     "review": "Review private payment",
     "replacement": "A signed payment already uses this rotation. Either transaction could seal. Pending IDs: {{ids}}",

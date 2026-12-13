@@ -109,8 +109,8 @@ const CreateAccount = () => {
   if ((isEvm && !legacyAvailable) || smartAccountOnly)
     return (
       <section className="space-y-3 text-center">
-        <h2>Frame accounts</h2>
-        <p>Creating a Frames account is not available in this build.</p>
+        <h2>{t('settings.pqFrameAccount')}</h2>
+        <p>{t('settings.pqFrameAccountUnavailable')}</p>
         <Button type="button" onClick={() => navigateBack(navigate, location)}>
           {t('buttons.back')}
         </Button>

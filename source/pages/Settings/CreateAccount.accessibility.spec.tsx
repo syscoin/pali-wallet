@@ -131,7 +131,7 @@ it.each([
     mockLocation = { state: { smartAccountOnly } };
     render(<CreateAccount />);
     expect(
-      screen.getByRole('heading', { name: 'Frame accounts' })
+      screen.getByRole('heading', { name: 'settings.pqFrameAccount' })
     ).toBeTruthy();
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(

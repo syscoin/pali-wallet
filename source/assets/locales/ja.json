@@ -1,5 +1,12 @@
 {
   "privatePayment": {
+    "preview": "プライベートノードのプレビュー",
+    "enrollment": "旧登録アドレス",
+    "receiveTo": "受取先",
+    "details": "Frame の詳細",
+    "signed": "署名済みの支払い",
+    "baseAmount": "金額（基本単位）",
+    "rotationConfirmed": "アカウントの鍵の更新が確認されました",
     "backup": "暗号化バックアップ",
     "review": "プライベート決済を確認",
     "replacement": "このローテーションには署名済みの決済があります。どちらの取引も確定する可能性があります。保留中のID：{{ids}}",
