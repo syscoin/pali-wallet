@@ -2,8 +2,6 @@ import { createSmartAccountPendingState } from '../../../source/utils/smartAccou
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { webcrypto } from 'node:crypto';
-import { SoftwareKeyring } from '@sidhujag/sysweb3-keyring/cjs/software.js';
-import { EvmSignedRecords, type EvmSignedRecordStorage } from '../../../source/wallet/evmSignedRecords.ts';
 import { AbiCoder, Interface } from 'ethers/abi';
 import { Wallet } from 'ethers/wallet';
 import { BigNumber } from '../../../source/utils/ethersV6Compat.ts';
@@ -62,38 +60,6 @@ async function prepareNative(f: ReturnType<typeof fixture>, value: string, asser
   return prepareSmartAccountOperation({ account: f.account as IKeyringAccountState & { smartAccount: typeof f.metadata }, chainId,
     executions: [{ target: nativeRecipient, value, data: '0x' }], knownDeployed: true, provider: f.provider, pending: f.pending,
     async selectGasPayer() { return { gasPayer: payer, useGasTank: false }; }, assertCurrent });
-}
-
-async function nativeSubmitHost(f: ReturnType<typeof fixture>, prepared: Awaited<ReturnType<typeof prepareNative>>, send: (...args: any[]) => Promise<any>) {
-  // Issue a real encrypted journal receipt: the submit boundary must never be
-  // satisfied by an invented capability or an unretained signature.
-  const keyring: any = Object.create(SoftwareKeyring.prototype);
-  keyring.sessionPassword = { isCleared: () => false };
-  keyring.sessionMnemonic = { isCleared: () => false };
-  keyring.privateRecordSessionRevision = 0;
-  keyring.getDecryptedMnemonic = () => 'synthetic native submit journal root';
-  let stored: string | undefined;
-  const storage: EvmSignedRecordStorage = { async read() { return stored; }, async compareAndSet(_id, expected, next, guard) {
-    guard(); if (stored !== expected) return false; stored = next; return true;
-  } };
-  const records = new EvmSignedRecords(storage);
-  const session = { keyring, assertCurrent() {} };
-  const captured = await records.captureSmartAccountPendingRecords(session, String(chainId), f.account.address);
-  const pending = createSmartAccountPendingState(f.rawProvider, captured, chainId, f.account.address, () => undefined);
-  return {
-    chainId, provider: pending.provider, pending, assertExpectedExecutionContext() {}, assertSmartAccountExecutionContext() {},
-    async retainAuthorization(userOperation: import('../../../source/utils/smartAccount/account.ts').SmartAccountPackedUserOperation, gasPayer: import('../../../source/utils/smartAccount/prepareOperation.ts').SmartAccountGasPayer, guard: () => void) {
-      guard();
-      return records.retainSmartAccountAuthorization({ ...session, assertCurrent: guard }, {
-        chainId, payer: gasPayer.address, userOperation, observedAt: { number: '1', hash: '0x' + 'aa'.repeat(32) },
-      });
-    },
-    getExecutionContext: () => ({ accountId: 0, userOperation: prepared.userOperation }),
-    getSmartAccountById: () => ({ account: f.account, metadata: f.metadata }),
-    getWalletGasPayerAccount: async () => payer, getLocalNativeExecutionRecipients: () => [],
-    ensureDeploymentPrefund: async () => { throw new Error('Unexpected deployment prefund'); },
-    sendTransaction: send, invalidateMetadata() {},
-  };
 }
 
 test('shared preparation rejects excess native value despite a failed execution estimate, with exact units', async () => {

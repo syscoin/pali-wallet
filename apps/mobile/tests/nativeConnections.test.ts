@@ -1,6 +1,5 @@
 import * as privateAuthentication from '../src/custody/privateAuthentication.ts';
 import { bindTestRequestAuthentication } from './fixtures/privateAuthentication.ts';
-import { getSmartAccountModulesProjection } from '../../../source/shared/smartAccountModules.ts';
 import { SMART_ACCOUNT_MODULE_REQUEST_METHODS, type SmartAccountModuleRequest } from '../../../source/shared/smartAccountModuleRequest.ts';
 import { buildNativeSmartModuleCommand } from '../src/smartAccount/modules.ts';
 import { freshSmartOperationDeadline } from './nonSuiteSigningHandoff.ts';

@@ -1,5 +1,6 @@
 import { configureStore } from '@reduxjs/toolkit';
 
+import { createExtensionEvmNetworks } from '../../../shared/evmNetworks';
 import priceReducer from 'state/price';
 import vaultReducer from 'state/vault';
 import vaultGlobalReducer from 'state/vaultGlobal';
@@ -74,14 +75,14 @@ const first = {
   chainId: 1,
   currency: 'ETH',
   slip44: 60,
-  url: 'https://first.invalid',
+  url: createExtensionEvmNetworks()[1].url,
   coingeckoId: 'first-coin',
 };
 const next = {
   ...first,
-  chainId: 137,
-  currency: 'POL',
-  url: 'https://next.invalid',
+  chainId: 57,
+  currency: 'SYS',
+  url: createExtensionEvmNetworks()[57].url,
   coingeckoId: 'next-coin',
 };
 const deferred = <T>() => {
@@ -136,7 +137,7 @@ beforeEach(() => {
       vaultGlobal: {
         ...global,
         activeSlip44: 60,
-        networks: { ...global.networks, ethereum: { 1: first, 137: next } },
+        networks: { ...global.networks, ethereum: { 1: first, 57: next } },
       } as any,
       price: { fiat: { asset: 'usd', price: 5 } },
     },
@@ -187,6 +188,7 @@ it.each([0, 1, 2, 3])(
   async (turns) => {
     const target = {
       kind: 'syscoin',
+      utxoBackendChain: 'main',
       chainId: 57,
       currency: 'SYS',
       slip44: 57,

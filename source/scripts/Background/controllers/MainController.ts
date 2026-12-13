@@ -6122,6 +6122,7 @@ class MainController {
       )
         throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
     };
+    assertCompleteHDAccountData(vault.accounts.HDAccount);
     const account = await keyring.addNewAccount(label);
     check();
     if (!isLegacyEvmWalletKey(KeyringAccountType.HDAccount, account))

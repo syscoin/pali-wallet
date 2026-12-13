@@ -1163,7 +1163,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     const clear = local.backup.onClear(() => { backupCopyOwner.current = null; setPresentation(null); });
     detachSubscriptions.current = () => { unsubscribe(); unsubscribeMessages(); clear(); };
     setProtectedScreen(true);
-  }, [clearSecrets, readyContext, controllersRef]);
+  }, [clearSecrets, controllersRef]);
   const install = useCallback(async () => {
     // Android blur leaves AppState active. Controllers must capture an active
     // idle owner, so focus restores it before any replacement is created.

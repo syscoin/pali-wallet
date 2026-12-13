@@ -1,5 +1,6 @@
 import { configureStore } from '@reduxjs/toolkit';
 
+import { createExtensionEvmNetworks } from '../../../shared/evmNetworks';
 import priceReducer from 'state/price';
 import vaultReducer from 'state/vault';
 import vaultGlobalReducer from 'state/vaultGlobal';
@@ -71,14 +72,14 @@ const first = {
   chainId: 1,
   currency: 'ETH',
   slip44: 60,
-  url: 'https://first.invalid',
+  url: createExtensionEvmNetworks()[1].url,
   coingeckoId: 'first-coin',
 };
 const next = {
   ...first,
-  chainId: 137,
-  currency: 'POL',
-  url: 'https://next.invalid',
+  chainId: 57,
+  currency: 'SYS',
+  url: createExtensionEvmNetworks()[57].url,
   coingeckoId: 'next-coin',
 };
 const deferred = <T>() => {
@@ -139,7 +140,7 @@ beforeEach(() => {
       vaultGlobal: {
         ...global,
         activeSlip44: 60,
-        networks: { ...global.networks, ethereum: { 1: first, 137: next } },
+        networks: { ...global.networks, ethereum: { 1: first, 57: next } },
       } as any,
       price: { fiat: { asset: 'usd', available: true, price: 5 } },
     },
@@ -271,13 +272,13 @@ it('uses only the normal success refresh after an actual successful signer switc
   fetchPrice.mockResolvedValue(response(next.coingeckoId, 2, 'usd'));
   await wallet.setActiveNetwork(next);
   await flush();
-  expect(mockStore.getState().vault.activeNetwork.chainId).toBe(137);
+  expect(mockStore.getState().vault.activeNetwork.chainId).toBe(57);
   expect(mockStore.getState().price.fiat).toEqual({
     asset: 'usd',
     available: true,
     price: 2,
   });
-  expect(quote.mock.calls).toEqual([[137, 'usd', expect.any(AbortSignal)]]);
+  expect(quote.mock.calls).toEqual([[57, 'usd', expect.any(AbortSignal)]]);
 });
 
 it('does not enqueue failure recovery for a superseded signer switch', async () => {
@@ -383,6 +384,9 @@ it.each(['ethereum', 'syscoin'] as const)(
       ...first,
       kind,
       chainId: kind === 'syscoin' ? 57 : 1,
+      ...(kind === 'syscoin'
+        ? { utxoBackendChain: 'main', url: 'https://first.invalid' }
+        : {}),
       slip44: kind === 'syscoin' ? 57 : 60,
     };
     mockStore.dispatch({ type: 'vault/setActiveNetwork', payload: old });
@@ -423,8 +427,14 @@ it.each(['ethereum', 'syscoin'] as const)(
     await wallet.setActiveNetwork({
       ...next,
       kind,
-      chainId: kind === 'syscoin' ? 58 : 137,
-      slip44: old.slip44,
+      ...(kind === 'syscoin'
+        ? {
+            chainId: 0,
+            slip44: 0,
+            utxoBackendChain: 'main',
+            url: 'https://next.invalid',
+          }
+        : {}),
     });
     await oldRead;
     await flush();

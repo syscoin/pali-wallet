@@ -4,6 +4,7 @@ jest.mock('syscoinjs-lib', () => ({
 
 import { configureStore } from '@reduxjs/toolkit';
 
+import { createExtensionEvmNetworks } from '../../../shared/evmNetworks';
 import vaultReducer, { setActiveNetwork } from 'state/vault';
 import vaultGlobalReducer, {
   startSwitchNetwork,
@@ -48,17 +49,9 @@ jest.mock('..', () => ({
 
 const type = KeyringAccountType.HDAccount;
 const address = `0x${'11'.repeat(20)}`;
-const firstNetwork = {
-  chainId: 5700,
-  kind: 'ethereum',
-  url: 'https://first-rpc.invalid',
-  slip44: 60,
-};
-const nextNetwork = {
-  ...firstNetwork,
-  chainId: 5701,
-  url: 'https://next-rpc.invalid',
-};
+const networks = createExtensionEvmNetworks();
+const firstNetwork = networks[5700];
+const nextNetwork = networks[57];
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
   let reject!: (error: Error) => void;
@@ -105,7 +98,7 @@ beforeEach(() => {
           [type]: { 0: { ethereum: [], syscoin: [] } },
         },
         accountTransactions: {
-          [type]: { 0: { ethereum: { 5700: [], 5701: [] }, syscoin: {} } },
+          [type]: { 0: { ethereum: { 5700: [], 57: [] }, syscoin: {} } },
         },
       } as any,
       vaultGlobal: { ...global, activeSlip44: 60 },

@@ -1,6 +1,7 @@
 import { configureStore } from '@reduxjs/toolkit';
 
 import { getController } from '..';
+import { createExtensionEvmNetworks } from '../../../shared/evmNetworks';
 import { createRpcReadCapabilitiesOwner } from '../../../shared/rpcReadCapabilities';
 import vaultReducer, {
   setAccountPropertyByIdAndType,
@@ -49,12 +50,8 @@ const type = KeyringAccountType.HDAccount;
 const A = `0x${'11'.repeat(20)}`;
 const B = `0x${'22'.repeat(20)}`;
 const network = {
-  chainId: 5700,
+  ...createExtensionEvmNetworks()[5700],
   kind: INetworkType.Ethereum,
-  url: 'https://balance-a.invalid',
-  slip44: 60,
-  currency: 'sys',
-  label: 'Synthetic EVM',
 };
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -415,7 +412,7 @@ it.each([false, true])(
     const rejected = expect(pending).rejects.toThrow();
     await controller.setActiveNetwork({
       ...network,
-      url: 'https://balance-b.invalid',
+      url: network.url + '/',
     });
     if (roundTrip) await controller.setActiveNetwork(network);
     old.resolve(BigInt('1000000000000000000'));
