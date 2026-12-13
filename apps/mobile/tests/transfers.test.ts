@@ -32,7 +32,7 @@ const otherToken = Object.freeze({
   name: 'Other public fixture token',
   symbol: 'OTHER',
 });
-function fixture(maximumAccountType?: 'HDAccount' | 'Imported' | 'Ledger' | 'Trezor' | 'SmartAccount') {
+function fixture(maximumAccountType: 'HDAccount' | 'Imported' | 'Ledger' | 'Trezor' | 'SmartAccount' = 'HDAccount') {
   let state: CustodySnapshot = {
     phase: 'ready',
     revision: 1,
@@ -77,10 +77,10 @@ function fixture(maximumAccountType?: 'HDAccount' | 'Imported' | 'Ledger' | 'Tre
   const rpcMethods: string[] = [];
   const source = {
     getSnapshot: () => state,
-    ...(maximumAccountType ? { getCatalogue: () => ({ revision: 1,
+    getCatalogue: () => ({ revision: 1,
       accounts: [{ id: 'maximum-payer', type: maximumAccountType, index: 0, slip44: 60, address: wallet.address, label: 'Maximum payer' }],
       networks: [getNativeNetwork('syscoin-nevm')], utxoNetworks: [], active: { accountId: 'maximum-payer', networkId: 'syscoin-nevm' as const },
-    }) } : {}),
+    }),
     subscribe(listener: (state: CustodySnapshot) => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);

@@ -125,6 +125,8 @@ export async function qualifyNativeHdAccounts(options: Readonly<{
   let address: string;
   let transferHash: string;
   if (options.phase === 'create') {
+    if (authority.getSnapshot().account?.network !== 'ethereum')
+      await authority.selectNetwork('ethereum', authority.getSnapshot().revision, catalogue().revision, () => {});
     firstTransferHash = await check('native first-account prepared signature and durable container', () => sign(firstAddress, 0));
     address = await check('native HD create select remove and SDK gap reuse', async () => {
       requireEvidence(catalogue().active.accountId === first.id && selected() === firstAddress);

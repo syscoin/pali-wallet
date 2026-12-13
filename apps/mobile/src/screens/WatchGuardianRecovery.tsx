@@ -99,7 +99,7 @@ export function WatchGuardianRecovery({ address, networkLabel, read, manage, rec
     </Card>}
     {manage && observation && <Button title={observation.exists ? t('mobile.recoveryDevices.guardianPolicy.updateGuardian') : t('mobile.recoveryDevices.guardianPolicy.setGuardian')} onPress={() => setEditing('set')} />}
     {manage && observation?.exists && <Button title={t('mobile.recoveryDevices.guardianPolicy.removeGuardian')} variant="danger" size="compact" icon="trash" onPress={() => setEditing('remove')} />}
-    {recovery && (recovery.hasIntent || observation?.exists) && <Button title={recovery.hasIntent ? t('mobile.recoveryStatusViews.watch.resumeRecovery') : t('mobile.recoveryStatusViews.watch.recoverAccount')} onPress={() => setEditing('recover')} />}
+    {recovery && (recovery.hasIntent || (!recovery.readOnly && observation?.exists)) && <Button title={recovery.hasIntent ? t('mobile.recoveryStatusViews.watch.resumeRecovery') : t('mobile.recoveryStatusViews.watch.recoverAccount')} onPress={() => setEditing('recover')} />}
     {recovery && observation?.exists && <>
       <Button title={t('settings.smartAccountRecoveryEmailAlerts')} variant="secondary" size="compact" icon="external" onPress={() => {
         if (!live.current || lifetime.aborted) return;

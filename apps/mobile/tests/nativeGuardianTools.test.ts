@@ -144,7 +144,7 @@ test('guardian status exposes recovery alerts after policy observation and retir
   const view = screen('WatchGuardianRecovery', {
     address: '0x' + '11'.repeat(20), networkLabel: 'Ethereum',
     lifetime: lifetime.signal, onBack() {},
-    recovery: { hasIntent: false, async openRecoveryAlerts() { opened++; } },
+    recovery: { hasIntent: false, readOnly: true, async openRecoveryAlerts() { opened++; } },
     async read() {
       return { status: 'observed', observation: { exists: true, active: null, observedBlock: { number: 42 } } };
     },
@@ -153,6 +153,8 @@ test('guardian status exposes recovery alerts after policy observation and retir
   assert.ok(!all(view.render()).some((node) => node.props.title === label));
   action(view.render(), 'Check status');
   await new Promise<void>((done) => setImmediate(done));
+  const recover = nativeTranslationFixture.useNativeTranslation().t('mobile.recoveryStatusViews.watch.recoverAccount');
+  assert.ok(!all(view.render()).some((node) => node.props.title === recover));
   const button = all(view.render()).find((node) => node.props.title === label);
   assert.ok(button);
   button.props.onPress();
