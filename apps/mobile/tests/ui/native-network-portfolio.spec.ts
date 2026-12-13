@@ -62,17 +62,17 @@ test('actual network view switches portfolio and Receive with generic Send avail
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
   await page.getByTestId('native-portfolio-receive').click();
   await page.getByRole('button', { name: 'Change', exact: true }).click();
-  await page.getByRole('radio', { name: 'Base, ETH, Chain ID 8453', exact: true }).click();
-  await expect(page.getByRole('radio', { name: 'Base, ETH, Chain ID 8453', exact: true })).toBeChecked();
+  await page.getByRole('radio', { name: 'Syscoin NEVM, SYS, Chain ID 57', exact: true }).click();
+  await expect(page.getByRole('radio', { name: 'Syscoin NEVM, SYS, Chain ID 57', exact: true })).toBeChecked();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(page.getByText('Account 1 · Base', { exact: true })).toBeVisible();
-  await expect(page.getByTestId('native-portfolio-balance')).toHaveAttribute('aria-label', 'Base balance 1.234 ETH');
+  await expect(page.getByText('Account 1 · Syscoin NEVM', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('native-portfolio-balance')).toHaveAttribute('aria-label', 'Syscoin NEVM balance 1.234 SYS');
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
   await expect(page.getByText('Sending is not available on this network yet.')).toHaveCount(0);
   await page.getByTestId('native-portfolio-receive').click();
-  await expect(page.getByTestId('native-receive-qr')).toHaveAttribute('aria-label', /QR code for Base address/);
-  await expect(page.getByText('Use Base for this address.', { exact: false })).toBeVisible();
-  expect(await page.evaluate(() => window.__nativeNetworkPortfolio.reads())).toEqual(['ethereum', 'base']);
+  await expect(page.getByTestId('native-receive-qr')).toHaveAttribute('aria-label', /QR code for Syscoin NEVM address/);
+  await expect(page.getByText('Use Syscoin NEVM for this address.', { exact: false })).toBeVisible();
+  expect(await page.evaluate(() => window.__nativeNetworkPortfolio.reads())).toEqual(['ethereum', 'syscoin-nevm']);
   expect(await page.evaluate(() => window.__nativeNetworkPortfolio.sends())).toBe(0);
 });
 

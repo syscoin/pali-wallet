@@ -94,7 +94,7 @@ let catalogue: NativeWalletCatalogueSnapshot = Object.freeze<NativeWalletCatalog
   accounts: wifFixtureEnabled ? [
     { id: 'hd:0:0', type: 'HDAccount', index: 0, slip44: 0, label: 'Account 1', address: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4' },
   ] : [
-    { id: 'hd:60:0', type: 'HDAccount', index: 0, slip44: 60, label: 'Account 1', address: ADDRESS },
+    { id: 'hd:60:0', type: 'HDAccount', index: 0, slip44: 60, legacyEvmWalletKey: true, label: 'Account 1', address: ADDRESS },
     ...(needsInitialBackup && !publicSendFixture ? [] : [{ id: 'hd:60:1', type: 'HDAccount' as const, index: 1, slip44: 60 as const, label: 'Account 2', address: SECOND }]),
     ...(new URLSearchParams(window.location.search).has('account-limit') ? Array.from({ length: 18 }, (_, index) => ({
       id: `hd:60:${index + 2}`, type: 'HDAccount' as const, index: index + 2, slip44: 60 as const, label: `Account ${index + 3}`, address: `0x${(index + 100).toString(16).padStart(40, '0')}`,
@@ -228,13 +228,14 @@ export function createNativeWalletControllers() {
           async execute(check) {
             const guard = () => { check(); if (cancellation.signal.aborted) throw refused('CANCELLED'); };
             guard();
-            if (request.kind === 'create' || request.kind === 'remove') {
+            const creating = request.kind === 'create' || request.kind === 'create-legacy-evm';
+            if (creating || request.kind === 'remove') {
               await authenticateOperation({ method: 'device' }, guard, cancellation.signal);
               guard();
             }
             let active = catalogue.active.accountId;
             let items = [...catalogue.accounts];
-            if (request.kind === 'create') {
+            if (creating) {
               const index = nextAccountIndex('HDAccount');
               const account = { id: `hd:60:${index}`, type: 'HDAccount' as const, index, slip44: 60 as const, label: request.label,
                 address: index === 1 ? SECOND : '0x2222222222222222222222222222222222222222' };
