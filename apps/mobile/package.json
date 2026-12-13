@@ -93,6 +93,9 @@
     "typescript": "~5.9.3"
   },
   "overrides": {
+    "css-select@5.2.2": {
+      "css-what": "8.1.0"
+    },
     "glob": "14.0.7",
     "minimatch": "11.0.10",
     "node-forge": "1.4.4",
