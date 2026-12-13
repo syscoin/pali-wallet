@@ -16,6 +16,7 @@ import React from 'react';
 import { Provider } from 'react-redux';
 import { MemoryRouter } from 'react-router-dom';
 
+import { createExtensionEvmNetworks } from '../../shared/evmNetworks';
 import ManageNetwork from 'pages/Settings/ManageNetwork';
 import { getController } from 'scripts/Background';
 import MainController from 'scripts/Background/controllers/MainController';
@@ -111,9 +112,10 @@ const source: INetwork = {
 };
 const target: INetwork = {
   ...source,
-  chainId: 31337,
+  chainId: 5757,
   label: 'Original approved registration',
-  url: 'https://target.synthetic.invalid',
+  url: createExtensionEvmNetworks()[5757].url,
+  coingeckoId: 'syscoin',
 };
 const replacement: INetwork = {
   ...target,
@@ -126,9 +128,9 @@ const originalResizeObserver = global.ResizeObserver;
 let records: Record<string, any>;
 let wallet: any;
 let nativeWrites: any[];
-const current = () => store.getState().vaultGlobal.networks.ethereum[31337];
+const current = () => store.getState().vaultGlobal.networks.ethereum[5757];
 const saved = async () =>
-  (await loadState()).vaultGlobal.networks.ethereum[31337];
+  (await loadState()).vaultGlobal.networks.ethereum[5757];
 const removalTitle = (network: INetwork) =>
   `Remove ${network.label} (${
     network.kind === INetworkType.Syscoin ? 'UTXO' : 'EVM'
@@ -197,7 +199,7 @@ beforeEach(async () => {
   store.dispatch(setNetworkStatus('idle'));
   store.dispatch(setIsSwitchingAccount(false));
   store.dispatch(
-    setNetworks({ ethereum: { 1: source, 31337: target }, syscoin: {} })
+    setNetworks({ ethereum: { 1: source, 5757: target }, syscoin: {} })
   );
   wallet = Object.create(MainController.prototype);
   wallet.walletStateGeneration = 0;
@@ -301,7 +303,7 @@ it('healthy: cancellation does not change the inactive registry', async () => {
 
 it('healthy: a different-URL replacement rejects the stale confirmation', async () => {
   const dialog = await openConfirmation();
-  const next = { ...replacement, url: 'https://different.synthetic.invalid' };
+  const next = { ...replacement, url: target.url + '/' };
   await replaceFromSecondWindow(next);
   expect(dialog).toHaveTextContent(removalTitle(target));
   fireEvent.click(
@@ -454,7 +456,7 @@ it('keeps built-in defaults without a removal control', () => {
   };
   store.dispatch(
     setNetworks({
-      ethereum: { 1: source, 2: builtIn, 31337: target },
+      ethereum: { 1: source, 2: builtIn, 5757: target },
       syscoin: {},
     })
   );

@@ -19,6 +19,7 @@ import { Provider } from 'react-redux';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import * as ts from 'typescript';
 
+import { createExtensionEvmNetworks } from '../../../../../shared/evmNetworks';
 import { NetworkMenu } from 'components/Header/Menus/NetworkMenu';
 import { AssetsPanel } from 'pages/Home/Panel/AssetsPanel';
 import { DetailsView } from 'pages/Home/Panel/components/Details';
@@ -64,7 +65,7 @@ const SOURCE: INetwork = {
   currency: 'eth',
   url: 'https://source.synthetic.invalid',
 };
-const RPC = 'https://rpc.synthetic.invalid';
+const RPC = createExtensionEvmNetworks()[5700].url;
 const LABEL = 'Saved synthetic EVM';
 const originalChrome = global.chrome;
 const originalFetch = globalThis.fetch;
