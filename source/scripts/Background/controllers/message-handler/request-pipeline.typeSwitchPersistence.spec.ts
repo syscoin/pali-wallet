@@ -95,6 +95,7 @@ import { Provider } from 'react-redux';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import * as sys from 'syscoinjs-lib';
 
+import { createExtensionEvmNetworks } from '../../../../shared/evmNetworks';
 import DAppController from '../DAppController';
 import MainController from '../MainController';
 import { GeneralMenu } from 'components/Header/Menus/GeneralMenu';
@@ -135,6 +136,7 @@ const utxoNetwork = {
   kind: INetworkType.Syscoin,
   chainId: 5700,
   slip44: 1,
+  utxoBackendChain: 'test' as const,
   currency: 'tsys',
   label: 'Synthetic UTXO',
   url: 'https://utxo.synthetic.invalid',
@@ -145,7 +147,7 @@ const evmNetwork = {
   slip44: 60,
   currency: 'sys',
   label: 'Synthetic EVM',
-  url: 'https://evm.synthetic.invalid',
+  url: createExtensionEvmNetworks()[5700].url,
 };
 const clone = <T>(value: T): T => structuredClone(value);
 describe.each([true, false])(
@@ -547,10 +549,27 @@ describe.each([true, false])(
       return snapshot.accounts;
     };
 
-    it('keeps same-family network changes authorized regardless of numeric chain ID', async () => {
+    it('retains an EVM grant across chains and retires a UTXO grant on a vault change', async () => {
       await expect(runRequest()).resolves.toBeNull();
-      await wallet.setActiveNetwork({ ...targetNetwork, chainId: 5701 }, false);
+      const next = fromUtxo
+        ? {
+            ...evmNetwork,
+            chainId: 57,
+            url: createExtensionEvmNetworks()[57].url,
+          }
+        : {
+            ...utxoNetwork,
+            chainId: 57,
+            slip44: 57,
+            utxoBackendChain: 'main' as const,
+            currency: 'sys',
+          };
+      await wallet.setActiveNetwork(next, false);
       await finishScheduledSave();
+      if (!fromUtxo) {
+        expect(mockController.dapp.isConnected(HOST)).toBe(false);
+        return;
+      }
       expect(mockController.dapp.isConnected(HOST)).toBe(true);
       expect(mockController.dapp.getAccount(HOST).address).toBe(
         addressFor(targetNetwork)
