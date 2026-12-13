@@ -82,6 +82,8 @@ function fixture(
     balance: 1000000,
     height: 16,
     reorg: false,
+    pendingNonce: '0x0',
+    legacyPendingHash: '',
   };
   const calls: Array<{ method: string; params: unknown[] }> = [];
   const rpc = {
@@ -104,8 +106,20 @@ function fixture(
           baseFeePerGas: `0x${state.baseFee.toString(16)}`,
         };
       }
-      if (method === 'eth_getTransactionCount') return '0x0';
-      if (method === 'eth_getTransactionByHash') return null;
+      if (method === 'eth_getTransactionCount')
+        return params[1] === 'pending' ? state.pendingNonce : '0x0';
+      if (method === 'eth_getTransactionByHash')
+        return state.legacyPendingHash && params[0] === state.legacyPendingHash
+          ? {
+              hash: state.legacyPendingHash,
+              from: signer.address,
+              nonce: '0x0',
+              chainId: '0xdee1',
+              blockHash: null,
+              blockNumber: null,
+              transactionIndex: null,
+            }
+          : null;
       if (method === 'eth_getBalance') return `0x${state.balance.toString(16)}`;
       if (method === 'eth_estimateGas') return `0x${state.gas.toString(16)}`;
       throw new Error(`Unexpected RPC ${method}`);
@@ -308,6 +322,47 @@ describe.each([0, 2] as const)('native type %s final fee admission', (type) => {
       false,
     ]);
   });
+
+  it.each([
+    'network request',
+    'session',
+    'account',
+    'endpoint',
+    'pending nonce',
+    'legacy pending',
+  ] as const)(
+    'declines a changed %s after journal persistence',
+    async (change) => {
+      const f = fixture(type, 'storage');
+      delete (f.input as { nonce?: number }).nonce;
+      const hash = '0x' + 'ab'.repeat(32);
+      f.setMutation(() => {
+        if (change === 'network request')
+          f.wallet.networkRequestGeneration += 2;
+        if (change === 'session') f.wallet.walletSessionGeneration++;
+        if (change === 'account') mockState.vault.activeAccount.id = 1;
+        if (change === 'endpoint')
+          mockState.vault.activeNetwork.url = 'https://changed.invalid';
+        if (change === 'pending nonce') f.state.pendingNonce = '0x1';
+        if (change === 'legacy pending') {
+          f.state.legacyPendingHash = hash;
+          mockState.vault.accountTransactions.HDAccount[0].ethereum[57057] = [
+            { hash, from: signer.address, nonce: 0 },
+          ];
+        }
+      });
+      await expect(f.send()).rejects.toMatchObject({
+        transactionNotBroadcast: true,
+      });
+      expect(f.signed).toHaveBeenCalledTimes(1);
+      expect(f.saved()).toBeDefined();
+      expect(f.rpc.sendTransaction).not.toHaveBeenCalled();
+      if (change === 'legacy pending')
+        expect(f.rpc.send).toHaveBeenCalledWith('eth_getTransactionByHash', [
+          hash,
+        ]);
+    }
+  );
 
   it('accepts a new canonical head after persistence', async () => {
     const f = fixture(type, 'storage');

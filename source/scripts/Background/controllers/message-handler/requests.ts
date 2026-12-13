@@ -84,9 +84,7 @@ export const methodRequest = async (
   // UserOperation hash could otherwise be replayed as account authorization.
   if (data.method === 'eth_sign') {
     throw cleanErrorStack(
-      ethErrors.provider.unsupportedMethod(
-        'eth_sign is not supported. Use personal_sign or eth_signTypedData_v4.'
-      )
+      ethErrors.provider.unsupportedMethod('eth_sign is not supported.')
     );
   }
 

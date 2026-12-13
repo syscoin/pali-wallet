@@ -8,6 +8,7 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { Interface } from 'ethers/abi';
+import { Wallet } from 'ethers/wallet';
 import React from 'react';
 
 import { EvmAutoNonceAcceptance } from '../../shared/evmAutoNonce';
@@ -175,6 +176,7 @@ const mockScope = {
   account: 'synthetic-account',
   network: 'synthetic-network',
 };
+const signer = new Wallet('0x' + '1'.padStart(64, '0'));
 const mockLocation: any = {
   key: 'fee-readiness-entry',
   pathname: '/send/confirm',
@@ -182,7 +184,7 @@ const mockLocation: any = {
     submissionStarted: false,
     walletScope: mockScope,
     tx: {
-      sender: '0x1111111111111111111111111111111111111111',
+      sender: signer.address,
       receivingAddress: '0x2222222222222222222222222222222222222222',
       amount: '1',
       transactionType: 'NATIVE_ETH',
@@ -196,8 +198,9 @@ const mockState = {
     activeNetwork: {
       kind: 'ethereum',
       chainId: 5700,
+      slip44: 60,
       currency: 'TSYS',
-      url: 'https://rpc.invalid',
+      url: 'https://rpc.tanenbaum.io',
     },
     isBitcoinBased: false,
     activeAccount: { type: 'HDAccount', id: 0 },
@@ -205,14 +208,16 @@ const mockState = {
       HDAccount: {
         0: {
           id: 0,
-          address: '0x1111111111111111111111111111111111111111',
+          address: signer.address,
+          xpub: signer.signingKey.publicKey,
+          xprv: 'fixture ciphertext',
           balances: { ethereum: '100' },
         },
       },
       Ledger: {
         0: {
           id: 0,
-          address: '0x1111111111111111111111111111111111111111',
+          address: signer.address,
           balances: { ethereum: '100' },
           isLedgerWallet: true,
         },
@@ -776,7 +781,7 @@ it.each([
       ...exact,
       receiver: syntheticRecipient,
       tokenAddress: `0x${'33'.repeat(20)}`,
-      networkUrl: 'https://rpc.invalid',
+      networkUrl: 'https://rpc.tanenbaum.io',
       gasLimit: '42000',
       isLegacy: false,
       maxFeePerGas: '3000000000',
@@ -923,18 +928,30 @@ it('refuses a toolbar hardware review before invoking the broker', async () => {
   expect(mockSdkSend).not.toHaveBeenCalled();
 });
 
-it('keeps a browser-owned wallet tab review active through device focus and renderer refresh', async () => {
+it('refuses a hardware send from a persistent tab before calling the SDK', async () => {
   mockState.vault.activeAccount.type = 'Ledger';
   mockTokenTab = 42;
+  await readyToken(false, 'ERC721');
+  fireEvent.click(confirmToken());
+  await waitFor(() =>
+    expect(mockTokenReplies.at(-1)).toMatchObject({
+      type: 'failure',
+      error: { transactionNotBroadcast: true },
+    })
+  );
+  expect(mockSdkSend).not.toHaveBeenCalled();
+});
+
+it('keeps a browser-owned wallet tab review active through focus and renderer refresh', async () => {
+  mockTokenTab = 42;
   const view = await readyToken(false, 'ERC721');
-  const focusDeviceWindow = jest.fn(() => {
+  const refocus = jest.fn(() => {
     window.dispatchEvent(new Event('blur'));
     window.dispatchEvent(new Event('focus'));
-    mockAuth.connectionUnavailable = true;
     view.rerender(<SendConfirm />);
   });
   mockSdkSend.mockImplementationOnce(async (_request, authority) => {
-    focusDeviceWindow();
+    refocus();
     expect(authority.signal.aborted).toBe(false);
     authority.assertCurrent();
     return { hash: `0x${'44'.repeat(32)}`, nonce: 7 };
@@ -943,14 +960,13 @@ it('keeps a browser-owned wallet tab review active through device focus and rend
   await waitFor(() =>
     expect(mockTokenReplies.at(-1)).toMatchObject({ type: 'submitted' })
   );
-  expect(focusDeviceWindow).toHaveBeenCalledTimes(1);
+  expect(refocus).toHaveBeenCalledTimes(1);
   expect(mockSdkSend).toHaveBeenCalledTimes(1);
 });
 
-it.each(['tab close', 'wallet lock'])(
-  'revokes pending hardware signing on %s',
+it.each(['tab close', 'wallet lock', 'lost connection'])(
+  'revokes pending reviewed signing on %s',
   async (reason) => {
-    mockState.vault.activeAccount.type = 'Ledger';
     mockTokenTab = 42;
     let release!: () => void;
     const signerPending = new Promise<void>((resolve) => {
@@ -969,7 +985,8 @@ it.each(['tab close', 'wallet lock'])(
       expect(authority.signal.aborted).toBe(false);
       if (reason === 'tab close') view.unmount();
       else {
-        mockAuth.isUnlocked = false;
+        if (reason === 'wallet lock') mockAuth.isUnlocked = false;
+        else mockAuth.connectionUnavailable = true;
         view.rerender(<SendConfirm />);
       }
       expect(authority.signal.aborted).toBe(true);

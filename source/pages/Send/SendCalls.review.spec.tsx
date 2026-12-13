@@ -36,14 +36,7 @@ const mockEmitter = jest.fn(
 );
 const mockCleanup = jest.fn(async () => undefined);
 const mockDispatch = jest.fn();
-const mockPopup = jest.fn(async (options: any) => {
-  mockQuery = {
-    ...options.data,
-    host: options.host,
-    eventName: options.eventName,
-  };
-  return { id: options.data.bundleId };
-});
+const mockPopup = jest.fn();
 
 jest.mock('state/store', () => ({
   __esModule: true,
@@ -149,7 +142,7 @@ beforeEach(() => {
         kind: 'ethereum',
         chainId: 1,
         currency: 'ETH',
-        url: 'https://rpc.synthetic.invalid',
+        url: 'https://ethereum-rpc.publicnode.com',
         slip44: 60,
       },
       accounts: { HDAccount: { 0: { id: 0, address: ACCOUNT } } },
@@ -208,8 +201,7 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-// Retain the actual runtime entry, pipeline and handler. Only window opening
-// and bundle storage are intercepted; this suite never starts a sender.
+// Check runtime admission separately from rendering an existing review.
 const request = (calls: Call[], host = HOST, atomicRequired = false) =>
   onMessage(
     {
@@ -230,10 +222,24 @@ const request = (calls: Call[], host = HOST, atomicRequired = false) =>
     { url: `${host}/ordinary-page`, origin: host, tab: { id: 50 } } as any
   );
 const openReview = async (calls = [call()], host = HOST) => {
-  expect(await request(calls, host)).toEqual({ id: '0x1234' });
-  expect(mockPopup).toHaveBeenCalledTimes(1);
-  expect(mockQuery.host).toBe(host);
-  expect(mockQuery.calls).toEqual(calls);
+  const { activeNetwork, accounts } = mockState.vault;
+  mockQuery = {
+    calls,
+    host,
+    from: ACCOUNT,
+    version: '2.0.0',
+    eventName: 'wallet_sendCalls',
+    bundleId: '0x1234',
+    reservationId: '0x1234',
+    atomicRequired: false,
+    approvedContext: {
+      account: { ...accounts.HDAccount[0], type: 'HDAccount' },
+      chainId: activeNetwork.chainId,
+      rpcUrl: activeNetwork.url,
+      sessionGeneration: 1,
+      slip44: activeNetwork.slip44,
+    },
+  };
   const view = render(<SendCalls />);
   expect(
     await screen.findByRole('button', {
@@ -559,9 +565,13 @@ it('retains ordinary Reject without starting a transaction or accepting the requ
   expect(mockDispatch).not.toHaveBeenCalled();
 });
 
-it('refuses unsupported required atomicity before opening approval', async () => {
-  expect(await request([call()], HOST, true)).toMatchObject({
-    error: { code: 5760 },
-  });
-  expect(mockPopup).not.toHaveBeenCalled();
-});
+it.each([false, true])(
+  'refuses legacy wallet_sendCalls before approval (atomicRequired=%s)',
+  async (atomic) => {
+    expect(await request([call()], HOST, atomic)).toMatchObject({
+      error: { code: 4200 },
+    });
+    expect(mockPopup).not.toHaveBeenCalled();
+    expect(mockEmitter).not.toHaveBeenCalled();
+  }
+);
