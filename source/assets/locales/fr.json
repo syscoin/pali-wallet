@@ -1,5 +1,12 @@
 {
   "privatePayment": {
+    "preview": "Aperçu du nœud privé",
+    "enrollment": "Ancienne adresse d’inscription",
+    "receiveTo": "Recevoir à",
+    "details": "Détails du Frame",
+    "signed": "Paiement signé",
+    "baseAmount": "Montant (unités de base)",
+    "rotationConfirmed": "Rotation de la clé du compte confirmée",
     "backup": "Sauvegarde chiffrée",
     "review": "Vérifier le paiement privé",
     "replacement": "Un paiement signé utilise déjà cette rotation. Chacune des deux transactions peut être confirmée. Identifiants en attente : {{ids}}",

@@ -1,5 +1,12 @@
 {
   "privatePayment": {
+    "preview": "비공개 노드 미리 보기",
+    "enrollment": "기존 등록 주소",
+    "receiveTo": "받는 주소",
+    "details": "Frame 세부 정보",
+    "signed": "서명된 결제",
+    "baseAmount": "금액(기본 단위)",
+    "rotationConfirmed": "계정 키 교체가 확인되었습니다",
     "backup": "암호화된 백업",
     "review": "비공개 결제 검토",
     "replacement": "이미 이 회차에 서명된 결제가 있습니다. 두 거래 중 어느 쪽이든 확정될 수 있습니다. 대기 중인 ID: {{ids}}",

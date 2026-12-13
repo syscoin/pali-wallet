@@ -254,7 +254,7 @@ const Advanced = () => {
             })
           }
         >
-          zkSYS Frames (private node preview)
+          zkSYS Frames ({t('privatePayment.preview')})
         </button>
       )}
       <p className="mb-8 text-center text-white text-sm">

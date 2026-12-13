@@ -1,5 +1,12 @@
 {
   "privatePayment": {
+    "preview": "Vista previa del nodo privado",
+    "enrollment": "Dirección de registro anterior",
+    "receiveTo": "Recibir en",
+    "details": "Detalles del Frame",
+    "signed": "Pago firmado",
+    "baseAmount": "Importe (unidades base)",
+    "rotationConfirmed": "Rotación de la clave de la cuenta confirmada",
     "backup": "Copia cifrada",
     "review": "Revisar pago privado",
     "replacement": "Ya hay un pago firmado para esta rotación. Cualquiera de las dos transacciones podría confirmarse. ID pendientes: {{ids}}",

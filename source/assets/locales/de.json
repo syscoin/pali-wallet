@@ -1,5 +1,12 @@
 {
   "privatePayment": {
+    "preview": "Vorschau des privaten Knotens",
+    "enrollment": "Bisherige Registrierungsadresse",
+    "receiveTo": "Empfangen an",
+    "details": "Frame-Details",
+    "signed": "Signierte Zahlung",
+    "baseAmount": "Betrag (Basiseinheiten)",
+    "rotationConfirmed": "Wechsel des Kontoschlüssels bestätigt",
     "backup": "Verschlüsselte Sicherung",
     "review": "Private Zahlung prüfen",
     "replacement": "Für diese Rotation ist bereits eine Zahlung signiert. Eine der beiden Transaktionen kann bestätigt werden. Ausstehende IDs: {{ids}}",

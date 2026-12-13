@@ -369,6 +369,8 @@ test('native account creation and import remain available beyond twenty accounts
   await expect(page.getByRole('button', { name: 'Import private key', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
   await page.getByRole('textbox', { name: 'Account name', exact: true }).fill('Account twenty-one');
+  await expect(page.getByRole('button', { name: 'Create account', exact: true })).toBeDisabled();
+  await page.getByRole('radio', { name: /Legacy ECDSA/ }).click();
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
   await authenticateNativeOperation(page);
   await expect.poll(() => page.evaluate(() => window.__watchFixture.catalogue().accounts.length)).toBe(21);

@@ -16,7 +16,7 @@ const utxoAddresses: Partial<Record<UtxoNetworkId, string>> = UTXO_ADDRESSES;
 const address = '0x52908400098527886E0F7030069857D2E4169EE7';
 let state = Object.freeze<CustodySnapshot>({ phase: 'ready', revision: 1, presence: 'existing', backup: 'confirmed', account: { network: 'ethereum', address }, error: null });
 let catalogue = Object.freeze<NativeWalletCatalogueSnapshot>({ revision: 1, networks: NATIVE_NETWORKS, utxoNetworks: UTXO_NETWORKS,
-  accounts: [{ id: 'hd:60:0', type: 'HDAccount', index: 0, slip44: 60, address, label: 'Account 1' }],
+  accounts: [{ id: 'hd:60:0', type: 'HDAccount', index: 0, slip44: 60, legacyEvmWalletKey: true, address, label: 'Account 1' }],
   active: { accountId: 'hd:60:0', networkId: 'ethereum' } });
 const listeners = new Set<(value: CustodySnapshot) => void>();
 const reads: string[] = [];
@@ -39,7 +39,7 @@ const authority = {
     const slip44 = utxo?.slip44 ?? 60;
     const accountId = nativeAccountId('HDAccount', 0, slip44);
     catalogue = Object.freeze<NativeWalletCatalogueSnapshot>({ ...catalogue, revision: catalogue.revision + 1,
-      accounts: [{ id: accountId, type: 'HDAccount', index: 0, slip44, address: selectedAddress, label: 'Account 1' }],
+      accounts: [{ id: accountId, type: 'HDAccount', index: 0, slip44, ...(!utxo && { legacyEvmWalletKey: true as const }), address: selectedAddress, label: 'Account 1' }],
       active: { accountId, networkId: network.id } });
     state = Object.freeze({ ...state, phase: 'ready', account: { network: network.id, address: selectedAddress } }); publish();
     return networkSelectionReceiptFixture(network, { accountId, address: selectedAddress, networkId: id }, revision, catalogueRevision, () => {

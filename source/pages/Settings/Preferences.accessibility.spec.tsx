@@ -64,9 +64,6 @@ jest.mock('utils/storageAPI', () => ({
   chromeStorage: { getItem: jest.fn().mockResolvedValue('en') },
 }));
 jest.mock('utils/index', () => ({ formatNumber: String }));
-jest.mock('./SmartAccountInfrastructure', () => ({
-  SmartAccountInfrastructure: () => null,
-}));
 jest.mock('components/Icon/Icon', () => ({ ArrowDownSvg: () => <svg /> }));
 jest.mock('components/index', () => ({
   PageActionFooter: jest.requireActual('components/PageActionFooter')

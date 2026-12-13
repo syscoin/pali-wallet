@@ -1,5 +1,12 @@
 {
   "privatePayment": {
+    "preview": "私有节点预览",
+    "enrollment": "旧版注册地址",
+    "receiveTo": "收款地址",
+    "details": "Frame 详情",
+    "signed": "已签名的付款",
+    "baseAmount": "金额（基本单位）",
+    "rotationConfirmed": "账户密钥轮换已确认",
     "backup": "加密备份",
     "review": "核对私有支付",
     "replacement": "此轮轮换已有一笔已签名的支付。两笔交易中的任一笔均可能确认。待处理 ID：{{ids}}",

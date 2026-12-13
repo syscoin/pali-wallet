@@ -73,9 +73,6 @@ jest.mock('hooks/useController', () => ({
     connectionUnavailable: false,
   }),
 }));
-jest.mock('./SmartAccountInfrastructure', () => ({
-  SmartAccountInfrastructure: () => null,
-}));
 jest.mock('components/index', () => ({
   PageActionFooter: jest.requireActual('components/PageActionFooter')
     .PageActionFooter,
