@@ -2,7 +2,7 @@
 title: 方法矩阵
 ---
 
-此版本会拒绝 dapp 的 EVM 签名、交易和批量调用请求。遇到错误 `4200` 时，请勿重试或改用其他签名方式。
+Pali 会拒绝 dapp 签署 EVM 消息或交易的请求，也会拒绝批量发送调用的请求。遇到错误 `4200` 时，请勿重试或改用其他签名方式。
 
 [Frame 与守护人提醒](../users/frames-and-guardians.md)
 
@@ -41,7 +41,7 @@ title: 方法矩阵
 | 方法组 | 方法 |
 | --- | --- |
 | 账户 | `eth_requestAccounts`, `eth_accounts` |
-| RPC | `eth_call`, `eth_estimateGas` |
+| RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction` |
 | 网络 | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | 链数据 | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, block 和 transaction 查询方法 |
 | 节点数据 | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

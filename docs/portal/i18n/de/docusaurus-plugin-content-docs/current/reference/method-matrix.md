@@ -2,7 +2,7 @@
 title: Methodenmatrix
 ---
 
-Diese Version lehnt Anfragen von dApps für EVM-Signaturen, Transaktionen und Stapel ab. Wiederhole die Anfrage bei Fehler `4200` nicht und wechsle die Signaturmethode nicht.
+Pali lehnt Anfragen von Dapps zum Signieren von EVM-Nachrichten oder EVM-Transaktionen und zum Senden von Aufrufstapeln ab. Wiederholen Sie bei Fehler `4200` die Anfrage nicht und wechseln Sie nicht die Signaturmethode.
 
 [Frames und Warnungen zur Wiederherstellung](../users/frames-and-guardians.md)
 
@@ -41,7 +41,7 @@ Diese Referenz fasst die öffentlichen dapp-seitigen Methoden zusammen, die aus 
 | Methodengruppe | Methoden |
 | --- | --- |
 | Accounts | `eth_requestAccounts`, `eth_accounts` |
-| RPC | `eth_call`, `eth_estimateGas` |
+| RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction` |
 | Netzwerk | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | Chain-Daten | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, Block- und Transaktions-Lookup-Methoden |
 | Node-Daten | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

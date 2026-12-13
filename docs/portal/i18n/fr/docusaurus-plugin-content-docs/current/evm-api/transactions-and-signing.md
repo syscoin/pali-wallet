@@ -12,6 +12,8 @@ const receipt = await window.ethereum.request({
 });
 ```
 
-Cette version refuse les demandes de signature, de transaction et de traitement par lot EVM des dapps. En cas d’erreur `4200`, évitez de réessayer ou de changer de méthode de signature.
+Une dapp connectée peut utiliser `eth_sendRawTransaction` pour diffuser une transaction déjà signée. Pali transmet les données signées au nœud EVM sélectionné sans les signer. Le nœud peut refuser la transaction.
+
+Pali refuse les demandes des dapps visant à signer des messages ou des transactions EVM ou à envoyer des lots d’appels. En cas d’erreur `4200`, ne relancez pas la demande et ne changez pas de méthode de signature.
 
 [Frames et alertes des gardiens](../users/frames-and-guardians.md)

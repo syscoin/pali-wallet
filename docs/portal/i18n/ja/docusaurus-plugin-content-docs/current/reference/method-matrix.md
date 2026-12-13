@@ -2,7 +2,7 @@
 title: メソッド一覧
 ---
 
-このバージョンは dapp からの EVM 署名、取引、一括呼び出しのリクエストを拒否します。エラー `4200` が返った場合は、再試行や別の署名方式への切り替えを行わないでください。
+Pali は、dapp からの EVM メッセージやトランザクションへの署名要求と、複数の呼び出しの一括送信要求を拒否します。エラー `4200` が返された場合は、再試行や署名方法の変更をしないでください。
 
 [Frame とガーディアン通知](../users/frames-and-guardians.md)
 
@@ -41,7 +41,7 @@ title: メソッド一覧
 | メソッドグループ | メソッド |
 | --- | --- |
 | アカウント | `eth_requestAccounts`, `eth_accounts` |
-| RPC | `eth_call`, `eth_estimateGas` |
+| RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction` |
 | ネットワーク | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | チェーンデータ | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, block and transaction lookup methods |
 | ノードデータ | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

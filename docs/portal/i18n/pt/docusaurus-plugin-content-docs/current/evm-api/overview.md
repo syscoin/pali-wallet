@@ -2,7 +2,7 @@
 title: Visão geral da API EVM
 ---
 
-Esta versão rejeita solicitações de assinaturas, transações e lotes EVM feitas por dapps. Ao receber o erro `4200`, não repita a solicitação nem troque o método de assinatura.
+A Pali recusa pedidos de dapps para assinar mensagens ou transações EVM e para enviar lotes de chamadas. Se receber o erro `4200`, não repita o pedido nem mude de método de assinatura.
 
 O provider EVM da Pali é exposto por meio de `window.ethereum` e é compatível com integrações de dapp padrão no estilo MetaMask.
 
@@ -12,7 +12,7 @@ O provider EVM da Pali é exposto por meio de `window.ethereum` e é compatível
 | --- | --- |
 | Conectar | `eth_requestAccounts`, `eth_accounts` |
 | Rede | `eth_chainId`, `net_version`, `wallet_switchEthereumChain`, `wallet_addEthereumChain` |
-| RPC | `eth_call`, `eth_estimateGas`, `eth_getTransactionReceipt` |
+| RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction`, `eth_getTransactionReceipt` |
 | Permissões | `wallet_requestPermissions`, `wallet_getPermissions`, `wallet_revokePermissions` |
 | Ativos | `wallet_watchAsset` |
 | EIP-5792 | `wallet_getCapabilities`, `wallet_getCallsStatus`, `wallet_showCallsStatus` |

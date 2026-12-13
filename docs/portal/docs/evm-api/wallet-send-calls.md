@@ -15,6 +15,6 @@ if (account) {
 }
 ```
 
-This release rejects dapp requests for EVM signatures, transactions and batches. Handle error `4200` without retrying or switching to another signing method.
+Pali declines dapp requests to sign EVM messages or transactions and to submit batches of calls. If you receive error `4200`, do not retry the request or switch signing methods.
 
 [Frames and guardian alerts](../users/frames-and-guardians.md)

@@ -2,7 +2,7 @@
 title: Method matrix
 ---
 
-This release rejects dapp requests for EVM signatures, transactions and batches. Handle error `4200` without retrying or switching to another signing method.
+Pali declines dapp requests to sign EVM messages or transactions and to submit batches of calls. If you receive error `4200`, do not retry the request or switch signing methods.
 
 [Frames and guardian alerts](../users/frames-and-guardians.md)
 
@@ -41,7 +41,7 @@ This reference summarizes the public dapp-facing methods documented from Pali's 
 | Method group | Methods |
 | --- | --- |
 | Accounts | `eth_requestAccounts`, `eth_accounts` |
-| RPC | `eth_call`, `eth_estimateGas` |
+| RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction` |
 | Network | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | Chain data | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, block and transaction lookup methods |
 | Node data | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

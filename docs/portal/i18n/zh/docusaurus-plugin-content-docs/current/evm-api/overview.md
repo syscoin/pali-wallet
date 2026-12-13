@@ -2,7 +2,7 @@
 title: EVM API 概览
 ---
 
-此版本会拒绝 dapp 的 EVM 签名、交易和批量调用请求。遇到错误 `4200` 时，请勿重试或改用其他签名方式。
+Pali 会拒绝 dapp 签署 EVM 消息或交易的请求，也会拒绝批量发送调用的请求。遇到错误 `4200` 时，请勿重试或改用其他签名方式。
 
 Pali 的 EVM provider 通过 `window.ethereum` 暴露，并兼容标准 MetaMask 风格的 dapp 集成。
 
@@ -12,7 +12,7 @@ Pali 的 EVM provider 通过 `window.ethereum` 暴露，并兼容标准 MetaMask
 | --- | --- |
 | 连接 | `eth_requestAccounts`, `eth_accounts` |
 | 网络 | `eth_chainId`, `net_version`, `wallet_switchEthereumChain`, `wallet_addEthereumChain` |
-| RPC | `eth_call`, `eth_estimateGas`, `eth_getTransactionReceipt` |
+| RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction`, `eth_getTransactionReceipt` |
 | 权限 | `wallet_requestPermissions`, `wallet_getPermissions`, `wallet_revokePermissions` |
 | 资产 | `wallet_watchAsset` |
 | EIP-5792 | `wallet_getCapabilities`, `wallet_getCallsStatus`, `wallet_showCallsStatus` |

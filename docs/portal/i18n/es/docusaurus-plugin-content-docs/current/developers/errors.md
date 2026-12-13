@@ -43,4 +43,4 @@ Consulta [Códigos de error](../reference/error-codes.md) para la referencia má
 
 Un tiempo de espera agotado, una ventana de aprobación cerrada o una conexión perdida no siempre demuestran que una transacción nunca se envió. Antes de solicitar otra firma u otro envío, comprueba cualquier hash de transacción conocido, el historial de transacciones o el estado del lote. Una transmisión confirmada por el proveedor sigue siendo un envío exitoso aunque falle una actualización posterior del historial local.
 
-Esta versión rechaza las solicitudes de firmas, transacciones y lotes EVM de las dapps. Si recibes el error `4200`, no repitas la solicitud ni cambies de método de firma.
+Pali rechaza las solicitudes de las dapps para firmar mensajes o transacciones EVM y para enviar lotes de llamadas. Si recibes el error `4200`, no repitas la solicitud ni cambies de método de firma.

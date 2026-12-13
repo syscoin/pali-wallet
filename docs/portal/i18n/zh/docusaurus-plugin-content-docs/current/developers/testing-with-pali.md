@@ -36,6 +36,6 @@ yarn dev:chrome
 
 ## EVM 请求
 
-此版本会拒绝 dapp 的 EVM 签名、交易和批量调用请求。遇到错误 `4200` 时，请勿重试或改用其他签名方式。
+Pali 会拒绝 dapp 签署 EVM 消息或交易的请求，也会拒绝批量发送调用的请求。遇到错误 `4200` 时，请勿重试或改用其他签名方式。
 
 [Frame 与守护人提醒](../users/frames-and-guardians.md)

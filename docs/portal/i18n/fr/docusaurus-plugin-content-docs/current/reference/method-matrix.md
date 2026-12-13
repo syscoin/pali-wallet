@@ -2,7 +2,7 @@
 title: Matrice des méthodes
 ---
 
-Cette version refuse les demandes de signature, de transaction et de traitement par lot EVM des dapps. En cas d’erreur `4200`, évitez de réessayer ou de changer de méthode de signature.
+Pali refuse les demandes des dapps visant à signer des messages ou des transactions EVM ou à envoyer des lots d’appels. En cas d’erreur `4200`, ne relancez pas la demande et ne changez pas de méthode de signature.
 
 [Frames et alertes des gardiens](../users/frames-and-guardians.md)
 
@@ -41,7 +41,7 @@ Cette référence résume les méthodes publiques exposées aux dapps, document�
 | Groupe de méthodes | Méthodes |
 | --- | --- |
 | Comptes | `eth_requestAccounts`, `eth_accounts` |
-| RPC | `eth_call`, `eth_estimateGas` |
+| RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction` |
 | Réseau | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | Données de chaîne | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, méthodes de recherche de blocs et transactions |
 | Données de noeud | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

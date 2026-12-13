@@ -2,7 +2,7 @@
 title: Method matrix
 ---
 
-이 버전은 dapp의 EVM 서명, 트랜잭션 및 일괄 호출 요청을 거절합니다. 오류 `4200`이 발생하면 재시도하거나 다른 서명 방식으로 전환하지 마세요.
+Pali는 dapp의 EVM 메시지 또는 트랜잭션 서명 요청과 일괄 호출 전송 요청을 거부합니다. 오류 `4200`이 발생하면 재시도하거나 서명 방식을 바꾸지 마세요.
 
 [Frame과 가디언 알림](../users/frames-and-guardians.md)
 
@@ -41,7 +41,7 @@ title: Method matrix
 | Method group | Method |
 | --- | --- |
 | Accounts | `eth_requestAccounts`, `eth_accounts` |
-| RPC | `eth_call`, `eth_estimateGas` |
+| RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction` |
 | Network | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | Chain data | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, block 및 transaction lookup method |
 | Node data | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

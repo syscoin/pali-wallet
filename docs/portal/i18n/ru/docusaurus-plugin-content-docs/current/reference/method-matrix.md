@@ -2,7 +2,7 @@
 title: Матрица методов
 ---
 
-Эта версия отклоняет запросы приложений на подписи, транзакции и пакеты вызовов EVM. При ошибке `4200` не повторяйте запрос и не меняйте метод подписи.
+Pali отклоняет запросы dapp на подпись сообщений или транзакций EVM и на отправку пакетов вызовов. При ошибке `4200` не повторяйте запрос и не меняйте метод подписи.
 
 [Frames и уведомления о восстановлении](../users/frames-and-guardians.md)
 
@@ -41,7 +41,7 @@ title: Матрица методов
 | Группа методов | Методы |
 | --- | --- |
 | Аккаунты | `eth_requestAccounts`, `eth_accounts` |
-| RPC | `eth_call`, `eth_estimateGas` |
+| RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction` |
 | Сеть | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | Данные цепи | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, block and transaction lookup methods |
 | Данные узла | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

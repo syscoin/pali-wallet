@@ -2,7 +2,7 @@
 title: EVM API 개요
 ---
 
-이 버전은 dapp의 EVM 서명, 트랜잭션 및 일괄 호출 요청을 거절합니다. 오류 `4200`이 발생하면 재시도하거나 다른 서명 방식으로 전환하지 마세요.
+Pali는 dapp의 EVM 메시지 또는 트랜잭션 서명 요청과 일괄 호출 전송 요청을 거부합니다. 오류 `4200`이 발생하면 재시도하거나 서명 방식을 바꾸지 마세요.
 
 Pali의 EVM provider는 `window.ethereum`을 통해 노출되며 표준 MetaMask-style dapp integration과 호환됩니다.
 
@@ -12,7 +12,7 @@ Pali의 EVM provider는 `window.ethereum`을 통해 노출되며 표준 MetaMask
 | --- | --- |
 | Connect | `eth_requestAccounts`, `eth_accounts` |
 | Network | `eth_chainId`, `net_version`, `wallet_switchEthereumChain`, `wallet_addEthereumChain` |
-| RPC | `eth_call`, `eth_estimateGas`, `eth_getTransactionReceipt` |
+| RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction`, `eth_getTransactionReceipt` |
 | Permissions | `wallet_requestPermissions`, `wallet_getPermissions`, `wallet_revokePermissions` |
 | Assets | `wallet_watchAsset` |
 | EIP-5792 | `wallet_getCapabilities`, `wallet_getCallsStatus`, `wallet_showCallsStatus` |
