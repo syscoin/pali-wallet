@@ -704,6 +704,7 @@ const EvmTransactionItem = React.memo(
     (prevProps.tx as any).isCancel === (nextProps.tx as any).isCancel &&
     prevProps.tx.value === nextProps.tx.value &&
     prevProps.tx.chainId === nextProps.tx.chainId &&
+    prevProps.tx.type === nextProps.tx.type &&
     prevProps.tx.input === nextProps.tx.input &&
     prevProps.tx.to === nextProps.tx.to &&
     prevProps.getFiatAmount === nextProps.getFiatAmount &&

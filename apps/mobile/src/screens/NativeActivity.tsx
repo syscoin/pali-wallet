@@ -23,7 +23,7 @@ import * as Clipboard from 'expo-clipboard';
 import { Button, Card, colors, Header, IconButton, Notice, SegmentedControl, styles, Text } from '../ui';
 import { formatBaseUnits } from '../core/amounts';
 import { formatTokenUnits } from '../../../../source/shared/erc20';
-import { EVM_TRANSACTION_HISTORY_SOURCE } from '../../../../source/shared/evmHistory';
+import { EVM_TRANSACTION_HISTORY_SOURCE, isZkSysHistoryFrame } from '../../../../source/shared/evmHistory';
 import type { SmartAccountCancellationRequest } from '../../../../source/wallet/smartAccountCancellation';
 import { activityRowDirection as direction, matchesActivityView, zeroOnlyActivity as zeroOnly } from '../activity/activityFiltering';
 import { compactActivityAmountLabel } from '../activity/activityAmountLabel';
@@ -467,6 +467,13 @@ function NativeActivityContent({
     !smartAuthorization?.unavailable && !smartAuthorization?.instruction.replacesOperationHash &&
     (!smartAuthorization?.observation || smartAuthorization.observation.kind === 'pending');
   const retained = chosen?.retainedObservation;
+  const chosenRecipient = chosen && recipient(chosen);
+  const recipientLabel = chosenRecipient ?? (
+    !isZkSysHistoryFrame(chosen?.indexed) &&
+    (chosen?.indexed?.to === null || chosen?.indexed?.to === '' || chosen?.local?.recipient === null)
+      ? t('transactions.replay.creation')
+      : t('mobile.activityViews.nativeActivity.notAvailable')
+  );
   const chosenBlock = chosenObservation
     ? chosenObservation.block?.number
     : retained
@@ -782,8 +789,8 @@ function NativeActivityContent({
               ] : []),
               { label: t('send.from'), value: sender(chosen, owner) ?? t('mobile.activityViews.nativeActivity.notAvailable'), actionLabel: t('mobile.activityViews.nativeActivity.copySenderAddress'),
                 ...(sender(chosen, owner) ? { onPress: () => setCopyAddress(sender(chosen, owner)) } : {}) },
-              { label: t('send.to'), value: recipient(chosen) ?? (chosen.indexed?.to === null || chosen.indexed?.to === '' || chosen.local?.recipient === null ? t('transactions.replay.creation') : t('mobile.activityViews.nativeActivity.notAvailable')),
-                actionLabel: t('mobile.activityViews.nativeActivity.copyRecipientAddress'), ...(recipient(chosen) ? { onPress: () => setCopyAddress(recipient(chosen)) } : {}) },
+              { label: t('send.to'), value: recipientLabel,
+                actionLabel: t('mobile.activityViews.nativeActivity.copyRecipientAddress'), ...(chosenRecipient ? { onPress: () => setCopyAddress(chosenRecipient) } : {}) },
               { label: t('send.networkFee'), value: fee(chosen, snapshot.nativeSymbol ?? 'ETH') },
               ...(chosen.display?.nftTransfers?.map(item => ({
                 label: `${chosen.display!.displaySymbol} #${item.tokenId}`,
@@ -821,14 +828,7 @@ function NativeActivityContent({
                 ? t('mobile.activityViews.nativeActivity.approvedTokenRecipient')
                 : 'TO'}
             </Text>
-            <Text style={s.full}>
-              {recipient(chosen) ??
-                (chosen.indexed?.to === null ||
-                chosen.indexed?.to === '' ||
-                chosen.local?.recipient === null
-                  ? t('transactions.replay.creation')
-                  : t('mobile.activityViews.nativeActivity.notAvailable'))}
-            </Text>
+            <Text style={s.full}>{recipientLabel}</Text>
             {chosen.local?.token && (
               <>
                 <Text style={s.label}>{t('assetTransfer.contract')}</Text>

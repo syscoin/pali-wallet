@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { isZkSysHistoryFrame } from '../../../source/shared/evmHistory.ts';
 import { buildAccountHistoryUrl } from '../../../source/shared/evmExplorer.ts';
 import { ActivityExplorerReader, decodeActivityPage, ACTIVITY_PAGE_SIZE } from '../src/activity/explorerReader.ts';
 import { createActivityScope } from '../src/activity/types.ts';
@@ -22,6 +23,15 @@ test('shared account URL preserves configured query identity and extension defau
   assert.equal(ordinary.searchParams.has('page'), false); assert.equal(ordinary.searchParams.has('offset'), false);
   const pending = buildAccountHistoryUrl('https://explorer.example/api?sort=asc', OWNER, 'pendingtxlist');
   assert.equal(pending.searchParams.get('sort'), 'asc');
+});
+
+test('no unique destination on zkSYS does not turn a Frame into a deployment', () => {
+  const [candidate] = decodeActivityPage(envelope([row({ from: OWNER, to: '', type: '6' })]), 'txlist', OWNER, 5757);
+  assert.ok(candidate);
+  assert.equal(candidate.indexed.to, '');
+  assert.equal(candidate.indexed.type, 6);
+  assert.ok(isZkSysHistoryFrame(candidate.indexed));
+  assert.ok(!isZkSysHistoryFrame({ ...candidate.indexed, chainId: 1 }));
 });
 
 test('candidate codec preserves full shared-mapped indexed facts in memory and the exact cache identity', () => {

@@ -90,6 +90,7 @@ export type IndexedActivityTransaction = EvmDisplayTransaction &
     hash: string;
     from: string;
     to: string | null;
+    type?: number;
     tokenRecipient?: string;
     timestamp: number;
     confirmations: number;

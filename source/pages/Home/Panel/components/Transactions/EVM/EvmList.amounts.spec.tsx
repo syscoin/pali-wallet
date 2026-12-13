@@ -167,9 +167,13 @@ it.each([
   ['zero-value message', `0x${'0'.repeat(40)}`, '0', '0x', 'Sent', '0 ETH'],
   ['ordinary payment', TARGET, '1000000000000000000', '0x', 'Sent', '1 ETH'],
   ['contract creation', null, '0', '0x60006000f3', 'Contract Deploy', '0 ETH'],
+  ['Frame', '', '0', '0x', 'Frame', '0 ETH', 5757, '6'],
+  ['Frame payment', TARGET, '0', '0x', 'Sent', '0 ETH', 5757, '6'],
+  ['other network', null, '0', '0x', 'Contract Deploy', '0 ETH', 1, '6'],
+  ['zkSYS creation', null, '0', '0x', 'Contract Deploy', '0 ETH', 5757, '2'],
 ])(
-  'classifies actual indexed %s by destination presence',
-  async (_name, to, value, input, label, amount) => {
+  'classifies indexed %s by network, type and destination',
+  async (_name, to, value, input, label, amount, chainId = 1, type) => {
     mockUseRealLabels = true;
     mockRows = [
       mapEvmExplorerTransaction(
@@ -185,14 +189,13 @@ it.each([
           isError: '0',
           txreceipt_status: '1',
           input,
+          type,
         },
-        1
+        Number(chainId)
       ),
     ];
     expect(mockRows[0].to).toBe(to);
-    expect(getTransactionTypeLabel(mockRows[0], true)).toBe(
-      to === null ? 'Contract Deploy' : 'Sent'
-    );
+    expect(getTransactionTypeLabel(mockRows[0], true)).toBe(label);
     render(<EvmTransactionsList userTransactions={mockRows} />);
     expect(await screen.findByText(label)).toBeTruthy();
     expect(await screen.findByText(amount)).toBeTruthy();

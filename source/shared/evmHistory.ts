@@ -1,4 +1,13 @@
+import { CHAIN_IDS } from './evmNetworks.ts';
 import { isTransactionInBlock as isHistoryTransactionInBlock } from './transactionBlockStatus.ts';
+
+/** A Frame can have no unique external call target without deploying a contract. */
+export const isZkSysHistoryFrame = (tx?: {
+  chainId?: unknown;
+  type?: unknown;
+}) =>
+  tx?.chainId === CHAIN_IDS.ZKSYS_MAINNET &&
+  (tx.type === 6 || tx.type === '6' || tx.type === '0x6');
 
 export const EVM_ACTIVITY_CURSOR_STALE = 'EVM_ACTIVITY_CURSOR_STALE';
 
