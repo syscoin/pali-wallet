@@ -363,7 +363,7 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
     await security.securityPreferences.load();
     Object.assign(root.idle.security, security);
   }
-  const networkId = networkMode === 'utxo' ? utxoResume ? 'syscoin' : 'utxo:5700' : networkOverride?.id ?? 'rollux';
+  const networkId = networkMode === 'utxo' ? utxoResume ? 'syscoin' : 'utxo:5700' : networkOverride?.id ?? 'zksys';
   const address = `0x${'11'.repeat(20)}`;
   let catalogue = { revision: 1, active: { accountId: 'hd:60:0', networkId },
     accounts: [{ id: 'hd:60:0', type: utxoResume ? 'Trezor' : 'HDAccount', index: 0, slip44: 60, address, label: 'Account 1' }],
@@ -373,7 +373,7 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
   if (publicNavigation) catalogue = { ...catalogue, accounts: [...catalogue.accounts, { ...catalogue.accounts[0]!, id: 'hd:60:1', index: 1, address: '0x' + '22'.repeat(20), label: 'Account 2' }] };
   const guardianActivity = publicNavigation?.guardianActivity;
   if (guardianActivity) {
-    const smart = { id: 'smart:60:0', type: 'SmartAccount', index: 0, slip44: 60, address: '0x' + '33'.repeat(20), label: 'Guardian target', smartAccount: { chainId: 570 } };
+    const smart = { id: 'smart:60:0', type: 'SmartAccount', index: 0, slip44: 60, address: '0x' + '33'.repeat(20), label: 'Guardian target', smartAccount: { chainId: 5757 } };
     catalogue = { ...catalogue, active: { ...catalogue.active, accountId: smart.id }, accounts: [...catalogue.accounts, smart] };
     state = { ...state, phase: 'ready', account: { address: smart.address, network: networkId } };
   }
@@ -460,7 +460,7 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
         check();
         if (setting) { publish({ phase: 'authenticating', account: null }); await setting.wait; }
         check(); biometricsEnabled = enabled; enrollments.push({ enabled, password });
-        if (setting) publish({ phase: 'ready', account: { address, network: 'rollux' } });
+        if (setting) publish({ phase: 'ready', account: { address, network: 'zksys' } });
       },
       async unlockWithDevice(check: () => void) {
         check(); publish({ phase: 'authenticating', error: null });
@@ -509,7 +509,7 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
         backupAcknowledgements.push(id);
         backupShown = false;
         await backupCompletion;
-        publish({ phase: 'ready', backup: 'confirmed', account: { address, network: 'rollux' } });
+        publish({ phase: 'ready', backup: 'confirmed', account: { address, network: 'zksys' } });
       },
     },
     disposeTokens() {}, disposeTransfers() {}, async disposeConnections() {},
@@ -567,7 +567,7 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
     '../../../../source/shared/sptInventory': { supportsSptUtxoChain, sptBalanceTotalUnits },
     '../custody/nativeControllerLifecycle': { NativeControllerLifecycle }, '../custody/recoveryFlow': { NativeRecoveryFlow },
     '../custody/networkContext': networkContext,
-    '../../../../source/shared/evmNetworks': { EVM_NETWORK_DEFINITIONS: [{ id: 'rollux', name: 'Rollux' }] },
+    '../../../../source/shared/evmNetworks': { EVM_NETWORK_DEFINITIONS: [{ id: 'zksys', name: 'zkSYS' }] },
     './NativeSend': { NativeSend: 'NativeSend' }, './NativeUtxoSend': { NativeUtxoSendScreen: 'NativeUtxoSendScreen' },
     './NativeTrezor': { NativeTrezor: 'NativeTrezor', NativeTrezorResumeNotice: 'NativeTrezorResumeNotice' },
     './trezorResumeDraft': { trezorResumeDraft },
@@ -1583,7 +1583,7 @@ for (const family of ['evm'] as ('evm' | 'utxo')[]) test(`contextual ${family} n
 });
 
 test('Tools uses the selected saved network label for custom EVM, renamed presets and UTXO', async () => {
-  const ethereum = networkContext.getNativeNetwork('rollux');
+  const ethereum = networkContext.getNativeNetwork('zksys');
   const custom = networkContext.createNativeNetwork({ ...ethereum, id: 'custom-evm', name: 'Custom EVM', chainId: '31337', rpcUrl: 'https://custom.example/rpc' });
   const renamed = networkContext.createNativeNetwork({ ...ethereum, name: 'My Ethereum connection' });
   for (const { family, registration, expected } of [
@@ -1668,7 +1668,7 @@ test('same-network asset changes preserve recipient but clear amount, MAX, and a
     const changed = f.render();
     assert.equal(changed.type, 'NativeSend'); assert.equal(changed.props.token, asset);
     assert.deepEqual(JSON.parse(JSON.stringify(changed.props.initialDraft)), { kind: 'evm', recipient: 'alice.eth', amount: '', nonce: '', max: false, advanced: false });
-    assert.equal(f.selectedNetwork(), 'rollux');
+    assert.equal(f.selectedNetwork(), 'zksys');
     (changed.props.onBack as () => void)();
     (send.props.onChangeAsset as (form: unknown) => void)({ kind: 'evm', recipient: 'stale.eth', amount: '9', nonce: '', max: false, advanced: false });
     await new Promise(resolve => setImmediate(resolve));
@@ -1680,7 +1680,7 @@ test('Receive network selection returns to the canonical address and does not re
   const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm');
   try {
     let portfolio = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(portfolio);
-    const continuation = { account: { network: 'rollux', address: '0x' + '11'.repeat(20), revision: 1 }, backupAcknowledged: true };
+    const continuation = { account: { network: 'zksys', address: '0x' + '11'.repeat(20), revision: 1 }, backupAcknowledged: true };
     (portfolio.props.onChangeReceiveNetwork as (value: object) => void)(continuation);
     let picker = f.render(); assert.equal(picker.type, 'NativeNetworks');
     (picker.props.onBack as () => void)();
@@ -1850,7 +1850,7 @@ test(`a ${name} arriving during an alert lookup keeps the active network until i
     const tree = f.render();
     assert.equal(tree.type, field === 'callsStatus' ? 'NativeCallsStatus' : 'NativeTransactionReviewScreen');
     held.resolve(); await settle(); f.render(); await settle();
-    assert.equal(f.selectedNetwork(), 'rollux');
+    assert.equal(f.selectedNetwork(), 'zksys');
     assert.ok(tap.port.getSnapshot().pendingEventId);
     assert.deepEqual(f.notificationRoutes, []);
     assert.equal(tap.resolutions(), 1);
@@ -1871,7 +1871,7 @@ test('native alert routing waits for Connections startup and proceeds if Connect
   try {
     f.setConnectionState({ status: 'locked' }); f.render(); await settle();
     assert.equal(f.notificationNavigationBlocked(), false, 'a locked controller owns no review in the parent');
-    assert.equal(f.selectedNetwork(), 'rollux');
+    assert.equal(f.selectedNetwork(), 'zksys');
     assert.deepEqual(f.notificationRoutes, []);
     assert.ok(tap.port.getSnapshot().pendingEventId);
     f.setConnectionState({ status: 'unavailable' }); f.render(); await settle();
@@ -1921,7 +1921,7 @@ for (const invalidateScope of [false, true]) test(`Guardian and Activity retain 
   try {
     const tools = all(f.render()).find(node => node.type === 'RealTools')!;
     const recovery = tools.props.guardianRecovery as { recovery: { onActivity(id: string, chainId: number, hash: string): Promise<void> } };
-    const opening = recovery.recovery.onActivity('hd:60:0', 570, '0x' + 'ab'.repeat(32));
+    const opening = recovery.recovery.onActivity('hd:60:0', 5757, '0x' + 'ab'.repeat(32));
     void opening.catch(() => undefined);
     assert.equal(tap.port.getSnapshot().pendingEventId, null);
     tap.tapAgain(); f.render();
@@ -1935,7 +1935,7 @@ for (const invalidateScope of [false, true]) test(`Guardian and Activity retain 
     assert.equal(f.notificationNavigationBlocked(), true);
     const activity = f.render();
     assert.equal(f.notificationNavigationBlocked(), false);
-    assert.deepEqual(f.notificationRoutes, [{ tab: 'activity', identity: 'hd:60:0:rollux' }]);
+    assert.deepEqual(f.notificationRoutes, [{ tab: 'activity', identity: 'hd:60:0:zksys' }]);
 
     transition = toGuardian;
     press(button(activity, 'Return to recovery'));
@@ -1972,7 +1972,7 @@ test('native tap resolution cannot select a network after background revocation'
   try {
     f.render(); await new Promise(resolve => setImmediate(resolve));
     f.emit('change', 'background'); held.resolve(); await new Promise(resolve => setImmediate(resolve)); f.render();
-    assert.equal(f.selectedNetwork(), 'rollux'); assert.deepEqual(f.notificationRoutes, []);
+    assert.equal(f.selectedNetwork(), 'zksys'); assert.deepEqual(f.notificationRoutes, []);
   } finally { f.dispose(); }
 });
 
@@ -1986,7 +1986,7 @@ test('Back from native Settings declines the held alert until a new tap', async 
     f.hardware(); f.render();
     held.resolve(); await settle(); f.render();
     assert.equal(tap.port.getSnapshot().pendingEventId, null);
-    assert.equal(f.selectedNetwork(), 'rollux');
+    assert.equal(f.selectedNetwork(), 'zksys');
     assert.deepEqual(f.notificationRoutes, [{ tab: 'wallet', identity: 'tab-switch' }]);
     tap.tapAgain(); f.render(); await settle(); f.render();
     assert.equal(tap.resolutions(), 2);
@@ -2002,7 +2002,7 @@ test('a newer same-ID guardian tap retires the earlier native route before selec
     f.render(); await settle();
     assert.equal(tap.resolutions(), 1);
     tap.tapAgain(); f.render(); held.resolve(); await settle();
-    assert.equal(f.selectedNetwork(), 'rollux');
+    assert.equal(f.selectedNetwork(), 'zksys');
     assert.deepEqual(f.notificationRoutes, []);
     f.render(); await settle();
     assert.equal(tap.resolutions(), 2);
@@ -2095,7 +2095,7 @@ test(`root-owned queued send is cancelled by ${interruption} before its destinat
     if (interruption === 'back') f.hardware();
     else if (interruption === 'tab') (shell.props.onTab as (tab: string) => void)('settings');
     else {
-      for (const network of ['rollux', 'syscoin-nevm']) {
+      for (const network of ['zksys', 'syscoin-nevm']) {
         const state = f.authority!.getSnapshot(), catalogue = f.authority!.getCatalogue()!;
         await f.authority!.selectNetwork(network, state.revision, catalogue.revision, () => {});
       }
@@ -2109,9 +2109,9 @@ test(`root-owned queued send is cancelled by ${interruption} before its destinat
 });
 
 const currentNavigationChoice = () => {
-  const choice = navigationChoice(), network = networkContext.getNativeNetwork('rollux');
+  const choice = navigationChoice(), network = networkContext.getNativeNetwork('zksys');
   return { ...choice, networkName: network.name, symbol: network.symbol,
-    scope: { ...choice.scope, id: 'native:hd:60:0:rollux', network } };
+    scope: { ...choice.scope, id: 'native:hd:60:0:zksys', network } };
 };
 
 test('unbacked Receive can select another network without authorizing a send', async () => {
@@ -2120,11 +2120,11 @@ test('unbacked Receive can select another network without authorizing a send', a
     let portfolio = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(portfolio);
     await (portfolio.props.navigateDetail as (...args: unknown[]) => Promise<void>)(currentNavigationChoice(), true, undefined, () => {});
     portfolio = all(await settleRootNavigation(f)).find(node => node.type === 'NativePortfolio'); assert(portfolio);
-    assert.deepEqual(JSON.parse(JSON.stringify(portfolio.props.detail)), { accountId: 'hd:60:0', networkId: 'rollux', receive: true });
+    assert.deepEqual(JSON.parse(JSON.stringify(portfolio.props.detail)), { accountId: 'hd:60:0', networkId: 'zksys', receive: true });
     const consumePrevious = portfolio.props.onReceiveIntentConsumed as () => void;
     consumePrevious();
     portfolio = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(portfolio);
-    assert.deepEqual(JSON.parse(JSON.stringify(portfolio.props.detail)), { accountId: 'hd:60:0', networkId: 'rollux', receive: false });
+    assert.deepEqual(JSON.parse(JSON.stringify(portfolio.props.detail)), { accountId: 'hd:60:0', networkId: 'zksys', receive: false });
     await (portfolio.props.navigateDetail as (...args: unknown[]) => Promise<void>)(currentNavigationChoice(), true, undefined, () => {});
     portfolio = all(await settleRootNavigation(f)).find(node => node.type === 'NativePortfolio'); assert(portfolio);
     consumePrevious();
@@ -2183,18 +2183,18 @@ test('same-network root Send uses the current authority without an authenticatio
     await (portfolio.props.sendFrom as (...args: unknown[]) => Promise<void>)(currentNavigationChoice(), undefined, () => {});
     assert(all(await settleRootNavigation(f)).some(node => node.type === 'NativeSend'));
     assert.deepEqual(phases, []);
-    assert.equal(f.authority!.getSnapshot().account?.network, 'rollux');
+    assert.equal(f.authority!.getSnapshot().account?.network, 'zksys');
   } finally { f.dispose(); }
 });
 
-for (const operation of ['speed-up', 'cancel', 'cancel-saved'] as const) test(`root Trezor ${operation} return retains routing and refuses stale account, network and lock state`, async () => {
+for (const operation of ['speed-up', 'cancel', 'cancel-saved'] as const) test(`root Trezor ${operation} return rejects unsupported signing and stale account, network or lock state`, async () => {
   const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, quietActivityNotifications, undefined, { nativeUnits: '1' });
   try {
     const home = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(home);
     ((home.props.hardwareRequest as Element).props.onResume as () => void)();
     const trezor = f.render(); assert.equal(trezor.type, 'NativeTrezor');
-    const resume = { id: 'replacement-resume', accountId: 'hd:60:0', networkId: 'rollux', kind: 'evm' as const,
-      unsignedTransaction: Transaction.from({ type: 2, chainId: 570, nonce: 7,
+    const resume = { id: 'replacement-resume', accountId: 'hd:60:0', networkId: 'zksys', kind: 'evm' as const,
+      unsignedTransaction: Transaction.from({ type: 2, chainId: 5757, nonce: 7,
         to: operation === 'speed-up' ? null : '0x' + '11'.repeat(20),
         data: operation === 'speed-up' ? '0x6001600055' : '0x', value: 0,
         gasLimit: 50000, maxFeePerGas: 9, maxPriorityFeePerGas: 1 }).unsignedSerialized,
@@ -2202,10 +2202,8 @@ for (const operation of ['speed-up', 'cancel', 'cancel-saved'] as const) test(`r
     const onResume = trezor.props.onResumeSend as (intent: NativeTrezorResumeIntent) => Promise<void>;
     await assert.rejects(onResume({ ...resume, accountId: 'other-account' }), /CANCELLED/);
     await assert.rejects(onResume({ ...resume, networkId: 'base' }), /CANCELLED/);
-    await onResume(resume);
-    const send = f.render(); assert.equal(send.type, 'NativeSend');
-    assert.deepEqual(JSON.parse(JSON.stringify(send.props.replacement)), { hash: resume.replacement.originalHash, mode: operation });
-    assert.equal(send.props.review, undefined); assert.equal(send.props.authentication, undefined);
+    await assert.rejects(onResume(resume), /UNSUPPORTED/);
+    assert.equal(f.render().type, 'NativeTrezor');
     f.publish({ phase: 'locked', account: null });
     await assert.rejects(onResume(resume), /CANCELLED/);
   } finally { f.dispose(); }
@@ -2317,7 +2315,7 @@ for (const boundary of ['new-child', 'background', 'context'] as const) test(`re
       f.emit('change', 'active'); await lifecycleTick();
       (oldChild.props.onBack as () => void)(); assert.notEqual(f.render().type, 'NativeSecurity');
     } else {
-      f.publish({ revision: f.state().revision + 1, account: { address: '0x' + '22'.repeat(20), network: 'rollux' } }); f.render();
+      f.publish({ revision: f.state().revision + 1, account: { address: '0x' + '22'.repeat(20), network: 'zksys' } }); f.render();
       (oldChild.props.onBack as () => void)(); assert.notEqual(f.render().type, 'NativeSecurity');
       assert(all(f.render()).some(node => node.type === 'RealSettings'));
     }
@@ -2354,7 +2352,7 @@ for (const boundary of ['new-child', 'background', 'context'] as const) test(`re
         f.emit('change', 'background'); f.render();
         f.emit('change', 'active'); await lifecycleTick();
       } else {
-        f.publish({ revision: f.state().revision + 1, account: { address: '0x' + '22'.repeat(20), network: 'rollux' } }); f.render();
+        f.publish({ revision: f.state().revision + 1, account: { address: '0x' + '22'.repeat(20), network: 'zksys' } }); f.render();
       }
       back();
       assert.notEqual(f.render().type, 'NativeSecurity');
@@ -2369,7 +2367,7 @@ async function notificationReturnFixture() {
   (shell.props.onTab as (tab: string) => void)('settings');
   const settings = all(f.render()).find(node => node.type === 'RealSettings'); assert(settings);
   const target = settings.props.notifications as import('../src/screens/ActivityNotifications').NotificationSettingsTarget;
-  const scope = target.readChoices().find(choice => choice.scope.network.id === 'rollux')!.scope;
+  const scope = target.readChoices().find(choice => choice.scope.network.id === 'zksys')!.scope;
   const result = Promise.withResolvers<NotificationPermissionResult>();
   target.onPermissionPresentation!(scope, result.promise);
   return { f, settings, target, scope, result,

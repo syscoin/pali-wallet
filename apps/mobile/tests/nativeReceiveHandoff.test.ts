@@ -1,3 +1,4 @@
+import * as networkContext from '../src/custody/networkContext.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { screenElements, screenFixture } from './screenFixture.ts';
@@ -5,8 +6,8 @@ import { screenElements, screenFixture } from './screenFixture.ts';
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 
 function fixture(deferPassiveEffects = false) {
-  const network = { id: 'ethereum', kind: 'evm', chainId: '1', testnet: false };
-  const choice = { scope: { id: 'choice-eth', accountId: 'hd:60:0', accountAddress: '0x' + '11'.repeat(20), network }, networkName: 'Ethereum', symbol: 'ETH' };
+  const network = networkContext.getNativeNetwork('ethereum');
+  const choice = { scope: { id: 'choice-eth', accountId: 'hd:60:0', accountType: 'HDAccount', accountAddress: '0x' + '11'.repeat(20), network }, networkName: 'Ethereum', symbol: 'ETH' };
   const state = { status: 'ready', filter: 'all', currency: 'usd', knownValue: 1, partial: false, refreshing: false,
     choices: [choice], rows: [{ choice, status: 'available', units: '100', decimals: 18, price: null, tokens: [], collectibles: [], assetsAvailable: true }] };
   const appState = { currentState: 'active' };
@@ -34,7 +35,7 @@ function fixture(deferPassiveEffects = false) {
     '../portfolio/fiatDisplay': { formatIndicativeFiat: () => '1 USD' },
     '../platform/fiatPreferences': { useFiatCurrency: () => ({ status: 'ready', currency: 'usd' }) },
     '../platform/balancePrivacy': { HIDDEN_BALANCE: 'hidden', useBalancePrivacy: () => ({ hidden: false }) },
-    '../custody/networkContext': { nativeSigningEnabled: () => true }, '../ui': ui,
+    '../custody/networkContext': networkContext, '../ui': ui,
     './IdleActivityBoundary': { IdlePressable: 'Pressable' }, './NativePortfolio': { NativePortfolio: 'NativePortfolio' },
     './NetworkSourceSheet': { NetworkSourceSheet: 'NetworkSourceSheet' }, './WalletBackupBadge': { WalletBackupBadge: 'WalletBackupBadge' },
     '../activity/activityAmountLabel': { compactActivityAmountLabel: (value: string) => value },

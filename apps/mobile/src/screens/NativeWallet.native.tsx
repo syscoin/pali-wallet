@@ -1780,6 +1780,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       }
       // This wallet never resumes an unreleased ERC-4337 operation.
       if (intent.kind === 'infrastructure' || intent.kind === 'smart-operation') throw new Error('UNSUPPORTED');
+      if (intent.kind === 'evm' && !canSign) throw new Error('UNSUPPORTED');
       const resume = trezorResumeDraft(intent);
       const target: SendTarget = resume.kind === 'utxo' ? { kind: 'utxo', asset: resume.asset }
         : resume.kind === 'utxo-replacement' ? { kind: 'utxo-replacement', replacement: resume.replacement }
