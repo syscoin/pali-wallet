@@ -313,7 +313,16 @@ for (const backedUp of [false, true]) test(`public-only EVM network selection pr
   try {
     await f.create(); if (backedUp) await f.ready(); f.blockSecrets();
     const address = f.authority.getSnapshot().account!.address;
-    for (const networkId of ['base', 'arbitrum', 'rollux', 'syscoin-nevm-testnet', 'zksys-testnet', 'syscoin-nevm', 'ethereum']) {
+    for (const networkId of ['base', 'arbitrum', 'rollux']) {
+      const state = f.authority.getSnapshot(), catalogue = f.authority.getCatalogue()!;
+      await assert.rejects(f.authority.selectNetwork(networkId, state.revision, catalogue.revision, () => undefined), {code:'OPERATION_FAILED'});
+      assert.equal(f.authority.getSnapshot().phase, 'locked');
+      await f.authority.unlock();
+      assert.equal(f.authority.getSnapshot().account?.network, state.account!.network);
+      assert.equal(f.authority.getSnapshot().account?.address, address);
+      assert.equal(f.rootEntries, 0); assert.equal(f.secretReads, 0);
+    }
+    for (const networkId of ['syscoin-nevm-testnet', 'zksys-testnet', 'zksys', 'syscoin-nevm', 'ethereum']) {
       const state = f.authority.getSnapshot(), catalogue = f.authority.getCatalogue()!;
       await f.authority.selectNetwork(networkId, state.revision, catalogue.revision, () => undefined);
       assert.equal(f.authority.getSnapshot().phase, 'ready');
