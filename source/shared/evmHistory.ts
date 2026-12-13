@@ -6,7 +6,8 @@ export const isZkSysHistoryFrame = (tx?: {
   chainId?: unknown;
   type?: unknown;
 }) =>
-  tx?.chainId === CHAIN_IDS.ZKSYS_MAINNET &&
+  (tx?.chainId === CHAIN_IDS.ZKSYS_MAINNET ||
+    tx?.chainId === CHAIN_IDS.ZKSYS_TANENBAUM_TESTNET) &&
   (tx.type === 6 || tx.type === '6' || tx.type === '0x6');
 
 export const EVM_ACTIVITY_CURSOR_STALE = 'EVM_ACTIVITY_CURSOR_STALE';

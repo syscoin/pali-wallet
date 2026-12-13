@@ -31,6 +31,7 @@ test('no unique destination on zkSYS does not turn a Frame into a deployment', (
   assert.equal(candidate.indexed.to, '');
   assert.equal(candidate.indexed.type, 6);
   assert.ok(isZkSysHistoryFrame(candidate.indexed));
+  assert.ok(isZkSysHistoryFrame({ ...candidate.indexed, chainId: 57057 }));
   assert.ok(!isZkSysHistoryFrame({ ...candidate.indexed, chainId: 1 }));
 });
 

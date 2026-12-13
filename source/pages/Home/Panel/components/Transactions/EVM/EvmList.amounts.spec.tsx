@@ -168,6 +168,7 @@ it.each([
   ['ordinary payment', TARGET, '1000000000000000000', '0x', 'Sent', '1 ETH'],
   ['contract creation', null, '0', '0x60006000f3', 'Contract Deploy', '0 ETH'],
   ['Frame', '', '0', '0x', 'Frame', '0 ETH', 5757, '6'],
+  ['zkTanenbaum Frame', '', '0', '0x', 'Frame', '0 ETH', 57057, '6'],
   ['Frame payment', TARGET, '0', '0x', 'Sent', '0 ETH', 5757, '6'],
   ['other network', null, '0', '0x', 'Contract Deploy', '0 ETH', 1, '6'],
   ['zkSYS creation', null, '0', '0x', 'Contract Deploy', '0 ETH', 5757, '2'],
