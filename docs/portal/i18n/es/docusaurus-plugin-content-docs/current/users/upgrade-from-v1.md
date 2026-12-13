@@ -16,6 +16,6 @@ Si estás migrando desde una versión anterior de Pali, la ruta más segura es i
 8. Establece una nueva contraseña de billetera.
 9. Verifica tus cuentas y redes esperadas.
 
-## Cuentas inteligentes
+Guarda copias independientes de las claves importadas. La frase de recuperación restaura las cuentas derivadas de ella.
 
-Si faltan los datos locales de una cuenta inteligente, abre la recuperación de cuentas inteligentes en Ajustes. Para volver a aprobar operaciones, necesitas el firmante activo o una vía de recuperación por guardianes ya configurada.
+[Frames y avisos de guardianes](../users/frames-and-guardians.md)

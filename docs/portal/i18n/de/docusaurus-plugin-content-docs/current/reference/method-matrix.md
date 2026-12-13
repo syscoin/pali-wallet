@@ -2,6 +2,10 @@
 title: Methodenmatrix
 ---
 
+Diese Version lehnt Anfragen von dApps für EVM-Signaturen, Transaktionen und Stapel ab. Wiederhole die Anfrage bei Fehler `4200` nicht und wechsle die Signaturmethode nicht.
+
+[Frames und Warnungen zur Wiederherstellung](../users/frames-and-guardians.md)
+
 Diese Referenz fasst die öffentlichen dapp-seitigen Methoden zusammen, die aus Palis aktuellem Methodenregister und Providern dokumentiert sind.
 
 ## Wallet-Methoden
@@ -28,8 +32,6 @@ Diese Referenz fasst die öffentlichen dapp-seitigen Methoden zusammen, die aus 
 | `wallet_watchAsset` | EVM | Asset-Watch anfordern. | Ja |
 | `wallet_addEthereumChain` | EVM | Eine EVM-Chain hinzufügen. | Ja |
 | `wallet_switchEthereumChain` | EVM | EVM-Chain wechseln. | Ja |
-| `wallet_prepareSmartAccount` | EVM | Smart Account erstellen | Ja |
-| `wallet_sendCalls` | EVM | Einen EIP-5792-Batch-Request senden. | Ja |
 | `wallet_getCapabilities` | EVM | Account-Capabilities lesen. | Nein |
 | `wallet_getCallsStatus` | EVM | Löst einen gesendeten Batch in EIP-5792-Status + Receipts auf. | Nein |
 | `wallet_showCallsStatus` | EVM | Zeigt den Batch-Status in einem Wallet-Popup an. | Ja |
@@ -39,8 +41,7 @@ Diese Referenz fasst die öffentlichen dapp-seitigen Methoden zusammen, die aus 
 | Methodengruppe | Methoden |
 | --- | --- |
 | Accounts | `eth_requestAccounts`, `eth_accounts` |
-| Transaktionen | `eth_sendTransaction`, `eth_sendRawTransaction`, `eth_call`, `eth_estimateGas` |
-| Signatur | `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
+| RPC | `eth_call`, `eth_estimateGas` |
 | Netzwerk | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | Chain-Daten | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, Block- und Transaktions-Lookup-Methoden |
 | Node-Daten | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

@@ -12,8 +12,6 @@ Die Syscoin-Test-dapp wird hier gehostet:
 https://syscoin-test-dapp.vercel.app/
 ```
 
-Sie umfasst `wallet_prepareSmartAccount`, `wallet_sendCalls`, ERC-20-Allowance-Batch-Erzeugung und gängige Wallet-Requests.
-
 ## Lokale Test-dapp
 
 Wenn Sie unveröffentlichte Änderungen testen müssen:
@@ -36,11 +34,8 @@ yarn dev:chrome
 
 Laden Sie anschließend `build/chrome` über die Entwicklerseite für Browser-Erweiterungen.
 
-## Tests für Smart Accounts
+## EVM-Anfragen
 
-1. Verbinden Sie Pali über die Standard-Provider-Auswahl.
-2. Erstellen Sie einen Smart Account oder stellen Sie einen vorhandenen wieder her.
-3. Stellen Sie das Konto bereit und finanzieren Sie es, falls der Test dies erfordert.
-4. Erstellen Sie einen ERC-20-Approve-plus-`transferFrom`-Batch.
-5. Senden Sie den Batch mit `wallet_sendCalls`.
-6. Prüfen Sie die dekodierten Aufrufe und bestätigen Sie den gesamten Stapel einmal in Pali.
+Diese Version lehnt Anfragen von dApps für EVM-Signaturen, Transaktionen und Stapel ab. Wiederhole die Anfrage bei Fehler `4200` nicht und wechsle die Signaturmethode nicht.
+
+[Frames und Warnungen zur Wiederherstellung](../users/frames-and-guardians.md)

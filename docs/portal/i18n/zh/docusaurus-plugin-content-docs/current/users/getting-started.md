@@ -2,7 +2,7 @@
 title: 用户入门
 ---
 
-Pali 让你通过一个扩展管理 EVM 账户、Syscoin UTXO 账户和模块化智能账户。
+适用于 EVM、Syscoin 和 Bitcoin 的 Pali
 
 ## 基本设置
 
@@ -29,17 +29,13 @@ Pali 按网站保存连接。你可以将不同网站连接到不同账户，但
 
 ## EVM 账户
 
-EVM 账户适用于兼容 Ethereum 的链、Rollux、Syscoin NEVM，以及需要 MetaMask 风格钱包行为的 dapp。
+通过 `window.ethereum` 连接网站、切换网络并查询余额或交易回执。
 
 EVM dapp 可以请求：
 
 - 访问账户
-- 发送交易
-- 个人消息签名
-- 类型化数据签名
 - 添加代币监控
 - 添加或切换链
-- 批量调用
 
 要查找或添加资产，请参阅[代币发现与区块浏览器 API](./token-discovery-and-explorer-apis)。本指南介绍手动导入、支持的 API 格式、网络设置以及服务提供商的访问限制。
 
@@ -47,6 +43,4 @@ EVM dapp 可以请求：
 
 UTXO 账户适用于 Syscoin UTXO 和 Bitcoin 风格的交易流程。UTXO dapp 可以请求支持 xpub 的状态信息、找零地址、PSBT 签名和交易广播。
 
-## 智能账户
-
-智能账户是由模块控制的合约账户。Pali 可以创建由钱包控制的 ECDSA 验证器或共同管理策略控制的账户。这些账户适用于 dapp 引导、批量操作和守护者恢复。部分智能账户在首次部署交易之前仅为反事实账户。
+[Frame 与守护人提醒](../users/frames-and-guardians.md)

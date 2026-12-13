@@ -3,7 +3,7 @@
     "message": "EVM-дapps, совместимые с MetaMask"
   },
   "homepage.feature.evm.description": {
-    "message": "Используйте знакомые API EIP-1193, EIP-6963, разрешения, подписи, управление сетями, активы и пакетные вызовы через window.ethereum."
+    "message": "Подключайте сайт, меняйте сеть и проверяйте балансы и квитанции через window.ethereum."
   },
   "homepage.feature.utxo.title": {
     "message": "UTXO- и Syscoin-дapps"
@@ -11,17 +11,11 @@
   "homepage.feature.utxo.description": {
     "message": "Используйте window.pali для UTXO-аккаунтов Syscoin, подписи PSBT, адресов сдачи, состояния с xpub, активов SPT и интеграций в стиле Bitcoin."
   },
-  "homepage.feature.smartAccounts.title": {
-    "message": "Смарт-аккаунты"
-  },
-  "homepage.feature.smartAccounts.description": {
-    "message": "Создавайте модульные аккаунты, выбирайте валидаторы, настраивайте guardian recovery, управляйте модулями и отправляйте атомарные batches."
-  },
   "homepage.hero.eyebrow": {
     "message": "Документация Pali"
   },
   "homepage.hero.title": {
-    "message": "Одна поверхность кошелька для EVM, Syscoin UTXO, Bitcoin-style apps и смарт-аккаунтов."
+    "message": "Pali для EVM, Syscoin и Bitcoin"
   },
   "homepage.hero.subtitle": {
     "message": "Pali — безопасное браузерное расширение wallet для пользователей, разработчиков и институтов, работающих с account-based и UTXO-based сетями."
@@ -57,7 +51,7 @@
     "message": "Запросить действие"
   },
   "homepage.flow.request.description": {
-    "message": "Отправляйте EVM-транзакции, подписывайте typed data, подписывайте UTXO PSBT или создавайте смарт-аккаунты Pali с настраиваемыми валидаторами."
+    "message": "Проверьте квитанцию или запросите подпись UTXO"
   },
   "theme.ErrorPageContent.title": {
     "message": "На странице произошёл сбой.",
@@ -420,5 +414,11 @@
   "theme.tags.tagsPageTitle": {
     "message": "Теги",
     "description": "The title of the tag list page"
+  },
+  "homepage.feature.frames.title": {
+    "message": "Frames и уведомления о восстановлении"
+  },
+  "homepage.feature.frames.description": {
+    "message": "Узнайте, какие функции Frame доступны и как проверить уведомление о восстановлении."
   }
 }

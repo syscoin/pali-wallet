@@ -2,8 +2,6 @@
 title: EIPs et compatibilité
 ---
 
-Pali vise à prendre en charge les standards de portefeuille que les vraies dapps utilisent, tout en ajoutant des fonctions UTXO et de comptes intelligents.
-
 ## Standards de portefeuille EVM
 
 | Standard | Prise en charge par Pali |
@@ -15,8 +13,7 @@ Pali vise à prendre en charge les standards de portefeuille que les vraies dapp
 | EIP-2255 | Méthodes de permissions de portefeuille. |
 | EIP-3085 | `wallet_addEthereumChain`. |
 | EIP-3326 | `wallet_switchEthereumChain`. |
-| EIP-5792 | `wallet_sendCalls`, `wallet_getCapabilities`, méthodes de compatibilité d'état. |
-| EIP-712 | Signature de données typées via `eth_signTypedData_v4` et méthodes associées. |
+| EIP-5792 | `wallet_getCapabilities`, `wallet_getCallsStatus`, `wallet_showCallsStatus` |
 | EIP-747 | `wallet_watchAsset`. |
 
 ## Compatibilité MetaMask
@@ -31,5 +28,6 @@ Pali ajoute `window.pali` pour les flux UTXO/Syscoin. Ces méthodes ne sont pas 
 
 - Les subscriptions EVM ne sont pas prises en charge par le provider de l'extension.
 - `wallet_getCallsStatus` et `wallet_showCallsStatus` sont implémentés conformément à EIP-5792.
-- L'exécution `wallet_sendCalls` EOA est séquentielle, pas une véritable atomicité on-chain.
 - Les familles de réseaux UTXO et EVM sont séparées par la surface de provider et l'état du portefeuille.
+
+[Frames et alertes des gardiens](../users/frames-and-guardians.md)

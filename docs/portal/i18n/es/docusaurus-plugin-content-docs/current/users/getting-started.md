@@ -2,7 +2,7 @@
 title: Primeros pasos para usuarios
 ---
 
-Pali te permite administrar cuentas EVM, cuentas Syscoin UTXO y cuentas inteligentes modulares desde una sola extensión.
+Pali para EVM, Syscoin y Bitcoin
 
 ## Configuración básica
 
@@ -29,17 +29,13 @@ Pali almacena conexiones por sitio. Puedes conectar distintos sitios a distintas
 
 ## Cuentas EVM
 
-Usa cuentas EVM para cadenas compatibles con Ethereum, Rollux, Syscoin NEVM y dapps que esperan comportamiento de billetera de estilo MetaMask.
+Conecta un sitio, cambia de red y consulta saldos o recibos con `window.ethereum`.
 
 Las dapps EVM pueden solicitar:
 
 - acceso a cuentas
-- transacciones
-- firmas personales
-- firmas de datos tipados
 - solicitudes de observación de tokens
 - solicitudes de agregar/cambiar cadena
-- solicitudes de llamadas por lotes
 
 Para buscar o añadir activos, consulta [Detección de tokens y API de exploradores](./token-discovery-and-explorer-apis). La guía cubre las importaciones manuales, los formatos de API compatibles, la configuración de redes y los límites de acceso de los proveedores.
 
@@ -47,6 +43,4 @@ Para buscar o añadir activos, consulta [Detección de tokens y API de explorado
 
 Usa cuentas UTXO para Syscoin UTXO y flujos de transacciones de estilo Bitcoin. Las dapps UTXO pueden solicitar estado con xpub, direcciones de cambio, firma PSBT y transmisión de transacciones.
 
-## Cuentas inteligentes
-
-Las cuentas inteligentes son cuentas de contrato controladas por módulos. Pali puede crear cuentas controladas por un validador ECDSA de la billetera o una política de gestión compartida. Son útiles para la incorporación a dapps, las acciones por lotes y la recuperación mediante guardianes. Algunas cuentas inteligentes son contrafactuales hasta su primera transacción de despliegue.
+[Frames y avisos de guardianes](../users/frames-and-guardians.md)

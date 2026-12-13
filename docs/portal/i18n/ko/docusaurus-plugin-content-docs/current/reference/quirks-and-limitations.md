@@ -21,27 +21,16 @@ title: Quirk 및 제한 사항
 
 ## EIP-5792 status
 
-- `wallet_sendCalls`가 구현되어 있습니다.
 - `wallet_getCapabilities`가 구현되어 있습니다.
 - `wallet_getCallsStatus`는 구현되어 있습니다. 알 수 없는 bundle id는 오류 `5730`으로 실패합니다.
 - `wallet_showCallsStatus`는 구현되어 있으며 배치 상태를 지갑 팝업으로 표시합니다.
-
-## Atomicity
-
-- 사용자는 전체 요청 배치를 승인하거나 거부하며 개별 호출을 선택 해제할 수 없습니다. Pali 스마트 계정은 배치를 하나의 계정 실행으로 처리할 수 있습니다.
-- 일반 EOA batch call은 순차적인 wallet send이며 진정한 atomic execution으로 취급해서는 안 됩니다.
 
 ## Subscription
 
 `eth_subscribe`와 `eth_unsubscribe`는 지원되지 않습니다. realtime chain subscription에는 전용 WebSocket RPC provider를 사용하세요.
 
-## 스마트 계정
-
-- 네트워크에서 계정에 필요한 팩토리와 모듈을 지원해야 합니다.
-- `wallet_sendCalls`는 컨트랙트 배포를 지원하지 않습니다.
-- `policyText`는 wallet metadata 및 display text이며 on-chain enforcement가 아닙니다.
-- 현재 smart-account execution은 future capability가 sponsorship을 명시적으로 보고하지 않는 한 wallet-paid gas를 사용합니다.
-
 ## Iframe
 
 Pali는 provider를 iframe이 아니라 top-level page에 inject합니다.
+
+[Frame과 가디언 알림](../users/frames-and-guardians.md)

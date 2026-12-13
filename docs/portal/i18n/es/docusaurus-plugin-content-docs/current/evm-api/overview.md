@@ -2,6 +2,8 @@
 title: Resumen de la API EVM
 ---
 
+Esta versión rechaza las solicitudes de firmas, transacciones y lotes EVM de las dapps. Si recibes el error `4200`, no repitas la solicitud ni cambies de método de firma.
+
 El proveedor EVM de Pali se expone mediante `window.ethereum` y es compatible con integraciones estándar de dapps de estilo MetaMask.
 
 ## Métodos comunes
@@ -10,12 +12,10 @@ El proveedor EVM de Pali se expone mediante `window.ethereum` y es compatible co
 | --- | --- |
 | Conexión | `eth_requestAccounts`, `eth_accounts` |
 | Red | `eth_chainId`, `net_version`, `wallet_switchEthereumChain`, `wallet_addEthereumChain` |
-| Transacciones | `eth_sendTransaction`, `eth_sendRawTransaction`, `eth_estimateGas`, `eth_call` |
-| Firma | `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
+| RPC | `eth_call`, `eth_estimateGas`, `eth_getTransactionReceipt` |
 | Permisos | `wallet_requestPermissions`, `wallet_getPermissions`, `wallet_revokePermissions` |
 | Activos | `wallet_watchAsset` |
-| Lotes | `wallet_sendCalls`, `wallet_getCapabilities` |
-| Cuentas inteligentes | `wallet_prepareSmartAccount` |
+| EIP-5792 | `wallet_getCapabilities`, `wallet_getCallsStatus`, `wallet_showCallsStatus` |
 
 ## Forma de solicitud del proveedor
 
@@ -33,3 +33,5 @@ Pali reenvía muchos métodos Ethereum JSON-RPC de solo lectura al proveedor RPC
 ## Suscripciones no admitidas
 
 `eth_subscribe` y `eth_unsubscribe` no están admitidos por el proveedor dentro de la billetera. Usa tu propio proveedor RPC WebSocket para estado de aplicación con muchas suscripciones.
+
+[Frames y avisos de guardianes](../users/frames-and-guardians.md)

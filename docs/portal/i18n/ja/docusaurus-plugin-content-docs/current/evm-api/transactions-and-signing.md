@@ -1,63 +1,17 @@
 ---
-title: トランザクションと署名
+title: EVM リクエスト
 ---
 
-トランザクション、個人メッセージ、typed dataにはEVMプロバイダーを使用します。
-
-## トランザクションを送信する
-
-<figure>
-  <a className="pali-media-link" href="/img/screens/evm-send-review.png" target="_blank" rel="noreferrer">
-  <img src="/img/screens/evm-send-review.png" alt="Pali EVM transaction review screen" />
-</a>
-  <figcaption>トランザクションリクエストは、署名とブロードキャストの前にPaliで確認されます。</figcaption>
-</figure>
+`window.ethereum` を使い、サイトの接続やネットワークの切り替え、残高やレシートの確認ができます。
 
 ```js
-const [from] = await window.ethereum.request({
-  method: 'eth_requestAccounts',
-});
-
-const hash = await window.ethereum.request({
-  method: 'eth_sendTransaction',
-  params: [
-    {
-      from,
-      to: '0x0000000000000000000000000000000000000000',
-      value: '0x0',
-      data: '0x',
-    },
-  ],
+const chainId = await window.ethereum.request({ method: 'eth_chainId' });
+const receipt = await window.ethereum.request({
+  method: 'eth_getTransactionReceipt',
+  params: [transactionHash],
 });
 ```
 
-## Personal sign
+このバージョンは dapp からの EVM 署名、取引、一括呼び出しのリクエストを拒否します。エラー `4200` が返った場合は、再試行や別の署名方式への切り替えを行わないでください。
 
-```js
-const signature = await window.ethereum.request({
-  method: 'personal_sign',
-  params: ['0x48656c6c6f2050616c69', from],
-});
-```
-
-## Typed data sign
-
-<figure>
-  <a className="pali-media-link" href="/img/screens/typed-data-review.png" target="_blank" rel="noreferrer">
-  <img src="/img/screens/typed-data-review.png" alt="Pali typed data signing review screen" />
-</a>
-  <figcaption>Paliはユーザー承認の前にtyped dataを検証して表示します。</figcaption>
-</figure>
-
-```js
-const signature = await window.ethereum.request({
-  method: 'eth_signTypedData_v4',
-  params: [from, JSON.stringify(typedData)],
-});
-```
-
-Paliは署名ポップアップを表示する前にtyped data構造を検証します。dappsは標準的なEIP-712 JSONを使用し、ウォレット固有の解析の癖に依存しないでください。
-
-## スマートアカウントと署名
-
-Paliスマートアカウントは、アクティブなバリデータモジュールでトランザクションと署名フローを承認します。ユーザーは引き続きPaliで承認します。
+[Frame とガーディアン通知](../users/frames-and-guardians.md)

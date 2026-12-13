@@ -2,8 +2,6 @@
 title: EIPs и совместимость
 ---
 
-Pali стремится поддерживать wallet standards, которые используют реальные dapps, добавляя при этом возможности UTXO и смарт-аккаунтов.
-
 ## Стандарты EVM wallet
 
 | Стандарт | Поддержка Pali |
@@ -15,8 +13,7 @@ Pali стремится поддерживать wallet standards, которы�
 | EIP-2255 | Wallet permissions methods. |
 | EIP-3085 | `wallet_addEthereumChain`. |
 | EIP-3326 | `wallet_switchEthereumChain`. |
-| EIP-5792 | `wallet_sendCalls`, `wallet_getCapabilities`, status compatibility methods. |
-| EIP-712 | Typed data signing через `eth_signTypedData_v4` и связанные методы. |
+| EIP-5792 | `wallet_getCapabilities`, `wallet_getCallsStatus`, `wallet_showCallsStatus` |
 | EIP-747 | `wallet_watchAsset`. |
 
 ## Совместимость с MetaMask
@@ -31,5 +28,6 @@ Pali добавляет `window.pali` для UTXO/Syscoin flows. Эти мето
 
 - EVM subscriptions не поддерживаются extension provider.
 - `wallet_getCallsStatus` и `wallet_showCallsStatus` реализованы в соответствии с EIP-5792.
-- EOA `wallet_sendCalls` execution является последовательным, а не настоящей on-chain atomicity.
 - UTXO и EVM network families разделены surface провайдера и состоянием кошелька.
+
+[Frames и уведомления о восстановлении](../users/frames-and-guardians.md)

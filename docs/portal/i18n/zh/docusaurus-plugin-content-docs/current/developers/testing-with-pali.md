@@ -12,8 +12,6 @@ Syscoin 测试 dapp 托管在：
 https://syscoin-test-dapp.vercel.app/
 ```
 
-它包含 `wallet_prepareSmartAccount`、`wallet_sendCalls`、ERC-20 allowance 批量生成，以及常见钱包请求。
-
 ## 本地测试 dapp
 
 如果你需要测试未发布的更改：
@@ -36,11 +34,8 @@ yarn dev:chrome
 
 然后通过浏览器扩展开发者页面加载 `build/chrome`。
 
-## 智能账户测试
+## EVM 请求
 
-1. 通过默认 provider 选择器连接 Pali。
-2. 创建或恢复智能账户。
-3. 如果测试需要，请部署账户并为其充值。
-4. 构建 ERC-20 approve 加 `transferFrom` 批量操作。
-5. 使用 `wallet_sendCalls` 发送批量操作。
-6. 检查解码后的调用，并在 Pali 中一次确认整批操作。
+此版本会拒绝 dapp 的 EVM 签名、交易和批量调用请求。遇到错误 `4200` 时，请勿重试或改用其他签名方式。
+
+[Frame 与守护人提醒](../users/frames-and-guardians.md)

@@ -2,6 +2,10 @@
 title: Method matrix
 ---
 
+This release rejects dapp requests for EVM signatures, transactions and batches. Handle error `4200` without retrying or switching to another signing method.
+
+[Frames and guardian alerts](../users/frames-and-guardians.md)
+
 This reference summarizes the public dapp-facing methods documented from Pali's current method registry and providers.
 
 ## Wallet methods
@@ -28,8 +32,6 @@ This reference summarizes the public dapp-facing methods documented from Pali's 
 | `wallet_watchAsset` | EVM | Request asset watch. | Yes |
 | `wallet_addEthereumChain` | EVM | Add an EVM chain. | Yes |
 | `wallet_switchEthereumChain` | EVM | Switch EVM chain. | Yes |
-| `wallet_prepareSmartAccount` | EVM | Create, deploy, and connect a Pali smart account. | Yes |
-| `wallet_sendCalls` | EVM | Send an EIP-5792 batch request. | Yes |
 | `wallet_getCapabilities` | EVM | Read account capabilities. | No |
 | `wallet_getCallsStatus` | EVM | Resolve a sent batch into EIP-5792 status + receipts. | No |
 | `wallet_showCallsStatus` | EVM | Show batch status in a wallet popup. | Yes |
@@ -39,8 +41,7 @@ This reference summarizes the public dapp-facing methods documented from Pali's 
 | Method group | Methods |
 | --- | --- |
 | Accounts | `eth_requestAccounts`, `eth_accounts` |
-| Transactions | `eth_sendTransaction`, `eth_sendRawTransaction`, `eth_call`, `eth_estimateGas` |
-| Signing | `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
+| RPC | `eth_call`, `eth_estimateGas` |
 | Network | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | Chain data | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, block and transaction lookup methods |
 | Node data | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

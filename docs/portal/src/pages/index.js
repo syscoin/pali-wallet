@@ -17,7 +17,7 @@ const featureCards = [
     description: translate({
       id: 'homepage.feature.evm.description',
       message:
-        'Use familiar EIP-1193, EIP-6963, permissions, signing, chain management, assets, and batch call flows through window.ethereum.',
+        'Connect a site, switch networks and read balances or receipts through window.ethereum.',
     }),
     to: '/docs/evm-api/overview',
   },
@@ -35,15 +35,15 @@ const featureCards = [
   },
   {
     title: translate({
-      id: 'homepage.feature.smartAccounts.title',
-      message: 'Smart accounts',
+      id: 'homepage.feature.frames.title',
+      message: 'Frames and guardian alerts',
     }),
     description: translate({
-      id: 'homepage.feature.smartAccounts.description',
+      id: 'homepage.feature.frames.description',
       message:
-        'Create modular accounts, choose validators, configure guardian recovery, manage modules, and submit atomic batches.',
+        'Learn which Frame features are available and how to check a guardian alert.',
     }),
-    to: '/docs/passkeys-institutions/overview',
+    to: '/docs/users/frames-and-guardians',
   },
 ];
 
@@ -56,8 +56,7 @@ function HomepageHeader() {
         </p>
         <h1 className={styles.heroTitle}>
           <Translate id="homepage.hero.title">
-            One wallet surface for EVM, Syscoin UTXO, Bitcoin-style apps, and
-            smart accounts.
+            Pali for EVM, Syscoin and Bitcoin
           </Translate>
         </h1>
         <p className={styles.heroSubtitle}>
@@ -175,8 +174,7 @@ export default function Home() {
                 </h3>
                 <p>
                   <Translate id="homepage.flow.request.description">
-                    Send EVM transactions, sign typed data, sign UTXO PSBTs, or
-                    create Pali smart accounts with configurable validators.
+                    Read a receipt or request a UTXO signature
                   </Translate>
                 </p>
               </div>

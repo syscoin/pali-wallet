@@ -12,8 +12,6 @@ The Syscoin test dapp is hosted at:
 https://syscoin-test-dapp.vercel.app/
 ```
 
-It includes Pali smart-account flows, `wallet_prepareSmartAccount`, `wallet_sendCalls`, ERC-20 allowance batch generation, and common wallet requests.
-
 ## Local test dapp
 
 If you need to test unpublished changes:
@@ -36,11 +34,8 @@ yarn dev:chrome
 
 Then load `build/chrome` through the browser extension developer page.
 
-## Smart-account testing checklist
+## EVM requests
 
-1. Connect Pali through the default provider selector.
-2. Create a smart account with `wallet_prepareSmartAccount` and wait for Pali to confirm deployment and validator setup.
-3. Fund the smart account or gas payer if required by your test.
-4. Build an ERC-20 approve plus `transferFrom` batch.
-5. Send the batch with `wallet_sendCalls`.
-6. Confirm the wallet shows decoded calldata and one smart-account authorization for the smart-account batch.
+This release rejects dapp requests for EVM signatures, transactions and batches. Handle error `4200` without retrying or switching to another signing method.
+
+[Frames and guardian alerts](../users/frames-and-guardians.md)

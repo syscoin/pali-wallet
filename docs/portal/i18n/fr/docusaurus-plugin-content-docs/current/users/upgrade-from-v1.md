@@ -16,6 +16,6 @@ Si vous migrez depuis une ancienne version de Pali, le chemin le plus sûr consi
 8. Définissez un nouveau mot de passe de portefeuille.
 9. Vérifiez vos comptes et réseaux attendus.
 
-## Comptes intelligents
+Sauvegardez les clés importées séparément. La phrase de récupération restaure les comptes qui en dérivent.
 
-Si les données locales d’un compte intelligent manquent, ouvrez la récupération des comptes intelligents dans les réglages. Pour approuver de nouvelles opérations, vous devez disposer du signataire actif ou avoir configuré une récupération par gardiens.
+[Frames et alertes des gardiens](../users/frames-and-guardians.md)

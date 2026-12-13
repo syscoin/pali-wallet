@@ -6,14 +6,12 @@ Pali는 account-based EVM network와 UTXO-based network를 지원합니다. acco
 
 ## EVM mode
 
-EVM mode는 `window.ethereum`을 사용하는 dapp을 위한 것입니다. MetaMask-style account request, transaction, signature, permission, token watch request, network management를 지원합니다.
+`window.ethereum`으로 사이트에 연결하고 네트워크를 전환하며 잔액과 영수증을 확인하세요.
 
 예시:
 
 - Rollux 및 Syscoin NEVM dapp
 - ERC-20, ERC-721, ERC-1155 interaction
-- EIP-712 typed data signing
-- 스마트 계정 만들기
 
 ## UTXO mode
 
@@ -43,3 +41,5 @@ await window.pali.request({
 ```
 
 UTXO와 EVM context 사이를 전환하면 active account family가 바뀌기 때문에 dapp을 다시 연결해야 할 수 있습니다.
+
+[Frame과 가디언 알림](../users/frames-and-guardians.md)

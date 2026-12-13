@@ -2,6 +2,10 @@
 title: Матрица методов
 ---
 
+Эта версия отклоняет запросы приложений на подписи, транзакции и пакеты вызовов EVM. При ошибке `4200` не повторяйте запрос и не меняйте метод подписи.
+
+[Frames и уведомления о восстановлении](../users/frames-and-guardians.md)
+
 Эта справка суммирует публичные dapp-facing methods, задокументированные из текущего method registry и providers Pali.
 
 ## Методы кошелька
@@ -28,8 +32,6 @@ title: Матрица методов
 | `wallet_watchAsset` | EVM | Запросить asset watch. | Yes |
 | `wallet_addEthereumChain` | EVM | Добавить EVM chain. | Yes |
 | `wallet_switchEthereumChain` | EVM | Переключить EVM chain. | Yes |
-| `wallet_prepareSmartAccount` | EVM | Создание смарт-аккаунта | Yes |
-| `wallet_sendCalls` | EVM | Отправить EIP-5792 batch request. | Yes |
 | `wallet_getCapabilities` | EVM | Читать account capabilities. | No |
 | `wallet_getCallsStatus` | EVM | Разрешает отправленный batch в статус EIP-5792 + receipts. | No |
 | `wallet_showCallsStatus` | EVM | Показывает статус batch в popup кошелька. | Yes |
@@ -39,8 +41,7 @@ title: Матрица методов
 | Группа методов | Методы |
 | --- | --- |
 | Аккаунты | `eth_requestAccounts`, `eth_accounts` |
-| Транзакции | `eth_sendTransaction`, `eth_sendRawTransaction`, `eth_call`, `eth_estimateGas` |
-| Подписание | `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
+| RPC | `eth_call`, `eth_estimateGas` |
 | Сеть | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | Данные цепи | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, block and transaction lookup methods |
 | Данные узла | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

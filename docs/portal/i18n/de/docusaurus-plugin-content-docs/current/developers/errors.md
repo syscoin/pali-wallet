@@ -2,13 +2,10 @@
 title: Fehler
 ---
 
-Umschließen Sie Provider-Anfragen immer mit `try` / `catch`. Pali verwendet nach Möglichkeit standardmäßige Fehler im JSON-RPC- und EIP-1193-Stil sowie Wallet-spezifische Fehler für nicht unterstützte Netzwerke, Hardware-Wallet-Einschränkungen und Smart-Account-Fehler.
-
 ```js
 try {
   await window.ethereum.request({
-    method: 'eth_sendTransaction',
-    params: [tx],
+    method: 'eth_requestAccounts',
   });
 } catch (error) {
   switch (error.code) {
@@ -38,7 +35,6 @@ try {
 | `4900` | Provider nicht verbunden. |
 | `4901` | Provider nicht mit der angeforderten Chain verbunden. |
 | `5710` | Für die Chain des EIP-5792-Bundles ist in der Wallet kein RPC konfiguriert (`wallet_getCallsStatus` / `wallet_showCallsStatus`). |
-| `5720` | Doppelte, von der Dapp bereitgestellte EIP-5792-Bundle-ID in `wallet_sendCalls`. |
 | `5730` | Unbekannte EIP-5792-Bundle-ID in `wallet_getCallsStatus` / `wallet_showCallsStatus`. |
 
 Siehe [Fehlercodes](../reference/error-codes.md) für die ausführlichere Referenz.
@@ -47,4 +43,4 @@ Siehe [Fehlercodes](../reference/error-codes.md) für die ausführlichere Refere
 
 Eine Zeitüberschreitung, ein geschlossenes Freigabefenster oder eine unterbrochene Verbindung beweist nicht immer, dass eine Transaktion nie gesendet wurde. Prüfen Sie bekannte Transaktions-Hashes, den Transaktionsverlauf oder den Bundle-Status, bevor Sie eine weitere Signatur oder Übermittlung anfordern. Eine bestätigte Übermittlung bleibt erfolgreich, auch wenn die spätere Aktualisierung des lokalen Transaktionsverlaufs fehlschlägt.
 
-Wiederholen Sie gewöhnliche Lesezugriffe, wenn dies angemessen ist. Führen Sie Anfragen zum Signieren, Erstellen einer Wallet oder Senden einer Transaktion nach einem unklaren Ergebnis jedoch nicht automatisch erneut aus. Wenn sich Konto oder Netzwerk geändert haben, holen Sie eine neue Freigabe für den aktuellen Kontext ein. Prüfen Sie bei einer ausstehenden Smart-Account-Einrichtung den Status im ursprünglichen Netzwerk, bevor Sie ein weiteres Deployment versuchen.
+Diese Version lehnt Anfragen von dApps für EVM-Signaturen, Transaktionen und Stapel ab. Wiederhole die Anfrage bei Fehler `4200` nicht und wechsle die Signaturmethode nicht.

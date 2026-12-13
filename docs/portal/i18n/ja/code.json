@@ -3,7 +3,7 @@
     "message": "MetaMask 互換の EVM dapp"
   },
   "homepage.feature.evm.description": {
-    "message": "window.ethereum から、EIP-1193、EIP-6963、権限、署名、ネットワーク管理、アセット、バッチ呼び出しを使えます。"
+    "message": "window.ethereum を使い、サイトの接続やネットワークの切り替え、残高やレシートの確認ができます。"
   },
   "homepage.feature.utxo.title": {
     "message": "UTXO と Syscoin dapp"
@@ -11,17 +11,11 @@
   "homepage.feature.utxo.description": {
     "message": "window.pali で Syscoin UTXO アカウント、PSBT 署名、変更アドレス、xpub 対応状態、SPT アセット、Bitcoin 形式の連携を使えます。"
   },
-  "homepage.feature.smartAccounts.title": {
-    "message": "スマートアカウント"
-  },
-  "homepage.feature.smartAccounts.description": {
-    "message": "モジュール式アカウントを作成し、バリデータを選択し、guardian recoveryとモジュールを管理し、atomic batchを送信できます。"
-  },
   "homepage.hero.eyebrow": {
     "message": "Pali ドキュメント"
   },
   "homepage.hero.title": {
-    "message": "EVM、Syscoin UTXO、Bitcoinスタイルアプリ、スマートアカウントのための1つのウォレット画面。"
+    "message": "EVM、Syscoin、Bitcoin に対応する Pali"
   },
   "homepage.hero.subtitle": {
     "message": "Pali は、アカウントベースと UTXO ベースのチェーンをまたいで構築するユーザー、開発者、機関向けの安全なブラウザー拡張 wallet です。"
@@ -57,7 +51,7 @@
     "message": "操作を要求する"
   },
   "homepage.flow.request.description": {
-    "message": "EVMトランザクション、typed data署名、UTXO PSBT署名、または設定可能なバリデータ付きのPaliスマートアカウント作成を行います。"
+    "message": "レシートの確認または UTXO 署名のリクエスト"
   },
   "theme.ErrorPageContent.title": {
     "message": "エラーが発生しました",
@@ -420,5 +414,11 @@
   "theme.tags.tagsPageTitle": {
     "message": "タグ",
     "description": "The title of the tag list page"
+  },
+  "homepage.feature.frames.title": {
+    "message": "Frame とガーディアン通知"
+  },
+  "homepage.feature.frames.description": {
+    "message": "利用できる Frame の機能とガーディアン通知の確認方法を説明します。"
   }
 }

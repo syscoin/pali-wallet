@@ -2,6 +2,8 @@
 title: Обзор EVM API
 ---
 
+Эта версия отклоняет запросы приложений на подписи, транзакции и пакеты вызовов EVM. При ошибке `4200` не повторяйте запрос и не меняйте метод подписи.
+
 EVM provider Pali доступен через `window.ethereum` и совместим со стандартными MetaMask-style dapp integrations.
 
 ## Распространенные методы
@@ -10,12 +12,10 @@ EVM provider Pali доступен через `window.ethereum` и совмес�
 | --- | --- |
 | Подключение | `eth_requestAccounts`, `eth_accounts` |
 | Сеть | `eth_chainId`, `net_version`, `wallet_switchEthereumChain`, `wallet_addEthereumChain` |
-| Транзакции | `eth_sendTransaction`, `eth_sendRawTransaction`, `eth_estimateGas`, `eth_call` |
-| Подписание | `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
+| RPC | `eth_call`, `eth_estimateGas`, `eth_getTransactionReceipt` |
 | Разрешения | `wallet_requestPermissions`, `wallet_getPermissions`, `wallet_revokePermissions` |
 | Активы | `wallet_watchAsset` |
-| Batches | `wallet_sendCalls`, `wallet_getCapabilities` |
-| Смарт-аккаунты | `wallet_prepareSmartAccount` |
+| EIP-5792 | `wallet_getCapabilities`, `wallet_getCallsStatus`, `wallet_showCallsStatus` |
 
 ## Форма provider request
 
@@ -33,3 +33,5 @@ Pali пересылает многие read-only Ethereum JSON-RPC методы 
 ## Неподдерживаемые subscriptions
 
 `eth_subscribe` и `eth_unsubscribe` не поддерживаются in-wallet provider. Используйте собственный WebSocket RPC provider для состояния приложения, интенсивно использующего subscriptions.
+
+[Frames и уведомления о восстановлении](../users/frames-and-guardians.md)

@@ -2,6 +2,8 @@
 title: EVM API Überblick
 ---
 
+Diese Version lehnt Anfragen von dApps für EVM-Signaturen, Transaktionen und Stapel ab. Wiederhole die Anfrage bei Fehler `4200` nicht und wechsle die Signaturmethode nicht.
+
 Palis EVM-Provider wird über `window.ethereum` bereitgestellt und ist mit standardmäßigen dapp-Integrationen im MetaMask-Stil kompatibel.
 
 ## Häufige Methoden
@@ -10,12 +12,10 @@ Palis EVM-Provider wird über `window.ethereum` bereitgestellt und ist mit stand
 | --- | --- |
 | Verbinden | `eth_requestAccounts`, `eth_accounts` |
 | Netzwerk | `eth_chainId`, `net_version`, `wallet_switchEthereumChain`, `wallet_addEthereumChain` |
-| Transaktionen | `eth_sendTransaction`, `eth_sendRawTransaction`, `eth_estimateGas`, `eth_call` |
-| Signatur | `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
+| RPC | `eth_call`, `eth_estimateGas`, `eth_getTransactionReceipt` |
 | Berechtigungen | `wallet_requestPermissions`, `wallet_getPermissions`, `wallet_revokePermissions` |
 | Assets | `wallet_watchAsset` |
-| Batches | `wallet_sendCalls`, `wallet_getCapabilities` |
-| Smart Accounts | `wallet_prepareSmartAccount` |
+| EIP-5792 | `wallet_getCapabilities`, `wallet_getCallsStatus`, `wallet_showCallsStatus` |
 
 ## Form eines Provider-Requests
 
@@ -33,3 +33,5 @@ Pali leitet viele read-only Ethereum JSON-RPC-Methoden an den aktiven RPC-Provid
 ## Nicht unterstützte Subscriptions
 
 `eth_subscribe` und `eth_unsubscribe` werden vom In-Wallet-Provider nicht unterstützt. Verwenden Sie Ihren eigenen WebSocket-RPC-Provider für subscriptionslastigen Anwendungszustand.
+
+[Frames und Warnungen zur Wiederherstellung](../users/frames-and-guardians.md)

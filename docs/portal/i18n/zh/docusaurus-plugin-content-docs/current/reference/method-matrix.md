@@ -2,6 +2,10 @@
 title: 方法矩阵
 ---
 
+此版本会拒绝 dapp 的 EVM 签名、交易和批量调用请求。遇到错误 `4200` 时，请勿重试或改用其他签名方式。
+
+[Frame 与守护人提醒](../users/frames-and-guardians.md)
+
 此参考总结了从 Pali 当前方法 registry 和 provider 文档化的面向公开 dapp 的方法。
 
 ## 钱包方法
@@ -28,8 +32,6 @@ title: 方法矩阵
 | `wallet_watchAsset` | EVM | 请求资产 watch。 | 是 |
 | `wallet_addEthereumChain` | EVM | 添加 EVM 链。 | 是 |
 | `wallet_switchEthereumChain` | EVM | 切换 EVM 链。 | 是 |
-| `wallet_prepareSmartAccount` | EVM | 创建智能账户 | 是 |
-| `wallet_sendCalls` | EVM | 发送 EIP-5792 批量请求。 | 是 |
 | `wallet_getCapabilities` | EVM | 读取账户能力。 | 否 |
 | `wallet_getCallsStatus` | EVM | 将已发送的 batch 解析为 EIP-5792 状态 + receipts。 | 否 |
 | `wallet_showCallsStatus` | EVM | 在钱包弹窗中显示批量状态。 | 是 |
@@ -39,8 +41,7 @@ title: 方法矩阵
 | 方法组 | 方法 |
 | --- | --- |
 | 账户 | `eth_requestAccounts`, `eth_accounts` |
-| 交易 | `eth_sendTransaction`, `eth_sendRawTransaction`, `eth_call`, `eth_estimateGas` |
-| 签名 | `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
+| RPC | `eth_call`, `eth_estimateGas` |
 | 网络 | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | 链数据 | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, block 和 transaction 查询方法 |
 | 节点数据 | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

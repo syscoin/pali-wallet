@@ -3,7 +3,7 @@
     "message": "MetaMask 호환 EVM dapp"
   },
   "homepage.feature.evm.description": {
-    "message": "window.ethereum을 통해 익숙한 EIP-1193, EIP-6963, 권한, 서명, 네트워크 관리, 자산, 배치 호출 흐름을 사용합니다."
+    "message": "window.ethereum으로 사이트에 연결하고 네트워크를 전환하며 잔액과 영수증을 확인하세요."
   },
   "homepage.feature.utxo.title": {
     "message": "UTXO 및 Syscoin dapp"
@@ -11,17 +11,11 @@
   "homepage.feature.utxo.description": {
     "message": "window.pali로 Syscoin UTXO 계정, PSBT 서명, 변경 주소, xpub 인식 상태, SPT 자산, Bitcoin 스타일 통합을 사용합니다."
   },
-  "homepage.feature.smartAccounts.title": {
-    "message": "스마트 계정"
-  },
-  "homepage.feature.smartAccounts.description": {
-    "message": "모듈형 계정을 만들고, validator를 선택하며, guardian recovery와 module을 관리하고 atomic batch를 전송합니다."
-  },
   "homepage.hero.eyebrow": {
     "message": "Pali 문서"
   },
   "homepage.hero.title": {
-    "message": "EVM, Syscoin UTXO, Bitcoin-style 앱, 스마트 계정을 위한 하나의 지갑 인터페이스."
+    "message": "EVM, Syscoin, Bitcoin을 위한 Pali"
   },
   "homepage.hero.subtitle": {
     "message": "Pali는 계정 기반 체인과 UTXO 기반 체인 전반에서 구축하는 사용자, 개발자, 기관을 위한 안전한 브라우저 확장 wallet입니다."
@@ -57,7 +51,7 @@
     "message": "작업 요청"
   },
   "homepage.flow.request.description": {
-    "message": "EVM transaction, typed data signing, UTXO PSBT signing 또는 configurable validator가 있는 Pali 스마트 계정을 생성합니다."
+    "message": "영수증 확인 또는 UTXO 서명 요청"
   },
   "theme.ErrorPageContent.title": {
     "message": "페이지에 오류가 발생하였습니다.",
@@ -420,5 +414,11 @@
   "theme.tags.tagsPageTitle": {
     "message": "태그",
     "description": "The title of the tag list page"
+  },
+  "homepage.feature.frames.title": {
+    "message": "Frame과 가디언 알림"
+  },
+  "homepage.feature.frames.description": {
+    "message": "사용 가능한 Frame 기능과 가디언 알림을 확인하는 방법을 알아보세요."
   }
 }

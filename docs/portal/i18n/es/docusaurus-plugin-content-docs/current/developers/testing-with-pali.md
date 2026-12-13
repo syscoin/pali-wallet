@@ -12,8 +12,6 @@ La dapp de prueba de Syscoin está alojada en:
 https://syscoin-test-dapp.vercel.app/
 ```
 
-Incluye `wallet_prepareSmartAccount`, `wallet_sendCalls`, generación de lotes de allowance ERC-20 y solicitudes comunes de billetera.
-
 ## Dapp de prueba local
 
 Si necesitas probar cambios no publicados:
@@ -36,11 +34,8 @@ yarn dev:chrome
 
 Luego carga `build/chrome` mediante la página de desarrollo de extensiones del navegador.
 
-## Pruebas de cuentas inteligentes
+## Solicitudes EVM
 
-1. Conecta Pali mediante el selector de proveedor predeterminado.
-2. Crea una cuenta inteligente o recupera una existente.
-3. Despliega y financia la cuenta si la prueba lo requiere.
-4. Construye un approve ERC-20 más un lote `transferFrom`.
-5. Envía el lote con `wallet_sendCalls`.
-6. Revisa las llamadas decodificadas y confirma el lote completo una vez en Pali.
+Esta versión rechaza las solicitudes de firmas, transacciones y lotes EVM de las dapps. Si recibes el error `4200`, no repitas la solicitud ni cambies de método de firma.
+
+[Frames y avisos de guardianes](../users/frames-and-guardians.md)

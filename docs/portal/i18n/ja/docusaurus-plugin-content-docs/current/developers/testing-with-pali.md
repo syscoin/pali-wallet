@@ -12,8 +12,6 @@ Syscoinテストdappは次の場所でホストされています。
 https://syscoin-test-dapp.vercel.app/
 ```
 
-`wallet_prepareSmartAccount`、`wallet_sendCalls`、ERC-20 allowanceバッチ生成、一般的なウォレットリクエストが含まれています。
-
 ## ローカルテストdapp
 
 未公開の変更をテストする必要がある場合:
@@ -36,11 +34,8 @@ yarn dev:chrome
 
 その後、ブラウザ拡張機能の開発者ページから`build/chrome`を読み込みます。
 
-## スマートアカウントのテスト
+## EVM リクエスト
 
-1. デフォルトのプロバイダーセレクターからPaliに接続します。
-2. スマートアカウントを作成するか、既存のものを復元します。
-3. テストに必要であれば、アカウントをデプロイして資金を入れます。
-4. ERC-20 approveと`transferFrom`のバッチを作成します。
-5. `wallet_sendCalls`でバッチを送信します。
-6. デコードされた呼び出しを確認し、Pali でバッチ全体を一度に承認します。
+このバージョンは dapp からの EVM 署名、取引、一括呼び出しのリクエストを拒否します。エラー `4200` が返った場合は、再試行や別の署名方式への切り替えを行わないでください。
+
+[Frame とガーディアン通知](../users/frames-and-guardians.md)

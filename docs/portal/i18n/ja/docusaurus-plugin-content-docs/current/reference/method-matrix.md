@@ -2,6 +2,10 @@
 title: メソッド一覧
 ---
 
+このバージョンは dapp からの EVM 署名、取引、一括呼び出しのリクエストを拒否します。エラー `4200` が返った場合は、再試行や別の署名方式への切り替えを行わないでください。
+
+[Frame とガーディアン通知](../users/frames-and-guardians.md)
+
 このリファレンスは、Paliの現在のメソッドレジストリとプロバイダーから文書化された、公開dapp向けメソッドを要約します。
 
 ## ウォレットメソッド
@@ -28,8 +32,6 @@ title: メソッド一覧
 | `wallet_watchAsset` | EVM | アセット監視をリクエストします。 | はい |
 | `wallet_addEthereumChain` | EVM | EVMチェーンを追加します。 | はい |
 | `wallet_switchEthereumChain` | EVM | EVMチェーンを切り替えます。 | はい |
-| `wallet_prepareSmartAccount` | EVM | スマートアカウントを作成 | はい |
-| `wallet_sendCalls` | EVM | EIP-5792バッチリクエストを送信します。 | はい |
 | `wallet_getCapabilities` | EVM | アカウントcapabilitiesを読み取ります。 | いいえ |
 | `wallet_getCallsStatus` | EVM | 送信済みbatchをEIP-5792ステータス + receiptsに解決します。 | いいえ |
 | `wallet_showCallsStatus` | EVM | バッチのステータスをウォレットのポップアップに表示します。 | はい |
@@ -39,8 +41,7 @@ title: メソッド一覧
 | メソッドグループ | メソッド |
 | --- | --- |
 | アカウント | `eth_requestAccounts`, `eth_accounts` |
-| トランザクション | `eth_sendTransaction`, `eth_sendRawTransaction`, `eth_call`, `eth_estimateGas` |
-| 署名 | `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
+| RPC | `eth_call`, `eth_estimateGas` |
 | ネットワーク | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | チェーンデータ | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, block and transaction lookup methods |
 | ノードデータ | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

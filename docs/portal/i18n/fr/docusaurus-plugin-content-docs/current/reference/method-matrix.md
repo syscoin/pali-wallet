@@ -2,6 +2,10 @@
 title: Matrice des méthodes
 ---
 
+Cette version refuse les demandes de signature, de transaction et de traitement par lot EVM des dapps. En cas d’erreur `4200`, évitez de réessayer ou de changer de méthode de signature.
+
+[Frames et alertes des gardiens](../users/frames-and-guardians.md)
+
 Cette référence résume les méthodes publiques exposées aux dapps, documentées à partir du registre de méthodes et des providers actuels de Pali.
 
 ## Méthodes de portefeuille
@@ -28,8 +32,6 @@ Cette référence résume les méthodes publiques exposées aux dapps, document�
 | `wallet_watchAsset` | EVM | Demander le suivi d'un actif. | Oui |
 | `wallet_addEthereumChain` | EVM | Ajouter une chaîne EVM. | Oui |
 | `wallet_switchEthereumChain` | EVM | Changer de chaîne EVM. | Oui |
-| `wallet_prepareSmartAccount` | EVM | Créer un compte intelligent | Oui |
-| `wallet_sendCalls` | EVM | Envoyer une requête groupée EIP-5792. | Oui |
 | `wallet_getCapabilities` | EVM | Lire les capacités du compte. | Non |
 | `wallet_getCallsStatus` | EVM | Résout un batch envoyé en statut EIP-5792 + receipts. | Non |
 | `wallet_showCallsStatus` | EVM | Affiche le statut du batch dans un popup du wallet. | Oui |
@@ -39,8 +41,7 @@ Cette référence résume les méthodes publiques exposées aux dapps, document�
 | Groupe de méthodes | Méthodes |
 | --- | --- |
 | Comptes | `eth_requestAccounts`, `eth_accounts` |
-| Transactions | `eth_sendTransaction`, `eth_sendRawTransaction`, `eth_call`, `eth_estimateGas` |
-| Signature | `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
+| RPC | `eth_call`, `eth_estimateGas` |
 | Réseau | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | Données de chaîne | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, méthodes de recherche de blocs et transactions |
 | Données de noeud | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |
