@@ -10,6 +10,7 @@ import {
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 
+import { createExtensionEvmNetworks } from '../../shared/evmNetworks';
 import de from 'assets/locales/de.json';
 import en from 'assets/locales/en.json';
 import fr from 'assets/locales/fr.json';
@@ -81,14 +82,20 @@ const choiceTitle = (kind: INetworkType, chainId: number, label = SHARED) =>
   `${label} (${cue(kind, chainId)})`;
 
 function configure(kind: INetworkType, labels: readonly string[]) {
-  const ids = kind === INetworkType.Syscoin ? [57, 5700] : [5, 11155111];
+  const evm = createExtensionEvmNetworks();
+  const ids = [57, 5700];
   const active: INetwork = {
     kind,
     chainId: kind === INetworkType.Syscoin ? 0 : 1,
     slip44: kind === INetworkType.Syscoin ? 0 : 60,
     label: 'Active control',
     currency: kind === INetworkType.Syscoin ? 'btc' : 'eth',
-    url: 'https://active.synthetic.invalid',
+    ...(kind === INetworkType.Syscoin
+      ? {
+          url: 'https://active.synthetic.invalid',
+          utxoBackendChain: 'main' as const,
+        }
+      : { url: evm[1].url }),
   };
   const choices: INetwork[] = ids.map((chainId, index) => ({
     ...active,
@@ -96,7 +103,13 @@ function configure(kind: INetworkType, labels: readonly string[]) {
     label: labels[index],
     slip44: kind === INetworkType.Syscoin ? (chainId === 57 ? 57 : 1) : 60,
     // Synthetic credentials/keys must never become visible or accessible cues.
-    url: `https://rpc-user:rpc-password@rpc-${chainId}.synthetic.invalid/private?apiKey=rpc-secret-${chainId}`,
+    ...(kind === INetworkType.Syscoin
+      ? {
+          utxoBackendChain:
+            chainId === 57 ? ('main' as const) : ('test' as const),
+          url: `https://rpc-user:rpc-password@rpc-${chainId}.synthetic.invalid/private?apiKey=rpc-secret-${chainId}`,
+        }
+      : { url: evm[chainId].url }),
     apiUrl: `https://explorer.synthetic.invalid/api?apikey=explorer-secret-${chainId}`,
     key: `registry-secret-${chainId}`,
   }));

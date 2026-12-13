@@ -3,6 +3,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Provider } from 'react-redux';
 
+import { createExtensionEvmNetworks } from '../../../shared/evmNetworks';
 import { FiatComponent } from 'components/FiatComponent/FiatComponent';
 import { usePageLoadingState } from 'hooks/usePageLoadingState';
 import { Home } from 'pages/Home/Home';
@@ -97,19 +98,20 @@ const networks = {
       chainId: 1,
       currency: 'ETH',
       slip44: 60,
-      url: 'https://first.invalid',
+      url: createExtensionEvmNetworks()[1].url,
     },
     {
       kind: 'ethereum',
-      chainId: 137,
-      currency: 'POL',
+      chainId: 57,
+      currency: 'SYS',
       slip44: 60,
-      url: 'https://next.invalid',
+      url: createExtensionEvmNetworks()[57].url,
     },
   ],
   syscoin: [
     {
       kind: 'syscoin',
+      utxoBackendChain: 'main',
       chainId: 57,
       currency: 'SYS',
       slip44: 57,
@@ -117,6 +119,7 @@ const networks = {
     },
     {
       kind: 'syscoin',
+      utxoBackendChain: 'main',
       chainId: 0,
       currency: 'BTC',
       slip44: 0,
@@ -410,9 +413,7 @@ it.each(
     await controller.setActiveNetwork({
       ...first,
       [endpoint]:
-        endpoint === 'coingeckoId'
-          ? 'changed-native-asset'
-          : 'https://changed.invalid',
+        endpoint === 'coingeckoId' ? 'changed-native-asset' : first.url + '/',
     });
     try {
       expect(mockStore.getState().price.fiat).toEqual({
@@ -515,7 +516,7 @@ it('keeps explicit currency intent for the queued new-network quote without rela
   await updating;
   await flush();
   try {
-    expect(quote).toHaveBeenLastCalledWith(137, 'eur', expect.any(AbortSignal));
+    expect(quote).toHaveBeenLastCalledWith(57, 'eur', expect.any(AbortSignal));
     expect(mockStore.getState().price.fiat).toEqual({
       asset: 'eur',
       available: false,

@@ -83,6 +83,7 @@ jest.mock('utils/storageAPI', () => ({
   },
 }));
 
+import { createExtensionEvmNetworks } from '../../../shared/evmNetworks';
 import { getController } from 'scripts/Background';
 import { rehydrate as rehydrateDapps } from 'state/dapp';
 import { IDApp } from 'state/dapp/types';
@@ -107,6 +108,7 @@ const network = (slip44: number): INetwork => ({
   kind: INetworkType.Syscoin,
   slip44,
   chainId: slip44,
+  utxoBackendChain: 'main',
   currency: slip44 === 0 ? 'btc' : 'sys',
   label: `Public fixture ${slip44}`,
   url: `https://fixture-${slip44}.invalid`,
@@ -472,7 +474,11 @@ it('preserves ordinary EVM account permission across compatible chain changes', 
   store.dispatch(setActiveSlip44(60));
   await approveCurrent();
   expect(dapp.get(HOST)).not.toHaveProperty('utxoAccount');
-  await wallet.setActiveNetwork({ ...evm, chainId: 5700 });
+  await wallet.setActiveNetwork({
+    ...evm,
+    chainId: 5700,
+    url: createExtensionEvmNetworks()[5700].url,
+  });
   expect(dapp.isConnected(HOST)).toBe(true);
   expect(dapp.getAccount(HOST).address).toBe(address);
 });

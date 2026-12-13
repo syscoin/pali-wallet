@@ -40,6 +40,7 @@ jest.mock('state/store', () => {
   };
 });
 
+import { createExtensionEvmNetworks } from '../../../shared/evmNetworks';
 import { getController } from 'scripts/Background';
 import DAppController from 'scripts/Background/controllers/DAppController';
 import MainController from 'scripts/Background/controllers/MainController';
@@ -86,7 +87,7 @@ const network = (chainId: number) => ({
   slip44: 60,
   currency: 'eth',
   label: `Synthetic chain ${chainId}`,
-  url: `https://rpc-${chainId}.synthetic.invalid`,
+  url: createExtensionEvmNetworks()[chainId].url,
 });
 type Query = {
   callback: (tabs: any[]) => void;
@@ -322,9 +323,9 @@ it('preserves an explicit null EVM explorer through Chromium argument conversion
     provider.once('_sysInitialized', resolve)
   );
   expect(await provider.activeExplorer()).toBeNull();
-  await wallet.setActiveNetwork(network(2));
-  await deliver(2);
-  expect(provider.chainId).toBe('0x2');
+  await wallet.setActiveNetwork(network(5700));
+  await deliver(5700);
+  expect(provider.chainId).toBe('0x1644');
   expect(provider.isBitcoinBased()).toBe(false);
   expect(await provider.activeExplorer()).toBeNull();
 });
@@ -374,12 +375,12 @@ it('healthy ordered network publications track the latest completed switch', asy
   const provider = await initializeProvider();
   const changes: string[] = [];
   provider.on('chainChanged', (chain) => changes.push(chain));
-  await wallet.setActiveNetwork(network(2));
-  await deliver(2);
-  await wallet.setActiveNetwork(network(3));
-  await deliver(3);
-  expect(changes).toEqual(['0x2', '0x3']);
-  expect(provider.chainId).toBe('0x3');
+  await wallet.setActiveNetwork(network(5700));
+  await deliver(5700);
+  await wallet.setActiveNetwork(network(57));
+  await deliver(57);
+  expect(changes).toEqual(['0x1644', '0x39']);
+  expect(provider.chainId).toBe('0x39');
   expect(provider.selectedAddress).toBe(A);
 });
 
@@ -387,15 +388,15 @@ it('must not publish an old chain after a newer normal switch completes', async 
   const provider = await initializeProvider();
   const changes: string[] = [];
   provider.on('chainChanged', (chain) => changes.push(chain));
-  await wallet.setActiveNetwork(network(2));
-  expect(queries.some((query) => query.chain === 2)).toBe(true);
-  await wallet.setActiveNetwork(network(3));
-  await deliver(3);
-  expect(provider.chainId).toBe('0x3');
-  await deliver(2);
-  expect(store.getState().vault.activeNetwork.chainId).toBe(3);
-  expect(provider.chainId).toBe('0x3');
-  expect(changes).toEqual(['0x3']);
+  await wallet.setActiveNetwork(network(5700));
+  expect(queries.some((query) => query.chain === 5700)).toBe(true);
+  await wallet.setActiveNetwork(network(57));
+  await deliver(57);
+  expect(provider.chainId).toBe('0x39');
+  await deliver(5700);
+  expect(store.getState().vault.activeNetwork.chainId).toBe(57);
+  expect(provider.chainId).toBe('0x39');
+  expect(changes).toEqual(['0x39']);
 });
 
 it('publishes a healthy synchronous switch only after its save completes', async () => {
@@ -412,15 +413,15 @@ it('publishes a healthy synchronous switch only after its save completes', async
     enteredSave();
     return saved;
   });
-  const switching = wallet.setActiveNetwork(network(2), true);
+  const switching = wallet.setActiveNetwork(network(5700), true);
   await saveEntered;
   expect(queries).toEqual([]);
   expect(provider.chainId).toBe('0x1');
   releaseSave();
   await switching;
-  await deliver(2);
-  expect(provider.chainId).toBe('0x2');
-  expect(store.getState().vault.activeNetwork.chainId).toBe(2);
+  await deliver(5700);
+  expect(provider.chainId).toBe('0x1644');
+  expect(store.getState().vault.activeNetwork.chainId).toBe(5700);
 });
 
 it('does not publish a retired synchronous switch after its save completes', async () => {
@@ -439,30 +440,30 @@ it('does not publish a retired synchronous switch after its save completes', asy
     enteredSave();
     return saved;
   });
-  const oldSwitch = wallet.setActiveNetwork(network(2), true);
+  const oldSwitch = wallet.setActiveNetwork(network(5700), true);
   const oldResult = oldSwitch.then(
     () => null,
     (error: Error) => error
   );
   await saveEntered;
-  await wallet.setActiveNetwork(network(3), false);
-  await deliver(3);
-  expect(provider.chainId).toBe('0x3');
+  await wallet.setActiveNetwork(network(57), false);
+  await deliver(57);
+  expect(provider.chainId).toBe('0x39');
   releaseSave();
   expect((await oldResult)?.message).toBe('Network change cancelled');
   // A retired producer must not stamp its old payload with the new chain's
   // publication scope when the storage operation resumes.
-  await deliver(3);
-  expect(store.getState().vault.activeNetwork.chainId).toBe(3);
-  expect(provider.chainId).toBe('0x3');
-  expect(changes).toEqual(['0x3']);
+  await deliver(57);
+  expect(store.getState().vault.activeNetwork.chainId).toBe(57);
+  expect(provider.chainId).toBe('0x39');
+  expect(changes).toEqual(['0x39']);
 });
 
 it('normal account selection and network publication retain each origin account', async () => {
   const provider = await initializeProvider();
   await wallet.setAccount(1, TYPE);
-  await wallet.setActiveNetwork(network(2));
-  await deliver(2);
+  await wallet.setActiveNetwork(network(5700));
+  await deliver(5700);
   expect(provider.selectedAddress).toBe(A);
   const accountMessages = injected.filter(
     (entry) => notice(entry).data.method === PaliEvents.accountsChanged
@@ -483,9 +484,9 @@ it('revocation during pending publication clears only that origin account, not R
   const provider = await initializeProvider();
   const disconnected = jest.fn();
   provider.on('disconnect', disconnected);
-  await wallet.setActiveNetwork(network(2));
+  await wallet.setActiveNetwork(network(5700));
   await dapp.revoke(HOST, { allowAlreadyDisconnected: true });
-  await deliver(2);
+  await deliver(5700);
   expect(provider.selectedAddress).toBe(null);
   expect(provider.isConnected()).toBe(true);
   expect(disconnected).not.toHaveBeenCalled();
@@ -495,47 +496,48 @@ it('revocation during pending publication clears only that origin account, not R
 
 it('drops superseded same-chain endpoint publications without dropping the current snapshot', async () => {
   const provider = await initializeProvider();
-  const first = network(2);
-  const latest = { ...first, url: 'https://alternate-2.synthetic.invalid' };
+  const first = network(5700);
+  const latest = { ...first, url: first.url + '/' };
   await wallet.setActiveNetwork(first);
   await wallet.setActiveNetwork(latest);
-  await deliver(2, latest.url);
+  await deliver(5700, latest.url);
   const networkMessages = () =>
     injected.filter((entry) =>
       networkEvents.includes(notice(entry).data.method)
     );
   const count = networkMessages().length;
-  expect(provider.chainId).toBe('0x2');
-  await deliver(2, first.url);
+  expect(provider.chainId).toBe('0x1644');
+  await deliver(5700, first.url);
   expect(networkMessages()).toHaveLength(count);
   expect(provider.selectedAddress).toBe(A);
 });
 
 it('drops an old EVM network snapshot after a normal same-chain family transition', async () => {
   await initializeProvider();
-  const first = network(2);
+  const first = network(5700);
   await wallet.setActiveNetwork(first);
   const utxo = {
     ...first,
     kind: INetworkType.Syscoin,
     slip44: 1,
-    url: 'https://utxo-2.synthetic.invalid',
+    utxoBackendChain: 'test' as const,
+    url: 'https://utxo-5700.synthetic.invalid',
   };
   await wallet.setActiveNetwork(utxo);
-  await deliver(2, first.url);
+  await deliver(5700, first.url);
   const oldNetworkMessages = injected.filter((entry) =>
     networkEvents.includes(notice(entry).data.method)
   );
   expect(oldNetworkMessages).toEqual([]);
-  await deliver(2, utxo.url);
+  await deliver(5700, utxo.url);
   expect(dapp.isConnected(HOST)).toBe(false);
 });
 
 it('drops a pending network snapshot after the supplied wallet generation retires', async () => {
   await initializeProvider();
-  await wallet.setActiveNetwork(network(2));
+  await wallet.setActiveNetwork(network(5700));
   wallet.walletStateGeneration += 1;
-  await deliver(2);
+  await deliver(5700);
   const networkMessages = injected.filter((entry) =>
     networkEvents.includes(notice(entry).data.method)
   );
@@ -576,16 +578,20 @@ it.each(['chain', 'endpoint', 'UTXO endpoint'] as const)(
       }
     );
     const first = {
-      ...network(2),
-      ...(isBitcoinBased ? { kind: INetworkType.Syscoin, slip44: 1 } : {}),
+      ...network(5700),
+      ...(isBitcoinBased
+        ? {
+            kind: INetworkType.Syscoin,
+            slip44: 1,
+            utxoBackendChain: 'test' as const,
+          }
+        : {}),
     };
     await wallet.setActiveNetwork(first);
-    await deliver(2);
+    await deliver(5700);
     const old = pending.splice(0);
     const latest =
-      transition === 'chain'
-        ? network(3)
-        : { ...first, url: 'https://latest.synthetic.invalid' };
+      transition === 'chain' ? network(57) : { ...first, url: first.url + '/' };
     await wallet.setActiveNetwork(latest);
     await deliver(latest.chainId, latest.url);
     // executeScript settles only after its function executes. New scripts must
@@ -643,7 +649,7 @@ it.each(['reject', 'generation'] as const)(
         if (
           options.target.tabId === 1 &&
           notice(options).data.method === PaliEvents.chainChanged &&
-          notice(options).data.params.chainId === '0x2'
+          notice(options).data.params.chainId === '0x1644'
         ) {
           return new Promise((resolve, reject) => {
             release = () => {
@@ -659,15 +665,15 @@ it.each(['reject', 'generation'] as const)(
         return Promise.resolve([]);
       }
     );
-    await wallet.setActiveNetwork(network(2));
-    await deliver(2);
-    await wallet.setActiveNetwork(network(3));
-    await deliver(3);
+    await wallet.setActiveNetwork(network(5700));
+    await deliver(5700);
+    await wallet.setActiveNetwork(network(57));
+    await deliver(57);
     expect(
       attempts.some(
         (entry) =>
           entry.target.tabId === 2 &&
-          notice(entry).data.params?.chainId === '0x3'
+          notice(entry).data.params?.chainId === '0x39'
       )
     ).toBe(true);
     if (completion === 'generation') wallet.walletStateGeneration += 1;
@@ -682,12 +688,12 @@ it.each(['reject', 'generation'] as const)(
         )
         .map((entry) => notice(entry).data.params.chainId);
     expect(hostChains()).toEqual(
-      completion === 'generation' ? ['0x2'] : ['0x2', '0x3']
+      completion === 'generation' ? ['0x1644'] : ['0x1644', '0x39']
     );
-    if (completion === 'reject') expect(provider.chainId).toBe('0x3');
-    await wallet.setActiveNetwork(network(4));
-    await deliver(4);
-    expect(provider.chainId).toBe('0x4');
-    expect(hostChains().at(-1)).toBe('0x4');
+    if (completion === 'reject') expect(provider.chainId).toBe('0x39');
+    await wallet.setActiveNetwork(network(5757));
+    await deliver(5757);
+    expect(provider.chainId).toBe('0x167d');
+    expect(hostChains().at(-1)).toBe('0x167d');
   }
 );
