@@ -27,7 +27,14 @@ export const NATIVE_ACCOUNT_FACTORY =
   '0x4e59b44847b379578588920cA78FbF26c0B4956C';
 export const PRIVATE_SHRINCS_VERIFIER =
   '0x0000000000000000000000000000000000000102';
-const KNOWN_SIGNATURE_BYTES = [548, 564, 580, 5777];
+// The supported compact depths (1–3) cost 1M native and stateless costs
+// 8M. At 100 native/gas each PROOF also pays the 100-gas warm entry.
+const proofGas5757 = new Map([
+  [548, 10100n],
+  [564, 10100n],
+  [580, 10100n],
+  [5777, 80100n],
+]);
 const nativeAccount = new Interface([
   'function rotateCommitment(bytes32 successor)',
   'function setRecoveryModule(address module)',
@@ -197,16 +204,15 @@ export function prepareNativeAccountAction({
   ) {
     throw new Error('Rotation requires a fresh SHRINCS key and salt');
   }
-  if (!KNOWN_SIGNATURE_BYTES.includes(signatureBytes)) {
+  const proofGas = proofGas5757.get(signatureBytes);
+  if (proofGas === undefined) {
     throw new Error('Unsupported SHRINCS signature length');
   }
 
   const tankProfile = chainId === 5757n && typeof state.tankCredit === 'bigint';
-  // The v33 guest charges 100M native for SHRINCS. At 100 native/gas
-  // allow 10M extra for validation plus the warm entry, only as a default.
   const proofLimit =
     tankProfile && limits.proof === undefined
-      ? { execution: 100n + 110000000n / 100n, state: 0n }
+      ? { execution: proofGas, state: 0n }
       : limits.proof;
   const claim = concat([sha256(opening.publicKey), ZeroHash]);
   const proofFrame = frame(

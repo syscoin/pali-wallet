@@ -142,12 +142,12 @@ test('zero SYS plus tank credit covers a full zkSYS token Send without reducing 
 test('5757 defaults reproduce both signed payments at 100 native per gas', async () => {
   const { client, review, state, signer, successor, wasm } = await fixture(194);
   delete review.limits.proof;
-  review.fees.maxFee = 2545705n * 1000n - 1n;
+  review.fees.maxFee = 1455705n * 1000n - 1n;
   await assert.rejects(client.prepare(review), /fee cap does not fit/);
   review.fees.maxFee = reviewedFeeCap;
   const sign = async (key, maxGas, id) => {
     const prepared = await client.prepare(review);
-    assert.equal(prepared.review.gasBudgets[0].executionGas, 1100100n);
+    assert.equal(prepared.review.gasBudgets[0].executionGas, 10100n);
     assert.equal(prepared.review.maxGas, maxGas);
     assert.equal(prepared.review.reservation, 1007n * maxGas);
     const signed = await prepared.authorize({
@@ -158,14 +158,34 @@ test('5757 defaults reproduce both signed payments at 100 native per gas', async
     assert.equal(signed.id, id);
     return prepared.review.nextOwner;
   };
-  const commitment = await sign(signer, 2545705n,
-    '0xb00b3825ac6f52f18d9ead72ff8b45ad361c78bed1ca6144cd4c2f2788761844');
+  const commitment = await sign(signer, 1455705n,
+    '0x71ee1f8a6c219796626db3d3055eda646f13d827114de31cd35bb7dba55b781d');
   Object.assign(state, { deployed: true, nonce: '0x2', rotation: 1n, commitment });
   const next = await createFixtureSigner(wasm, Buffer.alloc(48, 196), false, 'zksys');
   review.owner = review.nextOwner;
   review.nextOwner = { publicKey: next.publicKey, salt: Buffer.alloc(32, 196) };
-  await sign(successor, 2029624n,
-    '0x551b1ea2d9d8a28dad85bdb953ad70a8bb89ebdcc66f67b47f76e43633432954');
+  await sign(successor, 939624n,
+    '0x3675ea779408a94255acf56933f33d2c17867b63716b102f02074b890daeafb8');
+});
+
+test('5757 zero-tip defaults price the reserved signature separately from calldata', async () => {
+  const { client, review, signer } = await fixture();
+  delete review.limits.proof;
+  review.fees.tip = 0n;
+  for (const signatureBytes of [548, 564, 580]) {
+    const compact = await client.prepare({ ...review, signatureBytes });
+    assert.equal(compact.review.gasBudgets[0].executionGas, 10100n);
+  }
+  signer.forgetLeafState();
+  const stateless = await client.prepare({ ...review, signatureBytes: 5777 });
+  assert.equal(stateless.review.gasBudgets[0].executionGas, 80100n);
+  const signed = await stateless.authorize({
+    approve: () => true,
+    sign: (digest) => signer.sign(getBytes(digest)),
+    verify: (digest, proof) => signer.verifyProof(getBytes(digest), getBytes(proof)),
+  });
+  assert.equal(decodeFrameTransaction(signed.raw).frames[0].executionGas, 80100n);
+  assert.equal(stateless.review.reservation, stateless.review.maxGas * 1000n);
 });
 
 test('confirmed Frames report the exact paid asset, not their quote, even on app revert', async () => {
