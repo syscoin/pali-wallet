@@ -2,6 +2,10 @@ import { getAddress } from 'ethers/address';
 import { keccak256 } from 'ethers/crypto';
 import { toUtf8Bytes } from 'ethers/utils';
 import { activityNotificationScopeKey, decodeActivityNotificationBaseline, type ActivityNotificationBaseline, type ActivityNotificationScope } from '../../../../source/shared/activityNotifications.ts';
+import { p2mrPaymentNetwork } from '../../../../source/shared/p2mrPaymentAddress.ts';
+import { createOwnedUtxoBlockbookRead } from '../../../../source/wallet/utxoBlockbookReads.ts';
+import { nativePaymentWatchStore } from '../custody/nativeCompactStore.ts';
+import { paymentSuccessorWatch } from '../custody/paymentSuccessorWatch.ts';
 import { createRpcReadCapabilitiesOwner } from '../../../../source/shared/rpcReadCapabilities.ts';
 import { matchesUtxoHistoryAccount } from '../core/utxoIdentifier.ts';
 import { ActivityExplorerReader } from '../activity/explorerReader.ts';
@@ -44,7 +48,7 @@ export function notificationFactScope(scope: NativeNotificationScope): ActivityN
     networkKey: isEvmScope(scope) ? scope.network.registrationHash : keccak256(toUtf8Bytes(JSON.stringify(scope.network))) };
 }
 /** Reuses the wallet's existing bounded explorer, Blockbook and guardian RPC readers. */
-export function createNotificationReader() {
+export function createNotificationReader(watchStore = nativePaymentWatchStore) {
   const capabilities = createRpcReadCapabilitiesOwner();
   const explorer = new ActivityExplorerReader(walletFetch);
   const utxo = createUtxoActivityReader({ fetch: walletFetch, timeoutMs: 10000 });
@@ -53,7 +57,19 @@ export function createNotificationReader() {
     if (!isEvmScope(scope)) {
       const network = projectUtxoRegistration(scope.network as UtxoRegistration);
       const page = await utxo.readPage({ context: { accountId: scope.accountId, networkId: network.id, address: scope.accountAddress, generation: 0 },
-        registration: network, identifier: scope.identifier!, isAccount: scope.isAccount!, paymentWatchPages: scope.paymentWatchPages, assertCurrent: guard }, { page: 1 }, signal);
+        registration: network, identifier: scope.identifier!, isAccount: scope.isAccount!, paymentWatchPages: scope.paymentWatchPages, assertCurrent: guard,
+        async readPaymentSuccessorAddresses(request, check) {
+          const paymentNetwork = p2mrPaymentNetwork(network);
+          if (paymentNetwork !== 'mainnet' && paymentNetwork !== 'testnet') return [];
+          const xpub = scope.identifier!;
+          const watch = paymentSuccessorWatch(watchStore, network.genesisHash, xpub, network.addressNetwork.bech32);
+          const owned = createOwnedUtxoBlockbookRead({ kind: 'wallet', url: network.endpoint, xpub, address: scope.accountAddress,
+            paymentNetwork }, request, check, (url, init) => {
+              if (typeof url !== 'string' || !init) throw new Error('Invalid native Blockbook request');
+              return walletFetch(url, init);
+            });
+          return watch.addresses(owned, scope.paymentWatchPages, check);
+        } }, { page: 1 }, signal);
       guard();
       return { transactions: page.rows, historyReadSucceeded: true };
     }

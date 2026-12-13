@@ -9,6 +9,8 @@ type CompactSlotModule = {
   ): Promise<boolean>;
 };
 
+export const nativePaymentWatchStore = nativeCompactStore('sys-payment-watch-v1.');
+
 export function nativeCompactStore(namespace: string): UtxoCompactStore {
   return {
     async update(key, decide) {

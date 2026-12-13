@@ -6229,10 +6229,7 @@ export function createKeyringRuntimeFactory(
                 guard();
                 const owned = createOwnedUtxoBlockbookRead({kind: 'wallet', compactHistoryCheckpoint: paymentHistoryCheckpoint(), url: network.endpoint,
                   xpub: identifier, address, paymentNetwork}, request, guard, dependencies.utxoFetch!);
-                for (const descriptor of account.paymentWatchPages ?? []) owned.authorizeP2MRWatchPage(descriptor);
-                await owned.discoverCompactOutputs((hex,vout) => watch.lookup(hex,vout,guard),guard);
-                guard();
-                return owned.paymentSuccessorAddresses();
+                return watch.addresses(owned, account.paymentWatchPages, guard);
               });
             const readReplacementKinds = records && (async (txids: readonly string[]) => {
               check();

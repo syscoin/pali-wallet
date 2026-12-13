@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { Transaction } from 'bitcoinjs-lib';
+import { paymentSuccessorScript } from '@sidhujag/sysweb3-keyring/cjs/payment-successor.js';
+import { paymentSuccessorWatch } from '../src/custody/paymentSuccessorWatch.ts';
+import type { UtxoCompactStore } from '../../../source/wallet/utxoCompactSuccessor.ts';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { notificationCapabilities } from '../src/notifications/capabilities.ts';
@@ -32,7 +36,7 @@ test('notification coverage matches the exact registered explorer and explicitly
   assert.deepEqual(notificationCapabilities({ ...scope(), network: getUtxoNetwork('bitcoin') }), { transactions: true, guardian: false });
 });
 
-test('P2MR alerts read saved public windows after a storage round trip', async t => {
+test('P2MR alerts restore public windows and read successor-only payments without writing to the watch store', async t => {
   const network = getUtxoNetwork('syscoin');
   const identifier = `p2mrw1:${network.genesisHash}:0:0:${'11'.repeat(32)}:${'22'.repeat(32)}`;
   const { address } = parseUtxoPublicIdentifier(identifier, network);
@@ -52,23 +56,51 @@ test('P2MR alerts read saved public windows after a storage round trip', async t
   assert.throws(() => normalizeNotificationScope({ ...saved, isAccount: false, identifier: address }));
   assert.throws(() => normalizeNotificationScope({ ...scope(), paymentWatchPages: [page] }));
 
-  const calls: string[] = [], txid = 'ab'.repeat(32);
+  const script = '5220' + '55'.repeat(32);
+  const change = parseUtxoPublicIdentifier(identifier.replace('11'.repeat(32), script.slice(4)), network).address;
+  const parent = new Transaction();
+  parent.version = 2;
+  parent.addInput(Buffer.alloc(32, 1), 0);
+  parent.addOutput(Buffer.from(script, 'hex'), 50n);
+  parent.addOutput(paymentSuccessorScript(0, '77'.repeat(16)), 0n);
+  const records = new Map<string, string>();
+  const store: UtxoCompactStore = { async update(key, decide) {
+    const next = decide(records.get(key));
+    if (next === undefined) return false;
+    assert.equal(records.size, 0);
+    records.set(key, next);
+    return true;
+  } };
+  await paymentSuccessorWatch(store, network.genesisHash, identifier, network.addressNetwork.bech32)
+    .remember({ genesisHash: network.genesisHash, txid: parent.getId(), vout: 0, publicKey: '66'.repeat(48), script }, () => {});
+  const calls: string[] = [], txid = 'ab'.repeat(32), refund = 'ba'.repeat(32), tip = 'cd'.repeat(32);
   t.mock.method(globalThis, 'fetch', async (url: string) => {
-    const path = new URL(url).pathname;
-    if (path === '/api/v2/') return Response.json({ blockbook: { coin: network.blockbookCoin, network: network.symbol,
-      decimals: 8, initialSync: false, inSync: true, inSyncMempool: true, bestHeight: 200 }, backend: { chain: 'main' } });
-    if (path === '/api/v2/block-index/0') return Response.json({ blockHash: network.genesisHash });
-    assert(path.startsWith('/api/v2/xpub/'));
+    const { pathname: path, searchParams } = new URL(url);
+    const reply = (body: unknown) => Object.defineProperty(Response.json(body), 'url', { value: url });
+    if (path === '/api/v2/') return reply({ blockbook: { coin: network.blockbookCoin, network: network.symbol,
+      decimals: 8, initialSync: false, inSync: true, inSyncMempool: true, bestHeight: 200 },
+      backend: { chain: 'main', blocks: 200, bestBlockHash: tip, p2mr: { genesisHash: network.genesisHash, nextBlockHeight: 201,
+        preparationActive: true, shrincsPaymentActive: true, paymentSignatureSuite: 'shrincs-sha256-v1' } } });
+    if (path === '/api/v2/block-index/0') return reply({ blockHash: network.genesisHash });
+    if (path === '/api/v2/block-index/200') return reply({ blockHash: tip });
+    if (path === '/api/v2/tx/' + parent.getId()) return reply({ txid: parent.getId(), hex: parent.toHex() });
+    if (path === '/api/v2/utxo/' + change) return reply([]);
+    assert(path.startsWith('/api/v2/xpub/') || path === '/api/v2/address/' + change);
     const descriptor = decodeURIComponent(path.split('/').at(-1)!);
+    if (searchParams.get('details') === 'txids') {
+      const txids = descriptor === page ? [parent.getId()] : [];
+      return reply({ address: descriptor, txs: txids.length, unconfirmedTxs: 0, page: 1, totalPages: 1, txids });
+    }
     calls.push(descriptor);
-    const transactions = descriptor === page ? [{ txid, blockHeight: 200, blockHash: 'cd'.repeat(32), confirmations: 1,
-      blockTime: 1700000000, addressValueIn: '0', addressValueOut: '50', valueIn: '51', value: '50', fees: '1' }] : [];
-    return Response.json({ address: descriptor, txs: transactions.length, unconfirmedTxs: 0, page: 1,
+    const transactions = descriptor === identifier ? [] : [{ txid: descriptor === change ? refund : txid,
+      blockHeight: 200, blockHash: tip, confirmations: 1, blockTime: 1700000000,
+      addressValueIn: '0', addressValueOut: '50', valueIn: '51', value: '50', fees: '1' }];
+    return reply({ address: descriptor, txs: transactions.length, unconfirmedTxs: 0, page: 1,
       totalPages: 1, itemsOnPage: 20, transactions });
   });
-  const result = await createNotificationReader()(saved, null, new AbortController().signal, () => {});
-  assert.deepEqual(calls, [identifier, page]);
-  assert.deepEqual(result.transactions.map(row => 'txid' in row && row.txid), [txid]);
+  const result = await createNotificationReader(store)(saved, null, new AbortController().signal, () => {});
+  assert.deepEqual(calls, [identifier, page, change]);
+  assert.deepEqual(result.transactions.map(row => 'txid' in row && row.txid).sort(), [txid, refund]);
 });
 
 test('a network without transaction coverage cannot turn a resolved absent guardian read into success', async t => {

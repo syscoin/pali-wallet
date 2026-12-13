@@ -1,4 +1,4 @@
-import { nativeCompactStore } from '../custody/nativeCompactStore.ts';
+import { nativeCompactStore, nativePaymentWatchStore } from '../custody/nativeCompactStore.ts';
 import { bindRegtestShrincsPublicKey } from '../../../../source/wallet/p2mrPaymentSigner.ts';
 import { nativeActivityNotifications } from '../notifications/service';
 import { parseNativeAccountId } from '../custody/accountIdentity';
@@ -98,7 +98,7 @@ function factory(onStorageOpened?: (storage: OpenWalletStorage) => void, assertA
     deriveSentryPublicKey: createNativeSentryPublicKeyDeriver(),
     runSentryCrypto: createNativeSentryCryptoExecutor(),
     compactPaymentStore: nativeCompactStore('sys-payment-v1.'),
-    paymentWatchStore: nativeCompactStore('sys-payment-watch-v1.'),
+    paymentWatchStore: nativePaymentWatchStore,
     trezorSessions,
     async createLedgerTransport(owner) {
       const { createNativeLedgerTransport } = await import('../hardware/ledgerTransport.native');

@@ -7,6 +7,7 @@ import type {
   UtxoCompactOutput,
   UtxoCompactStore,
 } from '../../../../source/wallet/utxoCompactSuccessor.ts';
+import type { createOwnedUtxoBlockbookRead } from '../../../../source/wallet/utxoBlockbookReads.ts';
 import type { VerifiedCompactOutput } from '../../../../source/wallet/utxoCompactDiscovery.ts';
 
 type Guard = () => void;
@@ -40,11 +41,20 @@ export function paymentSuccessorWatch(
     }
   }
   return {
-    track(
-      discover: ReturnType<
-        typeof import('../../../../source/wallet/utxoBlockbookReads.ts').createOwnedUtxoBlockbookRead
-      >['discoverCompactOutputs']
+    async addresses(
+      owned: ReturnType<typeof createOwnedUtxoBlockbookRead>,
+      pages: readonly string[] | undefined,
+      guard: Guard
     ) {
+      for (const page of pages ?? []) owned.authorizeP2MRWatchPage(page);
+      await owned.discoverCompactOutputs(
+        (hex, vout) => this.lookup(hex, vout, guard),
+        guard
+      );
+      guard();
+      return owned.paymentSuccessorAddresses();
+    },
+    track(discover: ReturnType<typeof createOwnedUtxoBlockbookRead>['discoverCompactOutputs']) {
       return (
         derive: Parameters<typeof discover>[0],
         guard: Guard = () => {}
