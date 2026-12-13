@@ -2966,131 +2966,28 @@ test('two real submissions remain in local Activity after offline cold reopen', 
 });
 
 
-test('connection transactions use real SDK signing and durable shared submission for calls, creation and nonce queueing', async () => {
-  const { inspectEvmSignedBundle } = await import('../../../source/wallet/evmSignedRecords.ts');
-  const { evmSubmissionFailure } = await import('@sidhujag/sysweb3-keyring/cjs/transactions/evm-submission.js');
-  const submitted: string[] = [];
-  const reported: string[] = [];
-  let loseResponse = false, pendingNonce = '0x0';
-  let assertBundleAdmission: ((hash: string) => Promise<void>) | undefined;
-  let f!: Awaited<ReturnType<typeof readyAccounts>>;
-  const fetch: NonNullable<KeyringRuntimeDependencies['connectionFetch']> = async function connectionFixtureFetch(_url, init): Promise<Response> {
-    const payload = JSON.parse(String(init?.body));
-    if (Array.isArray(payload)) return Response.json(await Promise.all(payload.map(async request =>
-      (await connectionFixtureFetch(_url, { ...init, body: JSON.stringify(request) })).json())));
-    const { id, method, params } = JSON.parse(String(init?.body));
-    let result: unknown;
-    if (method === 'eth_chainId') result = '0x39';
-    else if (method === 'eth_getTransactionCount') result = params[1] === 'pending' ? pendingNonce : '0x0';
-    else if (method === 'eth_getBalance') result = '0x10000000000000000';
-    else if (method === 'eth_getBlockByNumber') result = { number: params[0] === 'latest' ? '0x10' : params[0], hash: `0x${'aa'.repeat(32)}`, gasLimit: '0x1c9c380', baseFeePerGas: '0x1' };
-    else if (method === 'eth_gasPrice' || method === 'eth_maxPriorityFeePerGas') result = '0x2';
-    else if (method === 'eth_estimateGas') result = '0x10000';
-    else if (method === 'eth_getTransactionByHash') {
-      const raw = submitted.find(value => keccak256(value) === params[0]);
-      const tx = raw && Transaction.from(raw);
-      result = tx ? { hash: tx.hash, from: tx.from, nonce: `0x${tx.nonce.toString(16)}`, blockHash: null, blockNumber: null, transactionIndex: null } : null;
-    } else if (method === 'eth_sendRawTransaction') {
-      const raw = params[0] as string, hash = keccak256(raw);
-      await assertBundleAdmission?.(hash);
-      assert.equal(reported.at(-1), hash, 'controller learns irreversible dispatch before POST');
-      const identity = f.disk.fixtureIdentity()!;
-      assert(identity.root);
-      assert.equal(inspectEvmSignedBundle(f.disk.signedValue()!, identity.root.profileId).transactions, submitted.length + 1);
-      assert.equal(f.disk.signedValue()!.includes(raw), false, 'the shared journal encrypts raw transaction bytes');
-      submitted.push(raw);
-      if (loseResponse) throw new Error('lost response after POST');
-      result = hash;
-    } else throw new Error(`Unexpected method ${method}`);
-    return new Response(JSON.stringify({ jsonrpc: '2.0', id, result }), { headers: { 'content-type': 'application/json' } });
-  };
-  f = await readyAccounts(undefined, fetch);
+test('connection calls and creation stay unavailable before SDK dispatch or nonce reservation', async () => {
+  let reads = 0;
+  const f = await readyAccounts(undefined, async () => { reads++; throw Error('Unexpected transaction RPC'); });
   try {
     const host = await f.runtime.openConnectionHost();
-    const submit = async (transaction: object, submission: import('../../../source/shared/evmDappReview.ts').EvmDappSubmission = { kind: 'transaction' }) => {
+    const before = f.disk.signedValue();
+    for (const to of [`0x${'22'.repeat(20)}`, null]) {
       const message = readDappMessageRequest('personal_sign', ['0x6162', ADDRESS], ADDRESS)!;
       const { request: _message, ...scope } = approveRuntimeMessage(f, host, message);
       try {
-        const review = await host.prepareTransaction({ ...scope, transaction }, () => undefined, createTestPrivateAuthentication(() => undefined));
-        assert(!('operation' in review));
-        const hash = await review.submit(() => undefined, value => { reported.push(value); }, submission);
-        await assert.rejects(review.submit(() => undefined, () => undefined, { kind: 'transaction' }), /REVIEW_REQUIRED/);
-        return hash;
+        await assert.rejects(host.prepareTransaction({
+          ...scope, transaction: { from: ADDRESS, to, data: '0x6000' },
+        }, () => undefined, createTestPrivateAuthentication(() => undefined)), { code: 'NOT_READY' });
       } finally { scope.approval.dispose(); }
-    };
-    await submit({ from: ADDRESS, to: `0x${'22'.repeat(20)}`, data: '0x6000' });
-    await submit({ from: ADDRESS, to: null, data: '0x60006000', accessList: [{ address: `0x${'33'.repeat(20)}`, storageKeys: [`0x${'44'.repeat(32)}`] }] });
-    assert.deepEqual(submitted.map(raw => Transaction.from(raw).nonce), [0, 1], 'shared acknowledgement advances the automatic nonce despite a lagging RPC');
-    assert.equal(Transaction.from(submitted[1]!).to, null);
-    assert.equal(Transaction.from(submitted[1]!).accessList?.[0]?.storageKeys[0], `0x${'44'.repeat(32)}`);
-    const message = readDappMessageRequest('personal_sign', ['0x6162', ADDRESS], ADDRESS)!;
-    const { request: _message, ...scope } = approveRuntimeMessage(f, host, message);
-    const revoked = await host.prepareTransaction({ ...scope, transaction: { from: ADDRESS, to: `0x${'55'.repeat(20)}`, data: '0x6000' } }, () => undefined, createTestPrivateAuthentication(() => undefined));
-    assert(!('operation' in revoked));
-    f.authority.lock();
-    await assert.rejects(revoked.submit(() => undefined, () => assert.fail('Revoked review cannot dispatch'), { kind: 'transaction' }));
-    assert.equal(submitted.length, 2);
-    scope.approval.dispose();
-    await f.authority.unlock();
-    const origin = 'https://app.example', bundleId = host.calls.generateWalletBundleId(), reservationId = 'reservation', submissionId = 'submission';
-    await host.calls.reserveSendCallsBundle(origin, bundleId, { atomic: false, smartAccount: false, chainId: 57 }, reservationId, ADDRESS);
-    await host.calls.recordSendCallsBundle(origin, bundleId, { atomic: false, smartAccount: false, chainId: 57,
-      reservationId, submissionId, submissionStarted: true, txHashes: [] });
-    assertBundleAdmission = async (hash) => {
-      const bundle = await host.calls.getStoredSendCallsBundle(origin, bundleId);
-      assert.deepEqual(bundle?.txHashes, [hash], 'the normal keyring path associates the canonical hash before POST');
-      assert.equal(bundle?.stoppedTransactionHash, undefined, 'wire admission does not retire live consent');
-    };
-    await submit({ from: ADDRESS, to: `0x${'55'.repeat(20)}`, data: '0x6000' }, { kind: 'eoa-calls',
-      attempt: { origin, bundleId, reservationId, submissionId, failed: false } });
-    assertBundleAdmission = undefined;
-    loseResponse = true; pendingNonce = '0x6';
-    await assert.rejects(submit({ from: ADDRESS, to: `0x${'55'.repeat(20)}`, nonce: '0x4', data: '0x6000' }), error => {
-      const failure = evmSubmissionFailure(error);
-      assert.equal(failure?.transactionNotBroadcast, false);
-      assert.equal(failure?.signedTransactionHash, keccak256(submitted[3]!));
-      return true;
-    });
-    assert.deepEqual(submitted.map(raw => Transaction.from(raw).nonce), [0, 1, 2, 4]);
-  } finally { await f.authority.dispose().catch(() => undefined); f.disk.restoreNetwork(); }
+    }
+    assert.equal(reads, 0);
+    assert.equal(f.disk.signedValue(), before);
+  } finally { await f.authority.dispose(); f.disk.restoreNetwork(); }
 });
 
-
-for (const outcome of ['sign', 'reject', 'transaction-sign', 'transaction-reject', 'transaction-preflight-retry', 'transaction-response-lost', 'lock'] as const) test(`connection account selection publishes real authority context before ${outcome}`, async () => {
-  const submitted: string[] = [];
-  let preflightFailures = 0;
-  let estimate = '0x10000';
-  let retainedEntries = () => 0;
-  const connectionFetch: NonNullable<KeyringRuntimeDependencies['connectionFetch']> = async function accountSelectionFixtureFetch(_url, init): Promise<Response> {
-    const payload = JSON.parse(String(init?.body));
-    if (Array.isArray(payload)) return Response.json(await Promise.all(payload.map(async request =>
-      (await accountSelectionFixtureFetch(_url, { ...init, body: JSON.stringify(request) })).json())));
-    const { id, method, params } = JSON.parse(String(init?.body));
-    let result: unknown;
-    if (method === 'eth_chainId') {
-      result = '0x39';
-      if (outcome === 'transaction-preflight-retry' && preflightFailures === 0 && retainedEntries() === 1) {
-        preflightFailures++;
-        result = '0x2';
-      }
-    }
-    else if (method === 'eth_getTransactionCount') result = '0x0';
-    else if (method === 'eth_getBalance') result = '0x10000000000000000';
-    else if (method === 'eth_getBlockByNumber') result = { number: params[0] === 'latest' ? '0x10' : params[0], hash: `0x${'aa'.repeat(32)}`, gasLimit: '0x1c9c380', baseFeePerGas: '0x1' };
-    else if (method === 'eth_gasPrice' || method === 'eth_maxPriorityFeePerGas') result = '0x2';
-    else if (method === 'eth_estimateGas') result = estimate;
-    else if (method === 'eth_getTransactionByHash' || method === 'eth_getTransactionReceipt') result = null;
-    else if (method === 'eth_sendRawTransaction') {
-      submitted.push(params[0]);
-      if (outcome === 'transaction-response-lost') throw new Error('Response lost after POST');
-      result = keccak256(params[0]);
-    }
-    else throw Error(`Unexpected method ${method}`);
-    return new Response(JSON.stringify({ jsonrpc: '2.0', id, result }), { headers: { 'content-type': 'application/json' } });
-  };
-  const f = await readyAccounts(undefined, connectionFetch);
-  retainedEntries = () => JSON.parse(f.disk.signedValue() ?? '{"entries":[]}').entries.length;
-  const transaction = outcome.startsWith('transaction');
+for (const outcome of ['approve', 'reject', 'lock'] as const) test(`connection account selection publishes real authority context before encryption ${outcome}`, async () => {
+  const f = await readyAccounts();
   let controller: NativeConnectionsController | undefined;
   let unsubscribe: () => void = () => undefined;
   try {
@@ -3103,7 +3000,7 @@ for (const outcome of ['sign', 'reject', 'transaction-sign', 'transaction-reject
       binding: { origin, peerPublicKey: 'e'.repeat(64), topic: 'e'.repeat(64) },
       metadata: { name: 'Authorized app', description: '', url: origin, icons: [] },
       expiry: Math.floor(Date.now() / 1000) + 3600,
-      namespaces: { eip155: { accounts: [`eip155:57:${ADDRESS}`], chains: ['eip155:57'], methods: ['personal_sign', 'eth_sendTransaction'], events: [] } },
+      namespaces: { eip155: { accounts: [`eip155:57:${ADDRESS}`], chains: ['eip155:57'], methods: ['eth_getEncryptionPublicKey'], events: [] } },
     };
     let event!: (value: WalletConnectTransportEvent) => void;
     const responses: WalletConnectResponse[] = [];
@@ -3133,7 +3030,7 @@ for (const outcome of ['sign', 'reject', 'transaction-sign', 'transaction-reject
       },
     });
     for (let i = 0; i < 20 && !controller.view.getSnapshot().sessions.length; i++) await new Promise<void>(resolve => setImmediate(resolve));
-    event({ type: 'request', request: { freshness: 'fresh', id: 42, expiresAt: Date.now() + 60000, session, chainId: 'eip155:57', method: transaction ? 'eth_sendTransaction' : 'personal_sign', params: transaction ? [{ from: ADDRESS, to: `0x${'22'.repeat(20)}`, value: '0x1' }] : ['Hello', ADDRESS], verification: { validation: 'VALID', isScam: false } } });
+    event({ type: 'request', request: { freshness: 'fresh', id: 42, expiresAt: Date.now() + 60000, session, chainId: 'eip155:57', method: 'eth_getEncryptionPublicKey', params: [ADDRESS], verification: { validation: 'VALID', isScam: false } } });
     for (let i = 0; i < 20 && controller.view.getSnapshot().signingReview?.busy !== false; i++) await new Promise<void>(resolve => setImmediate(resolve));
     const review = controller.view.getSnapshot().signingReview;
     assert(review?.needsAccountSwitch);
@@ -3162,56 +3059,17 @@ for (const outcome of ['sign', 'reject', 'transaction-sign', 'transaction-reject
     assert.equal(published.at(-1), ADDRESS);
     const switched = controller.view.getSnapshot().signingReview;
     assert(switched && !switched.needsAccountSwitch);
-    if (outcome === 'transaction-response-lost') {
-      assert(switched.kind === 'transaction');
-      await assert.rejects(controller.view.approveRequest(switched.id, switched.revision, false), { code: 'DELIVERY_UNCERTAIN' });
-      const uncertain = controller.view.getSnapshot().signingReview;
-      assert(uncertain?.kind === 'transaction');
-      assert.equal(uncertain.error, 'DELIVERY_UNCERTAIN');
-      assert.equal(uncertain.retryPreparation, false);
-      assert.equal(uncertain.broadcastHash, keccak256(submitted[0]!));
-      assert.equal(retainedEntries(), 1);
-      await controller.view.rejectRequest(uncertain.id);
-      assert.equal(responses.length, 0);
-      assert.equal(submitted.length, 1);
-    } else if (outcome === 'sign' || outcome === 'transaction-sign' || outcome === 'transaction-preflight-retry') {
+    if (outcome === 'approve') {
       await controller.view.approveRequest(switched.id, switched.revision, false);
-      if (outcome === 'transaction-preflight-retry') {
-        assert(switched.kind === 'transaction');
-        const failed = controller.view.getSnapshot().signingReview;
-        assert(failed?.kind === 'transaction' && failed.id === switched.id);
-        assert.equal(failed.retryPreparation, true);
-        assert.equal(failed.busy, false);
-        assert.equal(failed.broadcastHash, null);
-        assert.equal(preflightFailures, 1);
-        assert.equal(retainedEntries(), 0, 'the exact signed nonce reservation was removed');
-        assert.equal(submitted.length, 0);
-        assert.equal(responses.length, 0);
-        await assert.rejects(controller.view.approveRequest(switched.id, switched.revision, false), { code: 'REQUEST_EXPIRED' });
-        estimate = '0x20000';
-        const retry = controller.view.getSnapshot().signingReview;
-        assert(retry?.kind === 'transaction' && retry.retryPreparation);
-        await controller.view.approveRequest(retry.id, retry.revision, false);
-        const renewed = controller.view.getSnapshot().signingReview;
-        assert(renewed?.kind === 'transaction' && renewed.id === switched.id);
-        assert.equal(renewed.retryPreparation, false);
-        assert.notEqual(renewed.maximumFeeUnits, switched.maximumFeeUnits);
-        assert.equal(retainedEntries(), 0);
-        assert.equal(submitted.length, 0);
-        assert.equal(responses.length, 0);
-        await controller.view.approveRequest(renewed.id, renewed.revision, false);
-        assert.equal(submitted.length, 1);
-        assert.equal(Transaction.from(submitted[0]!).nonce, 0);
-        assert.equal(retainedEntries(), 1);
-        assert.equal(responses.length, 1);
-      }
-      const reply = responses.find(response => 'result' in response);
-      assert(reply && 'result' in reply);
-      if (transaction) {
-        assert.equal(reply.result, keccak256(submitted[0]!));
-        assert.equal(Transaction.from(submitted[0]!).from, ADDRESS);
-      } else assert.equal(recoverPersonalSignature({ data: '0x48656c6c6f', signature: String(reply.result) }).toLowerCase(), ADDRESS.toLowerCase());
-    } else await controller.view.rejectRequest(switched.id);
+      assert.equal(responses.length, 1);
+      const reply = responses[0]!;
+      assert('result' in reply && typeof reply.result === 'string');
+      assert.equal(Buffer.from(reply.result, 'base64').length, 32);
+    } else {
+      await controller.view.rejectRequest(switched.id);
+      assert.equal(responses.length, 1);
+      assert('error' in responses[0]! && responses[0].error.code === 4001);
+    }
     assert.equal(controller.view.getSnapshot().signingReview, null);
     assert.equal(f.authority.getSnapshot().account!.address, ADDRESS);
     assert.equal(f.authority.getCatalogue()!.active.accountId, 'hd:60:0');
@@ -3331,7 +3189,7 @@ function trezorFixtureSessions() {
     holdCancellation(hook: () => Promise<void>) { beforeCancellation = hook; } };
 }
 
-test('Trezor runtime uses shared allocation, preserves records on unlock and signs the exact reviewed envelope', async () => {
+test('Trezor runtime keeps imported accounts across unlock without enabling legacy EVM transfers', async () => {
   const fixture = trezorFixtureSessions();
   const disk = memoryDisk(undefined, undefined, undefined, fixture.sessions);
   const runtime = await disk.factory.open() as KeyringRuntime;
@@ -3354,52 +3212,13 @@ test('Trezor runtime uses shared allocation, preserves records on unlock and sig
     assert.equal(owner.getCatalogue()!.active.accountId, saved.id);
     const prepared = { type: 2 as const, accessList: [], from: saved.address, to: '0x' + '22'.repeat(20), chainId: '57',
       nonce: '9', value: '123', gasLimit: '25200', data: '0x', maxFeePerGas: '3', maxPriorityFeePerGas: '1' };
-    const signed = await signTestTransfer(runtime.transfers!, prepared, { signal: new AbortController().signal, assertCurrent() {} });
-    const parsed = Transaction.from(signed.rawTransaction);
-    assert.equal(parsed.from, saved.address); assert.equal(parsed.nonce, 9); assert.equal(parsed.value, 123n);
-    assert.equal(parsed.hash, signed.hash);
-    assert.equal(runtime.trezor.getSnapshot(), runtime.trezor.getSnapshot());
-    let broadcasts = 0;
-    const rpc = new NativeTransferRpc({ networkId: 'syscoin-nevm', fetch: async function hardwareTransferFetch(_url, init): Promise<Response> {
-      const payload = JSON.parse(String(init.body));
-      if(Array.isArray(payload))return Response.json(await Promise.all(payload.map(async row=>(await hardwareTransferFetch(_url,{...init,body:JSON.stringify(row)})).json())));
-      const request = JSON.parse(String(init.body));
-      const result = await (async () => {
-        switch (request.method) {
-          case 'eth_chainId': return '0x39';
-          case 'eth_getTransactionCount': return '0x0';
-          case 'eth_getBalance': return '0x10000000000000000';
-          case 'eth_gasPrice': return '0x2';
-          case 'eth_feeHistory': return { oldestBlock: '0x1', baseFeePerGas: ['0x1', '0x1'] };
-          case 'eth_maxPriorityFeePerGas': return '0x1';
-          case 'eth_estimateGas': return '0x5208';
-          case 'eth_getTransactionByHash': case 'eth_getTransactionReceipt': return null;
-          case 'eth_getBlockByNumber': return { number: '0x20', hash: '0x' + 'ab'.repeat(32), baseFeePerGas: '0x1', gasLimit: '0x1c9c380' };
-          case 'eth_sendRawTransaction': {
-            broadcasts++;
-            const raw = request.params[0];
-            const saved = await (await runtime.transfers!.journal(() => undefined)).load(keccak256(raw));
-            assert.equal(saved?.hash, keccak256(raw));
-            assert.equal(saved?.inspectionOnly, true);
-            assert.equal(saved?.rawTransaction, undefined);
-            return keccak256(raw);
-          }
-          default: throw new Error('Unexpected test RPC ' + request.method);
-        }
-      })();
-      return new Response(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }), { headers: { 'content-type': 'application/json' } });
-    } });
-    const transfers = new NativeTransfers(owner, () => runtime.transfers, { rpc });
-    try {
-      await transfers.prepare('0x' + '22'.repeat(20), '0.001', '7');
-      await transfers.confirm(transfers.getSnapshot().review!.id, { method: 'device' });
-      assert.equal(transfers.getSnapshot().phase, 'pending');
-      assert.equal(broadcasts, 1);
-    } finally { transfers.dispose(); }
+    await assert.rejects(signTestTransfer(runtime.transfers!, prepared, { signal: new AbortController().signal, assertCurrent() {} }), { code: 'NOT_READY' });
+    assert.equal(fixture.signatures(), 0);
+    assert.equal(fixture.sessions.getSnapshot(), null);
   } finally { await owner.dispose(); await fixture.sessions.dispose(); }
 });
 
-test('Trezor dapp host adopts only its owned SDK transfer and preserves signed bytes after a lost reply', async () => {
+test('Trezor host supports its internal message API but refuses dapp transaction preparation', async () => {
   const fixture = trezorFixtureSessions(), rpc = hardwareDappRpc(57);
   const disk = memoryDisk(undefined, undefined, rpc.fetch, fixture.sessions);
   const runtime = await disk.factory.open() as KeyringRuntime;
@@ -3425,23 +3244,10 @@ test('Trezor dapp host adopts only its owned SDK transfer and preserves signed b
     const request = readDappMessageRequest('personal_sign', ['0x6162', account.address], account.address)!;
     const input = approveHardwareDappRequest(owner, host, request);
     try {
-      const review = await host.prepareTransaction({ handoff: nonSuiteSigningHandoff, ...input, transaction: { from: account.address,
-        to: '0x' + '22'.repeat(20), data: '0x6000' } }, () => undefined, null);
-      assert(!('operation' in review));
-      assert.equal(fixture.signatures(), 3, 'review creates no device signature');
-      rpc.onAdmission(async (hash, raw) => {
-        const saved = await (await runtime.transfers!.journal(() => undefined)).load(hash);
-        assert.equal(saved?.rawTransaction, raw, 'adopted SDK owner writes exact bytes before POST');
-      });
-      rpc.loseReply();
-      await assert.rejects(review.submit(() => undefined, hash => { rpc.reports.push(hash); }, { kind: 'transaction' }));
-      assert.equal(fixture.signatures(), 4); assert.equal(rpc.rawTransactions.length, 1);
-      const raw = rpc.rawTransactions[0]!, transaction = Transaction.from(raw);
-      assert.equal(transaction.from, account.address); assert.equal(transaction.chainId, 57n);
-      assert.equal(transaction.data, '0x6000');
-      assert.equal((await (await runtime.transfers!.journal(() => undefined)).load(keccak256(raw)))?.rawTransaction, raw);
-      await assert.rejects(review.submit(() => undefined, () => assert.fail('cannot repeat retired review'), { kind: 'transaction' }), /REVIEW_REQUIRED/);
-      assert.equal(fixture.signatures(), 4); assert.equal(rpc.rawTransactions.length, 1);
+      await assert.rejects(host.prepareTransaction({ handoff: nonSuiteSigningHandoff, ...input, transaction: { from: account.address,
+        to: '0x' + '22'.repeat(20), data: '0x6000' } }, () => undefined, null), {code:'NOT_READY'});
+      assert.equal(fixture.signatures(), 3);
+      assert.equal(rpc.rawTransactions.length, 0);
       assert.equal(fixture.sessions.getSnapshot(), null);
     } finally { input.approval.dispose(); }
   } finally { await owner.dispose(); await fixture.sessions.dispose(); disk.restoreNetwork(); }
