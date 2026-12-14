@@ -1,12 +1,15 @@
+import type { FreshP2mrChannel } from './freshP2mrHost';
+import { guardianCustody, packGuardian } from './guardianCustody.mjs';
 import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
 import { frameSlotSize, type PrivateFrameSlots } from './privateFrameSlots.ts';
-import type { FreshP2mrChannel } from './freshP2mrHost';
 export type FreshReservation = {
   digest: string;
   length: number;
   token: string;
 };
-export type RetainedPrivateSigner = {
+export type RetainedPrivateSigner = Partial<
+  ReturnType<typeof guardianCustody>
+> & {
   backup: string;
   close(): void;
   frameOwner(
@@ -31,7 +34,11 @@ export type PrivateChannel = {
   postMessage(input: unknown): void;
   terminate(): void;
 };
-export type FrameSignerOptions = { backup?: string; slots?: PrivateFrameSlots };
+export type FrameSignerOptions = {
+  backup?: string;
+  current?: () => void;
+  slots?: PrivateFrameSlots;
+};
 export function createRetainedPrivateSigner(
   password: string,
   worker: PrivateChannel,
@@ -120,6 +127,18 @@ export async function createRetainedPrivateSigner(
       (await mode.slots?.next(backup, rotation)) ?? null;
     return {
       backup,
+      ...guardianCustody({
+        backup,
+        slots: mode.slots,
+        active() {
+          if (closed) throw Error('Private signing session ended.');
+          mode.current?.();
+        },
+        opening: (key: unknown) =>
+          request('guardianOpening', { key: packGuardian(key) }),
+        sign: (job: unknown) =>
+          request<string>('guardianAuthorize', { job: packGuardian(job) }),
+      }),
       owner: (rotation) => request('owner', { rotation }),
       async frameOwner(rotation) {
         const key = await request<

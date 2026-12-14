@@ -3,7 +3,6 @@ import {
   ZeroHash,
   dataSlice,
   getBytes,
-  getCreate2Address,
   toBeHex,
   zeroPadValue,
   id,
@@ -15,7 +14,6 @@ import test from 'node:test';
 
 import { decodeFrameTransaction, frameSigningHash } from '../../source/wallet/eip8141Frame.mjs';
 import {
-  NATIVE_ACCOUNT_FACTORY,
   prepareNativeAccountDeployment,
   confirmNativeAccountRotation,
   prepareNativeAccountAction,
@@ -24,12 +22,12 @@ import { projectNativeFrameIntent } from '../../source/wallet/nativeFrameIntent.
 
 import {
   pairPrivateGuardianFrameRpc,
-  privateFrameAccountProfile,
   requirePrivateFrameCustodyClient,
 } from '../../source/wallet/eip8141PrivateRpc.mjs';
 import { framePaymentTerms, frameReplacementFees } from '../../source/wallet/privateFrameReplacement.mjs';
 import { block, genesis, header, privateRpc } from './eip8141-rpc-fixture.mjs';
 
+import { fixture, config, implementationCode, pins, proxy } from './eip8141-guardian-recovery-fixture.mjs';
 import { createFixtureSigner } from './development-signer.mjs';
 import { ownerCommitment } from './payment-frame.mjs';
 
@@ -377,43 +375,26 @@ test('each signer gets a current state check, distinct keys and sufficient rollo
   assert.equal(reads, 2);
 });
 
-// Simulated runtimes exercise pin checks. The real implementation is run by Server's EELS fixtures.
-const implementationCode = '0x6000';
-const implementationInitHash = keccak256('0x60006000f3');
-const implementation = getCreate2Address(NATIVE_ACCOUNT_FACTORY, ZeroHash, implementationInitHash);
-const implementationHash = keccak256(implementationCode);
-const template =
-  privateFrameAccountProfile.creationCode.slice(0, -128) +
-  zeroPadValue(implementation, 32).slice(2) +
-  implementationHash.slice(2);
-const tankCode = readFileSync(new URL('./eip8141-tank-runtime.hex', import.meta.url), 'utf8').trim();
-const pins = {
-  chainId: 5757n,
-  expectedGenesisHash: genesis,
-  implementation,
-  implementationInitHash,
-  implementationHash,
-  creationCode: template,
-  creationCodeHash: keccak256(template),
-  recovery: active.recovery,
-  recoveryHash: keccak256('0x6001'),
-  gasTank: { address: '0xb49943ea232624dd4aa63e18186076c6c99a68ef', runtimeHash: keccak256(tankCode) },
-};
 const { sender } = prepareNativeAccountDeployment(pins, base.userSalt, base.initialOwner, 5757n);
+const tankCode = readFileSync(new URL('./eip8141-tank-runtime.hex', import.meta.url), 'utf8').trim();
 
 function rpcFixture() {
+  const module = fixture({ epoch: 1n }, { ...config, account: sender });
+  const { recovery } = module.pair;
   const { state, request } = privateRpc({
     chain: '0x167d',
     marker: '0xf720218fa28ba623de48c9dcd9154cc40bbd14e2ece3b88479e0ea898b23f720',
-    code: '0x363d3d373d3d3d363d73' + implementation.slice(2) + '5af43d82803e903d91602b57fd5bf3',
+    code: proxy,
     deployed: true,
     nonce: '0x3',
     commitment: base.state.commitment,
     rotation: 1n,
-    recoveryCode: '0x6001',
+    recoveryCode: module.s.module,
     ready: true,
     getters: {
-      '0x0ee9bf14': active.recovery,
+      '0x0ee9bf14': recovery,
+      '0xd4e4518a': 1n,
+      '0x401ede5b': 0n,
       '0x306d77a9': active.approvalCommitment,
       '0x9de0c164': 5n,
       '0xcde67a71': 0n,
@@ -431,18 +412,19 @@ function rpcFixture() {
     if (method === 'eth_getCode' || method === 'eth_call')
       assert.deepEqual(params.at(-1), { blockHash: block, requireCanonical: true });
     if (method === 'eth_getCode') {
-      if (params[0] === implementation) return implementationCode;
-      if (params[0].toLowerCase() === active.recovery) return state.recoveryCode;
+      if (params[0].toLowerCase() === pins.implementation) return implementationCode;
+      if (params[0] === recovery) return state.recoveryCode;
       if (params[0].toLowerCase() === pins.gasTank.address) return tankCode;
     }
     if (method === 'eth_call') {
       const { to, data } = params[0];
       if (to.toLowerCase() === pins.gasTank.address) return toBeHex(10000000000n, 32);
-      if (to.toLowerCase() === active.recovery) {
+      if (to !== sender) {
+        if (to !== recovery) return module.transport(method, [{ to: recovery, data }, params[1]]);
         if (data === '0x' + id('account()').slice(2, 10))
           return zeroPadValue(state.moduleAccount ?? sender, 32);
-        assert.equal(data.slice(0, 10), '0x8d34349c');
-        return toBeHex(state.ready ? 1n : 0n, 32);
+        if (data.slice(0, 10) === '0x8d34349c') return toBeHex(state.ready ? 1n : 0n, 32);
+        return module.transport(method, params);
       }
       assert.equal(to, sender);
       if (data in state.getters) {
@@ -453,7 +435,13 @@ function rpcFixture() {
     }
     return request(method, params);
   };
-  return { state, client: pairPrivateGuardianFrameRpc(read, pins) };
+  return {
+    state,
+    discovery: pairPrivateGuardianFrameRpc(read, pins),
+    client: pairPrivateGuardianFrameRpc(read, {
+      ...pins, recovery, recoveryHash: module.pair.recoveryHash,
+    }),
+  };
 }
 
 test('a deployed single-key account requires its full fee cap even with prepaid credit', async () => {
@@ -484,12 +472,13 @@ test('a guardian RPC checks CREATE2, proxy, module and all policy reads at one c
     /Unavailable getter/
   );
   state.getters['0x306d77a9'] = active.approvalCommitment;
+  const { recoveryCode, getters: { '0x0ee9bf14': installed } } = state;
   state.getters['0x0ee9bf14'] = bytes(22, 20);
   await assert.rejects(client.readAccount(sender), /Unexpected recovery module/);
-  state.getters['0x0ee9bf14'] = active.recovery;
+  state.getters['0x0ee9bf14'] = installed;
   state.recoveryCode = '0x6002';
   await assert.rejects(client.readAccount(sender), /recovery module/);
-  state.recoveryCode = '0x6001';
+  state.recoveryCode = recoveryCode;
   state.moduleAccount = active.recovery;
   await assert.rejects(client.readAccount(sender), /recovery module/);
   state.code = '0x6000';
@@ -497,9 +486,10 @@ test('a guardian RPC checks CREATE2, proxy, module and all policy reads at one c
 });
 
 test('frozen consent checks the module again at approval and blocks a second live proposal', async () => {
-  const { client, state } = rpcFixture();
+  const { client, state, discovery } = rpcFixture();
   const args = { ...base, action: { kind: 'approveRecovery', signer: 'approver', proposal: bytes(7) } };
   state.getters['0x054f7d9c'] = 1n;
+  await assert.rejects(discovery.prepare(args), /Unexpected recovery module/);
   const prepared = await client.prepare(args);
   state.ready = false;
   await assert.rejects(
@@ -628,4 +618,124 @@ test('frozen replacement is dual, delayed and binds the active recovery epoch', 
     prepare({ state, action }).authorize({ ...mock(changed), sign: assert.fail }),
     /changed after review/
   );
+});
+
+function decision(approve, signer, protectedAccount = true) {
+  const recoveryState = {
+    epoch: 3n, proposal: bytes(8), retireAt: 450n, approveAt: 500n,
+    fallbackAt: 600n, expiresAt: 700n, consent: ZeroHash,
+  };
+  return {
+    state: {
+      ...stateWith({
+        ...(protectedAccount ? { delay: 60n } : disabled),
+        recovery: active.recovery, frozen: true, requireSpendingKey: false, recoveryEpoch: 3n,
+      }),
+      recoveryState,
+    },
+    action: {
+      kind: 'decideRecovery', module: active.recovery, epoch: 3n, proposal: bytes(8),
+      opensAt: approve ? 500n : 450n, approve, ...(signer && { signer }),
+    },
+  };
+}
+
+test('optional recovery binds the installed decision and rotates only the required roles', async () => {
+  for (const [approve, signer, protectedAccount, role] of [
+    [true, 'approver', true, 'approver'], [true, 'owner', true, 'owner'],
+    [true, 'owner', false, 'owner'], [false, undefined, true, 'dual'],
+    [false, undefined, false, 'owner'],
+  ]) {
+    const { state, action } = decision(approve, signer, protectedAccount);
+    const request = prepare({ state, action });
+    const { review } = request;
+    const signed = await request.authorize({
+      ...mock(state),
+      ...(role === 'owner' && { signApproval: assert.fail }),
+      ...(role === 'approver' && { sign: assert.fail }),
+    });
+    const tx = decodeFrameTransaction(signed.raw);
+    const app = tx.frames.at(-1);
+    assert.equal(tx.frames.length, role === 'dual' ? 5 : 4);
+    assert.equal(app.target, tx.sender);
+    assert.equal(app.value, 0n);
+    assert.equal(app.data, '0xebaa94e4' +
+      [zeroPadValue(action.module, 32), toBeHex(3n, 32), action.proposal,
+        toBeHex(action.opensAt, 32), toBeHex(approve ? 1n : 0n, 32)].map(v => v.slice(2)).join(''));
+    const project = () => projectNativeFrameIntent({ transaction: tx, account: tx.sender, profile: review });
+    assert.equal(project().actions[0].authorization, role);
+    assert.equal(project().actions[0].approve, approve);
+    tx.tip = 1n;
+    assert.equal(project().kind, 'unknown');
+    tx.tip = 0n;
+    if (role !== 'owner') {
+      app.data = app.data.slice(0, -1) + (approve ? '0' : '1');
+      assert.equal(project().kind, 'unknown');
+    }
+
+    const receipt = { transactionHash: signed.id, blockHash: bytes(10), status: '0x1' };
+    const after = {
+      ...state, blockHash: receipt.blockHash, nonce: 4n,
+      rotation: role === 'approver' ? 1n : 2n, commitment: review.nextOwner,
+      guardian: {
+        ...state.guardian, approvalCommitment: review.nextApproval,
+        approvalRotation: state.guardian.approvalRotation + (role === 'owner' ? 0n : 1n),
+        ...(approve
+          ? { recoveryConsent: action.proposal }
+          : { recovery: ZeroAddress, recoveryEpoch: 4n, frozen: false }),
+      },
+    };
+    const reconcile = (guardian) =>
+      confirmNativeAccountRotation(review, signed, receipt, () => ({ ...after, guardian }));
+    assert.equal(await reconcile(after.guardian), after.rotation);
+    await assert.rejects(reconcile({ ...after.guardian, recoveryEpoch: 9n }), /decision/);
+    await assert.rejects(reconcile({ ...after.guardian, frozen: !approve }), /decision/);
+    const reverted = {
+      ...state.guardian, approvalCommitment: review.nextApproval,
+      approvalRotation: after.guardian.approvalRotation,
+    };
+    await assert.rejects(reconcile(reverted), /decision/);
+    receipt.status = '0x0';
+    assert.equal(await reconcile(reverted), after.rotation);
+  }
+});
+
+test('optional decisions require a current window and matching proposal at each signature', async () => {
+  const { state, action } = decision(true, 'owner');
+  const changed = (delta) => ({ ...state, recoveryState: { ...state.recoveryState, ...delta } });
+  for (const delta of [
+    { module: bytes(9, 20) }, { epoch: 4n }, { proposal: bytes(9) }, { opensAt: 499n },
+    { approve: 1 }, { signer: undefined }, { signer: 'both' },
+  ]) assert.throws(() => prepare({ action: { ...action, ...delta }, state }));
+  for (const bad of [
+    { ...state, timestamp: 499n }, { ...state, timestamp: 600n }, changed({ consent: action.proposal }),
+    { ...state, recoveryState: undefined }, { ...state, guardian: { ...state.guardian, requireSpendingKey: true } },
+  ]) assert.throws(() => prepare({ action, state: bad }));
+  assert.throws(() => prepareNativeAccountAction({ ...base, state, action }, 31337n), /decision/);
+  assert.throws(() => prepare(decision(true, 'approver', false)));
+  assert.throws(() => prepare(decision(false, 'owner')));
+  assert.throws(() => prepare({ state, action, fees: { ...base.fees, maxFee: base.fees.maxFee + 1n } }));
+  const no = decision(false);
+  assert.throws(() => prepare({ ...no, fees: { ...base.fees, tip: 1n } }));
+  assert.throws(() => prepare({ ...no, state: { ...state, timestamp: 449n } }));
+  const request = prepare(no);
+  let count = 0;
+  await assert.rejects(request.authorize({
+    ...mock(state),
+    observe: () => ++count === 1 ? state : changed({ proposal: bytes(9) }),
+    signApproval: assert.fail,
+  }), /decision/);
+  assert.equal(count, 2);
+  await assert.rejects(prepare({ state, action }).authorize({
+    ...mock({ ...state, timestamp: 600n }), sign: assert.fail,
+  }), /decision/);
+  prepare({ ...no, state: { ...state, timestamp: 450n } });
+  prepare({ ...no, state: { ...state, timestamp: 700n } });
+  const accepted = changed({ consent: action.proposal });
+  accepted.guardian = { ...state.guardian, recoveryConsent: action.proposal };
+  assert.throws(() => prepare({ state: accepted, action }));
+  prepare({ ...no, state: accepted });
+  const freezeOnly = changed({ proposal: ZeroHash, approveAt: 0n, fallbackAt: 0n, expiresAt: 0n });
+  assert.throws(() => prepare({ ...no, state: freezeOnly }));
+  prepare({ action: { ...no.action, proposal: ZeroHash }, state: freezeOnly });
 });

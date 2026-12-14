@@ -143,6 +143,7 @@ export function projectNativeFrameIntent({
     const to = getAddress(app.target);
     const data = app.data.toLowerCase();
     let operation;
+    let approve;
     if (to === sender) {
       if (app.value !== 0n) return unknown;
       const recovery =
@@ -162,6 +163,7 @@ export function projectNativeFrameIntent({
           sender
         );
         operation = reviewed.kind;
+        if (operation === 'decideRecovery') approve = reviewed.approve;
         if (
           reviewed.data !== data ||
           (deployment && operation !== 'setGuardianPolicy') ||
@@ -170,14 +172,16 @@ export function projectNativeFrameIntent({
             (!dual || transaction.chainId !== 5757n || transaction.tip !== 0n)) ||
           (operation === 'queueProtected' &&
             (dual || transaction.tip !== 0n)) ||
-          (operation === 'approveRecovery' && dual)
+          (operation === 'decideRecovery' &&
+            (transaction.chainId !== 5757n || transaction.tip !== 0n)) ||
+          ((operation === 'approveRecovery' || approve) && dual)
         )
           return unknown;
       }
     }
     const rotate = rotation.data.toLowerCase();
     const approvalOnly =
-      operation === 'approveRecovery' &&
+      (operation === 'approveRecovery' || approve) &&
       rotate ===
         guardianAccount.encodeFunctionData('rotateApproval', successors);
     const expected = dual
@@ -230,7 +234,8 @@ export function projectNativeFrameIntent({
               : 'contract-call',
           ...(operation && { operation }),
           ...(dual && { authorization: 'dual' }),
-          ...(operation === 'approveRecovery' && {
+          ...(operation === 'decideRecovery' && { approve }),
+          ...(!dual && (operation === 'approveRecovery' || operation === 'decideRecovery') && {
             authorization: approvalOnly ? 'approver' : 'owner',
           }),
           frameIndex,

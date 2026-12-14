@@ -28,6 +28,14 @@
     "scanInvalid": "This QR code does not match this import.",
     "cameraUnavailable": "Camera unavailable. Enter the value manually or check your camera permissions."
   },
+  "guardianControls": {
+    "details": "Verification details",
+    "exit": "Exit Guardian",
+    "images": "Import screenshots",
+    "resume": "Review imported QR code",
+    "reset": "Start over",
+    "previous": "Previous"
+  },
   "secretClipboard": {
     "copyKey": "Copy private key",
     "warning": "Other apps may read your clipboard. Paste this secret only into an app you trust.",
@@ -69,6 +77,14 @@
     "contract": "Token contract",
     "owner": "Asset owner",
     "nativeValue": "Native currency sent"
+  },
+  "guardian": {
+    "title": "Guardian",
+    "description": "Review protection and recovery for this zkSYS account with your Pali password.",
+    "open": "Open Guardian",
+    "unavailable": "Open Guardian in Pali with a supported zkSYS account.",
+    "notReady": "Guardian will be available once Pali can verify the zkSYS deployment.",
+    "failed": "Could not open Guardian. Check your wallet password and try again."
   },
   "localPasskey": {
     "title": "Passkey unlock",
@@ -1706,6 +1722,11 @@
       "title": "Settings",
       "securityTitle": "Security & backups",
       "securitySubtitle": "Recovery phrase and account private key",
+      "guardianTitle": "Guardian",
+      "guardianSubtitle": "Manage your zkSYS account and recovery",
+      "guardianOpen": "Open Guardian",
+      "guardianUnlock": "Unlock Pali to continue.",
+      "guardianError": "Could not open Guardian. Unlock Pali and try again.",
       "activityTitle": "Reset activity",
       "activitySubtitle": "Clear local activity and nonce data",
       "watchBody": "This account contains a public address, not its private key or recovery phrase. Keep backups in the wallet that controls it.",

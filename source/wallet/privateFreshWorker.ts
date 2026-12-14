@@ -9,10 +9,16 @@ import {
 } from '../../scripts/shrincs-dev/payment-frame.mjs';
 
 import { prepareNativeAccountAction } from './eip8141NativeAccount.mjs';
-import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
-import { frameSlotSize } from './privateFrameSlots.ts';
 import { privateFrameAccountProfile } from './eip8141PrivateRpc.mjs';
 import { generateFreshP2mrHost, type FreshP2mrChannel } from './freshP2mrHost';
+import { checkedGuardianJob, unpackGuardian } from './guardianCustody.mjs';
+import { guardianRolePath } from './guardianRole.mjs';
+import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
+import {
+  frameSlotSize,
+  guardianPosition,
+  type GuardianKey,
+} from './privateFrameSlots.ts';
 
 const profile = 'shrincs-private-v1';
 const random = (count: number) => crypto.getRandomValues(new Uint8Array(count));
@@ -33,21 +39,21 @@ let modulePromise: Promise<WebAssembly.Module> | undefined,
   created = false,
   restored = false;
 const signers = new Map<string, Core>();
-let lastFrameUse: { rotation: number; index: number } | undefined;
+let lastFrameUse: { index: number; rotation: number } | undefined;
 let reservation:
   | {
       core: Core;
       digest: string;
+      frame?: { index: number; rotation: number };
       length: number;
       token: string;
-      frame?: { rotation: number; index: number };
     }
   | undefined;
 function ensure(value: unknown): asserts value {
   if (!value) throw Error('Invalid retained private signer request.');
 }
-async function core(n: number, portable = false, frame = false) {
-  const ownerLabel = (frame ? 'frame/owner/' : 'owner/') + n;
+async function core(n: number, portable = false, frame = false, path?: string) {
+  const ownerLabel = path ?? (frame ? 'frame/owner/' : 'owner/') + n;
   let c = portable || frame ? undefined : signers.get(ownerLabel);
   if (c) return c;
   ensure(root && Number.isSafeInteger(n) && n >= 0);
@@ -74,9 +80,9 @@ async function core(n: number, portable = false, frame = false) {
   return c;
 }
 type Opening = {
+  nextSignatureBytes: number;
   publicKey: string;
   salt: string;
-  nextSignatureBytes: number;
 };
 // Store only the opening already returned to the wallet, never an executable
 // WASM instance, signature, or slot grant. This worker unlocks one root and is
@@ -117,6 +123,24 @@ async function opening(n: number, frame: boolean): Promise<Opening> {
   } finally {
     // Rotation openings never retain a signing key in an idle WASM instance.
     if (frame) new Uint8Array(c.memory.buffer).fill(0);
+  }
+}
+
+const guardianUse = new Map<string, string>();
+const guardianPath = (key: GuardianKey) =>
+  guardianRolePath(BigInt(5757), key.role, key.generation, key.rotation);
+
+async function guardianOpening(key: GuardianKey) {
+  ensure(root);
+  const path = guardianPath(key);
+  const c = await core(0, true, true, path.key);
+  try {
+    return {
+      publicKey: hexlify(new Uint8Array(c.memory.buffer, c.public_key(), 48)),
+      salt: hexlify(hkdf(sha, root, profile, path.salt, 32)),
+    };
+  } finally {
+    new Uint8Array(c.memory.buffer).fill(0);
   }
 }
 
@@ -166,6 +190,34 @@ async function handle(m: any) {
     }
   }
   ensure(root);
+  if (m.op === 'guardianOpening') return guardianOpening(unpackGuardian(m.key));
+  if (m.op === 'guardianAuthorize') {
+    const job = unpackGuardian(m.job);
+    const { index, key } = job;
+    const review = await checkedGuardianJob(job, guardianOpening);
+    const c = await core(0, index === null, true, guardianPath(key).key);
+    try {
+      if (index !== null) {
+        const position = guardianPosition(key) + index;
+        ensure(position > (guardianUse.get(key.role) ?? ''));
+        guardianUse.set(key.role, position);
+        for (let i = 0; i < index; i++)
+          ensure(c.reserve_signature() === frameSlotSize(i));
+      }
+      const length = c.reserve_signature();
+      ensure(length === frameSlotSize(index));
+      new Uint8Array(c.memory.buffer).set(
+        getBytes(review.signingHash),
+        c.input()
+      );
+      ensure(c.sign_digest() === length && c.verify_digest() === 1);
+      return hexlify(
+        new Uint8Array(c.memory.buffer, c.signature_bytes(), length)
+      );
+    } finally {
+      new Uint8Array(c.memory.buffer).fill(0);
+    }
+  }
   if (m.op === 'owner' || m.op === 'frameOwner')
     return opening(m.rotation, m.op === 'frameOwner');
   if (m.op === 'reserveFrame') {

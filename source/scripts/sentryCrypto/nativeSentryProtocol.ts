@@ -83,6 +83,13 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
     importOwnerMaster: ['type', 'secretKey', 'genesisHash'],
     deriveOwner: ['type', 'secretKey'],
     signPayment: ['type', 'secretKey', 'digest'],
+    signGuardianFrame: [
+      'type',
+      'secretKey',
+      'digest',
+      'expectedPublicKey',
+      'reservedSlot',
+    ],
     verifyRegtestShrincsPayment: ['type', 'publicKey', 'digest', 'signature'],
     signRegtestShrincsPayment: ['type', 'secretKey', 'digest'],
     deriveRegtestShrincsPayment: ['type', 'secretKey'],
@@ -151,6 +158,14 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
   )
     throw failed();
   if ('domain' in job && job.domain !== 'private-zksys') throw failed();
+  if (
+    job.type === 'signGuardianFrame' &&
+    (job.reservedSlot !== 0 ||
+      !hex(job.secretKey, 48) ||
+      !hex(job.expectedPublicKey, 48) ||
+      !hex(job.digest, 32))
+  )
+    throw failed();
   if (
     job.type === 'signPayment' &&
     (!hex(job.secretKey, 64) || !hex(job.digest, 32))
@@ -258,7 +273,11 @@ function assertResult(
       throw failed();
     return;
   }
-  if (job.type === 'signPayment' || job.type === 'signRegtestShrincsPayment') {
+  if (
+    job.type === 'signPayment' ||
+    job.type === 'signRegtestShrincsPayment' ||
+    job.type === 'signGuardianFrame'
+  ) {
     if (
       !object(result) ||
       !exact(result, ['signature']) ||
@@ -266,7 +285,7 @@ function assertResult(
         result.signature,
         job.type === 'signPayment' ? 7856 : job.reservedSlot === 0 ? 548 : 5777
       ) ||
-      (job.type === 'signRegtestShrincsPayment' &&
+      (job.type !== 'signPayment' &&
         job.reservedSlot === 0 &&
         !result.signature.startsWith('fe'))
     )

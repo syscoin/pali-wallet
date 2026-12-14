@@ -28,6 +28,14 @@
     "scanInvalid": "此二维码与当前导入类型不匹配。",
     "cameraUnavailable": "相机不可用。请手动输入或检查相机权限。"
   },
+  "guardianControls": {
+    "details": "验证详情",
+    "exit": "退出 Guardian",
+    "images": "导入屏幕截图",
+    "resume": "检查已导入的二维码",
+    "reset": "重新开始",
+    "previous": "上一个"
+  },
   "secretClipboard": {
     "copyKey": "复制私钥",
     "warning": "其他应用可能读取剪贴板。请仅将此机密信息粘贴到您信任的应用中。",
@@ -69,6 +77,14 @@
     "contract": "代币合约",
     "owner": "资产所有者",
     "nativeValue": "发送的原生货币"
+  },
+  "guardian": {
+    "title": "Guardian",
+    "description": "输入 Pali 密码，查看此 zkSYS 账户的保护和恢复设置。",
+    "open": "打开 Guardian",
+    "unavailable": "请在 Pali 中使用受支持的 zkSYS 账户打开 Guardian。",
+    "notReady": "待 Pali 验证 zkSYS 部署后，即可使用 Guardian。",
+    "failed": "无法打开 Guardian。请检查钱包密码后重试。"
   },
   "localPasskey": {
     "title": "通行密钥解锁",
@@ -1706,6 +1722,11 @@
       "title": "设置",
       "securityTitle": "安全与备份",
       "securitySubtitle": "恢复短语与账户私钥",
+      "guardianTitle": "Guardian",
+      "guardianSubtitle": "管理 zkSYS 账户和恢复设置",
+      "guardianOpen": "打开 Guardian",
+      "guardianUnlock": "请解锁 Pali 以继续。",
+      "guardianError": "无法打开 Guardian。请解锁 Pali 后重试。",
       "activityTitle": "重置活动",
       "activitySubtitle": "清除本地活动和 nonce 数据",
       "watchBody": "此账户仅包含公开地址，不包含私钥或恢复短语。请在控制此账户的钱包中保留备份。",

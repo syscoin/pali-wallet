@@ -212,6 +212,11 @@ import {
   projectSavedEvmTransaction,
 } from '../../../wallet/evmSignedReplay';
 import {
+  rememberGuardianCreation,
+  takeGuardianCreation,
+  type GuardianOrigin,
+} from '../../../wallet/guardianOrigin';
+import {
   assertImportedRecoveryAccount,
   importAccountWithRecovery,
   type ImportedRecoveryEntry,
@@ -558,6 +563,7 @@ import {
   recheckReviewedNativeEvmTransfer,
   readNativeEvmReviewBlock,
 } from './freshNativeGasEstimate';
+import { guardianWallets } from './guardianWallet';
 import { clearProviderCache } from './message-handler/requests';
 import {
   recordSendCallsBundle,
@@ -1233,6 +1239,11 @@ class MainController {
   private readonly UTXO_PRICE_CACHE_DURATION = 5 * 60 * 1000; // 5 minutes cache for price data
 
   constructor() {
+    guardianWallets.set(this, {
+      capture: () => this.accountMutationContext(),
+      getSeed: (password) => this.getSeed(password),
+      localVaultId: localPaymentWalletId,
+    });
     // Patch fetch to add Pali headers to all RPC requests
     patchFetchWithPaliHeaders();
 
@@ -4549,6 +4560,7 @@ class MainController {
         'Generated phrase does not match the requested word count'
       );
     }
+    rememberGuardianCreation(this, phrase);
     return phrase;
   }
 
@@ -4681,6 +4693,7 @@ class MainController {
 
   private advanceWalletSession(): void {
     this.walletSessionGeneration += 1;
+    guardianWallets.get(this)?.retire?.();
     this.activeSelectedBalanceReads?.forEach((owner) => owner.abort());
     this.activeFiatReads?.forEach((owner) => owner.abort());
     this.localPasskeyControllers?.forEach((controller) => {
@@ -5740,8 +5753,13 @@ class MainController {
     return true;
   }
 
-  public async createWallet(password: string, phrase: string): Promise<void> {
-    return this.runWalletSetup(false, password, phrase);
+  public async createWallet(
+    password: string,
+    phrase: string,
+    generated = false
+  ): Promise<void> {
+    const origin = takeGuardianCreation(this, phrase, generated);
+    return this.runWalletSetup(false, password, phrase, undefined, origin);
   }
 
   public async beginWalletRecovery(): Promise<string> {
@@ -5835,6 +5853,7 @@ class MainController {
     phrase: string,
     ticket: string
   ): Promise<void> {
+    takeGuardianCreation(this, phrase, false);
     return this.runWalletSetup(true, password, phrase, ticket);
   }
 
@@ -5842,7 +5861,8 @@ class MainController {
     recovery: boolean,
     password: string,
     phrase: string,
-    ticket?: string
+    ticket?: string,
+    origin?: GuardianOrigin
   ): Promise<void> {
     if (this.isCreatingWallet)
       throw new Error('Wallet creation is already in progress');
@@ -5862,7 +5882,8 @@ class MainController {
         ticket,
         walletStateGeneration,
         generation,
-        this.walletRecoveryContext()
+        this.walletRecoveryContext(),
+        origin
       );
     } finally {
       this.isCreatingWallet = false;
@@ -5889,7 +5910,8 @@ class MainController {
 
   private async createWalletExclusive(
     password: string,
-    phrase: string
+    phrase: string,
+    origin?: GuardianOrigin
   ): Promise<void> {
     // Check required crypto before any cleanup for the admitted new setup.
     if (!globalThis.crypto?.subtle || !globalThis.crypto?.getRandomValues) {
@@ -5974,6 +5996,15 @@ class MainController {
       // Use sync=true to ensure save completes before continuing
       await this.saveWalletState('create-wallet', true, true);
       this.assertCurrentWalletSession(creationGeneration, keyring);
+      if (origin) {
+        const check = () =>
+          this.assertCurrentWalletSession(creationGeneration, keyring);
+        await origin(
+          extensionUtxoCompactSuccessorStore(globalThis.indexedDB),
+          await localPaymentWalletId(check),
+          check
+        );
+      }
 
       // Start auto-lock timer if enabled (> 0)
       const { advancedSettings } = store.getState().vaultGlobal;

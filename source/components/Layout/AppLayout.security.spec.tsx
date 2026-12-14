@@ -235,8 +235,15 @@ describe('wallet content safety during background changes', () => {
     expect(markup).toContain('Wallet navigation');
   });
 
-  it.each(['/receive', '/RECEIVE/', '/%72eceive'])(
-    'hides receive addresses at %s until context is authoritative',
+  const qrRoutes = [
+    '/receive',
+    '/RECEIVE/',
+    '/%72eceive',
+    '/settings/guardian',
+    '/Settings/%67uardian/',
+  ];
+  it.each(qrRoutes)(
+    'hides QR content at %s until the wallet context is authoritative',
     (path) => {
       mockPath = path;
       mockOverlayLoading = false;

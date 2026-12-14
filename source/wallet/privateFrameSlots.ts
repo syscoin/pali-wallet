@@ -4,21 +4,42 @@ import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 // A frame seed derives a key by rotation, not by RPC endpoint. Share the
 // counter across all views of that seed. This local journal is never part of
 // a wallet backup. It assumes the local journal itself is not rolled back.
+export type GuardianKey = {
+  generation: bigint;
+  role: 'owner' | 'approver';
+  rotation: bigint;
+};
+type GuardianCursor = { next: number; position: string };
 type RecordV1 = {
+  cursor: { next: number; rotation: number } | null;
+  guardian?: Record<GuardianKey['role'], GuardianCursor>;
   v: 1;
   wallet: string;
-  cursor: { rotation: number; next: number } | null;
 };
 type Storage = {
+  lock<T>(task: () => Promise<T>): Promise<T>;
   read(): Promise<string | null>;
   write(value: string): Promise<void>;
-  lock<T>(task: () => Promise<T>): Promise<T>;
 };
 const backupFormat = /^[0-9a-f]{216}$/;
 const walletId = (backup: string) =>
   backupFormat.test(backup) ? bytesToHex(hash(hexToBytes(backup))) : null;
 const validRotation = (value: number) =>
   Number.isSafeInteger(value) && value >= 0 && value < Number.MAX_SAFE_INTEGER;
+
+// One increasing 128-bit position per derivation role. Neither an RPC
+// endpoint, an account alias nor a QR request can start another counter.
+export function guardianPosition({ role, generation, rotation }: GuardianKey) {
+  if (
+    (role !== 'owner' && role !== 'approver') ||
+    ![generation, rotation].every(
+      (n) =>
+        typeof n === 'bigint' && n >= BigInt(0) && n < BigInt(1) << BigInt(64)
+    )
+  )
+    throw Error('Invalid Guardian position.');
+  return ((generation << BigInt(64)) | rotation).toString(16).padStart(32, '0');
+}
 
 export function frameSlotSize(index: number | null) {
   if (index === null) return 5777;
@@ -56,7 +77,65 @@ export function privateFrameSlots(storage: Storage) {
     return c.next === 3 ? null : c.next;
   }
 
+  function guardianNext(r: RecordV1 | null, backup: string, key: GuardianKey) {
+    const position = guardianPosition(key);
+    if (!r?.cursor || !r.guardian || r.wallet !== walletId(backup)) return null;
+    const cursor = r.guardian[key.role];
+    if (
+      !cursor ||
+      typeof cursor.position !== 'string' ||
+      !/^[0-9a-f]{32}$/.test(cursor.position) ||
+      !Number.isInteger(cursor.next) ||
+      cursor.next < 0 ||
+      cursor.next > 3
+    )
+      throw Error('Invalid local Guardian state.');
+    if (position < cursor.position) return null;
+    if (position > cursor.position) return 0;
+    return cursor.next === 3 ? null : cursor.next;
+  }
+
+  async function updateGuardian(
+    backup: string,
+    key: GuardianKey,
+    index?: number
+  ) {
+    const selected = { ...key };
+    const position = guardianPosition(selected);
+    await storage.lock(async () => {
+      const r = await read();
+      const expected = guardianNext(r, backup, selected);
+      if (index === undefined) {
+        // Only an installed commitment checked on the paired client can
+        // retire earlier keys. Quoting a future opening does not advance it.
+        if (
+          expected !== 0 ||
+          !r?.guardian ||
+          position <= r.guardian[selected.role].position
+        )
+          return;
+      } else if (!r?.guardian || index === null || expected !== index) {
+        throw Error('Guardian slot changed. Review the payment again.');
+      }
+      r.guardian[selected.role] = {
+        position,
+        next: index === undefined ? 0 : index + 1,
+      };
+      await storage.write(JSON.stringify(r));
+    });
+  }
+
   return {
+    async guardianNext(backup: string, key: GuardianKey) {
+      return guardianNext(await read(), backup, key);
+    },
+    observeGuardian(backup: string, key: GuardianKey) {
+      return updateGuardian(backup, key);
+    },
+    consumeGuardian(backup: string, key: GuardianKey, index: number) {
+      if (index === undefined) throw Error('Missing Guardian slot.');
+      return updateGuardian(backup, key, index);
+    },
     async isEnrolled(backup: string) {
       const r = await read();
       return r !== null && r.wallet === walletId(backup) && r.cursor !== null;
@@ -69,6 +148,7 @@ export function privateFrameSlots(storage: Storage) {
         if (prior?.wallet === wallet) {
           if (!locallyGenerated && prior.cursor !== null) {
             prior.cursor = null;
+            delete prior.guardian;
             await storage.write(JSON.stringify(prior));
           }
           return;
@@ -80,6 +160,10 @@ export function privateFrameSlots(storage: Storage) {
           wallet,
           cursor: locallyGenerated ? { rotation: 0, next: 0 } : null,
         };
+        if (locallyGenerated) {
+          const initial = { position: '0'.repeat(32), next: 0 };
+          r.guardian = { owner: initial, approver: initial };
+        }
         await storage.write(JSON.stringify(r));
       });
     },

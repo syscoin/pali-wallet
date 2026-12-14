@@ -230,6 +230,7 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
   const pageListeners = new Set<() => void>();
   const catalogueGuards: (() => void)[] = [];
   const controllers = {
+    async openGuardianHd() { throw Error('No automatic open'); },
     subscribePaymentPages(listener: () => void) {
       pageListeners.add(listener);
       return () => { pageListeners.delete(listener); };
@@ -578,6 +579,15 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
     beforeMetadataPublished(callback: () => void) { metadataPublishing = callback; },
     metadataReads: () => metadataReads,
     authoritySnapshot: () => snapshot,
+    selectGuardianScope(network: string, actual = network, mismatch?: 'rpc' | 'address') {
+      catalogue = {
+        ...catalogue, active: { ...catalogue.active, networkId: actual },
+        networks: networks.NATIVE_NETWORKS.map(n => n.id === 'zksys' && mismatch === 'rpc' ?
+          networks.createNativeNetwork({ ...n, rpcUrl: 'https://example.invalid' }) : n)
+      };
+      snapshot = { ...snapshot, revision: snapshot.revision + 1, account: { address: '0x' + (mismatch === 'address' ? '22' : '11').repeat(20), network } };
+      for (const listener of authorityListeners) listener(snapshot);
+    },
     holdMetadata() {
       const gate = metadataGate = Promise.withResolvers<void>();
       return { resolve() { metadataGate = undefined; gate.resolve(); } };
@@ -1433,4 +1443,23 @@ test('opening a Smart detail retries an unfinished overview observation without 
     assert(detail.props.detail);
     f.render(); await settle(); assert.equal(f.metadataReads().length, 3);
   } finally { gate.resolve(); f.dispose(); }
+});
+
+test('registered zkSYS HD alone offers Guardian with no automatic unlock', async () => {
+  for (const type of ['HDAccount', 'SmartAccount', 'Trezor']) {
+    const f = await mounted(true, type === 'SmartAccount', false, true, false, false, type === 'Trezor');
+    try {
+      f.showSettings();
+      const entry = () => find(f.render(), n => n.type === 'RealSettings')!.props.guardianHd;
+      assert.equal(entry(), undefined);
+      f.selectGuardianScope('zksys');
+      assert.equal(typeof entry()?.open, type === 'HDAccount' ? 'function' : 'undefined');
+      f.selectGuardianScope('zksys', 'zksys', 'rpc');
+      assert.equal(entry(), undefined);
+      f.selectGuardianScope('zksys', 'zksys', 'address');
+      assert.equal(entry(), undefined);
+      f.selectGuardianScope('zksys', 'syscoin-nevm');
+      assert.equal(entry(), undefined);
+    } finally { f.dispose(); }
+  }
 });

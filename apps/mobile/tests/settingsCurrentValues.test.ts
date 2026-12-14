@@ -14,6 +14,7 @@ test('Settings shows the selected language, currency and scoped notification sta
   let currency = 'eur', current = true, loads = 0;
   let notice = { status: 'ready', enabledScopeIds: ['owned'], permission: 'granted' };
   const f = screenFixture(new URL('../src/screens/RealSettings.tsx', import.meta.url), 'RealSettings', {
+    './NativeGuardianHd': { NativeGuardianHd: 'NativeGuardianHd' },
     './DisplayCurrency': { DisplayCurrency: 'DisplayCurrency' }, './BalancePrivacySetting': { BalancePrivacySetting: 'BalancePrivacySetting' },
     './HelpAbout': { HelpAbout: 'HelpAbout' }, './WalletUpdatePanel': { WalletUpdatePanel: 'WalletUpdatePanel' },
     './NativePreferences': { NativePreferences: 'NativePreferences' }, './WalletBackupBadge': { WalletBackupBadge: 'WalletBackupBadge' },
@@ -46,5 +47,18 @@ test('Settings shows the selected language, currency and scoped notification sta
     current = false;
     assert.equal(row('mobile.notifications.title').props.subtitle, i18n.t('settings.unavailable'));
     assert.equal(loads, 1);
+    const guardianHd = { scope: 'hd:0', open() { throw Error('No opening on navigation'); } };
+    const settings = { ...props, guardianHd };
+    const guardian = (watchOnly: boolean) => screenElements(f.render({ ...settings, watchOnly }))
+      .find(node => node.props.title === i18n.t('mobile.settings.guardianTitle'));
+    assert.equal(row('mobile.settings.guardianTitle'), undefined);
+    assert.equal(guardian(true), undefined);
+    guardian(false)!.props.onPress();
+    const screen = f.render({ ...settings, watchOnly: false });
+    assert.equal(screen.type, 'NativeGuardianHd');
+    assert.equal(screen.props.open, guardianHd.open);
+    guardianHd.scope = 'hd:1';
+    assert.ok(guardian(false));
+
   } finally { f.close(); }
 });

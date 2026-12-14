@@ -28,6 +28,14 @@
     "scanInvalid": "Este código QR no corresponde a esta importación.",
     "cameraUnavailable": "Cámara no disponible. Introduce el valor manualmente o revisa los permisos de la cámara."
   },
+  "guardianControls": {
+    "details": "Detalles de la verificación",
+    "exit": "Salir de Guardian",
+    "images": "Importar capturas de pantalla",
+    "resume": "Revisar código QR importado",
+    "reset": "Empezar de nuevo",
+    "previous": "Anterior"
+  },
   "secretClipboard": {
     "copyKey": "Copiar clave privada",
     "warning": "Otras aplicaciones pueden leer el portapapeles. Pega este secreto solo en una aplicación de confianza.",
@@ -69,6 +77,14 @@
     "contract": "Contrato del token",
     "owner": "Propietario del activo",
     "nativeValue": "Moneda nativa enviada"
+  },
+  "guardian": {
+    "title": "Guardian",
+    "description": "Usa tu contraseña de Pali para revisar la protección y recuperación de esta cuenta de zkSYS.",
+    "open": "Abrir Guardian",
+    "unavailable": "Abre Guardian en Pali con una cuenta de zkSYS compatible.",
+    "notReady": "Guardian estará disponible cuando Pali pueda verificar el despliegue de zkSYS.",
+    "failed": "No se pudo abrir Guardian. Comprueba la contraseña de tu billetera e inténtalo de nuevo."
   },
   "localPasskey": {
     "title": "Desbloqueo con clave de acceso",
@@ -1706,6 +1722,11 @@
       "title": "Ajustes",
       "securityTitle": "Seguridad y copias de seguridad",
       "securitySubtitle": "Frase de recuperación y clave privada de la cuenta",
+      "guardianTitle": "Guardian",
+      "guardianSubtitle": "Gestiona tu cuenta de zkSYS y su recuperación",
+      "guardianOpen": "Abrir Guardian",
+      "guardianUnlock": "Desbloquea Pali para continuar.",
+      "guardianError": "No se pudo abrir Guardian. Desbloquea Pali e inténtalo de nuevo.",
       "activityTitle": "Restablecer actividad",
       "activitySubtitle": "Borrar la actividad local y los datos de nonce",
       "watchBody": "Esta cuenta contiene una dirección pública, no su clave privada ni su frase de recuperación. Guarda las copias de seguridad en la cartera que controla la cuenta.",

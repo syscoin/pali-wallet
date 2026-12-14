@@ -38,6 +38,13 @@ export type SentryCryptoJob =
       secretKey: string;
       type: 'signRegtestShrincsPayment';
     }
+  | {
+      digest: string;
+      expectedPublicKey: string;
+      reservedSlot: 0;
+      secretKey: string;
+      type: 'signGuardianFrame';
+    }
   | { digest: string; secretKey: string; type: 'signPayment' }
   | {
       genesisHash: string;

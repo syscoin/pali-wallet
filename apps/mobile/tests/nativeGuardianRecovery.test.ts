@@ -104,7 +104,7 @@ async function fixture(smart = true) {
     '../custody/privateAuthentication.ts': privateAuthentication,
     '../portfolio/scopedPortfolioAssets.ts': { createScopedPortfolioAssetReader: unexpectedFeature },
     '../../../../source/shared/evmFeeGuard': { assertSynchronousEvmFeeGuard },
-    'react-native': { AppState: { currentState: 'active' }, Linking: { openURL: unexpectedFeature } },
+    'react-native': { Platform: { OS: 'ios' }, AppState: { currentState: 'active' }, Linking: { openURL: unexpectedFeature } },
     '../crypto/sentryCrypto.native': {
       createNativeSentryCryptoExecutor: (...options: unknown[]) => {
         assert.equal(options.length, 0, 'production chooses its fixed isolated host');

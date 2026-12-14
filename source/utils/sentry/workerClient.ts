@@ -11,6 +11,9 @@ export const runSentryCrypto = async <T extends SentryCryptoResult>(
   assertCurrent: () => void
 ): Promise<T> => {
   assertCurrent();
+  // Guardian signing inputs stay in the wallet background, never runtime messages.
+  if (job.type === 'signGuardianFrame')
+    throw new Error('Wallet custody required');
   if (
     (job.type === 'signPayment' ||
       job.type === 'deriveRegtestShrincsPayment' ||

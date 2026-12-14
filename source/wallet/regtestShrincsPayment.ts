@@ -1,6 +1,12 @@
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 
-import { SHRINCS_PAYMENT_BASE64 } from './regtestShrincsPaymentBytes.ts';
+import { assertSynchronousEvmFeeGuard } from '../shared/evmFeeGuard.ts';
+
+import type {
+  SentryCryptoJob,
+  SentryCryptoResult,
+} from './sentryCryptoJobs.ts';
+import { instantiateShrincs } from './shrincsProgram.ts';
 
 type PaymentWorker = WebAssembly.Exports & {
   digest_address(): number;
@@ -15,10 +21,7 @@ type PaymentWorker = WebAssembly.Exports & {
 };
 
 export async function loadShrincsWorker() {
-  const module = Uint8Array.from(atob(SHRINCS_PAYMENT_BASE64), (c) =>
-    c.charCodeAt(0)
-  );
-  const { instance } = await WebAssembly.instantiate(module);
+  const instance = await instantiateShrincs();
   return instance.exports as PaymentWorker;
 }
 
@@ -41,6 +44,40 @@ export async function regtestShrincsPaymentInWorker(
   ) {
     throw new Error('Invalid regtest SHRINCS payment input');
   }
+  return runPayment(
+    digest === undefined ? 0 : reservedSlot === 0 ? 2 : 1,
+    domain === 'private-zksys' ? 1 : 0,
+    secretKey,
+    digest,
+    expectedPublicKey
+  );
+}
+
+// Only the wallet's one-use Guardian grant can select this operation.
+// The ordinary private-zkSYS signing API remains stateless.
+export async function signGuardianFrameInWorker(
+  job: Extract<SentryCryptoJob, { type: 'signGuardianFrame' }>
+) {
+  if (
+    job.type !== 'signGuardianFrame' ||
+    job.reservedSlot !== 0 ||
+    Object.keys(job).sort().join(',') !==
+      'digest,expectedPublicKey,reservedSlot,secretKey,type' ||
+    !/^[0-9a-f]{96}$/.test(job.secretKey) ||
+    !/^[0-9a-f]{96}$/.test(job.expectedPublicKey) ||
+    !/^[0-9a-f]{64}$/.test(job.digest)
+  )
+    throw new Error('Invalid Guardian reservation');
+  return runPayment(4, 1, job.secretKey, job.digest, job.expectedPublicKey);
+}
+
+async function runPayment(
+  operation: 0 | 1 | 2 | 4,
+  domain: 0 | 1,
+  secretKey: string,
+  digest?: string,
+  expectedPublicKey?: string
+) {
   const wasm = await loadShrincsWorker();
   const seed = hexToBytes(secretKey);
   try {
@@ -50,12 +87,7 @@ export async function regtestShrincsPaymentInWorker(
       input.set(hexToBytes(expectedPublicKey), wasm.public_address());
     if (digest !== undefined)
       input.set(hexToBytes(digest), wasm.digest_address());
-    if (
-      wasm.run_payment(
-        digest === undefined ? 0 : reservedSlot === 0 ? 2 : 1,
-        domain === 'private-zksys' ? 1 : 0
-      ) !== 1
-    ) {
+    if (wasm.run_payment(operation, domain) !== 1) {
       throw new Error('Regtest SHRINCS payment operation failed');
     }
     // Key generation or signing can grow WASM memory, invalidating the input view.
@@ -68,7 +100,7 @@ export async function regtestShrincsPaymentInWorker(
     return {
       publicKey,
       signature: bytesToHex(
-        output.subarray(start, start + (reservedSlot === 0 ? 548 : 5777))
+        output.subarray(start, start + (expectedPublicKey ? 548 : 5777))
       ),
     };
   } finally {
@@ -104,4 +136,55 @@ export async function verifyRegtestShrincsInWorker(
         domain === 'private-zksys' ? 1 : 0
       ) === 1
     : wasm.verify_payment(domain === 'private-zksys' ? 1 : 0) === 1;
+}
+
+// Guardian stays inside the background worker without also preloading the
+// unrelated Sentry authorities or the older P2MR signer into that worker.
+export async function runShrincsPaymentJob<T extends SentryCryptoResult>(
+  job: SentryCryptoJob,
+  assertCurrent: () => void
+): Promise<T> {
+  assertSynchronousEvmFeeGuard(assertCurrent);
+  try {
+    if (job.type === 'verifyRegtestShrincsPayment') {
+      return {
+        verified: await verifyRegtestShrincsInWorker(
+          job.publicKey,
+          job.digest,
+          job.signature,
+          job.domain
+        ),
+      } as T;
+    }
+    if (job.type === 'deriveRegtestShrincsPayment') {
+      const { publicKey } = await regtestShrincsPaymentInWorker(
+        job.secretKey,
+        undefined,
+        job.domain
+      );
+      return { publicKey } as T;
+    }
+    if (
+      job.type === 'signRegtestShrincsPayment' ||
+      job.type === 'signGuardianFrame'
+    ) {
+      const { signature } =
+        job.type === 'signGuardianFrame'
+          ? await signGuardianFrameInWorker(job)
+          : await regtestShrincsPaymentInWorker(
+              job.secretKey,
+              job.digest,
+              job.domain,
+              job.reservedSlot,
+              job.expectedPublicKey
+            );
+      if (!signature) throw new Error('Regtest payment signing failed');
+      return { signature } as T;
+    }
+    throw new Error();
+  } catch {
+    throw new Error('Sentry key validation or authorization failed');
+  } finally {
+    assertSynchronousEvmFeeGuard(assertCurrent);
+  }
 }

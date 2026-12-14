@@ -1,3 +1,4 @@
+import type { GuardianAccess } from '../../../../source/wallet/guardianHdAccess.ts';
 import { nativeCompactStore, nativePaymentWatchStore } from '../custody/nativeCompactStore.ts';
 import { bindRegtestShrincsPublicKey } from '../../../../source/wallet/p2mrPaymentSigner.ts';
 import { nativeActivityNotifications } from '../notifications/service';
@@ -10,7 +11,7 @@ import { createNativeSentryPublicKeyDeriver } from '../crypto/sentryPublicKey.na
 import { createNativeSentryCryptoExecutor } from '../crypto/sentryCrypto.native';
 import { createNativeSlhCapability } from '../crypto/native';
 import type { NativeSentryApprovals } from '../custody/sentryApprovals';
-import { Linking } from 'react-native';
+import { Linking, Platform } from 'react-native';
 import { createNativeNetworkView } from '../custody/networkView';
 import { createNativeDappControlHost } from '../custody/dappControl';
 import { createNativeDappRpcReadHost } from '../custody/dappRpcReads';
@@ -98,6 +99,7 @@ function factory(onStorageOpened?: (storage: OpenWalletStorage) => void, assertA
     deriveSentryPublicKey: createNativeSentryPublicKeyDeriver(),
     runSentryCrypto: createNativeSentryCryptoExecutor(),
     compactPaymentStore: nativeCompactStore('sys-payment-v1.'),
+    guardianSlotStore: Platform.OS === 'ios' ? nativeCompactStore('') : undefined,
     paymentWatchStore: nativePaymentWatchStore,
     trezorSessions,
     async createLedgerTransport(owner) {
@@ -498,6 +500,28 @@ export function createNativeWalletControllers() {
     }
     return { selected, assertCurrent, assertBindingCurrent, observeFailure };
   };
+  async function openGuardianHd(lifetime: AbortSignal, assertOwner: () => void): Promise<GuardianAccess> {
+    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = custodyRoute(assertOwner);
+    const open = selected.openGuardianHd;
+    if (!open || lifetime.aborted) throw new CustodyOperationError('NOT_READY');
+    const authentication = createNativePrivateAuthenticationScope();
+    const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent,
+      isPromptActive: owner => isNativeCredentialPromptActive(owner) });
+    let access: GuardianAccess | undefined;
+    const close = () => {
+      lifetime.removeEventListener('abort', close);
+      authentication.retire();
+      access?.close();
+      access = undefined;
+    };
+    try {
+      access = await observeFailure(() => open(lifetime, assertCurrent, binding));
+      assertCurrent();
+      if (lifetime.aborted) throw new CustodyOperationError('CANCELLED');
+      lifetime.addEventListener('abort', close, { once: true });
+      return Object.freeze({ ...access, close });
+    } catch (error) { close(); throw error; }
+  }
   const sentry = Object.freeze({
     available: () => authority.getSnapshot().phase === 'ready' && !!runtime?.getSentryKeyNetwork?.(),
     signingAvailable: () => authority.getSnapshot().phase === 'ready' && !!runtime?.getSentryKeyNetwork?.() && !!runtime.openSentryApprovals,
@@ -693,6 +717,6 @@ export function createNativeWalletControllers() {
       networkId: scope.network.id, registrationHash: 'registrationHash' in scope.network ? scope.network.registrationHash : '' }, check);
   };
   const activityReaders = Object.freeze({ explorer: new ActivityExplorerReader(walletFetch), receipts: new ActivityReceiptReader({ fetch: walletFetch }) });
-  return { subscribePaymentPages, getNotificationChoices, readPortfolioAssets, getScopedActivityRuntime, activityReaders, authority, saveIdlePreference, sentry, recipientResolver, guardianRecovery, authentication: { isActive: (owner: AbortSignal) => isNativeCredentialPromptActive(owner), isAnyPromptActive: () => isNativeCredentialPromptActive(), cancel: () => nativeCredentialAuthentication.cancel(), run: nativeCredentialAuthentication.run }, ledger, ledgerConnection, trezor, connections: connections.view, disposeConnections, backup, keyExport, imports, accounts, activity, utxoActivity, balanceReader, readGuardianRecovery, openGuardianPolicy, inspectGuardianRemoval, canManageGuardianPolicy: () => runtime?.canManageGuardianPolicy() === true, refreshSmartAccountMetadata, resetActivity, readRecoveryInventory, openUtxoSend, removal, transfers: transfers.view, tokens: tokens.view,
+  return { openGuardianHd, subscribePaymentPages, getNotificationChoices, readPortfolioAssets, getScopedActivityRuntime, activityReaders, authority, saveIdlePreference, sentry, recipientResolver, guardianRecovery, authentication: { isActive: (owner: AbortSignal) => isNativeCredentialPromptActive(owner), isAnyPromptActive: () => isNativeCredentialPromptActive(), cancel: () => nativeCredentialAuthentication.cancel(), run: nativeCredentialAuthentication.run }, ledger, ledgerConnection, trezor, connections: connections.view, disposeConnections, backup, keyExport, imports, accounts, activity, utxoActivity, balanceReader, readGuardianRecovery, openGuardianPolicy, inspectGuardianRemoval, canManageGuardianPolicy: () => runtime?.canManageGuardianPolicy() === true, refreshSmartAccountMetadata, resetActivity, readRecoveryInventory, openUtxoSend, removal, transfers: transfers.view, tokens: tokens.view,
     disposeTokens: () => { stopTokenObservation(); tokens.dispose(); }, disposeTransfers: () => transfers.dispose() };
 }

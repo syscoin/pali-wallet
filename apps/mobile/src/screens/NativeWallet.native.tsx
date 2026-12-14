@@ -62,7 +62,7 @@ import { formatBaseUnits } from '../core/amounts';
 import { NativeCustodyFeedback } from './NativeCustodyFeedback';
 import { NativeNetworks } from './NativeNetworks';
 import { createNativeNetworkView, type NativeNetworkView } from '../custody/networkView';
-import { getNativeNetwork, getNativeSendContext, legacyEvmWalletEnabled, nativeSigningEnabled, type EvmNetworkId } from '../custody/networkContext';
+import { findKnownNativeNetwork, getNativeNetwork, getNativeSendContext, legacyEvmWalletEnabled, nativeSigningEnabled, type EvmNetworkId } from '../custody/networkContext';
 import { NativeAccounts } from './NativeAccounts';
 import { NativeLedger } from './NativeLedger';
 import { NativeTrezor, NativeTrezorResumeNotice } from './NativeTrezor';
@@ -1999,7 +1999,11 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       onAccounts={onAccounts} onNetworks={networkView ? () => openStage('networks') : undefined}
       onSentryKeys={sentryAvailable ? () => openStage('sentry-keys') : undefined}
       onBack={() => shell.select('wallet')} navigation={shell.navigation} />;
-    else content = <RealSettings navigation={shell.navigation} notifications={notificationSettings} notificationReturn={notificationReturn} accountLabel={accountLabel} watchOnly={false} onSecurity={() => openStage('security')} backupRequired={snapshot.backup !== 'confirmed'} onBackup={() => openStage('backup-intro')} onConnections={connectionView ? () => openStage('connections') : undefined}
+    else content = <RealSettings navigation={shell.navigation}
+      guardianHd={guardianContext && selectedAccountType === 'HDAccount' && controllerOwner?.openGuardianHd &&
+        snapshot.account?.network === 'zksys' && catalogue?.active.networkId === snapshot.account.network &&
+        selectedCatalogueAccount?.address === snapshot.account.address && catalogue.networks.some(n => n.id === 'zksys' && findKnownNativeNetwork(n.id, n))
+        ? { scope: guardianContext, open: controllerOwner.openGuardianHd } : undefined} notifications={notificationSettings} notificationReturn={notificationReturn} accountLabel={accountLabel} watchOnly={false} onSecurity={() => openStage('security')} backupRequired={snapshot.backup !== 'confirmed'} onBackup={() => openStage('backup-intro')} onConnections={connectionView ? () => openStage('connections') : undefined}
       activityReset={(canSign || (utxo && utxoActivityView)) && catalogue && snapshot.account ? {
         scope: custodyContext(snapshot, catalogue)!.context,
         networkLabel: utxo?.name ?? getNativeNetwork(snapshot.account.network, catalogue.networks).name,

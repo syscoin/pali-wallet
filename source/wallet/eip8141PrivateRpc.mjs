@@ -26,6 +26,9 @@ import {
 } from './eip8141Frame.mjs';
 
 import { checkGuardianWindow, guardianCall, guardianSnapshot, recheckGuardian } from './guardianFrame.mjs';
+import { guardianDeployment } from './guardianDeployment.mjs';
+import { readGuardianModule } from './guardianModule.mjs';
+import { readRecoveryState } from './guardianRecoveryState.mjs';
 import { projectNativeFrameIntent } from './nativeFrameIntent.mjs';
 import {
   frameGasTankPins,
@@ -116,13 +119,11 @@ export function pairPinnedZksysFrameRpc(
   const marker = word(profileMarker, 'profile marker');
   if (marker !== mainnetMarker)
     throw new Error('Invalid zkSYS Frame profile marker');
-  return pairFrameRpc(
-    request,
+  return pairPrivateGuardianFrameRpc(request, {
+    ...guardianDeployment,
     expectedGenesisHash,
-    5757n,
-    marker,
-    frameGasTankPins(gasTank)
-  );
+    gasTank,
+  });
 }
 
 // Guardian custody is distinct from the original 31337 signing domain.
@@ -133,10 +134,11 @@ export function guardianProfileFor(client) {
   return profile;
 }
 
-// Its deployment manifest, including runtime hashes, comes from the wallet.
+// Legacy 31337 remains on pairPrivateFrameRpc and has no Guardian custody.
+// The public path accepts only the implementation packaged with Pali.
 export function pairPrivateGuardianFrameRpc(request, pins) {
   const { chainId, expectedGenesisHash } = pins;
-  if (chainId !== PRIVATE_FRAME_CHAIN_ID && chainId !== 5757n)
+  if (chainId !== 5757n)
     throw new Error('Unsupported native account chain');
   const implementation = getCreate2Address(
     NATIVE_ACCOUNT_FACTORY,
@@ -153,6 +155,8 @@ export function pairPrivateGuardianFrameRpc(request, pins) {
     implementationHash.slice(2);
   const creationCodeHash = keccak256(creationCode);
   if (
+    creationCodeHash !== guardianDeployment.creationCodeHash ||
+    pins.recoveryInitCode !== guardianDeployment.recoveryInitCode ||
     getAddress(pins.implementation) !== implementation ||
     hexlify(pins.creationCode) !== creationCode ||
     word(pins.creationCodeHash, 'proxy init hash') !== creationCodeHash
@@ -176,22 +180,21 @@ export function pairPrivateGuardianFrameRpc(request, pins) {
         ? null
         : word(pins.recoveryHash, 'recovery module hash'),
   });
-  const priced = chainId === 5757n;
   const client = Object.freeze(
     pairFrameRpc(
       request,
       expectedGenesisHash,
       chainId,
-      priced ? mainnetMarker : canonicalMarker,
-      priced ? frameGasTankPins(pins.gasTank) : null,
+      mainnetMarker,
+      frameGasTankPins(pins.gasTank),
       profile
     )
   );
-  if (priced) guardianProfiles.set(client, profile);
+  guardianProfiles.set(client, profile);
   return client;
 }
 
-async function readGuardian(request, at, sender, deployed, pins, action) {
+async function readGuardian(request, at, sender, deployed, pins, action, readRetiredEpoch) {
   const call = async (to, signature, arg = '') =>
     word(
       await request('eth_call', [
@@ -214,28 +217,31 @@ async function readGuardian(request, at, sender, deployed, pins, action) {
   const next =
     action?.kind === 'queueProtected' ? action.release?.action : action;
   const installing =
-    next?.kind === 'setGuardianPolicy'
+    next?.kind === 'setGuardianPolicy' || next?.kind === 'replaceFrozenGuardian'
       ? getAddress(next.recovery)
       : next?.kind === 'setRecoveryModule'
       ? getAddress(next.module)
       : ZeroAddress;
-  if (recovery !== ZeroAddress || installing !== ZeroAddress) {
-    if (
-      (recovery !== ZeroAddress && recovery !== pins.recovery) ||
-      (installing !== ZeroAddress && installing !== pins.recovery)
-    )
-      throw new Error('Unexpected recovery module');
-    const [code, account] = await Promise.all([
-      request('eth_getCode', [pins.recovery, at]),
-      call(pins.recovery, 'account()'),
-    ]);
-    if (
-      code === '0x' ||
-      keccak256(code) !== pins.recoveryHash ||
-      account !== zeroPadValue(sender, 32)
-    )
-      throw new Error('Pinned recovery module is unavailable');
-  }
+  if (
+    (installing !== ZeroAddress && installing !== pins.recovery) ||
+    (next?.kind === 'approveRecovery' && recovery !== pins.recovery)
+  ) throw new Error('Unexpected recovery module');
+  // The selected replacement may differ from the installed module. Validate
+  // both against the original account, even when local metadata was lost.
+  const [installed, candidate] = await Promise.all([
+    recovery !== ZeroAddress && readGuardianModule(request, at, sender, recovery),
+    installing !== ZeroAddress && installing !== recovery &&
+      readGuardianModule(request, at, sender, installing),
+  ]);
+  if (installing !== ZeroAddress && (candidate || installed).recoveryHash !== pins.recoveryHash)
+    throw new Error('Pinned recovery module is unavailable');
+  if (next?.kind === 'decideRecovery' && (
+    next !== action || !installed || recovery !== pins.recovery ||
+    getAddress(next.module) !== recovery || installed.recoveryHash !== pins.recoveryHash
+  )) throw new Error('Unexpected recovery module');
+  if (next?.kind === 'replaceFrozenGuardian' &&
+      (!candidate || !installed || installed.recoveryHash !== candidate.recoveryHash))
+    throw new Error('Guardian replacement must preserve the installed policy');
 
   const state = {
     recovery,
@@ -264,14 +270,22 @@ async function readGuardian(request, at, sender, deployed, pins, action) {
       state.readyAt = BigInt(ready);
     }
   }
-  if (recovery !== ZeroAddress) {
-    [state.requireSpendingKey, state.frozen] = await Promise.all([
+  if (installed) {
+    state.singleGuardian = installed.guardian;
+    state.recoveryDelay = installed.delay;
+    state.recoveryWindow = installed.window;
+    [state.requireSpendingKey, state.frozen, state.recoveryEpoch, state.replacementAt] = await Promise.all([
       flag(get('requiresSpendingKey')),
       flag(get('frozen')),
+      get('recoveryEpoch').then(BigInt),
+      get('guardianReplacementAt').then(BigInt),
     ]);
-    if (state.frozen && state.requireSpendingKey) {
+    if (state.replacementAt >> 96n ||
+        (state.replacementAt && (!state.frozen || approvalCommitment === ZeroHash)))
+      throw new Error('Invalid Guardian replacement state');
+    if (state.frozen) {
       state.recoveryConsent = await get('recoveryConsent');
-      if (action?.kind === 'approveRecovery') {
+      if (state.requireSpendingKey && action?.kind === 'approveRecovery') {
         const proposal = word(action.proposal, 'recovery proposal');
         const ready = (hash) =>
           flag(call(recovery, 'readyForConsent(bytes32)', hash.slice(2)));
@@ -284,6 +298,8 @@ async function readGuardian(request, at, sender, deployed, pins, action) {
         state.consentProposal = proposal;
       }
     }
+  } else if (deployed && readRetiredEpoch) {
+    state.recoveryEpoch = BigInt(await get('recoveryEpoch'));
   }
   return guardianSnapshot(state);
 }
@@ -306,7 +322,8 @@ function pairFrameRpc(
     blockHash,
     includeNativeBalance = false,
     receiptFeeAsset = undefined,
-    action = undefined
+    action = undefined,
+    readRetiredEpoch = false
   ) {
     const sender = getAddress(senderAddress);
     const [chain, first] = await Promise.all([
@@ -383,15 +400,19 @@ function pairFrameRpc(
         ? readFramePaidAsset(request, gasTank, receiptFeeAsset, at)
         : null,
       guardianPins &&
-        readGuardian(request, at, sender, deployed, guardianPins, action),
+        readGuardian(request, at, sender, deployed, guardianPins, action, readRetiredEpoch),
       includeNativeBalance && readFrameTankCredit(request, gasTank, sender, at),
     ]);
+    const timestamp = guardian && ethQuantity(header.timestamp);
+    const recoveryState = guardian?.frozen &&
+      await readRecoveryState(request, at, sender, guardian, timestamp);
     const snapshot = {
       paidAsset,
       blockHash: hash,
       deployed,
       nonce,
-      ...(guardian && { guardian, timestamp: ethQuantity(header.timestamp) }),
+      ...(guardian && { guardian, timestamp }),
+      ...(recoveryState && { recoveryState }),
       ...(includeNativeBalance && {
         balance: feeQuantity(balance),
         tankCredit,
@@ -416,6 +437,37 @@ function pairFrameRpc(
       commitment: word(commitment, 'commitment'),
       validator: getAddress('0x' + validator.slice(26)),
     });
+  }
+
+  function readReceiptAccount(review, receipt, asset = undefined) {
+    const retired = receipt.status === '0x1' && review.action.kind === 'decideRecovery' && !review.action.approve;
+    return readAccount(review.sender, receipt.blockHash, false, asset, undefined, retired);
+  }
+
+  function project(transaction, review, receipt = undefined) {
+    const intent = projectNativeFrameIntent({
+      transaction,
+      account: review.sender,
+      receipt,
+      profile: {
+        chainId,
+        verifier: PRIVATE_SHRINCS_VERIFIER,
+        factory: NATIVE_ACCOUNT_FACTORY,
+        creationCode: profile.creationCode,
+      },
+    });
+    // A single proof can be the owner or the approval key. The signed
+    // rollover identifies that role independently of the saved display.
+    const { action } = review;
+    const call = intent.actions[0];
+    if (transaction && (action.kind === 'decideRecovery' || call?.operation === 'decideRecovery')) {
+      const role = action.approve ? action.signer
+        : review.guardian.approvalCommitment === ZeroHash ? 'owner' : 'dual';
+      if (action.kind !== 'decideRecovery' || call?.operation !== action.kind ||
+          call.authorization !== role || call.data !== guardianCall(action, review.sender).data)
+        throw new Error('Saved Guardian decision differs from the signed transaction');
+    }
+    return intent;
   }
 
   async function lookup(review, signed) {
@@ -472,10 +524,9 @@ function pairFrameRpc(
       if (fee > review.maxFee)
         throw new Error('Native frame receipt exceeds the reviewed fee');
     }
-    const state = await readAccount(
-      review.sender,
-      receipt.blockHash,
-      false,
+    const state = await readReceiptAccount(
+      review,
+      receipt,
       fee === null ? undefined : receipt.frameFeeAsset
     );
     const rotation = await confirmNativeAccountRotation(
@@ -504,21 +555,12 @@ function pairFrameRpc(
     } catch {
       // Receipt verification above is independent of historical display.
     }
-    const intent = projectNativeFrameIntent({
-      transaction,
-      account: review.sender,
-      receipt,
-      profile: {
-        chainId,
-        verifier: PRIVATE_SHRINCS_VERIFIER,
-        factory: NATIVE_ACCOUNT_FACTORY,
-        creationCode: profile.creationCode,
-      },
-    });
+    const intent = project(transaction, review, receipt);
     return {
       receipt,
       rotation,
       ...(state.guardian && { guardian: state.guardian }),
+      ...(state.recoveryState && { recoveryState: state.recoveryState }),
       fee,
       paidAsset: state.paidAsset,
       action,
@@ -542,6 +584,19 @@ function pairFrameRpc(
       review.chainId !== chainId
     )
       throw new Error('Missing matching guardian review');
+  }
+
+  async function readRetryState(tx, f, review) {
+    const state = await readAccount(f.sender, undefined, false, undefined, review?.action);
+    if (
+      state.nonce !== tx.nonce ||
+      state.rotation !== BigInt(f.rotation) ||
+      state.deployed !== !f.deployment ||
+      state.commitment !== (f.deployment ? null : f.currentOwner) ||
+      state.validator !== ZeroAddress
+    )
+      throw new Error('Private frame state changed before resubmission');
+    return state;
   }
 
   return {
@@ -605,18 +660,22 @@ function pairFrameRpc(
       const tx = recoverSignedFrame(ref, raw, genesis, chainId);
       const f = ref.frame;
       if (guardianPins) requireGuardianReview(f, review);
-      const state = await readAccount(
-        f.sender,
-        undefined,
-        false,
-        undefined,
-        review?.action
-      );
+      const state = await readRetryState(tx, f, review);
       if (guardianPins) {
+        project(tx, review);
         // Re-including the same queue after a reorg can shift the deadline.
         // Only these already signed bytes may use the shared part of both windows.
         const original = review.guardian;
         const cancel = review.action.kind === 'cancelProtected';
+        if (review.action.kind === 'replaceFrozenGuardian') {
+          const app = tx.frames.at(-1);
+          if (tx.frames.length !== 5 || tx.frames[1].mode !== 3 || tx.tip !== 0n ||
+              app.target !== tx.sender || app.value !== 0n ||
+              app.data !== guardianCall(review.action, tx.sender).data ||
+              review.action.epoch !== original.recoveryEpoch ||
+              review.action.deadline !== original.replacementAt)
+            throw new Error('Saved Guardian replacement differs from the frozen account');
+        }
         if (cancel) {
           const app = tx.frames.at(-1);
           const expected = guardianCall({ kind: 'cancelProtected', queuedHash: original.queuedHash });
@@ -638,20 +697,16 @@ function pairFrameRpc(
           }, state);
         } else recheckGuardian(review, state);
       }
-      if (
-        state.nonce !== tx.nonce ||
-        state.rotation !== BigInt(f.rotation) ||
-        state.deployed !== !f.deployment ||
-        state.commitment !== (f.deployment ? null : f.currentOwner) ||
-        state.validator !== ZeroAddress
-      )
-        throw new Error('Private frame state changed before resubmission');
       current();
       // A reorg can restore the signing state while the old fee is now too
       // low. Allow reviewed replacement even if the pool rejects these bytes.
       if (ref.sealed && markPending) {
         await markPending();
         current();
+        if (guardianPins && review.action.kind === 'decideRecovery') {
+          recheckGuardian(review, await readRetryState(tx, f, review));
+          current();
+        }
       }
       let accepted;
       try {
@@ -770,7 +825,7 @@ function pairFrameRpc(
             prepared.review,
             signed,
             receipt,
-            readAccount
+            () => readReceiptAccount(prepared.review, receipt)
           ),
       };
     },

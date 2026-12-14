@@ -62,6 +62,29 @@ test('isolated regtest SHRINCS accepts the fixed stateless profile', async () =>
   assert.throws(() => captureNativeSentryInput(JSON.stringify({ version: 1, kind: 'sentry', job: { ...job, counter: 0 } })));
 });
 
+test('only the isolated Guardian job spends the reserved zkSYS slot on its expected key', async () => {
+  const secretKey = createHash('sha384').update('Pali mobile Guardian slot vector').digest('hex');
+  const domain = 'private-zksys';
+  const { publicKey } = await execute<{ publicKey: string }>({
+    type: 'deriveRegtestShrincsPayment', secretKey, domain,
+  });
+  const digest = '45'.repeat(32);
+  const job = {
+    type: 'signGuardianFrame', secretKey, digest, reservedSlot: 0, expectedPublicKey: publicKey,
+  } as const;
+  const run = nativeSentryCryptoFixture({ ready: async () => undefined, isolated: () => execute });
+  const { signature } = await run<{ signature: string }>(job, () => undefined);
+  assert.match(signature, /^fe[0-9a-f]{1094}$/);
+  const verify = { type: 'verifyRegtestShrincsPayment', digest, publicKey, signature } as const;
+  assert.deepEqual(await execute({ ...verify, domain }), { verified: true });
+  assert.deepEqual(await execute(verify), { verified: false });
+  await assert.rejects(execute({ ...job, expectedPublicKey: '00'.repeat(48) }));
+  for (const changes of [{ reservedSlot: 1 }, { domain }, { type: 'signRegtestShrincsPayment', domain }])
+    assert.throws(() => captureNativeSentryInput(JSON.stringify({
+      version: 1, kind: 'sentry', job: { ...job, ...changes },
+    })));
+});
+
 test('exact production SDK worker performs real SHAKE key validation, service and management signatures off the caller thread', async () => {
   let ticks = 0;
   const heartbeat = setInterval(() => ticks++, 5);

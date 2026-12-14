@@ -142,6 +142,7 @@ const CreatePasswordImport = lazy(() =>
   }))
 );
 const ManageAccounts = lazy(() => import('pages/Settings/ManageAccounts'));
+const GuardianSettings = lazy(() => import('pages/Settings/GuardianSettings'));
 const SentryKeys = lazy(() => import('pages/Settings/SentryKeys'));
 const SentryOperation = lazy(
   () => import('pages/Transactions/SentryOperation')
@@ -299,6 +300,7 @@ export const Router = () => {
             <Route path="/settings/currency" element={<Currency />} />
             <Route path="/settings/forget-wallet" element={<ForgetWallet />} />
             <Route path="/settings/seed" element={<Phrase />} />
+            <Route path="/settings/guardian" element={<GuardianSettings />} />
             <Route path="/settings/sentry" element={<SentryKeys />} />
             <Route
               path="/settings/manage-accounts"

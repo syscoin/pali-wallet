@@ -1,4 +1,5 @@
 import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
+import { guardianHdSlots, rememberGuardianCreation, takeGuardianCreation, type GuardianOrigin } from '../../../../source/wallet/guardianOrigin.ts';
 import { paymentSuccessorWatch } from './paymentSuccessorWatch.ts';
 import { isP2MRPaymentRegistration, REGTEST_SHRINCS_GENESIS, readPaymentWindowBalance, requiredPaymentWatchRange, scopedPublicShrincsGenesis } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { isMnemonicPaymentAccount, isPendingShrincsAccount } from '../../../../source/wallet/accountRecords.ts';
@@ -178,7 +179,8 @@ import { NativeWalletCatalogue, WalletCatalogueError,
   sentryRootPublicIdentity,
   WALLET_CATALOGUE_KEY,
 } from './walletCatalogue.ts';
-import { getNativeNetwork, legacyEvmWalletEnabled, snapshotNativeNetwork, nativeSigningEnabled } from './networkContext.ts';
+import type { GuardianAccess } from '../../../../source/wallet/guardianHdAccess.ts';
+import { findKnownNativeNetwork, getNativeNetwork, legacyEvmWalletEnabled, snapshotNativeNetwork, nativeSigningEnabled } from './networkContext.ts';
 import { NativeUtxoNetworkConflictError, type NativeAccountRequest, type NativeAccountRuntime, type NativeNetworkRuntime, type NativeNetworkSelectionProof } from './accounts.ts';
 import { decodeStorageValue, encodeStorageValue } from '../storage/json.ts';
 import { NativeTransferError, type NativeTransferDispatchValidation, type NativeReplacementApproval, type NativeTransferRuntime } from './transfers.ts';
@@ -265,6 +267,7 @@ export type KeyringRuntimeDependencies = Readonly<{
   deriveSentryPublicKey?: DeriveSentryPublicKey;
   /** Signing execution is qualified separately from public-key import. */
   runSentryCrypto?: RunSentryCrypto;
+  guardianSlotStore?: import('../../../../source/wallet/utxoCompactSuccessor.ts').UtxoCompactStore;
   compactPaymentStore?: import('../../../../source/wallet/utxoCompactSuccessor.ts').UtxoCompactStore;
   paymentWatchStore?: import('../../../../source/wallet/utxoCompactSuccessor.ts').UtxoCompactStore;
   observeActivity?: (network: NativeNetworkRegistration, expected: EvmObservationRequest, signal: AbortSignal, guard: () => void) => Promise<EvmTransactionObservation>;
@@ -374,6 +377,7 @@ export interface KeyringRuntime extends CustodyRuntime {
   /** Native transfer host only; never exposed directly to a screen. */
   readonly transfers?: NativeTransferRuntime;
   openUtxoSend?(assertCurrent: () => void): Promise<NativeUtxoSend>;
+  openGuardianHd?(lifetime: AbortSignal, assertOwner: () => void, authentication: NativePrivateAuthentication): Promise<GuardianAccess>;
   /** Internal Sentry review and encrypted storage only. */
   getSentryKeyNetwork?(): SentryNetwork | undefined;
   openSentryKeyManagement?(lifetime: AbortSignal, assertCurrent: () => void, authentication: NativePrivateAuthentication): Promise<NativeSentryKeyManagement>;
@@ -441,6 +445,7 @@ export function createKeyringRuntimeFactory(
   return {
     async open(): Promise<KeyringRuntime> {
       await dependencies.ensureCryptoReady();
+      const walletCrypto = globalThis.crypto;
       const storage = await dependencies.openStorage();
       const transferFetch = createBoundedRpcFetch(dependencies.connectionFetch ?? walletFetch);
       const transferReadCapabilities = createRpcReadCapabilitiesOwner();
@@ -1592,7 +1597,8 @@ export function createKeyringRuntimeFactory(
         };
         const createStoredWallet = async (
           phrase: string,
-          captured: number
+          captured: number,
+          origin?: GuardianOrigin
         ) => {
           const guard = () => current(captured);
           if (!credentialVault || !dependencies.credentialPort) throw new KeyringRuntimeError('NOT_READY');
@@ -1666,6 +1672,7 @@ export function createKeyringRuntimeFactory(
           Object.assign(state, stateFor(records));
           await restorePublicView(captured, guard);
           guard();
+          if (origin) await origin(dependencies.guardianSlotStore, fingerprint, guard);
           trezorSessionGeneration = dependencies.trezorSessions?.advanceSessionGeneration() ?? 0;
           } catch (error) {
             if (stagedCredential) await storage.credential.settleCredentialRemoval(async reference => {
@@ -2210,6 +2217,56 @@ export function createKeyringRuntimeFactory(
               }),
             });
             return sentryApprovals;
+          });
+        const openGuardianHd: NonNullable<KeyringRuntime['openGuardianHd']> = (lifetime, assertOwner, authentication) =>
+          runPrivateDomain(async captured => {
+            const run = dependencies.runSentryCrypto;
+            if (!run || !walletCrypto || !authentication || typeof assertOwner !== 'function' ||
+                typeof lifetime?.aborted !== 'boolean' || typeof lifetime.addEventListener !== 'function' ||
+                typeof lifetime.removeEventListener !== 'function') throw new KeyringRuntimeError('NOT_READY');
+            const session = privateDomainSession(captured, assertOwner, authentication);
+            const snapshot = catalogueSnapshot!, selected = selectedAccount();
+            const network = snapshot.networks.find(n => n.id === snapshot.active.networkId);
+            if (selected.type !== 'HDAccount' || selected.slip44 !== 60 || network?.id !== 'zksys' ||
+                !findKnownNativeNetwork(network.id, snapshotNativeNetwork(network)))
+              throw new KeyringRuntimeError('NOT_READY');
+            const ring = keyring, active = state.accounts.HDAccount[selected.index];
+            const check = () => {
+              session.assertCurrent();
+              if (lifetime.aborted || walletCrypto !== globalThis.crypto || selectedAccount() !== selected ||
+                  state.accounts.HDAccount[selected.index] !== active || state.activeNetwork.kind !== sdk.INetworkType.Ethereum ||
+                  state.activeNetwork.chainId !== Number(network.chainId) || state.activeNetwork.url !== network.rpcUrl)
+                throw new KeyringRuntimeError('CANCELLED');
+            };
+            check();
+            // Only indices present in this authenticated vault can be role accounts.
+            const accounts = snapshot.accounts.filter(a => a.type === 'HDAccount').map(({ index, label, address }) => {
+              const account = state.accounts.HDAccount[index];
+              if (!account || checkedAccount(account, index, network.id, snapshot.utxoNetworks).address !== address)
+                throw new KeyringRuntimeError('CANCELLED');
+              return { address, index, label };
+            });
+            const { guardianHdAccess } = await import('../../../../source/wallet/guardianHd.mjs');
+            check();
+            let access: GuardianAccess | undefined;
+            try {
+              await withSoftwareSecret('secret-read', lifetime, check, async secret => {
+                const phrase = await ring.getSeed(secret);
+                check();
+                if (typeof phrase !== 'string' || !ring.isSeedValid(phrase)) throw new KeyringRuntimeError('OPERATION_FAILED');
+                access = await guardianHdAccess({
+                  phrase, index: selected.index, accounts, current: check, run, crypto: walletCrypto,
+                  slotsFor: guardianHdSlots(dependencies.guardianSlotStore, verifiedIdentity?.pairFingerprint, phrase, check),
+                });
+              }, null, null, { authentication, assertCurrent: check });
+              check();
+              if (!access) throw new KeyringRuntimeError('CANCELLED');
+              return access;
+            } catch (error) {
+              access?.close();
+              if (error instanceof KeyringRuntimeError) throw error;
+              throw new KeyringRuntimeError('OPERATION_FAILED');
+            }
           });
         const openSentryKeyManagement: NonNullable<
           KeyringRuntime['openSentryKeyManagement']
@@ -5903,6 +5960,7 @@ export function createKeyringRuntimeFactory(
             catch (error) { revokeGeneration(); return task.then(() => { throw error; }); }
             return task;
           },
+          ...(credentialVault && dependencies.runSentryCrypto ? { openGuardianHd } : {}),
           ...(storage.sentryNodes && dependencies.utxoFetch ? { getSentryKeyNetwork, openSentryNodeManagement } : {}),
           ...(storage.sentryNodes && storage.sentryKeys && dependencies.utxoFetch && typeof dependencies.runSentryCrypto === 'function'
             ? { getSentryKeyNetwork, openSentryApprovals } : {}),
@@ -6081,7 +6139,8 @@ export function createKeyringRuntimeFactory(
               if (!isGeneratedPhraseWordCount(wordCount)) throw new KeyringRuntimeError('INVALID_INPUT');
               const phrase = keyring.createNewSeed(wordCount);
               if (typeof phrase !== 'string' || phrase.split(' ').length !== wordCount || !keyring.isSeedValid(phrase)) throw new Error('UNAVAILABLE');
-              await createStoredWallet(phrase, captured);
+              rememberGuardianCreation(keyring, phrase);
+              await createStoredWallet(phrase, captured, takeGuardianCreation(keyring, phrase, true));
             }),
             importWallet: (phrase) => run(async (captured) => {
               if (typeof phrase !== 'string' || !phrase.isWellFormed() || phrase.length > 4096) throw new KeyringRuntimeError('INVALID_INPUT');

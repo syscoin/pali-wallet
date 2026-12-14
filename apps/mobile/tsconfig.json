@@ -8,6 +8,7 @@
     "target": "ES2022",
     "paths": {
       "react": ["./node_modules/@types/react/index.d.ts"],
+      "react-i18next": ["./node_modules/react-i18next"],
       "@noble/ciphers/aes.js": ["./node_modules/@noble/ciphers/aes.d.ts"],
       "@noble/hashes/*": ["./node_modules/@noble/hashes/*.d.ts"],
       "@sidhujag/sysweb3-keyring": [

@@ -1,3 +1,4 @@
+import { guardianHdSlots } from '../../../source/wallet/guardianOrigin.ts';
 import { isSupportedSyscoinNetwork } from '../../../source/shared/syscoinNetworkPolicy.ts';
 import { testHdKeyExportRuntime } from './fixtures/hdKeyExport.ts';
 import { captureNativePublicSessionRecord, nativePublicRecordDomains, NATIVE_PUBLIC_SESSION_KEY } from '../src/custody/publicSession.ts';
@@ -233,10 +234,20 @@ function memoryDisk(loadSdk?: KeyringRuntimeDependencies['loadSdk'], assertActiv
     async confirmBackup(expected) { assert.equal(expected, fingerprint()); confirmation = expected; },
     async close() { closes++; if(signedUnavailable) throw Error('ambiguous storage'); },
   }); };
-  const factory = createKeyringRuntimeFactory({ isAuthenticationActive: () => false, credentialPort, slhExecution: null, readEvmRetirement: null, ensureCryptoReady: async () => {
+  const guardianRows = new Map<string, string>();
+  const guardianSlotStore: NonNullable<KeyringRuntimeDependencies['guardianSlotStore']> = {
+    async update(id, decide) {
+      const next = decide(guardianRows.get(id));
+      if (next === undefined) return false;
+      guardianRows.set(id, next);
+      return true;
+    },
+  };
+  const factory = createKeyringRuntimeFactory({ guardianSlotStore, isAuthenticationActive: () => false, credentialPort, slhExecution: null, readEvmRetirement: null, ensureCryptoReady: async () => {
     assert.ok(globalThis.crypto.subtle, 'Node supplies real WebCrypto for this control');
   }, openStorage: open, loadSdk, assertActive, connectionFetch, trezorSessions, utxoFetch });
   return {
+    guardianRows, guardianSlotStore, fingerprint,
     credentialPort: storedCredentials,
     holdPublicRead() {
       let entered!: () => void, release!: () => void;
@@ -595,7 +606,8 @@ for (const wordCount of [12, 24] as const) {
         return runtime;
       },
     });
-    const restored = new NativeCustodyAuthority(memoryDisk().factory);
+    const imported = memoryDisk();
+    const restored = new NativeCustodyAuthority(imported.factory);
     const backup = new SeedBackupFlow(original, () => runtime.backup);
     try {
       await original.initialize();
@@ -612,6 +624,12 @@ for (const wordCount of [12, 24] as const) {
       await restored.initialize();
       await restored.importPhrase(presentation.words.join(' '));
       assert.equal(restored.getSnapshot().account?.address, address);
+      const key = { role: 'owner', generation: 0n, rotation: 0n } as const;
+      const slotsFor = (vault: string) =>
+        guardianHdSlots(disk.guardianSlotStore, vault, presentation.words.join(' '), () => {})(0);
+      assert.equal(imported.guardianRows.size, 0);
+      assert.equal(await slotsFor(disk.fingerprint()).guardianNext(undefined, key), 0);
+      assert.equal(await slotsFor(imported.fingerprint()).guardianNext(undefined, key), null);
     } finally {
       backup.dispose();
       await restored.dispose();

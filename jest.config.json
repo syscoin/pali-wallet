@@ -10,6 +10,7 @@
     "<rootDir>/tests/integration/recoveryEnrollment/"
   ],
   "transform": {
+    "^.+\\.mjs$": "babel-jest",
     "^.+\\.(js|jsx|mjs|cjs|ts|tsx)$": [
       "ts-jest",
       {

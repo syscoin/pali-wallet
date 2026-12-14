@@ -493,7 +493,7 @@ private enum CompactSlots {
   }
 
   static func query(_ key: String) throws -> [String: Any] {
-    guard key.range(of: "^((sentry-owner-v1[.](master|leaf)|sys-payment-v1)[.][0-9a-f]{96}|sys-payment-watch-v1[.][0-9a-f]{64})$", options: .regularExpression) != nil
+    guard key.range(of: "^((sentry-owner-v1[.](master|leaf)|sys-payment-v1)[.][0-9a-f]{96}|(sys-payment-watch-v1|pali-frame-v1)[.][0-9a-f]{64})$", options: .regularExpression) != nil
       else { throw SentryException() }
     return [kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "org.pali.sentry-owner-slots.v1." + (try installation()),
@@ -517,6 +517,7 @@ private enum CompactSlots {
     let watch = key.hasPrefix("sys-payment-watch-v1.")
     let format = key.hasPrefix("sys-payment-v1.")
       ? "^sys-compact-utxo-v1:(pending|reserved|retired):[0-9a-f]{64}/[0-9a-f]{64}:[0-9a-f]{64}:[0-9]{1,10}:5220[0-9a-f]{64}$"
+      : key.hasPrefix("pali-frame-v1.") ? "^g1[0-9a-f]{64}([0-7][0-9a-f]{7}[01][0-9a-f]{32})*$"
       : watch ? "^(unowned|[0-9a-f]{96}:5220[0-9a-f]{64})$"
       : "^(initial|active|retired|used|[0-9a-f]{96})$"
     guard next.range(of: format, options: .regularExpression) != nil

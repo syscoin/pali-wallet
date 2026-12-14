@@ -35,6 +35,7 @@ export const isContextSensitiveWalletRoute = (pathname: string): boolean => {
   return (
     pathname === '/home' ||
     pathname === '/receive' ||
+    pathname === '/settings/guardian' ||
     pathname === '/faucet' ||
     pathname === '/settings/advanced' ||
     /^\/settings\/networks\/(?:edit|custom-rpc)$/.test(pathname) ||

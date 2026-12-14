@@ -4,6 +4,7 @@ import type { SentryCryptoJob } from '../../wallet/sentryCryptoJobs';
 
 self.onmessage = async (event: MessageEvent<{ job: SentryCryptoJob }>) => {
   try {
+    if (event.data.job.type === 'signGuardianFrame') throw new Error();
     const result = await executeSentryCryptoJob(
       event.data.job,
       () => undefined

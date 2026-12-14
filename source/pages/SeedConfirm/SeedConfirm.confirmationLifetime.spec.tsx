@@ -149,7 +149,7 @@ it('requires and accepts actual word confirmation for the initial generated phra
   await screen.findByText('Home');
   expect(mockEmitter).toHaveBeenCalledWith(
     ['wallet', 'createWallet'],
-    ['Synthetic-only-password-729!', FIRST],
+    ['Synthetic-only-password-729!', FIRST, true],
     10000,
     false
   );
@@ -193,7 +193,7 @@ it('requires a new word confirmation after Back and regeneration before allowing
   await screen.findByText('Home');
   expect(mockEmitter).toHaveBeenCalledWith(
     ['wallet', 'createWallet'],
-    ['Synthetic-only-password-729!', SECOND],
+    ['Synthetic-only-password-729!', SECOND, true],
     10000,
     false
   );

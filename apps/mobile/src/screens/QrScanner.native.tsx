@@ -10,7 +10,7 @@ import type { QrScannerProps } from './QrScanner.types';
 import { requestNativeCameraPermission } from '../platform/cameraPermission';
 
 /** Camera ownership and permission are scoped to this explicitly opened scanner. */
-export function QrScanner<T>({ parse, copy, onScan, onClose, showSigningNotice = true }: QrScannerProps<T>) {
+export function QrScanner<T>({ parse, copy, onScan, onFrame, onClose, showSigningNotice = true }: QrScannerProps<T>) {
   const { t } = useNativeTranslation();
   const [permission, setPermission] = useState<PermissionResponse | null>(null);
   const [failure, setFailure] = useState(false);
@@ -78,6 +78,7 @@ export function QrScanner<T>({ parse, copy, onScan, onClose, showSigningNotice =
     cameraOwner.active && !cameraOwner.completed && cameraOwner.enabled && cameraOwner.foreground && AppState.currentState === 'active';
   const scan = ({ data }: { data: string }) => {
     if (!isCurrentCamera()) return;
+    if (onFrame) { onFrame(data); return; }
     let value: T | null;
     try { value = parse(data); } catch { value = null; }
     if (!isCurrentCamera()) return;

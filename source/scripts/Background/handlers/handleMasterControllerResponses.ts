@@ -57,6 +57,7 @@ import {
   captureDappUtxoSubmission,
   transactionApprovalExpired,
 } from './approvalSubmission';
+import { installGuardianControllerPorts } from './guardianControllerPort';
 import { isTrustedExtensionPageSender } from './internalMessageAuthorization';
 import { installLocalPasskeyControllerPorts } from './localPasskeyControllerPort';
 import {
@@ -279,6 +280,7 @@ export const controllerErrorResponse = (
 
 let controllerPortListener: ((port: chrome.runtime.Port) => void) | undefined;
 const controllerPortRetirements = new Set<() => void>();
+let disposeGuardianPorts: (() => void) | undefined;
 let disposeLocalPasskeyPorts: (() => void) | undefined;
 let controllerMessageListener:
   | Parameters<typeof chrome.runtime.onMessage.addListener>[0]
@@ -287,6 +289,10 @@ let controllerMessageListener:
 export const handleMasterControllerResponses = (
   MasterControllerInstance: IMasterController
 ) => {
+  disposeGuardianPorts?.();
+  disposeGuardianPorts = installGuardianControllerPorts(
+    MasterControllerInstance.wallet
+  );
   disposeLocalPasskeyPorts?.();
   disposeLocalPasskeyPorts = installLocalPasskeyControllerPorts((authority) =>
     MasterControllerInstance.wallet.createLocalPasskeyController(authority)

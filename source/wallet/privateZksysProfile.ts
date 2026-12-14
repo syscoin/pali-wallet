@@ -19,10 +19,12 @@ import {
 import { checkPrivateReceipt } from '../../scripts/shrincs-dev/payment-receipt.mjs';
 import { boundedStreamResponseText } from '../shared/boundedHttp.ts';
 
+import { frameJournalCipher } from './frameJournalCipher.ts';
+import { checkedGuardianJob, guardianCustody } from './guardianCustody.mjs';
+import { guardianRolePath } from './guardianRole.mjs';
 import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
-
+import type { GuardianKey, PrivateFrameSlots } from './privateFrameSlots';
 import type { FrameSignerOptions } from './privateFreshCapability';
-import type { PrivateFrameSlots } from './privateFrameSlots';
 import type { RunSentryCrypto } from './sentryCryptoJobs.ts';
 
 const profile = 'shrincs-private-v1',
@@ -49,10 +51,10 @@ export type PrivateWalletHost = {
     password: string,
     options?: FrameSignerOptions
   ) => Promise<Fresh>;
-  frameSlots?: PrivateFrameSlots;
   crypto: Crypto;
   current: () => void;
   fetch: typeof fetch;
+  frameSlots?: PrivateFrameSlots;
   nativePost?: PrivateNativePost;
   run: RunSentryCrypto;
   signal?: AbortSignal;
@@ -115,15 +117,22 @@ async function unlockPortableProfile(
           ),
         ])
       ).slice(2);
-    const owner = async (n: number, frame = false) => {
+    let closed = false;
+    const owner = async (
+      n: number,
+      frame = false,
+      path?: { key: string; salt: string }
+    ) => {
       host.current();
       check(Number.isSafeInteger(n) && n >= 0, 'Invalid key rotation.');
-      const derive = (field: string, len: number) =>
+      const derive = (field: 'owner' | 'salt', len: number) =>
         hkdf(
           sha,
           root,
           profile,
-          (frame ? 'frame/' : '') + field + '/' + n,
+          path
+            ? path[field === 'owner' ? 'key' : 'salt']
+            : (frame ? 'frame/' : '') + field + '/' + n,
           len
         );
       const seed = derive('owner', 48),
@@ -155,6 +164,18 @@ async function unlockPortableProfile(
         salt: hexlify(derive('salt', 32)),
       };
     };
+    const portableKey = ({
+      role,
+      generation,
+      rotation,
+    }: Omit<GuardianKey, 'role'> & {
+      role: GuardianKey['role'] | 'guardian';
+    }) =>
+      owner(
+        0,
+        true,
+        guardianRolePath(BigInt(5757), role, generation, rotation)
+      );
     const birth = await owner(0);
     const sender =
       '0x' +
@@ -162,9 +183,30 @@ async function unlockPortableProfile(
     return {
       backup,
       sender,
-      owner,
+      owner: (n: number) => owner(n),
       frameOwner: (n: number) => owner(n, true),
+      ...guardianCustody({
+        backup,
+        slots: undefined,
+        active() {
+          host.current();
+          check(!closed, 'Private signing session ended.');
+        },
+        opening: portableKey,
+        async sign(job: { index: number | null; key: GuardianKey }) {
+          check(
+            job.index === null,
+            'Restored accounts require stateless signing.'
+          );
+          const review = await checkedGuardianJob(job, portableKey);
+          const signingKey = await portableKey(job.key);
+          host.current();
+          check(!closed, 'Private signing session ended.');
+          return '0x' + (await signingKey.sign(review.signingHash.slice(2)));
+        },
+      }),
       close() {
+        closed = true;
         root.fill(0);
       },
     };
@@ -185,66 +227,15 @@ async function privateFrameCipher(
     sha256(concat([toUtf8Bytes(domain), getBytes('0x' + backup)]))
   );
   const pass = toUtf8Bytes(password);
-  let key: CryptoKey | undefined;
   try {
-    const derived = getBytes(await scrypt(pass, salt, 16384, 8, 1, 32));
-    try {
-      key = await host.crypto.subtle.importKey(
-        'raw',
-        derived as BufferSource,
-        'AES-GCM',
-        false,
-        ['encrypt', 'decrypt']
-      );
-    } finally {
-      derived.fill(0);
-    }
+    return await frameJournalCipher(
+      host,
+      domain,
+      getBytes(await scrypt(pass, salt, 16384, 8, 1, 32))
+    );
   } finally {
     pass.fill(0);
   }
-  function session() {
-    host.current();
-    if (!key) throw Error('Private wallet is locked.');
-    return key;
-  }
-  function algorithm(iv: Uint8Array, identity: string) {
-    return {
-      name: 'AES-GCM',
-      iv: iv as BufferSource,
-      additionalData: toUtf8Bytes(domain + '/' + identity) as BufferSource,
-    };
-  }
-  return {
-    async sealFrame(identity: string, raw: string) {
-      const iv = random(host, 12);
-      const encrypted = await host.crypto.subtle.encrypt(
-        algorithm(iv, identity),
-        session(),
-        getBytes(raw) as BufferSource
-      );
-      session();
-      return hexlify(concat([iv, new Uint8Array(encrypted)]));
-    },
-    async openFrame(identity: string, sealed: string) {
-      const blob = getBytes(sealed);
-      const plain = new Uint8Array(
-        await host.crypto.subtle.decrypt(
-          algorithm(blob.slice(0, 12), identity),
-          session(),
-          blob.slice(12)
-        )
-      );
-      try {
-        session();
-        return hexlify(plain);
-      } finally {
-        plain.fill(0);
-      }
-    },
-    close() {
-      key = undefined;
-    },
-  };
 }
 
 export async function unlockPrivateProfile(
@@ -264,6 +255,7 @@ export async function unlockPrivateProfile(
       live = await host.createFresh(password, {
         backup: backup || undefined,
         slots: host.frameSlots,
+        current: host.current,
       });
       host.current();
       host.signal?.addEventListener('abort', retire, { once: true });
@@ -272,6 +264,8 @@ export async function unlockPrivateProfile(
     const account = retained
       ? {
           backup: retained.backup,
+          guardianOpening: retained.guardianOpening,
+          guardianDevice: retained.guardianDevice,
           owner: (n: number) => retained.owner(n),
           frameOwner: (n: number) => retained.frameOwner(n),
           sender: await retained

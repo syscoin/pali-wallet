@@ -82,7 +82,7 @@ export const SeedConfirm = () => {
       try {
         await controllerEmitter(
           ['wallet', 'createWallet'],
-          [password, createdSeed],
+          [password, createdSeed, true],
           10000,
           false
         );

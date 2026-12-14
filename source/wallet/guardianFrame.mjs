@@ -7,11 +7,14 @@ import {
   isHexString,
 } from 'ethers';
 
+import { recoveryProgress } from './guardianRecoveryState.mjs';
+
 export const guardianAccount = new Interface([
   'function setGuardianPolicy(address recovery,bool requireSpendingKey,bytes32 approvalCommitment,uint64 approvalRotation,uint48 delay,uint128 maxSingleFee)',
   'function queueProtected(bytes32 signingHash)',
   'function cancelProtected(bytes32 queuedHash)',
   'function approveRecovery(bytes32 proposal)',
+  'function decideRecovery(address module,uint256 epoch,bytes32 proposal,uint96 opensAt,bool approve)',
   'function replaceFrozenGuardian(address recovery,uint256 epoch,uint96 deadline)',
   'function rotateBoth(bytes32,bytes32)',
   'function rotateApproval(bytes32)',
@@ -106,19 +109,50 @@ export function guardianCall(input, sender) {
       args = { recovery, epoch, deadline };
       break;
     }
+    case 'decideRecovery': {
+      const module = getAddress(input.module);
+      const { epoch, opensAt, approve } = input;
+      if (
+        module === ZeroAddress || module === sender ||
+        typeof epoch !== 'bigint' || epoch <= 0n || epoch >= 1n << 256n ||
+        typeof opensAt !== 'bigint' || opensAt <= 0n || opensAt >= 1n << 96n ||
+        typeof approve !== 'boolean'
+      ) throw Error('Invalid Guardian decision');
+      args = { module, epoch, proposal: word(input.proposal), opensAt, approve };
+      break;
+    }
     case 'approveRecovery':
       args = { proposal: word(input.proposal) };
       break;
     default:
       throw new Error('Unsupported native account action');
   }
-  if (args.signingHash === ZeroHash || args.queuedHash === ZeroHash || args.proposal === ZeroHash)
+  // A freeze without a proposal still permits retiring the installed module.
+  if (
+    args.signingHash === ZeroHash || args.queuedHash === ZeroHash ||
+    (args.proposal === ZeroHash && args.approve !== false)
+  )
     throw new Error('Empty guardian action');
   return {
     kind,
     ...args,
     data: guardianAccount.encodeFunctionData(kind, Object.values(args)),
   };
+}
+
+export function checkRecoveryDecision(action, state) {
+  const { module, epoch, proposal, opensAt, approve, signer } = action;
+  const { guardian: g, recoveryState: current } = state;
+  const progress = recoveryProgress(state);
+  if (
+    !progress || typeof state.timestamp !== 'bigint' || typeof approve !== 'boolean' ||
+    getAddress(module) !== getAddress(g.recovery) || epoch !== current.epoch ||
+    proposal !== current.proposal || current.consent !== g.recoveryConsent ||
+    (approve
+      ? !progress.approvalOpen || opensAt !== current.approveAt ||
+        !(signer === 'owner' || (signer === 'approver' && g.approvalCommitment !== ZeroHash))
+      : !progress.retirementOpen || opensAt !== current.retireAt || signer !== undefined)
+  ) throw Error('Guardian decision no longer available. Review the frozen account again.');
 }
 
 // Use the chain clock. The next observed block may cross either end of a
@@ -131,6 +165,8 @@ export function recheckGuardian(review, observed) {
       Object.keys(current).some((key) => current[key] !== review.guardian[key]))
   )
     throw new Error('Native account state changed after review');
+  if (review.action.kind === 'decideRecovery')
+    return checkRecoveryDecision(review.action, observed);
   checkGuardianWindow(
     current,
     observed.timestamp,
@@ -138,6 +174,10 @@ export function recheckGuardian(review, observed) {
     review.signingHash
   );
 }
+
+// The account keeps the last digest after expiry. Follow its chain-time check.
+export const guardianReleaseEnd = g => g.readyAt + 7n * 86400n;
+export const guardianPending = (g, now) => g.readyAt !== 0n && now < guardianReleaseEnd(g);
 
 export function checkGuardianWindow(guardian, now, kind, digest) {
   if (kind === 'replaceFrozenGuardian') {
@@ -149,8 +189,7 @@ export function checkGuardianWindow(guardian, now, kind, digest) {
   if (!guardian?.delay || kind === 'approveRecovery') return;
   if (typeof now !== 'bigint' || now < 0n)
     throw new Error('Missing chain timestamp');
-  const pending =
-    guardian.readyAt !== 0n && now < guardian.readyAt + 7n * 86400n;
+  const pending = guardianPending(guardian, now);
   if (kind === 'queueProtected') {
     if (pending) throw new Error('Protected payment already queued');
   } else if (

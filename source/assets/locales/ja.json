@@ -28,6 +28,14 @@
     "scanInvalid": "このQRコードはこのインポートに対応していません。",
     "cameraUnavailable": "カメラを使用できません。手動で入力するか、カメラの権限を確認してください。"
   },
+  "guardianControls": {
+    "details": "検証の詳細",
+    "exit": "Guardian を閉じる",
+    "images": "スクリーンショットを読み込む",
+    "resume": "読み込んだ QR コードを確認",
+    "reset": "最初からやり直す",
+    "previous": "前へ"
+  },
   "secretClipboard": {
     "copyKey": "秘密鍵をコピー",
     "warning": "他のアプリがクリップボードを読み取る可能性があります。この秘密情報は、信頼できるアプリにのみ貼り付けてください。",
@@ -69,6 +77,14 @@
     "contract": "トークンコントラクト",
     "owner": "資産の所有者",
     "nativeValue": "送信するネイティブ通貨"
+  },
+  "guardian": {
+    "title": "Guardian",
+    "description": "Pali のパスワードを入力して、この zkSYS アカウントの保護と復元の設定を確認します。",
+    "open": "Guardian を開く",
+    "unavailable": "Pali で対応する zkSYS アカウントを選び、Guardian を開いてください。",
+    "notReady": "Pali が zkSYS のデプロイを検証できるようになると、Guardian が利用可能になります。",
+    "failed": "Guardian を開けませんでした。ウォレットのパスワードを確認して、もう一度お試しください。"
   },
   "localPasskey": {
     "title": "パスキーでロック解除",
@@ -1706,6 +1722,11 @@
       "title": "設定",
       "securityTitle": "セキュリティとバックアップ",
       "securitySubtitle": "リカバリーフレーズとアカウント秘密鍵",
+      "guardianTitle": "Guardian",
+      "guardianSubtitle": "zkSYS アカウントの管理と復元",
+      "guardianOpen": "Guardian を開く",
+      "guardianUnlock": "続行するには Pali のロックを解除してください。",
+      "guardianError": "Guardian を開けませんでした。Pali のロックを解除して、もう一度お試しください。",
       "activityTitle": "アクティビティをリセット",
       "activitySubtitle": "ローカルのアクティビティとノンスデータを消去",
       "watchBody": "このアカウントには公開アドレスのみがあり、秘密鍵やリカバリーフレーズはありません。管理元のウォレットでバックアップを保管してください。",

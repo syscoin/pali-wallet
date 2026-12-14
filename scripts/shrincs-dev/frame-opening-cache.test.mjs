@@ -3,9 +3,13 @@
 import assert from 'node:assert/strict';
 import { createHash, webcrypto } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
-import { ZeroHash } from 'ethers';
+import { ZeroHash, dataLength } from 'ethers';
+import { bytes, fixture, user } from './eip8141-guardian-recovery-fixture.mjs';
+import { ownerCommitment } from './payment-frame.mjs';
+import { enrollmentChallenge } from '../../source/wallet/guardianEnrollmentProof.mjs';
 import { privateFreshUri } from '../../apps/mobile/src/crypto/privateFreshPage.generated.ts';
 import { prepareNativeAccountAction } from '../../source/wallet/eip8141NativeAccount.mjs';
+import { packGuardian } from '../../source/wallet/guardianCustody.mjs';
 import { privateFrameAccountProfile } from '../../source/wallet/eip8141PrivateRpc.mjs';
 
 const html = Buffer.from(privateFreshUri.split(',')[1], 'base64').toString();
@@ -142,6 +146,35 @@ assert.deepEqual(
   'evicted opening is re-derived identically'
 );
 assert.equal(await count(), 6);
+
+const roleOpening = (role) =>
+  request({
+    op: 'guardianOpening',
+    key: packGuardian({ role, generation: 0n, rotation: 0n }),
+  });
+const owner = await roleOpening('owner');
+const approver = await roleOpening('approver');
+assert.notEqual(owner.publicKey, birth.publicKey);
+assert.notEqual(owner.publicKey, approver.publicKey);
+assert.deepEqual(await roleOpening('owner'), owner);
+
+// This must pass in the shipped WebView, even if only a worker dependency changed.
+const { pair } = fixture({ approval: ZeroHash, installed: false, requireKey: false });
+const state = await pair.client.readAccount(user.address);
+const key = { role: 'approver', generation: 0n, rotation: state.nonce };
+const target = await request({ op: 'guardianOpening', key: packGuardian(key) });
+const identity = { ...user, pinnedRecovery: pair.recovery };
+const enrollment = enrollmentChallenge(identity, state, {
+  kind: 'setGuardianPolicy', recovery: pair.recovery, requireSpendingKey: true,
+  approver: target, approvalRotation: key.rotation, delay: 3600n, maxSingleFee: 1_000_000_000_000n,
+  approvalCommitment: ownerCommitment(user.chainId, key.rotation, target.salt, target.publicKey),
+}, bytes(22));
+const confirmKey = index => request({
+  op: 'guardianAuthorize', job: packGuardian({ identity, enrollment, key, state, index }),
+});
+await assert.rejects(confirmKey(0), /refused/);
+assert.equal(dataLength(await confirmKey(null)), 5777);
+
 console.log(
   'Native bundle: bounded opening cache, tampered review refusal, and one-use compact signing passed.'
 );

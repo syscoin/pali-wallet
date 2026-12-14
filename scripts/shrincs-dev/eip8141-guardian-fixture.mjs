@@ -23,7 +23,9 @@ import {
 
 const [template, surviving = 'approver', tariff = 'reference'] =
   process.argv.slice(2);
-assert.ok(['approver', 'owner', 'birth', 'replace'].includes(surviving));
+const timed = ['retire-solo', 'retire-dual', 'early-solo', 'early', 'timeout-solo', 'timeout-dual'].includes(surviving);
+const solo = surviving.endsWith('-solo');
+assert.ok(timed || ['approver', 'owner', 'birth', 'replace'].includes(surviving));
 assert.ok(['reference', 'native'].includes(tariff));
 const chainId = 5757n;
 const creationCode = readFileSync(template, 'utf8').trim();
@@ -123,7 +125,7 @@ function keys(role, count, generation = 0n, portable = []) {
   );
 }
 const owners = await keys('owner', 10, 0n, [8]);
-const approvers = await keys('approver', 6, 0n, [0, 4]);
+const approvers = await keys('approver', 6, 0n, timed ? [] : [0, 4]);
 const restored = await keys('owner', 4, 1n);
 const second = await keys('approver', 2, 1n);
 const voters = await keys('guardian', 5);
@@ -184,6 +186,7 @@ async function send(label, keys, i, action, opts = {}) {
     commitment: stateNonce ? openingHash(key, BigInt(i)) : null,
     deployed: stateNonce !== 0n,
     guardian: prior,
+    recoveryState: opts.recoveryState,
     timestamp: time,
     balance: 10n ** 18n,
     ...(tariff === 'native' && { tankCredit: 0n }),
@@ -237,6 +240,14 @@ async function send(label, keys, i, action, opts = {}) {
           readyAt: time + guardian.delay,
         };
         break;
+      case 'decideRecovery':
+        if (action.approve) {
+          guardian = { ...guardian, recoveryConsent: action.proposal };
+          break;
+        }
+        guardian = { ...guardian, ...idle, recovery: ZeroAddress };
+        epoch++;
+        break;
       case 'replaceFrozenGuardian':
         guardian = { ...guardian, ...idle, recovery: action.recovery, replacementAt: 0n };
         epoch++;
@@ -280,13 +291,61 @@ const delay = 48n * 3600n;
 const values = [
   openingHash(restored[0], 0n),
   0n,
-  surviving === 'birth' ? ZeroHash : openingHash(second[0], 0n),
+  solo || surviving === 'birth' ? ZeroHash : openingHash(second[0], 0n),
   0n,
-  2n,
+  timed ? 1n : 2n,
   hexlify(bytes('recovery-salt')),
 ];
+const proposal = keccak256(
+  AbiCoder.defaultAbiCoder().encode(
+    ['uint256', 'address', 'address', ...args],
+    [chainId, accountModule, main.sender, ...values]
+  )
+);
 let stale, releaseAt;
-if (surviving === 'replace') {
+if (timed) {
+  const policy = (key) => solo
+    ? { ...noPolicy, recovery: accountModule }
+    : { ...enable(key, 0n, delay), requireSpendingKey: false };
+  await send('enable-at-birth', owners, 0, policy(approvers[0]));
+  const opensAt = time + guardian.delay;
+  const fallbackAt = opensAt + 60n;
+  const recoveryState = {
+    epoch, proposal, retireAt: opensAt, approveAt: opensAt,
+    fallbackAt, expiresAt: fallbackAt + 3600n, consent: ZeroHash,
+  };
+  guardian = { ...guardian, frozen: true, recoveryEpoch: epoch };
+  await send('vote', voters, 0, manage('vote', values));
+  if (time < opensAt) time = opensAt;
+  const retire = surviving.startsWith('retire');
+  const timeout = surviving.startsWith('timeout');
+  if (timeout) {
+    // This failed application consumes a voter nonce, not an owner or approval key.
+    time = fallbackAt - 1n;
+    await send('too-soon', voters, 1, manage('execute', values), { revert: true });
+  } else {
+    const signer = retire ? undefined : solo ? 'owner' : 'approver';
+    await send(retire ? 'retire' : 'early', owners, 1, {
+      kind: 'decideRecovery', module: accountModule, epoch, proposal, opensAt,
+      approve: !retire, signer,
+    }, { recoveryState, signatureRole: signer, ...(!solo && pair(0)) });
+  }
+  if (!retire) {
+    guardian = solo ? { ...blank } : { ...policy(second[0]), ...idle };
+    epoch++;
+    await send('recover', voters, timeout ? 2 : 1, manage('execute', values));
+  }
+  const spending = retire ? owners : restored;
+  const index = retire ? 2 : 0;
+  if (solo) {
+    await send('ordinary-again', spending, index, pay(11n));
+  } else {
+    const approval = retire ? pair(1) : { pair: second };
+    await send('queue', spending, index, queued(pay(11n), spending[index + 2]), approval);
+    time = guardian.readyAt;
+    await send('release', spending, index + 1, pay(11n), approval);
+  }
+} else if (surviving === 'replace') {
   const replacement = getAddress('0xaaaa000000000000000000000000000000000089');
   await send('enable-at-birth', owners, 0, enable(approvers[0], 0n, delay));
   await send('queue-payment', owners, 1, queued(pay(29n), owners[3]), pair(0));
@@ -361,12 +420,6 @@ if (surviving === 'replace') {
   await send('freeze', voters, 0, manage('freeze', []));
   time = releaseAt;
   assert.equal(epoch, values[4]);
-  const proposal = keccak256(
-    AbiCoder.defaultAbiCoder().encode(
-      ['uint256', 'address', 'address', ...args],
-      [chainId, accountModule, main.sender, ...values]
-    )
-  );
   await send('vote', voters, 1, manage('vote', values));
   time += 59n;
   await send('missing-consent', voters, 2, manage('execute', values), {
@@ -409,6 +462,7 @@ process.stdout.write(
       accountModule,
       creationCodeHash: profile.creationCodeHash,
       restoredOwner: values[0],
+      ...(timed && { proposal, proposalValues: values }),
       stale,
       releaseAt,
       transactions,

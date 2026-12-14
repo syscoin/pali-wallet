@@ -217,6 +217,7 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
 
     // Settings routes
     if (path.startsWith('/settings')) {
+      if (path === '/settings/guardian') return t('guardian.title');
       if (path === '/settings/sentry') return t('sentry.sentryOperators');
       if (path === '/settings/about')
         return t('generalMenu.infoHelp').toUpperCase();
@@ -373,9 +374,11 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
   // or reappear after reconnection without fresh authentication.
   const pageContent =
     (isContextChanging || connectionUnavailable) &&
-    normalizeWalletPathname(location.pathname) === '/receive' ? (
-      // A visible QR code can be used without clicking. Hide the old address
-      // as well as disabling controls until the account/network is confirmed.
+    ['/receive', '/settings/guardian'].includes(
+      normalizeWalletPathname(location.pathname)
+    ) ? (
+      // A visible QR code can be used without clicking. Unmount it until
+      // the account and network are confirmed.
       <p role="status">{message || t('buttons.loading')}</p>
     ) : connectionUnavailable &&
       SECRET_VIEW_ROUTES.has(normalizeWalletPathname(location.pathname)) ? (

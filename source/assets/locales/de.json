@@ -28,6 +28,14 @@
     "scanInvalid": "Dieser QR-Code passt nicht zu diesem Import.",
     "cameraUnavailable": "Kamera nicht verfügbar. Gib den Wert manuell ein oder überprüfe die Kameraberechtigungen."
   },
+  "guardianControls": {
+    "details": "Prüfdetails",
+    "exit": "Guardian schließen",
+    "images": "Screenshots importieren",
+    "resume": "Importierten QR-Code prüfen",
+    "reset": "Neu beginnen",
+    "previous": "Zurück"
+  },
   "secretClipboard": {
     "copyKey": "Privaten Schlüssel kopieren",
     "warning": "Andere Apps können Ihre Zwischenablage lesen. Fügen Sie dieses Geheimnis nur in eine App ein, der Sie vertrauen.",
@@ -69,6 +77,14 @@
     "contract": "Token-Vertrag",
     "owner": "Asset-Eigentümer",
     "nativeValue": "Gesendete native Währung"
+  },
+  "guardian": {
+    "title": "Guardian",
+    "description": "Prüfe Schutz und Wiederherstellung für dieses zkSYS-Konto mit deinem Pali-Passwort.",
+    "open": "Guardian öffnen",
+    "unavailable": "Öffne Guardian in Pali mit einem unterstützten zkSYS-Konto.",
+    "notReady": "Guardian ist verfügbar, sobald Pali die zkSYS-Bereitstellung überprüfen kann.",
+    "failed": "Guardian konnte nicht geöffnet werden. Prüfe dein Wallet-Passwort und versuche es erneut."
   },
   "localPasskey": {
     "title": "Mit Passkey entsperren",
@@ -1706,6 +1722,11 @@
       "title": "Einstellungen",
       "securityTitle": "Sicherheit und Backups",
       "securitySubtitle": "Wiederherstellungsphrase und privater Kontoschlüssel",
+      "guardianTitle": "Guardian",
+      "guardianSubtitle": "zkSYS-Konto und Wiederherstellung verwalten",
+      "guardianOpen": "Guardian öffnen",
+      "guardianUnlock": "Entsperre Pali, um fortzufahren.",
+      "guardianError": "Guardian konnte nicht geöffnet werden. Entsperre Pali und versuche es erneut.",
       "activityTitle": "Aktivität zurücksetzen",
       "activitySubtitle": "Lokale Aktivitäten und Nonce-Daten löschen",
       "watchBody": "Dieses Konto enthält eine öffentliche Adresse, keinen privaten Schlüssel und keine Wiederherstellungsphrase. Bewahre die Sicherungen in der Wallet auf, die das Konto kontrolliert.",

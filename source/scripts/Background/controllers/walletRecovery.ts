@@ -35,6 +35,7 @@ import {
   prepareExtensionAccountRecovery,
   recoveryAccountGroups,
 } from './walletRecoveryAccounts';
+import type { GuardianOrigin } from '../../../wallet/guardianOrigin';
 
 export type WalletRecoveryContext = {
   getState: () => Pick<RootState, 'vault'>;
@@ -53,7 +54,11 @@ type RecoveryHost = {
     assertCurrent: () => void
   ) => Promise<void>;
   authenticationMutex: AsyncMutex;
-  createWalletExclusive: (password: string, phrase: string) => Promise<void>;
+  createWalletExclusive: (
+    password: string,
+    phrase: string,
+    origin?: GuardianOrigin
+  ) => Promise<void>;
   isAnyKeyringUnlocked: () => boolean;
   isCreatingWallet: boolean;
   isSeedValid: (phrase: string) => boolean;
@@ -718,7 +723,8 @@ export const runWalletSetup = async (
   token: string | undefined,
   walletStateGeneration: number,
   generation: number,
-  context: WalletRecoveryContext
+  context: WalletRecoveryContext,
+  origin?: GuardianOrigin
 ): Promise<void> => {
   const wallet = controller as unknown as RecoveryHost;
   const ticket = recovery ? tickets.get(controller) : undefined;
@@ -742,7 +748,7 @@ export const runWalletSetup = async (
           'A wallet already exists. Unlock it or explicitly forget it before starting setup.'
         );
       assertCurrent();
-      return wallet.createWalletExclusive(password, phrase);
+      return wallet.createWalletExclusive(password, phrase, origin);
     }
     assertLocked(wallet);
     if (

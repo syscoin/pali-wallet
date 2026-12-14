@@ -5,6 +5,7 @@ import { Interface, getAddress, getBytes, keccak256, toBeHex } from 'ethers';
 
 import { decodeFrameTransaction } from '../../source/wallet/eip8141Frame.mjs';
 import { pairPinnedZksysFrameRpc } from '../../source/wallet/eip8141PrivateRpc.mjs';
+import { implementationCode, pins, proxy } from './eip8141-guardian-recovery-fixture.mjs';
 import { privateRpc, block, genesis, header } from './eip8141-rpc-fixture.mjs';
 import { createFixtureSigner } from './development-signer.mjs';
 
@@ -66,8 +67,12 @@ async function fixture(tag = 182) {
   const called = [];
   const tankCodeReads = [];
   const client = pairPinnedZksysFrameRpc(async (method, params) => {
-    if (method === 'eth_getBlockByNumber' && params[0] === 'latest')
-      return { ...header, baseFeePerGas: '0x3e8' };
+    if (method === 'eth_getBlockByNumber' || method === 'eth_getBlockByHash')
+      return { ...(await mock.request(method, params)), timestamp: '0x64', baseFeePerGas: '0x3e8' };
+    if (method === 'eth_getCode' && params[0].toLowerCase() === pins.implementation)
+      return implementationCode;
+    if (method === 'eth_call' && ['0x0ee9bf14','0x306d77a9'].includes(params[0].data))
+      return toBeHex(0n, 32);
     if (method === 'eth_getCode' && params[0] === tank) {
       assert.deepEqual(params[1], at);
       tankCodeReads.push(params[1]);
@@ -120,7 +125,7 @@ test('zero SYS plus tank credit covers a full zkSYS token Send without reducing 
   assert.equal(tx.frames[2].stateGas, 302940n);
   assert.deepEqual(tx.frames.map(({ mode, executionGas, stateGas }) =>
     ({ mode, executionGas, stateGas })), prepared.review.gasBudgets);
-  // Replayed by the prepaid v33 forward VM and RISC-V guest.
+  // Pin the generated wallet budget. A guest replay is a separate qualification.
   assert.equal(prepared.review.maxGas, 1695729n);
   assert.equal(prepared.review.reservation, 1707599103n);
   const send = tx.frames.at(-1);
@@ -147,7 +152,7 @@ test('5757 defaults reproduce both signed payments at 100 native per gas', async
   review.fees.maxFee = reviewedFeeCap;
   const sign = async (key, maxGas, id) => {
     const prepared = await client.prepare(review);
-    assert.equal(prepared.review.gasBudgets[0].executionGas, 10100n);
+    assert.equal(prepared.review.gasBudgets[0].executionGas, state.deployed ? 30100n : 10100n);
     assert.equal(prepared.review.maxGas, maxGas);
     assert.equal(prepared.review.reservation, 1007n * maxGas);
     const signed = await prepared.authorize({
@@ -159,13 +164,18 @@ test('5757 defaults reproduce both signed payments at 100 native per gas', async
     return prepared.review.nextOwner;
   };
   const commitment = await sign(signer, 1455705n,
-    '0x71ee1f8a6c219796626db3d3055eda646f13d827114de31cd35bb7dba55b781d');
-  Object.assign(state, { deployed: true, nonce: '0x2', rotation: 1n, commitment });
+    '0x63c2c46fa7ba2cb0f07f4721a8c38c65b0eedf520be167c838688ff880a762b4');
+  Object.assign(state, { deployed: true, code: proxy, nonce: '0x2', rotation: 1n, commitment });
   const next = await createFixtureSigner(wasm, Buffer.alloc(48, 196), false, 'zksys');
   review.owner = review.nextOwner;
   review.nextOwner = { publicKey: next.publicKey, salt: Buffer.alloc(32, 196) };
-  await sign(successor, 939624n,
-    '0x3675ea779408a94255acf56933f33d2c17867b63716b102f02074b890daeafb8');
+  // A deployed transfer reserves 20,000 extra execution gas. Even a funded
+  // tank must not override a wallet cap computed for the previous budget.
+  review.fees.maxFee = 959624n * 1000n - 1n;
+  await assert.rejects(client.prepare(review), /fee cap does not fit/);
+  review.fees.maxFee = reviewedFeeCap;
+  await sign(successor, 959624n,
+    '0xec809edba669800b7643692d8788eba484403cf374935e1051ed78e34c54ae30');
 });
 
 test('5757 rejects explicit proof gas below the selected signature cost', async () => {
@@ -220,6 +230,7 @@ test('confirmed Frames report the exact paid asset, not their quote, even on app
     raw: signed.raw,
     accepted: signed.id,
     deployed: true,
+    code: proxy,
     nonce: '0x2',
     rotation: 1n,
     commitment: prepared.review.nextOwner,

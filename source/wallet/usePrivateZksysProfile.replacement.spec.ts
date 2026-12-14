@@ -63,6 +63,7 @@ test.each(['speed-up', 'cancel'] as const)(
       save: jest.fn(),
       coordinate: jest.fn(),
       pendingFrame: jest.fn(),
+      guardianVault: jest.fn(),
       settled: jest.fn(),
       signed: jest.fn(),
     };
@@ -167,6 +168,7 @@ test.each([
       save: jest.fn(),
       coordinate: jest.fn(),
       pendingFrame: jest.fn(),
+      guardianVault: jest.fn(),
       settled: jest.fn(),
       signed: jest.fn(),
     };

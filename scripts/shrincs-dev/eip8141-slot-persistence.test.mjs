@@ -129,3 +129,62 @@ test('reopen preserves available indexes, and explicit restore invalidates even 
   await open().save(backup, true);
   assert.equal(await open().next(backup, 1), null);
 });
+
+test('Guardian reservations stay per-role and old generations never restart', async () => {
+  const { open, store } = journalFixture();
+  const owner = { role: 'owner', generation: 0n, rotation: 0n };
+  const other = { ...owner, role: 'approver' };
+  await open().save(backup, true);
+  const results = await Promise.allSettled([
+    open().consumeGuardian(backup, owner, 0),
+    open().consumeGuardian(backup, owner, 0),
+    open().consumeGuardian(backup, other, 0),
+  ]);
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 2);
+  assert.equal(await open().guardianNext(backup, owner), 1);
+  assert.equal(await open().guardianNext(backup, other), 1);
+  assert.equal(await open().next(backup, 0), 0);
+  await open().consumeGuardian(backup, owner, 1);
+  await open().consumeGuardian(backup, owner, 2);
+  assert.equal(await open().guardianNext(backup, owner), null);
+  const high = { ...owner, rotation: 2n ** 63n + 1n };
+  await open().consumeGuardian(backup, high, 0);
+  const recovered = { ...owner, generation: 1n };
+  assert.equal(await open().guardianNext(backup, recovered), 0);
+  assert.equal(await open().guardianNext(backup, high), 1);
+  await open().observeGuardian(backup, recovered);
+  assert.equal(await open().guardianNext(backup, high), null);
+  await open().consumeGuardian(backup, recovered, 0);
+  await open().observeGuardian(backup, high);
+  await open().observeGuardian(backup, recovered);
+  assert.equal(await open().guardianNext(backup, recovered), 1);
+  await assert.rejects(open().consumeGuardian(backup, high, 1), /slot changed/);
+  assert.equal(await open().guardianNext(backup, high), null);
+  assert.equal(await open().guardianNext(backup, other), 1);
+  await assert.rejects(open().guardianNext(backup, { ...owner, generation: 2n ** 64n }));
+  await assert.rejects(open().guardianNext(backup, { ...owner, role: 'guardian' }));
+  await assert.rejects(privateFrameSlots({
+    ...store, write: async () => { throw Error('write failed'); },
+  }).consumeGuardian(backup, recovered, 1), /write failed/);
+  assert.equal(await open().guardianNext(backup, recovered), 1);
+  await open().save(backup, false);
+  await open().save(backup, true);
+  assert.equal(await open().guardianNext(backup, recovered), null);
+  assert.equal(await open().guardianNext(backup, other), null);
+});
+
+test('existing single-owner journals and malformed counters confer no new role grants', async () => {
+  const { open, store } = journalFixture();
+  const key = { role: 'approver', generation: 0n, rotation: 0n };
+  await open().save(backup, true);
+  await open().consume(backup, 0, 0);
+  const record = JSON.parse(await store.read());
+  record.guardian.approver.next = 4;
+  await store.write(JSON.stringify(record));
+  await assert.rejects(open().guardianNext(backup, key), /Invalid local Guardian/);
+  delete record.guardian;
+  await store.write(JSON.stringify(record));
+  await open().save(backup, true);
+  assert.equal(await open().guardianNext(backup, key), null);
+  assert.equal(await open().next(backup, 0), 1);
+});

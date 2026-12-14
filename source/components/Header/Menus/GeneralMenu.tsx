@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 import { useLocation } from 'react-router-dom';
 
+import { canOpenGuardian } from '../../../shared/guardianPort';
 import slider from 'assets/all_assets/sliderIcon.png';
 import {
   KeySvg,
@@ -45,6 +46,7 @@ export const GeneralMenu: React.FC<IGeneralMenuProps> = ({
   const { navigate } = useUtils();
   // Narrow field selector: avoids re-rendering the menu on every
   // vault/vaultGlobal mutation (balances, polling flags, etc.)
+  const guardianAvailable = useSelector(canOpenGuardian);
   const advancedSettings = useSelector(
     (state: RootState) => state.vaultGlobal.advancedSettings
   );
@@ -222,6 +224,21 @@ export const GeneralMenu: React.FC<IGeneralMenuProps> = ({
                       <span>{t('sentry.sentryOperators')}</span>
                     </button>
                   </Menu.Item>
+
+                  {guardianAvailable && (
+                    <Menu.Item>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSettingsNavigation('/settings/guardian')
+                        }
+                        className={MENU_ACTION_CLASS_NAME}
+                      >
+                        <LockIconSvg className="text-brand-white" />
+                        <span>{t('guardian.title')}</span>
+                      </button>
+                    </Menu.Item>
+                  )}
 
                   <Menu.Item>
                     <li

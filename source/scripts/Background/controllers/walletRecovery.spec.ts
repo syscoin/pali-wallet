@@ -1469,7 +1469,8 @@ describe('explicit seed recovery transaction', () => {
       ).resolves.toBeUndefined();
       expect(wallet.createWalletExclusive).toHaveBeenCalledWith(
         'NewPassword12!',
-        OTHER_PHRASE
+        OTHER_PHRASE,
+        undefined
       );
       expect(mockRecords['sysweb3-vault']).toBe(
         'new authenticated encrypted mnemonic'

@@ -28,6 +28,14 @@
     "scanInvalid": "Ce code QR ne correspond pas à cet import.",
     "cameraUnavailable": "Caméra indisponible. Saisissez la valeur manuellement ou vérifiez les autorisations de la caméra."
   },
+  "guardianControls": {
+    "details": "Détails de vérification",
+    "exit": "Quitter Guardian",
+    "images": "Importer des captures d’écran",
+    "resume": "Vérifier le code QR importé",
+    "reset": "Recommencer",
+    "previous": "Précédent"
+  },
   "secretClipboard": {
     "copyKey": "Copier la clé privée",
     "warning": "D’autres applications peuvent lire votre presse-papiers. Collez ce secret uniquement dans une application de confiance.",
@@ -69,6 +77,14 @@
     "contract": "Contrat du jeton",
     "owner": "Propriétaire de l’actif",
     "nativeValue": "Monnaie native envoyée"
+  },
+  "guardian": {
+    "title": "Guardian",
+    "description": "Utilisez votre mot de passe Pali pour consulter les options de protection et de récupération de ce compte zkSYS.",
+    "open": "Ouvrir Guardian",
+    "unavailable": "Ouvrez Guardian dans Pali avec un compte zkSYS compatible.",
+    "notReady": "Guardian sera disponible dès que Pali pourra vérifier le déploiement de zkSYS.",
+    "failed": "Impossible d’ouvrir Guardian. Vérifiez le mot de passe de votre portefeuille et réessayez."
   },
   "localPasskey": {
     "title": "Déverrouillage par clé d’accès",
@@ -1706,6 +1722,11 @@
       "title": "Réglages",
       "securityTitle": "Sécurité et sauvegardes",
       "securitySubtitle": "Phrase de récupération et clé privée du compte",
+      "guardianTitle": "Guardian",
+      "guardianSubtitle": "Gérer votre compte zkSYS et sa récupération",
+      "guardianOpen": "Ouvrir Guardian",
+      "guardianUnlock": "Déverrouillez Pali pour continuer.",
+      "guardianError": "Impossible d’ouvrir Guardian. Déverrouillez Pali et réessayez.",
       "activityTitle": "Réinitialiser l’activité",
       "activitySubtitle": "Effacer l’activité locale et les données de nonce",
       "watchBody": "Ce compte contient une adresse publique, mais ni sa clé privée ni sa phrase de récupération. Conservez les sauvegardes dans le portefeuille qui contrôle ce compte.",

@@ -32,7 +32,11 @@ Ordinary Activity rows use indexed facts without per-row RPC enrichment. Retaine
 
 UTXO Activity requests at most 20 rows per page and keeps a 100-row navigation window. EVM recent-history storage keeps up to 48 local terminal summaries, 24 indexed candidates and 20 list preferences within 60 KiB. Byte limits can reduce those counts. Older history remains available through a configured explorer.
 
-For an account with guardian recovery, Pali can show policy changes and recovery requests. Alerts cannot approve or cancel recovery. See [Frames and guardian alerts](../../docs/portal/docs/users/frames-and-guardians.md).
+### Guardian on zkSYS
+
+**Public Frame signing is off pending 5757 deployment verification.** For a Pali HD account on built-in zkSYS, **Settings → Guardian** uses a separate Frame address. Ordinary Send and WalletConnect do not sign Frames. Pali can read supported receipts. Legacy Smart Account setup and module installation remain retired.
+
+For qualification, choose a local approval key in **Protect spending** or pair another device by QR. Local HD accounts share a phrase. **Recovery** is optional. Check the [timing and consent rules](../../docs/v33-frame-custody-release.md#recovery) and keep the recovery proposal card. Android and fresh restores sign statelessly. Eligible iOS vaults can reserve compact signatures locally. [Guardian alerts](../../docs/portal/docs/users/frames-and-guardians.md) cannot sign or cancel recovery.
 
 ### Signed transaction recovery
 
@@ -55,8 +59,6 @@ Settings → Security & backups → Auto-lock stores a device-local preference f
 ## Remaining implementation and qualification
 
 Native vault access uses OS device authentication. The extension supports a password and optional local passkey unlock.
-
-Public zkSYS Frame signing is unavailable in Send and WalletConnect. Pali can read supported Frame receipts. The legacy Smart Account setup and module installation methods are retired.
 
 Settings → Activity notifications explicitly enrolls account/network scopes for public movement and guardian-recovery observations, including transactions signed elsewhere. Native local notifications use a separate encrypted public-monitor database and generic lock-screen text; taps revalidate the saved scope after unlock. Foreground polling and OS background tasks share the existing readers and normalized facts. OS scheduling and delivery are best effort, not an instant guardian alarm. Current native build/device qualification is still required; see [notification boundaries](src/notifications/README.md). The Sysnode recovery-email service remains separate.
 

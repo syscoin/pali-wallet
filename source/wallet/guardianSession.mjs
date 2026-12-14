@@ -1,0 +1,410 @@
+import { ZeroAddress, ZeroHash, getAddress, id } from 'ethers';
+import { ownerCommitment } from '../../scripts/shrincs-dev/payment-frame.mjs';
+import { pairPrivateGuardianFrameRpc, recoverSignedFrame } from './eip8141PrivateRpc.mjs';
+import { guardianDeployment } from './guardianDeployment.mjs';
+import { lookupGuardianCard } from './guardianRescue.mjs';
+import { guardianEnrollment } from './guardianEnrollment.mjs';
+import { prepareGuardianDevice } from './guardianDevice.mjs';
+import { matchGuardianRequest, prepareGuardianRequest, guardianReleaseRecord } from './guardianRequest.mjs';
+import { encodeGuardianQr, createGuardianQrReader } from './guardianQr.mjs';
+import { pairGuardianRecovery, recoveryFor } from './guardianRecovery.mjs';
+import { packGuardian, unpackGuardian } from './guardianCustody.mjs';
+
+const chainId = guardianDeployment.chainId;
+const guardianActions = ['deployReplacement', 'freeze', 'vote', 'execute'];
+export const guardianToken = Object.freeze({
+  address: getAddress('0x6ebb170f69d886916d9ee9e585ce39e626cbc35d'), symbol: 'zkSYS', decimals: 18,
+});
+const limits = {
+  deploy: { execution: 120000n, state: 500000n },
+  verify: { execution: 150000n, state: 500000n },
+  rotate: { execution: 128000n, state: 200000n },
+  send: { execution: 400000n, state: 1000000n },
+};
+
+export function guardianFee(state, deploy = false) {
+  return 2n * state.baseFee * (deploy ? 13000000n : 4000000n);
+}
+
+function quote(state, deploy, capped) {
+  const cap = guardianFee(state, deploy);
+  const ceiling = state.guardian.maxSingleFee;
+  const maxFee = capped && ceiling < cap ? ceiling : cap;
+  return {
+    fees: { maxFee, tip: 0n },
+    // Creating the pinned recovery contract uses 8,884,710 state gas.
+    limits: deploy ? { ...limits, send: { execution: 1500000n, state: 9000000n } } : limits,
+  };
+}
+
+// Scope each approval to one open panel and the exact summary presented there.
+// A scanned plan, an alert and a persisted public key cannot authorize a signer.
+export async function guardianSession(host, expectedGenesisHash, current) {
+  const { request, accounts, verify, vault } = host;
+  const pins = { ...guardianDeployment, expectedGenesisHash };
+  const base = pairPrivateGuardianFrameRpc(request, pins);
+  const genesis = base.genesis;
+  const primary = accounts.describe ? await accounts.describe('primary') : (await accounts.list())[0];
+  const active = () => host.current() && current();
+  function check() {
+    if (!active()) throw Error('Open Guardian again to continue.');
+  }
+  const key = (name) => id(['guardian.v1', genesis, primary.address, name].join('/'));
+  async function read(name) {
+    check();
+    const text = await vault.readSealed(key(name));
+    check();
+    return text == null ? undefined : unpackGuardian(text);
+  }
+  async function save(name, value) {
+    check();
+    if (await vault.writeSealed(key(name), packGuardian(value)) !== true)
+      throw Error('Guardian could not save the review.');
+    check();
+  }
+  const identity = (info) => ({ ...info, chainId, genesis });
+  const role = (info, name) => ({ ...identity(info), role: name });
+  const contactContext = { client: base, current: active };
+  const contact = (info = primary) => encodeGuardianQr({ ...contactContext, device: role(info, 'guardian') }, 'contact');
+  function scanContact(done) {
+    return createGuardianQrReader({ ...contactContext, device: role(primary, 'owner') }, 'contact', done);
+  }
+  function scanInvitation(done) {
+    return createGuardianQrReader({ ...contactContext, device: role({}, 'approver') }, 'pair', done);
+  }
+
+  async function open(info = primary, config, approver = 'primary') {
+    check();
+    const { address } = info;
+    const saved = config ?? await read('recovery/' + address);
+    // Removing a guardian advances the epoch. An earlier enrollment must
+    // not reappear as unfinished setup on this device.
+    const state = await base.readAccount(address, undefined, true, undefined, undefined, !!saved);
+    const g = state.guardian;
+    const draft = saved?.epoch === g.recoveryEpoch ? saved : undefined;
+    check();
+    // An installed contact survives a seed-only restore. A draft for a
+    // different module is never the authority for the current guardian.
+    const stored = config ? {
+      ...config,
+      delay: config.delay ?? g.recoveryDelay,
+      window: config.window ?? g.recoveryWindow,
+    } : g.recovery === ZeroAddress ? draft : {
+      guardian: g.singleGuardian, delay: g.recoveryDelay, window: g.recoveryWindow,
+      ...(saved?.guardian === g.singleGuardian && { guardianBirth: saved.guardianBirth }),
+    };
+    const pair = (contact) => pairGuardianRecovery(request, pins, {
+      account: address, guardian: contact.guardian, delay: contact.delay, window: contact.window,
+      guardianBirth: contact.guardianBirth ??
+        (saved?.guardian === contact.guardian ? saved.guardianBirth : undefined),
+    });
+    const recovery = stored && pair(stored);
+    const client = recovery?.client ?? base;
+    async function recoveryPermission(kind, target, details) {
+      check();
+      if (kind === 'replace' && recovery) return recovery.prepare(kind);
+      if (kind === 'enable' && recovery && dual) {
+        if (target.protected === false)
+          return recovery.prepare(kind, { ...target, approvalRotation: 0n, approvalCommitment: ZeroHash });
+        // The companion must derive the post-rotation key locally before scanning the owner’s plan.
+        const { rotation, next } = await (await enrollment()).card('approver');
+        const approvalRotation = rotation + 1n;
+        return recovery.prepare(kind, {
+          ...target, approver: next, approvalRotation,
+          approvalCommitment: ownerCommitment(chainId, approvalRotation, next.salt, next.publicKey),
+        });
+      }
+      if (!guardianActions.includes(kind)) throw Error('Unknown Guardian action.');
+      // A contact always pays and signs with its own enrolled account, even
+      // when the target has a different policy or is frozen.
+      const account = getAddress(target?.account);
+      const { guardian } = await base.readAccount(account);
+      check();
+      return pairGuardianRecovery(request, pins, {
+        account, guardian: address, guardianBirth: info.initialOwner ? info : undefined,
+        guardianClient: client, delay: guardian.recoveryDelay, window: guardian.recoveryWindow,
+      }).prepare(kind, details);
+    }
+    const dual = g.approvalCommitment !== ZeroHash;
+    const local = (name) => ({ account: accounts.get(name), generation: 0n });
+    function enrollment() {
+      const source = approver === 'paired' ? read('pair/' + address) : undefined;
+      return Promise.resolve(source).then(reviewedPair => guardianEnrollment(client, {
+        ...identity(info),
+        owner: info.initialOwner ? local('primary') : undefined,
+        approver: approver === 'paired' ? (reviewedPair && {reviewedPair}) : {
+          ...local(approver), rotation: state.nonce,
+        },
+      }));
+    }
+    function qr(name) {
+      return { client, current: active, device: role(info, name) };
+    }
+    async function showCard(name) {
+      const card = await (await enrollment()).card(name);
+      return {
+        frames: await encodeGuardianQr(qr(name), 'pair', card),
+        commitment: ownerCommitment(chainId, card.rotation, card.current.salt, card.current.publicKey),
+      };
+    }
+    function scanPair(done) {
+      return createGuardianQrReader(qr('owner'), 'pair', done);
+    }
+    const scanEnrollment = done => createGuardianQrReader(qr('approver'), 'enroll', done);
+    async function confirmKey(bytes) {
+      const selected = signer('approver');
+      const proof = await selected.device.enrollment(bytes);
+      return {
+        summary: proof.summary,
+        async confirm() {
+          selected.accept(proof.summary);
+          return proof.confirm();
+        },
+        share: signature => encodeGuardianQr({ ...qr('approver'), enrollment: bytes }, 'confirm', signature),
+      };
+    }
+    async function rememberPair(pair) {
+      await guardianEnrollment(client, { ...identity(info), approver: { reviewedPair: pair } });
+      if (dual && (pair.value.commitment !== g.approvalCommitment ||
+          pair.value.rotation !== g.approvalRotation))
+        throw Error('The approval key differs from the one on this account.');
+      await save('pair/' + address, pair);
+    }
+    function rememberRecovery() {
+      if (!recovery) throw Error('Choose a recovery account.');
+      return save('recovery/' + address, { ...stored, epoch: g.recoveryEpoch });
+    }
+    async function recoveryForPlan(action) {
+      if (action.kind === 'setGuardianPolicy' && action.recovery !== ZeroAddress) {
+        if (!recovery) throw Error('Verify the recovery account first.');
+        return recovery.prepare('enable', action);
+      }
+    }
+
+    // Only a signed transaction is journalled here. The owner's partial proof
+    // is saved separately so a closed QR screen never asks for a second use.
+    function signer(name, actor = client) {
+      const which = name === 'approver' ? approver : 'primary';
+      let approved;
+      const device = accounts.get(which).guardianDevice(actor, {
+        ...role(info, name), generation: 0n, current: active, verify, token: guardianToken,
+        approve: (summary) => approved === summary,
+      });
+      return { device, accept(summary) { approved = summary; } };
+    }
+    const entry = (tag, nonce) => tag + '/' + address + '/' + nonce;
+    async function review(plan, name, permission, { supplied, prior, imported, actor = client } = {}) {
+      const selected = signer(name, actor);
+      const { device } = selected;
+      const queued = plan?.action?.kind === 'queueProtected';
+      let prepared;
+      if (!plan) {
+        prepared = await matchGuardianRequest(actor, device, vault, {
+          importRequest: supplied, recoveryAction: permission,
+        });
+        if (!prepared.summary) return { status: prepared.status };
+      } else {
+        prepared = queued
+          ? await prepareGuardianRequest(actor, plan, device, vault, permission)
+          : await prepareGuardianDevice(actor, plan, device, permission);
+      }
+      check();
+      const { summary, review: approval } = prepared;
+      const { signingHash, nonce } = approval;
+      const two = summary.authorization === 'dual';
+      const { queuedHash } = approval.guardian;
+      if ((prior && (!two || prior.plan !== prepared.plan || prior.queuedHash !== queuedHash ||
+          prior.grant.genesis !== genesis || prior.grant.signingHash !== signingHash)) ||
+          (imported && summary.kind === 'cancelProtected' && imported.summary?.queuedHash !== queuedHash))
+        throw Error('The Guardian request changed. Review it again.');
+      const terms = permission && { action: permission.action, summary: permission.summary };
+      const context = { client: actor, current: active, device, prepared, recoveryAction: permission };
+      const delayed = approval.guardian.queuedHash === signingHash;
+      const kind = delayed ? 'request' : 'plan';
+      const share = () => encodeGuardianQr(context, kind,
+        delayed ? guardianReleaseRecord(prepared) : prepared.plan);
+      const scanGrant = (done) => createGuardianQrReader(context, 'grant', done);
+
+      async function authorize(grant) {
+        check();
+        selected.accept(summary);
+        if (actor === client && ['enable', 'deploy'].includes(terms?.summary.recoveryAction))
+          await rememberRecovery();
+        if (queued && terms) await save('permission/' + summary.release.signingHash, terms);
+        const signed = await prepared.authorize(grant);
+        check();
+        if (two && name === 'owner') {
+          const saved = { plan: prepared.plan, grant: signed, queuedHash, terms };
+          await save(entry('partial', nonce), saved);
+          return partial(saved);
+        }
+        const tx = await prepared.broadcast(signed, async record => {
+          const frame = {
+            signingHash, sender: address, nonce, rotation: approval.rotation,
+            currentOwner: approval.currentOwner, successor: approval.nextOwner,
+            maxFee: approval.maxFee, deployment: approval.factory !== null,
+          };
+          // The first role can belong to another device. Each device durably
+          // consumes its own leaf before signing. This record cannot reissue it.
+          const ref = { genesis, id: record.id, frame };
+          recoverSignedFrame(ref, record.raw, genesis, chainId);
+          await save(entry('signed', ref.id), {
+            ref, raw: record.raw, review: approval, summary,
+            ...(terms && terms.summary.recoveryAction !== 'consent' && { terms }),
+          });
+          await save(entry('attempt', nonce), ref.id);
+          await save('receipt/' + address, ref.id);
+          // An approval device can submit for another account. Keep its receipt separate from local sends.
+          if (address !== primary.address && ['consent', 'approve', 'retire'].includes(summary.recoveryAction))
+            await save('consentReceipt', {
+              address, initCodeHash: info.initCodeHash, id: ref.id, recoveryAction: summary.recoveryAction,
+            });
+        });
+        return { id: tx, lookup, retry };
+      }
+      function partial(saved) {
+        const { grant } = saved;
+        return {
+          share, kind, summary,
+          showGrant: () => encodeGuardianQr(context, 'grant', grant),
+          async second() {
+            const next = await review(prepared.plan, 'approver', permission, { prior: saved, actor });
+            return { ...next, grant };
+          },
+        };
+      }
+      if (prior && name === 'owner') return partial(prior);
+      const proof = prepared.enrollment;
+      let enrollment;
+      if (proof) {
+        const context = { ...qr('owner'), enrollment: proof.bytes };
+        enrollment = approver === 'paired' ? {
+          share: () => encodeGuardianQr(context, 'enroll', proof.bytes),
+          scan: done => createGuardianQrReader(context, 'confirm', done),
+          confirm: proof.confirm,
+        } : {
+          async confirm() {
+            const local = await confirmKey(proof.bytes);
+            await proof.confirm(await local.confirm());
+          },
+        };
+      }
+      return { summary, status: prepared.status, authorize, share, scanGrant, kind, enrollment };
+    }
+    async function prepare(input, permission) {
+      const action = permission?.action ?? input.action;
+      const signer = permission?.action.signer;
+      const deploy = ['deploy', 'deployReplacement'].includes(permission?.summary.recoveryAction);
+      const wait = g.delay > 0n && !g.frozen && action?.kind !== 'cancelProtected';
+      const setup = await enrollment();
+      const plan = await setup.prepare({
+        ...(permission ? { recoveryAction: permission } : input),
+        ...quote(state, deploy, dual && !!signer),
+        ...(wait && { queue: quote(state, false, true) }),
+      });
+      if (plan.action.kind === 'cancelProtected' && plan.action.queuedHash !== g.queuedHash)
+        throw Error('The Guardian request changed. Review it again.');
+      const requested = plan.action.release?.action ?? plan.action;
+      return review(plan, signer ?? 'owner', permission ?? await recoveryForPlan(requested));
+    }
+    // After a rewind, first offer the exact attempt at the restored nonce.
+    // A later attempt must not destroy the preceding authorization.
+    async function receipt(submittedId) {
+      const id = submittedId ?? await read(entry('attempt', state.nonce)) ?? await read('receipt/' + address);
+      if (!id) return;
+      const saved = await read(entry('signed', id));
+      const { ref, raw, review, summary } = saved;
+      if (ref.id !== id || review.sender !== getAddress(address) ||
+          review.initCodeHash !== info.initCodeHash || summary.signingHash !== review.signingHash)
+        throw Error('Saved Guardian transaction does not match this account.');
+      recoverSignedFrame(ref, raw, genesis, chainId);
+      return saved;
+    }
+    async function lookup(submittedId) {
+      const saved = await receipt(submittedId);
+      if (!saved) return;
+      const { ref, review, summary } = saved;
+      const result = await client.lookupSaved(ref, review);
+      check();
+      return { id: ref.id, result, summary };
+    }
+    async function retry(id) {
+      const saved = await receipt();
+      if (!saved || saved.ref.id !== id)
+        throw Error('Review the saved Guardian transaction again.');
+      const { ref, raw, review } = saved;
+      if (await client.lookupSaved(ref, review))
+        throw Error('This transaction is already included.');
+      const { actor, permission } = await restorePermission(saved.terms);
+      if (permission) recoveryFor(actor, review, permission);
+      check();
+      return actor.resubmitExact(ref, raw, check, undefined, review);
+    }
+    // Restore only public terms. Each unlock requires fresh, locally verified permission.
+    async function restorePermission(terms) {
+      if (!terms) return { actor: client };
+      const { action, summary } = terms;
+      const { recoveryAction: kind, recoveryAccount: account } = summary;
+      let actor = client, permission;
+      if (guardianActions.includes(kind)) {
+        permission = await recoveryPermission(kind, { account }, summary);
+      } else if (kind === 'approve' || kind === 'retire') {
+        if (account !== address || recovery?.recovery !== g.recovery || summary.recoveryModule !== g.recovery)
+          throw Error('Verify the recovery account first.');
+        permission = await recovery.prepare(kind, action.details, action.signer);
+      } else {
+        if (!['deploy', 'enable', 'replace'].includes(kind) || account !== address ||
+            (config && recovery?.recovery !== summary.recoveryModule))
+          throw Error('Verify the recovery account first.');
+        // After a restart the active module can still be the old one. Rebuild
+        // the pending pair from its exact saved public review, never from QR.
+        const selected = recovery?.recovery === summary.recoveryModule ? recovery : pair({
+          guardian: summary.recoveryGuardian, delay: summary.recoveryDelay, window: summary.recoveryWindow,
+        });
+        actor = selected.client;
+        permission = await selected.prepare(kind, action);
+      }
+      check();
+      if (permission.sender !== address || packGuardian(permission.action) !== packGuardian(action) ||
+          packGuardian(permission.summary) !== packGuardian(summary))
+        throw Error('Review the recovery configuration again.');
+      return { actor, permission };
+    }
+    // A rewind can expose the owner's saved partial at a nonce where both
+    // keys already signed. Only the identical request should use that receipt.
+    async function submitted(digest) {
+      const id = await read(entry('attempt', state.nonce));
+      return id && (await read(entry('signed', id)))?.review.signingHash === digest;
+    }
+    async function pending(supplied, explicitPermission) {
+      const { actor, permission } = explicitPermission
+        ? { actor: client, permission: explicitPermission }
+        : await restorePermission(await read('permission/' + g.queuedHash));
+      return review(undefined, 'owner', permission, { supplied, actor });
+    }
+    async function resumeGrant() {
+      const prior = await read(entry('partial', state.nonce));
+      if (!prior || await submitted(prior.grant.signingHash)) return;
+      const { actor, permission } = await restorePermission(prior.terms);
+      return review(prior.plan, 'owner', permission, { prior, actor });
+    }
+    function scanTransfer(kind, done, permission) {
+      const { device } = signer('approver');
+      return createGuardianQrReader({ ...qr('approver'), device, recoveryAction: permission }, kind, done);
+    }
+    function importTransfer(record, permission) {
+      if (record.kind === 'request') return review(undefined, 'approver', permission, { supplied: record.value });
+      if (record.kind === 'plan') return review(record.value, 'approver', permission, { imported: record });
+      throw Error('Choose a Guardian transfer.');
+    }
+    return { info, client, state, recovery, stored, approver, prepare, recoveryPermission, rememberRecovery, showCard,
+      scanPair, rememberPair, scanEnrollment, confirmKey, pending, submitted, lookup, retry, scanTransfer, importTransfer, resumeGrant };
+  }
+  async function lookupRecovery(address) {
+    check();
+    const result = await lookupGuardianCard(base, request, address);
+    check();
+    return result;
+  }
+  return { primary, accounts, genesis, base, read, save, open, lookupRecovery, contact, scanContact, scanInvitation };
+}

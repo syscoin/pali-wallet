@@ -26,9 +26,10 @@ jest.mock('hooks/useWalletUpdate', () => ({
 const mockState = {
   vault: {
     activeAccount: { id: 0, type: 'HDAccount' },
-    accounts: { HDAccount: { 0: { address: '0xabc', xpub: 'public' } } },
+    accounts: { HDAccount: { 0: { id: 0, address: '0xabc', xpub: 'public' } } },
     activeNetwork: {
       chainId: 1,
+      slip44: 60,
       kind: 'ethereum',
       url: 'https://rpc.test',
     },
@@ -259,4 +260,37 @@ it('keeps the update badge inside a keyboardable Info and Help action', async ()
   await user.keyboard('{Enter}');
   expect(location.pathname).toBe('/settings/about');
   expect(mockEmitter).not.toHaveBeenCalled();
+});
+
+it('offers Guardian only for an eligible account in the wallet UI', async () => {
+  const original = mockState.vault.activeNetwork;
+  const url = window.location.href;
+  const user = userEvent.setup();
+  try {
+    window.history.replaceState(null, '', '/app.html#/home');
+    const menu = () => (
+      <MemoryRouter initialEntries={['/home']}>
+        <Layout />
+      </MemoryRouter>
+    );
+    const view = render(menu());
+    await user.click(
+      screen.getByRole('button', { name: 'generalMenu.generalOptions' })
+    );
+    const guardian = () =>
+      screen.queryByRole('menuitem', { name: 'guardian.title' });
+    expect(guardian()).toBeNull();
+    mockState.vault.activeNetwork = {
+      ...original,
+      chainId: 5757,
+      url: 'https://rpc-zk.syscoin.org',
+    };
+    view.rerender(menu());
+    await user.click(guardian()!);
+    expect(location.pathname).toBe('/settings/guardian');
+    expect(mockEmitter).not.toHaveBeenCalled();
+  } finally {
+    mockState.vault.activeNetwork = original;
+    window.history.replaceState(null, '', url);
+  }
 });

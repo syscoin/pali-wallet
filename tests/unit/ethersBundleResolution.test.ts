@@ -27,6 +27,14 @@ ${requests
        const cjs${index} = require(${JSON.stringify(request)});`
   )
   .join('\n')}
+import { Transaction } from './source/wallet/utxoCompactDiscovery.ts';
+import { Transaction as separate } from 'bitcoinjs-lib';
+const bitcoin = require('bitcoinjs-lib');
+export const parser = { Transaction, separate, common: bitcoin.Transaction };
+import axios from 'axios';
+const rpc = require('axios');
+const { getChecksumAddress, isValidChecksumAddress, isValidHexAddress } = require('@metamask/utils');
+export const browser = { axios, rpc, getChecksumAddress, isValidChecksumAddress, isValidHexAddress };
 import * as api from 'ethers';
 const sdk = require('@sidhujag/sysweb3-keyring/cjs/ethers-v6');
 const { CustomJsonRpcProvider } = require('@sidhujag/sysweb3-keyring/cjs/providers');
@@ -116,6 +124,12 @@ describe('ethers public browser bundle resolution', () => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pali-ethers-bundle-'));
     const input = path.join(directory, 'entry.js');
     fs.writeFileSync(input, entry);
+    const wallet = path.join(directory, 'source/wallet');
+    fs.mkdirSync(wallet, { recursive: true });
+    fs.writeFileSync(
+      path.join(wallet, 'utxoCompactDiscovery.ts'),
+      "export { Transaction } from 'bitcoinjs-lib';"
+    );
     const compiler = webpack({
       mode: 'production',
       target: ['web', 'es2020'],
@@ -125,6 +139,11 @@ describe('ethers public browser bundle resolution', () => {
         path: path.join(directory, 'output'),
         filename: 'fixture.js',
         library: { type: 'commonjs2' },
+      },
+      module: {
+        rules: common.module.rules.flatMap(({ test, resolve }) =>
+          resolve ? [{ test, resolve }] : []
+        ),
       },
       resolve: {
         ...(common.resolve as webpack.Configuration['resolve']),
@@ -177,6 +196,8 @@ describe('ethers public browser bundle resolution', () => {
       WebSocket,
       AbortController,
       Headers,
+      Request,
+      Response,
       URL,
       TextEncoder,
       TextDecoder,
@@ -211,6 +232,51 @@ describe('ethers public browser bundle resolution', () => {
     expect(
       Object.keys(aliases).some((name) => name.includes('@ethersproject'))
     ).toBe(false);
+  });
+
+  it('shares the SDK transaction parser only for compact history', () => {
+    const { parser } = runtime().api;
+    expect(parser.Transaction).toBe(parser.common);
+    expect(parser.separate).not.toBe(parser.common);
+    const raw =
+      '0100000001' +
+      '00'.repeat(32) +
+      '0000000000ffffffff01e803000000000000225220' +
+      '00'.repeat(32) +
+      '00000000';
+    const tx = parser.Transaction.fromHex(raw);
+    expect(tx.toHex()).toBe(raw);
+    expect(tx.outs[0].value).toBe(BigInt(1000));
+  });
+
+  it('uses one browser Axios entry and an isolated client for wallet reads', async () => {
+    const { api, fetch } = runtime();
+    const { axios, rpc } = api.browser;
+    expect(axios).toBe(rpc);
+    expect(resources).not.toContain(require.resolve('axios'));
+    fetch.mockResolvedValueOnce(new Response('{"ok":true}'));
+    const client = axios.create({ headers: { 'X-Test': 'wallet' } });
+    await expect(
+      client.get('https://example.invalid/read')
+    ).resolves.toMatchObject({
+      data: { ok: true },
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const request = fetch.mock.calls[0][0] as unknown as Request;
+    expect(request.url).toBe('https://example.invalid/read');
+    expect(request.headers.get('X-Test')).toBe('wallet');
+    expect(rpc.defaults.headers['X-Test']).toBeUndefined();
+  });
+
+  it('keeps the SDK memoized address helpers without all of Lodash', () => {
+    const { api } = runtime();
+    const address = '0x' + 'ab'.repeat(20);
+    const checksum = api.browser.getChecksumAddress(address);
+    expect(checksum).toBe('0xABaBaBaBABabABabAbAbABAbABabababaBaBABaB');
+    expect(api.browser.isValidHexAddress(address)).toBe(true);
+    expect(api.browser.isValidChecksumAddress(checksum)).toBe(true);
+    expect(api.browser.isValidChecksumAddress(address)).toBe(false);
+    expect(resources).not.toContain(require.resolve('lodash'));
   });
 
   it('bundles one ESM implementation for imports and installed SDK CommonJS callers', () => {

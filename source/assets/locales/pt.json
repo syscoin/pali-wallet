@@ -28,6 +28,14 @@
     "scanInvalid": "Este código QR não corresponde a esta importação.",
     "cameraUnavailable": "Câmera indisponível. Insira o valor manualmente ou verifique as permissões da câmera."
   },
+  "guardianControls": {
+    "details": "Detalhes da verificação",
+    "exit": "Sair do Guardian",
+    "images": "Importar capturas de tela",
+    "resume": "Conferir o código QR importado",
+    "reset": "Recomeçar",
+    "previous": "Anterior"
+  },
   "secretClipboard": {
     "copyKey": "Copiar chave privada",
     "warning": "Outros aplicativos podem ler a área de transferência. Cole este segredo apenas em um aplicativo confiável.",
@@ -69,6 +77,14 @@
     "contract": "Contrato do token",
     "owner": "Proprietário do ativo",
     "nativeValue": "Moeda nativa enviada"
+  },
+  "guardian": {
+    "title": "Guardian",
+    "description": "Use sua senha da Pali para consultar a proteção e a recuperação desta conta zkSYS.",
+    "open": "Abrir Guardian",
+    "unavailable": "Abra o Guardian na Pali com uma conta zkSYS compatível.",
+    "notReady": "O Guardian estará disponível assim que a Pali puder verificar a implantação do zkSYS.",
+    "failed": "Não foi possível abrir o Guardian. Confira a senha da carteira e tente novamente."
   },
   "localPasskey": {
     "title": "Desbloqueio com chave de acesso",
@@ -1706,6 +1722,11 @@
       "title": "Configurações",
       "securityTitle": "Segurança e backups",
       "securitySubtitle": "Frase de recuperação e chave privada da conta",
+      "guardianTitle": "Guardian",
+      "guardianSubtitle": "Gerencie sua conta zkSYS e a recuperação",
+      "guardianOpen": "Abrir Guardian",
+      "guardianUnlock": "Desbloqueie a Pali para continuar.",
+      "guardianError": "Não foi possível abrir o Guardian. Desbloqueie a Pali e tente novamente.",
       "activityTitle": "Redefinir atividade",
       "activitySubtitle": "Limpar a atividade local e os dados de nonce",
       "watchBody": "Esta conta contém um endereço público, não a chave privada nem a frase de recuperação. Guarde as cópias de segurança na carteira que controla a conta.",

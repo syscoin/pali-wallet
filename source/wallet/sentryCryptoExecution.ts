@@ -36,10 +36,7 @@ import {
 } from '../shared/sentryOwnerBackup.ts';
 
 import { signP2MRPaymentInWorker } from './p2mrPaymentWasm.ts';
-import {
-  regtestShrincsPaymentInWorker,
-  verifyRegtestShrincsInWorker,
-} from './regtestShrincsPayment.ts';
+import { runShrincsPaymentJob } from './regtestShrincsPayment.ts';
 import type {
   SentryCryptoJob,
   SentryCryptoResult,
@@ -132,6 +129,13 @@ export async function executeSentryCryptoJob<T extends SentryCryptoResult>(
   job: SentryCryptoJob,
   assertCurrent: () => void
 ): Promise<T> {
+  if (
+    job.type === 'deriveRegtestShrincsPayment' ||
+    job.type === 'verifyRegtestShrincsPayment' ||
+    job.type === 'signRegtestShrincsPayment' ||
+    job.type === 'signGuardianFrame'
+  )
+    return runShrincsPaymentJob<T>(job, assertCurrent);
   const check = () => assertSynchronousEvmFeeGuard(assertCurrent);
   const complete = (result: SentryCryptoResult): T => {
     check();
@@ -139,35 +143,6 @@ export async function executeSentryCryptoJob<T extends SentryCryptoResult>(
   };
   check();
   try {
-    if (job.type === 'verifyRegtestShrincsPayment') {
-      return complete({
-        verified: await verifyRegtestShrincsInWorker(
-          job.publicKey,
-          job.digest,
-          job.signature,
-          job.domain
-        ),
-      });
-    }
-    if (job.type === 'deriveRegtestShrincsPayment') {
-      const { publicKey } = await regtestShrincsPaymentInWorker(
-        job.secretKey,
-        undefined,
-        job.domain
-      );
-      return complete({ publicKey });
-    }
-    if (job.type === 'signRegtestShrincsPayment') {
-      const { signature } = await regtestShrincsPaymentInWorker(
-        job.secretKey,
-        job.digest,
-        job.domain,
-        job.reservedSlot,
-        job.expectedPublicKey
-      );
-      if (!signature) throw new Error('Regtest payment signing failed');
-      return complete({ signature });
-    }
     if (job.type === 'signPayment') {
       return complete({
         signature: await signP2MRPaymentInWorker(job.secretKey, job.digest),

@@ -354,7 +354,7 @@ test('native factory explicitly wires one owned transport to all network consume
     '../custody/privateAuthentication.ts': privateAuthentication,
     '../portfolio/scopedPortfolioAssets.ts': { createScopedPortfolioAssetReader: unexpectedFeature },
     '../../../../source/shared/evmFeeGuard': { assertSynchronousEvmFeeGuard },
-    'react-native': { AppState: { currentState: 'active' }, Linking: { openURL: unexpectedFeature } },
+    'react-native': { Platform: { OS: 'android' }, AppState: { currentState: 'active' }, Linking: { openURL: unexpectedFeature } },
     '../crypto/sentryCrypto.native': {
       createNativeSentryCryptoExecutor: (...options: unknown[]) => {
         assert.equal(options.length, 0, 'production chooses its fixed isolated host');
@@ -511,6 +511,8 @@ test('native factory explicitly wires one owned transport to all network consume
   assert.equal(bundle.balanceReader.readBalance, balance.readBalance);
   assert.equal(typeof bundle.balanceReader.readUtxoBalance, 'function');
   assert.equal(typeof captures.factory![0].readUtxoAccount, 'function');
+  assert.equal(typeof captures.factory![0].compactPaymentStore?.update, 'function');
+  assert.equal(captures.factory![0].guardianSlotStore, undefined);
   assert(fillSlhRandom);
   assert.throws(() => fillSlhRandom!(new Uint8Array(16)), /NOT_READY/);
   await captures.factory![0].ensureCryptoReady();

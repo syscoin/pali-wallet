@@ -1,6 +1,15 @@
-import { isAddress } from 'ethers';
+import {
+  hexlify,
+  id as journalId,
+  isAddress,
+  sha256,
+  toUtf8Bytes,
+  toUtf8String,
+} from 'ethers';
 
 import type { OrdinaryApproval } from './ordinaryZksysProfile';
+import type { PrivateWalletAccount } from './privateZksysProfile';
+
 export type PrivateFrameApproval = {
   currentOwner?: string;
   deployment: boolean;
@@ -161,6 +170,57 @@ export function privateReceiptJournal(
   }
   return {
     list,
+    guardianVault(
+      primary: Pick<PrivateWalletAccount, 'sealFrame' | 'openFrame'> &
+        ({ journalId: string } | { backup: string }),
+      current: () => void
+    ) {
+      // Keep opaque Guardian records out of the ordinary activity index. The
+      // storage key also binds the ciphertext to this wallet and exact request.
+      const wallet =
+        'journalId' in primary
+          ? primary.journalId
+          : sha256('0x' + primary.backup);
+      const slot = (key: string) => {
+        current();
+        if (typeof key !== 'string' || !key)
+          throw Error('Invalid Guardian record.');
+        return 'pali.guardian.v1.' + journalId(wallet + '/' + key);
+      };
+      return {
+        async readSealed(key: string) {
+          const k = slot(key);
+          return lock(k, async () => {
+            current();
+            const sealed = await read(k);
+            current();
+            if (sealed === null) return null;
+            const plain = await primary.openFrame(k, sealed);
+            current();
+            return toUtf8String(plain);
+          });
+        },
+        async writeSealed(key: string, text: string) {
+          const k = slot(key);
+          const plain = hexlify(toUtf8Bytes(text));
+          return lock(k, async () => {
+            current();
+            const sealed = await primary.sealFrame(k, plain);
+            current();
+            await write(k, sealed);
+            const saved = await read(k);
+            current();
+            if (
+              saved !== sealed ||
+              (await primary.openFrame(k, saved)) !== plain
+            )
+              throw Error('Guardian record was not saved.');
+            current();
+            return true as const;
+          });
+        },
+      };
+    },
     async signed(ref: PrivateReceiptRef) {
       const key = receiptStorageKey(ref);
       const existing = await read(key);

@@ -83,6 +83,8 @@ module.exports = {
       types: resolve(__dirname, '../../source/types'),
       utils: resolve(__dirname, '../../source/utils'),
       helpers: resolve(__dirname, '../../source/helpers'),
+      // Reuse the SDK's browser transport without pulling in Axios twice.
+      axios$: require.resolve('axios/dist/browser/axios.cjs'),
       ...ethersPublicAliases,
       // Ensure consistent process resolution across all modules
       'process/browser.js': require.resolve('process/browser.js'),
@@ -102,6 +104,25 @@ module.exports = {
   },
   module: {
     rules: [
+      {
+        // Share only the transaction parser. Ledger's ESM address helpers
+        // must keep their own ECC configuration.
+        test: /[\\/]source[\\/]wallet[\\/]utxoCompactDiscovery\.ts$/,
+        resolve: {
+          alias: { 'bitcoinjs-lib$': require.resolve('bitcoinjs-lib') },
+        },
+      },
+      {
+        // This one SDK module only uses memoize. Other Lodash callers keep their
+        // normal resolution, including any future imports of the full API.
+        test: /[\\/]@metamask[\\/]utils[\\/]dist[\\/]hex\.cjs$/,
+        resolve: { alias: { lodash$: require.resolve('lodash/function') } },
+      },
+      {
+        test: /[\\/]wallet[\\/]shrincsProgram\.ts$/,
+        enforce: 'pre',
+        use: join(__dirname, 'loaders/packageShrincs.js'),
+      },
       {
         // Payment key generation and backup import run in the installed MV3
         // worker, where Chrome seals importScripts after initial evaluation.
@@ -423,7 +444,7 @@ module.exports = {
         // The wallet pages and the Ledger host already load these same modules.
         // Share their packaged bytes while each page keeps its own runtime.
         walletPageVendors: {
-          test: /[\\/]node_modules[\\/](?:i18next[\\/]dist[\\/]esm[\\/]i18next\.js|ethers[\\/]lib\.esm[\\/]abi[\\/](?:fragments|interface)\.js)$/,
+          test: /[\\/]node_modules[\\/](?:i18next[\\/]dist[\\/]esm[\\/]i18next\.js$|ethers[\\/]lib\.esm[\\/]abi[\\/])/,
           chunks: (chunk) =>
             ['app', 'external', 'ledgerHost'].includes(chunk.name),
           name: 'wallet-page-vendors',
@@ -452,10 +473,10 @@ module.exports = {
           minChunks: 2,
           enforce: true,
         },
-        // Both UI entrypoints already include these views. Emit their shared
-        // bytes once; keep the worker and lazy hardware entrypoint isolated.
+        // Share TypeScript modules already loaded by both initial UI pages.
+        // The worker and lazy hardware routes keep their own module graphs.
         uiSharedViews: {
-          test: /[\\/]source[\\/](?:components[\\/]|utils[\\/]transactions\.ts$|shared[\\/]evmHistory\.ts$)/,
+          test: /[\\/]source[\\/].*\.tsx?$/,
           chunks(chunk) {
             return (
               chunk.canBeInitial() &&

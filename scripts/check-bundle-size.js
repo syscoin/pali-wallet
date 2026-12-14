@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /* eslint-disable @typescript-eslint/no-var-requires */
 // Run against an unpacked production ZIP: node scripts/check-bundle-size.js <directory>
+const { createHash } = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
@@ -31,11 +32,24 @@ const pageScripts = (name) => {
     ([, source]) => path.join(directory, source.split('?')[0])
   );
 };
+// Missing custody files would make a broken extension look smaller. The
+// preloaded Guardian chunk pins the digest of the on-demand WASM program.
+const guardian = path.join(directory, 'js/guardian-hd.bundle.js');
+const shrincs = fs.readFileSync(path.join(directory, 'assets/shrincs.wasm'));
+if (
+  !WebAssembly.validate(shrincs) ||
+  !fs
+    .readFileSync(guardian, 'utf8')
+    .includes(createHash('sha256').update(shrincs).digest('hex'))
+) {
+  throw new Error('Invalid or mismatched Guardian SHRINCS program');
+}
 const scripts = {
   app: pageScripts('app'),
   external: pageScripts('external'),
   background: [
     path.join(directory, 'js/background.bundle.js'),
+    guardian,
     // This packaged recovery chunk is preloaded when the worker evaluates.
     // Include it in startup cost, even though webpack emits a separate file.
     ...[
