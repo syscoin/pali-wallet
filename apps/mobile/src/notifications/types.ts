@@ -35,7 +35,7 @@ export type NotificationRoute = Readonly<{
 }>;
 export type EnrolledScope = {
   scope: NativeNotificationScope; generation: string; baseline: ActivityNotificationBaseline | null;
-  enrolledAt: number;
+  enrolledAt: number; changeScan?: string;
 };
 export type StoredNotification = {
   id: string; scopeId: string; generation: string; fact: ActivityNotificationFact;

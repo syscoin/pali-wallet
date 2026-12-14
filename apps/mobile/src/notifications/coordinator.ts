@@ -1,4 +1,5 @@
 import { detectActivityNotifications, type ActivityNotificationBaseline, type ActivityNotificationScope } from '../../../../source/shared/activityNotifications.ts';
+import type { CompactHistoryCheckpointStore } from '../../../../source/wallet/utxoCompactDiscovery.ts';
 import type { GuardianRecoveryObservation } from '../../../../source/utils/smartAccount/guardianStatus.ts';
 import type { NativeNotificationScope, NotificationDelivery, NotificationDocument, NotificationEnableOptions, NotificationRoute, NotificationSnapshot, NotificationStore } from './types.ts';
 import { notificationCapabilities } from './capabilities.ts';
@@ -34,7 +35,7 @@ export class NativeNotificationCoordinator {
     store: NotificationStore; delivery: NotificationDelivery;
     normalize(scope: NativeNotificationScope): NativeNotificationScope;
     factScope(scope: NativeNotificationScope): ActivityNotificationScope;
-    read(scope: NativeNotificationScope, previous: ActivityNotificationBaseline | null, signal: AbortSignal, guard: () => void): Promise<{ transactions: readonly unknown[]; guardianObservation?: GuardianRecoveryObservation; historyReadSucceeded: boolean; historyReadComplete?: boolean }>;
+    read(scope: NativeNotificationScope, previous: ActivityNotificationBaseline | null, signal: AbortSignal, guard: () => void, checkpoint?: CompactHistoryCheckpointStore): Promise<{ transactions: readonly unknown[]; guardianObservation?: GuardianRecoveryObservation; historyReadSucceeded: boolean; historyReadComplete?: boolean }>;
     randomId(): string; now?: () => number;
   };
   constructor(ports: NativeNotificationCoordinator['ports']) { this.ports = ports; }
@@ -285,7 +286,13 @@ export class NativeNotificationCoordinator {
           }, guard);
           if (!admitted) continue;
           guard();
-          const observation = await this.ports.read(admitted.scope, admitted.baseline, local.signal, guard);
+          // Commit scan progress with the baseline, only for this exact enrollment.
+          let changeScan: string | undefined;
+          const observation = await this.ports.read(admitted.scope, admitted.baseline, local.signal, guard, {
+            notificationGeneration: admitted.generation,
+            load: async () => admitted.changeScan,
+            save: async (_, raw) => { changeScan = raw; },
+          });
           guard();
           await this.transact((doc) => {
             const current = doc.scopes.find((scope) => scope.scope.id === entry.scope.id && scope.generation === entry.generation);
@@ -295,6 +302,7 @@ export class NativeNotificationCoordinator {
             const next = detectActivityNotifications({ scope: this.ports.factScope(current.scope), previous: current.baseline,
               ...observation, observedAt: this.now() });
             current.baseline = next.baseline;
+            if (changeScan && current.changeScan === admitted.changeScan) current.changeScan = changeScan;
             for (const fact of next.facts) doc.events.push({ id: this.ports.randomId(), scopeId: current.scope.id,
               generation: current.generation, fact, attempted: false, createdAt: this.now() });
             doc.events = doc.events.slice(-NOTIFICATION_LIMITS.events);

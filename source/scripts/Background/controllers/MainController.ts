@@ -9958,48 +9958,74 @@ class MainController {
       Object.assign(cause instanceof Error ? cause : new Error(String(cause)), {
         transactionNotBroadcast: true,
       });
-    if (saveOptions?.authorizeDapp) {
+    if (saveOptions?.authorizeDapp || saveOptions?.hardwareScope) {
       const {
         authorizeDapp,
         dappApprovalOwner,
         dappNonceApproval,
         expectedContext,
         genericReviewId,
+        hardwareScope,
         submission,
       } = saveOptions;
       if (
         targetAccount ||
         transactionMetadata ||
         saveOptions.nativeReview ||
-        !expectedContext ||
         !genericReviewId ||
-        !dappApprovalOwner ||
-        !dappNonceApproval ||
         submission?.kind !== 'transaction'
       )
         return rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
 
-      const check = () => {
-        assertSynchronousEvmFeeGuard(authorizeDapp);
-        this.assertDappSigner(expectedContext);
-      };
       let owned: ReturnType<typeof consumeGenericEvmFeeReview> | undefined;
       let entered: (() => boolean) | undefined;
       try {
-        owned = consumeGenericEvmFeeReview(
-          this,
-          genericReviewId,
-          expectedContext,
-          check,
-          Math.floor(performance.now()),
-          { kind: 'dapp', request: dappApprovalOwner }
-        );
+        const now = Math.floor(performance.now());
+        if (
+          authorizeDapp &&
+          expectedContext &&
+          dappApprovalOwner &&
+          dappNonceApproval
+        ) {
+          owned = consumeGenericEvmFeeReview(
+            this,
+            genericReviewId,
+            expectedContext,
+            () => {
+              assertSynchronousEvmFeeGuard(authorizeDapp);
+              this.assertDappSigner(expectedContext);
+            },
+            now,
+            { kind: 'dapp', request: dappApprovalOwner }
+          );
+        } else if (
+          hardwareScope &&
+          !authorizeDapp &&
+          !expectedContext &&
+          !dappApprovalOwner &&
+          !dappNonceApproval &&
+          !saveOptions.genericDispatchId
+        ) {
+          const { context, assertCurrent } =
+            this.captureHardwareEvmWallet(hardwareScope);
+          owned = consumeGenericEvmFeeReview(
+            this,
+            genericReviewId,
+            context,
+            assertCurrent,
+            now,
+            { kind: 'wallet' }
+          );
+        } else {
+          return rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
+        }
         const approved = owned.review.transaction;
         const requested = snapshotPreparedEvmTransaction(params);
         if (
           (isLegacy !== undefined && isLegacy !== (approved.type === 0)) ||
-          owned.walletNonce.nonce !== dappNonceApproval.nonce ||
-          owned.walletNonce.source !== dappNonceApproval.source ||
+          (dappNonceApproval &&
+            (owned.walletNonce.nonce !== dappNonceApproval.nonce ||
+              owned.walletNonce.source !== dappNonceApproval.source)) ||
           requested.from.toLowerCase() !== approved.from.toLowerCase() ||
           serializePreparedEvmTransaction(requested) !==
             serializePreparedEvmTransaction(approved)
@@ -11156,10 +11182,7 @@ class MainController {
     }
   }
 
-  public async reviewWalletEvmFee(
-    input: unknown,
-    scope: IWalletNavigationScope
-  ) {
+  private captureHardwareEvmWallet(scope: IWalletNavigationScope) {
     const read = this.captureFreshEvmRead(scope);
     const { activeAccount, accounts } = store.getState().vault;
     const account = accounts[activeAccount.type]?.[activeAccount.id];
@@ -11171,13 +11194,6 @@ class MainController {
       read.network.kind !== INetworkType.Ethereum
     )
       throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-    const request = normalizeDappTransaction(input);
-    if (request.from.toLowerCase() !== account.address.toLowerCase())
-      throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-    const explicit =
-      request.nonce === undefined
-        ? undefined
-        : reviewedExtensionNonce(request.nonce, 'manual');
     const context: IEvmTransactionContext = {
       account: {
         id: activeAccount.id,
@@ -11189,12 +11205,42 @@ class MainController {
       slip44: read.network.slip44,
       sessionGeneration: this.walletSessionGeneration,
     };
+    const assertCurrent = () => {
+      read.assertCurrent();
+      this.assertDappSigner(context);
+    };
+    assertCurrent();
+    return { context, assertCurrent };
+  }
+
+  public async reviewWalletEvmFee(
+    input: unknown,
+    scope: IWalletNavigationScope
+  ) {
+    const { context, assertCurrent } = this.captureHardwareEvmWallet(scope);
+    const request = normalizeDappTransaction(input);
+    if (
+      request.from?.toLowerCase() !== context.account.address.toLowerCase() ||
+      !isAddress(request.to) ||
+      /^0x0{40}$/i.test(request.to) ||
+      request.data !== '0x' ||
+      request.accessList?.length ||
+      !BigInt(request.value ?? 0) ||
+      !request.gasLimit ||
+      !BigInt(request.gasPrice ?? request.maxFeePerGas ?? 0) ||
+      (!request.gasPrice && !request.maxPriorityFeePerGas)
+    )
+      throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
+    const explicit =
+      request.nonce === undefined
+        ? undefined
+        : reviewedExtensionNonce(request.nonce, 'manual');
     return (
       await this.prepareGenericEvmFeeReview(
         request,
         context,
         explicit,
-        read.assertCurrent,
+        assertCurrent,
         { hardwareScope: { ...scope } },
         { kind: 'wallet' }
       )
@@ -11530,7 +11576,7 @@ class MainController {
             scope: JSON.stringify(expected),
             funding: payerDispatch?.funding ?? NATIVE_EVM_FEE_FUNDING,
             fundingProvider: provider,
-            ...(payerDispatch &&
+            ...((payerDispatch || feeAuthority.kind === 'wallet') &&
             (request.gasPrice !== undefined ||
               (request.maxFeePerGas !== undefined &&
                 request.maxPriorityFeePerGas !== undefined))
@@ -11813,7 +11859,7 @@ class MainController {
             ),
           callsMetadata
         );
-        if (feeAuthority.kind === 'dapp') {
+        if (feeAuthority.kind === 'dapp' || feeAuthority.kind === 'wallet') {
           if (submission.kind !== 'transaction' || !walletNonce)
             throw new Error('Reviewed transaction and nonce required');
           for (const target of await getBlacklistTargetsForEvmCallWithContractType(
@@ -11858,7 +11904,7 @@ class MainController {
           try {
             onBroadcast(response.hash);
             await this.sendAndSaveTransaction(response, identity, {
-              clearNavigation: false,
+              clearNavigation: feeAuthority.kind === 'wallet',
               isCurrentContext: () => {
                 try {
                   check();

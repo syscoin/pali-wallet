@@ -546,6 +546,45 @@ function durableFixture(scope: string) {
   };
 }
 
+it('rotates cold alert paths and revalidates queued change while the tip advances', async () => {
+  const f = durableFixture('cold-alert');
+  const paths = Array.from({ length: 130 }, (_, i) => 'd' + i);
+  const rows = Array.from({ length: 66 }, (_, i) => transaction(i + 1));
+  const known = new Map(
+    rows.slice(1).map(({ tx, output }) => [tx.toHex(), output])
+  );
+  for (const { tx } of rows) f.detail(tx);
+  f.history.set(
+    '/api/v2/xpub/d129',
+    rows.map(({ output }) => output.txid)
+  );
+  const observed = new Set<string>();
+  for (let wake = 1; wake <= 10; wake++) {
+    forgetMemory();
+    if (wake === 8) {
+      expect(observed.size).toBe(65);
+      known.set(rows[0]!.tx.toHex(), rows[0]!.output);
+    }
+    const read = createCompactDiscovery(
+      genesis,
+      'tsys',
+      () => paths,
+      f.read,
+      guard,
+      async () => ({ height: 15 + wake, hash: String(wake).padStart(64, '0') }),
+      'alerts',
+      { ...f.store, notificationGeneration: 'a' }
+    );
+    await read.discoverCompactOutputs(async (hex) => known.get(hex) ?? null);
+    for (const address of read.paymentSuccessorAddresses({
+      allowPartial: true,
+    }))
+      observed.add(address);
+    f.setHash(String(wake).padStart(64, '0'));
+  }
+  expect(observed.size).toBe(66);
+});
+
 it('loads the wallet checkpoint even when a transient read ran first after restart', async () => {
   const key = 'ephemeral-before-wallet';
   const f = durableFixture(key);

@@ -225,9 +225,18 @@ it.each([KeyringAccountType.Ledger, KeyringAccountType.Trezor])(
       vault: {
         ...state.vault,
         activeAccount: { id: 0, type },
-        accounts: { [type]: { 0: { address } } },
+        accounts: {
+          [type]: {
+            0: {
+              address,
+              isLedgerWallet: type === KeyringAccountType.Ledger,
+              isTrezorWallet: type === KeyringAccountType.Trezor,
+            },
+          },
+        },
       },
     } as any);
+    f.wallet.smartAccount = { assertExpectedExecutionContext: jest.fn() };
     const assertCurrent = jest.fn();
     f.wallet.captureFreshEvmRead = () => ({
       network: state.vault.activeNetwork,
@@ -242,7 +251,9 @@ it.each([KeyringAccountType.Ledger, KeyringAccountType.Trezor])(
     const input = {
       from: address,
       to: transaction.to,
-      value: '0x0',
+      value: '0x1',
+      gasLimit: '21000',
+      gasPrice: '10',
       data: '0x',
     };
     await expect(

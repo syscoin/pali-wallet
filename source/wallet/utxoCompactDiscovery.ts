@@ -153,8 +153,12 @@ export function createCompactDiscovery(
   checkpoint?: CompactHistoryCheckpointStore,
   history = walletHistory
 ) {
+  const generation = checkpoint?.notificationGeneration;
+  const domain = generation
+    ? 'sys-alert-history-v1:' + generation
+    : 'sys-payment-history-v1';
   const scope = checkpointHash(
-    JSON.stringify(['sys-payment-history-v1', genesis, hrp, scopeKey])
+    JSON.stringify([domain, genesis, hrp, scopeKey])
   );
   // An ephemeral reader must not advance the durable reader before it loads its wallet's checkpoint.
   const index = history(
@@ -420,6 +424,7 @@ export function createCompactDiscovery(
       check();
       index.resumed = true;
       index.seen = new Set(stored.negatives);
+      if (generation) index.deferred = new Set(stored.deferred);
       index.pendingOrigins = new Map(stored.origins);
       // The public candidates still need the actual parent and wallet derivation.
       for (const txid of index.pendingOrigins.keys()) index.seen.delete(txid);
@@ -427,7 +432,7 @@ export function createCompactDiscovery(
         stored.cursors.map(([path, head, next]) => [path, { head, next }])
       );
       index.savedVisits = new Set(
-        stored.tip.hash === tip.hash ? stored.visited : []
+        generation || stored.tip.hash === tip.hash ? stored.visited : []
       );
       index.lastSaved = raw!.slice(0, 64);
     }
@@ -436,18 +441,22 @@ export function createCompactDiscovery(
   }
 
   async function saveProgress(check: () => void) {
-    if (!checkpoint || !index.tip || index.deferred.size) return;
+    if (!checkpoint || !index.tip || (index.deferred.size && !generation))
+      return;
     const origins = new Map(index.pendingOrigins);
     for (const o of index.found.values()) origins.set(o.txid, o.vout);
     const cursors = new Map(index.savedCursors);
     for (const [path, cursor] of index.cursors)
       cursors.set(checkpointHash(path), cursor);
-    const visited = new Set<string>();
+    const visited = new Set<string>(generation ? index.savedVisits : undefined);
     for (const path of index.checked) visited.add(checkpointHash(path));
     const raw = serializeHistoryCheckpoint({
       version: 1,
       scope,
       tip: index.tip,
+      // A cold alert task can resume a partial pass. Uncached markers remain
+      // retryable when the pass ends and never become verified negatives.
+      ...(generation && { deferred: [...index.deferred] }),
       negatives: [...index.seen].filter((txid) => !origins.has(txid)),
       origins: [...origins],
       cursors: [...cursors].map(([path, cursor]) => [
@@ -688,7 +697,11 @@ export function createCompactDiscovery(
         const previouslyChecked = index.checked.size;
         const ordered = new Set([...unfinished, ...earlier]);
         const visited = (txid: string) =>
-          index.seen.has(txid) || index.deferred.has(txid);
+          index.seen.has(txid) ||
+          index.deferred.has(txid) ||
+          // Replaying these consumes its own rotating budget on each wake.
+          // Only verifyMarker can publish addresses from those origins.
+          (generation && index.pendingOrigins.has(txid));
         for (const path of ordered) {
           if (index.checked.has(path)) continue;
           const pathHash = checkpointHash(path);
@@ -820,7 +833,16 @@ export function createCompactDiscovery(
           !index.pendingOrigins.size &&
           Array.from(paths).every((path) => index.checked.has(path));
         complete = passFinished && !index.deferred.size;
-        if (passFinished) {
+        // A cold alert rotation can span several wakes. Saved visits affect
+        // retry order only, never ownership or completion of a wallet sweep.
+        const alertRotation =
+          generation &&
+          Array.from(paths).every(
+            (path) =>
+              index.checked.has(path) ||
+              index.savedVisits.has(checkpointHash(path))
+          );
+        if (passFinished || alertRotation) {
           index.deferred.clear();
           index.checked.clear();
           index.savedVisits.clear();

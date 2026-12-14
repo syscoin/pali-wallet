@@ -71,6 +71,7 @@ function paymentEnrollment() {
   const coordinator = new NativeNotificationCoordinator(ports);
   return { initial, expanded, page, next, coordinator, posted, removed, calls, get document() { return document; },
     background: new NativeNotificationCoordinator(ports),
+    wake: (read: typeof ports.read) => new NativeNotificationCoordinator({ ...ports, read }),
     rows: (fn: typeof read) => { read = fn; },
     reconcile: (...inputs: NativeNotificationScope[]) => coordinator.replaceAccountTypes(['HDAccount'], inputs, () => {}),
   };
@@ -265,6 +266,40 @@ test('P2MR alerts keep direct payments before change discovery and include verif
   const independent = await createNotificationReader(locked)(saved, null, new AbortController().signal, () => {});
   assert.deepEqual(calls, [identifier, page]);
   assert.deepEqual(independent.transactions.map(row => 'txid' in row && row.txid), [txid]);
+
+  // A headless task can start in a new JS runtime on every poll.
+  const h = paymentEnrollment();
+  const wake = (watchStore = store) => h.wake(createNotificationReader(watchStore));
+  calls.length = 0;
+  await h.coordinator.enable([saved], () => {}, { requestPermission: false });
+  await wake().runForeground();
+  assert.deepEqual(calls, [identifier, page]);
+  assert.deepEqual(h.document.events.map(event => event.fact.transactionHash), [txid]);
+  const progress = h.document.scopes[0]!.changeScan!;
+  for (const value of [identifier, page, change, script]) assert(!progress.includes(value));
+  calls.length = 0;
+  await wake().runForeground();
+  assert.deepEqual(calls, [identifier, page, change]);
+  assert.deepEqual(h.document.events.map(event => event.fact.transactionHash), [txid, refund]);
+  assert.equal(h.posted.length, 2);
+  calls.length = 0;
+  await wake(locked).runForeground();
+  assert.deepEqual(calls, [identifier, page]);
+  assert.equal(h.posted.length, 2);
+
+  // Re-enrollment cannot resume a stale or damaged scan.
+  await h.coordinator.disableScope(saved.id);
+  await h.coordinator.enable([saved], () => {}, { requestPermission: false });
+  for (const stale of [progress, 'corrupt']) {
+    h.document.scopes[0]!.changeScan = stale;
+    calls.length = 0;
+    await wake().runForeground();
+    assert.deepEqual(calls, [identifier, page]);
+    assert.notEqual(h.document.scopes[0]!.changeScan, stale);
+  }
+  calls.length = 0;
+  await wake().runForeground();
+  assert.deepEqual(calls, [identifier, page, change]);
 });
 
 test('a network without transaction coverage cannot turn a resolved absent guardian read into success', async t => {

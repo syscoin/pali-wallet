@@ -4,7 +4,7 @@ import { toUtf8Bytes } from 'ethers/utils';
 import { activityNotificationScopeKey, decodeActivityNotificationBaseline, type ActivityNotificationBaseline, type ActivityNotificationScope } from '../../../../source/shared/activityNotifications.ts';
 import { p2mrPaymentNetwork } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { createOwnedUtxoBlockbookRead } from '../../../../source/wallet/utxoBlockbookReads.ts';
-import { createCompactHistoryCache } from '../../../../source/wallet/utxoCompactDiscovery.ts';
+import { createCompactHistoryCache, type CompactHistoryCheckpointStore } from '../../../../source/wallet/utxoCompactDiscovery.ts';
 import { nativePaymentWatchStore } from '../custody/nativeCompactStore.ts';
 import { paymentSuccessorWatch } from '../custody/paymentSuccessorWatch.ts';
 import { createRpcReadCapabilitiesOwner } from '../../../../source/shared/rpcReadCapabilities.ts';
@@ -56,7 +56,7 @@ export function createNotificationReader(watchStore = nativePaymentWatchStore) {
   const capabilities = createRpcReadCapabilitiesOwner();
   const explorer = new ActivityExplorerReader(walletFetch);
   const utxo = createUtxoActivityReader({ fetch: walletFetch, timeoutMs: 10000 });
-  return async (scope: NativeNotificationScope, previous: ActivityNotificationBaseline | null, signal: AbortSignal, guard: () => void) => {
+  return async (scope: NativeNotificationScope, previous: ActivityNotificationBaseline | null, signal: AbortSignal, guard: () => void, compactHistoryCheckpoint?: CompactHistoryCheckpointStore) => {
     guard();
     if (!isEvmScope(scope)) {
       const network = projectUtxoRegistration(scope.network as UtxoRegistration);
@@ -68,7 +68,7 @@ export function createNotificationReader(watchStore = nativePaymentWatchStore) {
           const xpub = scope.identifier!;
           const watch = paymentSuccessorWatch(watchStore, network.genesisHash, xpub, network.addressNetwork.bech32, 'notifications');
           const owned = createOwnedUtxoBlockbookRead({ kind: 'wallet', url: network.endpoint, xpub, address: scope.accountAddress,
-            paymentNetwork, compactHistoryCache }, request, check, (url, init) => {
+            paymentNetwork, compactHistoryCache, compactHistoryCheckpoint }, request, check, (url, init) => {
               if (typeof url !== 'string' || !init) throw new Error('Invalid native Blockbook request');
               return walletFetch(url, init);
             });

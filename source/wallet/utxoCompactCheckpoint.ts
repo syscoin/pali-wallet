@@ -4,6 +4,7 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 /** An installation-local wallet store. Neither the key nor the value grants signing authority. */
 export type CompactHistoryCheckpointStore = Readonly<{
   load(scope: string): Promise<string | undefined>;
+  notificationGeneration?: string;
   save(scope: string, serialized: string): Promise<void>;
   walletInstance?: string;
 }>;
@@ -19,6 +20,7 @@ type Cursor = [pathHash: string, headHash: string, next: number];
 type Origin = [txid: string, vout: number];
 type Checkpoint = {
   cursors: Cursor[];
+  deferred?: string[];
   negatives: string[];
   origins: Origin[];
   scope: string;
@@ -33,8 +35,9 @@ export function serializeHistoryCheckpoint(data: Checkpoint): string {
   const keepPositions = data.origins.length <= 4096;
   const body = JSON.stringify({
     ...data,
+    ...(data.deferred && { deferred: data.deferred.slice(-256) }),
     origins: data.origins.slice(-4096),
-    negatives: data.negatives.slice(-6144),
+    negatives: data.negatives.slice(data.deferred ? -256 : -6144),
     cursors: keepPositions ? data.cursors.slice(-1024) : [],
     visited: keepPositions ? data.visited.slice(-1024) : [],
   });
@@ -69,6 +72,10 @@ export function parseHistoryCheckpoint(
     parsed.scope !== scope ||
     !hash(parsed.tip?.hash) ||
     !uint(parsed.tip.height) ||
+    (parsed.deferred !== undefined &&
+      (!Array.isArray(parsed.deferred) ||
+        parsed.deferred.length > 256 ||
+        !parsed.deferred.every(hash))) ||
     !Array.isArray(parsed.negatives) ||
     parsed.negatives.length > 6144 ||
     !parsed.negatives.every(hash) ||
