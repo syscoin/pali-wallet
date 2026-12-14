@@ -347,14 +347,23 @@ jobs:
           check_slh() {
             (cd android && ./gradlew :pali-wallet-crypto:testDebugUnitTest \
               --tests expo.modules.paliwalletcrypto.PaliSlhLeafOperationTest \
-              --no-daemon --max-workers 2 -PreactNativeArchitectures=arm64-v8a,x86_64 "$@") \
+              --no-daemon --max-workers 2 -PreactNativeArchitectures=arm64-v8a,x86_64) \
               2>&1 | tee "$slh_log"
           }
           if ! check_slh; then
             grep -Fxq "Plugin [id: 'org.gradle.toolchains.foojay-resolver-convention', version: '1.0.0'] was not found in any of the following sources:" "$slh_log" || exit 1
             mv "$slh_log" "$slh_log.foojay"
-            sleep 10
-            check_slh --refresh-dependencies
+            # React Native only uses Foojay to provision JDKs. This runner already has JDK 17.
+            settings=node_modules/@react-native/gradle-plugin/settings.gradle.kts
+            grep -Fq "/$settings' line: 16" "$slh_log.foojay"
+            "${JAVA_HOME:?}/bin/javac" -version | grep -Ex 'javac 17(\.[0-9]+)*'
+            test -f "$settings"
+            test "$(realpath "$settings")" = "$(pwd -P)/$settings"
+            echo "819ba27b5bc1d5db25b8fcb44f0b5361a8946fbba601cd9ca3a8026723719c1e  $settings" | shasum -a 256 -c -
+            tmp=$(mktemp "$settings.XXXXXXXX")
+            grep -Fxv 'plugins { id("org.gradle.toolchains.foojay-resolver-convention").version("1.0.0") }' "$settings" > "$tmp"
+            mv "$tmp" "$settings"
+            check_slh
           fi
           (cd android && ./gradlew :pali-walletconnect-socket:testDebugUnitTest \
             --tests org.syscoin.pali.websocket.SocketRegistryTest \
