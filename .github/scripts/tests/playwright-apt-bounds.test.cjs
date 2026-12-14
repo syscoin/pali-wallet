@@ -16,6 +16,16 @@ const nativeTimeout = spawnSync(
     encoding: 'utf8',
   }
 ).stdout.trim();
+const primary = '/etc/apt/sources.list.d/ubuntu.sources';
+const ubuntu = [
+  '-o',
+  'Dir::Etc::sourcelist=' +
+    (fs.existsSync(primary) && fs.statSync(primary).size
+      ? primary
+      : '/etc/apt/sources.list'),
+  '-o',
+  'Dir::Etc::sourceparts=-',
+];
 const stub = `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
@@ -45,7 +55,9 @@ if (name === 'dpkg-deb') {
   console.log(fields[args[2]]); process.exit(0);
 }
 if (name === 'apt-cache') {
-  if (JSON.stringify(args) !== JSON.stringify(['show','--','fixture=1.0'])) throw Error('Unexpected metadata read');
+  if (JSON.stringify(args) !== JSON.stringify([...${JSON.stringify(
+    ubuntu
+  )},'show','--','fixture=1.0'])) throw Error('Unexpected metadata read');
   console.log('SHA256: '+process.env.APT_TEST_SIGNED_HASH); process.exit(0);
 }
 if (name === 'sha256sum') {
@@ -153,6 +165,7 @@ test('bounds the real metadata command and retains signed SHA256 cache verificat
               '--kill-after=15s',
               '300s',
               'apt-get',
+              ...ubuntu,
               'update',
               '-o',
               'Acquire::http::Timeout=20',
