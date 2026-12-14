@@ -50,11 +50,47 @@ it('keeps unknown, imported, exported, and retired child slots stateless', async
   expect(await slots.recordSuccessor(initial, next, ok)).toBe(false);
   expect(await slots.enroll(next, ok)).toBe(false);
   await slots.recordSuccessor(initial, last, ok);
-  await slots.retire(initial, ok);
+  await slots.retireSigner(initial, ok);
   expect(await slots.reserve(initial, initial, ok)).toBe(false);
   expect(await slots.reserve(initial, last, ok)).toBe(false);
   expect(await slots.enroll(initial, ok)).toBe(false);
   expect(await slots.recordSuccessor(initial, next, ok)).toBe(false);
+});
+
+it.each(['master', 'leaf'])(
+  'requires durable retirement of the %s row',
+  async (row) => {
+    const disk = durableStore();
+    const slots = sentryOwnerSlots({
+      update: (key, decide) =>
+        key.includes('.' + row + '.')
+          ? Promise.resolve(false)
+          : disk.update(key, decide),
+    });
+    await expect(slots.retireSigner(initial, ok)).rejects.toThrow(
+      'Could not retire compact Sentry owner slots'
+    );
+  }
+);
+
+it('only the wallet that chose the rotation nonce can use the fresh slot', async () => {
+  const a = durableStore(),
+    b = durableStore();
+  const creator = sentryOwnerSlots(a),
+    copy = sentryOwnerSlots(b);
+  await creator.retireSigner(initial, ok);
+  await copy.retireSigner(initial, ok);
+  expect(await creator.reserve(initial, initial, ok)).toBe(false);
+  expect(await creator.recordSuccessor(initial, next, ok)).toBe(true);
+  expect(await copy.reserve(initial, next, ok)).toBe(false);
+  expect(await sentryOwnerSlots(a).reserve(initial, next, ok)).toBe(true);
+  expect(await creator.reserve(initial, next, ok)).toBe(false);
+  await creator.recordSuccessor(initial, last, ok);
+  await creator.retireSigner(initial, ok);
+  const after = '44'.repeat(48);
+  expect(await creator.recordSuccessor(initial, after, ok)).toBe(true);
+  expect(await creator.reserve(initial, last, ok)).toBe(false);
+  expect(await creator.reserve(initial, after, ok)).toBe(true);
 });
 
 it('burns a committed reservation even if the session locks before delivery', async () => {

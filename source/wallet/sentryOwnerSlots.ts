@@ -69,9 +69,22 @@ export function sentryOwnerSlots(store: UtxoCompactStore) {
     guard();
     return changed;
   };
-  // The initial public key also identifies the master. Only fresh local creation enrolls it.
-  const active = (old: unknown) =>
-    old === 'initial' || old === 'active' ? old : undefined;
+  // Import/export invalidates every existing child at once. Only a newly
+  // generated local successor can record the replacement binding.
+  const binding = async (master: string, guard: Guard) => {
+    let id: string | undefined;
+    await update(
+      masterRow(master),
+      (old) => {
+        if (old === 'initial' || old === 'active') id = master;
+        else if (typeof old === 'string' && /^[a-f0-9]{96}$/.test(old))
+          id = old;
+        return undefined;
+      },
+      guard
+    );
+    return id;
+  };
   return {
     enroll(master: string, guard: Guard) {
       return update(
@@ -80,23 +93,22 @@ export function sentryOwnerSlots(store: UtxoCompactStore) {
         guard
       );
     },
-    retire(master: string, guard: Guard) {
-      return update(masterRow(master), () => 'retired', guard);
-    },
     async retireSigner(signer: string, guard: Guard) {
       // A loose seed can be either an initial owner or a rotated child.
-      await update(masterRow(signer), () => 'retired', guard);
-      return update(leafRow(signer), () => 'used', guard);
+      const generation = bytesToHex(crypto.getRandomValues(new Uint8Array(48)));
+      if (
+        !(await update(masterRow(signer), () => generation, guard)) ||
+        !(await update(leafRow(signer), () => 'used', guard))
+      )
+        throw new Error('Could not retire compact Sentry owner slots');
+      return true;
     },
     async recordSuccessor(master: string, successor: string, guard: Guard) {
-      if (
-        master === successor ||
-        !(await update(masterRow(master), active, guard))
-      )
-        return false;
+      const id = await binding(master, guard);
+      if (!id || master === successor) return false;
       return update(
         leafRow(successor),
-        (old) => (old === undefined ? master : undefined),
+        (old) => (old === undefined ? id : undefined),
         guard
       );
     },
@@ -107,16 +119,18 @@ export function sentryOwnerSlots(store: UtxoCompactStore) {
           (old) => (old === 'initial' ? 'active' : undefined),
           guard
         );
+      const id = await binding(master, guard);
       if (
+        !id ||
         !(await update(
           leafRow(signer),
-          (old) => (old === master ? 'used' : undefined),
+          (old) => (old === id ? 'used' : undefined),
           guard
         ))
       )
         return false;
       // Order this decision against export, even if it races consumption of the child.
-      return update(masterRow(master), active, guard);
+      return (await binding(master, guard)) === id;
     },
   };
 }

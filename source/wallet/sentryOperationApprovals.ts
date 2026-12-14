@@ -938,9 +938,7 @@ export class SharedSentryOperationApprovals {
         request: bound,
         localSuccessor,
         master:
-          key.ownerMaster &&
-          !key.initialOwnerOpened &&
-          key.scheme === 'shrincs-sha256'
+          key.ownerMaster && key.scheme === 'shrincs-sha256'
             ? key.publicKey
             : undefined,
       };

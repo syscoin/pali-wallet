@@ -574,7 +574,7 @@ await assert.rejects(votes.prepare(voteRequest,origin,scope,lifetime), /bound co
   const { createLocalSentryOwner, retireImportedSentryOwner } = await import('../../../source/wallet/sentryOwnerCustody.ts');
   const { sentryOwnerSlots } = await import('../../../source/wallet/sentryOwnerSlots.ts');
   const { readShrincsOwnerReleaseProfile } = await import('@sidhujag/sysweb3-sentry/p2mr');
-  const rows = new Map();
+  let rows = new Map();
   const store = { async update(key, decide) {
     const value = decide(rows.get(key));
     if (value === undefined) return false;
@@ -658,6 +658,14 @@ await assert.rejects(votes.prepare(voteRequest,origin,scope,lifetime), /bound co
   const second = confirm(await sign(first, 548), 2);
   const third = confirm(await sign(second, 548), 3);
   await retireImportedSentryOwner(saved, journal(), check);
-  await sign(third, 5777);
-  console.log('Canonical owner registration, retry, two reopened rotations and imported-key fallback verified');
+  const originRows = rows;
+  const fourth = confirm(await sign(third, 5777), 4);
+  rows = new Map();
+  await retireImportedSentryOwner(saved, journal(), check);
+  await sign(fourth, 5777);
+  rows = originRows;
+  const fifth = confirm(await sign(fourth, 548), 5);
+  await sign(fifth, 548);
+  await sign(fifth, 5777);
+  console.log('Owner registration, restore, two-wallet rotation and single-use compact successors verified');
 }
