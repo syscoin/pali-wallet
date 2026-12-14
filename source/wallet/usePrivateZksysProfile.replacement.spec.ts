@@ -1,7 +1,10 @@
 /** @jest-environment jsdom */
 import { act, renderHook, waitFor } from '@testing-library/react';
 
-import { lookupPrivateWalletFrame } from './privateFrameSigning';
+import {
+  lookupPrivateWalletFrame,
+  retryPrivateWalletFrame,
+} from './privateFrameSigning';
 import { reviewPrivateFrameReplacement } from './privateNativeFrameProfile';
 import type { PrivateReceiptRef } from './privateReceiptJournal';
 import { usePrivateZksysProfile } from './usePrivateZksysProfile';
@@ -12,6 +15,7 @@ const mockBackup = '33'.repeat(108);
 jest.mock('./privateFrameSigning', () => ({
   privateWalletFrameAddress: async () => mockAddress,
   lookupPrivateWalletFrame: jest.fn(),
+  retryPrivateWalletFrame: jest.fn(),
 }));
 jest.mock('./privateNativeFrameProfile', () => ({
   privateFrameGenesis: (manifest: string) =>
@@ -50,9 +54,11 @@ test.each(['speed-up', 'cancel'] as const)(
       id: earlierId,
       frame: { ...signed.frame!, replaces: undefined },
     };
+    const sealed = { ...signed, sealed: true as const };
+    let latest: PrivateReceiptRef = sealed;
     const storage = {
       legacy: jest.fn(),
-      list: async () => [earlier, signed],
+      list: async () => [earlier, latest],
       read: async () => mockBackup,
       save: jest.fn(),
       coordinate: jest.fn(),
@@ -69,7 +75,15 @@ test.each(['speed-up', 'cancel'] as const)(
     await waitFor(() => expect(state().busy).toBe(false));
     await act(async () => state().unlock(false));
     act(() => state().set('manifest', 'frames'));
-    await waitFor(() => expect(state().canReplace(signed)).toBe(true));
+    await waitFor(() => expect(state().canRetry(sealed)).toBe(true));
+    expect(state().canReplace(sealed)).toBe(false);
+    (retryPrivateWalletFrame as jest.Mock).mockImplementationOnce(async () => {
+      latest = signed;
+      throw Error('underpriced');
+    });
+    await act(async () => state().retry(sealed));
+    expect(state().error).toBe('underpriced');
+    expect(state().canReplace(state().entries[1])).toBe(true);
     expect(state().canRetry(signed)).toBe(true);
     expect(state().canRetry(earlier)).toBe(false);
     expect(state().canReplace(earlier)).toBe(false);

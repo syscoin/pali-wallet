@@ -168,6 +168,23 @@ test('5757 defaults reproduce both signed payments at 100 native per gas', async
     '0x3675ea779408a94255acf56933f33d2c17867b63716b102f02074b890daeafb8');
 });
 
+test('5757 rejects explicit proof gas below the selected signature cost', async () => {
+  const { client, review } = await fixture();
+  for (const signatureBytes of [548, 564, 580, 5777]) {
+    const minimum = signatureBytes === 5777 ? 80100n : 10100n;
+    for (const execution of [0n, minimum - 1n]) {
+      review.limits.proof.execution = execution;
+      await assert.rejects(
+        client.prepare({ ...review, signatureBytes }),
+        /Insufficient zkSYS Frame proof gas/
+      );
+    }
+    review.limits.proof.execution = minimum;
+    const prepared = await client.prepare({ ...review, signatureBytes });
+    assert.equal(prepared.review.gasBudgets[0].executionGas, minimum);
+  }
+});
+
 test('5757 zero-tip defaults price the reserved signature separately from calldata', async () => {
   const { client, review, signer } = await fixture();
   delete review.limits.proof;

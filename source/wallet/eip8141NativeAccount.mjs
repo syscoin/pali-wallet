@@ -214,6 +214,8 @@ export function prepareNativeAccountAction({
     tankProfile && limits.proof === undefined
       ? { execution: proofGas, state: 0n }
       : limits.proof;
+  if (chainId === 5757n && proofLimit.execution < proofGas)
+    throw new Error('Insufficient zkSYS Frame proof gas');
   const claim = concat([sha256(opening.publicKey), ZeroHash]);
   const proofFrame = frame(
     3,

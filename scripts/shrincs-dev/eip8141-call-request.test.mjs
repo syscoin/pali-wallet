@@ -17,6 +17,10 @@ import {
   pairPinnedZksysFrameRpc,
   pairPrivateFrameRpc,
 } from '../../source/wallet/eip8141PrivateRpc.mjs';
+import {
+  localPaymentLock,
+  privateReceiptJournal,
+} from '../../source/wallet/privateReceiptJournal.ts';
 import { normalizeNativeFrameCall } from '../../source/wallet/nativeFrameCallRequest.mjs';
 
 import {
@@ -24,7 +28,12 @@ import {
   frameTransactionId,
 } from '../../source/wallet/eip8141Frame.mjs';
 import { createFixtureSigner } from './development-signer.mjs';
-import { genesis, privateRpc, recipient } from './eip8141-rpc-fixture.mjs';
+import {
+  genesis,
+  header,
+  privateRpc,
+  recipient,
+} from './eip8141-rpc-fixture.mjs';
 
 const manifest = JSON.stringify({
   schema: 'private-native-frame-v1',
@@ -52,7 +61,7 @@ function fixture(changes = {}) {
       return { raw: JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
     },
   };
-  return { account, host, calls, state };
+  return { account, host, calls, state, request };
 }
 
 test('ordinary private Frame Send uses the same chain-bound review as a single app request', async () => {
@@ -204,8 +213,8 @@ test('a saved Frame must match the paired genesis and unlocked owner before any 
   );
 });
 
-test('preview review and submit generate, check and journal the exact Frame before sending', async () => {
-  const { account, host, calls, state } = fixture({ balance: '0x16' });
+test('preview review and submit generate, check and journal the exact Frame before sending', async (t) => {
+  const { account, host, calls, state, request } = fixture({ balance: '0x16' });
   const wasm = await WebAssembly.compile(
     readFileSync(new URL('./private-signer.wasm', import.meta.url))
   );
@@ -226,7 +235,7 @@ test('preview review and submit generate, check and journal the exact Frame befo
     const tx = decodeFrameTransaction(raw);
     state.raw = raw;
     state.accepted = frameTransactionId(tx);
-    return 'synthetic record';
+    return '0x' + '55'.repeat(40);
   };
   host.run = async ({ digest, publicKey, signature }) => ({
     verified: owners[0].verifyProof(
@@ -262,7 +271,7 @@ test('preview review and submit generate, check and journal the exact Frame befo
       review.signingHash === preview.summary.signingHash
   );
   assert.equal(result.id, state.accepted);
-  assert.equal(result.encryptedFrame, 'synthetic record');
+  assert.equal(result.encryptedFrame, '0x' + '55'.repeat(40));
   const tx = decodeFrameTransaction(state.raw);
   assert.equal(tx.chainId, 31337n);
   assert.equal(tx.frames.at(-1).target.toLowerCase(), recipient);
@@ -272,6 +281,62 @@ test('preview review and submit generate, check and journal the exact Frame befo
     calls.filter((call) => call.method === 'eth_sendRawTransaction').length,
     1
   );
+
+  await t.test('reorg and rejected retry permit a fee bump', async () => {
+    const disk = new Map();
+    const receipts = privateReceiptJournal(
+      async () => [...disk.keys()],
+      async (key, value) => disk.set(key, value),
+      async (key) => disk.get(key) ?? null,
+      localPaymentLock()
+    );
+    await receipts.signed(result);
+    await receipts.settled(result);
+    const raw = state.raw;
+    account.openFrame = async () => raw;
+    account.reserveFrame = () => assert.fail('retry reserved a signing slot');
+    const rpc = pairPrivateFrameRpc(async (method, params) => {
+      if (method === 'eth_getRawTransactionByHash') return null;
+      if (method === 'eth_getTransactionCount' && params[1] === 'pending')
+        return state.nonce;
+      return request(method, params);
+    }, genesis);
+    const retry = () =>
+      retryPrivateWalletFrame(host, account, rpc, receipts, result);
+    state.canonical = { ...header, hash: genesis };
+    await assert.rejects(retry(), /block changed/);
+    assert.equal((await receipts.list())[0].sealed, true);
+    delete state.canonical;
+    state.deployed = true;
+    await assert.rejects(retry(), /state changed before resubmission/);
+    assert.equal((await receipts.list())[0].sealed, true);
+    state.deployed = false;
+    state.onSubmit = async (bytes) => {
+      assert.equal(bytes, raw);
+      assert.deepEqual(await receipts.list(), [result]);
+      throw Error('underpriced');
+    };
+    await assert.rejects(retry(), /underpriced/);
+    assert.deepEqual(await receipts.list(), [result]);
+    await assert.rejects(
+      receipts.coordinate(genesis, result.frame, [], async () =>
+        assert.fail()
+      ),
+      /already uses this rotation/
+    );
+    state.balance = '0xffffffffff';
+    const replacement = await preparePrivateFrameReplacement(
+      host,
+      account,
+      rpc,
+      receipts,
+      result,
+      'speed-up',
+      { maxFee: 10000000n, tip: 2n }
+    );
+    assert.deepEqual(replacement.replacement.competingIds, [result.id]);
+    assert.equal(replacement.review.nonce, 0n);
+  });
 });
 
 test('wrong permissions, stale funding and expired requests never reserve a signer', async (t) => {

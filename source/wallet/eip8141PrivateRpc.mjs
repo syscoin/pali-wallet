@@ -387,7 +387,8 @@ function pairFrameRpc(
         { id: word(ref.id, 'transaction ID'), digest: f.signingHash }
       );
     },
-    async resubmitExact(ref, raw, current) {
+    /** @param {() => Promise<void>} [markPending] */
+    async resubmitExact(ref, raw, current, markPending) {
       const tx = recoverSignedFrame(ref, raw, genesis, chainId);
       const f = ref.frame;
       const state = await readAccount(f.sender);
@@ -400,6 +401,12 @@ function pairFrameRpc(
       )
         throw new Error('Private frame state changed before resubmission');
       current();
+      // A reorg can restore the signing state while the old fee is now too
+      // low. Allow reviewed replacement even if the pool rejects these bytes.
+      if (ref.sealed && markPending) {
+        await markPending();
+        current();
+      }
       let accepted;
       try {
         accepted = await request('eth_sendRawTransaction', [raw]);

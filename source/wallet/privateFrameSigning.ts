@@ -3,12 +3,12 @@ import { ZeroHash, dataSlice, getAddress, hexlify } from 'ethers';
 import { ownerCommitment } from '../../scripts/shrincs-dev/payment-frame.mjs';
 
 import { prepareNativeAccountDeployment } from './eip8141NativeAccount.mjs';
-import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
 import {
   privateFrameAccountProfile,
   recoverSignedFrame,
   requirePrivateFrameCustodyClient,
 } from './eip8141PrivateRpc.mjs';
+import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
 import {
   cancelFrameAction,
   framePaymentTerms,
@@ -33,9 +33,9 @@ type Options = {
   action:
     | { data: string; kind: 'execute'; target: string; value: bigint }
     | { kind: 'setValidator' | 'setRecoveryModule'; module: string };
-  fees: { maxFee: bigint; tip: bigint };
-  expectedSender?: string;
   checkRequest?: () => void;
+  expectedSender?: string;
+  fees: { maxFee: bigint; tip: bigint };
   limits: Record<
     'deploy' | 'proof' | 'verify' | 'rotate' | 'send',
     { execution: bigint; state: bigint }
@@ -479,9 +479,9 @@ export async function retryPrivateWalletFrame(
         await journal.settled(saved);
         return saved.id;
       }
-      const id = await rpc.resubmitExact(saved, raw, host.current);
-      await journal.pendingFrame(saved);
-      return id;
+      return rpc.resubmitExact(saved, raw, host.current, () =>
+        journal.pendingFrame(saved)
+      );
     }
   );
 }

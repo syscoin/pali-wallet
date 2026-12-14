@@ -112,11 +112,11 @@ export function usePrivateZksysProfile(
   }>,
   subscribeLock: (fn: () => void) => () => void,
   storage: {
+    frameSlots?: import('./privateFrameSlots').PrivateFrameSlots;
     legacy(): Promise<string | undefined>;
     list(): Promise<PrivateReceiptRef[]>;
     read(): Promise<string | undefined>;
     save(backup: string, locallyGenerated?: boolean): Promise<void>;
-    frameSlots?: import('./privateFrameSlots').PrivateFrameSlots;
   } & ReturnType<typeof privateReceiptJournal>
 ) {
   const [fields, setFields] = useState<PrivateFields>(empty),
@@ -364,24 +364,28 @@ export function usePrivateZksysProfile(
         if (!account || !canUseFrameRecord(ref)) return;
         clearLookup();
         const rpc = pairNativeFrameNode(host, fields.manifest, fields.port);
-        await retryPrivateWalletFrame(host, account, rpc, storage, ref);
-        const included = await lookupPrivateWalletFrame(
-          host,
-          account,
-          rpc,
-          ref
-        );
-        if (included) await storage.settled(ref);
-        const records = await storage.list();
-        host.current();
-        setEntries(records);
-        setLookupIntent(included?.intent);
-        setLookupResult(
-          ref.id +
-            (included
-              ? ' · Included · ' + formatFramePaidFee(included)
-              : ' · Awaiting inclusion')
-        );
+        try {
+          await retryPrivateWalletFrame(host, account, rpc, storage, ref);
+          const included = await lookupPrivateWalletFrame(
+            host,
+            account,
+            rpc,
+            ref
+          );
+          if (included) await storage.settled(ref);
+          host.current();
+          setLookupIntent(included?.intent);
+          setLookupResult(
+            ref.id +
+              (included
+                ? ' · Included · ' + formatFramePaidFee(included)
+                : ' · Awaiting inclusion')
+          );
+        } finally {
+          const records = await storage.list();
+          host.current();
+          setEntries(records);
+        }
       }),
     lookup: (ref: PrivateReceiptRef | 'legacy') =>
       operation(async (host) => {
