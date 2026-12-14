@@ -26,6 +26,7 @@ export type GuardianQrInputProps<T> = {
   createReader(done: (review: T) => void): Reader;
   handoff?: { resume: string; scope: string };
   isCurrent(): boolean;
+  liveOnly?: true;
   onClose(): void;
   onReview(review: T): void;
 };

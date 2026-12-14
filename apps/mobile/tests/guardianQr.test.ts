@@ -60,6 +60,15 @@ test('only user-selected local screenshots enter the Guardian reader, one QR per
     return load!;
   }
   try {
+    const live = screenElements(
+      screen.render({
+        liveOnly: true,
+        copy: { images: 'Images', camera: 'Camera' },
+        isCurrent: () => true,
+      })
+    );
+    assert.ok(live.some((node) => node.props.title === 'Camera'));
+    assert.ok(!live.some((node) => node.props.title === 'Images'));
     await pick();
     assert.deepEqual(received, ['frame', 'frame']);
     paths = ['https://invalid.example/image'];
@@ -171,10 +180,10 @@ test('inline Guardian scan uses the full wallet modal and retires its reader on 
   try {
     const rendered = screen.render({ copy: {}, isCurrent: () => true });
     assert.equal(rendered.type, 'Modal');
-    assert.equal(
-      screenElements(rendered).find((e) => e.type === 'Scanner')!.props.onClose,
-      reset
-    );
+    const scanner = screenElements(rendered).find((e) => e.type === 'Scanner')!;
+    assert.equal(scanner.props.onClose, reset);
+    assert.equal(scanner.props.copy.unavailable, scanner.props.copy.permission);
+    assert.equal(scanner.props.copy.webUnavailable, 'Scan all parts');
     rendered.props.onRequestClose();
     assert.equal(closed, 1);
     assert.equal(screen.render({ copy: {}, isCurrent: () => false }), null);

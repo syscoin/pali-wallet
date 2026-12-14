@@ -13,6 +13,17 @@ import type { GuardianView } from '../../shared/guardianPanel';
 const focus =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-content-accent';
 
+function addressText(value: string) {
+  if (!/^0x[0-9a-f]{40}$/i.test(value)) return value;
+  return (
+    <>
+      {value.slice(0, 22)}
+      <wbr />
+      {value.slice(22)}
+    </>
+  );
+}
+
 function ReviewRows({ rows }: { rows: GuardianView['rows'] }) {
   if (!rows?.length) return null;
   return (
@@ -41,15 +52,7 @@ function ReviewRows({ rows }: { rows: GuardianView['rows'] }) {
                   : 'tabular-nums'
               }`}
             >
-              {hex && value.length === 42 ? (
-                <>
-                  {value.slice(0, 22)}
-                  <wbr />
-                  {value.slice(22)}
-                </>
-              ) : (
-                value
-              )}
+              {addressText(value)}
             </dd>
           </div>
         );
@@ -196,7 +199,7 @@ export function GuardianPanel<T>({ view }: { view: GuardianView<T> }) {
               <span className="min-w-0 flex-1">
                 <span className="block font-semibold">{label}</span>
                 <span className="mt-1 block text-xs leading-5 text-content-muted">
-                  {detail}
+                  {addressText(detail)}
                 </span>
               </span>
               {selected && (

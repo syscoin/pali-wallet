@@ -143,9 +143,9 @@ export async function createGuardianFlow(access, storage, transport) {
   function display(title, frames, back, notice) {
     show(title, { back, notice, display: { frames, label: title } });
   }
-  function scan(title, instructions, createReader, scanned, back = home, scope = info.address) {
+  function scan(title, instructions, createReader, scanned, back = home, scope = info.address, liveOnly) {
     show(title, { back, createReader, scanned,
-      scan: { title, instructions, scope: [session.genesis,primary.address,scope,title].join('/') } });
+      scan: { title, instructions, liveOnly, scope: [session.genesis,primary.address,scope,title].join('/') } });
   }
   async function accept(c) {
     if (!screen.createReader || typeof c.part !== 'string' || c.part.length > 920)
@@ -290,12 +290,12 @@ export async function createGuardianFlow(access, storage, transport) {
       };
       const confirm = () => show('Confirm approval key', {
         back, rows: [...enrollmentRows(s), row('Approval key', approverLabel())],
-        notice: proof.share ? 'On your approval device, open Guardian and choose Confirm protection. Scan the setup code, then bring the confirmation back here.' :
+        notice: proof.share ? 'On your approval device, choose Approve for another account → Continue with saved owner → Confirm protection. Scan the setup code, then return here.' :
           'Pali will check that your approval key can sign. This check is free and does not change your account.',
         actions: proof.share ? [
           action('Show setup QR', async () => display('Confirm protection', await proof.share(), confirm), 'primary'),
           action('Scan confirmation', () => scan('Scan confirmation', 'Scan the confirmation with your camera. If Pali locks, restart setup and get a new confirmation.',
-            proof.scan, record => finish(record.value), confirm)),
+            proof.scan, record => finish(record.value), confirm, info.address, true)),
         ] : [action('Confirm approval key', () => finish(), 'primary')],
       });
       return confirm();
@@ -461,17 +461,18 @@ export async function createGuardianFlow(access, storage, transport) {
     await home();
   }
   function contact(onContact, back = backHome) {
+    const { info: target, scanContact } = account;
     show('Choose a guardian', {
       back,
       notice: 'Choose a separate account you trust. Your guardian can immediately freeze spending. Accounts in this wallet share your recovery phrase.',
       actions: [
         action('Choose Pali account', () => choose('Recovery account', undefined, async id => {
           const person = await accounts.describe(id);
-          if (person.address === info.address) throw new InputError('Choose a different account.');
+          if (person.address === target.address) throw new InputError('Choose a different account.');
           await onContact({ guardian: person.address, guardianBirth: person });
         }, () => contact(onContact, back))),
         action('Scan guardian QR', () => scan('Guardian contact', 'Scan the contact card on the guardian device.',
-          session.scanContact, record => onContact({ guardian: record.value.address }), () => contact(onContact, back))),
+          scanContact, record => onContact({ guardian: record.value.address }), () => contact(onContact, back), target.address)),
       ],
     });
   }
@@ -634,7 +635,7 @@ export async function createGuardianFlow(access, storage, transport) {
     ];
     if (!g.frozen && g.approvalCommitment === ZeroHash) {
       actions.push(action('Confirm protection', () => scan('Scan setup QR',
-        'Scan the setup code from the owner device. If the image picker locks Pali, reopen Confirm protection and review the imported code.', peer.scanEnrollment, async record => {
+        'Scan the owner’s setup code. If Pali locks, choose Continue with saved owner, then Confirm protection to review the code.', peer.scanEnrollment, async record => {
           const proof = await peer.confirmKey(record.value);
           const s = proof.summary;
           show('Confirm protection', {

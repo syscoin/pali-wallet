@@ -23,6 +23,13 @@ approval key signs a fresh, stateless setup challenge. This costs no fee and
 uses no compact slot. A saved card alone cannot enable protection. Review and
 send the policy transaction separately. Scanning never signs.
 
+If the approval device locks during setup, go to **Approve for another
+account → Continue with saved owner → Confirm protection**. Review the
+imported request or scan the setup QR again. On the owner device, scan the
+confirmation with the camera. The extension can also import an image while
+the challenge is active. If the owner device locks, restart setup and
+request a new confirmation.
+
 A protected payment needs both SHRINCS proofs through `0x0102` and rotates
 both keys. With zero delay both sign immediately. Otherwise the owner queues
 one digest for a capped fee. No payment occurs then. Both keys can cancel
@@ -86,18 +93,20 @@ requirements are met, another fee payer can submit the same proposal to
 `execute`. Paying for completion grants no vote or choice of new keys.
 
 Recovery keeps the address and dual protection. Single-key recovery removes
-the module. Use **Open saved recovery → Open recovered account** after the
-keys match. If a later proposal appears, keep the original card to check
-any earlier consent that may still be valid.
+the module. **Open saved recovery** opens the most recent card. To review
+a different saved proposal, use **Find by address → Open saved proposal**.
+Keep the original card if you replace a proposal. Earlier consent may still
+be valid.
 
 ## Restore and qualify
 
 The phrase restores HD keys. Pali derives a root per `account/60/5757/<index>`,
 then separates each role, generation and rotation. Genesis scopes the RPC
 session and receipt journal. Key derivation uses the chain ID and omits
-genesis. Keep the public account or proposal card. To reopen a recovered
-address after a restore, use **Find by address** or scan its card if the first
-transaction is unavailable. Pali verifies the original account and checks
+genesis. To reopen a recovered address, select the same HD account that
+received control. Choose **Find by address**, enter the original address and
+select **Open recovered account**. If the first transaction is unavailable,
+scan the public account card. Pali verifies the original account and checks
 the current owner key before opening it.
 
 Only the creating extension or iOS vault with intact history can reserve a

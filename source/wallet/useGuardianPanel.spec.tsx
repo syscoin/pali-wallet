@@ -212,6 +212,13 @@ test('serializes distinct QR parts, resets each reader and requires explicit rev
   expect(exit).not.toHaveBeenCalled();
 });
 
+test('a live confirmation can only be scanned in the current wallet session', () => {
+  const c = connect({ ...scan, scan: { ...scan.scan, liveOnly: true } });
+  const { result } = renderHook(() => useGuardianPanel(c, jest.fn()));
+  expect(result.current.scan?.liveOnly).toBe(true);
+  expect(result.current.scan?.handoff).toBeUndefined();
+});
+
 test('a picker lock can resume a setup request but not its session-bound signature', async () => {
   const exit = jest.fn();
   const open = (c: ReturnType<typeof connect>) =>

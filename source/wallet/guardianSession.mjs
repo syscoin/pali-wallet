@@ -66,9 +66,6 @@ export async function guardianSession(host, expectedGenesisHash, current) {
   const role = (info, name) => ({ ...identity(info), role: name });
   const contactContext = { client: base, current: active };
   const contact = (info = primary) => encodeGuardianQr({ ...contactContext, device: role(info, 'guardian') }, 'contact');
-  function scanContact(done) {
-    return createGuardianQrReader({ ...contactContext, device: role(primary, 'owner') }, 'contact', done);
-  }
   function scanInvitation(done) {
     return createGuardianQrReader({ ...contactContext, device: role({}, 'approver') }, 'pair', done);
   }
@@ -150,6 +147,7 @@ export async function guardianSession(host, expectedGenesisHash, current) {
     function scanPair(done) {
       return createGuardianQrReader(qr('owner'), 'pair', done);
     }
+    const scanContact = done => createGuardianQrReader(qr('owner'), 'contact', done);
     const scanEnrollment = done => createGuardianQrReader(qr('approver'), 'enroll', done);
     async function confirmKey(bytes) {
       const selected = signer('approver');
@@ -398,7 +396,7 @@ export async function guardianSession(host, expectedGenesisHash, current) {
       throw Error('Choose a Guardian transfer.');
     }
     return { info, client, state, recovery, stored, approver, prepare, recoveryPermission, rememberRecovery, showCard,
-      scanPair, rememberPair, scanEnrollment, confirmKey, pending, submitted, lookup, retry, scanTransfer, importTransfer, resumeGrant };
+      scanContact, scanPair, rememberPair, scanEnrollment, confirmKey, pending, submitted, lookup, retry, scanTransfer, importTransfer, resumeGrant };
   }
   async function lookupRecovery(address) {
     check();
@@ -406,5 +404,5 @@ export async function guardianSession(host, expectedGenesisHash, current) {
     check();
     return result;
   }
-  return { primary, accounts, genesis, base, read, save, open, lookupRecovery, contact, scanContact, scanInvitation };
+  return { primary, accounts, genesis, base, read, save, open, lookupRecovery, contact, scanInvitation };
 }

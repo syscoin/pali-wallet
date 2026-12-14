@@ -19,7 +19,12 @@ type Wire = Pick<
   display?: { frames: string[]; label: string };
   fields?: Omit<NonNullable<GuardianView['fields']>[number], 'change'>[];
   rev: number;
-  scan?: { instructions: string; scope: string; title: string };
+  scan?: {
+    instructions: string;
+    liveOnly?: true;
+    scope: string;
+    title: string;
+  };
 };
 
 function page(value: unknown) {
@@ -204,7 +209,10 @@ export function useGuardianPanel(
         invalid: t('secretQr.scanInvalid'),
         reset: t('guardianControls.reset'),
       },
-      handoff: { scope: scan.scope, resume: t('guardianControls.resume') },
+      liveOnly: scan.liveOnly,
+      handoff: scan.liveOnly
+        ? undefined
+        : { scope: scan.scope, resume: t('guardianControls.resume') },
       createReader,
       isCurrent,
       onClose: () => (view.back ? run('back') : exit()),

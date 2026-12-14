@@ -119,7 +119,10 @@ module.exports = {
         resolve: { alias: { lodash$: require.resolve('lodash/function') } },
       },
       {
-        test: /[\\/]wallet[\\/]shrincsProgram\.ts$/,
+        test: [
+          /[\\/]wallet[\\/]shrincsProgram\.ts$/,
+          /[\\/]@sidhujag[\\/]sysweb3-sentry[\\/]dist[\\/]shrincs-verifier\.js$/,
+        ],
         enforce: 'pre',
         use: join(__dirname, 'loaders/packageShrincs.js'),
       },

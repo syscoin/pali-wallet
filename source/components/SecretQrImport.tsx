@@ -243,7 +243,11 @@ export function SecretQrCamera({
             }`}
           >
             {cameraUnavailable
-              ? t('secretQr.cameraUnavailable')
+              ? t(
+                  frames
+                    ? 'secretQr.cameraPermission'
+                    : 'secretQr.cameraUnavailable'
+                )
               : frames?.instructions ??
                 t(invalid ? 'secretQr.scanInvalid' : 'secretQr.scanHelp')}
           </p>

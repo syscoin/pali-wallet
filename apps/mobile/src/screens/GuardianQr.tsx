@@ -88,8 +88,8 @@ export function GuardianQrInput<T>(props: GuardianQrInputProps<T>) {
             invalidTitle: copy.invalid,
             invalidBody: copy.instructions,
             permission: t('secretQr.cameraPermission'),
-            unavailable: t('secretQr.cameraUnavailable'),
-            webUnavailable: t('secretQr.cameraUnavailable'),
+            unavailable: t('secretQr.cameraPermission'),
+            webUnavailable: input.instructions,
             manualAction: copy.cancel,
           }}
         />
@@ -106,34 +106,37 @@ export function GuardianQrInput<T>(props: GuardianQrInputProps<T>) {
           onPress={input.resume}
         />
       )}
-      <Button
-        title={copy.images}
-        variant="secondary"
-        disabled={input.busy}
-        onPress={() =>
-          void input.images(async (accept) => {
-            const files = await File.pickFileAsync({
-              multipleFiles: true,
-              mimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
-            });
-            if (files.canceled || (!props.handoff && !isCurrent())) return;
-            if (files.result.length > 24) throw Error('Too many screenshots');
-            for (const file of files.result) {
-              if (!props.handoff && !isCurrent()) return;
-              if (
-                !/^(?:file|content):\/\//.test(file.uri) ||
-                !file.size ||
-                file.size > 12 * 1024 * 1024
-              )
-                throw Error('Invalid QR screenshot');
-              const codes = await scanFromURLAsync(file.uri, ['qr']);
-              if (codes.length !== 1 || !codes[0]?.data)
-                throw Error('Expected one QR code');
-              if (!(await accept(codes[0].data))) return;
-            }
-          })
-        }
-      />
+      {/* Opening the system picker can lock the wallet and end a live challenge. */}
+      {!props.liveOnly && (
+        <Button
+          title={copy.images}
+          variant="secondary"
+          disabled={input.busy}
+          onPress={() =>
+            void input.images(async (accept) => {
+              const files = await File.pickFileAsync({
+                multipleFiles: true,
+                mimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
+              });
+              if (files.canceled || (!props.handoff && !isCurrent())) return;
+              if (files.result.length > 24) throw Error('Too many screenshots');
+              for (const file of files.result) {
+                if (!props.handoff && !isCurrent()) return;
+                if (
+                  !/^(?:file|content):\/\//.test(file.uri) ||
+                  !file.size ||
+                  file.size > 12 * 1024 * 1024
+                )
+                  throw Error('Invalid QR screenshot');
+                const codes = await scanFromURLAsync(file.uri, ['qr']);
+                if (codes.length !== 1 || !codes[0]?.data)
+                  throw Error('Expected one QR code');
+                if (!(await accept(codes[0].data))) return;
+              }
+            })
+          }
+        />
+      )}
       {!!(input.progress || input.busy) && (
         <Button variant="secondary" title={copy.reset} onPress={input.reset} />
       )}

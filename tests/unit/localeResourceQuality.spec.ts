@@ -37,6 +37,7 @@ const extensionFlat = Object.fromEntries(
 // shared with English in one language is valid; this catches all-eight copies.
 const identicalNames = {
   'settings.ecdsaAuthenticator': 'Pali',
+  'guardian.title': 'Guardian',
   'transactionDisplay.nonce': 'Nonce',
   'send.batchId': 'ID',
   'tokens.assetGuid': 'GUID',

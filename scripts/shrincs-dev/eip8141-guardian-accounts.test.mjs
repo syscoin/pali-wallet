@@ -1540,14 +1540,14 @@ for (const delay of [0n, 3600n]) {
     assert.ok(!setup.actions.some(a => a.label === 'Sign and send'));
     const challenge = await click(owner, 'Show setup QR');
     await back(approver);
-    await click(approver, 'Confirm protection');
+    assert.ok(!(await click(approver, 'Confirm protection')).scan.liveOnly);
     const enrolled = await scan(approver, challenge);
     for (const field of ['Approval key commitment', 'Spending delay', 'Single-key fee limit'])
       assert.equal(row(setup, field), row(enrolled, field));
     const proof = await click(approver, 'Confirm approval key');
     assert.deepEqual(counts(), [0, 1, 0]);
     await back(owner);
-    await click(owner, 'Scan confirmation');
+    assert.equal((await click(owner, 'Scan confirmation')).scan.liveOnly, true);
     await scan(owner, proof);
     await click(owner, 'Sign and send');
     assert.deepEqual(counts(), [1, 1, 1]);
@@ -1742,6 +1742,63 @@ for (const delay of [0n, 3600n]) {
     await click(owner, 'Scan guardian QR');
     const again = await scan(owner, { display: { frames } });
     assert.deepEqual(again.fields.map(f => f.value), ['2', '3']);
+  });
+}
+
+for (const paired of [false, true]) {
+  test('guardian selectors use the protected address for self-exclusion, paired=' + paired, async t => {
+    const local = await session(t, 26);
+    const phrase = Mnemonic.fromEntropy(bytes(26, 16)).phrase;
+    const unlock = index => guardianHdAccess({
+      phrase, index, crypto, current() {}, run: local.host.run,
+      accounts: [0, 1].map(index => ({
+        index, address: HDNodeWallet.fromPhrase(phrase, '', "m/44'/60'/0'/0/" + index).address,
+      })),
+    });
+    const access = await unlock(0), prior = await unlock(1);
+    t.after(prior.close);
+    const original = prior.primary;
+    const { request, s, pair } = await onChain(prior, access.accounts.get());
+    const primary = await onChain(access);
+    const rpc = (method, params) =>
+      ((method === 'eth_call' ? params[0].to : params[0]) === access.primary.address ? primary.request : request)(method, params);
+    const app = await guardianSession({
+      ...access, current: () => true, request: rpc, vault: access.vault(local.journal),
+    }, genesis, () => true);
+    if (paired) await app.save('companion', { address: original.address, initCodeHash: original.initCodeHash });
+    else {
+      s.installed = true;
+      const details = await prepareGuardianRescue(pair, access.accounts.get());
+      Object.assign(s, { epoch: s.epoch + 1n, commitment: details.nextCommitment, rotation: details.newRotation,
+        approval: details.nextApproval, approvalRotation: details.approvalRotation });
+      await app.save('rescue/' + original.address, { info: original, config, details });
+      await app.save('rescue', original.address);
+    }
+    const flow = await createGuardianFlow(access, local.journal, { request: rpc, genesis });
+    t.after(flow.close);
+    const click = (label, op = 'action') => {
+      const page = flow.view();
+      const index = page[op + 's'].findIndex(a => a.label === label);
+      assert.notEqual(index, -1, page.title + ' missing ' + label);
+      return flow.act({ rev: page.rev, op, index });
+    };
+    const scan = async info => flow.act({ rev: flow.view().rev, op: 'scan', part: (await app.contact(info))[0] });
+    const path = paired ? ['Approve for another account', 'Continue with saved owner'] :
+      ['Recovery', 'Recover or freeze an account', 'Open saved recovery', 'Open recovered account', 'Recovery'];
+    for (const label of path) await click(label);
+    const setup = paired ? 'Review recovery setup' : 'Change guardian';
+    await click(setup);
+    await click('Choose Pali account');
+    assert.match((await click('Account 2', 'choice')).error, /different account/);
+    const timing = await click('Account 1', 'choice');
+    assert.equal(timing.rows[0].value, access.primary.address);
+    await flow.act({ rev: timing.rev, op: 'back' });
+    await click(setup);
+    const { scan: scanner } = await click('Scan guardian QR');
+    assert.match((await scan(original)).error, /does not match/);
+    assert.deepEqual((await scan(access.primary)).rows, timing.rows);
+    assert.equal(scanner.scope.split('/')[2], original.address);
+    assert.deepEqual([local.signatures(), s.sends, primary.s.sends], [0, 0, 0]);
   });
 }
 
@@ -2138,6 +2195,80 @@ test('guardian saves a verified account card and reopens it without the owner or
   assert.deepEqual(writes, []);
 });
 
+test('a second recovery proposal requires confirmation and preserves an earlier approved request', async t => {
+  const { owner, guardian, fresh, original, s, screen, writes } = await recoverViews(t, 'owner');
+  const a = await screen(owner), b = await screen(guardian), c = await screen(fresh);
+  await a.start();
+  await a.click('Show account card');
+  const card = a.page().codes;
+  const draft = async () => {
+    await c.read(card);
+    await c.click('Prepare replacement keys');
+    await c.click('Save and share proposal');
+  };
+  await draft();
+  const first = c.page().codes;
+  const key = 'rescue/' + original.address;
+  const saved = await c.app.read(key);
+  await b.read(first);
+  const approved = b.page().rows.find(r => r.label === 'Proposal').value;
+  await b.click('Save proposal');
+  await c.reopen();
+  await c.click('Save and share proposal');
+  assert.deepEqual(c.page().codes, first);
+  await draft();
+  assert.equal(c.page().title, 'Replace saved proposal?');
+  assert.deepEqual(await c.app.read(key), saved);
+  await c.page().back();
+  await c.click('Save and share proposal');
+  await c.click('Replace saved proposal');
+  const next = c.page().codes;
+  assert.notDeepEqual(next, first);
+  await b.read(next);
+  await b.click('Save proposal');
+  assert.equal(b.page().title, 'Replace saved proposal?');
+  Object.assign(s, { frozen: true, ready: s.now, current: (await c.app.read(key)).details, consent: approved });
+  await b.click('Replace saved proposal');
+  assert.equal(b.page().title, 'Approved proposal saved');
+  assert.deepEqual(await b.app.read(key), saved);
+  await b.click('Open saved proposal');
+  await b.click('Review completion');
+  assert.equal(b.prepared().summary.proposal, approved);
+  s.now = s.ready + config.window;
+  await b.read(next);
+  await b.click('Save proposal');
+  await b.click('Replace saved proposal');
+  assert.deepEqual(await b.app.read(key), await c.app.read(key));
+  assert.deepEqual([guardian.signatures(), fresh.signatures(), writes.length], [0, 0, 0]);
+});
+
+test('changing the recovery shortcut preserves proposals by address', async t => {
+  const { owner, guardian, fresh, original, screen } = await recoverViews(t);
+  const a = await screen(owner), b = await screen(guardian), c = await screen(fresh);
+  await a.start();
+  await a.click('Show account card');
+  await c.read(a.page().codes);
+  await c.click('Prepare replacement keys');
+  await c.click('Save and share proposal');
+  const other = { info: user, config, details: { ...rescueDetails, newRotation: 2n, approvalRotation: 2n } };
+  await b.app.save('rescue/' + user.address, other);
+  await b.app.save('rescue', user.address);
+  await b.read(c.page().codes);
+  await b.click('Save proposal');
+  assert.equal(b.page().title, 'Replace saved proposal?');
+  assert.equal(await b.app.read('rescue'), user.address);
+  assert.equal(await b.app.read('rescue/' + original.address), undefined);
+  await b.click('Replace saved proposal');
+  assert.equal(await b.app.read('rescue'), original.address);
+  assert.deepEqual(await b.app.read('rescue/' + user.address), other);
+  await b.app.save('rescue', user.address);
+  await b.start();
+  await b.click('Find by address');
+  await b.click('Check address', { address: original.address });
+  await b.click('Open saved proposal');
+  assert.ok(b.page().actions.some(a => a.label === 'Review recovery request'));
+});
+
 test('recover by address reconstructs the original public card after rotation or falls back to a scan', async t => {
   const { owner, fresh, original, s, slots, screen, request, writes } = await recoverViews(t, null);
   const a = await screen(owner);
@@ -2223,6 +2354,25 @@ test('recover by address reconstructs the original public card after rotation or
   assert.equal((await page.app.open(page.activated())).state.guardian.approvalCommitment, s.approval);
   assert.equal(restored.signatures(), 0);
   index = found;
+  // The current owner can also be selected as the guardian after recovery.
+  const payer = await session(t, 12);
+  const both = await screen(payer, historical);
+  const recovered = await payer.accounts.get().guardianOpening('owner', 0n, active.rotation);
+  active.commitment = ownerCommitment(5757n, active.rotation, recovered.salt, recovered.publicKey);
+  await both.app.save('rescue', user.address);
+  await find(both);
+  assert.ok(both.page().actions.some(a => a.label === 'Review freeze'));
+  assert.ok(!both.page().actions.some(a => a.label === 'Prepare replacement keys'));
+  await both.click('Open recovered account');
+  assert.equal(both.activated().address, address);
+  assert.equal(await both.app.read('rescue'), user.address);
+  await both.read(expected);
+  await both.click('Review freeze');
+  assert.equal(both.prepared().summary.sender, both.app.primary.address);
+  await both.read(expected);
+  active.commitment = next;
+  await assert.rejects(both.click('Open recovered account'), /changed/);
+  assert.equal(payer.signatures(), 0);
   raw = null;
   await assert.rejects(lookup(), /Scan its recovery card/);
   tx.frames[2].data = concat([bytes(2), publicKey, next]);

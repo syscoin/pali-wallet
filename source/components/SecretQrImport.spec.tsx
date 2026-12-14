@@ -148,6 +148,21 @@ function reader(done: (value: string) => void) {
   };
 }
 
+test('Guardian camera failure offers settings without suggesting manual input', async () => {
+  getUserMedia.mockRejectedValueOnce(new Error('Camera unavailable'));
+  render(
+    <GuardianQrInput
+      copy={copy}
+      isCurrent={() => true}
+      createReader={reader}
+      onClose={jest.fn()}
+      onReview={jest.fn()}
+    />
+  );
+  fireEvent.click(screen.getByText(copy.camera));
+  await screen.findByText('secretQr.cameraPermission');
+});
+
 test('Guardian camera continues through repeated parts and stops for the final review', async () => {
   const onReview = jest.fn();
   const scan = jest.mocked(decode);

@@ -71,7 +71,7 @@ export function guardianRescueScreens({
     actions.push(action('Find by address', findByAddress), action('Scan recovery card', scanCard));
     show('Account recovery', {
       back: home, rows: [row('Current Pali account', primary.address)],
-      notice: 'To recover, use a new Pali account and enter the original address or scan its card. The guardian reviews the new keys separately.',
+      notice: 'Start recovery from a new Pali account. To reopen a recovered account, select the account that received it and find the original address.',
       actions,
     });
   }
@@ -101,10 +101,11 @@ export function guardianRescueScreens({
       live();
       show('Review recovery', { back: approve || localTarget ? home : start, notice, rows, actions: [...actions, action('Refresh', refresh)] });
     };
-    const fresh = !localTarget && primary.address !== address && !guardian;
+    const other = !localTarget && !approve && primary.address !== address;
+    const fresh = other && !guardian;
     const receiving = fresh && details && await matchesGuardianRescue(details, local);
     const eligible = async observed => {
-      if (!fresh || (details && !receiving) || !observed.deployed || observed.validator !== ZeroAddress ||
+      if (!other || (details && !receiving) || !observed.deployed || observed.validator !== ZeroAddress ||
           observed.rotation < (details?.newRotation ?? 2n)) return false;
       // Opening a recovered address also needs to work while frozen. Current
       // spending rules and approver selection are checked separately at review.
@@ -115,11 +116,16 @@ export function guardianRescueScreens({
       rows.push(row('Current guardian', target.state.guardian.singleGuardian === ZeroAddress ? 'None' : target.state.guardian.singleGuardian));
       actions.push(action('Open recovered account', async () => {
         if (!await eligible(await base.readAccount(address))) throw Error('Recovery changed.');
-        if (!(await session.read('rescue/' + address))?.details) await save(card);
+        const key = 'rescue/' + address;
+        if (!(await session.read(key))) await session.save(key, { info: original });
+        if (!(await session.read('rescue'))) await session.save('rescue', address);
         live();
         return activate(original);
       }, 'primary'));
-      return present('The current owner key matches this device. The original address is unchanged.');
+      // A restored owner may also be the currently installed guardian.
+      const g = target.state.guardian;
+      if (!guardian || g.recovery !== summary.recovery || (details && g.recoveryEpoch !== details.epoch))
+        return present('The current owner key matches this device. The original address is unchanged.');
     }
     if (!config) return present('No guardian is active and this wallet does not hold the current owner key.');
     rows.push(row('Guardian', config.guardian));
@@ -157,6 +163,8 @@ export function guardianRescueScreens({
       else rows.push(row('Can remove guardian from', when(clock.retireAt), true));
       rows.push(row('To remove guardian', dual ? 'Both spending keys' : 'Owner key'));
     }
+    if (!localTarget && !approve && !details && (await session.read('rescue/' + address))?.details?.epoch === epoch)
+      actions.push(action('Open saved proposal', () => reopen(address)));
     if (!localTarget && !details && clock?.details)
       actions.push(action('Review current request', async () =>
         preview(await checked({ info: original, config, details: clock.details })), 'primary'));
@@ -192,11 +200,38 @@ export function guardianRescueScreens({
     }
     rows.push(row('Proposal', summary.proposal, true), row('New owner', details.nextCommitment));
     if (dual) rows.push(row('New approval key', details.nextApproval));
-    if (receiving) actions.push(action('Save and share proposal', async () => {
+    async function saveProposal(confirmed) {
+      // The shortcut and this account can each hold a different proposal.
+      const prior = [];
+      for (const id of new Set([address, await session.read('rescue')])) {
+        const stored = id && await session.read('rescue/' + id);
+        if (!stored?.details) continue;
+        const old = (await checked(stored)).summary;
+        if (old.proposal === summary.proposal) continue;
+        if (id === address && old.recovery === summary.recovery && old.epoch === epoch &&
+            (confirmed || old.proposal === g.recoveryConsent)) {
+          const previous = await target.recovery.inspect(stored.details);
+          if (previous.state.guardian.recoveryConsent === old.proposal && previous.readyAt &&
+              previous.state.timestamp < previous.readyAt + config.window)
+            return show('Approved proposal saved', {
+              back: refresh, notice: 'Keep the approved proposal until it expires or recovery completes.',
+              actions: [action('Open saved proposal', () => reopen(address))],
+            });
+        }
+        prior.push(old);
+      }
+      const replacing = prior.map(x => x.proposal).join('/');
+      if (replacing && replacing !== confirmed) return show('Replace saved proposal?', {
+        back: refresh, rows: [...prior.flatMap(x => [row('Saved account', x.sender), row('Saved proposal', x.proposal)]),
+          row('New account', address), row('New proposal', summary.proposal)],
+        notice: 'Keep a copy of the previous proposal card. This changes the saved recovery on this device only.',
+        actions: [action('Replace saved proposal', () => saveProposal(replacing), 'danger')],
+      });
       await save(card);
+      if (!receiving) return start();
       display('Recovery proposal', frames(card), refresh, 'Keep a copy of this proposal card to reopen the account later. Compare it on each device before approving.');
-    }));
-    else if (!approve && !localTarget) actions.push(action('Save proposal', async () => { await save(card); return start(); }));
+    }
+    if (!approve && !localTarget) actions.push(action(receiving ? 'Save and share proposal' : 'Save proposal', () => saveProposal()));
     if (progress && clock.details && clock.proposal !== summary.proposal && !progress.expired)
       return present('This card does not match the pending request. Check the current request before continuing.');
     if (!votes) {

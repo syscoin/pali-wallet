@@ -32,23 +32,30 @@ const pageScripts = (name) => {
     ([, source]) => path.join(directory, source.split('?')[0])
   );
 };
-// Missing custody files would make a broken extension look smaller. The
-// preloaded Guardian chunk pins the digest of the on-demand WASM program.
+// Either program can also load from lazy chunks with build-dependent names.
 const guardian = path.join(directory, 'js/guardian-hd.bundle.js');
-const shrincs = fs.readFileSync(path.join(directory, 'assets/shrincs.wasm'));
-if (
-  !WebAssembly.validate(shrincs) ||
-  !fs
-    .readFileSync(guardian, 'utf8')
-    .includes(createHash('sha256').update(shrincs).digest('hex'))
-) {
-  throw new Error('Invalid or mismatched Guardian SHRINCS program');
+const background = path.join(directory, 'js/background.bundle.js');
+const bundles = allFiles(path.join(directory, 'js'))
+  .filter((file) => file.endsWith('.js'))
+  .map((file) => [file, fs.readFileSync(file, 'utf8')]);
+for (const asset of ['shrincs.wasm', 'sentry-shrincs.wasm']) {
+  const loaders = bundles.filter(([, js]) => js.includes(`/assets/${asset}`));
+  const bytes = fs.readFileSync(path.join(directory, 'assets', asset));
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  if (
+    !WebAssembly.validate(bytes) ||
+    !loaders.length ||
+    (asset === 'shrincs.wasm' &&
+      !loaders.some(([file]) => file === guardian)) ||
+    !loaders.every(([, js]) => js.includes(digest))
+  )
+    throw new Error(`Invalid or mismatched program: ${asset}`);
 }
 const scripts = {
   app: pageScripts('app'),
   external: pageScripts('external'),
   background: [
-    path.join(directory, 'js/background.bundle.js'),
+    background,
     guardian,
     // This packaged recovery chunk is preloaded when the worker evaluates.
     // Include it in startup cost, even though webpack emits a separate file.
