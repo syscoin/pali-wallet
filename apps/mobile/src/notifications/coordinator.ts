@@ -135,13 +135,14 @@ export class NativeNotificationCoordinator {
     const current = inputs.map(this.ports.normalize);
     await this.revoke((scope) => !current.some((entry) => entry.id === scope.id && JSON.stringify(entry) === JSON.stringify(scope)));
   }
-  async replaceAccountTypes(accountTypes: readonly string[], inputs: readonly NativeNotificationScope[], assertCurrent: () => void) {
+  async replaceAccountTypes(accountTypes: readonly string[], inputs: readonly NativeNotificationScope[],
+    assertCurrent: () => void, change: 'catalogue' | 'payment-page' = 'catalogue') {
     const current = new Map(inputs.map(this.ports.normalize).map(scope => [scope.id, scope]));
     if (current.size !== inputs.length) throw new Error('Duplicate alert scope');
     try {
       assertCurrent();
       await this.revoke((scope) => accountTypes.includes(scope.accountType) &&
-        JSON.stringify(current.get(scope.id)) !== JSON.stringify(scope), assertCurrent, current);
+        JSON.stringify(current.get(scope.id)) !== JSON.stringify(scope), assertCurrent, current, change);
     } catch (error) {
       assertCurrent();
       this.publish({ status: 'unavailable' });
@@ -152,7 +153,8 @@ export class NativeNotificationCoordinator {
   async disableOwner(accountType: string, accountId: string) { await this.revoke((scope) => scope.accountType === accountType && scope.accountId === accountId); }
   async disableAll() { await this.revoke(() => true); }
   private async revoke(predicate: (scope: NativeNotificationScope, generation: string) => boolean,
-    assertCurrent: () => void = () => undefined, catalogue?: ReadonlyMap<string, NativeNotificationScope>) {
+    assertCurrent: () => void = () => undefined, catalogue?: ReadonlyMap<string, NativeNotificationScope>,
+    change?: 'catalogue' | 'payment-page') {
     const removed = await this.transact((doc) => {
       const ids = new Set<string>();
       for (const entry of doc.scopes) {
@@ -161,6 +163,11 @@ export class NativeNotificationCoordinator {
         if (candidate && extendsPaymentWindows(entry.scope, candidate)) entry.scope = candidate;
         else ids.add(entry.scope.id);
       }
+      // A verified page append keeps the OS delivery task and scheduled notices.
+      // Fall back to full cleanup if another runtime changed enrollment.
+      if (change === 'payment-page' && !ids.size && this.snapshot.status === 'ready' &&
+          doc.scopes.length === this.snapshot.enabledScopeIds.length &&
+          doc.scopes.every((entry, index) => entry.scope.id === this.snapshot.enabledScopeIds[index])) return null;
       doc.scopes = doc.scopes.filter((entry) => !ids.has(entry.scope.id));
       const removed = doc.events.filter((event) => ids.has(event.scopeId)).map((event) => event.id);
       doc.events = doc.events.filter((event) => !ids.has(event.scopeId));
@@ -170,6 +177,11 @@ export class NativeNotificationCoordinator {
     // notification cleanup itself now fails.
     for (const active of this.inflight.values())
       if (predicate(active.scope, active.generation)) active.controller.abort();
+    if (removed === null) {
+      // Invalidate choices captured by an open notification settings screen.
+      this.publish({});
+      return;
+    }
     await Promise.all(removed.map((id) => this.ports.delivery.remove(id)));
     // Native enumeration also finds a notice posted just before a crashed process.
     const keep = await this.transact((doc) => doc.events.map((event) => event.id));

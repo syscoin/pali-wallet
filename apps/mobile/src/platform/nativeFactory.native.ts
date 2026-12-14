@@ -639,6 +639,7 @@ export function createNativeWalletControllers() {
     const send = await observeFailure(() => open(assertCurrent));
     return Object.freeze<NativeUtxoSend>({ ...send, confirm: (view, credential) => observeFailure(() => send.confirm(view, credential)) });
   };
+  const subscribePaymentPages = (listener: () => void) => runtime?.catalogue.subscribePaymentPages(listener);
   const getNotificationChoices = () => {
     const snapshot = authority.getSnapshot(), catalogue = authority.getCatalogue();
     const monitoring = runtime?.catalogue.getMonitoringSnapshot();
@@ -692,6 +693,6 @@ export function createNativeWalletControllers() {
       networkId: scope.network.id, registrationHash: 'registrationHash' in scope.network ? scope.network.registrationHash : '' }, check);
   };
   const activityReaders = Object.freeze({ explorer: new ActivityExplorerReader(walletFetch), receipts: new ActivityReceiptReader({ fetch: walletFetch }) });
-  return { getNotificationChoices, readPortfolioAssets, getScopedActivityRuntime, activityReaders, authority, saveIdlePreference, sentry, recipientResolver, guardianRecovery, authentication: { isActive: (owner: AbortSignal) => isNativeCredentialPromptActive(owner), isAnyPromptActive: () => isNativeCredentialPromptActive(), cancel: () => nativeCredentialAuthentication.cancel(), run: nativeCredentialAuthentication.run }, ledger, ledgerConnection, trezor, connections: connections.view, disposeConnections, backup, keyExport, imports, accounts, activity, utxoActivity, balanceReader, readGuardianRecovery, openGuardianPolicy, inspectGuardianRemoval, canManageGuardianPolicy: () => runtime?.canManageGuardianPolicy() === true, refreshSmartAccountMetadata, resetActivity, readRecoveryInventory, openUtxoSend, removal, transfers: transfers.view, tokens: tokens.view,
+  return { subscribePaymentPages, getNotificationChoices, readPortfolioAssets, getScopedActivityRuntime, activityReaders, authority, saveIdlePreference, sentry, recipientResolver, guardianRecovery, authentication: { isActive: (owner: AbortSignal) => isNativeCredentialPromptActive(owner), isAnyPromptActive: () => isNativeCredentialPromptActive(), cancel: () => nativeCredentialAuthentication.cancel(), run: nativeCredentialAuthentication.run }, ledger, ledgerConnection, trezor, connections: connections.view, disposeConnections, backup, keyExport, imports, accounts, activity, utxoActivity, balanceReader, readGuardianRecovery, openGuardianPolicy, inspectGuardianRemoval, canManageGuardianPolicy: () => runtime?.canManageGuardianPolicy() === true, refreshSmartAccountMetadata, resetActivity, readRecoveryInventory, openUtxoSend, removal, transfers: transfers.view, tokens: tokens.view,
     disposeTokens: () => { stopTokenObservation(); tokens.dispose(); }, disposeTransfers: () => transfers.dispose() };
 }

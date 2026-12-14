@@ -392,6 +392,7 @@ export interface KeyringRuntime extends CustodyRuntime {
     getSnapshot(): NativeWalletCatalogueSnapshot | null;
     getControlSnapshot(): ReturnType<NativeWalletCatalogue['getControlSnapshot']>;
     getMonitoringSnapshot(): ReturnType<NativeWalletCatalogue['getMonitoringSnapshot']>;
+    subscribePaymentPages(listener: () => void): () => void;
     previewNetworkSelection(id: string, expectedRevision: number): ReturnType<NativeWalletCatalogue['previewNetworkSelection']>;
   };
   readonly backup: {
@@ -5968,6 +5969,7 @@ export function createKeyringRuntimeFactory(
           catalogue: {
             getSnapshot: () => closed || requiresReopen() || !keyring.hasPublicSession() ? null : catalogueSnapshot,
             getControlSnapshot: () => closed || requiresReopen() || !keyring.hasPublicSession() ? null : catalogue.getControlSnapshot(),
+            subscribePaymentPages: listener => catalogue.subscribePaymentPages(listener),
             getMonitoringSnapshot: () => closed || requiresReopen() || !keyring.hasPublicSession() ? null : catalogue.getMonitoringSnapshot(),
             previewNetworkSelection(id, expectedRevision) {
               current(generation);

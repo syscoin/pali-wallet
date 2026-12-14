@@ -721,6 +721,7 @@ function guardFor(assertCurrent: () => void): () => void {
 
 /** One private persisted SDK map; unknown records remain intact and fail closed. */
 export class NativeWalletCatalogue {
+  private readonly paymentPageListeners = new Set<() => void>();
   private busy = false;
   private uncertain = false;
   private record: NativeAccountRecord | null = null;
@@ -747,6 +748,11 @@ export class NativeWalletCatalogue {
       this.controlRecord = this.record;
     }
     return this.controlSnapshot;
+  }
+  // Cached public pages change monitoring without invalidating account approvals.
+  subscribePaymentPages(listener: () => void) {
+    this.paymentPageListeners.add(listener);
+    return () => { this.paymentPageListeners.delete(listener); };
   }
   getMonitoringSnapshot(): NativeMonitoringSnapshot | null {
     if (!this.record || this.uncertain) return null;
@@ -842,6 +848,7 @@ export class NativeWalletCatalogue {
       const next = snapshot(record) as NativeAccountRecord;
       const group = catalogueAccountGroup(next) ?? invalid();
       const mutation = snapshot(input);
+      let addedPaymentPage = false;
       let active = next.active,
         networks = [...next.networks],
         recovery = [...next.recovery],
@@ -967,6 +974,7 @@ export class NativeWalletCatalogue {
           if (mutation.id !== active.accountId || account.paymentProfile !== 'p2mr-hd-v1' ||
               account.xpub !== mutation.xpub || group.activeNetwork.kind !== 'syscoin') return changed();
           const pages = new Set(account.paymentWatchPages ?? []);
+          addedPaymentPage = !pages.has(mutation.descriptor);
           pages.add(mutation.descriptor);
           account.paymentWatchPages = [...pages];
         } else if (mutation.kind === 'refresh-payment') {
@@ -1120,6 +1128,9 @@ export class NativeWalletCatalogue {
         return invalid();
       this.record = validated;
       this.stored = snapshot(raw);
+      if (addedPaymentPage) for (const listener of this.paymentPageListeners) {
+        try { listener(); } catch { /* Monitoring cannot invalidate a verified commit. */ }
+      }
       return projection(validated);
     } catch (error) {
       if (writing) this.uncertain = true;

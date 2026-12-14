@@ -96,14 +96,34 @@ test('monitoring projects every saved group without derivation or writes, preser
     Object.assign(saved.groups.find(group => group.key === '57')!.accounts.HDAccount[0]!, {
       paymentProfile: 'p2mr-hd-v1', address: parseUtxoPublicIdentifier(xpub, network).address, xpub, paymentWatchPages: [page],
     });
-    const issued = new NativeWalletCatalogue({ ...storage, async get() { return saved; } });
-    await issued.reconcile({ walletFingerprint: binding, ...fixture.identity }, current);
+    let persisted: unknown = saved;
+    const issued = new NativeWalletCatalogue({ ...storage, async get() { return persisted; },
+      async compareAndSet(_key, _expected, value) { persisted = structuredClone(value); return true; } });
+    const issuedView = await issued.reconcile({ walletFingerprint: binding, ...fixture.identity }, current);
     const alerts = nativeNotificationChoices(issued.getMonitoringSnapshot()!);
     const payment = alerts.find(choice => choice.scope.accountId === 'hd:57:0')!.scope;
     assert.equal(payment.identifier, xpub);
     assert.deepEqual(payment.paymentWatchPages, [page]);
     assert(Object.isFrozen(payment.paymentWatchPages));
     assert(alerts.every(({ scope }) => scope === payment || scope.paymentWatchPages === undefined));
+
+    const observed: (readonly string[] | undefined)[] = [];
+    const dispose = issued.subscribePaymentPages(() => {
+      const choices = nativeNotificationChoices(issued.getMonitoringSnapshot()!);
+      observed.push(choices.find(choice => choice.scope.id === payment.id)?.scope.paymentWatchPages);
+    });
+    const cache = (descriptor: string, id = payment.accountId) =>
+      issued.mutate(issuedView.revision, { kind: 'cache-payment-page', id, xpub, descriptor }, current);
+    const next = `p2mrw1:${network.genesisHash}:2:2:${'55'.repeat(32)}:${'66'.repeat(32)}`;
+    await assert.rejects(cache(next, 'hd:60:0'));
+    await cache(page);
+    assert.deepEqual(observed, []);
+    assert.equal((await cache(next)).revision, issuedView.revision);
+    await cache(next);
+    assert.deepEqual(observed, [[page, next]]);
+    dispose();
+    await cache(`p2mrw1:${network.genesisHash}:3:3:${'77'.repeat(32)}:${'88'.repeat(32)}`);
+    assert.deepEqual(observed, [[page, next]]);
   } finally { await fixture.close(); }
 });
 

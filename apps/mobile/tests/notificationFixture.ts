@@ -1,3 +1,4 @@
+import type { NativeNotificationCoordinator } from '../src/notifications/coordinator.ts';
 import type { NativeNotificationScope, NotificationRoute, NotificationSnapshot } from '../src/notifications/types.ts';
 
 export type NotificationTestPort = {
@@ -7,7 +8,7 @@ export type NotificationTestPort = {
   getPendingOwner(): Promise<Readonly<{ accountId: string; accountType: string }> | null>;
   readTapAfterUnlock(id: string, revision: number, validate: (scope: NativeNotificationScope) => boolean): Promise<NotificationRoute | null>;
   consumeTap(id: string, revision: number): void;
-  replaceAccountTypes(types: readonly string[], scopes: readonly NativeNotificationScope[], assertCurrent: () => void): Promise<void>;
+  replaceAccountTypes: NativeNotificationCoordinator['replaceAccountTypes'];
 };
 
 const quiet: NotificationSnapshot = Object.freeze({ status: 'ready', enabledScopeIds: [], permission: 'unknown',

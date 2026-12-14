@@ -578,20 +578,30 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   } : undefined;
   const notificationCatalogueRevision = catalogue?.revision;
   useEffect(() => {
-    const local = controllersRef.current;
-    if (!local || !protectedScreen || notificationCatalogueRevision === undefined || snapshot.phase !== 'ready') return;
-    try {
-      const choices = local.getNotificationChoices(), catalogueKey = JSON.stringify(choices);
-      const check = () => {
-        const current = local.authority.getSnapshot(), saved = local.authority.getCatalogue();
-        if (!mounted.current || controllersRef.current !== local || current.phase !== 'ready' ||
-            current.revision !== snapshot.revision || saved?.revision !== notificationCatalogueRevision ||
-            JSON.stringify(local.getNotificationChoices()) !== catalogueKey) throw Error('CANCELLED');
-      };
-      check();
-      void nativeActivityNotifications.replaceAccountTypes(['HDAccount', 'Imported', 'SmartAccount', 'Ledger', 'Trezor'], choices.map(choice => choice.scope), check).catch(() => undefined);
-    } catch { /* A locked or replaced owner keeps its existing enrollment until current data is available. */ }
-  }, [snapshot.phase, snapshot.revision, notificationCatalogueRevision, protectedScreen, controllersRef]);
+    const local = notificationOwner;
+    if (!local || controllersRef.current !== local || !protectedScreen || notificationCatalogueRevision === undefined || snapshot.phase !== 'ready') return;
+    let active = true, reconciled = false;
+    const reconcile = () => {
+      if (!active) return;
+      try {
+        const choices = local.getNotificationChoices(), catalogueKey = JSON.stringify(choices);
+        const check = () => {
+          if (!active || !mounted.current || controllersRef.current !== local) throw Error('CANCELLED');
+          const current = local.authority.getSnapshot(), saved = local.authority.getCatalogue();
+          if (current.phase !== 'ready' || current.revision !== snapshot.revision || saved?.revision !== notificationCatalogueRevision ||
+              JSON.stringify(local.getNotificationChoices()) !== catalogueKey) throw Error('CANCELLED');
+        };
+        check();
+        void nativeActivityNotifications.replaceAccountTypes(
+          ['HDAccount', 'Imported', 'SmartAccount', 'Ledger', 'Trezor'], choices.map(choice => choice.scope),
+          check, reconciled ? 'payment-page' : 'catalogue',
+        ).then(() => { reconciled = true; }, () => { reconciled = false; });
+      } catch { /* A locked or replaced owner keeps its existing enrollment until current data is available. */ }
+    };
+    const unsubscribe = local.subscribePaymentPages?.(reconcile);
+    reconcile();
+    return () => { active = false; unsubscribe?.(); };
+  }, [snapshot.phase, snapshot.revision, notificationCatalogueRevision, notificationOwner, protectedScreen, controllersRef]);
   const sentryAvailable = snapshot.phase === 'ready' && !!utxo && sentry?.available() === true;
   const sentryRoute = stage === 'sentry-keys' && sentryAvailable &&
     sentryScope?.context === custodyContext(snapshot, catalogue)?.context;

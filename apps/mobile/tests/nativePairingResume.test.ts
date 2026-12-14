@@ -227,7 +227,13 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
     };
     for (const listener of authorityListeners) listener(snapshot);
   };
+  const pageListeners = new Set<() => void>();
+  const catalogueGuards: (() => void)[] = [];
   const controllers = {
+    subscribePaymentPages(listener: () => void) {
+      pageListeners.add(listener);
+      return () => { pageListeners.delete(listener); };
+    },
     getNotificationChoices: () => [{ label: 'Account 1', networkName: 'Ethereum', symbol: 'ETH', scope: {
       id: `native:${catalogue.active.accountId}:syscoin-nevm`, accountId: catalogue.active.accountId,
       accountType: smartAccount ? 'SmartAccount' : 'HDAccount', accountAddress: snapshot.account.address,
@@ -406,7 +412,12 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
     './publicSendDraft': publicSendDraft,
     './NativeAccountOverview': { NativePortfolioRoute: 'NativePortfolio' },
     '../notifications/permissionReturn': { NotificationPermissionReturn },
-    '../notifications/service': { nativeActivityNotifications: quietActivityNotifications, isNotificationPermissionPromptActive: () => false },
+    '../notifications/service': { nativeActivityNotifications: { ...quietActivityNotifications,
+      async replaceAccountTypes(...args: Parameters<typeof quietActivityNotifications.replaceAccountTypes>) {
+        await quietActivityNotifications.replaceAccountTypes(...args);
+        catalogueGuards.push(args[2]);
+      },
+    }, isNotificationPermissionPromptActive: () => false },
     '../platform/cameraPermission': { isCameraPermissionPromptActive: () => cameraPromptActive || cameraModule.exports.isCameraPermissionPromptActive() },
     '../activity/accountActivity': { AccountActivityController: class {} },
     './BackupIntroduction': { BackupIntroduction: 'BackupIntroduction' },
@@ -557,6 +568,7 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
     showSettings() { if (realNavigation) liveShell.select('settings'); else shellTab = 'settings'; },
     showActivity() { shellTab = 'activity'; },
     activityChoice() { return controllers.getNotificationChoices()[0]!; },
+    pageListeners, catalogueGuards,
     holdRelease() { return releaseGate = Promise.withResolvers<void>(); },
     holdSelection() { return selectionGate = Promise.withResolvers<void>(); },
     resumeExternal(work: () => Promise<void>) { externalResume = work; },
@@ -660,6 +672,25 @@ async function mounted(ready = false, smartAccount = false, withPairing = true, 
   f.render();
   return f;
 }
+
+test('wallet reconciles cached payment pages without an authority change and retires the guard on disposal', async () => {
+  const f = await mounted(true, false, false);
+  const before = f.catalogueGuards.length, authority = f.authoritySnapshot();
+  assert.equal(f.pageListeners.size, 1);
+  const notify = [...f.pageListeners][0]!;
+  notify();
+  await settle();
+  assert.equal(f.catalogueGuards.length, before + 1);
+  assert.equal(f.authoritySnapshot(), authority);
+  const guard = f.catalogueGuards.at(-1)!;
+  guard();
+  f.dispose();
+  assert.equal(f.pageListeners.size, 0);
+  assert.throws(guard, /CANCELLED/);
+  notify();
+  await settle();
+  assert.equal(f.catalogueGuards.length, before + 1);
+});
 
 test('wallet wrapper renders public content without an app authentication sibling', () => {
   const f = harness();

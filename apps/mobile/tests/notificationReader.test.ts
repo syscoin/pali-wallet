@@ -47,21 +47,23 @@ function paymentEnrollment() {
     network: utxoRegistrationData(network), identifier, isAccount: true };
   const expanded = { ...initial, paymentWatchPages: [page] };
   let document = emptyNotificationDocument(), sequence = 0;
+  const calls = { transactions: 0, registrations: 0, prunes: 0 };
   const posted: string[] = [], removed: string[] = [];
   let read = async (_scope: NativeNotificationScope) => [] as unknown[];
   const ports: ConstructorParameters<typeof NativeNotificationCoordinator>[0] = {
     store: { initialize: async () => {}, transact: async (action, guard) => {
+      calls.transactions++;
       guard(); const copy = structuredClone(document); const output = await action(copy); guard(); document = copy; return output;
     } },
     delivery: { permission: async () => 'granted', backgroundStatus: async () => 'available',
-      register: async () => {}, unregister: async () => {}, post: async id => { posted.push(id); },
-      remove: async id => { removed.push(id); }, prune: async () => {} },
+      register: async () => { calls.registrations++; }, unregister: async () => {}, post: async id => { posted.push(id); },
+      remove: async id => { removed.push(id); }, prune: async () => { calls.prunes++; } },
     normalize: normalizeNotificationScope, factScope: notificationFactScope,
     read: async value => ({ transactions: await read(value), historyReadSucceeded: true }),
     randomId: () => `pali-alert-${(++sequence).toString(16).padStart(32, '0')}`,
   };
   const coordinator = new NativeNotificationCoordinator(ports);
-  return { initial, expanded, page, next, coordinator, posted, removed, get document() { return document; },
+  return { initial, expanded, page, next, coordinator, posted, removed, calls, get document() { return document; },
     background: new NativeNotificationCoordinator(ports),
     rows: (fn: typeof read) => { read = fn; },
     reconcile: (...inputs: NativeNotificationScope[]) => coordinator.replaceAccountTypes(['HDAccount'], inputs, () => {}),
@@ -89,6 +91,30 @@ test('native P2MR alerts follow appended catalogue pages without losing delivery
   assert.deepEqual(h.document.events.map(event => event.fact.transactionHash), ['aa', 'bb', 'cc'].map(byte => byte.repeat(32)));
   assert.equal(h.posted.length, 3);
   assert.deepEqual(h.removed, []);
+});
+
+test('a page append updates settings in one transaction and only revocation prunes notices', async () => {
+  const h = paymentEnrollment();
+  await h.coordinator.enable([h.initial], () => {}, { requestPermission: false });
+  const snapshot = h.coordinator.getSnapshot(), before = { ...h.calls };
+  const update = (scope: NativeNotificationScope) =>
+    h.coordinator.replaceAccountTypes(['HDAccount'], [scope], () => {}, 'payment-page');
+  await update(h.expanded);
+  assert.deepEqual(h.calls, { ...before, transactions: before.transactions + 1 });
+  assert.notEqual(h.coordinator.getSnapshot(), snapshot);
+  assert.deepEqual(h.document.scopes[0]?.scope.paymentWatchPages, [h.page]);
+  await update(h.initial);
+  assert.deepEqual(h.coordinator.getSnapshot().enabledScopeIds, []);
+  assert.equal(h.calls.prunes, before.prunes + 1);
+});
+
+test('appending payment windows never opts a disabled account back in', async () => {
+  const h = paymentEnrollment();
+  await h.coordinator.enable([h.initial], () => {}, { requestPermission: false });
+  await h.coordinator.disableScope(h.initial.id);
+  await h.coordinator.replaceAccountTypes(['HDAccount'], [h.expanded], () => {}, 'payment-page');
+  assert.deepEqual(h.document.scopes, []);
+  assert.deepEqual(h.coordinator.getSnapshot().enabledScopeIds, []);
 });
 
 test('catalogue replacement never extends a changed P2MR identity or modified page history', async () => {
