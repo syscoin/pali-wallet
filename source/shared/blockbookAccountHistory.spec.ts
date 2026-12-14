@@ -386,7 +386,7 @@ it('counts one transfer spanning HD pages once with both wallet-side amounts', a
     1,
     20,
     read,
-    () => {}
+    jest.fn()
   );
   expect(result.transactions).toHaveLength(1);
   expect(result.transactions[0]).toMatchObject({
@@ -395,4 +395,34 @@ it('counts one transfer spanning HD pages once with both wallet-side amounts', a
     addressValueOut: '75',
   });
   expect(result.totalPages).toBe(1);
+});
+
+it('keeps the backend order when one block spans merged history pages', async () => {
+  const id = (n: number) => String(n).padStart(64, '0');
+  const read = async (address: string, page: number) => {
+    const ids = address === 'a' ? [4, 3, 2, 1] : [5, 4];
+    return {
+      address,
+      page,
+      totalPages: ids.length / 2,
+      transactions: ids.slice(2 * (page - 1), 2 * page).map((n) => ({
+        txid: id(n),
+        confirmations: 3,
+        blockHeight: 8,
+        blockTime: 15,
+      })),
+    };
+  };
+  const merged = [];
+  for (const page of [1, 2, 3]) {
+    const result = await readPaymentWindowHistory(
+      ['a', 'b'],
+      page,
+      2,
+      read,
+      jest.fn()
+    );
+    merged.push(...result.transactions.map((tx) => tx.txid));
+  }
+  expect(merged).toEqual([4, 3, 2, 1, 5].map(id));
 });

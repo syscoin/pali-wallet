@@ -249,7 +249,7 @@ export async function readPaymentWindowHistory(
   descriptors: readonly string[],
   page: number,
   pageSize: number,
-  read: (descriptor: string, page: number) => Promise<any>,
+  read: (descriptor: string, cursor: number) => Promise<any>,
   check: () => void
 ) {
   if (
@@ -310,12 +310,12 @@ export async function readPaymentWindowHistory(
       if (cursor === page) hasLater = true;
     }
   }
+  // Stable ties keep each window's backend order as later pages extend the same block.
   const ordered = [...rows.values()].sort(
     (a, b) =>
       Number(!b.confirmations) - Number(!a.confirmations) ||
       Number(b.blockHeight ?? 0) - Number(a.blockHeight ?? 0) ||
-      Number(b.blockTime ?? 0) - Number(a.blockTime ?? 0) ||
-      String(a.txid).localeCompare(b.txid)
+      Number(b.blockTime ?? 0) - Number(a.blockTime ?? 0)
   );
   return {
     address: descriptors[0],
