@@ -103,6 +103,13 @@ test('P2MR alerts keep direct payments before change discovery and include verif
       totalPages: 1, itemsOnPage: 20, transactions });
   });
   const read = () => createNotificationReader(store)(saved, null, new AbortController().signal, () => {});
+  const locked: UtxoCompactStore = { async update() { throw Error('Watch store unavailable'); } };
+  const cold = await createNotificationReader(locked)(saved, null, new AbortController().signal, () => {});
+  assert.deepEqual(calls, [identifier, page]);
+  assert.deepEqual(cold.transactions.map(row => 'txid' in row && row.txid), [txid]);
+  const strict = paymentSuccessorWatch(locked, network.genesisHash, identifier, network.addressNetwork.bech32);
+  await assert.rejects(strict.lookup(parent.toHex(), 1, () => {}), /Watch store unavailable/);
+  calls.length = 0;
   const direct = await read();
   assert.deepEqual(calls, [identifier, page]);
   assert.deepEqual(direct.transactions.map(row => 'txid' in row && row.txid), [txid]);

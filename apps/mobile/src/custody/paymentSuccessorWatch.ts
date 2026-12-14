@@ -97,11 +97,17 @@ export function paymentSuccessorWatch(
       const tx = Transaction.fromHex(hex);
       const txid = tx.getId();
       let value: unknown;
-      await store.update(row(txid, vout), (old) => {
+      try {
+        await store.update(row(txid, vout), (old) => {
+          guard();
+          value = old;
+          return undefined;
+        });
+      } catch (error) {
         guard();
-        value = old;
-        return undefined;
-      });
+        if (purpose === 'notifications') return null;
+        throw error;
+      }
       guard();
       if (value === 'unowned') return;
       if (value === undefined) {

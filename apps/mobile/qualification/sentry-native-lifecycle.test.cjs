@@ -110,3 +110,10 @@ test('native frame slots are not enrolled without acknowledged durable writes', 
   assert.match(screen, /await frameSlots\?\.save\(value, true\)/);
   assert.match(screen, /await frameSlots\?\.save\(value, false\)/);
 });
+
+test('only public SYS watch records are available to background reads after first unlock', () => {
+  const slots = section('private enum CompactSlots', 'public final class PaliSentryCryptoModule');
+  assert.match(slots, /let watch = key\.hasPrefix\("sys-payment-watch-v1\."\)/);
+  assert.match(slots, /row\[kSecAttrAccessible as String\] = watch\s*\? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly\s*:\s*kSecAttrAccessibleWhenUnlockedThisDeviceOnly/);
+  assert.match(slots, /kSecAttrSynchronizable as String: false/);
+});

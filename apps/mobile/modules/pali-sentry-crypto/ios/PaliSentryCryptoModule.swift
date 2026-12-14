@@ -514,9 +514,10 @@ private enum CompactSlots {
   }
   static func compare(_ key: String, _ previous: String?, _ next: String) throws -> Bool {
     lock.lock(); defer { lock.unlock() }
+    let watch = key.hasPrefix("sys-payment-watch-v1.")
     let format = key.hasPrefix("sys-payment-v1.")
       ? "^sys-compact-utxo-v1:(pending|reserved|retired):[0-9a-f]{64}/[0-9a-f]{64}:[0-9a-f]{64}:[0-9]{1,10}:5220[0-9a-f]{64}$"
-      : key.hasPrefix("sys-payment-watch-v1.") ? "^(unowned|[0-9a-f]{96}:5220[0-9a-f]{64})$"
+      : watch ? "^(unowned|[0-9a-f]{96}:5220[0-9a-f]{64})$"
       : "^(initial|active|retired|used|[0-9a-f]{96})$"
     guard next.range(of: format, options: .regularExpression) != nil
       else { throw SentryException() }
@@ -528,7 +529,10 @@ private enum CompactSlots {
       status = SecItemUpdate(match as CFDictionary, data as CFDictionary)
     } else {
       var row = match.merging(data) { _, rhs in rhs }
-      row[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+      // Only public change records are needed by locked-device notifications.
+      row[kSecAttrAccessible as String] = watch
+        ? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        : kSecAttrAccessibleWhenUnlockedThisDeviceOnly
       status = SecItemAdd(row as CFDictionary, nil)
       if status == errSecDuplicateItem { return false }
     }
