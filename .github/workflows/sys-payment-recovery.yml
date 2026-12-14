@@ -4,7 +4,6 @@ on:
     paths:
       - '.github/workflows/sys-payment-recovery.yml'
       - '.github/workflows/mobile-native-qualification.yml'
-      - '.github/workflows/reviewed-sdk.yml'
       - 'apps/mobile/package-lock.json'
       - 'apps/mobile/qualification/**'
       - 'apps/mobile/scripts/configure-native-qualification.cjs'

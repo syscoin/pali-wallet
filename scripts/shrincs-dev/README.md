@@ -216,15 +216,9 @@ if their nonce, owner commitment and other execution conditions agree.
 
 ### Reproduce an ordinary wallet payment from a clean mobile install
 
-Use the Node version in the repository's `.nvmrc`. Download the four
-`reviewed-native-sdk` tarballs from the Mobile foundation workflow for the
-wallet revision being tested. The cache helper verifies every tarball against
-the mobile lock before installation. From the wallet checkout, run:
+From the wallet checkout, use the Node version in `.nvmrc` and install the published SDK from the mobile lockfile.
 
 ```sh
-gh run download "$PALI_MOBILE_WORKFLOW_RUN" --repo syscoin/pali-wallet \
-  --name reviewed-native-sdk --dir "$SDK_ARTIFACT_DIR"
-node .github/scripts/cache-reviewed-native-sdk.cjs "$SDK_ARTIFACT_DIR" npm
 cd apps/mobile
 npm ci --ignore-scripts
 npm run postinstall

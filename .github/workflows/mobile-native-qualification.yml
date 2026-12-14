@@ -24,9 +24,6 @@ on:
       - 'apps/mobile/tests/crypto-vectors.json'
       - 'apps/mobile/index.ts'
       - 'apps/mobile/package*.json'
-      - '.github/scripts/cache-reviewed-native-sdk.cjs'
-      - '.github/actions/install-reviewed-sdk/action.yml'
-      - '.github/workflows/reviewed-sdk.yml'
       - 'apps/mobile/app.json'
       - 'apps/mobile/app.config.cjs'
       - 'apps/mobile/babel.config.cjs'
@@ -98,31 +95,7 @@ env:
   PALI_NATIVE_FULL_SLH_QUALIFICATION: ${{ inputs.full_slh && '1' || '0' }}
 
 jobs:
-  reviewed-sdk:
-    if: >-
-      github.event_name == 'pull_request' &&
-      (github.head_ref == 'codex/p2mr-sentry-wallet' || github.base_ref == 'codex/p2mr-sentry-wallet' ||
-       (github.event.pull_request.head.repo.full_name == github.repository &&
-        (github.head_ref == 'codex/eip8141-native-wallet' ||
-         github.head_ref == 'codex/eip8141-private-wallet-custody' ||
-         github.head_ref == 'codex/private-frame-exact-retry' ||
-         github.head_ref == 'codex/v33-5757-frame-vector' ||
-         github.head_ref == 'codex/frame-key-slots-replacements' ||
-         github.head_ref == 'codex/shrincs-wasm-prefix-cache' ||
-         github.head_ref == 'codex/v33-frame-account-cleanup-review' ||
-         github.head_ref == 'codex/v33-legacy-evm-wallet-migration' ||
-         github.head_ref == 'codex/v33-wallet-account-composition' ||
-         github.head_ref == 'codex/canonical-sentry-owner' ||
-         github.head_ref == 'codex/launch-integration-20261211' ||
-         github.head_ref == 'codex/utxo-compact-change-wallet-review' ||
-         github.base_ref == 'codex/utxo-compact-change-wallet-review')))
-    uses: ./.github/workflows/reviewed-sdk.yml
-    permissions:
-      contents: read
-
   ios-build:
-    needs: reviewed-sdk
-    if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
     name: ${{ inputs.payment_history && 'Build iOS SYS recovery app' || 'Build iOS qualification app' }}
     outputs:
       app_digest: ${{ steps.bundle.outputs.sha256 }}
@@ -144,10 +117,6 @@ jobs:
           node-version-file: '.nvmrc'
           cache: npm
           cache-dependency-path: apps/mobile/package-lock.json
-      - uses: ./.github/actions/install-reviewed-sdk
-        if: needs.reviewed-sdk.result == 'success'
-        with:
-          manager: both
       - run: npm ci --ignore-scripts
       - run: npm run postinstall
       - run: node scripts/qualification-sdk.cjs
@@ -220,8 +189,8 @@ jobs:
           retention-days: 14
 
   ios:
-    needs: [reviewed-sdk, ios-build]
-    if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
+    needs: ios-build
+    if: ${{ !cancelled() }}
     name: ${{ inputs.payment_history && 'iOS SYS recovery, replacement and confirmed change' || inputs.full_slh && 'iOS full SLH fixture protected-storage refusal (no durability claim)' || 'iOS Simulator HTTP, crypto and protected-storage refusal' }}
     runs-on: macos-26
     timeout-minutes: 90
@@ -259,10 +228,6 @@ jobs:
           node-version-file: '.nvmrc'
           cache: npm
           cache-dependency-path: apps/mobile/package-lock.json
-      - uses: ./.github/actions/install-reviewed-sdk
-        if: needs.reviewed-sdk.result == 'success'
-        with:
-          manager: npm
       - run: npm ci --ignore-scripts
       - run: npm run postinstall
       - run: node scripts/qualification-sdk.cjs
@@ -321,8 +286,6 @@ jobs:
           retention-days: 14
 
   android:
-    needs: reviewed-sdk
-    if: ${{ !cancelled() && (needs.reviewed-sdk.result == 'success' || needs.reviewed-sdk.result == 'skipped') }}
     name: ${{ inputs.payment_history && 'Android SYS recovery, replacement and confirmed change' || inputs.full_slh && 'Android full native SLH execution and cold restart' || 'Android native custody and cold restart' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -361,10 +324,6 @@ jobs:
           echo "$PALI_SDK_ROOT/cmdline-tools/pali-15859902/bin" >> "$GITHUB_PATH"
           echo "$PALI_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           echo "$PALI_SDK_ROOT/emulator" >> "$GITHUB_PATH"
-      - uses: ./.github/actions/install-reviewed-sdk
-        if: needs.reviewed-sdk.result == 'success'
-        with:
-          manager: both
       - run: npm ci --ignore-scripts
       - run: npm run postinstall
       - run: node scripts/qualification-sdk.cjs
