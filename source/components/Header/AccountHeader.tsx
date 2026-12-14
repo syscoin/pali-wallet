@@ -336,6 +336,7 @@ export const AccountHeader: React.FC = () => {
               <IconButton
                 aria-label={t('buttons.edit')}
                 className="flex h-6 w-6 shrink-0 items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue200"
+                disabled={!currentAccount?.address}
                 onClick={() => editAccount(currentAccount)}
                 type="primary"
                 shape="circle"

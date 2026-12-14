@@ -263,7 +263,7 @@ test('normal UTXO Send keeps fee and total exact while unavailable fiat estimate
       'import and open the normally funded testnet wallet',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await expect(wallet!.page.locator('#home-balance')).toHaveText('2');
       }
     );

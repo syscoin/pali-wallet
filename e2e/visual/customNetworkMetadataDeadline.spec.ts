@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import http from 'http';
@@ -21,8 +21,8 @@ import {
 // Both registrations use the ordinary CustomRPC UI and native persistence.
 // Only canonical asset_platforms HTTP is held; no controller reply is replaced.
 const PLATFORM_URL = 'https://api.coingecko.com/api/v3/asset_platforms';
-const FAST_ID = 31337;
-const SLOW_ID = 31338;
+const CHAIN_ID = 5700;
+const RPC = 'https://rpc.tanenbaum.io';
 
 async function startReadServer() {
   const rpcReads: Array<{ chainId: number; method: string }> = [];
@@ -51,23 +51,18 @@ async function startReadServer() {
       if (hold) await held;
       response.writeHead(200, headers);
       response.end(
-        JSON.stringify(
-          [FAST_ID, SLOW_ID].map((chainId) => ({
-            id: `synthetic-platform-${chainId}`,
-            ['chain_identifier']: chainId,
-            ['native_coin_id']: `synthetic-native-${chainId}`,
-          }))
-        )
+        JSON.stringify([
+          {
+            id: `synthetic-platform-${CHAIN_ID}`,
+            ['chain_identifier']: CHAIN_ID,
+            ['native_coin_id']: `synthetic-native-${CHAIN_ID}`,
+          },
+        ])
       );
       metadataCompletions.push(Date.now());
       return;
     }
-    const chainId =
-      url.pathname === '/fast-rpc'
-        ? FAST_ID
-        : url.pathname === '/slow-rpc'
-        ? SLOW_ID
-        : null;
+    const chainId = url.pathname === '/rpc' ? CHAIN_ID : null;
     if (chainId && request.method === 'OPTIONS' && !url.search) {
       response.writeHead(204, headers).end();
       return;
@@ -176,7 +171,9 @@ const registration = (page: Page, chainId: number) =>
     };
   }, chainId);
 
-test('custom network saves durably without waiting for slow optional price metadata', async ({}, info) => {
+// Run each registration with a fresh profile so the first lookup can't warm
+// the exact-RPC validation and chain metadata caches used by the second.
+const exerciseMetadata = async (scenario: 'fast' | 'slow', info: TestInfo) => {
   test.setTimeout(120000);
   expect(process.version).toBe('v26.12.1');
   expect(info.config.workers).toBe(1);
@@ -208,41 +205,19 @@ test('custom network saves durably without waiting for slow optional price metad
   const unsupported: string[] = [];
   const pageErrors: string[] = [];
   try {
-    wallet = await PaliWallet.launch('custom-network-metadata-deadline', {
-      offlineHttpProxy: proxy.url,
-      viewport: { width: 400, height: 620 },
-    });
+    wallet = await PaliWallet.launch(
+      `custom-network-metadata-deadline-${scenario}`,
+      {
+        offlineHttpProxy: proxy.url,
+        viewport: { width: 400, height: 620 },
+      }
+    );
     routes = await installIsolatedVaultRoutes(
       wallet.context,
       createIsolatedVaultFixture(),
       proxy.url
     );
-    // The launch proxy remains deny-by-default, including loopback. Forward
-    // only these two validation endpoints through the local HTTP fixture;
-    // preserve the SDK's actual serialized request and server response.
-    await wallet.context.route(`${server.origin}/**`, async (route) => {
-      const request = route.request();
-      const url = new URL(request.url());
-      if (
-        !['/fast-rpc', '/slow-rpc'].includes(url.pathname) ||
-        url.search ||
-        !['POST', 'OPTIONS'].includes(request.method())
-      ) {
-        unsupported.push('noncanonical local RPC request');
-        await route.abort('blockedbyclient');
-        return;
-      }
-      const response = await fetch(request.url(), {
-        method: request.method(),
-        headers: { 'content-type': 'application/json' },
-        body: request.postData(),
-      });
-      await route.fulfill({
-        status: response.status,
-        contentType: 'application/json',
-        body: await response.text(),
-      });
-    });
+    await wallet.routeRegisteredRpc(`${server.origin}/rpc`);
     await wallet.context.route(PLATFORM_URL, async (route) => {
       if (
         route.request().method() !== 'GET' ||
@@ -281,11 +256,13 @@ test('custom network saves durably without waiting for slow optional price metad
       'open an ordinary custom-network form in a disposable wallet',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
+        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.removeInactiveNetwork('Syscoin NEVM Testnet');
+
         await wallet!.ensureOnHome();
       }
     );
-    const openForm = async (chainId: number, suffix: string) => {
+    const openForm = async () => {
       // Same network-header control used by PaliWallet's ordinary switch flow.
       await page
         .getByRole('button')
@@ -298,44 +275,62 @@ test('custom network saves durably without waiting for slow optional price metad
       await expect(page).toHaveURL(/#\/settings\/networks\/custom-rpc$/);
       await page
         .getByRole('combobox', { name: en.settings.label, exact: true })
-        .fill(`Metadata ${suffix}`);
+        .fill(`Metadata ${scenario}`);
       await page.locator('#rpc_symbol').fill('TEST');
-      await page.locator('#rpc_chainId').fill(String(chainId));
-      await page.locator('#rpc_url').fill(`${server.origin}/${suffix}-rpc`);
+      await page.locator('#rpc_chainId').fill(String(CHAIN_ID));
+      await page.locator('#rpc_url').fill(RPC);
       await page.locator('#rpc_url').press('Tab');
     };
-    await step(
-      'fast metadata still enriches the exact durable registration',
-      async () => {
-        await openForm(FAST_ID, 'fast');
-        const before = await registration(page, FAST_ID);
-        expect(before.live).toBeNull();
-        expect(before.saved).toBeNull();
-        await page
-          .getByRole('button', { name: en.buttons.save, exact: true })
-          .click();
-        await expect
-          .poll(() =>
-            server.rpcReads.some(
-              (read) =>
-                read.chainId === FAST_ID && read.method === 'eth_chainId'
+    const baseline = await registration(page, CHAIN_ID);
+    expect(baseline.live).toBeNull();
+    expect(baseline.saved).toBeNull();
+    const mainnet = await registration(page, 1);
+    const finish = async () => {
+      expect(await registration(page, 1)).toEqual(mainnet);
+      expect(server.refused).toEqual([]);
+      expect(unsupported).toEqual([]);
+      expect(routes!.deniedWrites).toEqual([]);
+      expect(pageErrors).toEqual([]);
+      expect(
+        createHash('sha256').update(fs.readFileSync(info.file)).digest('hex')
+      ).toBe(sourceSha256);
+      status = info.errors.length ? 'failed' : 'passed';
+    };
+    if (scenario === 'fast') {
+      await step(
+        'fast metadata still enriches the exact durable registration',
+        async () => {
+          await openForm();
+          await page
+            .getByRole('button', { name: en.buttons.save, exact: true })
+            .click();
+          await expect
+            .poll(() =>
+              server.rpcReads.some(
+                (read) =>
+                  read.chainId === CHAIN_ID && read.method === 'eth_chainId'
+              )
             )
-          )
-          .toBe(true);
-        await expect(page).toHaveURL(/#\/home$/);
-        await expect
-          .poll(
-            async () =>
-              (
-                await registration(page, FAST_ID)
-              ).saved?.coingeckoPlatformId
-          )
-          .toBe(`synthetic-platform-${FAST_ID}`);
-        observations.fast = await registration(page, FAST_ID);
-        expect(observations.fast.live).toEqual(observations.fast.saved);
-        expect(observations.fast.activeNetwork).toEqual(before.activeNetwork);
-      }
-    );
+            .toBe(true);
+          await expect(page).toHaveURL(/#\/home$/);
+          await expect
+            .poll(
+              async () =>
+                (
+                  await registration(page, CHAIN_ID)
+                ).saved?.coingeckoPlatformId
+            )
+            .toBe(`synthetic-platform-${CHAIN_ID}`);
+          observations.fast = await registration(page, CHAIN_ID);
+          expect(observations.fast.live).toEqual(observations.fast.saved);
+          expect(observations.fast.activeNetwork).toEqual(
+            baseline.activeNetwork
+          );
+        }
+      );
+      await finish();
+      return;
+    }
     let beforeCount = 0;
     let saveAt = 0;
     const timeout = page
@@ -344,8 +339,8 @@ test('custom network saves durably without waiting for slow optional price metad
     await step(
       'save succeeds durably while optional metadata is still held',
       async () => {
-        await openForm(SLOW_ID, 'slow');
-        expect((await registration(page, SLOW_ID)).saved).toBeNull();
+        await openForm();
+        expect((await registration(page, CHAIN_ID)).saved).toBeNull();
         server.beginHold();
         beforeCount = server.metadataReads.length;
         saveAt = Date.now();
@@ -356,7 +351,7 @@ test('custom network saves durably without waiting for slow optional price metad
           .poll(() =>
             server.rpcReads.some(
               (read) =>
-                read.chainId === SLOW_ID && read.method === 'eth_chainId'
+                read.chainId === CHAIN_ID && read.method === 'eth_chainId'
             )
           )
           .toBe(true);
@@ -366,25 +361,25 @@ test('custom network saves durably without waiting for slow optional price metad
         await expect(page).toHaveURL(/#\/home$/);
         observations.beforeRelease = {
           elapsed: Date.now() - saveAt,
-          registry: await registration(page, SLOW_ID),
+          registry: await registration(page, CHAIN_ID),
         };
         expect(observations.beforeRelease.elapsed).toBeLessThan(10000);
         expect(observations.beforeRelease.registry.live).toEqual(
           observations.beforeRelease.registry.saved
         );
         expect(observations.beforeRelease.registry.saved).toMatchObject({
-          chainId: SLOW_ID,
+          chainId: CHAIN_ID,
           kind: 'ethereum',
           label: 'Metadata slow',
           currency: 'test',
-          url: `${server.origin}/slow-rpc`,
+          url: RPC,
           default: false,
         });
         expect(
           observations.beforeRelease.registry.saved.coingeckoPlatformId
         ).toBeUndefined();
         expect(observations.beforeRelease.registry.activeNetwork).toEqual(
-          observations.fast.activeNetwork
+          baseline.activeNetwork
         );
         expect(server.metadataCompletions).toHaveLength(beforeCount);
         await expect(timeout).toHaveCount(0);
@@ -402,47 +397,42 @@ test('custom network saves durably without waiting for slow optional price metad
           .toBe(beforeCount + 1);
         observations.afterMetadata = {
           elapsed: Date.now() - saveAt,
-          registry: await registration(page, SLOW_ID),
+          registry: await registration(page, CHAIN_ID),
         };
         expect(observations.afterMetadata.registry).toEqual(
           observations.beforeRelease.registry
         );
         await page.reload();
         await wallet!.ensureOnHome();
-        expect(await registration(page, SLOW_ID)).toEqual(
+        expect(await registration(page, CHAIN_ID)).toEqual(
           observations.beforeRelease.registry
         );
       }
     );
     await step(
-      'ordinary duplicate validation preserves both saved networks',
+      'ordinary duplicate validation preserves the saved registration and active network',
       async () => {
-        await openForm(SLOW_ID, 'slow');
+        await openForm();
         await page
           .getByRole('button', { name: en.buttons.save, exact: true })
           .click();
         const alreadyExists = en.settings.networkAlreadyExists.replace(
           '{{chainId}}',
-          String(SLOW_ID)
+          String(CHAIN_ID)
         );
         await expect(
           page.getByRole('dialog').filter({ hasText: alreadyExists })
         ).toBeVisible();
         observations.duplicateRefused = true;
-        expect(await registration(page, SLOW_ID)).toEqual(
+        expect(await registration(page, CHAIN_ID)).toEqual(
           observations.beforeRelease.registry
         );
-        expect(await registration(page, FAST_ID)).toEqual(observations.fast);
+        expect((await registration(page, CHAIN_ID)).activeNetwork).toEqual(
+          baseline.activeNetwork
+        );
       }
     );
-    expect(server.refused).toEqual([]);
-    expect(unsupported).toEqual([]);
-    expect(routes.deniedWrites).toEqual([]);
-    expect(pageErrors).toEqual([]);
-    expect(
-      createHash('sha256').update(fs.readFileSync(info.file)).digest('hex')
-    ).toBe(sourceSha256);
-    status = info.errors.length ? 'failed' : 'passed';
+    await finish();
   } finally {
     server.release();
     try {
@@ -501,4 +491,8 @@ test('custom network saves durably without waiting for slow optional price metad
       }
     }
   }
-});
+};
+test('custom network saves durably with fast optional price metadata', async ({}, info) =>
+  exerciseMetadata('fast', info));
+test('custom network saves durably without waiting for slow optional price metadata', async ({}, info) =>
+  exerciseMetadata('slow', info));

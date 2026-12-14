@@ -6,9 +6,10 @@ import { bufferUtils } from 'syscointx-js';
 
 import { SYSX_ASSET_GUID } from '../../source/shared/syscoinAssetIds';
 import { getSyscoinUTXOTestnetNetwork } from '../../source/utils/defaultNetworks';
+import { networkRegistrationFingerprint } from '../../source/utils/networkRegistration';
 
 import { expectedProviderIdentity } from './extensionVersion';
-import type { BrowserContext } from '@playwright/test';
+import type { BrowserContext, Page } from '@playwright/test';
 
 // Public synthetic seed. Never use it on a public chain. No real UTXOs exist.
 export const UTXO_FIXTURE_SEED =
@@ -555,6 +556,30 @@ export async function startUtxoFixtureServer(
         server.closeAllConnections();
       }),
   };
+}
+
+// Worker fetches bypass page routes. Register the fixture before selecting it
+// so wallet authority checks can still verify the exact backend and chain.
+export async function registerUtxoFixture(page: Page, url: string) {
+  const testnet = getSyscoinUTXOTestnetNetwork();
+  await page.evaluate(
+    async ({ endpoint, registration }) => {
+      const call = async (method: string, params: unknown[]) => {
+        const result = await chrome.runtime.sendMessage({
+          type: 'CONTROLLER_ACTION',
+          data: { methods: ['wallet', method], params },
+        });
+        if (result?.error) throw new Error(String(result.error));
+        return result;
+      };
+      const local = await call('editCustomRpc', [endpoint, registration]);
+      await call('setActiveNetwork', [local, true]);
+    },
+    {
+      endpoint: { ...testnet, url },
+      registration: networkRegistrationFingerprint(testnet),
+    }
+  );
 }
 
 export async function installUtxoFixtureRoutes(

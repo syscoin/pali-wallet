@@ -175,7 +175,7 @@ for (const changedContext of ['account', 'network'] as const) {
             await wallet!.page
               .locator('#account-name-input')
               .fill('Second watch-asset account');
-            await wallet!.page.locator('#create-btn').click();
+            await wallet!.createLegacyEvmAccount();
             await wallet!.page
               .getByRole('button', { name: /^ok$/i })
               .first()

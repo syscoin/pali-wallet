@@ -168,7 +168,7 @@ test('clearing UTXO Activity removes a stale local pending row and reloads Block
       'send once through normal synthetic signing',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(chain.fixture.userAddress);
         await wallet!.ensureOnHome();
         await page.locator('#send-btn').click();
         await page

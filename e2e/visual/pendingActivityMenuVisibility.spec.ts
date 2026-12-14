@@ -707,8 +707,6 @@ for (const viewport of [
       const itemNames = [
         en.transactions.seeDetails,
         en.transactions.seeOnBlockExplorer,
-        en.header.speedUp,
-        en.buttons.cancel,
       ];
       // Registry images may contribute an alt name to a menuitem. Match its
       // actual exact visible label instead of assuming that label is its
@@ -816,7 +814,9 @@ for (const viewport of [
       );
       const readyMenu = async () => {
         await expect(menu).toBeVisible();
-        await expect(menu.getByRole('menuitem')).toHaveCount(4);
+        await expect(menu.getByRole('menuitem')).toHaveCount(itemNames.length);
+        for (const hidden of [en.header.speedUp, en.buttons.cancel])
+          await expect(menu.getByText(hidden, { exact: true })).toHaveCount(0);
         for (let index = 0; index < itemNames.length; index += 1)
           await expect(item(index)).toHaveCount(1);
         await page.evaluate(async () => {
@@ -873,7 +873,7 @@ for (const viewport of [
         }
       );
       await wallet.step(
-        `${viewport.width}x${viewport.height} ordinary keyboard reaches all four pending actions without activating any transaction operation`,
+        `${viewport.width}x${viewport.height} ordinary keyboard reaches both supported pending actions without activating any transaction operation`,
         async (capture) => {
           await tabTo(page, trigger);
           await page.keyboard.press('Enter');
@@ -884,13 +884,13 @@ for (const viewport of [
           await expect.poll(() => activeItem(menu, item(0))).toBe(true);
           await page.keyboard.press('ArrowDown');
           await expect.poll(() => activeItem(menu, item(1))).toBe(true);
-          await page.keyboard.press('ArrowDown');
-          await expect.poll(() => activeItem(menu, item(2))).toBe(true);
+          await page.keyboard.press('ArrowUp');
+          await expect.poll(() => activeItem(menu, item(0))).toBe(true);
           await page.keyboard.press('End');
-          await expect.poll(() => activeItem(menu, item(3))).toBe(true);
+          await expect.poll(() => activeItem(menu, item(1))).toBe(true);
           await revealMenu();
           // Arrow navigation may perform native reveal scrolling. No operation
-          // is clicked: in particular, Speed Up, Cancel and explorer stay idle.
+          // is clicked so the explorer stays closed.
           observations.menus.push({
             mode: 'keyboard',
             geometry: await measureMenu(menu),
@@ -937,7 +937,7 @@ for (const viewport of [
         }
       );
       await wallet.step(
-        `${viewport.width}x${viewport.height} actual pending menu heading and all four action labels remain horizontally readable after healthy controls`,
+        `${viewport.width}x${viewport.height} actual pending menu heading and both supported action labels remain horizontally readable after healthy controls`,
         async () => {
           for (const observed of observations.menus) {
             expect(observed.geometry.fontStatus).toBe('loaded');

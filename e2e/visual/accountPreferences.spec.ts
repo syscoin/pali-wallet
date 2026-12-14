@@ -45,7 +45,8 @@ test('ordinary account creation freezes its label and rejects duplicate form sub
         const [request, callback] = args;
         if (
           request?.type === 'CONTROLLER_ACTION' &&
-          request.data?.methods?.join('.') === 'wallet.createAccount'
+          request.data?.methods?.join('.') ===
+            'wallet.restoreLegacySyscoinAccount'
         ) {
           (window as any).__qa117Creates.push({
             params: request.data.params,
@@ -62,7 +63,7 @@ test('ordinary account creation freezes its label and rejects duplicate form sub
     ]) {
       await page.setViewportSize(viewport);
       await wallet.gotoRoute('#/settings/account/new');
-      await page.getByRole('radio', { name: 'ECDSA', exact: true }).check();
+      await wallet.selectLegacyPayment(0);
       const name = page.locator('#account-name-input');
       await name.fill(`QA ${viewport.width}`);
       await name.press('Enter');
@@ -129,13 +130,14 @@ test('account public-address copy reports clipboard refusal and stays retryable'
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 620 },
     });
+    const utxo = createUtxoFixture();
     const routes = await installUtxoFixtureRoutes(
       wallet.context,
-      createUtxoFixture(),
+      utxo,
       server.url
     );
     await wallet.importSeedAndCreatePassword();
-    await wallet.ensureOnHome();
+    await wallet.restoreLegacyTestnet(utxo.userAddress);
     const page = wallet.page;
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
@@ -164,10 +166,10 @@ test('account public-address copy reports clipboard refusal and stays retryable'
       await page.reload();
       await wallet.waitAppReady();
       await page
-        .locator('[data-navigation-scroll="settings-manage-accounts"] li')
-        .first()
-        .getByRole('button')
-        .first()
+        .getByRole('button', {
+          name: `${en.buttons.edit}: SYS-T 1 (${utxo.userAddress})`,
+          exact: true,
+        })
         .click();
       const copy = page.getByRole('button', {
         name: en.buttons.copy,
@@ -205,9 +207,9 @@ test('account public-address copy reports clipboard refusal and stays retryable'
       await expect(
         page.getByText(en.components.copied, { exact: true })
       ).toBeVisible();
-      expect(
-        await page.evaluate(() => (window as any).__qa117Copies.length)
-      ).toBeGreaterThan(0);
+      expect(await page.evaluate(() => (window as any).__qa117Copies)).toEqual([
+        utxo.userAddress,
+      ]);
       await expect(copy).toBeVisible();
       await page.evaluate(() => ((window as any).__qa117RefuseCopy = true));
       await expect(

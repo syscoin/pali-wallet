@@ -136,7 +136,7 @@ const EditAccountView = () => {
   const onSubmit = async (data: { label: string }) => {
     if (
       !mounted.current ||
-      !account ||
+      !account?.address ||
       entry.current !== currentEntry ||
       saveRequest.current?.entry === currentEntry ||
       JSON.stringify(getWalletNavigationScope()) !== walletScope
@@ -275,6 +275,7 @@ const EditAccountView = () => {
             className="text-sm text-brand-royalblue"
             type="submit"
             fullWidth
+            disabled={!account.address}
             loading={loading}
           >
             {t('buttons.save')}

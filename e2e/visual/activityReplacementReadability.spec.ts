@@ -44,7 +44,7 @@ async function snap(page: Page, label: string) {
 
 for (const width of [400, 320])
   for (const action of ['speedup', 'cancel'] as const) {
-    test(`normal ${action} submission retains its genuine pending metadata at ${width}`, async ({}, info) => {
+    test(`pending activity stays readable without an unsupported ${action} or broadcast at ${width}`, async ({}, info) => {
       test.setTimeout(120_000);
       const prior = { ...E2E_CONFIG };
       const server = await startUtxoFixtureServer();
@@ -62,28 +62,14 @@ for (const width of [400, 320])
           nonce: 0,
           gasLimit: 21000,
           gasPrice: 1000000000,
-          value: BigInt('10000000000000000'),
-          to: fixture.evmAddresses[1],
+          value: BigInt(action === 'speedup' ? '10000000000000000' : '0'),
+          to: fixture.evmAddresses[action === 'speedup' ? 1 : 0],
           data: '0x',
         })
       );
-      const originals = new Map<string, Transaction>([
-        [original.hash!, original],
-      ]);
-      const accepted: Array<{
-        from: string;
-        gasPrice: string;
-        hash: string;
-        nonce: number;
-        to: string | null;
-        value: string;
-      }> = [];
       const unexpected: string[] = [];
       const rpcAudit: unknown[] = [];
       let publicPhase = false;
-      let lookupFailure = false;
-      let lastTransactionLookupAt = 0;
-      let admission: typeof action | undefined;
       let wallet: PaliWallet | undefined;
       const rpcRow = (tx: Transaction) => ({
         hash: tx.hash,
@@ -146,9 +132,7 @@ for (const width of [400, 320])
             let result: unknown;
             if (method === 'txlist') result = [];
             else if (method === 'pendingtxlist')
-              result = [
-                accepted.length ? originals.get(accepted[0].hash)! : original,
-              ].map(explorerRow);
+              result = [explorerRow(original)];
             else if (['tokentx', 'tokenlist'].includes(method || ''))
               result = [];
             else if (
@@ -157,9 +141,10 @@ for (const width of [400, 320])
             )
               result = '0x64';
             else if (method === 'gettxinfo')
-              result = originals.has(url.searchParams.get('txhash') || '')
-                ? explorerRow(originals.get(url.searchParams.get('txhash')!)!)
-                : null;
+              result =
+                url.searchParams.get('txhash') === original.hash
+                  ? explorerRow(original)
+                  : null;
             else return route.fallback();
             return route.fulfill({
               status: 200,
@@ -186,8 +171,6 @@ for (const width of [400, 320])
           const replies = calls.map((call) => {
             rpcAudit.push({
               method: call.method,
-              lookupFailure,
-              admission,
               hash:
                 call.method === 'eth_getTransactionByHash'
                   ? call.params?.[0]
@@ -208,57 +191,10 @@ for (const width of [400, 320])
               return error('Malformed');
             }
             switch (call.method) {
-              case 'eth_sendRawTransaction': {
-                if (
-                  !admission ||
-                  call.params.length !== 1 ||
-                  typeof call.params[0] !== 'string'
-                ) {
-                  unexpected.push('unapproved synthetic submission');
-                  return error('Not admitted');
-                }
-                const tx = Transaction.from(call.params[0]);
-                expect(tx.from?.toLowerCase()).toBe(
-                  fixture.evmAddresses[0].toLowerCase()
-                );
-                expect(tx.chainId).toBe(BigInt('5700'));
-                expect(tx.nonce).toBe(0);
-                // Preserve the pinned SDK's replacement gas policy.
-                expect(tx.gasLimit).toBe(
-                  BigInt(action === 'speedup' ? 25200 : 42000)
-                );
-                expect(tx.data).toBe('0x');
-                expect(tx.to?.toLowerCase()).toBe(
-                  fixture.evmAddresses[
-                    action === 'cancel' ? 0 : 1
-                  ].toLowerCase()
-                );
-                expect(tx.value).toBe(
-                  action === 'cancel' ? BigInt('0') : original.value
-                );
-                expect(tx.gasPrice!).toBeGreaterThan(original.gasPrice!);
-                expect(accepted).toHaveLength(0);
-                originals.set(tx.hash!, tx);
-                accepted.push({
-                  hash: tx.hash!,
-                  nonce: tx.nonce,
-                  from: tx.from!,
-                  to: tx.to,
-                  value: tx.value.toString(),
-                  gasPrice: tx.gasPrice!.toString(),
-                });
-                admission = undefined;
-                return reply(tx.hash);
-              }
               case 'eth_getTransactionByHash':
-                lastTransactionLookupAt = Date.now();
-                return lookupFailure
-                  ? error('Synthetic original read unavailable')
-                  : reply(
-                      originals.has(call.params[0])
-                        ? rpcRow(originals.get(call.params[0])!)
-                        : null
-                    );
+                return reply(
+                  call.params[0] === original.hash ? rpcRow(original) : null
+                );
               case 'eth_getTransactionReceipt':
                 return reply(null);
               case 'eth_chainId':
@@ -324,38 +260,6 @@ for (const width of [400, 320])
         });
         const page = wallet.page,
           list = page.locator('#activity-panel-list');
-        const awaitDistinctRead = async () => {
-          // Ethers coalesces identical reads for 250 ms. A changed server
-          // response is a distinct fault/recovery only after that real window.
-          await expect
-            .poll(() => Date.now() - lastTransactionLookupAt)
-            .toBeGreaterThan(250);
-        };
-        const openAction = async (expectHeading = true) => {
-          await list.locator('#transaction-options button').click();
-          const name =
-            action === 'speedup' ? en.header.speedUp : en.buttons.cancel;
-          const item = page
-            .getByRole('menuitem')
-            .filter({ has: page.getByText(name, { exact: true }) });
-          await expect(item).toHaveCount(1);
-          const menu = page.getByRole('menu');
-          await page.keyboard.press('Home');
-          for (let index = 0; index < (action === 'speedup' ? 2 : 3); index++)
-            await page.keyboard.press('ArrowDown');
-          await expect
-            .poll(() => menu.getAttribute('aria-activedescendant'))
-            .toBe(await item.getAttribute('id'));
-          await page.keyboard.press('Enter');
-          if (expectHeading)
-            await expect(
-              page.getByRole('heading', {
-                name:
-                  action === 'speedup' ? en.header.speedTx : en.header.cancelTx,
-                exact: true,
-              })
-            ).toBeVisible();
-        };
         await wallet.step(
           'ordinary imported wallet and authentic pending original are visible',
           async () => {
@@ -371,76 +275,28 @@ for (const width of [400, 320])
           }
         );
         await wallet.step(
-          'native dismissal of the fee action preserves the original and makes no submission',
+          'only Details and Explorer are offered for this genuinely pending transaction',
           async () => {
-            await openAction();
-            await snap(page, 'fee-confirmation');
-            await page.keyboard.press('Escape');
+            const options = list.locator('#transaction-options button');
+            await keyboard(page, options);
+            await page.keyboard.press('Enter');
+            const menu = page.getByRole('menu');
+            await expect(menu).toBeVisible();
+            await expect(menu.getByRole('menuitem')).toHaveText([
+              en.transactions.seeDetails,
+              en.transactions.seeOnBlockExplorer,
+            ]);
             await expect(
-              page.getByRole('heading', {
-                name:
-                  action === 'speedup' ? en.header.speedTx : en.header.cancelTx,
-                exact: true,
-              })
-            ).toHaveCount(0);
-            expect(accepted).toEqual([]);
-          }
-        );
-        await wallet.step(
-          'genuine original-transaction read failure remains an error without submission',
-          async () => {
-            lookupFailure = true;
-            await awaitDistinctRead();
-            await openAction(false);
-            await expect(
-              page.getByText(
-                action === 'speedup'
-                  ? en.transactions.speedUpFeeUnavailable
-                  : en.transactions.cancelFeeUnavailable,
+              menu.getByText(
+                action === 'speedup' ? en.header.speedUp : en.buttons.cancel,
                 { exact: true }
               )
-            ).toBeVisible();
-            expect(accepted).toEqual([]);
-            await snap(page, 'read-failure');
-            const pendingDialog = page.getByRole('heading', {
-              name:
-                action === 'speedup' ? en.header.speedTx : en.header.cancelTx,
-              exact: true,
-            });
-            if (await pendingDialog.isVisible())
-              await page.keyboard.press('Escape');
-            await expect(pendingDialog).toHaveCount(0);
-            lookupFailure = false;
-          }
-        );
-        await wallet.step(
-          'fresh native confirmation submits only one locally intercepted valid signed replacement',
-          async () => {
-            await awaitDistinctRead();
-            await openAction();
-            const confirm = page.getByRole('button', {
-              name: en.buttons.confirm,
-              exact: true,
-            });
-            await expect(confirm).toBeEnabled();
-            const consent =
-              action === 'cancel'
-                ? en.transactions.cancelFeeConsent
-                : en.transactions.speedUpFeeConsent;
-            await expect(
-              page.getByText(consent.split('{{fee}}')[0], { exact: false })
-            ).toBeVisible();
-            await snap(page, 'healthy-fee-confirmation');
-            admission = action;
-            await keyboard(page, confirm);
-            await page.keyboard.press('Enter');
-            await expect.poll(() => accepted.length).toBe(1);
-            const label = list.getByText(
-              action === 'speedup'
-                ? `(${en.header.speedUp})`
-                : `(${en.transactions.cancelSubmitted})`,
-              { exact: true }
-            );
+            ).toHaveCount(0);
+            await snap(page, 'pending-menu');
+            await page.keyboard.press('Escape');
+            await expect(menu).toHaveCount(0);
+            await expect(page.getByRole('dialog')).toHaveCount(0);
+            const label = list.getByText(en.send.pending, { exact: true });
             await expect(label).toBeVisible();
             const exposure = () =>
               label.evaluate((node) => {
@@ -536,11 +392,9 @@ for (const width of [400, 320])
                 )
                 .toBeGreaterThanOrEqual(0);
             }
-            await snap(page, 'submitted-metadata');
+            await snap(page, 'pending-metadata');
             expect(routes.deniedWrites).toEqual([]);
             expect(unexpected).toEqual([]);
-            // Strict measurement runs last so any discovered contrast failure keeps
-            // all native action, healthy, error and signature proof from this case.
             await captureForegroundContrast(
               label,
               info,
@@ -558,7 +412,6 @@ for (const width of [400, 320])
               action,
               width,
               originalHash: original.hash,
-              accepted,
               rpcAudit,
               visiblePublicText:
                 publicPhase && wallet

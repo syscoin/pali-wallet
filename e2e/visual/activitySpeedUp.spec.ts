@@ -14,7 +14,7 @@ import {
   UTXO_FIXTURE_SEED,
 } from '../harness/utxoFixture';
 
-test('an unconfirmed send can be sped up from Activity at 320px', async ({}, info) => {
+test('an unconfirmed signed send stays visible without a second broadcast at 320px', async ({}, info) => {
   test.setTimeout(90_000);
   const previous = { ...E2E_CONFIG };
   const server = await startUtxoFixtureServer();
@@ -45,17 +45,13 @@ test('an unconfirmed send can be sped up from Activity at 320px', async ({}, inf
       const payload = request.postDataJSON();
       const calls = Array.isArray(payload) ? payload : [payload];
       if (calls.length === 1 && calls[0]?.method === 'eth_sendRawTransaction') {
-        const { id, params } = calls[0];
+        const { params } = calls[0];
         expect(params).toHaveLength(1);
         const signed = Transaction.from(params[0]);
         expect(signed.from).toBe(payer);
         expect(signed.chainId.toString()).toBe('5700');
         posts.push(signed);
-        if (posts.length === 1) return route.abort('failed');
-        expect(posts).toHaveLength(2);
-        return route.fulfill({
-          json: { jsonrpc: '2.0', id, result: signed.hash },
-        });
+        return route.abort('failed');
       }
       const responses = new Map<string, string | null>([
         ['eth_getBalance', '0xde0b6b3a7640000'],
@@ -99,7 +95,7 @@ test('an unconfirmed send can be sped up from Activity at 320px', async ({}, inf
       }
     );
     await wallet.step(
-      'review and sign a fee replacement from the Activity menu',
+      'the pending menu never offers unsupported replay or replacement',
       async () => {
         await wallet!.ensureOnHome();
         await page.locator('#activity-btn').click();
@@ -118,40 +114,20 @@ test('an unconfirmed send can be sped up from Activity at 320px', async ({}, inf
         await expect(
           page.getByRole('menuitem', { name: /resend/i })
         ).toHaveCount(0);
-        await speedUp.click();
-        const dialog = page.getByRole('dialog', { name: en.header.speedTx });
-        const confirm = dialog.getByRole('button', {
-          name: en.buttons.confirm,
-          exact: true,
-        });
-        await expect(
-          dialog.getByText(/maximum network fee of [\d.]+ TSYS/)
-        ).toBeVisible();
-        await expect(confirm).toBeEnabled();
-        expect(posts).toHaveLength(1);
-        await info.attach('Activity Speed Up review at 320px', {
+        await expect(speedUp).toHaveCount(0);
+        await expect(page.getByRole('menu').getByRole('menuitem')).toHaveText([
+          en.transactions.seeDetails,
+          en.transactions.seeOnBlockExplorer,
+        ]);
+        await info.attach('Unconfirmed Activity actions at 320px', {
           body: await page.screenshot({ animations: 'disabled' }),
           contentType: 'image/png',
         });
         await page.keyboard.press('Escape');
-        await expect(dialog).toBeHidden();
+        await expect(page.getByRole('menu')).toHaveCount(0);
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await expect(transaction).toBeVisible();
         expect(posts).toHaveLength(1);
-        await openActions();
-        await speedUp.click();
-        await expect(confirm).toBeEnabled();
-        await confirm.click();
-        await expect.poll(() => posts.length).toBe(2);
-        const [original, replacement] = posts;
-        expect(replacement.hash).not.toBe(original.hash);
-        expect(replacement.nonce).toBe(original.nonce);
-        expect(replacement.to).toBe(original.to);
-        expect(replacement.data).toBe(original.data);
-        expect(replacement.value).toBe(original.value);
-        expect(
-          replacement.maxFeePerGas ?? replacement.gasPrice
-        ).toBeGreaterThan(
-          original.maxFeePerGas ?? original.gasPrice ?? BigInt(0)
-        );
       }
     );
     expect(routes.deniedWrites).toEqual([]);

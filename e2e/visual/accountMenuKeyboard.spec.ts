@@ -8,8 +8,6 @@ import {
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import {
-  createUtxoFixture,
-  installUtxoFixtureRoutes,
   startUtxoFixtureServer,
   UTXO_FIXTURE_SEED,
 } from '../harness/utxoFixture';
@@ -93,19 +91,19 @@ test('account dropdown supports keyboard selection and separate copy actions in 
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 480 },
     });
-    const routes = await installUtxoFixtureRoutes(
+    const routes = await installIsolatedVaultRoutes(
       wallet.context,
-      createUtxoFixture(),
+      createIsolatedVaultFixture(),
       server.url
     );
     await wallet.importSeedAndCreatePassword();
     await wallet.ensureOnHome();
-    await wallet.switchNetwork('Syscoin Testnet', 'UTXO');
+    await wallet.switchNetwork('Syscoin NEVM Testnet', 'EVM');
     const page = wallet.page;
     const original = await activeAccount(page);
     await wallet.gotoRoute('#/settings/account/new');
     await page.locator('#account-name-input').fill('Beta keyboard account');
-    await page.locator('#create-btn').click();
+    await wallet.createLegacyEvmAccount();
     await page.getByRole('button', { name: /^ok$/i }).click();
     await wallet.ensureOnHome();
     await expect
@@ -302,19 +300,19 @@ test('account dropdown supports keyboard selection and separate copy actions in 
   }
 });
 
-test('a long smart-account menu keeps bottom actions reachable by keyboard and scrolling', async ({}, info) => {
+test('a long HD account menu keeps bottom actions reachable by keyboard and scrolling', async ({}, info) => {
   test.setTimeout(120_000);
   const previous = { ...E2E_CONFIG };
   const server = await startUtxoFixtureServer();
   Object.assign(E2E_CONFIG, {
     seedPhrase: UTXO_FIXTURE_SEED,
-    password: 'LongSmartMenuSynthetic!2026',
+    password: 'LongHdMenuSynthetic!2026',
     rpcUrl: server.url,
   });
   let wallet: PaliWallet | undefined;
   let status: 'passed' | 'failed' = 'failed';
   try {
-    wallet = await PaliWallet.launch('qa117-long-smart-menu', {
+    wallet = await PaliWallet.launch('qa117-long-hd-menu', {
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 480 },
     });
@@ -328,111 +326,20 @@ test('a long smart-account menu keeps bottom actions reachable by keyboard and s
     const page = wallet.page;
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    await page.addInitScript(() => {
-      const address = (id: number) =>
-        `0x${(id + 1).toString(16).padStart(40, '0')}`;
-      const metadata = {
-        auth: { validator: address(99), module: 'ecdsa', data: '0x' },
-        chainId: 5700,
-        isDeployed: true,
-        installedModules: [],
-      };
-      (window as any).__qa117MenuMutations = [];
-      const transform = (state: any) => {
-        if (!state?.vault) return state;
-        const value = structuredClone(state);
-        value.vault.accounts.SmartAccount = Object.fromEntries(
-          Array.from({ length: 24 }, (_, id) => [
-            id,
-            {
-              id,
-              type: 'SmartAccount',
-              isSmartAccount: true,
-              address: address(id),
-              label: `Synthetic smart account ${id + 1} with a long label`,
-              smartAccount: metadata,
-              balances: { ethereum: 0, syscoin: 0 },
-            },
-          ])
-        );
-        value.vault.activeAccount = { id: 0, type: 'SmartAccount' };
-        value.vault.activeNetwork = {
-          chainId: 5700,
-          kind: 'ethereum',
-          currency: 'TSYS',
-          label: 'Synthetic',
-          url: 'https://rpc.tanenbaum.io',
-          slip44: 60,
-        };
-        value.vault.isBitcoinBased = false;
-        value.vaultGlobal.activeSlip44 = 60;
-        value.vaultGlobal.networkStatus = 'connected';
-        value.vaultGlobal.isSwitchingAccount = false;
-        return value;
-      };
-      const send = chrome.runtime.sendMessage.bind(chrome.runtime);
-      chrome.runtime.sendMessage = ((...args: any[]) => {
-        const [message, callback] = args;
-        const reply = (value: any) =>
-          typeof callback === 'function'
-            ? queueMicrotask(() => callback(value))
-            : Promise.resolve(value);
-        if (message?.type === 'getCurrentState')
-          return typeof callback === 'function'
-            ? (send as any)(message, (state: any) => callback(transform(state)))
-            : (send as any)(message).then(transform);
-        if (
-          message?.type === 'CONTROLLER_ACTION' &&
-          message.data?.methods?.[0] === 'wallet'
-        ) {
-          const method = message.data.methods[1];
-          if (method === 'hydrateSmartAccount') return reply(metadata);
-          if (
-            /^(?:setAccount|sign|send|deploy|install|uninstall|rotate|add|remove|register|start|finalize|prepare)/i.test(
-              method
-            )
-          ) {
-            (window as any).__qa117MenuMutations.push(method);
-            return reply({ error: 'Synthetic menu fixture forbids mutation' });
-          }
-        }
-        return (send as any)(...args);
-      }) as typeof chrome.runtime.sendMessage;
-      const add = chrome.runtime.onMessage.addListener.bind(
-        chrome.runtime.onMessage
-      );
-      const remove = chrome.runtime.onMessage.removeListener.bind(
-        chrome.runtime.onMessage
-      );
-      const wrappers = new Map<any, any>();
-      chrome.runtime.onMessage.addListener = (listener: any) => {
-        const wrapper = (message: any, ...rest: any[]) => {
-          if (message?.type === 'CONTROLLER_STATE_CHANGE')
-            return listener(
-              { ...message, data: transform(message.data) },
-              ...rest
-            );
-          if (
-            [
-              'CONTROLLER_ACCOUNTS_CHANGE',
-              'CONTROLLER_ACTIVE_ACCOUNT_CHANGE',
-              'CONTROLLER_NETWORK_CHANGE',
-              'CONTROLLER_ACCOUNT_BALANCE_CHANGE',
-            ].includes(message?.type)
-          )
-            return false;
-          return listener(message, ...rest);
-        };
-        wrappers.set(listener, wrapper);
-        add(wrapper);
-      };
-      chrome.runtime.onMessage.removeListener = (listener: any) => {
-        remove(wrappers.get(listener) || listener);
-        wrappers.delete(listener);
-      };
-    });
-    await page.reload();
-    await wallet.ensureOnHome();
+    await wallet.switchNetwork('Syscoin NEVM Testnet', 'EVM');
+    const original = await activeAccount(page);
+    expect(original.address).toMatch(/^0x[0-9a-f]{40}$/i);
+    for (let i = 1; i < 24; i++) {
+      await wallet.gotoRoute('#/settings/account/new');
+      await page
+        .locator('#account-name-input')
+        .fill(`Long keyboard account ${i}`);
+      await wallet.createLegacyEvmAccount();
+      await page.getByRole('button', { name: /^ok$/i }).click();
+      await wallet.ensureOnHome();
+    }
+    const selected = await activeAccount(page);
+    expect(selected.id).toBe(23);
     for (const viewport of [
       { width: 320, height: 360 },
       { width: 400, height: 480 },
@@ -445,20 +352,20 @@ test('a long smart-account menu keeps bottom actions reachable by keyboard and s
       const menu = page.getByRole('menu');
       const first = menu.getByRole('menuitem').first();
       await expect.poll(() => isActiveMenuItem(menu, first)).toBe(true);
-      await expect(menu.locator('[id^="account-SmartAccount-"]')).toHaveCount(
-        24
+      await expect(menu.locator('[id^="account-HDAccount-"]')).toHaveCount(24);
+      await expect(first).toHaveAccessibleName(
+        `${original.label} (${original.address})`
       );
-      await expect(first).toHaveAccessibleName(/Smart Account$/);
-      const smartBadge = first.getByTitle('Smart Account', { exact: true });
-      await expect(smartBadge).toHaveText('Smart');
+      const badge = first.locator('span.rounded-full');
+      await expect(badge).toHaveText('Pali');
       expect(
-        await smartBadge.evaluate((node) => {
+        await badge.evaluate((node) => {
           const style = getComputedStyle(node);
           const label = node.previousElementSibling!;
           return (
             style.fontSize === '12px' &&
-            style.paddingLeft === '4px' &&
-            style.paddingRight === '4px' &&
+            style.paddingLeft === '8px' &&
+            style.paddingRight === '8px' &&
             node.getBoundingClientRect().width < 80 &&
             label.getBoundingClientRect().width >= 100
           );
@@ -478,7 +385,7 @@ test('a long smart-account menu keeps bottom actions reachable by keyboard and s
       ).toBe(true);
       await page.screenshot({
         path: info.outputPath(
-          `24-smart-accounts-top-${viewport.width}x${viewport.height}.png`
+          `24-hd-accounts-top-${viewport.width}x${viewport.height}.png`
         ),
         animations: 'disabled',
       });
@@ -506,7 +413,7 @@ test('a long smart-account menu keeps bottom actions reachable by keyboard and s
         )
         .toBe(true);
       await info.attach(
-        `24-smart-accounts-keyboard-end-${viewport.width}x${viewport.height}`,
+        `24-hd-accounts-keyboard-end-${viewport.width}x${viewport.height}`,
         {
           body: await page.screenshot({ animations: 'disabled' }),
           contentType: 'image/png',
@@ -546,9 +453,7 @@ test('a long smart-account menu keeps bottom actions reachable by keyboard and s
       await wallet.gotoRoute('#/home');
       await wallet.ensureOnHome();
     }
-    expect(
-      await page.evaluate(() => (window as any).__qa117MenuMutations)
-    ).toEqual([]);
+    expect(await activeAccount(page)).toEqual(selected);
     expect(routes.deniedWrites).toEqual([]);
     expect(errors).toEqual([]);
     status = info.errors.length === 0 ? 'passed' : 'failed';

@@ -3,7 +3,6 @@ import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
-import en from '../../source/assets/locales/en.json';
 import { E2E_CONFIG } from '../harness/config';
 import { clickClosingPopup } from '../harness/dismissRejectedApproval';
 import {
@@ -23,7 +22,7 @@ import {
   UTXO_FIXTURE_SEED,
 } from '../harness/utxoFixture';
 
-test('module request structural validation rejects malformed fields without opening approvals', async ({}, info) => {
+test('retired Smart Account requests reject both valid and malformed payloads without opening approvals', async ({}, info) => {
   expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
   expect(path.isAbsolute(E2E_CONFIG.extensionPath)).toBe(true);
   const before = { ...E2E_CONFIG };
@@ -108,19 +107,39 @@ test('module request structural validation rejects malformed fields without open
       }
     );
     for (const method of [
+      'wallet_prepareSmartAccount',
+      'wallet_getSmartAccountModules',
       'wallet_requestSmartAccountModuleInstall',
       'wallet_requestSmartAccountModuleUninstall',
     ]) {
       await wallet.step(
-        `${method} rejects malformed field types before any consent window`,
+        `${method} is unavailable before any consent window`,
         async () => {
           for (const module of [
+            {
+              address: '0x1111111111111111111111111111111111111111',
+              name: 'Public synthetic module',
+              initData: '0x',
+            },
             { address: 123 },
             { name: { label: 'invalid' } },
             { initData: { bytes: '0x' } },
           ]) {
             const pages = new Set(wallet!.context.pages());
-            const id = await startRequest(dapp, method, [module]);
+            const params =
+              module.initData !== '0x'
+                ? [module]
+                : method === 'wallet_prepareSmartAccount'
+                ? [
+                    {
+                      label: 'Synthetic account approval',
+                      authenticator: { id: 'ecdsa' },
+                    },
+                  ]
+                : method === 'wallet_getSmartAccountModules'
+                ? []
+                : [module];
+            const id = await startRequest(dapp, method, params);
             // A broken old build opens a popup instead of settling; detect that
             // directly rather than waiting for a timeout or approving anything.
             await expect
@@ -134,57 +153,11 @@ test('module request structural validation rejects malformed fields without open
               wallet!.context.pages().filter((page) => !pages.has(page))
             ).toEqual([]);
             const result = await settle(dapp, id);
-            expect(result.error?.code).toBe(-32602);
+            expect(result.error?.code).toBe(-32601);
             expect(result.result).toBeUndefined();
-            observations.push({ method, module, error: result.error });
+            observations.push({ method, params, error: result.error });
             expect(await selection()).toEqual(initial);
           }
-        }
-      );
-      await wallet.step(
-        `${method} still renders valid strings and permits ordinary cancellation`,
-        async () => {
-          const id = await startRequest(dapp, method, [
-            {
-              address: '0x1111111111111111111111111111111111111111',
-              name: 'Public synthetic module',
-              initData: '0x',
-            },
-          ]);
-          const popup = await popupFor(wallet!.context, dapp, id);
-          const cancel = popup.getByRole('button', {
-            name: en.buttons.cancel,
-            exact: true,
-          });
-          await expect(
-            popup.getByText('Public synthetic module', { exact: true })
-          ).toBeVisible();
-          const origin = new URL(server.url).origin;
-          const prompt = (
-            method.endsWith('Uninstall')
-              ? en.smartAccountHub.dappUninstallPrompt
-              : en.smartAccountHub.dappInstallPrompt
-          ).replace('{{host}}', origin);
-          await expect(popup.getByText(prompt, { exact: true })).toBeVisible();
-          await expect(popup.locator('body')).not.toContainText('&#x2F;');
-          await expect(cancel).toBeEnabled();
-          // This is an ordinary HD account: render/cancel is the healthy
-          // control, not authorization to install a smart-account validator.
-          await expect(
-            popup.getByRole('button', { name: en.buttons.confirm, exact: true })
-          ).toBeDisabled();
-          await info.attach(`${method}-healthy-consent`, {
-            body: await popup.screenshot({ animations: 'disabled' }),
-            contentType: 'image/png',
-          });
-          await clickClosingPopup({
-            click: () => cancel.click(),
-            isClosed: () => popup.isClosed(),
-          });
-          const result = await settle(dapp, id);
-          expect(result.error?.code).toBe(4001);
-          observations.push({ method, healthyCancellation: result.error });
-          expect(await selection()).toEqual(initial);
         }
       );
     }

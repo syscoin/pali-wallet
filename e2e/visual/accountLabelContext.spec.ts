@@ -3,6 +3,8 @@ import { expect, test, type Page } from '@playwright/test';
 import en from '../../source/assets/locales/en.json';
 import { E2E_CONFIG } from '../harness/config';
 import {
+  bitcoinHdIdentifiers,
+  bitcoinHdRead,
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
 } from '../harness/isolatedVaultFixture';
@@ -70,7 +72,8 @@ test('a delayed label request cannot rename an account in another vault and a cu
     const routes = await installIsolatedVaultRoutes(
       wallet.context,
       createIsolatedVaultFixture(),
-      server.url
+      server.url,
+      bitcoinHdRead()
     );
     await wallet.importSeedAndCreatePassword();
     await wallet.switchNetwork('Syscoin NEVM Testnet');
@@ -123,8 +126,9 @@ test('a delayed label request cannot rename an account in another vault and a cu
     const control = await wallet.context.newPage();
     await control.goto(wallet.appUrl('#/home'));
     await expect(control.locator('#home-balance')).toBeVisible();
-    await selectNetwork(control, 'Syscoin Testnet', 'UTXO');
+    await selectNetwork(control, 'Bitcoin', 'UTXO');
     const other = await accountState(control);
+    expect(other.address).toBe(bitcoinHdIdentifiers().address);
     expect(other.address).not.toBe(original.address);
     const rejected = await wallet.page.evaluate(() =>
       (window as any).__releaseLabel()
@@ -203,7 +207,8 @@ test('an unsaved label draft does not follow a replacement account in another va
     const routes = await installIsolatedVaultRoutes(
       wallet.context,
       createIsolatedVaultFixture(),
-      server.url
+      server.url,
+      bitcoinHdRead()
     );
     await wallet.importSeedAndCreatePassword();
     await wallet.switchNetwork('Syscoin NEVM Testnet');
@@ -223,8 +228,9 @@ test('an unsaved label draft does not follow a replacement account in another va
     const control = await wallet.context.newPage();
     await control.goto(wallet.appUrl('#/home'));
     await expect(control.locator('#home-balance')).toBeVisible();
-    await selectNetwork(control, 'Syscoin Testnet', 'UTXO');
+    await selectNetwork(control, 'Bitcoin', 'UTXO');
     const target = await accountState(control);
+    expect(target.address).toBe(bitcoinHdIdentifiers().address);
     expect(target.address).not.toBe(original.address);
     await expect
       .poll(async () => (await accountState(wallet!.page)).address)
@@ -245,7 +251,7 @@ test('an unsaved label draft does not follow a replacement account in another va
     await expect(wallet.page).not.toHaveURL(/settings\/edit-account/);
     await selectNetwork(control, 'Syscoin NEVM Testnet', 'EVM');
     expect((await accountState(control)).label).toBe(original.label);
-    await selectNetwork(control, 'Syscoin Testnet', 'UTXO');
+    await selectNetwork(control, 'Bitcoin', 'UTXO');
     expect((await accountState(control)).label).toBe('Explicit new UTXO label');
     expect(routes.deniedWrites).toEqual([]);
     status = 'passed';

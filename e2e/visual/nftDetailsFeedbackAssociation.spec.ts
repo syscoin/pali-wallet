@@ -1,11 +1,9 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { getNetworkConfig } from '@sidhujag/sysweb3-network';
 import { createHash } from 'crypto';
 import { HDNodeWallet, Interface } from 'ethers';
 import fs from 'fs';
 import net from 'net';
 import path from 'path';
-import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
 import { E2E_CONFIG } from '../harness/config';
@@ -547,29 +545,6 @@ for (const viewport of [
       undefined,
       "m/44'/60'/0'/0/0"
     ).address.toLowerCase();
-    const config = getNetworkConfig(57, 'sys');
-    const xpub = new sys.HDSigner(
-      UTXO_FIXTURE_SEED,
-      '',
-      false,
-      config.networks,
-      57,
-      config.types.zPubType,
-      84
-    ).getAccountXpub();
-    const emptyInventory = {
-      address: xpub,
-      balance: '0',
-      unconfirmedBalance: '0',
-      totalReceived: '0',
-      totalSent: '0',
-      txs: 0,
-      unconfirmedTxs: 0,
-      usedTokens: 0,
-      tokens: [],
-      tokensAsset: [],
-      transactions: [],
-    };
     const http = new Map<string, unknown>([
       [
         'https://raw.githubusercontent.com/MyEtherWallet/ethereum-lists/master/src/addresses/addresses-darklist.json',
@@ -600,16 +575,6 @@ for (const viewport of [
       'https://blockbook-dev.syscoin.org',
     ])
       addGet(origin + '/api/v2/tickers/currency', { ts: 1, rates: { usd: 1 } });
-    for (const query of [
-      'details=tokenBalances&tokens=used',
-      'details=tokenBalances&tokens=nonzero',
-      'details=txsummary&pageSize=30',
-      'details=txs&pageSize=30',
-    ])
-      addGet(
-        'https://blockbook.syscoin.org/api/v2/xpub/' + xpub + '?' + query,
-        emptyInventory
-      );
     addGet(
       'https://api.coingecko.com/api/v3/simple/price?ids=syscoin&vs_currencies=usd&include_24hr_change=true',
       {
@@ -951,6 +916,21 @@ for (const viewport of [
           );
           await wallet!.importSeedAndCreatePassword();
           await wallet!.ensureOnHome();
+          expect(
+            await wallet!.page.evaluate(async () => {
+              const { vault } = await chrome.runtime.sendMessage({
+                type: 'getCurrentState',
+              });
+              const { id, type } = vault.activeAccount;
+              const { paymentProfile, address, xpub } =
+                vault.accounts[type][id];
+              return { paymentProfile, address, xpub };
+            })
+          ).toEqual({
+            paymentProfile: 'shrincs-pending',
+            address: '',
+            xpub: '',
+          });
           await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
           await expect
             .poll(async () => (await publicScope(page)).ready)
@@ -1196,8 +1176,10 @@ for (const viewport of [
           );
           await assertScope();
           expect(
-            httpReads.some((url) => url.includes('/api/v2/xpub/' + xpub))
-          ).toBe(true);
+            httpReads.filter((url) =>
+              /\/api\/v2\/(xpub|address|utxo)\//.test(url)
+            )
+          ).toEqual([]);
           expect(
             httpReads.some(
               (url) =>

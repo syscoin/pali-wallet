@@ -279,7 +279,7 @@ test('account actions and removal dialogs distinguish duplicate editable labels'
         for (const label of LABELS) {
           await openGeneral(en.accountMenu.createNewAccount);
           await page.locator('#account-name-input').fill(label);
-          await page.locator('#create-btn').click();
+          await wallet!.createLegacyEvmAccount();
           await page
             .getByRole('button', { name: en.buttons.ok, exact: true })
             .click();

@@ -5,6 +5,7 @@ import path from 'path';
 import en from '../../source/assets/locales/en.json';
 import { E2E_CONFIG } from '../harness/config';
 import {
+  bitcoinHdRead,
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
 } from '../harness/isolatedVaultFixture';
@@ -21,6 +22,7 @@ type Observations = Record<string, unknown>;
 async function withWallet(
   name: string,
   info: TestInfo,
+  network: 'Syscoin Testnet' | 'Bitcoin',
   run: (wallet: PaliWallet, observations: Observations) => Promise<void>
 ) {
   expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
@@ -43,12 +45,13 @@ async function withWallet(
     const routes = await installIsolatedVaultRoutes(
       wallet.context,
       createIsolatedVaultFixture(),
-      server.url
+      server.url,
+      network === 'Bitcoin' ? bitcoinHdRead() : undefined
     );
     await wallet.step('import the disposable public fixture', async () => {
       await wallet!.importSeedAndCreatePassword();
       await wallet!.ensureOnHome();
-      await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+      await wallet!.switchNetwork(network, 'UTXO');
     });
     await run(wallet, observations);
     expect(routes.deniedWrites).toEqual([]);
@@ -134,6 +137,7 @@ test('backup and private key require fresh reveal after reauthentication', async
   await withWallet(
     'qa123-account-private-views',
     info,
+    'Bitcoin',
     async (wallet, observations) => {
       const page = wallet.page;
       await wallet.step(
@@ -306,6 +310,7 @@ test('watch-only public address remains available without requesting a private-k
   await withWallet(
     'qa123-account-watch-only',
     info,
+    'Syscoin Testnet',
     async (wallet, observations) => {
       const page = wallet.page;
       await wallet.step(

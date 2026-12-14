@@ -84,13 +84,14 @@ jest.mock('components/index', () => ({
     .ConfirmationModal,
 }));
 
-function installStore() {
+function installStore(pending = false) {
   const vault = {
     ...vaultReducer(undefined, { type: 'fixture/init' }),
     activeAccount: { id: 0, type: KeyringAccountType.HDAccount },
     activeNetwork: {
-      kind: 'ethereum',
-      chainId: 1,
+      kind: pending ? 'syscoin' : 'ethereum',
+      chainId: pending ? 5700 : 1,
+      slip44: pending ? 1 : 60,
       url: 'https://synthetic.invalid',
       currency: 'eth',
     },
@@ -99,7 +100,13 @@ function installStore() {
         0: {
           id: 0,
           label: 'Anchor',
-          address: address('1'),
+          address: pending ? '' : address('1'),
+          ...(pending
+            ? {
+                paymentProfile: 'shrincs-pending',
+                paymentIdentity: 'ab'.repeat(32),
+              }
+            : {}),
           xpub: 'public-anchor',
         },
         1: { id: 1, label: 'Reserve', address: A, xpub: 'public-a' },
@@ -112,7 +119,7 @@ function installStore() {
     },
   };
   const globalState = {
-    activeSlip44: 60,
+    activeSlip44: pending ? 1 : 60,
     networkStatus: 'idle',
     isSwitchingAccount: false,
   };
@@ -215,6 +222,14 @@ async function mount() {
   );
   return { user: userEvent.setup(), i18n };
 }
+it('disables editing during SHRINCS payment activation', async () => {
+  installStore(true);
+  await mount();
+  expect(
+    screen.getByRole('button', { name: en.buttons.edit + ': Anchor' })
+  ).toBeDisabled();
+});
+
 const rowFor = (value: string) =>
   screen
     .getAllByRole('listitem')

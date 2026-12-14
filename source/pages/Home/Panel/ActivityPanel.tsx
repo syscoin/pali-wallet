@@ -82,8 +82,11 @@ export const TransactionsPanel = () => {
       state.vaultGlobal.networkStatus === 'switching'
   );
   const [failedStartScope, setFailedStartScope] = useState<string>();
+  const paymentPending =
+    isBitcoinBased && activeAccount?.paymentProfile === 'shrincs-pending';
   const needsInitialRead =
     hasHistoryStatus &&
+    !paymentPending &&
     !historyState &&
     !networkTransition &&
     !isSwitchingAccount;
@@ -413,6 +416,13 @@ export const TransactionsPanel = () => {
     return () => clearTimeout(timeout);
   }, [settleKey, hasSettled]);
 
+  if (paymentPending && !hasTransactions && !isSwitchingAccount) {
+    return (
+      <p role="status" className="mt-4 text-center text-sm text-brand-gray200">
+        {t('receive.addressUnavailable')}
+      </p>
+    );
+  }
   const isLoading =
     isSwitchingAccount ||
     (!hasTransactions &&

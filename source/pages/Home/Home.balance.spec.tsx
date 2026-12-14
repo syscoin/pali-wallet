@@ -30,8 +30,8 @@ jest.mock('components/index', () => ({
   Button: ({ children, ...props }: any) => (
     <button {...props}>{children}</button>
   ),
-  FaucetAccessModal: () => null,
-  FaucetFirstAccessModal: () => null,
+  FaucetAccessModal: () => <span>Faucet</span>,
+  FaucetFirstAccessModal: () => <span>Faucet</span>,
 }));
 jest.mock(
   'components/Loader/SkeletonLoader',
@@ -88,6 +88,33 @@ describe('Home unknown balance', () => {
     expect(receive).toBeDefined();
     expect(receive).not.toContain('disabled');
   });
+
+  it.each(['-1', '0'])(
+    'shows unavailable without a faucet or a spendable balance for a pending payment profile (%s)',
+    (balance) => {
+      mockState.vault.isBitcoinBased = true;
+      mockState.vault.activeNetwork = {
+        chainId: 5700,
+        currency: 'TSYS',
+        url: 'https://blockbook.example',
+      };
+      mockState.vault.shouldShowFaucetModal = { 5700: true };
+      mockState.account = {
+        paymentProfile: 'shrincs-pending',
+        address: '',
+        xpub: '',
+        balances: { syscoin: balance },
+      };
+      const markup = renderToStaticMarkup(<Home />);
+      expect(markup).toContain('send.balanceUnavailable');
+      expect(markup).toContain('settings.p2mrInactive');
+      expect(markup).not.toContain('home-balance-pending');
+      expect(markup).not.toContain('Faucet');
+      expect(markup).not.toContain('>0<');
+      expect(markup).toMatch(/<button[^>]*id="send-btn"[^>]*disabled/);
+      expect(markup).toMatch(/<button[^>]*id="receive-btn"[^>]*disabled/);
+    }
+  );
 
   it('renders a known zero as a loaded balance', () => {
     mockState.account.balances.ethereum = '0';

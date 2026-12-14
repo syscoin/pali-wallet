@@ -452,7 +452,7 @@ test('published legacy wallet upgrades in-place without reimporting its vault', 
   const switchNetwork = async (
     label: string,
     group: string,
-    expectedFallbackChainId?: number
+    unsupportedChainId?: number
   ) => {
     await home();
     const button = page
@@ -479,16 +479,23 @@ test('published legacy wallet upgrades in-place without reimporting its vault', 
     });
     const choice = currentChoice.or(legacyChoice);
     await expect(choice).toHaveCount(1);
-    if (expectedFallbackChainId !== undefined) {
+    if (unsupportedChainId !== undefined) {
       // Reproduce the settled custom-network icon that adds numeric SVG text
       // to the raw row text, without making it part of the accessible name.
       await expect(currentChoice).toHaveCount(1);
       await expect(legacyChoice).toHaveCount(0);
       await expect(currentChoice.locator('svg text')).toHaveText(
-        String(expectedFallbackChainId)
+        String(unsupportedChainId)
       );
     }
     await choice.click();
+    if (unsupportedChainId !== undefined) {
+      await expect(
+        page.getByText(en.switchNetworkPage.changeFailed, { exact: true })
+      ).toBeVisible();
+      await expect(button).toContainText('Syscoin Testnet');
+      return;
+    }
     await expect(button).toContainText(label, { timeout: 60000 });
     await home();
   };
@@ -1102,7 +1109,16 @@ test('published legacy wallet upgrades in-place without reimporting its vault', 
     await step(
       'reconfirmed-origin-permission-survives-upgraded-cold-restart',
       async () => {
+        // Keep the imported network record without granting it launch support.
         await switchNetwork('Legacy upgrade network', 'EVM', 65001);
+        const retained = await capture('current-unsupported-network-denied');
+        expect(retained.chainId).toBe(5700);
+        expect(retained.selected.address).toBe(fixture.utxo.userAddress);
+        expect(retained.customNetwork).toEqual(
+          snapshots.find((item) => item.phase === 'legacy-custom-network')
+            .customNetwork
+        );
+        await switchNetwork('Syscoin NEVM Testnet', 'EVM');
         const dapp = await openDapp();
         await readDappIdentity(dapp);
         expect(

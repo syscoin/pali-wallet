@@ -409,7 +409,9 @@ import {
   Contract,
   formatUnits,
   getAddress,
+  id as hashIdentity,
   isAddress,
+  parseUnits,
 } from 'utils/ethersV6Compat';
 import { decodeTransactionData } from 'utils/ethUtil';
 import { getBlacklistTargetsForEvmCallWithContractType } from 'utils/evmCallBlacklist';
@@ -477,6 +479,7 @@ import { chromeStorage } from 'utils/storageAPI';
 import {
   assertUtxoBuilderFee,
   assertUtxoFeeReview,
+  utxoQuoteFeeChanged,
   type UtxoFeeReview,
 } from 'utils/syscoinPsbtValues';
 import { getKnownTokenLogo } from 'utils/tokens';
@@ -3939,6 +3942,25 @@ class MainController {
         // The builder reports a numeric fee derived from the funding snapshot.
         // Never display or authorize it if authenticated prevouts disagree.
         assertUtxoBuilderFee(result.fee, summary.feeSatoshis);
+        // A manually entered balance stays fixed even if more funds arrive.
+        if (params.isMax && !params.nativeSweep && !params.token) {
+          const { slip44, currency } = store.getState().vault.activeNetwork;
+          const { networks } = getNetworkConfig(slip44, currency);
+          const script = syscoinjs.utils.bitcoinjs.address.toOutputScript(
+            params.receivingAddress,
+            slip44 === 1 ? networks.testnet : networks.mainnet
+          );
+          const [recipient] = psbt.txOutputs;
+          if (
+            psbt.version !== 2 ||
+            !recipient ||
+            !Buffer.from(recipient.script).equals(script) ||
+            !parseUnits(String(params.amount), 8).eq(
+              recipient.value + BigInt(summary.feeSatoshis)
+            )
+          )
+            throw utxoQuoteFeeChanged();
+        }
         const utxoFeeReview = await this.attestUtxoWalletReview(
           signing.walletReviewScope,
           createUtxoTransactionBinding(
@@ -6111,6 +6133,9 @@ class MainController {
       KeyringAccountType.Imported,
       assertCurrent
     );
+    void this.getLatestUpdateForCurrentAccount(false, true).catch((error) =>
+      console.warn('[MainController] Legacy account refresh failed:', error)
+    );
     return account;
   }
 
@@ -6147,6 +6172,7 @@ class MainController {
       KeyringAccountType.HDAccount,
       check
     );
+    this.refreshActiveAccountLightweight('legacy EVM account creation');
     return account;
   }
 
@@ -7578,6 +7604,7 @@ class MainController {
     ) {
       throw new Error(NETWORK_REGISTRATION_CHANGED);
     }
+    assertSupportedSyscoinNetwork(network);
     const release = this.holdNetworkRegistration(network, 'edit');
     try {
       return await this.persistCustomRpc(network, true);
@@ -8888,9 +8915,12 @@ class MainController {
     return {
       accountId: String(accountInfo.id),
       accountType: accountInfo.type,
-      accountAddress: isBitcoinBased
-        ? account.xpub || account.address
-        : account.address,
+      // Payment windows exceed the notification key limit. A receive address can rotate.
+      accountAddress: !isBitcoinBased
+        ? account.address
+        : account.xpub?.startsWith('p2mrw1:')
+        ? hashIdentity(account.xpub)
+        : account.xpub || account.address,
       chainId: String(network.chainId),
       networkType: isBitcoinBased ? 'utxo' : 'evm',
       networkKey: JSON.stringify([
@@ -9043,6 +9073,8 @@ class MainController {
     const { accounts, activeAccount, accountTransactions } =
       store.getState().vault;
     const currentAccount = accounts[activeAccount.type]?.[activeAccount.id];
+    if (isBitcoinBased && currentAccount?.paymentProfile === 'shrincs-pending')
+      return Promise.resolve();
     // Imports can reuse an inactive account id without a session change.
     // UTXO receiving addresses may rotate, but their xpub stays the owner.
     const identityOf = (account?: IKeyringAccountState) =>
@@ -13023,6 +13055,22 @@ class MainController {
         '[getLatestUpdateForCurrentAccount] Active account not found in accounts map',
         activeAccount
       );
+      finishPolling();
+      return false;
+    }
+    // Pending accounts have no address to query. A failed balance read would
+    // incorrectly turn an otherwise successful network switch into an error.
+    if (
+      isBitcoinBased &&
+      activeAccountValues.paymentProfile === 'shrincs-pending'
+    ) {
+      if (
+        this.latestUpdate === update &&
+        session === this.walletSessionGeneration &&
+        networkRequest === this.networkRequestGeneration &&
+        store.getState().vault.activeAccount === activeAccount
+      )
+        store.dispatch(setPostNetworkSwitchLoading(false));
       finishPolling();
       return false;
     }

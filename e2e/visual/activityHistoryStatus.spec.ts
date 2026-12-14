@@ -114,11 +114,11 @@ test('UTXO Activity distinguishes pending and failed history from a verified emp
   const fixture = createIsolatedVaultFixture();
   const first = {
     id: 0,
-    type: 'HDAccount',
+    type: 'Imported',
     address: fixture.utxo.userAddress,
     xpub: fixture.utxo.userXpub,
   };
-  const second = { id: 1, type: 'HDAccount', ...fixture.secondUtxo };
+  const second = { id: 1, type: 'Imported', ...fixture.secondUtxo };
   const transaction = {
     txid: 'a1'.repeat(32),
     blockTime: Date.parse('2024-11-04T12:00:00Z') / 1000,
@@ -302,7 +302,7 @@ test('UTXO Activity distinguishes pending and failed history from a verified emp
       'prime a real populated Activity cache for the original account',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
         await wallet!.ensureOnHome();
         await page.locator('#activity-btn').click();
         await expect(cachedRow).toBeVisible();
@@ -339,7 +339,7 @@ test('UTXO Activity distinguishes pending and failed history from a verified emp
         () => (globalThis as any).__activityHistoryRetryRequests.length
       );
     await step(
-      'create an uncached second HD account through the ordinary menu',
+      'restore an uncached second BIP84 account through the ordinary menu',
       async () => {
         await page
           .getByRole('button', {
@@ -354,6 +354,7 @@ test('UTXO Activity distinguishes pending and failed history from a verified emp
           })
           .click();
         await expect(page).toHaveURL(/#\/settings\/account\/new$/);
+        await wallet!.selectLegacyPayment(1);
         await page.locator('#create-btn').click();
         await expect(page.getByRole('dialog')).toBeVisible();
         await page
@@ -753,7 +754,7 @@ test('UTXO Activity distinguishes pending and failed history from a verified emp
             exact: true,
           })
           .click();
-        await page.locator('#account-HDAccount-0').click();
+        await page.locator('#account-Imported-0').click();
         await wallet!.ensureOnHome();
         await page.locator('#activity-btn').click();
         await expect(error).toBeVisible();

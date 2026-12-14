@@ -1,7 +1,6 @@
-// Real batch approval and completion against narrowly fenced synthetic RPC.
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+// Batch signing is retired. A prior bundle must stay queryable by its origin.
+import { expect, test, type BrowserContext } from '@playwright/test';
 import { createHash } from 'crypto';
-import { Transaction, formatEther, keccak256 } from 'ethers';
 import fs from 'fs';
 import path from 'path';
 
@@ -10,14 +9,13 @@ import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
+  isolatedVaultEvmResult,
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import {
   approve,
   extensionEvidence,
-  popupFor,
   providerRequest,
-  rpcObservation,
   settle,
   startRequest,
 } from '../harness/testDappConformance';
@@ -36,286 +34,68 @@ const CALLS = TARGETS.map((to, index) => ({
   data: '0x',
 }));
 type Scenario = 'partial' | 'all-success' | 'pre-send-rejection';
-type Ack = {
-  data: string;
-  from: string;
-  hash: string;
-  nonce: number;
-  to: string;
-  type: number;
-  value: string;
-};
-
-// This layer replaces network I/O only. All controller dispatch, account
-// selection, signing, bundle writes and result delivery remain production code.
-// The lower isolated fixture supplies its existing UTXO onboarding reads.
+const STORAGE = 'pali-sendcalls-bundles';
 async function installCallsRpc(
   context: BrowserContext,
   from: string,
   scenario: Scenario
 ) {
-  const acks: Ack[] = [],
-    reads: string[] = [],
-    forbiddenWrites: string[] = [],
-    denied: string[] = [];
-  const estimateRejections: number[] = [];
+  const txs = CALLS.slice(
+    0,
+    scenario === 'partial' ? 1 : scenario === 'all-success' ? 2 : 0
+  ).map((call, index) => ({
+    from,
+    to: call.to,
+    hash: '0x' + (index === 0 ? 'ab' : 'cd').repeat(32),
+    index,
+  }));
+  const reads: string[] = [];
+  const denied: string[] = [];
+  const blockHash = '0x' + 'ef'.repeat(32);
   let mined = false;
-  const knownAddresses = new Set(
-    [from, ...TARGETS].map((value) => value.toLowerCase())
-  );
-  const hash = (byte: string) => `0x${byte.repeat(32)}`;
-  const blockHash = hash('ab');
-  const block = () => ({
-    number: mined ? '0x2' : '0x1',
-    hash: blockHash,
-    parentHash: hash('aa'),
-    nonce: '0x0000000000000000',
-    timestamp: '0x6553f100',
-    difficulty: '0x0',
-    gasLimit: '0x1c9c380',
-    gasUsed: '0x0',
-    miner: `0x${'00'.repeat(20)}`,
-    extraData: '0x',
-    transactions: [],
-    baseFeePerGas: '0x3b9aca00',
-  });
-  const reject = (message: string) => ({ error: { code: -32602, message } });
-  const reply = (
-    method: string,
-    params: any[]
-  ): {
-    error?: { code: number; data?: string; message: string };
-    result?: unknown;
-  } => {
-    reads.push(method);
-    switch (method) {
-      case 'eth_chainId':
-        return { result: HEX_CHAIN };
-      case 'net_version':
-        return { result: String(CHAIN) };
-      case 'eth_blockNumber':
-        return { result: mined ? '0x2' : '0x1' };
-      case 'eth_gasPrice':
-      case 'eth_maxPriorityFeePerGas':
-        return { result: '0x3b9aca00' };
-      case 'eth_getBalance':
-        if (!knownAddresses.has(String(params[0]).toLowerCase()))
-          return reject('Unexpected balance address');
-        return {
-          result:
-            String(params[0]).toLowerCase() === from.toLowerCase()
-              ? '0xde0b6b3a7640000'
-              : '0x0',
-        };
-      case 'eth_getTransactionCount':
-        if (String(params[0]).toLowerCase() !== from.toLowerCase())
-          return reject('Unexpected nonce address');
-        return { result: `0x${acks.length.toString(16)}` };
-      case 'eth_getBlockByNumber':
-        return { result: block() };
-      case 'eth_getBlockByHash':
-        return { result: params[0] === blockHash ? block() : null };
-      case 'eth_feeHistory':
-        return {
-          result: {
-            oldestBlock: '0x1',
-            baseFeePerGas: ['0x3b9aca00', '0x3b9aca00'],
-            gasUsedRatio: [0],
-            reward: [['0x3b9aca00']],
-          },
-        };
-      case 'eth_getCode':
-        if (
-          !knownAddresses.has(String(params[0]).toLowerCase()) &&
-          String(params[0]).toLowerCase() !==
-            '0xca11bde05977b3631167028862be2a173976ca11'
-        )
-          return reject('Unexpected code address');
-        return { result: '0x' };
-      case 'eth_getLogs':
-        return { result: [] };
-      case 'eth_estimateGas': {
-        const tx = params[0];
-        const index = TARGETS.findIndex(
-          (target) => target.toLowerCase() === String(tx?.to).toLowerCase()
-        );
-        if (
-          index < 0 ||
-          (tx.from && String(tx.from).toLowerCase() !== from.toLowerCase()) ||
-          BigInt(tx.value || '0x0') !== BigInt(CALLS[index].value) ||
-          (tx.data || '0x') !== CALLS[index].data
-        )
-          return reject('Unexpected estimate transaction');
-        if (
-          scenario === 'pre-send-rejection' ||
-          (scenario === 'partial' && index === 1 && acks.length === 1)
-        ) {
-          estimateRejections.push(index);
-          return {
-            error: {
-              code: 3,
-              message: 'execution reverted: synthetic pre-broadcast refusal',
-              data: '0x',
-            },
-          };
-        }
-        return { result: '0x5208' };
-      }
-      case 'eth_sendRawTransaction': {
-        // No arbitrary write acknowledgement. Validate the exact signed RLP
-        // intent and recovered sender before recording a synthetic acceptance.
-        if (
-          params.length !== 1 ||
-          typeof params[0] !== 'string' ||
-          params[0].length > 32768 ||
-          !/^0x(?:[0-9a-f]{2})+$/i.test(params[0])
-        )
-          throw new Error('Malformed signed transaction');
-        const tx = Transaction.from(params[0]);
-        const index = acks.length;
-        const expected = CALLS[index];
-        if (
-          !expected ||
-          scenario === 'pre-send-rejection' ||
-          (scenario === 'partial' && index !== 0) ||
-          !tx.isSigned() ||
-          tx.from?.toLowerCase() !== from.toLowerCase() ||
-          tx.chainId !== BigInt(CHAIN) ||
-          tx.nonce !== index ||
-          tx.to?.toLowerCase() !== expected.to.toLowerCase() ||
-          tx.value !== BigInt(expected.value) ||
-          tx.data !== expected.data ||
-          ![0, 2].includes(tx.type || 0) ||
-          tx.gasLimit <= BigInt(0) ||
-          tx.gasLimit > BigInt(1_000_000)
-        )
-          throw new Error(
-            'Signed transaction did not match the exact admitted synthetic call'
-          );
-        const computedHash = keccak256(params[0]);
-        if (tx.hash !== computedHash)
-          throw new Error('Signed RLP hash mismatch');
-        acks.push({
-          hash: computedHash,
-          nonce: tx.nonce,
-          from: tx.from!,
-          to: tx.to!,
-          value: tx.value.toString(),
-          data: tx.data,
-          type: tx.type || 0,
-        });
-        return { result: computedHash };
-      }
-      case 'eth_getTransactionReceipt': {
-        const tx = acks.find((entry) => entry.hash === params[0]);
-        if (!tx || !mined) return { result: null };
-        return {
-          result: {
-            transactionHash: tx.hash,
-            transactionIndex: `0x${tx.nonce.toString(16)}`,
-            blockHash,
-            blockNumber: '0x2',
-            from: tx.from,
-            to: tx.to,
-            cumulativeGasUsed: '0xa410',
-            gasUsed: '0x5208',
-            effectiveGasPrice: '0x3b9aca00',
-            logs: [],
-            logsBloom: `0x${'00'.repeat(256)}`,
-            status: '0x1',
-            type: `0x${tx.type.toString(16)}`,
-            contractAddress: null,
-          },
-        };
-      }
-      case 'eth_getTransactionByHash': {
-        const tx = acks.find((entry) => entry.hash === params[0]);
-        return {
-          result: tx
-            ? {
-                hash: tx.hash,
-                from: tx.from,
-                to: tx.to,
-                value: `0x${BigInt(tx.value).toString(16)}`,
-                input: tx.data,
-                nonce: `0x${tx.nonce.toString(16)}`,
-                chainId: HEX_CHAIN,
-                type: `0x${tx.type.toString(16)}`,
-                gas: '0x5208',
-                gasPrice: '0x77359400',
-                maxFeePerGas: '0xb2d05e00',
-                maxPriorityFeePerGas: '0x3b9aca00',
-                blockHash: mined ? blockHash : null,
-                blockNumber: mined ? '0x2' : null,
-                transactionIndex: mined ? `0x${tx.nonce.toString(16)}` : null,
-              }
-            : null,
-        };
-      }
-      default:
-        return reject(`Unallowlisted synthetic RPC ${method}`);
-    }
-  };
-  await context.route('**/*', async (route) => {
+  await context.route(RPC + '/', async (route) => {
     const request = route.request();
-    const url = new URL(request.url());
-    if (!['http:', 'https:'].includes(url.protocol)) return route.fallback();
-    let payload: any;
-    try {
-      payload = request.postDataJSON();
-    } catch {
-      /* Read-only REST is handled by isolatedVaultFixture. */
-    }
+    if (request.method() !== 'POST') return route.fallback();
+    const payload = request.postDataJSON();
     const entries = Array.isArray(payload) ? payload : [payload];
-    if (
-      url.origin !== RPC ||
-      url.pathname !== '/' ||
-      url.search ||
-      url.username ||
-      url.password
-    ) {
-      if (
-        entries.some((row) =>
-          /^(eth_send|wallet_send|personal_|anvil_|evm_)/.test(
-            row?.method || ''
-          )
-        )
+    const replies = entries.map(({ jsonrpc, id, method, params }) => {
+      if (jsonrpc !== '2.0' || !Array.isArray(params)) return undefined;
+      reads.push(method);
+      let result = isolatedVaultEvmResult(method);
+      if (method === 'eth_getTransactionReceipt') {
+        const tx = txs.find((t) => t.hash === params[0]);
+        if (!tx || params.length !== 1) return undefined;
+        result = !mined
+          ? null
+          : {
+              transactionHash: tx.hash,
+              transactionIndex: '0x' + tx.index,
+              blockHash,
+              blockNumber: '0x2',
+              from: tx.from,
+              to: tx.to,
+              cumulativeGasUsed: tx.index === 0 ? '0x5208' : '0xa410',
+              gasUsed: '0x5208',
+              effectiveGasPrice: '0x3b9aca00',
+              logs: [],
+              logsBloom: '0x' + '00'.repeat(256),
+              status: '0x1',
+              type: '0x2',
+            };
+      } else if (
+        method === 'eth_getBlockByNumber' &&
+        mined &&
+        (params[0] === '0x2' || params[0] === 'latest')
       ) {
-        forbiddenWrites.push(`${url.origin}${url.pathname}`);
-        return route.abort('blockedbyclient');
-      }
+        result = { ...(result as object), hash: blockHash, number: '0x2' };
+      } else if (method === 'eth_blockNumber' && mined) result = '0x2';
+      if (result === undefined) return undefined;
+      return { jsonrpc, id, result };
+    });
+    if (!entries.length || replies.includes(undefined)) {
+      denied.push(...entries.map(({ method }) => method));
       return route.fallback();
     }
-    if (
-      request.method() !== 'POST' ||
-      !entries.length ||
-      entries.length > 32 ||
-      entries.some(
-        (row) =>
-          row?.jsonrpc !== '2.0' ||
-          !Array.isArray(row.params) ||
-          typeof row.method !== 'string'
-      )
-    ) {
-      denied.push('Malformed RPC envelope');
-      return route.abort('blockedbyclient');
-    }
-    const replies = entries.map((row) => {
-      try {
-        const value = reply(row.method, row.params);
-        if (value.error?.code === -32602) denied.push(value.error.message);
-        return { jsonrpc: '2.0', id: row.id, ...value };
-      } catch (error) {
-        forbiddenWrites.push(
-          error instanceof Error ? error.message : String(error)
-        );
-        return {
-          jsonrpc: '2.0',
-          id: row.id,
-          ...reject('Synthetic signed-write admission refused'),
-        };
-      }
-    });
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -324,11 +104,9 @@ async function installCallsRpc(
     });
   });
   return {
-    acks,
+    txHashes: txs.map((tx) => tx.hash),
     reads,
     denied,
-    forbiddenWrites,
-    estimateRejections,
     mine: () => {
       mined = true;
     },
@@ -340,7 +118,7 @@ for (const scenario of [
   'all-success',
   'pre-send-rejection',
 ] as const) {
-  test(`send calls completion: ${scenario}, original calls stay mandatory`, async ({}, testInfo) => {
+  test(`send calls: ${scenario}, batch signing stays disabled and status is scoped`, async ({}, testInfo) => {
     test.setTimeout(150_000);
     const extensionPath = process.env.PALI_TEST_DAPP_EXTENSION_PATH;
     if (
@@ -395,7 +173,6 @@ for (const scenario of [
         'import disposable wallet and select the existing EVM network through normal UI',
         async () => {
           await wallet!.importSeedAndCreatePassword();
-          await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
           await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
           await wallet!.ensureOnHome();
         }
@@ -564,134 +341,74 @@ for (const scenario of [
           await expect.poll(() => statusPopup.isClosed()).toBe(true);
         }
       };
-      let requestId = -1;
-      let popup: Page;
-      await step(
-        'all original non-atomic calls are checked and cannot be omitted',
-        async (capture) => {
-          requestId = await startRequest(dapp, 'wallet_sendCalls', [
-            {
-              version: '2.0.0',
-              id: bundleId,
-              chainId: HEX_CHAIN,
-              from: fixture.evmAddresses[0],
-              atomicRequired: false,
-              calls: CALLS,
-            },
-          ]);
-          popup = await popupFor(wallet!.context, dapp, requestId);
-          for (let index = 0; index < CALLS.length; index++) {
-            await expect(popup.locator(`#call-${index}`)).toBeChecked();
-            await expect(popup.locator(`#call-${index}`)).toBeDisabled();
-            const label = popup.locator(`label[for="call-${index}"]`);
-            await label.scrollIntoViewIfNeeded();
-            const box = await label.boundingBox();
-            expect(box).not.toBeNull();
-            await popup.mouse.click(
-              box!.x + box!.width / 2,
-              box!.y + box!.height / 2
-            );
-            await expect(popup.locator(`#call-${index}`)).toBeChecked();
-          }
-          await capture(popup);
-          expect((await rpcObservation(dapp, requestId)).settled).not.toBe(
-            true
-          );
-          expect(rpc!.acks).toHaveLength(0);
-        }
-      );
-      await step(
-        'approve through the real sender and await the deterministic outcome',
-        async (capture) => {
-          const confirmCall = async (index: number) => {
-            const confirm = popup.getByRole('button', {
-              name: `${en.buttons.confirm} ${index + 1}/${CALLS.length}`,
-              exact: true,
-            });
-            await expect(confirm).toBeEnabled();
-            expect(rpc!.acks).toHaveLength(index);
-            const fee = popup.getByRole('region', {
-              name: en.send.networkFee,
-              exact: true,
-            });
-            // The SDK recommends 2.5 times the 1 gwei base plus the 1 gwei tip.
-            const maximumFee = BigInt(25200) * BigInt(3500000000);
-            await expect(fee).toContainText(formatEther(maximumFee));
-            await expect(fee).toContainText(
-              formatEther(maximumFee + BigInt(CALLS[index].value))
-            );
-            await capture(popup);
-            await confirm.click();
-          };
-          if (scenario !== 'pre-send-rejection') await confirmCall(0);
-          if (scenario === 'all-success') {
-            await confirmCall(1);
-            const settled = await settle(dapp, requestId, 30000);
-            expect(settled.error).toBeUndefined();
-            expect(settled.result).toMatchObject({ id: bundleId });
-            result = settled;
-            expect(rpc!.acks.map((ack) => ack.nonce)).toEqual([0, 1]);
-          } else {
-            await expect
-              .poll(() => rpc!.estimateRejections.length)
-              .toBeGreaterThan(0);
-            await expect(
-              popup.getByText(en.send.failed, { exact: false }).first()
-            ).toBeVisible();
-            const close = popup.getByRole('button', {
-              name:
-                scenario === 'partial' ? en.buttons.close : en.buttons.reject,
-              exact: true,
-            });
-            await expect(close).toBeEnabled();
-            if (scenario === 'partial') {
-              expect(rpc!.acks.map((ack) => ack.nonce)).toEqual([0]);
-              await expect(
-                popup
-                  .locator('#call-0')
-                  .locator('xpath=..')
-                  .getByText(en.send.sent, { exact: false })
-              ).toBeVisible();
-              await expect(
-                popup
-                  .locator('#call-1')
-                  .locator('xpath=..')
-                  .getByText(en.send.failed, { exact: false })
-              ).toBeVisible();
-            } else expect(rpc!.acks).toHaveLength(0);
-            await capture(popup);
-            expect((await rpcObservation(dapp, requestId)).settled).not.toBe(
-              true
-            );
-          }
-        }
-      );
-      if (scenario !== 'all-success') {
-        await step(
-          'close settles the original real dapp request without another send',
-          async () => {
-            await popup
-              .getByRole('button', {
-                name:
-                  scenario === 'partial' ? en.buttons.close : en.buttons.reject,
-                exact: true,
-              })
-              .click();
-            const settled = await settle(dapp, requestId, 30000);
-            result = settled;
-            if (scenario === 'partial') {
-              expect(settled.error).toBeUndefined();
-              expect(settled.result).toMatchObject({ id: bundleId });
-              expect(rpc!.acks).toHaveLength(1);
-            } else {
-              expect(settled.error?.code).toBe(4001);
-              expect(settled.result).toBeUndefined();
-              expect(rpc!.acks).toHaveLength(0);
-            }
-          }
+      const pages = new Set(wallet.context.pages());
+      const stored = () =>
+        wallet!.page.evaluate(
+          (key) => chrome.storage.local.get([key]),
+          STORAGE
         );
+      expect(await stored()).toEqual({});
+      const refusal = await settle(
+        dapp,
+        await startRequest(dapp, 'wallet_sendCalls', [
+          {
+            version: '2.0.0',
+            id: bundleId,
+            chainId: HEX_CHAIN,
+            from: fixture.evmAddresses[0],
+            atomicRequired: false,
+            calls: CALLS,
+          },
+        ])
+      );
+      result = refusal;
+      expect(refusal.error?.code).toBe(4200);
+      expect(refusal.result).toBeUndefined();
+      expect(await stored()).toEqual({});
+      // Simulate a pre-existing public record only, never a signer, grant or accepted write.
+      const prior = {
+        atomic: false,
+        smartAccount: false,
+        chainId: CHAIN,
+        createdAt: Date.now(),
+        txHashes: rpc.txHashes,
+        failed: scenario === 'partial',
+        submissionStarted: true,
+        submissionCompleted: true,
+      };
+      const record = (origin: string) => ({
+        [STORAGE]: { [origin]: { [bundleId]: prior } },
+      });
+      const update = (value: Record<string, unknown>) =>
+        wallet!.page.evaluate((data) => chrome.storage.local.set(data), value);
+      if (scenario === 'pre-send-rejection') {
+        for (const method of [
+          'wallet_getCallsStatus',
+          'wallet_showCallsStatus',
+        ]) {
+          const unknown = await settle(
+            dapp,
+            await startRequest(dapp, method, [bundleId])
+          );
+          expect(unknown.error?.code).toBe(5730);
+          expect(unknown.result).toBeUndefined();
+        }
+        expect(await stored()).toEqual({});
       }
+      expect(wallet.context.pages().filter((page) => !pages.has(page))).toEqual(
+        []
+      );
       if (scenario !== 'pre-send-rejection') {
+        const unrelated = record('https://unrelated.invalid');
+        await update(unrelated);
+        const wrong = await settle(
+          dapp,
+          await startRequest(dapp, 'wallet_getCallsStatus', [bundleId])
+        );
+        expect(wrong.error?.code).toBe(5730);
+        expect(await stored()).toEqual(unrelated);
+        const original = record(new URL(server.url).origin);
+        await update(original);
         await step(
           'real registry status is pending until the accepted synthetic receipt exists',
           async () => {
@@ -732,35 +449,14 @@ for (const scenario of [
               (minedStatus as any).receipts.map(
                 (receipt: any) => receipt.transactionHash
               )
-            ).toEqual(rpc!.acks.map((ack) => ack.hash));
+            ).toEqual(rpc!.txHashes);
             await inspectStatus(scenario === 'partial' ? 600 : 200, 'mined');
           }
         );
+        expect(await stored()).toEqual(original);
       }
-      await step(
-        'audit denies every non-admitted write and leaves the exact call order intact',
-        async () => {
-          expect(rpc!.forbiddenWrites).toEqual([]);
-          expect(rpc!.denied).toEqual([]);
-          expect(routes!.deniedWrites).toEqual([]);
-          expect(
-            rpc!.acks.map((ack) => ({
-              to: ack.to.toLowerCase(),
-              value: ack.value,
-              data: ack.data,
-            }))
-          ).toEqual(
-            CALLS.slice(
-              0,
-              scenario === 'partial' ? 1 : scenario === 'all-success' ? 2 : 0
-            ).map((call) => ({
-              to: call.to.toLowerCase(),
-              value: BigInt(call.value).toString(),
-              data: call.data,
-            }))
-          );
-        }
-      );
+      expect(rpc.denied).toEqual([]);
+      expect(routes.deniedWrites).toEqual([]);
       status = 'passed';
     } finally {
       const report = path.join(
@@ -781,11 +477,9 @@ for (const scenario of [
             simulated: true,
             liveNetworkTested: false,
             bundleId,
-            acks: rpc?.acks,
-            estimateRejections: rpc?.estimateRejections,
+            priorHashes: rpc?.txHashes,
             rpcMethods: rpc?.reads,
             deniedRpc: rpc?.denied,
-            forbiddenWrites: rpc?.forbiddenWrites,
             fixtureReads: routes?.reads,
             fixtureDeniedWrites: routes?.deniedWrites,
             launchProxyDeniedConnections: server.blocked.length,
@@ -793,7 +487,7 @@ for (const scenario of [
             pendingStatus,
             minedStatus,
             limitations:
-              'Synthetic network responses only; real EOA account/signing/sender/registry and dapp result path. Smart-account infrastructure/control is not covered. No public requests are forwarded.',
+              'Synthetic historical bundle metadata and receipt reads. The real dapp and wallet decline new batches. No public network or signing requests are forwarded.',
           },
           null,
           2

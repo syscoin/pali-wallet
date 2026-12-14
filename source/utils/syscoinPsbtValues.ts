@@ -45,19 +45,22 @@ export type UtxoFeeReview = Readonly<{
   unsignedHash: string;
 }>;
 
+export const utxoQuoteFeeChanged = () =>
+  Object.assign(
+    new Error('Transaction or network fee changed. Review a new quote.'),
+    {
+      code: 'UTXO_QUOTE_FEE_CHANGED',
+      transactionNotBroadcast: true,
+    }
+  );
+
 export const assertUtxoBuilderFee = (
   fee: number,
   feeSatoshis: string
 ): void => {
   const exact = Number(feeSatoshis);
   if (!Number.isSafeInteger(exact) || exact / 1e8 !== fee)
-    throw Object.assign(
-      new Error('Transaction or network fee changed. Review a new quote.'),
-      {
-        code: 'UTXO_QUOTE_FEE_CHANGED',
-        transactionNotBroadcast: true,
-      }
-    );
+    throw utxoQuoteFeeChanged();
 };
 
 export const createUtxoFeeReview = (
@@ -84,13 +87,7 @@ export const assertUtxoFeeReview = (
     expected.unsignedHash !==
       createUtxoFeeReview(psbt, feeSatoshis).unsignedHash
   )
-    throw Object.assign(
-      new Error('Transaction or network fee changed. Review a new quote.'),
-      {
-        code: 'UTXO_QUOTE_FEE_CHANGED',
-        transactionNotBroadcast: true,
-      }
-    );
+    throw utxoQuoteFeeChanged();
 };
 
 type RawTransactionFetcher = (txid: string) => Promise<unknown>;

@@ -783,6 +783,39 @@ describe('PSBT approval context', () => {
     }
   );
 
+  it('binds a typed full-balance spend to the recipient and gross before approval', async () => {
+    const approval = jest.spyOn(wallet, 'attestUtxoWalletReview');
+    const receivingAddress = syscoinUtils.bitcoinjs.address.toBech32(
+      Buffer.alloc(20),
+      0,
+      'sys'
+    );
+    // Verified input 10,000,000, recipient 9,999,000 and correctly reported fee 1,000.
+    const request = { amount: '0.099995', isMax: true, receivingAddress };
+    const changed = {
+      code: 'UTXO_QUOTE_FEE_CHANGED',
+      transactionNotBroadcast: true,
+    };
+    await expect(
+      wallet.getEstimateSysTransactionFee(request)
+    ).rejects.toMatchObject(changed);
+    const full = { ...request, amount: '0.1' };
+    await expect(
+      wallet.getEstimateSysTransactionFee({
+        ...full,
+        receivingAddress: syscoinUtils.bitcoinjs.address.toBech32(
+          Buffer.alloc(20, 1),
+          0,
+          'sys'
+        ),
+      })
+    ).rejects.toMatchObject(changed);
+    expect(approval).not.toHaveBeenCalled();
+    await expect(
+      wallet.getEstimateSysTransactionFee(full)
+    ).resolves.toHaveProperty('utxoFeeReview');
+  });
+
   it('preserves ordinary Syscoin quote and send for the selected hardware signer', async () => {
     selectUtxoNetwork(57, 57, 'sys');
     state.vault.activeAccount.type = KeyringAccountType.Ledger;

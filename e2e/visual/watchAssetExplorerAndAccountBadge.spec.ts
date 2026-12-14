@@ -46,9 +46,9 @@ async function openGeneralSettings(wallet: PaliWallet, label: string) {
   await wallet.page.getByRole('menuitem', { name: label, exact: true }).click();
 }
 
-const CHAIN = 10; // Production intentionally uses explorer history, not RPC block scans.
-const LABEL = 'Synthetic Explorer Review';
-const RPC = 'https://rpc.explorer-review.synthetic.invalid/';
+const CHAIN = 5700;
+const LABEL = 'Syscoin NEVM Testnet';
+const RPC = 'https://rpc.tanenbaum.io';
 const API = 'https://explorer-review.synthetic.invalid/api';
 const EXPLORER =
   'https://explorer-review.synthetic.invalid/public/?view=compact/';
@@ -199,7 +199,7 @@ async function withFixture(
       fixture,
       server.url
     );
-    await wallet.context.route(RPC, async (route) => {
+    await wallet.context.route(new URL(RPC).href, async (route) => {
       if (route.request().method() !== 'POST')
         return route.abort('blockedbyclient');
       const body = route.request().postDataJSON();
@@ -225,8 +225,8 @@ async function withFixture(
         const atLatest = ['latest', 'pending'].includes(params?.[1]);
         if (call?.jsonrpc === '2.0' && Array.isArray(params)) {
           if (params.length === 0) {
-            if (call.method === 'eth_chainId') result = '0xa';
-            if (call.method === 'net_version') result = '10';
+            if (call.method === 'eth_chainId') result = '0x1644';
+            if (call.method === 'net_version') result = '5700';
             if (call.method === 'eth_blockNumber') result = '0x1';
             if (
               ['eth_gasPrice', 'eth_maxPriorityFeePerGas'].includes(call.method)
@@ -253,7 +253,8 @@ async function withFixture(
             call.method === 'eth_getBlockByNumber' &&
             params.length === 2 &&
             ['latest', '0x1', '0x0'].includes(params[0]) &&
-            params[1] === false
+            (params[1] === false ||
+              (params[1] === true && params[0] !== 'latest'))
           ) {
             const genesis = params[0] === '0x0';
             result = {
@@ -384,27 +385,19 @@ async function withFixture(
       async () => {
         await wallet!.importSeedAndCreatePassword();
         await wallet!.ensureOnHome();
-        await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
-        await wallet!.page
-          .getByRole('button')
-          .filter({ hasText: /UTXO|EVM/ })
+        const page = wallet!.page;
+        await wallet!.gotoRoute('#/settings/networks/edit');
+        await page
+          .locator('li')
+          .filter({ has: page.getByText(LABEL, { exact: true }) })
+          .locator('button')
           .first()
           .click();
-        await wallet!.page
-          .getByText(en.networkMenu.customRpc, { exact: true })
-          .click();
-        await expect(wallet!.page).toHaveURL(
-          /#\/settings\/networks\/custom-rpc$/
-        );
-        const page = wallet!.page;
-        await page
-          .getByRole('combobox', { name: en.settings.label, exact: true })
-          .fill(LABEL);
-        await page.locator('#rpc_symbol').fill('ETH');
-        await page.locator('#rpc_chainId').fill(String(CHAIN));
+        await expect(page.locator('#rpc_chainId')).toHaveValue(String(CHAIN));
+        await expect(page.locator('#rpc_url')).toHaveValue(RPC);
         await page.locator('#rpc_explorer').fill(EXPLORER);
         await page.locator('#rpc_apiUrl').fill(API);
-        await page.locator('#rpc_url').fill(RPC);
+        await page.locator('#rpc_url').focus();
         await page.locator('#rpc_url').press('Tab');
         await expect
           .poll(() => rpcReads.some((read) => read.method === 'eth_chainId'))
@@ -415,7 +408,9 @@ async function withFixture(
         await page
           .getByRole('button', { name: en.buttons.save, exact: true })
           .click();
-        await expect(page).not.toHaveURL(/#\/settings\/networks\/custom-rpc$/);
+        await expect(
+          page.locator('[data-navigation-scroll="settings-manage-networks"]')
+        ).toBeVisible();
         expect(apiValidation).toContain('block:eth_block_number');
         // Normal menu activation also waits for the registry's debounced UI publication.
         await returnHomeThroughControls(wallet!);
@@ -547,7 +542,7 @@ test('pending transaction badges follow ordinary account selection and empty-his
           await page
             .locator('#account-name-input')
             .fill('Empty synthetic account');
-          await page.locator('#create-btn').click();
+          await wallet!.createLegacyEvmAccount();
           await page
             .getByRole('button', { name: en.buttons.ok, exact: true })
             .click();
@@ -691,7 +686,7 @@ test('incoming watch-asset review opens the exact contract path before a configu
           expect(
             result.result.map((address: string) => address.toLowerCase())
           ).toEqual([fixture.evmAddresses[0].toLowerCase()]);
-          expect(await providerRequest(dapp, 'eth_chainId')).toBe('0xa');
+          expect(await providerRequest(dapp, 'eth_chainId')).toBe('0x1644');
         }
       );
       let request = -1;

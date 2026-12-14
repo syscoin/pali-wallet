@@ -526,7 +526,7 @@ for (const { symbol, viewport, role } of scenarios) {
     };
     const previous = { ...E2E_CONFIG };
     const server = await startUtxoFixtureServer();
-    const localRpc = 'https://network-edit.synthetic.invalid/';
+    const localRpc = 'https://rpc.tanenbaum.io/';
     let wallet: PaliWallet | undefined,
       status: 'passed' | 'failed' = 'failed';
     let revealed: Awaited<ReturnType<typeof measureLine>> | undefined;
@@ -727,7 +727,7 @@ for (const { symbol, viewport, role } of scenarios) {
           `${prefix} normal onboarding establishes unchanged public identity inventory and registry`,
           async () => {
             await wallet!.importSeedAndCreatePassword();
-            await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+            await wallet!.restoreLegacyTestnet(testAddress);
             await wallet!.ensureOnHome();
             await expect
               .poll(async () => {
@@ -747,11 +747,18 @@ for (const { symbol, viewport, role } of scenarios) {
             expect(before.activeSlip44).toBe(1);
             expect(before.liveVault.active).toEqual({
               id: 0,
-              type: 'HDAccount',
+              type: 'Imported',
             });
             expect(before.liveVault.accounts).toEqual([
               {
                 kind: 'HDAccount',
+                id: 0,
+                label: 'SYS-T 1',
+                address: '',
+                xpub: '',
+              },
+              {
+                kind: 'Imported',
                 id: 0,
                 label: 'SYS-T 1',
                 address: testAddress,
@@ -772,6 +779,7 @@ for (const { symbol, viewport, role } of scenarios) {
             );
             expect(inventory).toEqual([
               { kind: 'HDAccount', id: 0, ethereum: [], syscoin: [], nfts: [] },
+              { kind: 'Imported', id: 0, ethereum: [], syscoin: [], nfts: [] },
             ]);
             expect(before.savedVaults['state-vault-1']).toEqual(
               before.liveVault

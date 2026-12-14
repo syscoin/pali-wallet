@@ -9,7 +9,7 @@ The current user guides and developer API reference are published at [docs.paliw
 - [Recovery and backups](https://docs.paliwallet.com/docs/users/recovery-and-backups)
 - [Privacy and safety](https://docs.paliwallet.com/docs/users/privacy-and-safety)
 - [Privacy policy](https://docs.paliwallet.com/privacy)
-- [Smart-account validators](https://docs.paliwallet.com/docs/users/smart-account-validators)
+- [Frames and guardian alerts](https://docs.paliwallet.com/docs/users/frames-and-guardians)
 
 For a regular installation, follow the store link in the installation guide. ZIPs and browser packages retained in this directory are historical artifacts, not the current release. To build and load a development extension, follow the repository [Getting Started guide](../README.md#getting-started).
 
@@ -18,13 +18,14 @@ For a regular installation, follow the store link in the installation guide. ZIP
 - [Provider discovery](https://docs.paliwallet.com/docs/developers/provider-discovery)
 - [EVM API](https://docs.paliwallet.com/docs/evm-api/overview)
 - [UTXO and Syscoin API](https://docs.paliwallet.com/docs/utxo-syscoin-api/overview)
-- [Smart accounts and passkeys](https://docs.paliwallet.com/docs/passkeys-institutions/overview)
+- [EVM requests](https://docs.paliwallet.com/docs/evm-api/transactions-and-signing)
 
 For portal development, translations, and production preview instructions, see the [portal README](portal/README.md).
 
+## Recovering Syscoin accounts
 
-### Recovering P2MR payment accounts
+Open **Add Account** on the original network. For an existing ECDSA account, choose **Recover legacy Syscoin account** and enter its original account index.
 
-On Syscoin, open Add Account and choose Create. Once the selected network activates P2MR payments, the account type defaults to P2MR. You can select ECDSA for a conventional account. Pali derives new software P2MR payment accounts from the wallet recovery phrase. After restoring the phrase in a fresh installation, select the original Syscoin network and add P2MR payment accounts again in creation order. Each account recovers its original receiving address and spending key. Pali does not automatically discover these accounts. New wallets default to 24 words, and 12-word generation remains available.
+Once P2MR payments are active, recreate software P2MR accounts in their original order after restoring the wallet recovery phrase. Pali derives their keys from the phrase. It does not discover these accounts automatically.
 
-Imported payment keys and payment accounts created with earlier independent random keys require their own exported `syspqkey1:` backup for recovery on a fresh installation. Export the account key while the wallet is accessible and store it securely. Reimport it on the original network.
+Imported keys and accounts created with independent random keys need their own payment backup. Export it while you have access, keep the complete record private and import it on the original network.

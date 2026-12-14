@@ -489,7 +489,7 @@ for (const scenario of [
         `${scenario.name}: import both equal-balance SPTs through ordinary Add Custom`,
         async () => {
           await wallet!.importSeedAndCreatePassword();
-          await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+          await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
           await wallet!.ensureOnHome();
           await page.locator('#assets-btn').click();
           await page

@@ -6,6 +6,8 @@ import path from 'path';
 import en from '../../source/assets/locales/en.json';
 import { E2E_CONFIG } from '../harness/config';
 import {
+  bitcoinHdRead,
+  bitcoinHdIdentifiers,
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
 } from '../harness/isolatedVaultFixture';
@@ -67,7 +69,8 @@ test('account explorer header supports click, Enter and Space for EVM addresses 
     routes = await installIsolatedVaultRoutes(
       wallet.context,
       fixture,
-      server.url
+      server.url,
+      bitcoinHdRead()
     );
     await wallet.context.route('**/*', async (route) => {
       const request = route.request();
@@ -103,11 +106,13 @@ test('account explorer header supports click, Enter and Space for EVM addresses 
         expectedUrl: `https://explorer.tanenbaum.io/address/${fixture.evmAddresses[0]}`,
       },
       {
-        label: 'Syscoin Testnet',
+        label: 'Bitcoin',
         group: 'UTXO',
         bitcoinBased: true,
-        explorer: 'https://explorer-blockbook-dev.syscoin.org/',
-        expectedUrl: `https://explorer-blockbook-dev.syscoin.org/xpub/${fixture.utxo.userXpub}`,
+        explorer: 'https://btc-wusa1.edge.app/',
+        expectedUrl: `https://btc-wusa1.edge.app/xpub/${
+          bitcoinHdIdentifiers().xpub
+        }`,
       },
     ] as const) {
       await wallet.step(
@@ -118,12 +123,12 @@ test('account explorer header supports click, Enter and Space for EVM addresses 
           const identity = await publicIdentity(page);
           expect(identity.account).toEqual({ id: 0, type: 'HDAccount' });
           expect(identity.isBitcoinBased).toBe(entry.bitcoinBased);
-          expect(identity.chainId).toBe(5700);
+          expect(identity.chainId).toBe(entry.bitcoinBased ? 0 : 5700);
           expect(identity.explorer?.replace(/\/$/, '')).toBe(
             entry.explorer.replace(/\/$/, '')
           );
           if (entry.bitcoinBased)
-            expect(identity.xpub).toBe(fixture.utxo.userXpub);
+            expect(identity.xpub).toBe(bitcoinHdIdentifiers().xpub);
           else expect(identity.address).toBe(fixture.evmAddresses[0]);
           const control = page.getByRole('button', {
             name: en.home.viewAccountOnExplorer,

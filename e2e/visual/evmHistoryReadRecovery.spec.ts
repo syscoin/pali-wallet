@@ -339,7 +339,7 @@ test('initial EVM explorer failure recovers on the next ordinary alarm before fa
           })
           .click();
         await expect(page).toHaveURL(/#\/settings\/account\/new$/);
-        await page.locator('#create-btn').click();
+        await wallet!.createLegacyEvmAccount();
         await expect(page.getByRole('dialog')).toBeVisible();
         await page
           .getByRole('button', { name: en.buttons.ok, exact: true })

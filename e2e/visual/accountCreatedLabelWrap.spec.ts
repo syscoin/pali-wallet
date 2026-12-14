@@ -158,7 +158,7 @@ test('account creation success preserves long labels without horizontal clipping
           );
           await input.fill(label);
           await expect(input).toHaveValue(label);
-          await wallet!.page.locator('#create-btn').click();
+          await wallet!.createLegacyEvmAccount();
           const dialog = wallet!.page.getByRole('dialog', {
             name: en.settings.yourNewAccount,
             exact: true,

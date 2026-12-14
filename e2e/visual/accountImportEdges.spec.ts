@@ -4,6 +4,12 @@ import { utils as sys } from 'syscoinjs-lib';
 import en from '../../source/assets/locales/en.json';
 import { E2E_CONFIG } from '../harness/config';
 import { focusRingContrast } from '../harness/focusRingGeometry';
+import {
+  bitcoinHdIdentifiers,
+  bitcoinHdRead,
+  createIsolatedVaultFixture,
+  installIsolatedVaultRoutes,
+} from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import {
   createUtxoFixture,
@@ -106,7 +112,7 @@ test('public XPUB copy is a keyboard control in the private-key view at narrow h
   test.setTimeout(120_000);
   const before = { ...E2E_CONFIG };
   const server = await startUtxoFixtureServer();
-  const fixture = createUtxoFixture();
+  const fixture = bitcoinHdIdentifiers();
   Object.assign(E2E_CONFIG, {
     seedPhrase: UTXO_FIXTURE_SEED,
     password: 'PublicXpubSynthetic!2026',
@@ -119,14 +125,30 @@ test('public XPUB copy is a keyboard control in the private-key view at narrow h
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 620 },
     });
-    const routes = await installUtxoFixtureRoutes(
+    const routes = await installIsolatedVaultRoutes(
       wallet.context,
-      fixture,
-      server.url
+      createIsolatedVaultFixture(),
+      server.url,
+      bitcoinHdRead()
     );
     await wallet.importSeedAndCreatePassword();
     await wallet.ensureOnHome();
     await wallet.switchNetwork('Syscoin Testnet', 'UTXO');
+    await wallet.gotoRoute('#/settings/account/private-key');
+    await expect(
+      wallet.page.getByText(en.settings.phraseDerivedPaymentBackup, {
+        exact: true,
+      })
+    ).toBeVisible();
+    await expect(
+      wallet.page.getByText(en.settings.yourXpub, { exact: true })
+    ).toHaveCount(0);
+    await expect(
+      wallet.page.getByText(en.settings.yourPrivateKey, { exact: true })
+    ).toHaveCount(0);
+    await expect(wallet.page.locator('input[type=password]')).toHaveCount(0);
+    await wallet.gotoRoute('#/home');
+    await wallet.switchNetwork('Bitcoin', 'UTXO');
     await wallet.gotoRoute('#/settings/account/private-key');
     const page = wallet.page;
     await expect(
@@ -189,8 +211,8 @@ test('public XPUB copy is a keyboard control in the private-key view at narrow h
       );
     }
     expect(await page.evaluate(() => (window as any).__publicCopies)).toEqual([
-      fixture.userXpub,
-      fixture.userXpub,
+      fixture.xpub,
+      fixture.xpub,
     ]);
     await expect(
       page.getByText(en.settings.successfullyCopied, { exact: true })

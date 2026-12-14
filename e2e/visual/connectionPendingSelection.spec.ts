@@ -137,7 +137,7 @@ test('connection selection stays on the reviewed account until real switch and g
         await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
         await wallet!.gotoRoute('#/settings/account/new');
         await page.locator('#account-name-input').fill(SECOND_LABEL);
-        await page.locator('#create-btn').click();
+        await wallet!.createLegacyEvmAccount();
         await page
           .getByRole('button', { name: en.buttons.ok, exact: true })
           .click();

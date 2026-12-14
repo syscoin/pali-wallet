@@ -60,7 +60,7 @@ const source: INetwork = {
   slip44: 60,
   label: 'Current synthetic network',
   currency: 'eth',
-  url: 'https://source-network.synthetic.invalid',
+  url: createExtensionEvmNetworks()[1].url,
 };
 const utxo = (slip44: number, currency: string, url: string): INetwork => ({
   chainId: slip44,
@@ -247,6 +247,23 @@ describe.each([INetworkType.Ethereum, INetworkType.Syscoin])(
       jest.restoreAllMocks();
       global.chrome = originalChrome;
     });
+
+    if (family === INetworkType.Ethereum) {
+      it('keeps the registered RPC when an edit supplies an unsupported endpoint', async () => {
+        await wallet.addCustomRpc(target);
+        const original = clone(liveTarget());
+        writeCount = 0;
+        await expect(
+          wallet.editCustomRpc(
+            { ...target, url: 'https://unlisted.synthetic.invalid' },
+            networkRegistrationFingerprint(liveTarget())
+          )
+        ).rejects.toThrow('This network is unavailable for wallet activity.');
+        expect(writeCount).toBe(0);
+        expect(liveTarget()).toEqual(original);
+        expect(await savedTarget()).toEqual(original);
+      });
+    }
 
     it('durably adds and edits the registry without silently activating the edited RPC', async () => {
       await expect(wallet.addCustomRpc(target)).resolves.toMatchObject(target);

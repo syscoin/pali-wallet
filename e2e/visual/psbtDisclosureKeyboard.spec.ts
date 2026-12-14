@@ -182,7 +182,7 @@ for (const width of [400, 320])
         'prepare a four-input unsigned Send using normal UI',
         async () => {
           await wallet!.importSeedAndCreatePassword();
-          await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+          await wallet!.restoreLegacyTestnet(fixture.userAddress);
           await wallet!.ensureOnHome();
           await page.locator('#send-btn').click();
           await page

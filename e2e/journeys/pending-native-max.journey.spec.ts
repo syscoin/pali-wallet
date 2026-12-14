@@ -65,7 +65,7 @@ test('offline native MAX signs four linked pending self-spends with local fixtur
       'import fenced synthetic wallet with stale account summary',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(chain.fixture.userAddress);
         await wallet!.ensureOnHome();
         // Home uses the normal four-decimal compact formatter. The exact
         // eight-decimal balance is checked in MAX's amount and quote below.

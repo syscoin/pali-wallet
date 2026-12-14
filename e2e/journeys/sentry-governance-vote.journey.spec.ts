@@ -15,6 +15,7 @@ import {
   createUtxoFixture,
   fixtureRead,
   installUtxoFixtureRoutes,
+  registerUtxoFixture,
   startUtxoFixtureServer,
   UTXO_FIXTURE_SEED,
 } from '../harness/utxoFixture';
@@ -114,7 +115,7 @@ test('Pali reviews and signs exact legacy governance votes without disclosing ke
           route.continue()
         );
         await wallet.importSeedAndCreatePassword();
-        await wallet.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet.restoreLegacyTestnet(fixture.userAddress);
         await wallet.ensureOnHome();
         await wallet.gotoRoute('#/settings/sentry');
         await page
@@ -343,23 +344,7 @@ test('Pali reviews and signs exact legacy governance votes without disclosing ke
         ).toBeVisible();
         // Keep the imported account's background reads on the same deny-proxy
         // fixture as the original account; never reach a public Blockbook service.
-        await page.evaluate(async (url) => {
-          const call = (method: string, params: unknown[]) =>
-            new Promise<any>((resolve) =>
-              chrome.runtime.sendMessage(
-                {
-                  type: 'CONTROLLER_ACTION',
-                  data: { methods: ['wallet', method], params },
-                },
-                resolve
-              )
-            );
-          const state = await call('getState', []);
-          await call('setActiveNetwork', [
-            { ...state.vault.activeNetwork, url },
-            true,
-          ]);
-        }, server.url);
+        await registerUtxoFixture(page, server.url);
         await page.goto(server.url);
         await page.waitForFunction(() => Boolean((window as any).pali));
         // Importing another account must not silently grant it to an already

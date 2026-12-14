@@ -8,60 +8,23 @@ import webpack from 'webpack';
 import de from '../../source/assets/locales/de.json';
 import en from '../../source/assets/locales/en.json';
 import { E2E_CONFIG } from '../harness/config';
+import { dismissRejectedApproval } from '../harness/dismissRejectedApproval';
 import {
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import {
+  approve,
+  popupFor,
+  rpcObservation,
+  settle,
+  startRequest,
+} from '../harness/testDappConformance';
+import {
   startUtxoFixtureServer,
   UTXO_FIXTURE_SEED,
 } from '../harness/utxoFixture';
-
-const address = (value: number) => `0x${value.toString(16).padStart(40, '0')}`;
-const metadata = {
-  auth: { data: '0x', module: 'composite', validator: address(3) },
-  chainId: 57057,
-  contractVersion: 'synthetic-window-sweep',
-  deploymentSalt: '0x' + '00'.repeat(32),
-  isDeployed: true,
-  installedModules: [
-    {
-      address: address(1),
-      config: { owners: [address(80)], threshold: 1 },
-      data: '0x',
-      id: 'ecdsa',
-      type: 'validator',
-    },
-    {
-      address: address(2),
-      config: {
-        keyId: 'synthetic-only',
-        parameterSet: 'SLH-DSA-SHA2-128-24',
-        pkRoot: '0x' + '11'.repeat(16),
-        pkSeed: '0x' + '22'.repeat(16),
-        signatureLimit: 1,
-      },
-      data: '0x',
-      id: 'slh-dsa',
-      type: 'validator',
-    },
-    {
-      address: address(3),
-      config: { childValidators: [address(1), address(2)], threshold: 2 },
-      data: '0x',
-      id: 'composite',
-      type: 'validator',
-    },
-    {
-      address: address(4),
-      config: { guardians: [address(80)], threshold: 1, delaySeconds: 60 },
-      data: '0x',
-      id: 'guardian-recovery',
-      type: 'executor',
-    },
-  ],
-};
 
 async function exposed(locator: Locator) {
   return locator.evaluate((element) => {
@@ -144,10 +107,7 @@ async function assertNoHorizontalClip(page: Page, label: string) {
   expect.soft(overflows, `${label}: no horizontal clipping`).toEqual([]);
 }
 
-// This exercises the released extension in disposable storage. State responses
-// supply only synthetic smart-account metadata; the deny proxy and request
-// fixture block all external I/O and every controller mutation below is denied.
-test('smart-account dialogs, policy and long dapp approvals fit narrow and short windows', async ({}, info) => {
+test('long personal signing requests retain accessible actions in narrow and short windows', async ({}, info) => {
   test.setTimeout(240_000);
   const previous = { ...E2E_CONFIG };
   const server = await startUtxoFixtureServer();
@@ -179,398 +139,81 @@ test('smart-account dialogs, policy and long dapp approvals fit narrow and short
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 620 },
     });
+
+    const fixture = createIsolatedVaultFixture();
     const routes = await installIsolatedVaultRoutes(
       wallet.context,
-      createIsolatedVaultFixture(),
+      fixture,
       server.url
     );
     await wallet.importSeedAndCreatePassword();
+    await wallet.switchNetwork('Syscoin NEVM Testnet', 'EVM');
     await wallet.ensureOnHome();
-    page = await wallet.context.newPage();
-    page.on('pageerror', (error) => errors.push(error.message));
-    await page.addInitScript(
-      ({ fixtureMetadata, accountAddress }) => {
-        if (!globalThis.chrome?.runtime?.sendMessage) return;
-        const deniedActions: string[] = [];
-        (window as any).__windowSweep = { deniedActions };
-        const transform = (state: any) => {
-          if (!state?.vault || !state?.vaultGlobal) return state;
-          const result = structuredClone(state);
-          result.vault.accounts.SmartAccount = {
-            0: {
-              address: accountAddress,
-              balances: { ethereum: 0, syscoin: 0 },
-              id: 0,
-              isSmartAccount: true,
-              label: 'Synthetic smart account',
-              smartAccount: fixtureMetadata,
-              type: 'SmartAccount',
-            },
-          };
-          result.vault.activeAccount = { id: 0, type: 'SmartAccount' };
-          result.vault.activeNetwork = {
-            chainId: 57057,
-            currency: 'TSYS',
-            kind: 'ethereum',
-            label: 'Synthetic offline network',
-            slip44: 60,
-            url: 'https://window-sweep.invalid/rpc',
-          };
-          result.vault.isBitcoinBased = false;
-          result.vaultGlobal.activeSlip44 = 60;
-          result.vaultGlobal.networkStatus = 'connected';
-          result.vaultGlobal.isSwitchingAccount = false;
-          return result;
-        };
-        const send = chrome.runtime.sendMessage.bind(chrome.runtime);
-        chrome.runtime.sendMessage = ((...args: any[]) => {
-          const [message, callback] = args;
-          const reply = (value: any) =>
-            typeof callback === 'function'
-              ? queueMicrotask(() => callback(value))
-              : Promise.resolve(value);
-          if (message?.type === 'getCurrentState') {
-            return typeof callback === 'function'
-              ? (send as any)(message, (state: any) =>
-                  callback(transform(state))
-                )
-              : (send as any)(message).then(transform);
-          }
-          if (
-            message?.type === 'CONTROLLER_ACTION' &&
-            message.data?.methods?.[0] === 'wallet'
-          ) {
-            const method = message.data.methods[1];
-            if (method === 'hydrateSmartAccount') return reply(fixtureMetadata);
-            if (method === 'getSLHDSASmartAccountSetupStatus')
-              return reply(null);
-            if (method === 'getSmartAccountGuardianRecoveryStatus')
-              return reply({
-                account: accountAddress,
-                chainId: 57057,
-                moduleAddress: '0x' + (4).toString(16).padStart(40, '0'),
-                exists: true,
-                guardians: ['0x' + (80).toString(16).padStart(40, '0')],
-                guardianCount: '1',
-                threshold: 1,
-                delay: '60',
-                delaySeconds: 60,
-                expirationSeconds: 1200,
-                policyEpoch: '1',
-                observedBlock: {
-                  number: 100,
-                  hash: '0x' + '11'.repeat(32),
-                  timestamp: 1800000000,
-                },
-                active: null,
-                pending: null,
-                knownOperation: null,
-              });
-            if (method === 'getWalletSessionGeneration') return reply(1);
-            if (
-              /^(?:sign|send|deploy|install|uninstall|rotate|add|remove|register|start|finalize|prepare)/i.test(
-                method
-              )
-            ) {
-              deniedActions.push(method);
-              return reply({
-                error: 'Synthetic layout fixture forbids wallet mutation',
-              });
-            }
-          }
-          return (send as any)(...args);
-        }) as typeof chrome.runtime.sendMessage;
-        const add = chrome.runtime.onMessage.addListener.bind(
-          chrome.runtime.onMessage
-        );
-        const remove = chrome.runtime.onMessage.removeListener.bind(
-          chrome.runtime.onMessage
-        );
-        const wrapped = new Map<any, any>();
-        chrome.runtime.onMessage.addListener = (listener: any) => {
-          const wrapper = (message: any, ...rest: any[]) => {
-            if (message?.type === 'CONTROLLER_STATE_CHANGE')
-              return listener(
-                { ...message, data: transform(message.data) },
-                ...rest
-              );
-            if (
-              [
-                'CONTROLLER_ACCOUNTS_CHANGE',
-                'CONTROLLER_ACTIVE_ACCOUNT_CHANGE',
-                'CONTROLLER_NETWORK_CHANGE',
-                'CONTROLLER_ACCOUNT_BALANCE_CHANGE',
-              ].includes(message?.type)
-            )
-              return false;
-            return listener(message, ...rest);
-          };
-          wrapped.set(listener, wrapper);
-          add(wrapper);
-        };
-        chrome.runtime.onMessage.removeListener = (listener: any) => {
-          remove(wrapped.get(listener) || listener);
-          wrapped.delete(listener);
-        };
-      },
-      { fixtureMetadata: metadata, accountAddress: address(100) }
+    const dapp = await wallet.context.newPage();
+    await dapp.goto(server.url);
+    await dapp.waitForFunction(() => Boolean((window as any).pali?.request));
+    const connected = await approve(
+      wallet.context,
+      dapp,
+      await startRequest(dapp, 'eth_requestAccounts')
     );
-
+    expect(
+      connected.result.map((address: string) => address.toLowerCase())
+    ).toEqual([fixture.evmAddresses[0].toLowerCase()]);
     for (const language of ['en', 'de']) {
       const copy = language === 'de' ? de : en;
-      await page.goto('about:blank');
       await wallet.page.evaluate(
-        (locale) =>
-          new Promise<void>((resolve) =>
-            chrome.storage.local.set({ language: locale }, resolve)
-          ),
+        (locale) => chrome.storage.local.set({ language: locale }),
         language
       );
+      const message = 'Synthetic message for local layout only. '.repeat(32);
+      const id = await startRequest(dapp, 'personal_sign', [
+        message,
+        connected.result[0],
+      ]);
+      page = await popupFor(wallet.context, dapp, id);
+      page.on('pageerror', (error) => errors.push(error.message));
+      await expect(page).toHaveURL(/\/external\/tx\/ethSign/);
+      const cancelAction = page.getByRole('button', {
+        name: copy.buttons.cancel,
+        exact: true,
+      });
+      const confirmAction = page.getByRole('button', {
+        name: copy.buttons.confirm,
+        exact: true,
+      });
+      await expect(confirmAction).toBeEnabled();
       for (const viewport of [
         { width: 400, height: 620 },
         { width: 400, height: 360 },
         { width: 320, height: 360 },
         { width: 400, height: 480 },
       ]) {
-        const label = `${language}-${viewport.width}x${viewport.height}`;
+        const label = `personal-sign-${language}-${viewport.width}x${viewport.height}`;
         await page.setViewportSize(viewport);
-        await page.goto(wallet.appUrl('#/home/smart-account'));
-        const edit = page
-          .locator('li')
-          .filter({ hasText: copy.smartAccountHub.compositeHint })
-          .getByRole('button', { name: copy.smartAccountHub.edit });
-        await expect(edit).toBeEnabled();
-        await capture(`hub-${label}`);
-        await assertNoHorizontalClip(page, `hub ${label}`);
-        await edit.scrollIntoViewIfNeeded();
-        await edit.click();
-        const dialog = page.getByRole('dialog', {
-          name: copy.settings.compositeAuthenticator,
-        });
-        await expect(dialog).toBeVisible();
-        const save = dialog.getByRole('button', {
-          name: copy.smartAccountHub.compositeSavePolicy,
-        });
-        const cancel = dialog.getByRole('button', {
-          name: copy.buttons.cancel,
-        });
-        expect.soft(await exposed(save), `composite Save ${label}`).toBe(true);
-        await info.attach(`composite-geometry-${label}`, {
-          body: JSON.stringify(
-            await dialog.evaluate((node) =>
-              [...node.querySelectorAll('form, header, footer, button')].map(
-                (element) => ({
-                  tag: element.tagName,
-                  text: element.textContent?.slice(0, 80),
-                  bounds: element.getBoundingClientRect().toJSON(),
-                  scrollHeight: element.scrollHeight,
-                  clientHeight: element.clientHeight,
-                })
-              )
-            )
-          ),
-          contentType: 'application/json',
-        });
+        await cancelAction.scrollIntoViewIfNeeded();
+        expect.soft(await exposed(cancelAction), `Cancel ${label}`).toBe(true);
         expect
-          .soft(await exposed(cancel), `composite Cancel ${label}`)
+          .soft(await exposed(confirmAction), `Confirm ${label}`)
           .toBe(true);
-        await assertNoHorizontalClip(page, `composite ${label}`);
-        for (let step = 0; step < 8; step++) {
-          await page.keyboard.press('Tab');
-          expect(
-            await dialog.evaluate((node) =>
-              node.contains(document.activeElement)
-            )
-          ).toBe(true);
-        }
-        await capture(`composite-${label}`);
-        await page.keyboard.press('Escape');
-        await expect(edit).toBeFocused();
-
-        const install = page
-          .locator('li')
-          .filter({ hasText: copy.smartAccountHub.customModuleHint })
-          .getByRole('button', { name: copy.smartAccountHub.install });
-        await install.scrollIntoViewIfNeeded();
-        await install.click();
-        const custom = page.getByRole('dialog', {
-          name: copy.smartAccountHub.customModule,
-        });
-        await expect(custom).toBeVisible();
-        await custom
-          .locator('#custom-validator-name')
-          .fill('Synthetic validator — '.repeat(12));
-        await custom.locator('#custom-validator-address').fill(address(200));
-        await custom
-          .locator('#custom-validator-init-data')
-          .fill('0x' + '11'.repeat(128));
-        expect
-          .soft(
-            await exposed(
-              custom.getByRole('button', { name: copy.buttons.cancel })
-            ),
-            `custom Cancel ${label}`
-          )
-          .toBe(true);
-        expect
-          .soft(
-            await exposed(
-              custom.getByRole('button', {
-                name: copy.smartAccountHub.checkModule,
-              })
-            ),
-            `custom Check ${label}`
-          )
-          .toBe(true);
-        await assertNoHorizontalClip(page, `custom ${label}`);
-        await capture(`custom-${label}`);
-        await page.keyboard.press('Escape');
-        await expect(install).toBeFocused();
-
-        await page.goto(
-          wallet.appUrl('#/settings/account/smart-account-policy')
-        );
-        await expect(
-          page
-            .getByText(copy.settings.smartAccountAccountPolicy, { exact: true })
-            .first()
-        ).toBeVisible();
-        await assertNoHorizontalClip(page, `policy ${label}`);
-        await capture(`policy-${label}`);
-        const emailAlerts = page.getByRole('link', {
-          name: copy.settings.smartAccountRecoveryEmailAlerts,
-        });
-        await expect(emailAlerts).toHaveAttribute(
-          'href',
-          'https://sysnode.info/account#recovery-alerts'
-        );
-        await expect(emailAlerts).toHaveAttribute('rel', 'noopener noreferrer');
-        await emailAlerts.scrollIntoViewIfNeeded();
-        expect
-          .soft(await exposed(emailAlerts), `recovery alerts ${label}`)
-          .toBe(true);
-        await assertNoHorizontalClip(page, `recovery alerts ${label}`);
-        await capture(`recovery-alerts-${label}`);
-        const recover = page.getByRole('button', {
-          name: copy.settings.smartAccountGuardianRecoveryShowOptions,
-          exact: true,
-        });
-        await recover.scrollIntoViewIfNeeded();
-        await recover.click();
-        const recovery = page.locator(
-          '[data-navigation-scroll="smart-account-policy-recovery"]'
-        );
-        await expect(recovery).toBeVisible();
-        await recovery
-          .getByPlaceholder(copy.settings.recoveryAuthenticatorEcdsaOwner)
-          .fill('synthetic-invalid-' + 'x'.repeat(160));
-        await expect(
-          recovery.getByText(copy.settings.invalidAddress, { exact: true })
-        ).toBeVisible();
-        const finalize = recovery.getByRole('button', {
-          name: copy.settings.smartAccountGuardianRecoveryFinalize,
-          exact: true,
-        });
-        await finalize.scrollIntoViewIfNeeded();
-        expect
-          .soft(await exposed(finalize), `recovery final action ${label}`)
-          .toBe(true);
-        await assertNoHorizontalClip(page, `recovery ${label}`);
-        await capture(`recovery-${label}`);
-
-        const approvalCases = [
-          {
-            label: 'ecdsa-create',
-            route: 'smart-account',
-            data: {
-              request: {
-                label: 'Synthetic account '.repeat(12),
-                authenticator: { id: 'ecdsa' },
-              },
-            },
-          },
-          {
-            label: 'slh-create',
-            route: 'smart-account',
-            data: {
-              request: {
-                label: 'Synthetic account '.repeat(12),
-                authenticator: { id: 'slh-dsa' },
-              },
-            },
-          },
-          {
-            label: 'module-error',
-            route: 'smart-account-modules',
-            data: {
-              action: 'install',
-              module: {
-                address: 'invalid',
-                name: 'Synthetic_validator_'.repeat(30),
-              },
-            },
-          },
-          {
-            label: 'personal-sign',
-            route: 'tx/ethSign',
-            data: {
-              eventName: 'personal_sign',
-              0: 'Synthetic message for local layout only. '.repeat(32),
-              1: address(100),
-            },
-          },
-        ];
-        for (const fixture of approvalCases) {
-          await page.goto(
-            `chrome-extension://${wallet.extensionId}/external.html?route=${
-              fixture.route
-            }&data=${encodeURIComponent(
-              JSON.stringify({
-                host: 'synthetic-long-approval-host.example.invalid',
-                ...fixture.data,
-              })
-            )}`
-          );
-          const layout = page.locator(
-            '[data-navigation-scroll="wallet-layout"]'
-          );
-          await expect(layout).toBeVisible();
-          await expect(page.locator('#initial-loader')).toHaveCSS(
-            'opacity',
-            '0'
-          );
-          const cancelAction = page
-            .getByRole('button')
-            .filter({ hasText: copy.buttons.cancel })
-            .last();
-          await cancelAction.scrollIntoViewIfNeeded();
-          expect
-            .soft(
-              await exposed(cancelAction),
-              `${fixture.label} Cancel ${label}`
-            )
-            .toBe(true);
-          const confirmAction = page
-            .getByRole('button')
-            .filter({ hasText: copy.buttons.confirm })
-            .last();
-          await expect(confirmAction).toBeVisible();
-          expect
-            .soft(
-              await exposed(confirmAction),
-              `${fixture.label} Confirm ${label}`
-            )
-            .toBe(true);
-          await assertNoHorizontalClip(page, `${fixture.label} ${label}`);
-          await capture(`${fixture.label}-${label}`);
-        }
+        await assertNoHorizontalClip(page, label);
+        await capture(label);
+        const pending = await rpcObservation(dapp, id);
+        expect(pending.params).toEqual([message, connected.result[0]]);
+        expect(pending.settled).not.toBe(true);
+        expect(pending.error).toBeUndefined();
+        expect(pending.result).toBeUndefined();
       }
+      const cancelled = await dismissRejectedApproval({
+        click: () => cancelAction.click(),
+        isClosed: () => page!.isClosed(),
+        settle: () => settle(dapp, id),
+      });
+      expect(cancelled.error?.code).toBe(4001);
+      expect(cancelled.result).toBeUndefined();
     }
     expect(errors).toEqual([]);
     expect(routes.deniedWrites).toEqual([]);
-    expect(
-      await page.evaluate(() => (window as any).__windowSweep.deniedActions)
-    ).toEqual([]);
     if (test.info().errors.length === 0) status = 'passed';
   } finally {
     try {
@@ -635,29 +278,20 @@ test('busy signing, device prompts and long diagnostic overlays fit small window
     import {DeviceWaitingBanner} from ${JSON.stringify(
       path.join(root, 'source/components/DeviceWaitingBanner')
     )};
-    import {ErrorModal} from ${JSON.stringify(
+    import {ConfirmationModal, ErrorModal} from ${JSON.stringify(
       path.join(root, 'source/components/Modal/Modal')
-    )};
-    import CompositeApprovalDialog from ${JSON.stringify(
-      path.join(root, 'source/pages/SmartAccount/CompositeApprovalDialog')
     )};
     import ${JSON.stringify(path.join(root, 'source/assets/styles/index.css'))};
     import ${JSON.stringify(path.join(root, 'source/assets/fonts/index.css'))};
     const query=new URLSearchParams(location.search), locale=query.get('locale')||'en', mode=query.get('mode');
     const copy=locale==='de'?de:en;
     i18next.init({lng:locale,initImmediate:false,resources:{en:{translation:en},de:{translation:de}},interpolation:{escapeValue:false}});
-    const candidates=${JSON.stringify(
-      metadata.installedModules.filter(
-        (m) => m.type === 'validator' && m.id !== 'composite'
-      )
-    )};
     function Fixture() {
-      const [value,setValue]=React.useState({children:candidates.map((m)=>m.address),threshold:2});
       return <I18nextProvider i18n={i18next}>
       <main className="min-h-screen bg-surface-base p-4 text-content-primary">
-        {mode==='composite' && <CompositeApprovalDialog candidates={candidates} value={value} onChange={setValue} onClose={()=>{}} onSave={()=>{}} saving={false} />}
+        {mode==='confirmation' && <ConfirmationModal show title={copy.buttons.confirm} description={copy.settings.slhDsaSigningOverlayDescription} buttonText={copy.buttons.confirm} onClick={()=>{}} onClose={()=>{}} />}
         {mode==='pq' && <PqSigningOverlay show expectedSeconds={90} title={copy.settings.slhDsaSigningInProgress} subtitle={copy.settings.slhDsaSigningOverlayDescription} />}
-        {mode==='setup' && <PqOperationStatus show expectedSeconds={180} startedAt={Date.now()-400000} title={copy.settings.slhDsaSetupInProgress} progressLabel="XMSS level 21/22." progressPercent={95} />}
+        {mode==='setup' && <PqOperationStatus show expectedSeconds={180} startedAt={Date.now()-400000} title={copy.settings.slhDsaSigningInProgress} progressLabel="SHRINCS 95%" progressPercent={95} />}
         {mode==='device' && <DeviceWaitingBanner show account={{isLedgerWallet:true}} />}
         {mode==='loading' && <PageLoadingOverlay isLoading nonBlocking message={copy.settings.slhDsaSigningOverlayDescription} />}
         {mode==='error' && <ErrorModal show title={copy.transactions.signatureFailed} description={copy.transactions.sorryWeCould} log={'Synthetic_Long_Diagnostic_'.repeat(60)} onClose={()=>{}} />}
@@ -776,7 +410,7 @@ test('busy signing, device prompts and long diagnostic overlays fit small window
         { width: 400, height: 480 },
       ])
         for (const mode of [
-          'composite',
+          'confirmation',
           'pq',
           'setup',
           'device',
@@ -791,7 +425,7 @@ test('busy signing, device prompts and long diagnostic overlays fit small window
             mode === 'pq' ||
             mode === 'error' ||
             mode === 'long-title' ||
-            mode === 'composite'
+            mode === 'confirmation'
               ? page.getByRole('dialog')
               : mode === 'device'
               ? page.getByTestId('device-waiting-banner')
@@ -828,7 +462,7 @@ test('busy signing, device prompts and long diagnostic overlays fit small window
               .poll(() => title.evaluate((node) => node.scrollTop))
               .toBeGreaterThan(0);
           }
-          if (mode === 'composite') {
+          if (mode === 'confirmation') {
             const actions = target.locator('footer button');
             await expect(actions).toHaveCount(2);
             for (const action of await actions.all()) {

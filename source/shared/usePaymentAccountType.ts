@@ -11,7 +11,7 @@ export function usePaymentAccountType(
   const [status, setStatus] = useState<{ scope: string; value: Activation }>();
   const [choice, setChoice] = useState<{ scope: string; type: PaymentType }>();
   useEffect(() => {
-    setChoice(undefined);
+    setChoice((current) => (current?.scope === scope ? current : undefined));
     setStatus(undefined);
     if (!scope) return;
     const controller = new AbortController();

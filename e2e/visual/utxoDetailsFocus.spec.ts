@@ -171,7 +171,7 @@ test('UTXO Details keeps the focused Txid Copy control when its full HTTP read c
       'open ordinary Activity and hold its first full transaction HTTP read',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await wallet!.ensureOnHome();
         baseline = await publicContext(page);
         expect(baseline.network.chainId).toBe(5700);

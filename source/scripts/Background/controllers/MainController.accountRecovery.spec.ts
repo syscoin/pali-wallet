@@ -118,6 +118,42 @@ describe('non-destructive account recovery boundaries', () => {
     jest.restoreAllMocks();
   });
 
+  it('does not query an empty pending address or report a network error', async () => {
+    const account = {
+      id: 0,
+      address: '',
+      xpub: '',
+      xprv: '',
+      paymentProfile: 'shrincs-pending',
+      paymentIdentity: '1'.repeat(64),
+      paymentDerivationIndex: 0,
+    };
+    currentState.vault.accounts.HDAccount[0] = account;
+    currentState.vault.isBitcoinBased = true;
+    wallet.updateUserNativeBalance = jest.fn();
+    wallet.updateUserTransactionsState = jest.fn();
+    wallet.updateAssetsFromCurrentAccount = jest.fn();
+    await expect(
+      MainController.prototype.getLatestUpdateForCurrentAccount.call(
+        wallet,
+        false,
+        true
+      )
+    ).resolves.toBe(false);
+    expect(store.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'vaultGlobal/setPostNetworkSwitchLoading',
+        payload: false,
+      })
+    );
+    expect(wallet.updateUserNativeBalance).not.toHaveBeenCalled();
+    expect(wallet.updateUserTransactionsState).not.toHaveBeenCalled();
+    expect(wallet.updateAssetsFromCurrentAccount).not.toHaveBeenCalled();
+    expect(store.dispatch).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'vaultGlobal/switchNetworkError' })
+    );
+  });
+
   it('clears its account-switch guard if synchronous persistence rejects', async () => {
     wallet.stopAllRapidPolling = jest.fn();
     wallet.cancellablePromises = {};

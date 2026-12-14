@@ -139,27 +139,6 @@ test('external approval frames and error actions remain reachable in short windo
         actions: [en.buttons.cancel, en.buttons.change],
       },
       {
-        route: 'smart-account-modules',
-        data: {
-          action: 'install',
-          module: {
-            address: '0x0000000000000000000000000000000000000003',
-            name: 'Synthetic module approval',
-          },
-        },
-        actions: [en.buttons.cancel, en.buttons.confirm],
-      },
-      {
-        route: 'smart-account',
-        data: {
-          request: {
-            label: 'Synthetic account approval',
-            authenticator: { id: 'ecdsa' },
-          },
-        },
-        actions: [en.buttons.cancel, en.buttons.confirm],
-      },
-      {
         route: 'tx/encryptKey',
         data: { eventName: 'eth_getEncryptionPublicKey' },
         actions: [en.buttons.cancel, en.buttons.confirm],
@@ -224,6 +203,19 @@ test('external approval frames and error actions remain reachable in short windo
           `${fixture.route.replaceAll('/', '-')}-400x${height}`
         );
       }
+    }
+    for (const route of ['smart-account-modules', 'smart-account']) {
+      await page.goto(
+        `chrome-extension://${wallet.extensionId}/external.html?route=${route}`
+      );
+      await expect
+        .poll(() => page.evaluate(() => location.pathname))
+        .toBe('/external/' + route);
+      await expect(page.locator('#initial-loader')).toHaveCSS('opacity', '0');
+      await expect(
+        page.locator('[data-navigation-scroll="wallet-layout"]')
+      ).toHaveCount(0);
+      await expect(page.getByRole('button')).toHaveCount(0);
     }
     expect(errors).toEqual([]);
     expect(routes.deniedWrites).toEqual([]);

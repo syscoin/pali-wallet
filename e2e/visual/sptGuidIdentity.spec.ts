@@ -353,7 +353,7 @@ for (const mode of ['padded first', 'canonical first'] as const) {
       const page = wallet.page;
       page.on('pageerror', (error) => pageErrors.push(error.message));
       await wallet.importSeedAndCreatePassword();
-      await wallet.switchNetwork('Syscoin Testnet', 'UTXO');
+      await wallet.restoreLegacyTestnet(fixture.utxo.userAddress);
       await wallet.ensureOnHome();
       observations.initial = await publicAssets(page);
       expect(observations.initial.network).toMatchObject({ chainId: 5700 });

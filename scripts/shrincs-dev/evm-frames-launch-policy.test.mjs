@@ -31,7 +31,9 @@ test('the launch admits only the registered zkSYS, NEVM and Ethereum EVM chains'
     assert.equal(isSupportedSyscoinNetwork(network), true);
     assert.throws(() => rejectLegacyEvmSigning(network), {
       transactionNotBroadcast: true,
-      message: /post-quantum Frame account/,
+      message: ordinary
+        ? /post-quantum Frame account/
+        : /Pali cannot sign public zkSYS requests yet/,
     });
     assert.equal(getPqFrameLaunchNetworkMode({ kind: 'evm', chainId: String(chainId), rpcUrl: url }), mode);
     assert.equal(getPqFrameLaunchNetworkMode({ ...network, url: `${url}/proxy` }), 'unsupported');

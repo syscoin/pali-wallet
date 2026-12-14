@@ -182,7 +182,9 @@ it('keeps a refused HD creation unpublished and lets the same user action retry 
     cached: projection(await vaultCache.getSlip44Vault(60)),
     cold: projection(await loadSlip44State(60)),
   };
+  expect(wallet.refreshActiveAccountLightweight).not.toHaveBeenCalled();
   const retried = await wallet.createLegacyEvmAccount('Requested account');
+  expect(wallet.refreshActiveAccountLightweight).toHaveBeenCalledTimes(1);
   const afterRetry = projection(await loadSlip44State(60));
   expect({
     afterRefusal,

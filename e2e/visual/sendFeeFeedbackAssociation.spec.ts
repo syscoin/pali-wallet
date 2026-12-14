@@ -1,13 +1,12 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { getNetworkConfig } from '@sidhujag/sysweb3-network';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import net from 'net';
 import path from 'path';
-import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
 import { E2E_CONFIG } from '../harness/config';
+import { bitcoinHdIdentifiers } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
 import { extensionEvidence } from '../harness/testDappConformance';
@@ -18,26 +17,26 @@ import {
 import { isOfflineWalletReleaseAbort } from '../harness/walletReleaseFixture';
 
 // Real ordinary UTXO fee-field association regression.
-// The default synthetic UTXO wallet never reaches a transaction preview. Every
+// The synthetic Bitcoin wallet never reaches a transaction preview. Every
 // Next activation has amount0 and an invalid receiver; no PSBT/UTXO/signing read
 // is admitted. Transport data is simulated, not controller/store/renderer data.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 const RECEIVER = '#send-form input#receiver';
 const AMOUNT = '#with-max-button';
 const FEE = '#fee-input';
-const MALFORMED = 'not-a-syscoin-address';
+const MALFORMED = 'not-a-bitcoin-address';
 // Exercise permitted focused fractions and the blocking safety-card reason.
 // Nonblocking advisory warnings must stay valid; their description is optional.
 const LOW_WARNING = '0.00001';
 const HIGH_SAFETY = '0.00005';
 const lowWarningMessage = en.send.feeRateNormal
   .replace('{{value}}', Number(LOW_WARNING).toFixed(8))
-  .replace('{{currency}}', 'SYS');
+  .replace('{{currency}}', 'BTC');
 const highSafetyMessage = en.send.feeRateSafetyLimit
   .replace('{{value}}', Number(HIGH_SAFETY).toFixed(8))
-  .replace(/\{\{currency\}\}/g, 'SYS')
+  .replace(/\{\{currency\}\}/g, 'BTC')
   .replace('{{limit}}', '0.00005000');
-const ORIGIN = 'https://blockbook.syscoin.org';
+const ORIGIN = 'https://btc-wusa1.edge.app';
 const FEE_URL = ORIGIN + '/api/v2/estimatefee/1';
 const sha = (file: string) =>
   createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -578,18 +577,8 @@ for (const viewport of [
     for (const hash of Object.values(runtime.bundleHashes))
       expect(hash).toMatch(/^[a-f0-9]{64}$/);
 
-    const previous = { ...E2E_CONFIG },
-      config = getNetworkConfig(57, 'sys');
-    const signer = new sys.HDSigner(
-      UTXO_FIXTURE_SEED,
-      '',
-      false,
-      config.networks,
-      57,
-      config.types.zPubType,
-      84
-    );
-    const xpub = signer.getAccountXpub();
+    const previous = { ...E2E_CONFIG };
+    const { xpub, address } = bitcoinHdIdentifiers();
     const inventory = {
       address: xpub,
       balance: '0',
@@ -605,6 +594,14 @@ for (const viewport of [
     };
     const replies = new Map(feeds);
     replies.set('https://api.coingecko.com/api/v3/asset_platforms', []);
+    replies.set('https://blockbook.syscoin.org/api/v2/tickers/currency', {
+      ts: 1,
+      rates: { usd: 1 },
+    });
+    replies.set(ORIGIN + '/api/v2', {
+      blockbook: { coin: 'Bitcoin', inSync: true, bestHeight: 1 },
+      backend: { chain: 'main', blocks: 1 },
+    });
     replies.set(ORIGIN + '/api/v2/tickers/currency', {
       ts: 1,
       rates: { usd: 1 },
@@ -773,7 +770,7 @@ for (const viewport of [
         expect(field.dom.value).toBe('-1');
         expect(field.dom.nearbyText).toContain(en.send.invalidFeeRate);
         expect(field.dom.labels).toContain(
-          en.components.feeRateLabel.replace('{{currency}}', 'SYS')
+          en.components.feeRateLabel.replace('{{currency}}', 'BTC')
         );
         observations.fields.push({
           phase,
@@ -787,7 +784,7 @@ for (const viewport of [
       };
 
       await wallet.step(
-        `${viewport.width}x${viewport.height}: ordinary onboarding preserves default UTXO scope`,
+        `${viewport.width}x${viewport.height}: ordinary onboarding selects an active Bitcoin HD account`,
         async () => {
           observations.workerBefore = await verifyExecutingWorker(
             wallet!.context,
@@ -798,6 +795,7 @@ for (const viewport of [
             }
           );
           await wallet!.importSeedAndCreatePassword();
+          await wallet!.switchNetwork('Bitcoin', 'UTXO');
           await wallet!.ensureOnHome();
           await expect
             .poll(async () => {
@@ -819,16 +817,16 @@ for (const viewport of [
           baseline = (await publicState(page)).stable;
           expect(baseline.active).toEqual({ id: 0, type: 'HDAccount' });
           expect(baseline.savedActive).toEqual(baseline.active);
-          expect(baseline.slip44).toBe(57);
+          expect(baseline.slip44).toBe(0);
           expect(baseline.network).toMatchObject({
             kind: 'syscoin',
-            chainId: 57,
-            slip44: 57,
+            chainId: 0,
+            slip44: 0,
             url: ORIGIN + '/',
           });
           expect(baseline.savedNetwork).toEqual(baseline.network);
           expect(baseline.accounts).toHaveLength(1);
-          expect(baseline.accounts[0].xpub).toBe(xpub);
+          expect(baseline.accounts[0]).toMatchObject({ xpub, address });
           expect(accountIdentities(baseline.savedAccounts)).toEqual(
             accountIdentities(baseline.accounts)
           );
@@ -838,7 +836,7 @@ for (const viewport of [
           ]);
           expect(baseline.savedAccounts[0].balances).toEqual([
             { family: 'ethereum', value: '-1' },
-            { family: 'syscoin', value: '-1' },
+            { family: 'syscoin', value: '0' },
           ]);
           for (const family of baseline.assets)
             expect(family.values).toEqual([]);

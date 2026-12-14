@@ -195,7 +195,7 @@ for (const { width, height } of [
           async (capture) => {
             try {
               await wallet!.importSeedAndCreatePassword();
-              await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+              await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
               await wallet!.ensureOnHome();
               await page.locator('#assets-btn').click();
               await page

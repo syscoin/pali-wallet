@@ -222,7 +222,7 @@ test('UTXO transaction details retain every distinct source address through ordi
       'open ordinary Activity with three confirmed synthetic HTTP rows',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await wallet!.ensureOnHome();
         // Control only this public browser API boundary. This is not an OS
         // clipboard-interoperability test and never decorates wallet/controller state.

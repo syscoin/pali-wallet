@@ -155,7 +155,7 @@ test('account removal explains private-import backup needs and Cancel preserves 
         await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
         await openGeneral(en.accountMenu.createNewAccount);
         await page.locator('#account-name-input').fill(HD_LABEL);
-        await page.locator('#create-btn').click();
+        await wallet!.createLegacyEvmAccount();
         await page
           .getByRole('button', { name: en.buttons.ok, exact: true })
           .click();

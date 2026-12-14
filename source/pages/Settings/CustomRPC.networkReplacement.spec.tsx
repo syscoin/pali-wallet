@@ -123,11 +123,12 @@ const target: INetwork = {
   url: 'https://original.synthetic.invalid',
   default: false,
 };
-const proposal = { ...target, url: 'https://old-editor.synthetic.invalid' };
+const officialRpc = createExtensionEvmNetworks()[5757].url;
+const proposal = { ...target, url: new URL(officialRpc).href };
 const replacement = {
   ...target,
   label: 'Newly approved replacement',
-  url: createExtensionEvmNetworks()[5757].url,
+  url: officialRpc,
   coingeckoId: 'syscoin',
 };
 const mockLocation = {
@@ -345,13 +346,13 @@ it('refreshes a replaced registration before submitting and permits a fresh save
   expect(liveTarget()).toEqual(replacement);
 
   fireEvent.change(input, {
-    target: { value: 'https://fresh-editor.synthetic.invalid' },
+    target: { value: proposal.url },
   });
   fireEvent.submit(view.container.querySelector('form')!);
   await waitFor(() => expect(mockAlert.success).toHaveBeenCalledTimes(1));
   expect(liveTarget()).toMatchObject({
     label: replacement.label,
-    url: 'https://fresh-editor.synthetic.invalid',
+    url: proposal.url,
   });
   expect((await loadState()).vaultGlobal.networks.ethereum[5757]).toEqual(
     liveTarget()
@@ -417,7 +418,7 @@ it('keeps drafts bound to the refreshed predecessor after a conflict', async () 
   );
   reopened.unmount();
   await wallet.editCustomRpc(
-    target,
+    proposal,
     networkRegistrationFingerprint(liveTarget())
   );
   await act(async () => {
@@ -428,7 +429,7 @@ it('keeps drafts bound to the refreshed predecessor after a conflict', async () 
     );
   });
   expect(screen.getByPlaceholderText('settings.rpcUrlPlaceholder')).toHaveValue(
-    target.url
+    proposal.url
   );
 });
 

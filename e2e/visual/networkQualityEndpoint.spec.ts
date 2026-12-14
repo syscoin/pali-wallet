@@ -17,7 +17,8 @@ import {
 } from '../harness/utxoFixture';
 
 const SOURCE_RPC = 'https://rpc.tanenbaum.io';
-const TARGET_RPC = 'https://edited-quality.synthetic.invalid';
+const TARGET_RPC = SOURCE_RPC + '/';
+const UNLISTED_RPC = 'https://edited-quality.synthetic.invalid/';
 const EXPLORER_API = 'https://explorer.tanenbaum.io/api';
 const LABEL = 'Syscoin NEVM Testnet';
 const PROVIDER_READ_CACHE_MS = 250;
@@ -79,6 +80,7 @@ test('an edited same-chain RPC starts with its own network quality', async ({}, 
     | undefined;
   let status: 'passed' | 'failed' = 'failed';
   let holdOld = false;
+  let targetSelected = false;
   let holdTarget = false;
   let releaseOld!: () => void;
   const oldGate = new Promise<void>((resolve) => (releaseOld = resolve));
@@ -88,7 +90,7 @@ test('an edited same-chain RPC starts with its own network quality', async ({}, 
     fulfilledAt?: number;
     held: boolean;
     methods: string[];
-    network: 'source' | 'target';
+    network: 'source' | 'target' | 'unlisted';
     receivedAt: number;
   }> = [];
   const deniedRequests: string[] = [];
@@ -204,9 +206,13 @@ test('an edited same-chain RPC starts with its own network quality', async ({}, 
       });
       row.fulfilledAt = Date.now();
     });
-    // Only the replacement RPC is added to the inherited deny-by-default
-    // fixture. Responses are synthetic and the server never forwards traffic.
-    await wallet.context.route(TARGET_RPC + '/**', async (route) => {
+    // Chrome canonicalizes the approved URL variants to the same request.
+    // The stored registration changes on edit, the active one only on reselect.
+    const editedRpc = (url: URL) =>
+      [TARGET_RPC, UNLISTED_RPC].includes(url.href);
+    await wallet.context.route(editedRpc, async (route) => {
+      const unlisted = route.request().url() === UNLISTED_RPC;
+      if (!targetSelected && !unlisted) return route.fallback();
       let payload: any;
       try {
         payload = route.request().postDataJSON();
@@ -298,7 +304,7 @@ test('an edited same-chain RPC starts with its own network quality', async ({}, 
         return route.abort('blockedbyclient');
       }
       const row: (typeof reads)[number] = {
-        network: 'target',
+        network: unlisted ? 'unlisted' : 'target',
         held:
           holdTarget && calls.some((call) => call.method === 'eth_getBalance'),
         methods: calls.map((call) => call.method),
@@ -420,6 +426,28 @@ test('an edited same-chain RPC starts with its own network quality', async ({}, 
           new RegExp('#/settings/networks/custom-rpc$')
         );
         await expect(page.locator('#rpc_url')).toHaveValue(SOURCE_RPC);
+        // A successful identity probe does not make a different host selectable.
+        await page.locator('#rpc_url').fill(UNLISTED_RPC);
+        await page
+          .getByRole('button', { name: en.buttons.save, exact: true })
+          .click();
+        const denied = page.getByRole('dialog').filter({
+          hasText: 'This network is unavailable for wallet activity.',
+        });
+        await expect(denied).toBeVisible();
+        expect(
+          reads.some(
+            (read) =>
+              read.network === 'unlisted' &&
+              read.methods.includes('eth_chainId')
+          )
+        ).toBe(true);
+        const unchanged = await publicState(page);
+        expect(unchanged.active?.url).toBe(SOURCE_RPC);
+        expect(unchanged.savedRpc).toBe(SOURCE_RPC);
+        await denied
+          .getByRole('button', { name: en.buttons.close, exact: true })
+          .click();
         await page.evaluate((expectedUrl) => {
           const observation = window as typeof window & {
             rpcQualitySavedUrl?: string;
@@ -459,6 +487,7 @@ test('an edited same-chain RPC starts with its own network quality', async ({}, 
       'rpc-quality: normal reselection starts blue at the new endpoint',
       async (capture) => {
         await wallet!.ensureOnHome();
+        targetSelected = true;
         holdTarget = true;
         const header = page
           .getByRole('button')

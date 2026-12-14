@@ -38,13 +38,14 @@ for (const view of ['header', 'receive', 'edit'] as const) {
         offlineHttpProxy: server.url,
         viewport: { width: 400, height: 620 },
       });
+      const fixture = createIsolatedVaultFixture();
       const routes = await installIsolatedVaultRoutes(
         wallet.context,
-        createIsolatedVaultFixture(),
+        fixture,
         server.url
       );
       await wallet.importSeedAndCreatePassword();
-      await wallet.switchNetwork('Syscoin Testnet', 'UTXO');
+      await wallet.restoreLegacyTestnet(fixture.utxo.userAddress);
       await wallet.ensureOnHome();
       const page = wallet.page;
       const original = await selection(page);
@@ -52,6 +53,7 @@ for (const view of ['header', 'receive', 'edit'] as const) {
       await page
         .locator('#account-name-input')
         .fill('Clipboard second account');
+      await wallet.selectLegacyPayment(1);
       await page.locator('#create-btn').click();
       await page.getByRole('button', { name: /^ok$/i }).first().click();
       await wallet.ensureOnHome();

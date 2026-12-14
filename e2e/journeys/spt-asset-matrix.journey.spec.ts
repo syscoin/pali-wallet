@@ -136,7 +136,7 @@ async function inspectAssetCase(
       'normal synthetic onboarding, asset import and currency label',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await wallet!.ensureOnHome();
         await expect(page.locator('#home-balance')).toHaveText('0.001');
         await page.locator('#assets-btn').click();

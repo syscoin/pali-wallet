@@ -119,13 +119,13 @@ for (const outcome of ['success', 'refusal'] as const) {
       let lastImportNoticeAt = 0;
       const select = async (target: Page, id: number) => {
         await target.locator('#general-settings-button').click();
-        await target.locator(`#account-HDAccount-${id}`).click();
+        await target.locator(`#account-Imported-${id}`).click();
         await expect(target.locator('#home-balance')).toBeVisible();
         await expect
           .poll(() => publicSelection(target))
           .toMatchObject({
             accountId: id,
-            accountType: 'HDAccount',
+            accountType: 'Imported',
             chainId: 5700,
           });
       };
@@ -169,7 +169,7 @@ for (const outcome of ['success', 'refusal'] as const) {
         'import the same public SPT into two ordinary accounts',
         async () => {
           await wallet!.importSeedAndCreatePassword();
-          await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+          await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
           await wallet!.ensureOnHome();
           await importSpt();
           await page.locator('#general-settings-button').click();
@@ -177,6 +177,7 @@ for (const outcome of ['success', 'refusal'] as const) {
             .getByText(en.accountMenu.createNewAccount, { exact: true })
             .click();
           await page.locator('#account-name-input').fill(secondLabel);
+          await wallet!.selectLegacyPayment(1);
           await page.locator('#create-btn').click();
           await page.getByRole('button', { name: /^ok$/i }).first().click();
           await wallet!.ensureOnHome();

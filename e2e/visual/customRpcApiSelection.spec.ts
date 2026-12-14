@@ -32,6 +32,7 @@ const CHAINS = [
     explorer: 'https://explorer-api-beta.synthetic.invalid/',
   },
 ] as const;
+const TESTNET = { chainId: 5700, rpc: 'https://rpc.tanenbaum.io' } as const;
 const API_A = 'https://api-alpha.synthetic.invalid/api';
 const API_B = 'https://api-beta.synthetic.invalid/api';
 const CATALOGUE_URL = 'https://chainlist.org/rpcs.json';
@@ -88,7 +89,7 @@ const publicState = (page: Page) =>
         ),
       };
     },
-    CHAINS.map((chain) => chain.chainId)
+    [CHAINS[0].chainId, TESTNET.chainId]
   );
 
 for (const mode of ['field', 'durable'] as const) {
@@ -149,7 +150,7 @@ for (const mode of ['field', 'durable'] as const) {
             body: catalogueWire,
           });
         });
-        for (const chain of CHAINS) {
+        for (const chain of [...CHAINS, TESTNET]) {
           await wallet.context.route(chain.rpc + '/', async (route) => {
             const request = route.request();
             let payload: any;
@@ -274,6 +275,8 @@ for (const mode of ['field', 'durable'] as const) {
           async () => {
             await wallet!.importSeedAndCreatePassword();
             await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+            await wallet!.removeInactiveNetwork('Syscoin NEVM Testnet');
+
             await wallet!.ensureOnHome();
             initial = await publicState(page);
             expect(initial.active).toMatchObject({
@@ -334,21 +337,26 @@ for (const mode of ['field', 'durable'] as const) {
               await api.fill(API_B);
               await expect(api).toHaveValue(API_B);
             }
-            // The durable case deliberately does not assert, clear or overwrite
-            // this field, so its baseline failure proves the real saved result.
+            // The durable case never edits the API after selecting the second chain.
           }
         );
         await wallet.step(
           mode +
-            ': save the selected chain and verify its exact durable API association',
+            ': enter the registered endpoint and verify its durable API association',
           async () => {
+            // Only the registered testnet endpoint can be saved. Correct the RPC and
+            // chain ID without touching the API selected in the catalogue flow.
             phase = 'save-beta';
+            await page.locator('#rpc_chainId').fill(String(TESTNET.chainId));
+            await page.locator('#rpc_url').fill(TESTNET.rpc);
+            await page.locator('#rpc_url').press('Tab');
+            await expect(save).toBeEnabled();
             const expectedApi = mode === 'field' ? API_B : '';
             const expected = {
-              chainId: CHAINS[1].chainId,
+              chainId: TESTNET.chainId,
               kind: 'ethereum',
               label: CHAINS[1].name,
-              url: CHAINS[1].rpc,
+              url: TESTNET.rpc,
               explorer: CHAINS[1].explorer,
               currency: CHAINS[1].symbol.toLowerCase(),
               slip44: 60,
@@ -363,6 +371,7 @@ for (const mode of ['field', 'durable'] as const) {
                 return { live: current.live, saved: current.saved };
               })
               .toEqual({ live: [null, expected], saved: [null, expected] });
+            expect(observations.afterDifferentChain).toMatchObject({ api: '' });
             await unchanged();
             const apiReads = reads.filter((read) =>
               [API_A, API_B].includes(read.url.split('?')[0])

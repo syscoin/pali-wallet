@@ -31,6 +31,7 @@ jest.mock(
   })
 );
 
+import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
 import http from 'http';
 import https from 'https';
 import { utils as sys } from 'syscoinjs-lib';
@@ -437,6 +438,7 @@ it('restores the original BIP84 account zero separately from the selected HD acc
       accounts: { ...vault.accounts, HDAccount: { 0: before } },
     } as any)
   );
+  wallet.updateUserTransactionsState = jest.fn().mockResolvedValue(undefined);
   const restored = await wallet.restoreLegacySyscoinAccount(
     'Original account zero',
     0
@@ -451,6 +453,15 @@ it('restores the original BIP84 account zero separately from the selected HD acc
   await expect(
     wallet.restoreLegacySyscoinAccount('Duplicate', 0)
   ).rejects.toThrow('already exists');
+  expect(wallet.updateUserTransactionsState).toHaveBeenCalledTimes(1);
+  const activeAccount = { id: restored.id, type: TYPE };
+  expect(wallet.updateUserNativeBalance).toHaveBeenCalledTimes(1);
+  expect(wallet.updateUserNativeBalance).toHaveBeenCalledWith(
+    expect.objectContaining({ activeAccount })
+  );
+  expect(wallet.updateAssetsFromCurrentAccount).toHaveBeenCalledWith(
+    expect.objectContaining({ activeAccount })
+  );
 });
 
 it('persists HD discovery pages before extension receive and change enter a new page', async () => {
@@ -580,12 +591,52 @@ it('persists HD discovery pages before extension receive and change enter a new 
       },
       withRead: (op: (context: typeof read) => unknown) => op(read),
     });
+    const incoming = {
+      ...row('e'),
+      vin: [{ value: '101000', isOwn: false }],
+      vout: [{ value: '100000', isOwn: true }],
+      addressValueIn: '0',
+      addressValueOut: '100000',
+    };
+    const history = jest
+      .spyOn(sys, 'fetchBackendAccount')
+      .mockImplementation(async (_url, address) => ({ ...body([]), address }));
+    await refresh();
     const first = await wallet.updateUtxoReceivingAddress(),
       change = await wallet.getChangeAddress(0);
     const second = await wallet.updateUtxoReceivingAddress(),
       nextChange = await wallet.getChangeAddress(0);
     expect(new Set([first, second, change, nextChange]).size).toBe(4);
     expect(counters).toEqual({ receivingIndex: 21, changeIndex: 21 });
+    const account = getVault().accounts.HDAccount[0];
+    expect(account.xpub).toBe(active.xpub);
+    const { genesisHash, encoding } = SENTRY_NETWORKS.testnet;
+    const window = (page: string) =>
+      parsePaymentWindow(page, genesisHash, encoding.bech32Hrp);
+    expect(window(active.xpub).receive[19].address).toBe(first);
+    const nextPage = account.paymentWatchPages?.find(
+      (page) => window(page).receive[0].address === second
+    );
+    expect(nextPage).toBeDefined();
+    history.mockImplementation(async (_url, address) => ({
+      ...body(address === nextPage ? [incoming] : []),
+      address,
+    }));
+    await refresh();
+    await refresh();
+    expect(history.mock.calls.some(([, address]) => address === nextPage)).toBe(
+      true
+    );
+    expect(
+      getVault().accountTransactions.HDAccount[0].syscoin[5700]
+    ).toMatchObject([{ txid: incoming.txid }]);
+    expect(notificationManager.notifyTransaction).toHaveBeenCalledTimes(1);
+    expect(notificationManager.notifyTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'confirmed',
+        fact: expect.objectContaining({ direction: 'incoming' }),
+      })
+    );
   } finally {
     await ring.destroy();
     if (originalCrypto)

@@ -163,7 +163,7 @@ test('offline UTXO Activity pencil reviews and signs replacements with a zero Bl
       'send the original replaceable transaction through the wallet',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await page.locator('#send-btn').click();
         await page
           .getByPlaceholder('Receiver', { exact: true })

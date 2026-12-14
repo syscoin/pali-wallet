@@ -1,12 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
+import { getNetworkConfig } from '@sidhujag/sysweb3-network';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import { getBitcoinMainnetNetwork } from '../../source/utils/defaultNetworks';
 import { E2E_CONFIG } from '../harness/config';
 import {
+  bitcoinHdRead,
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
 } from '../harness/isolatedVaultFixture';
@@ -66,24 +69,32 @@ test('optional account names use native defaults without trimming meaningful nam
   const fixture = createIsolatedVaultFixture();
   // Derive only public fixture identifiers from the committed disposable seed.
   // No private key import, reveal, signing or broadcast operation is requested.
-  const signer = new sys.HDSigner(UTXO_FIXTURE_SEED, '', true);
+  const btc = getNetworkConfig(0, 'btc');
+  const signer = new sys.HDSigner(
+    UTXO_FIXTURE_SEED,
+    '',
+    false,
+    btc.networks,
+    0,
+    btc.types.zPubType,
+    84
+  );
   const derived = [1, 2, 3].map((id) => {
     signer.createAccountAtIndex(id, 84);
     return {
       id,
       address: sys.bitcoinjs.payments.p2wpkh({
-        pubkey: signer.deriveKeypair(`m/84'/1'/${id}'/0/0`).publicKey,
-        network: sys.syscoinNetworks.testnet,
+        pubkey: signer.deriveKeypair(`m/84'/0'/${id}'/0/0`).publicKey,
+        network: btc.networks.mainnet,
       }).address!,
       xpub: signer.getAccountXpub(),
     };
   });
-  expect(derived[0]).toMatchObject(fixture.secondUtxo);
   const watchAddresses = [0x22, 0x33, 0x44].map(
     (value) =>
       sys.bitcoinjs.payments.p2wpkh({
         hash: Buffer.alloc(20, value),
-        network: sys.syscoinNetworks.testnet,
+        network: btc.networks.mainnet,
       }).address!
   );
   expect(
@@ -117,18 +128,14 @@ test('optional account names use native defaults without trimming meaningful nam
     routes = await installIsolatedVaultRoutes(
       wallet.context,
       fixture,
-      server.url
+      server.url,
+      bitcoinHdRead()
     );
+    const blockbookOrigin = new URL(getBitcoinMainnetNetwork().url).origin;
     await wallet.context.route('**/*', async (route) => {
       const request = route.request(),
         url = new URL(request.url());
-      if (
-        ![
-          'https://blockbook-dev.syscoin.org',
-          'https://explorer-blockbook-dev.syscoin.org',
-        ].includes(url.origin)
-      )
-        return route.fallback();
+      if (url.origin !== blockbookOrigin) return route.fallback();
       const match = url.pathname.match(
         /^\/api\/v2\/(xpub|address|utxo)\/([^/]+)$/
       );
@@ -201,7 +208,7 @@ test('optional account names use native defaults without trimming meaningful nam
       }
     ) => {
       const after = await publicAccounts(page);
-      expect(after.slip44).toBe(1);
+      expect(after.slip44).toBe(0);
       expect(after.active).toEqual({ id: expected.id, type });
       expect(after.live).toEqual(after.saved);
       expect(after.live[type]).toEqual([...before.live[type], expected]);
@@ -240,20 +247,20 @@ test('optional account names use native defaults without trimming meaningful nam
       'optional-name setup retains the original default account',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.switchNetwork('Bitcoin', 'UTXO');
         await wallet!.ensureOnHome();
         const before = await publicAccounts(page);
         expect(before.active).toEqual({ id: 0, type: 'HDAccount' });
         expect(before.live).toEqual(before.saved);
         expect(before.live.HDAccount).toHaveLength(1);
-        expect(before.live.HDAccount[0].label).toBe('SYS-T 1');
+        expect(before.live.HDAccount[0].label).toBe('BTC 1');
         expect(before.live.Imported).toEqual([]);
         observations.before = before;
       }
     );
     const createCases = [
-      { name: 'omitted', input: undefined, label: 'SYS-T 2' },
-      { name: 'spaces', input: '   ', label: 'SYS-T 3' },
+      { name: 'omitted', input: undefined, label: 'BTC 2' },
+      { name: 'spaces', input: '   ', label: 'BTC 3' },
       { name: 'padded', input: PADDED_LABEL, label: PADDED_LABEL },
     ];
     for (const [index, scenario] of createCases.entries()) {

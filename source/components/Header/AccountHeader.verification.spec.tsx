@@ -135,6 +135,16 @@ const start = async (user: ReturnType<typeof userEvent.setup>) => {
   return dialog;
 };
 
+it('keeps label editing unavailable until the account has an address', () => {
+  mockState.vault.account.address = '';
+  render(<AccountHeader />);
+  expect(
+    screen
+      .getByRole('button', { name: 'buttons.edit' })
+      .hasAttribute('disabled')
+  ).toBe(true);
+});
+
 it.each([false, true])(
   'preserves the full account label while reserving header controls (smart=%s)',
   (isSmartAccount) => {

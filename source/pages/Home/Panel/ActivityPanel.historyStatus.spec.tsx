@@ -372,6 +372,34 @@ const heldRead = () => {
   return { promise, resolve };
 };
 
+it('waits for a public payment address before starting activity history', async () => {
+  emptyInitialHistory();
+  const original = mockStore.getState().vault.accounts.HDAccount[0];
+  const setProfile = (account: unknown) =>
+    mockStore.dispatch(setAccounts({ HDAccount: { 0: account } } as any));
+  setProfile({
+    ...original,
+    address: '',
+    xpub: '',
+    paymentProfile: 'shrincs-pending',
+  });
+  mockTransport.mockResolvedValue(body([]));
+  renderPanel();
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(mockTransport).not.toHaveBeenCalled();
+  expect(screen.getByText('receive.addressUnavailable')).toBeTruthy();
+  expect(
+    screen.queryByText('networkConnection.loadingTransactions')
+  ).toBeNull();
+  await act(async () => {
+    setProfile({ ...original, paymentProfile: 'p2mr-hd-v1' });
+  });
+  expect(mockTransport).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('home.youHaveNoTxs')).toBeTruthy();
+});
+
 it('starts unknown history once and shows loading until its scoped read settles', async () => {
   emptyInitialHistory();
   const held = heldRead();

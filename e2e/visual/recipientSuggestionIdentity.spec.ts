@@ -249,7 +249,7 @@ test('recipient suggestions distinguish identical editable labels and use the sa
         );
         await openGeneral(en.accountMenu.createNewAccount);
         await page.locator('#account-name-input').fill('Savings recipient');
-        await page.locator('#create-btn').click();
+        await wallet!.createLegacyEvmAccount();
         await page
           .getByRole('button', { name: en.buttons.ok, exact: true })
           .click();

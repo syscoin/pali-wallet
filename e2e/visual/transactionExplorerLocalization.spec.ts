@@ -268,7 +268,7 @@ for (const locale of locales) {
         'save the UI language through the real Languages form',
         async () => {
           await wallet!.gotoRoute('#/home');
-          await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+          await wallet!.restoreLegacyTestnet(fixture.userAddress);
           await wallet!.ensureOnHome();
           await page
             .getByRole('button', {
@@ -334,7 +334,7 @@ for (const locale of locales) {
             })
           ).toBeVisible();
           const scope = await publicScope(page);
-          expect(scope.active).toEqual({ id: 0, type: 'HDAccount' });
+          expect(scope.active).toEqual({ id: 0, type: 'Imported' });
           expect(scope.language).toBe(locale.code);
           expect(scope.network).toMatchObject({
             kind: 'syscoin',

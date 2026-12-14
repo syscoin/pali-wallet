@@ -1,5 +1,4 @@
 import { expect, test, type Page } from '@playwright/test';
-
 import fs from 'fs';
 
 import en from '../../source/assets/locales/en.json';
@@ -22,7 +21,7 @@ async function publicBalances(page: Page) {
     const state = await chrome.runtime.sendMessage({ type: 'getCurrentState' });
     return {
       active: state.vault.activeAccount,
-      accounts: Object.values(state.vault.accounts.HDAccount).map(
+      accounts: Object.values(state.vault.accounts.Imported).map(
         (account: any) => ({
           id: account.id,
           address: account.address,
@@ -35,7 +34,7 @@ async function publicBalances(page: Page) {
   });
 }
 
-test('Forget Wallet retains its funds warning after ordinary creation selects an empty account', async ({}, info) => {
+test('Forget Wallet retains its funds warning after legacy recovery selects an empty account', async ({}, info) => {
   const previous = { ...E2E_CONFIG };
   const server = await startUtxoFixtureServer();
   const fixture = createIsolatedVaultFixture();
@@ -64,7 +63,7 @@ test('Forget Wallet retains its funds warning after ordinary creation selects an
       'a funded selected account shows the existing warning',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
         await wallet!.ensureOnHome();
         await expect
           .poll(async () => (await publicBalances(page)).accounts[0].balance)
@@ -81,18 +80,19 @@ test('Forget Wallet retains its funds warning after ordinary creation selects an
       }
     );
     await wallet.step(
-      'ordinary account creation selects the real empty second account',
+      'explicit legacy recovery selects the real empty second account',
       async () => {
         await wallet!.gotoRoute('#/settings/account/new');
         await page.locator('#account-name-input').fill('Empty second account');
+        await wallet!.selectLegacyPayment(1);
         await page.locator('#create-btn').click();
         await page
           .getByRole('button', { name: en.buttons.ok, exact: true })
           .click();
         await wallet!.ensureOnHome();
         await expect
-          .poll(async () => (await publicBalances(page)).active.id)
-          .toBe(1);
+          .poll(async () => (await publicBalances(page)).active)
+          .toMatchObject({ id: 1, type: 'Imported' });
         await expect
           .poll(async () => (await publicBalances(page)).accounts[1].balance)
           .toBe(0);

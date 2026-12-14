@@ -73,7 +73,7 @@ test('a connected-account approval cannot select an account id reused by a diffe
           chainId: state.vault.activeNetwork.chainId,
         },
         switching: state.vaultGlobal.isSwitchingAccount,
-        accounts: Object.values(state.vault.accounts.HDAccount).map(project),
+        accounts: Object.values(state.vault.accounts[ref.type]).map(project),
       };
     });
   const capture = async (name: string, page: Page) => {
@@ -82,10 +82,13 @@ test('a connected-account approval cannot select an account id reused by a diffe
       contentType: 'image/png',
     });
   };
-  const createSecond = async (label: string) => {
+  const createSecond = async (label: string, family: 'UTXO' | 'EVM') => {
     await wallet!.gotoRoute('#/settings/account/new');
     await wallet!.page.locator('#account-name-input').fill(label);
-    await wallet!.page.locator('#create-btn').click();
+    if (family === 'UTXO') {
+      await wallet!.selectLegacyPayment(1);
+      await wallet!.page.locator('#create-btn').click();
+    } else await wallet!.createLegacyEvmAccount();
     await wallet!.page
       .getByRole('button', { name: en.buttons.ok, exact: true })
       .click();
@@ -123,9 +126,10 @@ test('a connected-account approval cannot select an account id reused by a diffe
       page.on('pageerror', (error) => pageErrors.push(error.message))
     );
     wallet.page.on('pageerror', (error) => pageErrors.push(error.message));
+    const fixture = createIsolatedVaultFixture();
     routes = await installIsolatedVaultRoutes(
       wallet.context,
-      createIsolatedVaultFixture(),
+      fixture,
       server.url
     );
     const utxo = await wallet.step(
@@ -133,8 +137,8 @@ test('a connected-account approval cannot select an account id reused by a diffe
       async () => {
         await wallet!.importSeedAndCreatePassword();
         await wallet!.ensureOnHome();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
-        await createSecond('Synthetic UTXO second');
+        await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
+        await createSecond('Synthetic UTXO second', 'UTXO');
         const context = await selection();
         observation.utxo = context;
         const network = await wallet!.page.evaluate(
@@ -146,7 +150,7 @@ test('a connected-account approval cannot select an account id reused by a diffe
           }
         );
         await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
-        await createSecond('Synthetic EVM second');
+        await createSecond('Synthetic EVM second', 'EVM');
         await select(0);
         return { active: context.active, network };
       }

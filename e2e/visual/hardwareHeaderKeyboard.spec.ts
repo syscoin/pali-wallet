@@ -3,11 +3,15 @@ import path from 'path';
 
 import en from '../../source/assets/locales/en.json';
 import { E2E_CONFIG } from '../harness/config';
+import {
+  bitcoinHdRead,
+  bitcoinHdIdentifiers,
+  createIsolatedVaultFixture,
+  installIsolatedVaultRoutes,
+} from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { extensionEvidence } from '../harness/testDappConformance';
 import {
-  createUtxoFixture,
-  installUtxoFixtureRoutes,
   startUtxoFixtureServer,
   UTXO_FIXTURE_SEED,
 } from '../harness/utxoFixture';
@@ -236,16 +240,17 @@ test('hardware address verification entry renders keyboard access without device
       recordVideo: false,
       viewport: { width: 400, height: 620 },
     });
-    const routes = await installUtxoFixtureRoutes(
+    const routes = await installIsolatedVaultRoutes(
       wallet.context,
-      createUtxoFixture(),
-      server.url
+      createIsolatedVaultFixture(),
+      server.url,
+      bitcoinHdRead()
     );
     await wallet.step(
       'prepare genuine disposable HD source for renderer-only hardware metadata',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.switchNetwork('Bitcoin', 'UTXO');
         await wallet!.ensureOnHome();
       }
     );
@@ -254,6 +259,7 @@ test('hardware address verification entry renders keyboard access without device
     const source = original.live.accounts.HDAccount.find(
       (account: any) => account.id === original.live.activeAccount.id
     )!;
+    expect(source).toMatchObject(bitcoinHdIdentifiers());
     const shortAddress =
       source.address.slice(0, 6) + '...' + source.address.slice(-14);
     for (const kind of ['Ledger', 'Trezor'] as const) {
@@ -331,12 +337,12 @@ test('hardware address verification entry renders keyboard access without device
             } else {
               expect(semantics.tag).toBe('BUTTON');
               await expect(address).toHaveAccessibleName(
-                en.home.clickToVerify.replace('{{currency}}', 'TSYS')
+                en.home.clickToVerify.replace('{{currency}}', 'BTC')
               );
               await view!.keyboard.press('Enter');
             }
             const dialog = view!.getByRole('dialog', {
-              name: en.home.verifySysAddress.replace('{{currency}}', 'TSYS'),
+              name: en.home.verifySysAddress.replace('{{currency}}', 'BTC'),
               exact: true,
             });
             await expect(dialog).toBeVisible();

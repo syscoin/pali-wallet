@@ -16,6 +16,7 @@ import {
   createUtxoFixture,
   fixtureRead,
   installUtxoFixtureRoutes,
+  registerUtxoFixture,
   startUtxoFixtureServer,
   UTXO_FIXTURE_SEED,
 } from '../harness/utxoFixture';
@@ -345,7 +346,7 @@ for (const scheme of ['bls-basic', 'slh-dsa-shake-128s'] as const) {
           })
       );
       await wallet.importSeedAndCreatePassword();
-      await wallet.switchNetwork('Syscoin Testnet', 'UTXO');
+      await wallet.restoreLegacyTestnet(fixture.userAddress);
       await wallet.ensureOnHome();
       await wallet.gotoRoute('#/settings/sentry');
       const page = wallet.page;
@@ -388,24 +389,7 @@ for (const scheme of ['bls-basic', 'slh-dsa-shake-128s'] as const) {
             }),
           { method, params }
         );
-      // Keep the real background fetch on the same local deny-by-default fixture.
-      // Page route interception does not intercept service-worker fetch requests.
-      const activeNetwork = await page.evaluate(
-        () =>
-          new Promise<any>((resolve) => {
-            chrome.runtime.sendMessage(
-              {
-                type: 'CONTROLLER_ACTION',
-                data: { methods: ['wallet', 'getState'], params: [] },
-              },
-              (state) => resolve(state.vault.activeNetwork)
-            );
-          })
-      );
-      await controller('setActiveNetwork', [
-        { ...activeNetwork, url: server.url },
-        true,
-      ]);
+      await registerUtxoFixture(page, server.url);
       const target = '0x' + '12'.repeat(20);
       const request = sdk.buildSentryServiceUpdate({
         chain,

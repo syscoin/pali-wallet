@@ -3,6 +3,7 @@ import { HDNodeWallet } from 'ethers';
 import fs from 'fs';
 import path from 'path';
 
+import en from '../../source/assets/locales/en.json';
 import { E2E_CONFIG } from '../harness/config';
 import { PaliWallet } from '../harness/pali';
 import {
@@ -56,9 +57,10 @@ test('shared page actions stay bottom-aligned and reachable across wallet screen
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 620 },
     });
+    const utxo = createUtxoFixture();
     const routes = await installUtxoFixtureRoutes(
       wallet.context,
-      createUtxoFixture(),
+      utxo,
       server.url
     );
     await wallet.importSeedAndCreatePassword();
@@ -168,7 +170,7 @@ test('shared page actions stay bottom-aligned and reachable across wallet screen
           isBitcoinBased: kind === 'syscoin',
         });
     };
-    await wallet.switchNetwork('Syscoin Testnet', 'UTXO');
+    await wallet.restoreLegacyTestnet(utxo.userAddress);
     await expectNetwork('syscoin', 'Syscoin Testnet');
     for (const height of [360, 480, 620]) {
       await page.setViewportSize({ width: 400, height });
@@ -232,10 +234,10 @@ test('shared page actions stay bottom-aligned and reachable across wallet screen
       await wallet.gotoRoute('#/home');
       await wallet.gotoRoute('#/settings/manage-accounts');
       await page
-        .locator('[data-navigation-scroll="settings-manage-accounts"] li')
-        .first()
-        .getByRole('button')
-        .first()
+        .getByRole('button', {
+          name: `${en.buttons.edit}: SYS-T 1 (${utxo.userAddress})`,
+          exact: true,
+        })
         .click();
       const footer = page.locator('[data-page-action-footer]');
       await expect(footer).toHaveCount(1);
@@ -261,7 +263,7 @@ test('shared page actions stay bottom-aligned and reachable across wallet screen
         chrome.runtime.sendMessage = ((...args: any[]) => {
           if (
             args[0]?.type === 'CONTROLLER_ACTION' &&
-            args[0]?.data?.methods?.[1] === 'createAccount'
+            args[0]?.data?.methods?.[1] === 'restoreLegacySyscoinAccount'
           ) {
             if (typeof args[1] === 'function') {
               queueMicrotask(() => args[1]({ error: fixtureMessage }));
@@ -278,6 +280,7 @@ test('shared page actions stay bottom-aligned and reachable across wallet screen
       await page
         .locator('#account-name-input')
         .fill('Synthetic account layout');
+      await wallet.selectLegacyPayment(1);
       await page.locator('#create-btn').click();
       const error = page.getByRole('alert').filter({ hasText: message });
       await expect(error).toBeVisible();

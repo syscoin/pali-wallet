@@ -1,7 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'crypto';
 import fs from 'fs';
-import http from 'http';
 import path from 'path';
 
 import en from '../../source/assets/locales/en.json';
@@ -12,9 +11,12 @@ import {
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { extensionEvidence } from '../harness/testDappConformance';
-import { UTXO_FIXTURE_SEED } from '../harness/utxoFixture';
+import {
+  startUtxoFixtureServer,
+  UTXO_FIXTURE_SEED,
+} from '../harness/utxoFixture';
 
-const CHAIN_ID = 31337;
+const CHAIN_ID = 5700;
 const ORIGINAL = 'Removal original';
 const REPLACEMENT = 'Removal replacement';
 const OLD_EXPLORER = 'https://original-explorer.synthetic.invalid/';
@@ -33,111 +35,6 @@ const PUBLIC_NETWORK_FIELDS = [
   'coingeckoId',
   'coingeckoPlatformId',
 ];
-
-// Narrow copy of the private local RPC helper in customNetworkDurability.
-// It never forwards HTTP or CONNECT traffic and serves one read-only endpoint.
-async function startRegistrationFixture() {
-  let origin = '';
-  const reads: string[] = [];
-  const deniedWrites: string[] = [];
-  const blocked: string[] = [];
-  const server = http.createServer((request, response) => {
-    const url = new URL(request.url || '/', origin || 'http://127.0.0.1');
-    const allowed =
-      url.origin === origin && url.pathname === '/rpc' && !url.search;
-    const headers = {
-      'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': '*',
-      'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    };
-    if (allowed && request.method === 'OPTIONS') {
-      response.writeHead(204, headers);
-      response.end();
-      return;
-    }
-    if (!allowed || request.method !== 'POST') {
-      blocked.push(request.method || 'unknown');
-      response.writeHead(403, headers);
-      response.end('{}');
-      return;
-    }
-    let body = '';
-    request.on('data', (chunk) => {
-      body += chunk;
-      if (body.length > 65536) request.destroy();
-    });
-    request.on('end', () => {
-      try {
-        const payload = JSON.parse(body);
-        const calls = Array.isArray(payload) ? payload : [payload];
-        const replies = calls.map((call: any) => {
-          if (
-            call?.jsonrpc !== '2.0' ||
-            !Array.isArray(call.params) ||
-            call.params.length !== 0 ||
-            !['eth_chainId', 'net_version', 'eth_blockNumber'].includes(
-              call.method
-            )
-          ) {
-            deniedWrites.push(String(call?.method));
-            return {
-              jsonrpc: '2.0',
-              id: call?.id,
-              error: {
-                code: -32601,
-                message: 'Read-only registration fixture',
-              },
-            };
-          }
-          reads.push(call.method);
-          return {
-            jsonrpc: '2.0',
-            id: call.id,
-            result:
-              call.method === 'net_version'
-                ? String(CHAIN_ID)
-                : call.method === 'eth_blockNumber'
-                ? '0x1'
-                : '0x7a69',
-          };
-        });
-        response.writeHead(200, headers);
-        response.end(
-          JSON.stringify(Array.isArray(payload) ? replies : replies[0])
-        );
-      } catch {
-        response.writeHead(400, headers);
-        response.end('{}');
-      }
-    });
-  });
-  server.on('connect', (_request, socket) => {
-    blocked.push('CONNECT');
-    socket.on('error', (error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ECONNRESET' && error.code !== 'EPIPE')
-        server.emit('error', error);
-      socket.destroy();
-    });
-    socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  if (!address || typeof address === 'string')
-    throw new Error('Missing registration fixture port');
-  origin = 'http://127.0.0.1:' + address.port;
-  return {
-    url: origin,
-    reads,
-    deniedWrites,
-    blocked,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
-        server.closeAllConnections();
-      }),
-  };
-}
 
 const snapshot = (page: Page) =>
   page.evaluate(
@@ -183,7 +80,7 @@ test('stale network removal confirmation preserves a same-URL replacement until 
     .update(fs.readFileSync(__filename))
     .digest('hex');
   const previousConfig = { ...E2E_CONFIG };
-  let server: Awaited<ReturnType<typeof startRegistrationFixture>> | undefined;
+  let server: Awaited<ReturnType<typeof startUtxoFixtureServer>> | undefined;
   let wallet: PaliWallet | undefined;
   let other: Page | undefined;
   let routes:
@@ -193,8 +90,8 @@ test('stale network removal confirmation preserves a same-URL replacement until 
   const observations: Record<string, unknown> = {};
   let stableRegistryChangeCount = 0;
   try {
-    server = await startRegistrationFixture();
-    const rpc = server.url + '/rpc';
+    server = await startUtxoFixtureServer();
+    const rpc = 'https://rpc.tanenbaum.io';
     Object.assign(E2E_CONFIG, {
       seedPhrase: UTXO_FIXTURE_SEED,
       password: 'RemovalConfirmationSynthetic!2026',
@@ -211,13 +108,6 @@ test('stale network removal confirmation preserves a same-URL replacement until 
       createIsolatedVaultFixture(),
       server.url
     );
-    await wallet.context.route(server.url + '/**', (route) => {
-      const url = new URL(route.request().url());
-      return url.pathname === '/rpc' &&
-        ['POST', 'OPTIONS'].includes(route.request().method())
-        ? route.continue()
-        : route.fallback();
-    });
     const page = wallet.page;
     const title = (label: string) =>
       en.settings.confirmRemoveNetwork.replace(
@@ -259,19 +149,23 @@ test('stale network removal confirmation preserves a same-URL replacement until 
       await target
         .getByRole('combobox', { name: en.settings.label, exact: true })
         .fill(label);
-      await target.locator('#rpc_symbol').fill('TEST');
+      await target.locator('#rpc_symbol').fill('TSYS');
       await target.locator('#rpc_chainId').fill(String(CHAIN_ID));
       await target.locator('#rpc_explorer').fill(explorer);
       const rpcInput = target.locator('#rpc_url');
-      const beforeReads = server!.reads.length;
+      const beforeReads = routes!.reads.filter(
+        (read) => read === 'synthetic-evm:eth_chainId'
+      ).length;
       await rpcInput.fill(rpc);
       await rpcInput.press('Tab');
       // The SDK caches chain identity for the same URL. Require the initial
       // real HTTP validation without pretending re-add must bypass that cache.
       if (beforeReads === 0) {
-        await expect.poll(() => server!.reads).toContain('eth_chainId');
+        await expect
+          .poll(() => routes!.reads)
+          .toContain('synthetic-evm:eth_chainId');
       } else {
-        expect(server!.reads).toContain('eth_chainId');
+        expect(routes!.reads).toContain('synthetic-evm:eth_chainId');
       }
       const save = target.getByRole('button', {
         name: en.buttons.save,
@@ -316,6 +210,7 @@ test('stale network removal confirmation preserves a same-URL replacement until 
         await wallet!.importSeedAndCreatePassword();
         await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
         await wallet!.ensureOnHome();
+        await wallet!.removeInactiveNetwork('Syscoin NEVM Testnet');
         const baseline = await snapshot(page);
         expect(baseline.live).toBeNull();
         expect(baseline.saved).toBeNull();
@@ -469,8 +364,7 @@ test('stale network removal confirmation preserves a same-URL replacement until 
         await expect(row(other!, REPLACEMENT)).toHaveCount(0);
         expect(await snapshot(other!)).toEqual(observations.removed);
         observations.registryChanges = await registryChanges(page);
-        expect(server!.reads).toContain('eth_chainId');
-        expect(server!.deniedWrites).toEqual([]);
+        expect(routes!.reads).toContain('synthetic-evm:eth_chainId');
         expect(routes!.deniedWrites).toEqual([]);
         expect(extensionEvidence()).toEqual(runtime);
         expect(
@@ -494,11 +388,8 @@ test('stale network removal confirmation preserves a same-URL replacement until 
             signingOrBroadcastRequested: false,
             observations,
             registryChangeCountBeforeStale: stableRegistryChangeCount,
-            rpcReads: server?.reads ?? [],
-            deniedWrites: [
-              ...(server?.deniedWrites ?? []),
-              ...(routes?.deniedWrites ?? []),
-            ],
+            rpcReads: routes?.reads ?? [],
+            deniedWrites: [...(routes?.deniedWrites ?? [])],
             proxyBlocked: server?.blocked ?? [],
             status,
           },

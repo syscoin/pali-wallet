@@ -136,7 +136,7 @@ test('provider edges: exact RPC results, capabilities and ordinary asset watch',
       }
       const calls = Array.isArray(payload) ? payload : [payload];
       const local = LOCAL_CHAINS.find(
-        (chain) => url.origin === chain.url && url.pathname === '/'
+        (chain) => url.origin === chain.origin && url.pathname === '/'
       );
       if (calls.some((call) => typeof call?.method === 'string')) {
         if (
@@ -192,25 +192,7 @@ test('provider edges: exact RPC results, capabilities and ordinary asset watch',
         await wallet.importSeedAndCreatePassword();
         await wallet.ensureOnHome();
         onboarded = true;
-        await wallet.gotoRoute('#/settings/networks/custom-rpc');
-        await wallet.page
-          .getByRole('combobox', { name: en.settings.label, exact: true })
-          .fill('Pali provider edge fixture');
-        await wallet.page.locator('#rpc_url').fill(LOCAL_CHAINS[0].url);
-        await wallet.page
-          .locator('#rpc_chainId')
-          .fill(String(LOCAL_CHAINS[0].chainId));
-        await wallet.page.locator('#rpc_symbol').fill('ETH');
-        await wallet.page
-          .getByRole('button', { name: /^(save|add)$/i })
-          .click();
-        await expect(
-          wallet.page.getByText(en.settings.rpcSuccessfullyAdded, {
-            exact: true,
-          })
-        ).toBeVisible();
-        await wallet.gotoRoute('#/home');
-        await wallet.switchNetwork('Pali provider edge fixture', 'EVM');
+        await wallet.switchNetwork(LOCAL_CHAINS[0].label, 'EVM');
         const runtime = createEdgeTokenRuntime();
         // Administrative fixture state only: no deployment, signature, nonce or fee.
         await localRpc(LOCAL_CHAINS[0].url, 'anvil_setCode', [
@@ -335,7 +317,7 @@ test('provider edges: exact RPC results, capabilities and ordinary asset watch',
           [LOCAL_CHAINS[0].hexId],
         ]);
         expect(own.result).toEqual({
-          [LOCAL_CHAINS[0].hexId]: { atomic: { status: 'unsupported' } },
+          [LOCAL_CHAINS[0].hexId]: {},
         });
         expect(
           (
@@ -371,8 +353,17 @@ test('provider edges: exact RPC results, capabilities and ordinary asset watch',
       calls: [{ to: EDGE_TOKEN.address, value: '0x0' }],
     };
     await record(
-      'unsupported required batch capabilities fail before opening approval',
+      'batch requests stay disabled even with only optional capabilities',
       async () => {
+        for (const request of [
+          baseBatch,
+          { ...baseBatch, capabilities: { unknown: { optional: true } } },
+        ]) {
+          const response = await withoutPopup('wallet_sendCalls', [request]);
+          expect(response.error?.code).toBe(4200);
+          expect(response.result).toBeUndefined();
+        }
+        // Required capabilities fail envelope validation before batch signing policy.
         for (const request of [
           {
             ...baseBatch,
@@ -397,6 +388,7 @@ test('provider edges: exact RPC results, capabilities and ordinary asset watch',
         return {
           requiredTopAndCallLevelRefused: true,
           code: 5700,
+          batchCode: 4200,
           popupOpened: false,
         };
       }
@@ -444,16 +436,6 @@ test('provider edges: exact RPC results, capabilities and ordinary asset watch',
       expect(response.error?.code).toBe(4001);
       return response;
     };
-    await record(
-      'optional unknown capability reaches ordinary approval and user rejection',
-      async () => {
-        const requestId = await startRequest(page, 'wallet_sendCalls', [
-          { ...baseBatch, capabilities: { unknown: { optional: true } } },
-        ]);
-        await rejectPopup(requestId, /^reject$/i);
-        return { code: 4001, signed: false, broadcast: false };
-      }
-    );
 
     const watch = {
       type: 'ERC20',

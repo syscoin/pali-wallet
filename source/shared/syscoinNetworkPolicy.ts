@@ -95,7 +95,7 @@ export function legacyEvmSigningDisabledReason(
 ): string {
   switch (getPqFrameLaunchNetworkMode(network)) {
     case 'zkSYS-frames':
-      return 'Use a post-quantum Frame account to sign on zkSYS.';
+      return 'zkSYS requires a post-quantum Frame account. Pali cannot sign public zkSYS requests yet.';
     case 'nevm-frames':
     case 'ethereum-frames':
       return 'An ordinary account requires an approved request. A post-quantum Frame account requires its own signer.';

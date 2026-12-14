@@ -95,17 +95,25 @@ it.each([57, 5700])(
   }
 );
 
-it('does not make legacy recovery look blocked by the PQ network status', async () => {
+it('keeps legacy recovery through an activation refresh only on the same network', async () => {
   mockEmitter.mockResolvedValue(false);
-  render(<CreateAccount />);
+  const { rerender } = render(<CreateAccount />);
   await screen.findByText('settings.p2mrInactive');
   fireEvent.click(
     screen.getByRole('radio', { name: 'settings.recoverLegacySyscoinAccount' })
   );
   expect(screen.queryByText('settings.p2mrInactive')).toBeNull();
-  expect(
+  const index = () =>
     screen.getByRole('spinbutton', {
       name: 'settings.legacySyscoinAccountIndex',
-    })
-  ).toBeDefined();
+    }) as HTMLInputElement;
+  fireEvent.change(index(), { target: { value: '1' } });
+  mockNetwork = { ...mockNetwork };
+  rerender(<CreateAccount />);
+  expect(index().value).toBe('1');
+
+  mockNetwork = { ...mockNetwork, url: 'https://other.invalid' };
+  rerender(<CreateAccount />);
+  await screen.findByText('settings.p2mrInactive');
+  expect(screen.queryByRole('spinbutton')).toBeNull();
 });

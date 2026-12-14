@@ -759,7 +759,7 @@ test('ordinary SPT preview preserves source-valid symbol readability', async ({}
           label + ' onboard and select the ordinary default UTXO network',
           async () => {
             await wallet!.importSeedAndCreatePassword();
-            await wallet!.switchNetwork(NETWORK, 'UTXO');
+            await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
             await wallet!.ensureOnHome();
             await expect(page.locator('#home-balance')).toHaveText('0.001');
             await expect

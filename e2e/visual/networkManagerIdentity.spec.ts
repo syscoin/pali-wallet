@@ -129,28 +129,12 @@ test('network manager distinguishes active UTXO and EVM registrations sharing an
     .digest('hex');
   const previous = { ...E2E_CONFIG };
   const fixture = createIsolatedVaultFixture();
-  let origin = '';
+  const sharedRpc = 'https://rpc.tanenbaum.io/';
   const reads: Array<{ family: string; method: string; url: string }> = [];
   const deniedShared: Array<{ method: string; url: string }> = [];
   const attemptedWrites: string[] = [];
-  const server = await startUtxoFixtureServer({
-    readJson: (url) => {
-      if (url.origin !== origin) return undefined;
-      const result =
-        url.pathname === '/api/v2/tickers/currency' && !url.search
-          ? { ts: 1, rates: { usd: 1 } }
-          : sptFixtureRead(
-              fixture.utxo,
-              'https://blockbook-dev.syscoin.org' + url.pathname + url.search,
-              'GET'
-            );
-      if (result !== undefined)
-        reads.push({ family: 'syscoin', method: 'GET', url: url.href });
-      return result;
-    },
-  });
-  origin = server.url;
-  const sharedRpc = origin + '/';
+  const server = await startUtxoFixtureServer();
+  const origin = server.url;
   Object.assign(E2E_CONFIG, {
     seedPhrase: UTXO_FIXTURE_SEED,
     password: 'NetworkManagerIdentitySynthetic!2026',
@@ -186,20 +170,25 @@ test('network manager distinguishes active UTXO and EVM registrations sharing an
       )
         attemptedWrites.push(request.url());
     });
-    await wallet.context.route(origin + '/**', async (route) => {
+    await wallet.context.route(sharedRpc + '**', async (route) => {
       const request = route.request();
       const url = new URL(request.url());
       if (request.method() === 'GET') {
-        if (
-          url.pathname === '/' ||
-          (url.pathname === '/api/v2/tickers/currency' && !url.search) ||
-          sptFixtureRead(
-            fixture.utxo,
-            'https://blockbook-dev.syscoin.org' + url.pathname + url.search,
-            'GET'
-          ) !== undefined
-        )
-          return route.continue();
+        const body =
+          url.pathname === '/api/v2/tickers/currency' && !url.search
+            ? { ts: 1, rates: { usd: 1 } }
+            : sptFixtureRead(
+                fixture.utxo,
+                'https://blockbook-dev.syscoin.org' + url.pathname + url.search,
+                'GET'
+              );
+        if (body !== undefined) {
+          reads.push({ family: 'syscoin', method: 'GET', url: url.href });
+          return route.fulfill({
+            json: body,
+            headers: { 'access-control-allow-origin': '*' },
+          });
+        }
       } else if (request.url() === sharedRpc) {
         if (request.method() === 'OPTIONS')
           return route.fulfill({
@@ -308,6 +297,7 @@ test('network manager distinguishes active UTXO and EVM registrations sharing an
       'edit both ordinary removable testnets to the same RPC URL',
       async () => {
         await wallet!.importSeedAndCreatePassword();
+        await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
         await wallet!.switchNetwork(EVM_LABEL, 'EVM');
         const before = await publicState(page);
         expect(before.live.syscoin).toMatchObject({

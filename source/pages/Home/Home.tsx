@@ -305,6 +305,8 @@ export const Home = () => {
   // Show skeleton only when no balance is known for this account/network yet.
   // Background refreshes should update the value behind the scenes instead of
   // making the already-rendered home view unusable.
+  const paymentPending =
+    isBitcoinBased && currentAccount?.paymentProfile === 'shrincs-pending';
   const isLoadingBalance = rawBalance === '-1';
 
   // Derived state for faucet visibility
@@ -355,17 +357,32 @@ export const Home = () => {
                   shouldShowFaucet ? 'mt-12' : ''
                 }`}
               >
-                <BalanceDisplay
-                  key={balanceCacheKey}
-                  actualBalance={actualBalance}
-                  isLoadingBalance={isLoadingBalance}
-                  currency={activeNetwork.currency}
-                />
-                <FiatDisplay
-                  isLoadingBalance={isLoadingBalance}
-                  formatFiatAmount={formatFiatAmount}
-                  priceChange24h={isFiatAvailable ? priceChange24h : undefined}
-                />
+                {paymentPending ? (
+                  <div role="status">
+                    <p id="home-balance" className="text-xl font-medium">
+                      {t('send.balanceUnavailable')}
+                    </p>
+                    <p className="mt-2 text-sm text-brand-graylight">
+                      {t('settings.p2mrInactive')}
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <BalanceDisplay
+                      key={balanceCacheKey}
+                      actualBalance={actualBalance}
+                      isLoadingBalance={isLoadingBalance}
+                      currency={activeNetwork.currency}
+                    />
+                    <FiatDisplay
+                      isLoadingBalance={isLoadingBalance}
+                      formatFiatAmount={formatFiatAmount}
+                      priceChange24h={
+                        isFiatAvailable ? priceChange24h : undefined
+                      }
+                    />
+                  </>
+                )}
               </div>
 
               <div className="flex items-center justify-center pt-8 w-3/4 min-w-[min(18rem,calc(100%-2rem))] max-w-md floating-dots-content">
@@ -378,7 +395,7 @@ export const Home = () => {
                       ? navigate('/send/sys')
                       : navigate('/send/eth')
                   }
-                  disabled={isLoadingBalance}
+                  disabled={isLoadingBalance || paymentPending}
                 >
                   <SendIcon />
                   {t('buttons.send')}
@@ -388,6 +405,7 @@ export const Home = () => {
                   type="button"
                   className={`${dashboardActionClass} bg-button-primary hover:bg-button-primaryhover border-button-primary rounded-r-full`}
                   id="receive-btn"
+                  disabled={paymentPending}
                   onClick={() => navigate('/receive')}
                 >
                   <ReceiveIcon />

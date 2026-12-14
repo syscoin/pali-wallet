@@ -255,6 +255,23 @@ test('network-error recovery edit action is reachable by keyboard', async ({}, i
     await wallet.importSeedAndCreatePassword();
     await wallet.ensureOnHome();
     const page = wallet.page;
+    // Pending HD accounts deliberately make no Blockbook requests.
+    await wallet.gotoRoute('#/settings/account/new');
+    await wallet.selectLegacyPayment(0);
+    await page.locator('#create-btn').click();
+    await page.getByRole('button', { name: /^ok$/i }).first().click();
+    await wallet.ensureOnHome();
+    const payer = await page.evaluate(async () => {
+      const { vault } = await chrome.runtime.sendMessage({
+        type: 'getCurrentState',
+      });
+      const { type, id } = vault.activeAccount;
+      return { type, address: vault.accounts[type][id].address };
+    });
+    expect(payer).toEqual({
+      type: 'Imported',
+      address: expect.stringMatching(/^sys1q/),
+    });
     // Mainnet is intentionally offline in this synthetic fixture. Enter its
     // genuine failure screen through the visible red connection indicator.
     const failureIndicator = page.getByRole('button', {

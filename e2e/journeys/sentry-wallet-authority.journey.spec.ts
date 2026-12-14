@@ -14,6 +14,7 @@ import {
   createUtxoFixture,
   fixtureRead,
   installUtxoFixtureRoutes,
+  registerUtxoFixture,
   startUtxoFixtureServer,
   UTXO_FIXTURE_SEED,
 } from '../harness/utxoFixture';
@@ -118,23 +119,7 @@ test('imported Taproot WIF authorizes its matching legacy Sentry owner through t
         await expect(
           page.getByText('Trusted service settings saved.')
         ).toBeVisible();
-        await page.evaluate(async (url) => {
-          const call = (method: string, params: unknown[]) =>
-            new Promise<any>((resolve) =>
-              chrome.runtime.sendMessage(
-                {
-                  type: 'CONTROLLER_ACTION',
-                  data: { methods: ['wallet', method], params },
-                },
-                resolve
-              )
-            );
-          const state = await call('getState', []);
-          await call('setActiveNetwork', [
-            { ...state.vault.activeNetwork, url },
-            true,
-          ]);
-        }, server.url);
+        await registerUtxoFixture(page, server.url);
       }
     );
     const parent = fixture.parentTxs[0];

@@ -507,7 +507,7 @@ for (const viewport of [
           await page
             .locator('#account-name-input')
             .fill('Focus selection Beta');
-          await page.locator('#create-btn').click();
+          await wallet!.createLegacyEvmAccount();
           await page
             .getByRole('button', { name: en.buttons.ok, exact: true })
             .click();

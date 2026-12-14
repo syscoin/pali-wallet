@@ -500,7 +500,7 @@ for (const scenario of [
         `${mode}/${recovery}: import the disposable wallet and select testnet`,
         async () => {
           await wallet.importSeedAndCreatePassword();
-          await wallet.switchNetwork('Syscoin Testnet', 'UTXO');
+          await wallet.restoreLegacyTestnet(fixture.utxo.userAddress);
           await wallet.ensureOnHome();
         }
       );

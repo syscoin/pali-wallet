@@ -6,10 +6,9 @@ import path from 'path';
 
 import en from '../../source/assets/locales/en.json';
 import {
-  getPaliInfrastructureContracts,
-  PALI_CREATE2_DEPLOYER_ADDRESS,
+  PALI_INFRASTRUCTURE_METADATA_BY_ID,
   PALI_MULTICALL3_CANONICAL_ADDRESS,
-} from '../../source/utils/smartAccount/deployment';
+} from '../../source/utils/smartAccount/deploymentMetadata';
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
@@ -22,7 +21,7 @@ import {
   UTXO_FIXTURE_SEED,
 } from '../harness/utxoFixture';
 
-const CHAIN_ID = 31337;
+const CHAIN_ID = 5700;
 const LABEL = 'Asset Explorer';
 const EXPLORER = 'https://asset-explorer.synthetic.invalid';
 const CONTRACT = '0x0000000000000000000000000000000000000031';
@@ -136,21 +135,16 @@ test('token details preserve a normally saved explorer subpath and compact query
       fixture,
       server.url
     );
-    const rpc = `${server.url}/asset-rpc`;
+    const rpc = 'https://rpc.tanenbaum.io';
     const knownAccounts = fixture.evmAddresses.map((value) =>
       value.toLowerCase()
     );
-    const knownCodeTargets = new Set(
-      [
-        ...fixture.evmAddresses,
-        CONTRACT,
-        ...getPaliInfrastructureContracts(CHAIN_ID).map(
-          (contract) => contract.address
-        ),
-        PALI_CREATE2_DEPLOYER_ADDRESS,
-        PALI_MULTICALL3_CANONICAL_ADDRESS,
-      ].map((value) => value.toLowerCase())
-    );
+    const knownCodeTargets = new Set([
+      ...knownAccounts,
+      CONTRACT,
+      PALI_MULTICALL3_CANONICAL_ADDRESS.toLowerCase(),
+      PALI_INFRASTRUCTURE_METADATA_BY_ID.multicall3.address.toLowerCase(),
+    ]);
     const abi = AbiCoder.defaultAbiCoder();
     const tokenReplies = new Map([
       [id('name()').slice(0, 10), abi.encode(['string'], ['Explorer Token'])],
@@ -166,10 +160,10 @@ test('token details preserve a normally saved explorer subpath and compact query
         abi.encode(['bool'], [false]),
       ],
     ]);
-    await wallet.context.route(`${rpc}**`, async (route) => {
+    await wallet.context.route(rpc + '/', async (route) => {
       const request = route.request();
       const url = new URL(request.url());
-      if (url.href === rpc && request.method() === 'OPTIONS')
+      if (url.href === rpc + '/' && request.method() === 'OPTIONS')
         return route.fulfill({
           status: 204,
           headers: {
@@ -178,7 +172,7 @@ test('token details preserve a normally saved explorer subpath and compact query
             'access-control-allow-methods': 'POST, OPTIONS',
           },
         });
-      if (url.href !== rpc || request.method() !== 'POST') {
+      if (url.href !== rpc + '/' || request.method() !== 'POST') {
         deniedRequests.push(`custom-rpc:${request.method()}:${url.pathname}`);
         return route.abort('blockedbyclient');
       }
@@ -448,11 +442,14 @@ test('token details preserve a normally saved explorer subpath and compact query
         await wallet!.importSeedAndCreatePassword();
         await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
         const before = await publicMetadata(page);
-        expect(before.live).toBeNull();
-        expect(before.saved).toBeNull();
         address = before.account.address;
         expect(address.toLowerCase()).toBe(knownAccounts[0]);
         observations.before = before;
+        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.removeInactiveNetwork('Syscoin NEVM Testnet');
+        const removed = await publicMetadata(page);
+        expect(removed.live).toBeNull();
+        expect(removed.saved).toBeNull();
         await networkMenu().click();
         await page
           .getByRole('menu')

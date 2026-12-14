@@ -1,9 +1,12 @@
+import { getNetworkConfig } from '@sidhujag/sysweb3-network';
 import { HDNodeWallet } from 'ethers';
 import { utils as sys } from 'syscoinjs-lib';
 
+import { getBitcoinMainnetNetwork } from '../../source/utils/defaultNetworks';
+
 import { createSptFixture, sptFixtureRead } from './sptFixture';
 import { UTXO_FIXTURE_SEED } from './utxoFixture';
-import type { BrowserContext } from '@playwright/test';
+import type { BrowserContext, Request } from '@playwright/test';
 
 // Entirely synthetic read data. These are not observed balances or live assets.
 export function createIsolatedVaultFixture() {
@@ -53,7 +56,49 @@ function emptyUtxoRead(fixture: Fixture, text: string, method: string) {
     ].includes(identifier)
   )
     return undefined;
-  if (match[1] === 'utxo') return [];
+  return emptyAccountRead(match[1], identifier);
+}
+
+// Bitcoin retains a live HD slot 0 on the release profile. A newly onboarded
+// Syscoin HD account has no address until SHRINCS activates.
+export function bitcoinHdIdentifiers() {
+  const btc = getNetworkConfig(0, 'btc');
+  const hd = new sys.HDSigner(
+    UTXO_FIXTURE_SEED,
+    '',
+    false,
+    btc.networks,
+    0,
+    btc.types.zPubType,
+    84
+  );
+  return {
+    xpub: hd.getAccountXpub(),
+    address: sys.bitcoinjs.payments.p2wpkh({
+      pubkey: hd.deriveKeypair("m/84'/0'/0'/0/0").publicKey,
+      network: btc.networks.mainnet,
+    }).address!,
+  };
+}
+
+export function bitcoinHdRead() {
+  const origin = new URL(getBitcoinMainnetNetwork().url).origin;
+  const ids = Object.values(bitcoinHdIdentifiers());
+  return (url: URL) => {
+    if (url.origin !== origin) return undefined;
+    if (/^\/api\/v2\/?$/.test(url.pathname))
+      return {
+        blockbook: { coin: 'Bitcoin', inSync: true, bestHeight: 1 },
+        backend: { chain: 'main', blocks: 1 },
+      };
+    const match = url.pathname.match(/^\/api\/v2\/(xpub|address|utxo)\/(.+)$/);
+    if (!match || !ids.includes(decodeURIComponent(match[2]))) return undefined;
+    return emptyAccountRead(match[1], decodeURIComponent(match[2]));
+  };
+}
+
+function emptyAccountRead(kind: string, identifier: string) {
+  if (kind === 'utxo') return [];
   return {
     address: identifier,
     balance: '0',
@@ -181,3 +226,44 @@ export async function installIsolatedVaultRoutes(
   });
   return { reads, deniedWrites };
 }
+
+// Rapid switches cancel stale history bodies. Only accept cancellation after
+// the exact offline Routescan fixture already returned a successful response.
+export function observedHistoryCancellation(
+  context: BrowserContext,
+  owner: string
+) {
+  const served = new WeakSet<Request>();
+  context.on('response', (response) => {
+    const request = response.request();
+    if (response.status() !== 200 || request.method() !== 'GET') return;
+    const url = new URL(request.url());
+    if (
+      url.origin + url.pathname === ETH_EXPLORER &&
+      url.searchParams.get('module') === 'account' &&
+      ['txlist', 'tokentx'].includes(url.searchParams.get('action') || '') &&
+      url.searchParams.get('address')?.toLowerCase() === owner.toLowerCase()
+    )
+      served.add(request);
+  });
+  return (request: Request) =>
+    request.failure()?.errorText === 'net::ERR_ABORTED' && served.has(request);
+}
+
+const ETH_EXPLORER =
+  'https://api.routescan.io/v2/network/mainnet/evm/1/etherscan/api';
+export const networkRequestKey = (url: URL) => {
+  const query = new URLSearchParams(url.search);
+  const address = query.get('address');
+  if (address) query.set('address', address.toLowerCase());
+  const refresh = query.getAll('_pali_refresh');
+  if (
+    url.origin + url.pathname === ETH_EXPLORER &&
+    ['txlist', 'tokentx'].includes(query.get('action') || '') &&
+    refresh.length === 1 &&
+    /^\d+$/.test(refresh[0])
+  )
+    query.delete('_pali_refresh');
+  query.sort();
+  return `${url.origin}${url.pathname}${query.size ? `?${query}` : ''}`;
+};

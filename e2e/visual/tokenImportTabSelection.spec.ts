@@ -146,7 +146,7 @@ test('token import tabs expose native selected state across UTXO and EVM views',
       'onboard the public synthetic wallet behind the launch-time deny proxy',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
         await wallet!.ensureOnHome();
         await expect(page.locator('#home-balance')).toHaveText('0.001');
       }

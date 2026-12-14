@@ -90,9 +90,10 @@ test('Home survives malformed fiat quotes and recovers without a poisoned quote 
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 620 },
     });
+    const fixture = createUtxoFixture('200000000');
     routes = await installUtxoFixtureRoutes(
       wallet.context,
-      createUtxoFixture('200000000'),
+      fixture,
       server.url
     );
     await wallet.context.route('**/api/v2/tickers/currency', async (route) => {
@@ -158,7 +159,7 @@ test('Home survives malformed fiat quotes and recovers without a poisoned quote 
       'fiat-quote: reject an overflowed HTTP quote while retaining Home',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await wallet!.ensureOnHome();
         await expect
           .poll(() => quoteReads.filter((read) => read.phase === phase).length)

@@ -166,7 +166,7 @@ test('public explorer transaction links preserve a saved query', async ({}, info
       'open ordinary UTXO Activity details on the edited network',
       async () => {
         await wallet!.gotoRoute('#/home');
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await wallet!.ensureOnHome();
         await page.locator('#activity-btn').click();
         const row = page

@@ -103,16 +103,18 @@ for (const viewport of [
         `connected-account-failure-${viewport.width}x${viewport.height}`,
         { offlineHttpProxy: server.url, viewport }
       );
-      routes = await installUtxoFixtureRoutes(
-        wallet.context,
-        createUtxoFixture(),
-        server.url
-      );
+      const utxo = createUtxoFixture();
+      routes = await installUtxoFixtureRoutes(wallet.context, utxo, server.url);
       await wallet.step('onboard the fenced synthetic wallet', async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.ensureOnHome();
+        await wallet!.restoreLegacyTestnet(utxo.userAddress);
       });
       const initial = await selection();
+      expect(initial).toMatchObject({
+        address: utxo.userAddress,
+        accountType: 'Imported',
+        id: 0,
+      });
       expect(initial.staleIdExists).toBe(false);
       evidence.initialSelection = initial;
       const open = async (id: number) => {

@@ -14,8 +14,8 @@ import { PaliWallet } from '../harness/pali';
 import { extensionEvidence } from '../harness/testDappConformance';
 import { UTXO_FIXTURE_SEED } from '../harness/utxoFixture';
 
-const CHAIN_ID = 31337;
-const LABEL = 'Chain ID Validation Local';
+const CHAIN_ID = 5700;
+const LABEL = 'Syscoin NEVM Testnet';
 const INVALID_CHAIN_ID = en.settings.positiveChainId;
 
 // Same localhost-only transport boundary as customNetworkDurability. It never
@@ -265,7 +265,7 @@ test('custom RPC rejects malformed chain ID text and saves only the corrected ma
   const previous = { ...E2E_CONFIG };
   const fixture = createIsolatedVaultFixture();
   const server = await startLocalRpc(fixture.evmAddresses);
-  const rpc = `${server.url}/rpc`;
+  const rpc = 'https://rpc.tanenbaum.io';
   Object.assign(E2E_CONFIG, {
     seedPhrase: UTXO_FIXTURE_SEED,
     password: 'ChainIdInputSynthetic!2026',
@@ -287,15 +287,7 @@ test('custom RPC rejects malformed chain ID text and saves only the corrected ma
       fixture,
       server.url
     );
-    await wallet.context.route(`${server.url}/**`, (route) => {
-      const request = route.request();
-      const url = new URL(request.url());
-      return url.pathname === '/rpc' &&
-        !url.search &&
-        ['POST', 'OPTIONS'].includes(request.method())
-        ? route.continue()
-        : route.abort('blockedbyclient');
-    });
+    await wallet.routeRegisteredRpc(`${server.url}/rpc`);
     const page = wallet.page;
     const save = page.getByRole('button', {
       name: en.buttons.save,
@@ -308,7 +300,8 @@ test('custom RPC rejects malformed chain ID text and saves only the corrected ma
       'open Custom RPC normally and detect the fixed synthetic chain',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
+        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.removeInactiveNetwork('Syscoin NEVM Testnet');
         await wallet!.ensureOnHome();
         before = await publicState(page);
         expect(before.live).toBeNull();
@@ -327,7 +320,7 @@ test('custom RPC rejects malformed chain ID text and saves only the corrected ma
         await page
           .getByRole('combobox', { name: en.settings.label, exact: true })
           .fill(LABEL);
-        await page.locator('input#rpc_symbol').fill('TEST');
+        await page.locator('input#rpc_symbol').fill('TSYS');
         await page.locator('input#rpc_url').fill(rpc);
         await page.locator('input#rpc_url').press('Tab');
         await expect(chain).toHaveValue(String(CHAIN_ID));
@@ -336,7 +329,7 @@ test('custom RPC rejects malformed chain ID text and saves only the corrected ma
         observations.before = before;
       }
     );
-    for (const malformed of ['31337.5', '31337oops']) {
+    for (const malformed of ['5700.5', '5700oops']) {
       await wallet.step(
         `refuse complete malformed chain ID ${malformed} without registration`,
         async () => {
@@ -385,7 +378,7 @@ test('custom RPC rejects malformed chain ID text and saves only the corrected ma
           kind: 'ethereum',
           label: LABEL,
           url: rpc,
-          currency: 'test',
+          currency: 'tsys',
           slip44: 60,
         };
         await expect
@@ -403,7 +396,11 @@ test('custom RPC rejects malformed chain ID text and saves only the corrected ma
           live: expected,
           saved: expected,
           active: expected,
-          account: before!.account,
+          account: {
+            type: 'HDAccount',
+            id: 0,
+            address: fixture.evmAddresses[0],
+          },
         });
         observations.selected = selected;
       }

@@ -7,8 +7,6 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 
 import en from '../../source/assets/locales/en.json';
-import { getSyscoinUTXOTestnetNetwork } from '../../source/utils/defaultNetworks';
-import { networkRegistrationFingerprint } from '../../source/utils/networkRegistration';
 import { E2E_CONFIG } from '../harness/config';
 import { dismissRejectedApproval } from '../harness/dismissRejectedApproval';
 import { PaliWallet } from '../harness/pali';
@@ -24,6 +22,7 @@ import {
   createUtxoFixture,
   fixtureRead,
   installUtxoFixtureRoutes,
+  registerUtxoFixture,
   startUtxoFixtureServer,
   UTXO_FIXTURE_SEED,
 } from '../harness/utxoFixture';
@@ -39,7 +38,7 @@ test('BLS management links the node and preserves operator authorization through
     cwd: backendRoot,
     encoding: 'utf8',
   }).trim();
-  expect(backendRevision).toBe('95deb1a581edfa0bdaddd11c740d4cd4c5f31e6f');
+  expect(backendRevision).toBe('48d83de0aada29870b15bfda862c34f9271ece4f');
   const { createSentryAdapter } = require(path.join(
     backendRoot,
     'lib/sentryAdapter'
@@ -229,45 +228,8 @@ test('BLS management links the node and preserves operator authorization through
             })
         );
         await wallet!.importSeedAndCreatePassword();
-        // The fixture funds legacy BIP84 index zero. The new default payment
-        // account has no receive address before activation.
-        const restored = await page.evaluate(
-          async ({ url, registration }) => {
-            const call = (method: string, params: unknown[]) =>
-              new Promise<any>((resolve, reject) =>
-                chrome.runtime.sendMessage(
-                  {
-                    type: 'CONTROLLER_ACTION',
-                    data: { methods: ['wallet', method], params },
-                  },
-                  (result) =>
-                    result?.error
-                      ? reject(new Error(String(result.error)))
-                      : resolve(result)
-                )
-              );
-            const state = await call('getState', []);
-            const testnet = state.vaultGlobal.networks.syscoin[5700];
-            await call('setActiveNetwork', [testnet, true]);
-            const account = await call('restoreLegacySyscoinAccount', [
-              'Synthetic fee payer',
-              0,
-            ]);
-            const local = await call('editCustomRpc', [
-              { ...testnet, url },
-              registration,
-            ]);
-            await call('setActiveNetwork', [local, true]);
-            return account.address;
-          },
-          {
-            url: server.url,
-            registration: networkRegistrationFingerprint(
-              getSyscoinUTXOTestnetNetwork()
-            ),
-          }
-        );
-        expect(restored).toBe(fixture.userAddress);
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
+        await registerUtxoFixture(page, server.url);
         await wallet!.ensureOnHome();
         await wallet!.gotoRoute('#/settings/sentry');
         await page.getByRole('button', { name: 'Import Sentry key' }).click();

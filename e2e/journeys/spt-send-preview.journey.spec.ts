@@ -114,7 +114,7 @@ test('offline SPT: exact adjacent amount, MAX, Cancel/Back and draft reopen with
       'onboard synthetic account and discover exact large SPT',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await wallet!.ensureOnHome();
         await expect(page.locator('#home-balance')).toHaveText('0.001');
         await page.locator('#assets-btn').click();

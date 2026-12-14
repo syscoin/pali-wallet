@@ -4,29 +4,36 @@ import path from 'path';
 import en from '../../source/assets/locales/en.json';
 import { E2E_CONFIG } from '../harness/config';
 import { clickClosingPopup } from '../harness/dismissRejectedApproval';
+import {
+  createIsolatedVaultFixture,
+  installIsolatedVaultRoutes,
+} from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
-import { createSmartAccountHydrationFixture } from '../harness/smartAccountHydrationFixture';
 import {
   approve,
   extensionEvidence,
   popupFor,
+  providerRequest,
   rpcObservation,
   settle,
   startRequest,
 } from '../harness/testDappConformance';
-import { startUtxoFixtureServer } from '../harness/utxoFixture';
 import {
-  VISUAL_FIXTURE_CHAIN_ID,
-  VISUAL_FIXTURE_SEED,
-} from '../harness/visualFixture';
+  startUtxoFixtureServer,
+  UTXO_FIXTURE_SEED,
+} from '../harness/utxoFixture';
 
-const LABEL = 'Dapp connected smart account';
-const MESSAGE = 'Synthetic smart account switch; cancel without signing';
+const LABEL = 'Dapp connected account';
+const MESSAGE = 'Synthetic account switch; cancel without signing';
 const publicState = (page: Page, host: string) =>
   page.evaluate(async (origin) => {
     const state = await chrome.runtime.sendMessage({ type: 'getCurrentState' });
     const ref = state.vault.activeAccount;
     return {
+      accounts: Object.entries(state.vault.accounts).map(([type, accounts]) => [
+        type,
+        Object.keys(accounts as object),
+      ]),
       active: {
         ...ref,
         address: state.vault.accounts[ref.type][ref.id].address,
@@ -40,18 +47,18 @@ const publicState = (page: Page, host: string) =>
     };
   }, host);
 
-test('a dapp can switch back to its connected smart account before approval', async ({}, info) => {
+test('a dapp can switch back to its connected EVM account before approval', async ({}, info) => {
   expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
   expect(path.isAbsolute(E2E_CONFIG.extensionPath)).toBe(true);
   const previous = { ...E2E_CONFIG };
-  const fixture = createSmartAccountHydrationFixture();
+  const fixture = createIsolatedVaultFixture();
   const server = await startUtxoFixtureServer();
   Object.assign(E2E_CONFIG, {
-    seedPhrase: VISUAL_FIXTURE_SEED,
-    password: 'SmartDappSwitchSynthetic!2026',
+    seedPhrase: UTXO_FIXTURE_SEED,
+    password: 'DappSwitchSynthetic!2026',
     rpcUrl: server.url,
-    chainId: VISUAL_FIXTURE_CHAIN_ID,
-    networkLabel: 'zkTanenbaum',
+    chainId: 5700,
+    networkLabel: 'Syscoin NEVM Testnet',
   });
   let wallet: PaliWallet | undefined;
   let status: 'passed' | 'failed' = 'failed';
@@ -63,77 +70,64 @@ test('a dapp can switch back to its connected smart account before approval', as
     controllerResultsReplaced: false,
   };
   try {
-    wallet = await PaliWallet.launch('smart-account-dapp-switch', {
+    wallet = await PaliWallet.launch('account-dapp-switch', {
       offlineHttpProxy: server.url,
       recordVideo: false,
       viewport: { width: 400, height: 620 },
     });
-    await fixture.install(wallet.context, server.url);
+    const routes = await installIsolatedVaultRoutes(
+      wallet.context,
+      fixture,
+      server.url
+    );
     const page = wallet.page;
-    const address = fixture.base.smartAccountAddress;
+    const [first, address] = fixture.evmAddresses;
+    const grant = { accountId: 1, accountType: 'HDAccount' };
     const host = new URL(server.url).origin;
     await wallet.step(
-      'create a smart account through the real account menu',
+      'create a second EVM account through the real account menu',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('zkTanenbaum', 'EVM');
+        await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
         await wallet!.ensureOnHome();
+        await page.locator('#general-settings-button').click();
         await page
-          .getByRole('button', {
-            name: en.generalMenu.generalOptions,
-            exact: true,
-          })
-          .click();
-        await page
-          .getByRole('menuitem', {
-            name: en.accountMenu.createNewAccount,
-            exact: true,
-          })
+          .getByText(en.accountMenu.createNewAccount, { exact: true })
           .click();
         await page.locator('#account-name-input').fill(LABEL);
         await page
-          .getByRole('button', {
-            name: new RegExp(`^${en.settings.createSmartAccount}`, 'i'),
-          })
-          .click();
-        const dialog = page
-          .getByRole('dialog')
-          .filter({ hasText: en.settings.yourNewAccount });
-        await expect(dialog.getByText(address, { exact: true })).toBeVisible();
-        await dialog.locator('#account-created-ok-btn').click();
+          .getByRole('radio', { name: en.settings.legacyEvmAccount })
+          .check();
+        await page.locator('#create-btn').click();
+        await page.getByRole('button', { name: /^ok$/i }).first().click();
         await wallet!.ensureOnHome();
-        // This only changes the fenced chain's read responses. No wallet state,
-        // controller result, contract call, or signature is replaced.
-        fixture.state.deployed = true;
+        await expect
+          .poll(() => publicState(page, host))
+          .toMatchObject({
+            active: { id: 1, type: 'HDAccount', address },
+            grant: null,
+          });
       }
     );
     const dapp = await wallet.context.newPage();
     await dapp.goto(server.url);
     await dapp.waitForFunction(() => Boolean((window as any).pali?.request));
     await wallet.step(
-      'reject an unsupported authenticator without a popup or a new account',
+      'reject retired wallet_prepareSmartAccount without opening a popup or creating an account',
       async () => {
-        const accountIds = () =>
-          page.evaluate(async () => {
-            const { vault } = await chrome.runtime.sendMessage({
-              type: 'getCurrentState',
-            });
-            return Object.keys(vault.accounts.SmartAccount);
-          });
-        const before = await accountIds();
+        const before = await publicState(page, host);
         const opened: Page[] = [];
         const onPage = (popup: Page) => opened.push(popup);
         wallet!.context.on('page', onPage);
         try {
           const id = await startRequest(dapp, 'wallet_prepareSmartAccount', [
-            { initialAuthenticator: { id: 'p256-webauthn' } },
+            {},
           ]);
           const result = await settle(dapp, id, 10_000);
-          expect(result.error).toMatchObject({
-            code: -32602,
-            message: expect.stringContaining('Supported authenticators'),
-          });
-          expect(await accountIds()).toEqual(before);
+          expect(result.error).toMatchObject({ code: -32601 });
+          expect(result.result).toBeUndefined();
+          expect(routes.deniedWrites).toEqual([]);
+          expect(await publicState(page, host)).toEqual(before);
           expect(opened).toEqual([]);
         } finally {
           wallet!.context.off('page', onPage);
@@ -155,13 +149,11 @@ test('a dapp can switch back to its connected smart account before approval', as
         ).toEqual([address.toLowerCase()]);
         await expect
           .poll(() => publicState(page, host))
-          .toMatchObject({
-            grant: { accountId: 0, accountType: 'SmartAccount' },
-          });
+          .toMatchObject({ grant });
       }
     );
     await wallet.step(
-      'select the HD account through the real account menu',
+      'select the first account without changing the dapp grant',
       async () => {
         await wallet!.ensureOnHome();
         await page.locator('#general-settings-button').click();
@@ -171,39 +163,65 @@ test('a dapp can switch back to its connected smart account before approval', as
         await expect
           .poll(() => publicState(page, host))
           .toMatchObject({
-            active: { id: 0, type: 'HDAccount' },
-            grant: { accountId: 0, accountType: 'SmartAccount' },
+            active: { id: 0, type: 'HDAccount', address: first },
+            grant,
           });
+        expect(await providerRequest(dapp, 'eth_accounts')).toEqual([
+          address.toLowerCase(),
+        ]);
         await wallet!.ensureOnHome();
+      }
+    );
+    const requestSign = async (account: string) => {
+      const id = await startRequest(dapp, 'personal_sign', [
+        `0x${Buffer.from(MESSAGE, 'utf8').toString('hex')}`,
+        account,
+      ]);
+      const popup = await popupFor(wallet!.context, dapp, id);
+      await expect(
+        popup.getByText(en.connections.accountMismatch, { exact: true })
+      ).toBeVisible();
+      expect((await rpcObservation(dapp, id)).settled).not.toBe(true);
+      return { id, popup };
+    };
+    const cancel = async (popup: Page, id: number, code: number) => {
+      await clickClosingPopup({
+        click: () =>
+          popup
+            .getByRole('button', { name: en.buttons.cancel, exact: true })
+            .click(),
+        isClosed: () => popup.isClosed(),
+      });
+      const result = await settle(dapp, id, 30_000);
+      expect(result.error).toMatchObject({ code });
+      expect(result.result).toBeUndefined();
+      return result.error;
+    };
+    await wallet.step(
+      'decline access to the active account and retain the existing permission',
+      async () => {
+        const before = await publicState(page, host);
+        const { id, popup } = await requestSign(first);
+        await cancel(popup, id, 4100);
+        expect(await publicState(page, host)).toEqual(before);
+        expect(await providerRequest(dapp, 'eth_accounts')).toEqual([
+          address.toLowerCase(),
+        ]);
       }
     );
     await wallet.step(
       'review the real switch prompt and cancel the signing request',
       async (capture) => {
-        const message = `0x${Buffer.from(MESSAGE, 'utf8').toString('hex')}`;
-        const id = await startRequest(dapp, 'personal_sign', [
-          message,
-          address,
-        ]);
-        const popup = await popupFor(wallet!.context, dapp, id);
-        await expect(
-          popup.getByText(en.connections.accountMismatch, { exact: true })
-        ).toBeVisible();
+        const { id, popup } = await requestSign(address);
         const payload = JSON.parse(
           new URL(popup.url()).searchParams.get('data') || '{}'
         );
-        expect(payload.accountType).toBe('SmartAccount');
+        expect(payload.accountType).toBe('HDAccount');
         expect(payload.connectedAccount).toEqual({
-          id: 0,
+          id: 1,
           address,
           label: LABEL,
         });
-        expect(Object.keys(payload.connectedAccount).sort()).toEqual([
-          'address',
-          'id',
-          'label',
-        ]);
-        expect((await rpcObservation(dapp, id)).settled).not.toBe(true);
         const switchButton = popup.getByRole('button', {
           name: en.connections.switchAccount,
           exact: true,
@@ -234,39 +252,28 @@ test('a dapp can switch back to its connected smart account before approval', as
         await expect
           .poll(() => publicState(page, host))
           .toMatchObject({
-            active: { id: 0, type: 'SmartAccount', address },
-            grant: { accountId: 0, accountType: 'SmartAccount' },
+            active: { id: 1, type: 'HDAccount', address },
+            grant,
           });
         const signing = await popupFor(wallet!.context, dapp, id);
         await expect(signing.getByText(MESSAGE, { exact: true })).toBeVisible();
-        await clickClosingPopup({
-          click: () =>
-            signing
-              .getByRole('button', { name: en.buttons.cancel, exact: true })
-              .click(),
-          isClosed: () => signing.isClosed(),
-        });
-        const result = await settle(dapp, id, 30_000);
-        expect(result.error).toMatchObject({ code: 4001 });
-        expect(result.result).toBeUndefined();
         observations.switch = {
           available: true,
-          signingCancellation: result.error,
+          signingCancellation: await cancel(signing, id, 4001),
         };
       }
     );
-    expect(fixture.audit.deniedWrites).toEqual([]);
-    expect(
-      fixture.audit.deniedUnknown.filter((entry) => entry.startsWith('rpc:'))
-    ).toEqual([]);
-    observations.network = fixture.audit;
-    await info.attach('smart-account-dapp-switch-evidence', {
+    expect(await providerRequest(dapp, 'eth_accounts')).toEqual([
+      address.toLowerCase(),
+    ]);
+    expect(routes.deniedWrites).toEqual([]);
+    observations.network = routes;
+    await info.attach('account-dapp-switch-evidence', {
       body: Buffer.from(JSON.stringify(observations, null, 2)),
       contentType: 'application/json',
     });
     status = 'passed';
   } finally {
-    fixture.releaseAll();
     if (wallet) await wallet.dispose(status);
     await server.close();
     Object.assign(E2E_CONFIG, previous);

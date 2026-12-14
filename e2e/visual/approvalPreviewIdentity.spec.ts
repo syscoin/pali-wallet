@@ -139,16 +139,17 @@ test('cross-family switch preview uses the registered Ethereum target icon and C
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 620 },
     });
+    const fixture = createIsolatedVaultFixture();
     routes = await installIsolatedVaultRoutes(
       wallet.context,
-      createIsolatedVaultFixture(),
+      fixture,
       server.url
     );
     await wallet.step(
       'connect the disposable UTXO account normally',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
         await wallet!.ensureOnHome();
       }
     );

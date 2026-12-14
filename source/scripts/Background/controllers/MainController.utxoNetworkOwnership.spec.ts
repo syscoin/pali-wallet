@@ -171,7 +171,7 @@ it('rejects editing another registration into an already owned UTXO vault', asyn
       { ...bitcoin, slip44: 1 },
       networkRegistrationFingerprint(state.vaultGlobal.networks.syscoin[0])
     )
-  ).rejects.toThrow('UTXO network');
+  ).rejects.toThrow('unavailable for wallet activity');
   expect(JSON.stringify(state)).toBe(before);
   expect(chromeStorage.setItem).toHaveBeenCalledTimes(saves);
 });

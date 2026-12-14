@@ -493,7 +493,7 @@ test('SPT details retain known preview contract metadata and expose a consistent
       'create the disposable wallet and prove the metadata-only GUID is absent from both inventories',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
         await wallet!.ensureOnHome();
         observations.workerBefore = await verifyExecutingWorker(
           wallet!.context,
@@ -504,7 +504,7 @@ test('SPT details retain known preview contract metadata and expose a consistent
           }
         );
         baseline = await publicState(page);
-        expect(baseline.active).toEqual({ id: 0, type: 'HDAccount' });
+        expect(baseline.active).toEqual({ id: 0, type: 'Imported' });
         expect(baseline.slip44).toBe(1);
         expect(baseline.network).toMatchObject({
           kind: 'syscoin',
@@ -670,7 +670,7 @@ test('SPT details retain known preview contract metadata and expose a consistent
             baseline,
             live: [
               {
-                kind: 'HDAccount',
+                kind: 'Imported',
                 accountId: 0,
                 id: null,
                 guid: GUID,
@@ -688,7 +688,7 @@ test('SPT details retain known preview contract metadata and expose a consistent
             ],
             saved: [
               {
-                kind: 'HDAccount',
+                kind: 'Imported',
                 accountId: 0,
                 id: null,
                 guid: GUID,
@@ -744,7 +744,7 @@ test('SPT details retain known preview contract metadata and expose a consistent
           await expect
             .poll(() => hydratedTargetCounters(page))
             .toEqual({
-              active: { id: 0, type: 'HDAccount' },
+              active: { id: 0, type: 'Imported' },
               guid: GUID,
               chainId: 5700,
               contract: CONTRACT,
