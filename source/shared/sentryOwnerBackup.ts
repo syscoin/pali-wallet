@@ -7,8 +7,6 @@ export const CORE_OWNER_MASTER_OFFSET = 7 + 32;
 export const CORE_OWNER_MASTER_END = CORE_OWNER_MASTER_OFFSET + 64;
 const checkedBytes = CORE_OWNER_MASTER_END + 4;
 export const CORE_OWNER_PATH_BYTES = 32 + 32 + 4 + 32;
-export const CORE_OWNER_BACKUP_MAX =
-  CORE_OWNER_PREFIX.length + 2 * (checkedBytes + CORE_OWNER_PATH_BYTES + 1);
 
 // Shape only. The signing worker checks the role, contents, checksum and network.
 export function isCoreOwnerBackup(value: unknown): value is string {
@@ -30,12 +28,18 @@ export const CORE_SHRINCS_OWNER_PREFIX = 'syspqkey2:';
 export const CORE_SHRINCS_MASTER_OFFSET = 7 + 48;
 export const CORE_SHRINCS_MASTER_END = CORE_SHRINCS_MASTER_OFFSET + 64;
 
+const shrincsCheckedBytes = CORE_SHRINCS_MASTER_END + 4;
+export const CORE_OWNER_BACKUP_MAX =
+  CORE_SHRINCS_OWNER_PREFIX.length +
+  2 * (shrincsCheckedBytes + CORE_OWNER_PATH_BYTES);
+
 export function isCoreShrincsOwnerBackup(value: unknown): value is string {
   return (
     typeof value === 'string' &&
     value.startsWith(CORE_SHRINCS_OWNER_PREFIX) &&
-    value.length ===
-      CORE_SHRINCS_OWNER_PREFIX.length + (CORE_SHRINCS_MASTER_END + 4) * 2 &&
+    [shrincsCheckedBytes, shrincsCheckedBytes + CORE_OWNER_PATH_BYTES].includes(
+      (value.length - CORE_SHRINCS_OWNER_PREFIX.length) / 2
+    ) &&
     /^[0-9a-f]+$/i.test(value.slice(CORE_SHRINCS_OWNER_PREFIX.length))
   );
 }

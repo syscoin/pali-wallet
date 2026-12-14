@@ -1,5 +1,6 @@
 import { execute } from './fixtures/sentryWorker.ts';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createHash, webcrypto } from 'node:crypto';
 import { createNativeSentryKeyManagement } from '../src/custody/sentryKeyManagement.ts';
 import { readSentrySlot } from '../src/storage/sentryKeyDomain.ts';
@@ -316,6 +317,19 @@ test('isolated Sentry authenticates portable Core owner exports including retire
     bytes[offset]! ^= 1;
     await assert.rejects(load(withChecksum(bytes.toString('hex'))));
   }
+});
+
+test('isolated SHRINCS restore keeps the verified Core derivation separate from the master', async () => {
+  const vector = JSON.parse(readFileSync(new URL('../../../scripts/shrincs-dev/sentry-owner-core-vector.json', import.meta.url), 'utf8'));
+  const { backup, retiredPathAndChecksum, opening } = vector;
+  const restored = await execute<import('../../../source/wallet/sentryKeyVault.ts').SentryAuthorityKey>({
+    type: 'importOwnerMaster', scheme: 'shrincs-sha256', genesisHash: SENTRY_NETWORKS.testnet.genesisHash,
+    secretKey: backup.slice(0, -8) + retiredPathAndChecksum,
+  });
+  assert.equal(restored.publicKey, opening);
+  assert.equal(restored.secretKey, backup.slice(120, -8));
+  assert.equal(restored.initialOwnerOpened, true);
+  assert.equal(restored.ownerBackupPath, retiredPathAndChecksum.slice(0, -8));
 });
 
 test('native Core owner import preserves bootstrap eligibility after approval and reopen', async (t) => {

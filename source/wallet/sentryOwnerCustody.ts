@@ -83,11 +83,19 @@ export async function exportLocalSentryOwner(
       key.secretKey.slice(64).match(/../g)!.reverse().join('') !== genesis
     )
       throw new Error('Select a SHRINCS owner master to back up');
+    const payload =
+      '5350514b020202' +
+      key.publicKey +
+      key.secretKey +
+      (key.ownerBackupPath ?? '');
+    const backup =
+      CORE_SHRINCS_OWNER_PREFIX + payload + ownerBackupChecksum(payload);
     const derived = await runCrypto<SentryAuthorityKey>(
       {
-        type: 'deriveOwner',
+        type: 'importOwnerMaster',
         scheme: 'shrincs-sha256',
-        secretKey: key.secretKey,
+        genesisHash: genesis,
+        secretKey: backup,
       },
       assertCurrent
     );
@@ -97,8 +105,7 @@ export async function exportLocalSentryOwner(
       throw new Error('Owner backup identity mismatch');
     await slots.retireSigner(key.publicKey, assertCurrent);
     assertCurrent();
-    const payload = '5350514b020202' + key.publicKey + key.secretKey;
-    return CORE_SHRINCS_OWNER_PREFIX + payload + ownerBackupChecksum(payload);
+    return backup;
   } finally {
     key.secretKey = '';
   }

@@ -674,7 +674,7 @@ it('keeps a Core SHRINCS owner disclosed through storage and removal', async () 
       type: 'importOwnerMaster',
       scheme: 'shrincs-sha256',
       genesisHash: SENTRY_NETWORKS.testnet.genesisHash,
-      secretKey: core.backup,
+      secretKey: core.backup.slice(0, -8) + core.retiredPathAndChecksum,
     },
     assertCurrent
   );
@@ -687,6 +687,17 @@ it('keeps a Core SHRINCS owner disclosed through storage and removal', async () 
     key: imported,
   });
   expect(row.publicKey).toBe(core.opening);
+  expect(row).not.toHaveProperty('ownerBackupPath');
+  const reopened = await loadSentryKey({
+    vaultId,
+    network,
+    seed,
+    assertCurrent,
+    id: row.id,
+  });
+  expect(reopened.ownerBackupPath).toBe(
+    core.retiredPathAndChecksum.slice(0, -8)
+  );
   await removeSentryKey(vaultId, network, row.id, assertCurrent);
   const claim = { intent: '52'.repeat(32), nonce: '54'.repeat(32) };
   const enroll = (id: string, request = claim) =>

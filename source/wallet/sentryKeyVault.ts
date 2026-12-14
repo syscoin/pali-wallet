@@ -1,4 +1,5 @@
 import { sentryPrivateLabelParts } from '../shared/sentryKeyLabel.ts';
+import { CORE_OWNER_PATH_BYTES } from '../shared/sentryOwnerBackup.ts';
 
 import type { SentryNetwork } from '../shared/sentryNetworks.ts';
 
@@ -14,6 +15,7 @@ const schemes = [
 export type SentryAuthorityKey = {
   /** Import-only metadata from a checked Core owner backup. */
   initialOwnerOpened?: true;
+  ownerBackupPath?: string;
   ownerMaster?: true;
   publicKey: string;
   role: (typeof roles)[number];
@@ -33,7 +35,10 @@ export function isAllowedSentryKeyRoleScheme(
     (role === 'operator' || scheme !== 'bls-basic')
   );
 }
-export type SentryKeySummary = Omit<SentryAuthorityKey, 'secretKey'> & {
+export type SentryKeySummary = Omit<
+  SentryAuthorityKey,
+  'secretKey' | 'ownerBackupPath'
+> & {
   id: string;
   label: string;
   network: SentryNetwork;
@@ -64,6 +69,12 @@ export function isSentryAuthorityKey(
     !!key &&
     (key.initialOwnerOpened === undefined ||
       (key.initialOwnerOpened === true && key.ownerMaster === true)) &&
+    (key.ownerBackupPath === undefined ||
+      (key.ownerMaster === true &&
+        key.scheme === 'shrincs-sha256' &&
+        typeof key.ownerBackupPath === 'string' &&
+        key.ownerBackupPath.length === CORE_OWNER_PATH_BYTES * 2 &&
+        /^[0-9a-f]+$/.test(key.ownerBackupPath))) &&
     (key.ownerMaster === undefined ||
       (key.ownerMaster === true &&
         key.role === 'owner' &&
@@ -431,6 +442,7 @@ export function createSentryKeyVault(host: ISentryKeyVaultHost) {
           scheme: key.scheme,
           publicKey: key.publicKey,
           ...(key.ownerMaster && { ownerMaster: true as const }),
+          ownerBackupPath: key.ownerBackupPath,
           secretKey: key.secretKey,
         })
       );

@@ -31,12 +31,12 @@ import { nativeSentryOwnerSlots } from './nativeSentryOwnerSlots.ts';
 type Role = SentryAuthorityKey['role'];
 type PublicKey = Readonly<SentryKeySummary>;
 type Secret = Uint8Array<ArrayBuffer>;
-type KeyDetails = Readonly<Omit<SentryAuthorityKey, 'secretKey'>>;
+type KeyDetails = Readonly<Omit<SentryAuthorityKey, 'secretKey' | 'ownerBackupPath' | 'initialOwnerOpened'>>;
 type PreparedKey = Readonly<{
   key: KeyDetails;
   label: string;
   secret: Secret;
-  initialOwnerOpened?: true;
+  owner?: Pick<SentryAuthorityKey, 'initialOwnerOpened' | 'ownerBackupPath'>;
 }>;
 export type SentryKeyImportReview = Readonly<{
   expiresAt: number;
@@ -376,7 +376,7 @@ export function createNativeSentryKeyManagement(ports: Ports) {
           for (const { label, line, secret, portable } of entries) {
             check(approval);
             let publicKey: unknown;
-            let initialOwnerOpened: SentryAuthorityKey['initialOwnerOpened'];
+            let owner: PreparedKey['owner'];
             try {
               if (ownerMaster) {
                 const key = await ports.runCrypto!<SentryAuthorityKey>({
@@ -386,7 +386,7 @@ export function createNativeSentryKeyManagement(ports: Ports) {
                   genesisHash: SENTRY_NETWORKS[network].genesisHash,
                 }, () => check(approval));
                 publicKey = key.publicKey;
-                initialOwnerOpened = key.initialOwnerOpened;
+                owner = { initialOwnerOpened: key.initialOwnerOpened, ownerBackupPath: key.ownerBackupPath };
                 key.secretKey = '';
               } else if (scheme === 'shrincs-sha256') {
                 const key = await ports.runCrypto!<SentryAuthorityKey>({ type: 'import', role, scheme, secretKey: toSecretHex(secret) }, () => check(approval));
@@ -408,10 +408,10 @@ export function createNativeSentryKeyManagement(ports: Ports) {
             if (known.has(identity))
               throw new NativeSentryKeysError('DUPLICATE');
             known.add(identity);
-            // The worker authenticated the complete Core record. Store only its canonical master.
+            // Keep the authenticated path out of the public approval summary.
             const master = portable
               ? (scheme === 'shrincs-sha256' ? secret.subarray(CORE_SHRINCS_MASTER_OFFSET, CORE_SHRINCS_MASTER_END) : secret.subarray(CORE_OWNER_MASTER_OFFSET, CORE_OWNER_MASTER_END)) : secret;
-            keys.push({ key, label, secret: master, initialOwnerOpened });
+            keys.push({ key, label, secret: master, owner });
           }
           const review: SentryKeyImportReview = Object.freeze({
             expiresAt: approval.deadline,
@@ -436,11 +436,11 @@ export function createNativeSentryKeyManagement(ports: Ports) {
         try {
           const seed = await authenticating(owned.approval.controller.signal, () => ports.readSeed(assertCurrent, owned.approval.controller.signal));
           assertCurrent();
-          const entries = owned.keys.map(({ key, label, secret, initialOwnerOpened }) => ({
+          const entries = owned.keys.map(({ key, label, secret, owner }) => ({
             label,
             key: {
               ...key,
-              ...(initialOwnerOpened && { initialOwnerOpened }),
+              ...owner,
               secretKey: toSecretHex(secret),
             },
           }));

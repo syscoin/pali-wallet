@@ -282,6 +282,9 @@ function assertResult(
         'publicKey',
         'secretKey',
         ...(master ? ['ownerMaster'] : []),
+        ...(master && object(result) && result.ownerBackupPath !== undefined
+          ? ['ownerBackupPath']
+          : []),
         ...(master && object(result) && result.initialOwnerOpened === true
           ? ['initialOwnerOpened']
           : []),

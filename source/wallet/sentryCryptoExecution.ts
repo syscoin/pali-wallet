@@ -17,12 +17,13 @@ import {
 } from '@sidhujag/sysweb3-sentry';
 import {
   deriveSentryOwnerKey,
+  SENTRY_SHRINCS_OWNER_SUITE,
   sentryP2MRRoot,
 } from '@sidhujag/sysweb3-sentry/p2mr';
 
 import { assertSynchronousEvmFeeGuard } from '../shared/evmFeeGuard.ts';
-import { ownerBackupChecksum } from '../shared/sentryOwnerBackup.ts';
 import {
+  ownerBackupChecksum,
   CORE_OWNER_PREFIX,
   CORE_SHRINCS_OWNER_PREFIX,
   CORE_SHRINCS_MASTER_OFFSET,
@@ -49,108 +50,80 @@ import {
 } from './sentryShrincsOwnerCrypto.ts';
 
 /** Authenticate a Core export before returning the canonical master to the Sentry vault. */
-async function importOwnerMaster(encoded: string, genesisHash: string) {
-  const reverseHex = (hex: string) => hex.match(/../g)?.reverse().join('');
-  const backup = isCoreOwnerBackup(encoded)
-    ? encoded.slice(CORE_OWNER_PREFIX.length).toLowerCase()
+async function importOwnerMaster(
+  encoded: string,
+  genesisHash: string,
+  shrincs: boolean
+) {
+  const reverseHex = (hex: string) => hex.match(/../g)!.reverse().join('');
+  const [offset, end] = shrincs
+    ? ([CORE_SHRINCS_MASTER_OFFSET, CORE_SHRINCS_MASTER_END] as const)
+    : ([CORE_OWNER_MASTER_OFFSET, CORE_OWNER_MASTER_END] as const);
+  const portable = shrincs
+    ? isCoreShrincsOwnerBackup(encoded)
+    : isCoreOwnerBackup(encoded);
+  const backup = portable
+    ? encoded
+        .slice((shrincs ? CORE_SHRINCS_OWNER_PREFIX : CORE_OWNER_PREFIX).length)
+        .toLowerCase()
     : undefined;
   const master = backup
-    ? backup.slice(CORE_OWNER_MASTER_OFFSET * 2, CORE_OWNER_MASTER_END * 2)
-    : encoded;
+    ? backup.slice(offset * 2, end * 2)
+    : encoded.toLowerCase();
   if (
-    !/^[0-9a-f]{128}$/i.test(master) ||
+    !/^[0-9a-f]{128}$/.test(master) ||
     !/^[0-9a-f]{64}$/.test(genesisHash) ||
-    reverseHex(master.slice(64).toLowerCase()) !== genesisHash
+    reverseHex(master.slice(64)) !== genesisHash
   )
     throw new Error('Invalid owner master network');
-  let initialOwnerOpened = false;
+  // Portable SHRINCS keys never inherit a device's compact signing grant.
+  let initialOwnerOpened = shrincs;
+  let path: string | undefined;
   if (backup) {
-    // SPQK, format 1, SHAKE-128s, owner role 2.
     const payload = backup.slice(0, -8);
+    const extra = payload.length / 2 - end;
     const opened =
-      payload.length === 2 * (CORE_OWNER_MASTER_END + 1) ||
-      payload.length ===
-        2 * (CORE_OWNER_MASTER_END + CORE_OWNER_PATH_BYTES + 1);
-    initialOwnerOpened =
-      opened ||
-      payload.length >= 2 * (CORE_OWNER_MASTER_END + CORE_OWNER_PATH_BYTES);
+      !shrincs && (extra === 1 || extra === CORE_OWNER_PATH_BYTES + 1);
     if (
-      !payload.startsWith('5350514b010102') ||
+      !payload.startsWith(shrincs ? '5350514b020202' : '5350514b010102') ||
       ownerBackupChecksum(payload) !== backup.slice(-8) ||
       (opened && !payload.endsWith('01'))
     )
       throw new Error('Invalid owner backup');
+    if (extra >= CORE_OWNER_PATH_BYTES)
+      path = payload.slice(end * 2, (end + CORE_OWNER_PATH_BYTES) * 2);
+    initialOwnerOpened ||= opened || !!path;
   }
-  const signer = await deriveSentryOwnerKey(master);
+  const options = shrincs
+    ? { scheme: 'shrincs-sha256' as const, crypto: sentryShrincsOwnerCrypto }
+    : undefined;
+  const signer = await deriveSentryOwnerKey(master, undefined, options);
   signer.secretKey = '';
-  if (
-    backup &&
-    signer.publicKey !== backup.slice(14, 2 * CORE_OWNER_MASTER_OFFSET)
-  )
+  if (backup && signer.publicKey !== backup.slice(14, 2 * offset))
     throw new Error('Invalid owner backup identity');
-  if (
-    backup &&
-    backup.length >= 2 * (CORE_OWNER_MASTER_END + CORE_OWNER_PATH_BYTES + 4)
-  ) {
-    const start = 2 * CORE_OWNER_MASTER_END;
-    const root = backup.slice(start, start + 64);
-    const proTxHash = reverseHex(backup.slice(start + 64, start + 128))!;
-    const keyVersion = parseInt(
-      reverseHex(backup.slice(start + 128, start + 136))!,
-      16
-    );
-    const nonce = reverseHex(backup.slice(start + 136, start + 200))!;
+  if (path) {
+    const root = path.slice(0, 64);
+    const proTxHash = reverseHex(path.slice(64, 128));
+    const keyVersion = parseInt(reverseHex(path.slice(128, 136)), 16);
+    const nonce = reverseHex(path.slice(136));
     if (/^0+$/.test(proTxHash) || /^0+$/.test(nonce) || keyVersion < 1)
       throw new Error('Invalid owner backup path');
-    const child = await deriveSentryOwnerKey(master, {
-      proTxHash,
-      keyVersion,
-      nonce,
-    });
+    const child = await deriveSentryOwnerKey(
+      master,
+      { proTxHash, keyVersion, nonce },
+      options
+    );
     child.secretKey = '';
-    if (sentryP2MRRoot(genesisHash, 'owner', child.publicKey) !== root)
+    const suite = shrincs ? SENTRY_SHRINCS_OWNER_SUITE : undefined;
+    if (sentryP2MRRoot(genesisHash, 'owner', child.publicKey, suite) !== root)
       throw new Error('Invalid owner backup derivation');
   }
   return {
     ...signer,
     secretKey: master,
     ownerMaster: true as const,
+    ...(shrincs && path && { ownerBackupPath: path }),
     ...(initialOwnerOpened && { initialOwnerOpened: true as const }),
-  };
-}
-
-async function importShrincsOwnerMaster(encoded: string, genesisHash: string) {
-  const backup = isCoreShrincsOwnerBackup(encoded)
-    ? encoded.slice(CORE_SHRINCS_OWNER_PREFIX.length).toLowerCase()
-    : undefined;
-  const master = backup
-    ? backup.slice(2 * CORE_SHRINCS_MASTER_OFFSET, 2 * CORE_SHRINCS_MASTER_END)
-    : encoded.toLowerCase();
-  if (
-    !/^[0-9a-f]{128}$/.test(master) ||
-    master.slice(64).match(/../g)!.reverse().join('') !== genesisHash ||
-    (backup &&
-      (!backup.startsWith('5350514b020202') ||
-        ownerBackupChecksum(backup.slice(0, -8)) !== backup.slice(-8)))
-  ) {
-    throw new Error('Invalid Core SHRINCS owner backup');
-  }
-  const initial = await deriveSentryOwnerKey(master, undefined, {
-    scheme: 'shrincs-sha256',
-    crypto: sentryShrincsOwnerCrypto,
-  });
-  initial.secretKey = '';
-  if (
-    backup &&
-    initial.publicKey !== backup.slice(14, 2 * CORE_SHRINCS_MASTER_OFFSET)
-  )
-    throw new Error('Invalid Core SHRINCS owner identity');
-  // Portable v2 records contain no authenticated proof that the initial owner is unopened.
-  return {
-    ...initial,
-    secretKey: master,
-    ownerMaster: true as const,
-    initialOwnerOpened: true as const,
   };
 }
 
@@ -214,9 +187,11 @@ export async function executeSentryCryptoJob<T extends SentryCryptoResult>(
     if (job.type === 'importOwnerMaster') {
       const { scheme, secretKey, genesisHash } = job;
       return complete(
-        scheme === 'shrincs-sha256'
-          ? await importShrincsOwnerMaster(secretKey, genesisHash)
-          : await importOwnerMaster(secretKey, genesisHash)
+        await importOwnerMaster(
+          secretKey,
+          genesisHash,
+          scheme === 'shrincs-sha256'
+        )
       );
     }
     if (job.type === 'verifyFee' || job.type === 'reviewOperation') {

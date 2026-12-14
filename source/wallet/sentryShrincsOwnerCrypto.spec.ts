@@ -3,13 +3,13 @@ import { createHash } from 'node:crypto';
 
 import core from '../../scripts/shrincs-dev/sentry-owner-core-vector.json';
 import vector from '../../scripts/shrincs-dev/sentry-owner-vector.json';
-
-import { exportLocalSentryOwner } from './sentryOwnerCustody';
-import { sentryOwnerSlots } from './sentryOwnerSlots';
 import { SENTRY_NETWORKS } from '../shared/sentryNetworks';
+import { ownerBackupChecksum } from '../shared/sentryOwnerBackup';
 
 import { executeSentryCryptoJob } from './sentryCryptoExecution';
 import type { SentryAuthorityKey } from './sentryKeyVault';
+import { exportLocalSentryOwner } from './sentryOwnerCustody';
+import { sentryOwnerSlots } from './sentryOwnerSlots';
 import {
   sentryOwnerSigningCrypto,
   sentryShrincsOwnerCrypto as owner,
@@ -93,6 +93,31 @@ it('restores the Core backup only as opened and reproduces its owner root and si
   ).rejects.toThrow();
 });
 
+it('validates the rotated address even with a correct transport checksum', async () => {
+  const job = {
+    type: 'importOwnerMaster' as const,
+    scheme: 'shrincs-sha256' as const,
+    genesisHash: SENTRY_NETWORKS.testnet.genesisHash,
+  };
+  const payload =
+    core.backup.slice('syspqkey2:'.length, -8) +
+    core.retiredPathAndChecksum.slice(0, -8);
+  for (const index of [119, 151, 183, 187]) {
+    const bytes = Buffer.from(payload, 'hex');
+    bytes[index] ^= 1;
+    const altered = bytes.toString('hex');
+    await expect(
+      executeSentryCryptoJob(
+        {
+          ...job,
+          secretKey: 'syspqkey2:' + altered + ownerBackupChecksum(altered),
+        },
+        () => undefined
+      )
+    ).rejects.toThrow(/validation/);
+  }
+});
+
 it('signs slot zero exactly once in the owner context for the reserved public key', async () => {
   const authorized = sentryOwnerSigningCrypto(vector.publicKey);
   const proof = await authorized.sign(seed, digest, context);
@@ -105,7 +130,12 @@ it('signs slot zero exactly once in the owner context for the reserved public ke
   ).rejects.toThrow();
 });
 
-it('exports the exact Core backup only after retiring locally owned compact slots', async () => {
+const records = [
+  ['initial', core.backup],
+  ['retired', core.backup.slice(0, -8) + core.retiredPathAndChecksum],
+] as const;
+
+it.each(records)('exports %s after retiring slots', async (_, backup) => {
   const guard = () => undefined;
   const request = {
     vaultId: 'fixture',
@@ -119,7 +149,7 @@ it('exports the exact Core backup only after retiring locally owned compact slot
       {
         type: 'importOwnerMaster',
         scheme: 'shrincs-sha256',
-        secretKey: core.backup,
+        secretKey: backup,
         genesisHash: SENTRY_NETWORKS.testnet.genesisHash,
       },
       guard
@@ -138,7 +168,7 @@ it('exports the exact Core backup only after retiring locally owned compact slot
   await slots.recordSuccessor(core.opening, successor, guard);
   expect(
     await exportLocalSentryOwner(request, executeSentryCryptoJob, load, slots)
-  ).toBe(core.backup);
+  ).toBe(backup);
   expect(await slots.reserve(core.opening, core.opening, guard)).toBe(false);
   expect(await slots.reserve(core.opening, successor, guard)).toBe(false);
   await expect(
