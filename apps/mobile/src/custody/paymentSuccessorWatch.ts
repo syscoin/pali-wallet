@@ -17,7 +17,8 @@ export function paymentSuccessorWatch(
   store: UtxoCompactStore,
   genesis: string,
   descriptor: string,
-  hrp: string
+  hrp: string,
+  purpose: 'wallet' | 'notifications' = 'wallet'
 ) {
   const account = bytesToHex(sha256(utf8ToBytes(genesis + '/' + descriptor)));
   const row = (txid: string, vout: number) =>
@@ -52,7 +53,7 @@ export function paymentSuccessorWatch(
         guard
       );
       guard();
-      return owned.paymentSuccessorAddresses();
+      return owned.paymentSuccessorAddresses({ allowPartial: purpose === 'notifications' });
     },
     track(discover: ReturnType<typeof createOwnedUtxoBlockbookRead>['discoverCompactOutputs']) {
       return (
@@ -63,7 +64,7 @@ export function paymentSuccessorWatch(
           const output = await derive(hex, vout);
           guard();
           if (output) await this.remember(output, guard);
-          else {
+          else if (output === undefined) {
             const txid = Transaction.fromHex(hex).getId();
             await persist(txid, vout, 'unowned', guard);
           }
@@ -91,7 +92,7 @@ export function paymentSuccessorWatch(
       hex: string,
       vout: number,
       guard: Guard
-    ): Promise<VerifiedCompactOutput | undefined> {
+    ): Promise<VerifiedCompactOutput | undefined | null> {
       guard();
       const tx = Transaction.fromHex(hex);
       const txid = tx.getId();
@@ -102,9 +103,11 @@ export function paymentSuccessorWatch(
         return undefined;
       });
       guard();
-      if (value === undefined)
-        throw Error('Refresh SYS change history to verify this output.');
       if (value === 'unowned') return;
+      if (value === undefined) {
+        if (purpose === 'notifications') return null;
+        throw Error('Refresh SYS change history to verify this output.');
+      }
       if (
         typeof value !== 'string' ||
         !/^[a-f0-9]{96}:5220[a-f0-9]{64}$/.test(value)

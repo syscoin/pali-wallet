@@ -167,6 +167,41 @@ it('recovers change through a fully spent parent and rechecks the exact live out
   expect(await signing.observeCompactOutput(child.output)).toBe('unknown');
 });
 
+it('retries an uncached marker without hiding verified addresses or completing a sweep', async () => {
+  const f = fixture('uncached alert'),
+    missed = transaction(8),
+    known = transaction(9);
+  for (const { tx, output } of [missed, known]) {
+    f.detail(tx);
+    f.unspent(output);
+  }
+  f.history.set('/api/v2/xpub/descriptor', [
+    missed.tx.getId(),
+    known.tx.getId(),
+  ]);
+  const read = f.probe();
+  const lookup = async (hex: string) =>
+    hex === known.tx.toHex() ? known.output : null;
+
+  await read.discoverCompactOutputs(lookup);
+  expect(read.paymentSuccessorAddresses({ allowPartial: true })).toEqual([
+    known.output.address,
+  ]);
+  expect(() => read.paymentSuccessorAddresses()).toThrow();
+  expect(() => read.successorBalance()).toThrow();
+  await expect(
+    completePaymentHistoryForSweep(read).discoverCompactOutputs(lookup)
+  ).rejects.toMatchObject({ code: 'PAYMENT_HISTORY_PENDING' });
+
+  const refreshed = f.probe();
+  await refreshed.discoverCompactOutputs(async (hex) =>
+    hex === missed.tx.toHex() ? missed.output : undefined
+  );
+  expect(refreshed.paymentSuccessorAddresses().sort()).toEqual(
+    [missed.output.address, known.output.address].sort()
+  );
+});
+
 it('continues a large restore on the next read and never publishes an incomplete zero balance', async () => {
   const f = fixture('budget');
   const rows = Array.from({ length: 33 }, (_, i) => transaction(i + 1));

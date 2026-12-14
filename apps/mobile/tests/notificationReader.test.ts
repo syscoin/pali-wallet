@@ -36,7 +36,7 @@ test('notification coverage matches the exact registered explorer and explicitly
   assert.deepEqual(notificationCapabilities({ ...scope(), network: getUtxoNetwork('bitcoin') }), { transactions: true, guardian: false });
 });
 
-test('P2MR alerts restore public windows and read successor-only payments without writing to the watch store', async t => {
+test('P2MR alerts keep direct payments before change discovery and include verified successors after refresh', async t => {
   const network = getUtxoNetwork('syscoin');
   const identifier = `p2mrw1:${network.genesisHash}:0:0:${'11'.repeat(32)}:${'22'.repeat(32)}`;
   const { address } = parseUtxoPublicIdentifier(identifier, network);
@@ -61,8 +61,9 @@ test('P2MR alerts restore public windows and read successor-only payments withou
   const parent = new Transaction();
   parent.version = 2;
   parent.addInput(Buffer.alloc(32, 1), 0);
+  parent.addOutput(Buffer.from('5220' + '33'.repeat(32), 'hex'), 50n);
   parent.addOutput(Buffer.from(script, 'hex'), 50n);
-  parent.addOutput(paymentSuccessorScript(0, '77'.repeat(16)), 0n);
+  parent.addOutput(paymentSuccessorScript(1, '77'.repeat(16)), 0n);
   const records = new Map<string, string>();
   const store: UtxoCompactStore = { async update(key, decide) {
     const next = decide(records.get(key));
@@ -71,9 +72,8 @@ test('P2MR alerts restore public windows and read successor-only payments withou
     records.set(key, next);
     return true;
   } };
-  await paymentSuccessorWatch(store, network.genesisHash, identifier, network.addressNetwork.bech32)
-    .remember({ genesisHash: network.genesisHash, txid: parent.getId(), vout: 0, publicKey: '66'.repeat(48), script }, () => {});
-  const calls: string[] = [], txid = 'ab'.repeat(32), refund = 'ba'.repeat(32), tip = 'cd'.repeat(32);
+  const watch = paymentSuccessorWatch(store, network.genesisHash, identifier, network.addressNetwork.bech32);
+  const calls: string[] = [], txid = parent.getId(), refund = 'ba'.repeat(32), tip = 'cd'.repeat(32);
   t.mock.method(globalThis, 'fetch', async (url: string) => {
     const { pathname: path, searchParams } = new URL(url);
     const reply = (body: unknown) => Object.defineProperty(Response.json(body), 'url', { value: url });
@@ -94,13 +94,21 @@ test('P2MR alerts restore public windows and read successor-only payments withou
     calls.push(descriptor);
     const transactions = descriptor === identifier ? [] : [{ txid: descriptor === change ? refund : txid,
       blockHeight: 200, blockHash: tip, confirmations: 1, blockTime: 1700000000,
-      addressValueIn: '0', addressValueOut: '50', valueIn: '51', value: '50', fees: '1' }];
+      addressValueIn: '0', addressValueOut: '50', valueIn: '101', value: '100', fees: '1' }];
     return reply({ address: descriptor, txs: transactions.length, unconfirmedTxs: 0, page: 1,
       totalPages: 1, itemsOnPage: 20, transactions });
   });
-  const result = await createNotificationReader(store)(saved, null, new AbortController().signal, () => {});
+  const read = () => createNotificationReader(store)(saved, null, new AbortController().signal, () => {});
+  const direct = await read();
+  assert.deepEqual(calls, [identifier, page]);
+  assert.deepEqual(direct.transactions.map(row => 'txid' in row && row.txid), [txid]);
+  assert.equal(records.size, 0);
+  await assert.rejects(watch.lookup(parent.toHex(), 1, () => {}), /Refresh SYS change history/);
+  calls.length = 0;
+  await watch.remember({ genesisHash: network.genesisHash, txid: parent.getId(), vout: 1, publicKey: '66'.repeat(48), script }, () => {});
+  const result = await read();
   assert.deepEqual(calls, [identifier, page, change]);
-  assert.deepEqual(result.transactions.map(row => 'txid' in row && row.txid).sort(), [txid, refund]);
+  assert.deepEqual(result.transactions.map(row => 'txid' in row && row.txid).sort(), [txid, refund].sort());
 });
 
 test('a network without transaction coverage cannot turn a resolved absent guardian read into success', async t => {

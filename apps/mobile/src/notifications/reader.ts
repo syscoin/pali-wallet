@@ -62,7 +62,7 @@ export function createNotificationReader(watchStore = nativePaymentWatchStore) {
           const paymentNetwork = p2mrPaymentNetwork(network);
           if (paymentNetwork !== 'mainnet' && paymentNetwork !== 'testnet') return [];
           const xpub = scope.identifier!;
-          const watch = paymentSuccessorWatch(watchStore, network.genesisHash, xpub, network.addressNetwork.bech32);
+          const watch = paymentSuccessorWatch(watchStore, network.genesisHash, xpub, network.addressNetwork.bech32, 'notifications');
           const owned = createOwnedUtxoBlockbookRead({ kind: 'wallet', url: network.endpoint, xpub, address: scope.accountAddress,
             paymentNetwork }, request, check, (url, init) => {
               if (typeof url !== 'string' || !init) throw new Error('Invalid native Blockbook request');

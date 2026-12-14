@@ -354,7 +354,8 @@ export function createOwnedUtxoBlockbookRead(
         return 'unknown' as const;
       }
     },
-    paymentSuccessorAddresses: () => compact?.paymentSuccessorAddresses() ?? [],
+    paymentSuccessorAddresses: (options?: { allowPartial?: boolean }) =>
+      compact?.paymentSuccessorAddresses(options) ?? [],
     paymentSuccessors: () => compact?.paymentSuccessors() ?? [],
     compactDiscoveryPending: () => compact?.compactDiscoveryPending() ?? false,
     canContinueCompactSweep: () => compact?.canContinueCompactSweep() ?? false,

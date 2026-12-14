@@ -18,10 +18,11 @@ export type VerifiedCompactOutput = UtxoCompactOutput &
 type Proof = Readonly<{ hex: string; vout: number }>;
 type Funding = Proof &
   Readonly<{ confirmations: number; origin?: Proof; txid: string }>;
+// Undefined means a verified non-match. Null defers a public watch lookup until the wallet can derive it.
 type Derive = (
   hex: string,
   vout: number
-) => Promise<VerifiedCompactOutput | undefined>;
+) => Promise<VerifiedCompactOutput | undefined | null>;
 type JsonRead = (path: string) => Promise<any>;
 type Point = Readonly<{ txid: string; vout: number }>;
 const id = /^[a-f0-9]{64}$/;
@@ -460,7 +461,7 @@ export function createCompactDiscovery(
   ) {
     const found = await derive(hex, vout);
     check();
-    if (!found) return;
+    if (!found) return found;
     validate(found);
     if (
       found.origin ||
@@ -476,8 +477,8 @@ export function createCompactDiscovery(
   }
 
   return {
-    paymentSuccessorAddresses() {
-      if (!complete) throw recoveryPending();
+    paymentSuccessorAddresses({ allowPartial = false } = {}) {
+      if (!complete && !allowPartial) throw recoveryPending();
       return [
         ...new Set(
           Array.from(index.found.values(), (output) => output.address)
@@ -754,6 +755,8 @@ export function createCompactDiscovery(
                   derive,
                   check
                 );
+                // A cache miss cannot advance the cursor or become a negative checkpoint.
+                if (found === null) continue;
                 if (found) {
                   const path = '/api/v2/address/' + found.address;
                   paths.add(path);
