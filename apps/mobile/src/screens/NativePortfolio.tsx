@@ -138,18 +138,19 @@ function NativePortfolioContent({ issueReceivingAddress, getP2MRPaymentActive, n
   const scope = account ? scopeOf(account) : null;
   const paymentChain = p2mrAddressChain(account?.address);
   const publication = useNativeP2MRPublication(account?.address, JSON.stringify([scope, receiveScope, nativeDetail]), getP2MRPaymentActive);
-  const canReceive = !!account && publication.canShow(account.address) && (!utxo || canUseUtxoCustodyAddress(account.address, utxo));
-  const receiving = canReceive && receiveScope === scope && (!backupRequired || acknowledgedReceiveScope?.scope === scope && acknowledgedReceiveScope.model === model);
+  const eligible = !!account && (!utxo || canUseUtxoCustodyAddress(account.address, utxo));
+  const canReceive = eligible && publication.canShow(account.address);
+  const receiveSession = eligible && receiveScope === scope && (!backupRequired || acknowledgedReceiveScope?.scope === scope && acknowledgedReceiveScope.model === model);
   type Issuance = Readonly<{scope: string; issue: NonNullable<typeof issueReceivingAddress>}>;
   const [lastIssuance, setIssuance] = useState<Issuance | null>(null);
-  const activeIssue = receiving && scope ? issueReceivingAddress : undefined;
-  if (activeIssue && scope) {
-    if (lastIssuance?.scope !== scope || lastIssuance.issue !== activeIssue)
-      setIssuance({scope, issue: activeIssue});
-  } else if (lastIssuance !== null) {
-    setIssuance(null);
+  const activeIssue = receiveSession && scope ? issueReceivingAddress : undefined;
+  if (lastIssuance?.scope !== scope || lastIssuance.issue !== activeIssue) {
+    if (activeIssue && scope && canReceive) setIssuance({scope, issue: activeIssue});
+    else if (lastIssuance) setIssuance(null);
   }
   const issuance = lastIssuance;
+  // Live activation checks hide the address without ending Receive or consuming another HD child.
+  const receiving = receiveSession && (canReceive || !!issuance);
   const [issued, setIssued] = useState<{issuance: Issuance; address?: string; failed?: true}>();
   useLayoutEffect(() => {
     if (!issuance) return;
@@ -163,7 +164,7 @@ function NativePortfolioContent({ issueReceivingAddress, getP2MRPaymentActive, n
     return () => cancellation.abort();
   }, [issuance]);
   const currentIssuance = issuance && issued?.issuance === issuance ? issued : undefined;
-  const displayedAddress = issuance ? currentIssuance?.address : account?.address;
+  const displayedAddress = !canReceive ? undefined : activeIssue ? currentIssuance?.address : account?.address;
   const warning = receiveWarning?.scope === scope && receiveWarning.model === model ? receiveWarning : null;
   useLayoutEffect(() => {
     if (!warning) return;

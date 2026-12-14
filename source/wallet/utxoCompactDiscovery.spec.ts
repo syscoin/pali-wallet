@@ -61,14 +61,14 @@ function fixture(name: string) {
       unconfirmedTxs: 0,
     };
   });
-  const probe = () =>
+  const probe = (paths = ['descriptor'], tip = { height: 15, hash }) =>
     createCompactDiscovery(
       genesis,
       'tsys',
-      () => ['descriptor'],
+      () => paths,
       read,
       guard,
-      async () => (active ? { height: 15, hash } : undefined),
+      async () => (active ? tip : undefined),
       name
     );
   const detail = (tx: Transaction) =>
@@ -266,6 +266,60 @@ it('continues a large restore on the next read and never publishes an incomplete
     confirmedUnits: '50',
     pendingDeltaUnits: '-50',
   });
+});
+
+it('rechecks completed windows at a new tip before MAX without replaying verified history', async () => {
+  const f = fixture('advance-during-restore');
+  const paths = ['first', 'second'];
+  const older = Array.from({ length: 33 }, (_, i) => transaction(i + 1));
+  for (const { tx } of older) f.detail(tx);
+  f.history.set(
+    '/api/v2/xpub/second',
+    older.map(({ output }) => output.txid)
+  );
+  const incoming = transaction(85);
+  const derive = jest.fn(async (hex: string) =>
+    hex === incoming.tx.toHex() ? incoming.output : undefined
+  );
+  const first = f.probe(paths);
+  await first.discoverCompactOutputs(derive);
+  expect(first.compactDiscoveryPending()).toBe(true);
+  expect(derive).toHaveBeenCalledTimes(32);
+
+  f.detail(incoming.tx);
+  f.history.set('/api/v2/xpub/first', [incoming.output.txid]);
+  f.unspent(incoming.output);
+  const second = f.probe(paths, { height: 16, hash: 'cd'.repeat(32) });
+  expect(
+    await completePaymentHistoryForSweep(second).discoverCompactOutputs(derive)
+  ).toHaveLength(1);
+  expect(second.successorBalance().confirmedUnits).toBe('50');
+  expect(derive).toHaveBeenCalledTimes(34);
+});
+
+it('keeps reaching new windows across tip advances but only completes at one tip', async () => {
+  const f = fixture('advancing-many-pages');
+  const paths = Array.from({ length: 130 }, (_, i) => 'page-' + i);
+  let tip = { height: 15, hash };
+
+  const row = transaction(85);
+  f.detail(row.tx);
+  f.history.set('/api/v2/xpub/page-129', [row.output.txid]);
+  f.unspent(row.output);
+  const derive = async () => row.output;
+  for (let i = 0; i < 3; ++i) {
+    f.setHash(tip.hash);
+    tip = { height: 16 + i, hash: String(10 + i).repeat(32) };
+    const read = f.probe(paths, tip);
+    const outputs = await read.discoverCompactOutputs(derive);
+    expect(outputs).toHaveLength(i === 2 ? 1 : 0);
+    expect(read.compactDiscoveryPending()).toBe(true);
+  }
+  const sweep = f.probe(paths, tip);
+  expect(
+    await completePaymentHistoryForSweep(sweep).discoverCompactOutputs(derive)
+  ).toHaveLength(1);
+  expect(sweep.successorBalance().confirmedUnits).toBe('50');
 });
 
 it('eventually scans every authorized descriptor when there are more than 64 history paths', async () => {

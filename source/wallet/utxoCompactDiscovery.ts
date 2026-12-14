@@ -620,6 +620,13 @@ export function createCompactDiscovery(
           check();
           if (previous?.blockHash !== index.tip.hash) {
             resetProgress();
+          } else if (index.checked.size) {
+            // Verified transactions survive a tip advance, but a completed
+            // window may now contain new change. Keep visits for ordering only.
+            for (const path of index.checked)
+              index.savedVisits.add(checkpointHash(path));
+            index.checked.clear();
+            index.resumed = true;
           }
         }
         index.tip = tip;
@@ -658,8 +665,8 @@ export function createCompactDiscovery(
           ])
         );
         for (const path of addresses.keys()) paths.add(path);
-        // A cold restart must check page heads again even when a saved cursor is
-        // complete. Prioritize unfinished paths so a worker budget cannot starve them.
+        // Recheck saved heads after restart or tip advance. Rotate through
+        // unfinished paths first so repeated advances cannot starve later pages.
         const unfinished: string[] = [],
           earlier: string[] = [];
         for (const path of paths) {
@@ -668,6 +675,7 @@ export function createCompactDiscovery(
             : unfinished
           ).push(path);
         }
+        if (!unfinished.length) index.savedVisits.clear();
         const previouslyChecked = index.checked.size;
         const ordered = new Set([...unfinished, ...earlier]);
         const visited = (txid: string) =>
@@ -809,10 +817,10 @@ export function createCompactDiscovery(
           index.savedVisits.clear();
         }
         const outputs = await refreshOutputs(check);
-        // A cold worker can finish rechecking positive parents and heads in a
-        // further slices within the caller's MAX time budget.
+        // A resumed scan can recheck parents and page heads in further
+        // slices within the caller's MAX time budget.
         continueSweep =
-          !complete &&
+          !passFinished &&
           index.resumed === true &&
           (replayed > 0 ||
             index.checked.size > previouslyChecked ||

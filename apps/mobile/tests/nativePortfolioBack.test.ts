@@ -63,6 +63,7 @@ function fixture(overview: boolean, receiveEntry?: 'detail' | 'continuation', un
   };
   const network = getNativeNetwork('syscoin-nevm'), address = '0x' + '11'.repeat(20);
   let account = { address, network: network.id, revision: 1 };
+  let payment: { getP2MRPaymentActive(): Promise<boolean>; issueReceivingAddress(): Promise<string> } | undefined;
   let source = { getSnapshot: () => ({ phase: 'ready', backup: receiveEntry || unbacked ? 'unconfirmed' : 'confirmed', revision: account.revision, account }),
     getCatalogue: () => ({ active: { accountId: 'hd:60:0', networkId: account.network }, networks: [network] }), subscribe: () => () => {} };
   const choice = { networkName: network.name, symbol: network.symbol,
@@ -93,7 +94,7 @@ function fixture(overview: boolean, receiveEntry?: 'detail' | 'continuation', un
     const module = { exports: {} as Record<string, any> };
     runInNewContext(ts.transpileModule(source, { compilerOptions: {
       module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React, esModuleInterop: true,
-    } }).outputText, { module, exports: module.exports, require(name: string) { const walletUi = walletUiFixture(name, imports); if (walletUi) return walletUi;
+    } }).outputText, { module, exports: module.exports, AbortController, require(name: string) { const walletUi = walletUiFixture(name, imports); if (walletUi) return walletUi;
       assert(Object.hasOwn(imports, name), `Missing ${file} port: ${name}`); return imports[name];
     } });
     return module.exports;
@@ -109,16 +110,16 @@ function fixture(overview: boolean, receiveEntry?: 'detail' | 'continuation', un
       react.createElement('Button', { title: 'Open token', onPress: () => { props.onNavigation?.(); setSelected(true); } }));
   }
   const { NativePortfolio } = load('NativePortfolio', { ...common,
-    'expo-clipboard': { async setStringAsync(value: string) { copied.push(value); return true; } }, 'react-native-qrcode-svg': { default: 'QRCode' }, './CopyableAddress': { CopyableAddress: 'CopyableAddress' },
-    '../custody/testnetFaucet': { getTestnetFaucet: () => null }, '../core/utxoAddresses': {},
+    'expo-clipboard': { async setStringAsync(value: string) { copied.push(value); return true; } }, 'react-native-qrcode-svg': { __esModule: true, default: 'QRCode' }, './CopyableAddress': { CopyableAddress: 'CopyableAddress' },
+    '../custody/testnetFaucet': { getTestnetFaucet: () => null }, '../core/utxoAddresses': { canUseUtxoCustodyAddress: () => true },
     '../platformRpc': {}, '../platform/http': {}, '../portfolio/useNativeCoinQuote': { useNativeCoinQuote: () => ({ supported: false }) },
     '../portfolio/nativePortfolio': { NativePortfolioController: class {
       subscribe = () => () => {}; getSnapshot = () => ({ status: 'available', account, units: '1000000000000000000', updatedAt: 1 });
-      connect = () => () => {}; getUtxoNetwork = () => undefined; getNetworkRegistration = (id: string) => getNativeNetwork(id); isCurrent = () => currentAccount;
+      connect = () => () => {}; getUtxoNetwork = () => payment && { name: 'Syscoin', symbol: 'SYS', chainId: 57, decimals: 8 }; getNetworkRegistration = (id: string) => getNativeNetwork(id); isCurrent = () => currentAccount;
       async refresh() { balanceRefreshes++; }
     } }, './NativeTokens': { NativeTokens: TokenFixture }, './PortfolioQuote': { PortfolioQuote: 'PortfolioQuote' },
     '../portfolio/AssetMarketCard': { AssetMarketCard: 'AssetMarketCard' }, './TestnetFaucetCard': {},
-    '../../../../source/shared/sptInventory': {}, './NativeSptAssets': {},
+    '../../../../source/shared/sptInventory': { supportsSptUtxoChain: () => false }, './NativeSptAssets': {},
   });
   const { NativeAccountOverview, NativePortfolioRoute } = load('NativeAccountOverview', { ...common,
     '../portfolio/accountPortfolio': {}, '../../../../source/shared/erc20': {}, './NativePortfolio': { NativePortfolio },
@@ -131,7 +132,7 @@ function fixture(overview: boolean, receiveEntry?: 'detail' | 'continuation', un
   let continuation = receiveEntry === 'continuation' ? { account, backupAcknowledged: receiveAcknowledged } : undefined;
   function Root() {
     shell = useRealShell(scope(), scope, exit, onNavigation);
-    const portfolio = { source, reader, tokenView, onReceiveWarningChange, accountLabel: 'Account 1', onExit: exit, onLock() {}, onViewRecovery() { backups++; },
+    const portfolio = { ...payment, source, reader, tokenView, onReceiveWarningChange, accountLabel: 'Account 1', onExit: exit, onLock() {}, onViewRecovery() { backups++; },
       onReceiveIntentConsumed() { consumed++; if (detail) detail = { ...detail, receive: false }; continuation = undefined; dirty = true; },
       initialReceive: continuation, onSend, navigation: shell.navigation, async onRefreshSmartAccount() { metadataRefreshes++; } };
     if (receiveEntry) return react.createElement(NativePortfolioRoute, { ...portfolio, overview: overview || receiveEntry === 'detail' ? controller : undefined,
@@ -172,6 +173,10 @@ function fixture(overview: boolean, receiveEntry?: 'detail' | 'continuation', un
     throw Error('Portfolio layout did not settle');
   };
   return { render, copied, warningChanges, retireAccount() { currentAccount = false; },
+    selectPayment(ports: NonNullable<typeof payment>) {
+      account = { address: 'sys1zroot', network: 'syscoin', revision: account.revision + 1 };
+      payment = ports;
+    },
     publishRevision() { account = { ...account, revision: account.revision + 1 }; },
     changeAccount() { account = { ...account, address: '0x' + '22'.repeat(20), revision: account.revision + 1 }; },
     changeNetwork() { account = { ...account, network: 'rollux', revision: account.revision + 1 }; },
@@ -246,6 +251,49 @@ for (const change of ['changeAccount', 'changeNetwork', 'replaceSource'] as cons
       f.restoreAccount();
       assert(!elements(f.render()).some(value => value.type === 'AssetMarketCard'), 'returning to the old account does not revive retired navigation');
     }
+  } finally { f.close(); }
+});
+
+test('SYS Receive holds a single address through publication checks and retires it on Back', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const f = fixture(false);
+  let active = true, reservations = 0;
+  f.selectPayment({
+    async getP2MRPaymentActive() { return active; },
+    async issueReceivingAddress() { return 'sys1zchild' + ++reservations; },
+  });
+  const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+  const view = (id: string) => elements(f.render()).find(value => value.props.testID === id);
+  const qr = () => elements(f.render()).find(value => value.type === 'QRCode')?.props.value;
+  const open = async () => {
+    f.render(); await flush();
+    view('native-portfolio-receive')!.props.onPress();
+    f.render(); await flush(); f.render(); await flush();
+  };
+  try {
+    await open();
+    assert.equal(qr(), 'sys1zchild1');
+    for (const status of [true, false, true]) {
+      active = status;
+      t.mock.timers.tick(15_000);
+      assert.equal(view('native-receive-qr'), undefined);
+      assert.equal(view('native-receive-address'), undefined);
+      assert.equal(view('native-receive-copy')?.props.disabled, true);
+      await flush(); f.render(); await flush();
+      assert.equal(reservations, 1);
+      assert.equal(qr(), active ? 'sys1zchild1' : undefined);
+      assert.equal(view('native-receive-copy')?.props.disabled, !active);
+      assert.equal(view('native-receive-share')?.props.disabled, !active);
+    }
+    await view('native-receive-copy')!.props.onPress();
+    assert.deepEqual(f.copied, ['sys1zchild1']);
+    t.mock.timers.tick(15_000);
+    f.render(); f.back(); f.render(); await flush();
+    assert.equal(view('native-receive-qr'), undefined);
+    assert.equal(f.exits, 0);
+    await open();
+    assert.equal(qr(), 'sys1zchild2');
+    assert.equal(reservations, 2);
   } finally { f.close(); }
 });
 
