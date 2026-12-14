@@ -51,7 +51,11 @@ type HistoryIndex = {
   settled: Set<string>;
   tip?: { hash: string; height: number };
 };
-const indexes = new Map<string, HistoryIndex>();
+export function createCompactHistoryCache(limit: number) {
+  const indexes = new Map<string, HistoryIndex>();
+  return (key: string) => historyIndex(indexes, limit, key);
+}
+const walletHistory = createCompactHistoryCache(8);
 class HistoryUnavailable extends Error {}
 const recoveryPending = () =>
   Object.assign(Error('Checking SYS change history. Refresh to continue.'), {
@@ -63,7 +67,11 @@ function remember(ids: Set<string>, txid: string) {
   if (ids.size > 16384) ids.delete(ids.values().next().value!);
 }
 
-function historyIndex(key: string) {
+function historyIndex(
+  indexes: Map<string, HistoryIndex>,
+  limit: number,
+  key: string
+) {
   const index = indexes.get(key) ?? {
     seen: new Set<string>(),
     deferred: new Set<string>(),
@@ -77,7 +85,7 @@ function historyIndex(key: string) {
   };
   indexes.delete(key);
   indexes.set(key, index);
-  if (indexes.size > 8) indexes.delete(indexes.keys().next().value!);
+  if (indexes.size > limit) indexes.delete(indexes.keys().next().value!);
   return index as HistoryIndex;
 }
 
@@ -142,13 +150,14 @@ export function createCompactDiscovery(
   assertCurrent: () => void,
   checkedTip: () => Promise<{ hash: string; height: number } | undefined>,
   scopeKey: string,
-  checkpoint?: CompactHistoryCheckpointStore
+  checkpoint?: CompactHistoryCheckpointStore,
+  history = walletHistory
 ) {
   const scope = checkpointHash(
     JSON.stringify(['sys-payment-history-v1', genesis, hrp, scopeKey])
   );
   // An ephemeral reader must not advance the durable reader before it loads its wallet's checkpoint.
-  const index = historyIndex(
+  const index = history(
     JSON.stringify([
       scope,
       checkpoint ? checkpoint.walletInstance ?? 'durable' : null,

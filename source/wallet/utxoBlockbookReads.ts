@@ -23,6 +23,7 @@ import {
 } from './shrincsActivation.ts';
 import {
   createCompactDiscovery,
+  type createCompactHistoryCache,
   type VerifiedCompactOutput,
   type CompactHistoryCheckpointStore,
 } from './utxoCompactDiscovery.ts';
@@ -34,6 +35,7 @@ export type UtxoBlockbookReadScope =
   | Readonly<{ assetGuid: string; kind: 'asset'; url: string }>
   | Readonly<{
       address: string;
+      compactHistoryCache?: ReturnType<typeof createCompactHistoryCache>;
       compactHistoryCheckpoint?: CompactHistoryCheckpointStore;
       kind: 'wallet';
       paymentNetwork?: SentryNetwork;
@@ -298,16 +300,14 @@ export function createOwnedUtxoBlockbookRead(
     allowed.add(funding);
     allowed.add('/api/v2/xpub/' + encoded + '?tokens=used&details=tokens');
   }
-  if (scope.kind === 'wallet' && scope.xpub.startsWith('p2mrw1:'))
+  if (wallet && scope.xpub.startsWith('p2mrw1:'))
     authorizeP2MRWatchPage(scope.xpub);
   const network =
-    scope.kind === 'wallet' &&
-    scope.paymentNetwork &&
-    scope.paymentNetwork !== 'regtest'
+    wallet && scope.paymentNetwork && scope.paymentNetwork !== 'regtest'
       ? SENTRY_NETWORKS[scope.paymentNetwork]
       : undefined;
   const compact =
-    network && paymentPages.size
+    wallet && network && paymentPages.size
       ? createCompactDiscovery(
           network.genesisHash,
           network.encoding.bech32Hrp,
@@ -325,12 +325,9 @@ export function createOwnedUtxoBlockbookRead(
               status && { height: status.blocks, hash: status.bestBlockHash }
             );
           },
-          JSON.stringify([
-            base,
-            network.genesisHash,
-            scope.kind === 'wallet' && scope.xpub,
-          ]),
-          scope.kind === 'wallet' ? scope.compactHistoryCheckpoint : undefined
+          JSON.stringify([base, network.genesisHash, scope.xpub]),
+          scope.compactHistoryCheckpoint,
+          scope.compactHistoryCache
         )
       : undefined;
   let quotedFunding: ReadonlyMap<string, unknown> | undefined;

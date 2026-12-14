@@ -42,7 +42,7 @@ jobs:
 
       - name: Install dependencies
         if: steps.release_guard.outputs.should_release == 'true'
-        run: yarn install
+        run: yarn install --frozen-lockfile
 
       - name: Set TARGET_BROWSER environment variable
         if: steps.release_guard.outputs.should_release == 'true'

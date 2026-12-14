@@ -4,6 +4,7 @@ import { toUtf8Bytes } from 'ethers/utils';
 import { activityNotificationScopeKey, decodeActivityNotificationBaseline, type ActivityNotificationBaseline, type ActivityNotificationScope } from '../../../../source/shared/activityNotifications.ts';
 import { p2mrPaymentNetwork } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { createOwnedUtxoBlockbookRead } from '../../../../source/wallet/utxoBlockbookReads.ts';
+import { createCompactHistoryCache } from '../../../../source/wallet/utxoCompactDiscovery.ts';
 import { nativePaymentWatchStore } from '../custody/nativeCompactStore.ts';
 import { paymentSuccessorWatch } from '../custody/paymentSuccessorWatch.ts';
 import { createRpcReadCapabilitiesOwner } from '../../../../source/shared/rpcReadCapabilities.ts';
@@ -16,6 +17,7 @@ import { projectUtxoRegistration, type UtxoRegistration } from '../core/utxoNetw
 import { EvmTransferReadRpc } from '../custody/evmTransferReadRpc.ts';
 import { snapshotNativeNetwork, type NativeNetworkRegistration } from '../custody/networkContext.ts';
 import { walletFetch } from '../platform/http';
+import { NOTIFICATION_LIMITS } from './coordinator.ts';
 import type { NativeNotificationScope } from './types.ts';
 
 export function isEvmScope(scope: NativeNotificationScope): scope is NativeNotificationScope & { network: NativeNetworkRegistration } {
@@ -49,6 +51,8 @@ export function notificationFactScope(scope: NativeNotificationScope): ActivityN
 }
 /** Reuses the wallet's existing bounded explorer, Blockbook and guardian RPC readers. */
 export function createNotificationReader(watchStore = nativePaymentWatchStore) {
+  // Each enrollment must retain its cursor until the next polling rotation.
+  const compactHistoryCache = createCompactHistoryCache(NOTIFICATION_LIMITS.scopes);
   const capabilities = createRpcReadCapabilitiesOwner();
   const explorer = new ActivityExplorerReader(walletFetch);
   const utxo = createUtxoActivityReader({ fetch: walletFetch, timeoutMs: 10000 });
@@ -64,7 +68,7 @@ export function createNotificationReader(watchStore = nativePaymentWatchStore) {
           const xpub = scope.identifier!;
           const watch = paymentSuccessorWatch(watchStore, network.genesisHash, xpub, network.addressNetwork.bech32, 'notifications');
           const owned = createOwnedUtxoBlockbookRead({ kind: 'wallet', url: network.endpoint, xpub, address: scope.accountAddress,
-            paymentNetwork }, request, check, (url, init) => {
+            paymentNetwork, compactHistoryCache }, request, check, (url, init) => {
               if (typeof url !== 'string' || !init) throw new Error('Invalid native Blockbook request');
               return walletFetch(url, init);
             });

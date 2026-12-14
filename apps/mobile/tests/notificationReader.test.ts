@@ -13,7 +13,7 @@ import { getUtxoNetwork, utxoRegistrationData } from '../src/core/utxoNetworks.t
 import { parseUtxoPublicIdentifier } from '../src/core/utxoIdentifier.ts';
 import { createGuardianRecoveryFixture, GUARDIAN_FIXTURE_ACCOUNT } from './native-watch-ui/guardianRecoveryFixture.ts';
 import { GUARDIAN_FIXTURE_RUNTIME } from './guardianRecoveryRuntime.ts';
-import { NativeNotificationCoordinator, emptyNotificationDocument } from '../src/notifications/coordinator.ts';
+import { NativeNotificationCoordinator, NOTIFICATION_LIMITS, emptyNotificationDocument } from '../src/notifications/coordinator.ts';
 
 // Node selects the web test adapter; Metro retains its native platform resolution.
 const readerUrl = new URL('../src/notifications/reader.ts', import.meta.url).href;
@@ -220,13 +220,14 @@ test('P2MR alerts keep direct payments before change discovery and include verif
       return reply({ address: descriptor, txs: txids.length, unconfirmedTxs: 0, page: 1, totalPages: 1, txids });
     }
     calls.push(descriptor);
-    const transactions = descriptor === identifier ? [] : [{ txid: descriptor === change ? refund : txid,
+    const transactions = descriptor !== page && descriptor !== change ? [] : [{ txid: descriptor === change ? refund : txid,
       blockHeight: 200, blockHash: tip, confirmations: 1, blockTime: 1700000000,
       addressValueIn: '0', addressValueOut: '50', valueIn: '101', value: '100', fees: '1' }];
     return reply({ address: descriptor, txs: transactions.length, unconfirmedTxs: 0, page: 1,
       totalPages: 1, itemsOnPage: 20, transactions });
   });
-  const read = () => createNotificationReader(store)(saved, null, new AbortController().signal, () => {});
+  const reader = createNotificationReader(store);
+  const read = (current = saved) => reader(current, null, new AbortController().signal, () => {});
   const locked: UtxoCompactStore = { async update() { throw Error('Watch store unavailable'); } };
   const cold = await createNotificationReader(locked)(saved, null, new AbortController().signal, () => {});
   assert.deepEqual(calls, [identifier, page]);
@@ -249,10 +250,21 @@ test('P2MR alerts keep direct payments before change discovery and include verif
   }
   assert.deepEqual((await read()).transactions.map(row => 'txid' in row && row.txid), [txid]);
   assert.deepEqual(calls, [identifier, page]);
+  // A full polling rotation visits every other enrollment before this one resumes.
+  for (let i = 1; i < NOTIFICATION_LIMITS.scopes; i++) {
+    const other = identifier.replace('11'.repeat(32), i.toString(16).padStart(64, '0'));
+    const accountAddress = parseUtxoPublicIdentifier(other, network).address;
+    const otherScope = normalizeNotificationScope({ ...enrollment, id: 'scope:' + i, accountId: 'hd:57:' + i, identifier: other, accountAddress });
+    assert.deepEqual((await read(otherScope)).transactions, []);
+  }
   calls.length = 0;
   const result = await read();
   assert.deepEqual(calls, [identifier, page, change]);
   assert.deepEqual(result.transactions.map(row => 'txid' in row && row.txid).sort(), [txid, refund].sort());
+  calls.length = 0;
+  const independent = await createNotificationReader(locked)(saved, null, new AbortController().signal, () => {});
+  assert.deepEqual(calls, [identifier, page]);
+  assert.deepEqual(independent.transactions.map(row => 'txid' in row && row.txid), [txid]);
 });
 
 test('a network without transaction coverage cannot turn a resolved absent guardian read into success', async t => {
