@@ -42,7 +42,11 @@ export async function createLocalSentryOwner(
     destination.assertCurrent();
     // Saving first makes an interrupted creation recover as a stateless key.
     try {
-      await slots.enroll(key.publicKey, destination.assertCurrent);
+      await slots.enroll(
+        key.publicKey,
+        { vaultId: destination.vaultId, id: summary!.id },
+        destination.assertCurrent
+      );
     } catch {
       destination.assertCurrent();
     }

@@ -235,6 +235,30 @@ async function fixture(hooks?: { before?: SqlHook; after?: SqlHook }) {
   };
 }
 
+test('a SHRINCS owner path upgrades one encrypted record and survives a SQLite reopen', async () => {
+  const f = await fixture();
+  try {
+    const { args, vault } = await f.bind('testnet');
+    const master = {
+      role: 'owner' as const, scheme: 'shrincs-sha256' as const, ownerMaster: true as const,
+      publicKey: 'ab'.repeat(48), secretKey: marker,
+    };
+    const [before] = await vault.saveSentryKeys({ ...args, entries: [{ label: 'Master', key: master }] });
+    const ownerBackupPath = 'ba'.repeat(100);
+    const [after] = await vault.saveSentryKeys({ ...args,
+      entries: [{ label: 'Retired', key: { ...master, initialOwnerOpened: true, ownerBackupPath } }],
+    });
+    assert.deepEqual(after, before);
+    assert(!f.raw('testnet')!.includes(ownerBackupPath));
+    await f.reopen();
+    const reopened = await f.bind('testnet');
+    assert.deepEqual(await reopened.vault.listSentryKeys(args.vaultId, 'testnet'), [before]);
+    assert.deepEqual(await reopened.vault.loadSentryKey({ ...reopened.args, id: before!.id }), { ...master, ownerBackupPath });
+  } finally {
+    await f.close();
+  }
+});
+
 for (const master of [false, true]) test(`reopens 100 maximum-size encrypted ${master ? 'owner masters' : 'operator keys'}`, async () => {
   const material = (index: number) => master
     ? { ...key(index), role: 'owner' as const, ownerMaster: true as const }

@@ -1,4 +1,6 @@
-import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
+import { sha256 } from '@noble/hashes/sha256';
+import { sha384 } from '@noble/hashes/sha512';
+import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
 
 import type { RunSentryCrypto } from './sentryCryptoJobs.ts';
 import type { SentryAuthorityKey } from './sentryKeyVault.ts';
@@ -55,6 +57,22 @@ function checked(pub: string) {
   return pub;
 }
 
+type Creator = { id: string; vaultId: string };
+
+export const ownerSlotCreator = (rootPublicIdentity: string, id: string) => ({
+  vaultId: bytesToHex(sha256(utf8ToBytes(rootPublicIdentity))),
+  id,
+});
+
+// A 48-byte local record fits both native journals. Scope the grant, never
+// the row: all vaults must still agree when a physical leaf has been used.
+function grant(generation: string, { vaultId, id }: Creator) {
+  if (!vaultId || !id) throw new Error('Missing Sentry owner identity');
+  return bytesToHex(
+    sha384(utf8ToBytes(JSON.stringify([generation, vaultId, id])))
+  );
+}
+
 export function sentryOwnerSlots(store: UtxoCompactStore) {
   const update = async (
     row: string,
@@ -69,57 +87,67 @@ export function sentryOwnerSlots(store: UtxoCompactStore) {
     guard();
     return changed;
   };
-  // Import/export invalidates every existing child at once. Only a newly
-  // generated local successor can record the replacement binding.
-  const binding = async (master: string, guard: Guard) => {
+  const generation = () =>
+    bytesToHex(crypto.getRandomValues(new Uint8Array(48)));
+  const binding = async (master: string, creator: Creator, guard: Guard) => {
     let id: string | undefined;
     await update(
       masterRow(master),
       (old) => {
-        if (old === 'initial' || old === 'active') id = master;
-        else if (typeof old === 'string' && /^[a-f0-9]{96}$/.test(old))
-          id = old;
+        if (typeof old === 'string' && /^[a-f0-9]{96}$/.test(old))
+          id = grant(old, creator);
         return undefined;
       },
       guard
     );
     return id;
   };
+  const issue = (signer: string, id: string, guard: Guard) =>
+    update(
+      leafRow(signer),
+      (old) => (old === undefined ? id : undefined),
+      guard
+    );
   return {
-    enroll(master: string, guard: Guard) {
-      return update(
-        masterRow(master),
-        (old) => (old === undefined ? 'initial' : undefined),
-        guard
-      );
+    async enroll(master: string, creator: Creator, guard: Guard) {
+      const value = generation();
+      if (
+        !(await update(
+          masterRow(master),
+          (old) => (old === undefined ? value : undefined),
+          guard
+        ))
+      )
+        return false;
+      return issue(master, grant(value, creator), guard);
     },
     async retireSigner(signer: string, guard: Guard) {
-      // A loose seed can be either an initial owner or a rotated child.
-      const generation = bytesToHex(crypto.getRandomValues(new Uint8Array(48)));
+      // An import/export invalidates every outstanding child. A loose seed
+      // can itself be a child, so permanently consume its leaf as well.
       if (
-        !(await update(masterRow(signer), () => generation, guard)) ||
+        !(await update(masterRow(signer), generation, guard)) ||
         !(await update(leafRow(signer), () => 'used', guard))
       )
         throw new Error('Could not retire compact Sentry owner slots');
       return true;
     },
-    async recordSuccessor(master: string, successor: string, guard: Guard) {
-      const id = await binding(master, guard);
+    async recordSuccessor(
+      master: string,
+      successor: string,
+      creator: Creator,
+      guard: Guard
+    ) {
+      const id = await binding(master, creator, guard);
       if (!id || master === successor) return false;
-      return update(
-        leafRow(successor),
-        (old) => (old === undefined ? id : undefined),
-        guard
-      );
+      return issue(successor, id, guard);
     },
-    async reserve(master: string, signer: string, guard: Guard) {
-      if (master === signer)
-        return update(
-          masterRow(master),
-          (old) => (old === 'initial' ? 'active' : undefined),
-          guard
-        );
-      const id = await binding(master, guard);
+    async reserve(
+      master: string,
+      signer: string,
+      creator: Creator,
+      guard: Guard
+    ) {
+      const id = await binding(master, creator, guard);
       if (
         !id ||
         !(await update(
@@ -130,7 +158,7 @@ export function sentryOwnerSlots(store: UtxoCompactStore) {
       )
         return false;
       // Order this decision against export, even if it races consumption of the child.
-      return (await binding(master, guard)) === id;
+      return (await binding(master, creator, guard)) === id;
     },
   };
 }

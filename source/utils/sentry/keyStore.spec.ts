@@ -665,6 +665,57 @@ it('persists an enrollment nonce across retries and refuses reuse after disclosu
   ).rejects.toThrow(/disclosed/);
 });
 
+it('attaches a verified retired path without duplicating or replacing an owner', async () => {
+  const scope = {
+    vaultId: await getSentryVaultId('local-owner'),
+    network: 'testnet' as const,
+    seed,
+    assertCurrent,
+  };
+  const parse = (secretKey: string) =>
+    executeSentryCryptoJob<SentryAuthorityKey>(
+      {
+        type: 'importOwnerMaster',
+        scheme: 'shrincs-sha256',
+        genesisHash: SENTRY_NETWORKS.testnet.genesisHash,
+        secretKey,
+      },
+      assertCurrent
+    );
+  const master = await parse(core.backup);
+  const retired = await parse(
+    core.backup.slice(0, -8) + core.retiredPathAndChecksum
+  );
+  const initial = await saveSentryKey({
+    ...scope,
+    label: 'Original',
+    key: master,
+  });
+  const backup = { label: 'Imported', key: retired };
+  const save = () => saveSentryKey({ ...scope, ...backup });
+  const before = structuredClone([...records.values()]);
+  await expect(
+    saveSentryKey({ ...scope, ...backup, seed: 'wrong seed' })
+  ).rejects.toThrow();
+  await expect(
+    saveSentryKeys({ ...scope, entries: [backup, backup] })
+  ).rejects.toThrow(/repeated/);
+  expect([...records.values()]).toEqual(before);
+  expect(await save()).toEqual(initial);
+  expect(await listSentryKeys(scope.vaultId, scope.network)).toEqual([initial]);
+  const reopened = await loadSentryKey({ ...scope, id: initial.id });
+  expect(reopened.ownerBackupPath).toBe(retired.ownerBackupPath);
+  expect(reopened.secretKey).toBe(master.secretKey);
+  expect(JSON.stringify([...records.values()])).not.toContain(
+    retired.ownerBackupPath
+  );
+  await expect(save()).rejects.toThrow(/already imported/);
+  await expect(
+    saveSentryKey({ ...scope, ...backup, key: master })
+  ).rejects.toThrow(/already imported/);
+  expect(await loadSentryKey({ ...scope, id: initial.id })).toEqual(reopened);
+});
+
 it('keeps a Core SHRINCS owner disclosed through storage and removal', async () => {
   const { ownerDisclosure } = await import('./keyStore');
   const vaultId = await getSentryVaultId('testnet-owner');

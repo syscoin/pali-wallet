@@ -163,14 +163,18 @@ it.each(records)('exports %s after retiring slots', async (_, backup) => {
       return true;
     },
   });
-  await slots.enroll(core.opening, guard);
+  await slots.enroll(core.opening, request, guard);
   const successor = '78'.repeat(48);
-  await slots.recordSuccessor(core.opening, successor, guard);
+  await slots.recordSuccessor(core.opening, successor, request, guard);
   expect(
     await exportLocalSentryOwner(request, executeSentryCryptoJob, load, slots)
   ).toBe(backup);
-  expect(await slots.reserve(core.opening, core.opening, guard)).toBe(false);
-  expect(await slots.reserve(core.opening, successor, guard)).toBe(false);
+  expect(await slots.reserve(core.opening, core.opening, request, guard)).toBe(
+    false
+  );
+  expect(await slots.reserve(core.opening, successor, request, guard)).toBe(
+    false
+  );
   await expect(
     exportLocalSentryOwner(request, executeSentryCryptoJob, load, {
       ...slots,

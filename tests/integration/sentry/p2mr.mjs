@@ -572,7 +572,7 @@ await assert.rejects(votes.prepare(voteRequest,origin,scope,lifetime), /bound co
 // Exercise the normal approval/signing path against an indexed Tanenbaum Core snapshot.
 {
   const { createLocalSentryOwner, retireImportedSentryOwner } = await import('../../../source/wallet/sentryOwnerCustody.ts');
-  const { sentryOwnerSlots } = await import('../../../source/wallet/sentryOwnerSlots.ts');
+  const { sentryOwnerSlots, ownerSlotCreator } = await import('../../../source/wallet/sentryOwnerSlots.ts');
   const { readShrincsOwnerReleaseProfile } = await import('@sidhujag/sysweb3-sentry/p2mr');
   let rows = new Map();
   const store = { async update(key, decide) {
@@ -584,10 +584,11 @@ await assert.rejects(votes.prepare(voteRequest,origin,scope,lifetime), /bound co
   const journal = () => sentryOwnerSlots(store);
   const check = () => {};
   let saved;
-  const destination = { vaultId: 'test', network: 'testnet', seed: 'fixture', assertCurrent: check };
+  const { vaultId } = ownerSlotCreator(scope.rootPublicIdentity, 'master');
+  const destination = { vaultId, network: 'testnet', seed: 'fixture', assertCurrent: check };
   await assert.rejects(createLocalSentryOwner(destination, 'Owner', () => assert.fail('inactive signer'),
     () => assert.fail('inactive save'), journal(), async () => false), /requires active rules/);
-  await createLocalSentryOwner({ vaultId: 'test', network: 'testnet', seed: 'fixture', assertCurrent: check },
+  await createLocalSentryOwner(destination,
     'Owner', executeSentryCryptoJob, async ({ entries }) => {
       saved = { ...entries[0].key };
       return [{ id: 'master', network: 'testnet', label: 'Owner', publicKey: saved.publicKey,
@@ -620,9 +621,9 @@ await assert.rejects(votes.prepare(voteRequest,origin,scope,lifetime), /bound co
   });
   await assert.rejects(reopen().prepare(draft, origin, scope, lifetime), /requires active rules/);
   status.p2mr.shrincsOwnerActive = true;
-  async function sign(request, length) {
+  async function sign(request, length, wallet = scope) {
     const reopened = reopen();
-    const id = await reopened.prepare(request, origin, scope, lifetime);
+    const id = await reopened.prepare(request, origin, wallet, lifetime);
     status.blocks++;
     status.p2mr.nextBlockHeight++;
     const result = await reopened.sign({ id, keyId: 'master', password: 'fixture', authorizationId: 'owner' });
@@ -664,6 +665,7 @@ await assert.rejects(votes.prepare(voteRequest,origin,scope,lifetime), /bound co
   await retireImportedSentryOwner(saved, journal(), check);
   await sign(fourth, 5777);
   rows = originRows;
+  await sign(fourth, 5777, { ...scope, rootPublicIdentity: 'other vault' });
   const fifth = confirm(await sign(fourth, 548), 5);
   await sign(fifth, 548);
   await sign(fifth, 5777);

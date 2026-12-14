@@ -371,7 +371,8 @@ export function createNativeSentryKeyManagement(ports: Ports) {
           } finally {
             input = '';
           }
-          const known = new Set((await inventory(approval)).map(keyIdentity));
+          const known = new Map((await inventory(approval)).map(key => [keyIdentity(key), key]));
+          const seen = new Set<string>();
           const keys: PreparedKey[] = [];
           for (const { label, line, secret, portable } of entries) {
             check(approval);
@@ -405,13 +406,14 @@ export function createNativeSentryKeyManagement(ports: Ports) {
               throw invalid([{ line, reason: 'key' }]);
             const key = { role, scheme, publicKey, ...(ownerMaster && { ownerMaster: true as const }) };
             const identity = keyIdentity(key);
-            if (known.has(identity))
+            const existing = known.get(identity);
+            if (seen.has(identity) || (existing && !(existing.ownerMaster && owner?.ownerBackupPath)))
               throw new NativeSentryKeysError('DUPLICATE');
-            known.add(identity);
+            seen.add(identity);
             // Keep the authenticated path out of the public approval summary.
             const master = portable
               ? (scheme === 'shrincs-sha256' ? secret.subarray(CORE_SHRINCS_MASTER_OFFSET, CORE_SHRINCS_MASTER_END) : secret.subarray(CORE_OWNER_MASTER_OFFSET, CORE_OWNER_MASTER_END)) : secret;
-            keys.push({ key, label, secret: master, owner });
+            keys.push({ key, label: existing?.label ?? label, secret: master, owner });
           }
           const review: SentryKeyImportReview = Object.freeze({
             expiresAt: approval.deadline,

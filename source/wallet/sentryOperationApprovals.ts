@@ -24,6 +24,7 @@ import {
   type SentryFeeReview,
 } from './sentryFeeAuthorizations.ts';
 import type { SentryAuthorityKey } from './sentryKeyVault.ts';
+import { ownerSlotCreator } from './sentryOwnerSlots.ts';
 import { readSentryOwnerActivation } from './shrincsActivation.ts';
 import type { WalletAuthentication } from '../shared/walletAuthentication.ts';
 import type {
@@ -1152,12 +1153,16 @@ export class SharedSentryOperationApprovals {
                   );
                 }
                 let reservedOwnerPublicKey: string | undefined;
-                if (ownerMaster && this.host.sentryOwnerSlots) {
+                const creator =
+                  ownerMaster &&
+                  ownerSlotCreator(scope.rootPublicIdentity, params.keyId);
+                if (creator && ownerMaster && this.host.sentryOwnerSlots) {
                   try {
                     if (
                       await this.host.sentryOwnerSlots.reserve(
                         ownerMaster,
                         key.publicKey,
+                        creator,
                         assertPending
                       )
                     )
@@ -1190,6 +1195,7 @@ export class SharedSentryOperationApprovals {
                 );
                 if (
                   ownerMaster &&
+                  creator &&
                   localSuccessor &&
                   this.host.sentryOwnerSlots
                 ) {
@@ -1197,6 +1203,7 @@ export class SharedSentryOperationApprovals {
                     await this.host.sentryOwnerSlots.recordSuccessor(
                       ownerMaster,
                       localSuccessor,
+                      creator,
                       assertPending
                     );
                   } catch {
