@@ -36,6 +36,8 @@ yarn dev:chrome
 
 ## EVM 请求
 
-Pali 会拒绝 dapp 签署 EVM 消息或交易的请求，也会拒绝批量发送调用的请求。遇到错误 `4200` 时，请勿重试或改用其他签名方式。
+在 Ethereum（1）和 NEVM（57 或 5700）上，已连接的网站可以请求普通账户发送交易或签署消息。请逐项审核请求。zkSYS 不支持这种 ECDSA 签名流程。
+
+使用 `eth_sendTransaction` 发送单笔交易，使用 `personal_sign` 签署消息，使用 `eth_signTypedData_v4` 签署结构化数据。代币授权和跨链转账需要分别确认。
 
 [Frame 与守护人提醒](../users/frames-and-guardians.md)

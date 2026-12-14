@@ -15,6 +15,6 @@ if (account) {
 }
 ```
 
-Pali rechaza las solicitudes de las dapps para firmar mensajes o transacciones EVM y para enviar lotes de llamadas. Si recibes el error `4200`, no repitas la solicitud ni cambies de método de firma.
+Pali no admite `eth_sign`, `eth_signTransaction` ni nuevos lotes de `wallet_sendCalls`. Si recibes el error `4200`, detén el proceso y muestra el error al usuario.
 
 [Frames y avisos de guardianes](../users/frames-and-guardians.md)

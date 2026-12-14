@@ -12,10 +12,12 @@ import {
 import { projectDappPermissions } from '../../../../shared/dappPermissions.ts';
 import { projectWalletAccount } from '../../../../shared/dappWalletReads';
 import {
+  canReviewEvmDappRequest,
   isLegacyEvmDappSigningMethod,
   legacyEvmSigningDisabledReason,
 } from '../../../../shared/syscoinNetworkPolicy';
 import { DAPP_REQUEST_LIMITS } from '../../../../utils/requestPayloadBudget';
+import { isEvmDappSigningKey } from '../../../../wallet/legacyEvmWalletKey';
 import {
   getMessageSignGrantReplacement,
   watchConnectedMessageSignGrant,
@@ -1457,15 +1459,28 @@ export const blacklistCheckingMiddleware: Middleware = async (
   return next();
 };
 
-/** This release has no wallet-owned legacy EVM signing fallback. */
+/** Frame requests must never fall through to an ordinary Ethereum signer. */
 export const frameLaunchSigningMiddleware: Middleware = async (
   context,
   next
 ) => {
-  if (isLegacyEvmDappSigningMethod(context.originalRequest.method)) {
+  const { method } = context.originalRequest;
+  if (isLegacyEvmDappSigningMethod(method)) {
+    const { vault, vaultGlobal } = store.getState();
+    const { activeNetwork, activeAccount, accounts } = vault;
+    if (
+      !vault.isBitcoinBased &&
+      vaultGlobal.activeSlip44 === 60 &&
+      canReviewEvmDappRequest(method, activeNetwork, activeAccount.type) &&
+      isEvmDappSigningKey(
+        activeAccount.type,
+        accounts[activeAccount.type]?.[activeAccount.id]
+      )
+    )
+      return next();
     throw cleanErrorStack(
       ethErrors.provider.unsupportedMethod(
-        legacyEvmSigningDisabledReason(store.getState().vault.activeNetwork)
+        legacyEvmSigningDisabledReason(activeNetwork)
       )
     );
   }
@@ -1477,7 +1492,7 @@ export function createDefaultPipeline(): RequestPipeline {
   return new RequestPipeline()
     .use(networkStatusMiddleware) // Check network status first
     .use(spamFilterMiddleware) // Check spam filter early to block spam requests
-    .use(frameLaunchSigningMiddleware) // Do not prompt for a legacy signature
+    .use(frameLaunchSigningMiddleware)
     .use(hardwareWalletMiddleware)
     .use(networkCompatibilityMiddleware)
     .use(utxoEvmSwitchMiddleware) // Handle network switching
@@ -1486,7 +1501,8 @@ export function createDefaultPipeline(): RequestPipeline {
     .use(connectionMiddleware) // Connection after auth
     .use(accountSwitchingMiddleware)
     .use(typedDataValidationMiddleware) // Validate typed data before showing popup
-    .use(blacklistCheckingMiddleware); // Check blacklist before executing transaction
+    .use(blacklistCheckingMiddleware)
+    .use(frameLaunchSigningMiddleware); // Connection can change the selected signer.
   // Method handler middleware is added in requests.ts
 }
 

@@ -83,6 +83,8 @@ export async function prepareNativeConnectionTransaction(input: unknown, ports: 
         gasPolicy, ports.feePolicy,
         nonceContext === planner ? ports.assertRefreshedState : undefined),
     async send(transaction, assertCurrent, verifyDispatch, onBroadcast, submission) {
+      // A retained batch can still be queried. Its calls have no individual signing approvals.
+      if (submission.kind !== 'transaction') throw new Error('Unsupported signing request');
       const signed = await ports.sign(transaction, assertCurrent);
       assertCurrent();
       return ports.submit(transaction, signed, assertCurrent, verifyDispatch, onBroadcast, submission);

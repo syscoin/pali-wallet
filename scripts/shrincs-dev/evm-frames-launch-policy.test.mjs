@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  canReviewEvmDappRequest,
   getPqFrameLaunchNetworkMode,
   isLegacyEvmDappSigningMethod,
   isSupportedSyscoinNetwork,
@@ -15,7 +16,17 @@ test('the launch admits only the registered zkSYS, NEVM and Ethereum EVM chains'
     [5700, 'https://rpc.tanenbaum.io', 'nevm-frames'],
     [1, 'https://ethereum-rpc.publicnode.com', 'ethereum-frames'],
   ]) {
-    const network = { kind: 'ethereum', chainId, url };
+    const network = { kind: 'ethereum', chainId, url, slip44: 60 };
+    const ordinary = mode === 'ethereum-frames' || mode === 'nevm-frames';
+    for (const method of ['eth_sendTransaction', 'personal_sign', 'eth_signTypedData', 'eth_signTypedData_v3', 'eth_signTypedData_v4']) {
+      for (const type of ['HDAccount', 'Imported', 'Ledger', 'Trezor'])
+        assert.equal(canReviewEvmDappRequest(method, network, type), ordinary);
+      for (const type of ['Frame', 'SmartAccount', 'watch', undefined])
+        assert.equal(canReviewEvmDappRequest(method, network, type), false);
+      assert.equal(canReviewEvmDappRequest(method, { ...network, slip44: 57 }, 'HDAccount'), false);
+    }
+    for (const method of ['eth_sign', 'eth_signTransaction', 'wallet_sendCalls', 'wallet_prepareSmartAccount'])
+      assert.equal(canReviewEvmDappRequest(method, network, 'HDAccount'), false);
     assert.equal(getPqFrameLaunchNetworkMode(network), mode);
     assert.equal(isSupportedSyscoinNetwork(network), true);
     assert.throws(() => rejectLegacyEvmSigning(network), {
@@ -35,7 +46,7 @@ test('the launch admits only the registered zkSYS, NEVM and Ethereum EVM chains'
   ]) assert.equal(isSupportedSyscoinNetwork({ kind: 'ethereum', chainId, url }), false);
 });
 
-test('existing native UTXO and dapp read paths do not inherit the EVM signing ban', () => {
+test('the EVM signing policy leaves native UTXO and dapp reads unchanged', () => {
   assert.equal(isSupportedSyscoinNetwork({ kind: 'syscoin', chainId: 57, slip44: 57, backendChain: 'main' }), true);
   assert.equal(isSupportedSyscoinNetwork({ kind: 'utxo', chainId: 5700, slip44: 1, utxoBackendChain: 'test' }), true);
   for (const method of ['eth_accounts', 'eth_call', 'wallet_getCapabilities', 'wallet_getCallsStatus', 'sys_sign', 'sys_signAndSend', 'sys_signSentryVote'])

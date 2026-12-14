@@ -2,7 +2,7 @@
 title: Resumen de la API EVM
 ---
 
-Pali rechaza las solicitudes de las dapps para firmar mensajes o transacciones EVM y para enviar lotes de llamadas. Si recibes el error `4200`, no repitas la solicitud ni cambies de método de firma.
+En Ethereum (1) y NEVM (57 o 5700), un sitio conectado puede pedir a una cuenta normal que envíe una transacción o firme un mensaje. Revisa cada solicitud por separado. Este flujo de firma ECDSA no está disponible en zkSYS.
 
 El proveedor EVM de Pali se expone mediante `window.ethereum` y es compatible con integraciones estándar de dapps de estilo MetaMask.
 
@@ -13,6 +13,7 @@ El proveedor EVM de Pali se expone mediante `window.ethereum` y es compatible co
 | Conexión | `eth_requestAccounts`, `eth_accounts` |
 | Red | `eth_chainId`, `net_version`, `wallet_switchEthereumChain`, `wallet_addEthereumChain` |
 | RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction`, `eth_getTransactionReceipt` |
+| Aprobación del usuario | `eth_sendTransaction`, `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
 | Permisos | `wallet_requestPermissions`, `wallet_getPermissions`, `wallet_revokePermissions` |
 | Activos | `wallet_watchAsset` |
 | EIP-5792 | `wallet_getCapabilities`, `wallet_getCallsStatus`, `wallet_showCallsStatus` |

@@ -2,7 +2,7 @@
 title: 方法矩阵
 ---
 
-Pali 会拒绝 dapp 签署 EVM 消息或交易的请求，也会拒绝批量发送调用的请求。遇到错误 `4200` 时，请勿重试或改用其他签名方式。
+在 Ethereum（1）和 NEVM（57 或 5700）上，已连接的网站可以请求普通账户发送交易或签署消息。请逐项审核请求。zkSYS 不支持这种 ECDSA 签名流程。
 
 [Frame 与守护人提醒](../users/frames-and-guardians.md)
 
@@ -42,6 +42,7 @@ Pali 会拒绝 dapp 签署 EVM 消息或交易的请求，也会拒绝批量发�
 | --- | --- |
 | 账户 | `eth_requestAccounts`, `eth_accounts` |
 | RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction` |
+| 用户确认 | `eth_sendTransaction`, `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
 | 网络 | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | 链数据 | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, block 和 transaction 查询方法 |
 | 节点数据 | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

@@ -55,7 +55,25 @@ export function getPqFrameLaunchNetworkMode(
   return 'zkSYS-frames';
 }
 
-/** Legacy wallet custody is separate from Frames and never grants dapp authority. */
+// A registered zkSYS network can display legacy balances but needs its own Frame signer.
+export function supportsEvmDappSigning(
+  network: WalletNetworkPolicyInput,
+  type: unknown
+) {
+  if (
+    network.slip44 !== 60 ||
+    !(
+      isLegacyEvmWalletAccountType(type) ||
+      type === 'Ledger' ||
+      type === 'Trezor'
+    )
+  )
+    return false;
+  const mode = getPqFrameLaunchNetworkMode(network);
+  return mode === 'ethereum-frames' || mode === 'nevm-frames';
+}
+
+/** A wallet migration transfer has a separate review from a dapp request. */
 export function supportsLegacyEvmWalletAccount(
   network: WalletNetworkPolicyInput
 ) {
@@ -80,7 +98,7 @@ export function legacyEvmSigningDisabledReason(
       return 'Use a post-quantum Frame account to sign on zkSYS.';
     case 'nevm-frames':
     case 'ethereum-frames':
-      return 'This wallet requires a post-quantum Frame account for EVM signing.';
+      return 'An ordinary account requires an approved request. A post-quantum Frame account requires its own signer.';
     default:
       return 'This network is unavailable for wallet activity.';
   }
@@ -94,15 +112,17 @@ export function rejectLegacyEvmSigning(
   });
 }
 
-/** These methods still reach the legacy wallet handlers on this branch. */
-const legacyEvmDappSigningMethods = new Set([
+const reviewedEvmDappMethods = new Set([
   'eth_sendTransaction',
-  'eth_signTransaction',
-  'eth_sign',
   'personal_sign',
   'eth_signTypedData',
   'eth_signTypedData_v3',
   'eth_signTypedData_v4',
+]);
+
+const disabledEvmDappMethods = new Set([
+  'eth_signTransaction',
+  'eth_sign',
   'wallet_sendCalls',
   'wallet_prepareSmartAccount',
   'wallet_requestSmartAccountModuleInstall',
@@ -110,7 +130,19 @@ const legacyEvmDappSigningMethods = new Set([
 ]);
 
 export function isLegacyEvmDappSigningMethod(method: string): boolean {
-  return legacyEvmDappSigningMethods.has(method);
+  return (
+    reviewedEvmDappMethods.has(method) || disabledEvmDappMethods.has(method)
+  );
+}
+
+export function canReviewEvmDappRequest(
+  method: string,
+  network: WalletNetworkPolicyInput,
+  type: unknown
+) {
+  return (
+    reviewedEvmDappMethods.has(method) && supportsEvmDappSigning(network, type)
+  );
 }
 
 export function isSupportedSyscoinNetwork(

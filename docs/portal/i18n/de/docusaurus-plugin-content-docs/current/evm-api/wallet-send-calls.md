@@ -15,6 +15,6 @@ if (account) {
 }
 ```
 
-Pali lehnt Anfragen von Dapps zum Signieren von EVM-Nachrichten oder EVM-Transaktionen und zum Senden von Aufrufstapeln ab. Wiederholen Sie bei Fehler `4200` die Anfrage nicht und wechseln Sie nicht die Signaturmethode.
+Pali unterstützt weder `eth_sign` noch `eth_signTransaction` oder neue Aufrufgruppen über `wallet_sendCalls`. Brich bei Fehler `4200` den Vorgang ab und zeige die Fehlermeldung an.
 
 [Frames und Warnungen zur Wiederherstellung](../users/frames-and-guardians.md)

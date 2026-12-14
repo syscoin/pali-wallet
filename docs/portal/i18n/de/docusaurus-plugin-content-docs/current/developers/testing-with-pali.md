@@ -36,6 +36,8 @@ Laden Sie anschließend `build/chrome` über die Entwicklerseite für Browser-Er
 
 ## EVM-Anfragen
 
-Pali lehnt Anfragen von Dapps zum Signieren von EVM-Nachrichten oder EVM-Transaktionen und zum Senden von Aufrufstapeln ab. Wiederholen Sie bei Fehler `4200` die Anfrage nicht und wechseln Sie nicht die Signaturmethode.
+Auf Ethereum (1) und NEVM (57 oder 5700) kann eine verbundene Website ein gewöhnliches Konto auffordern, eine Transaktion zu senden oder eine Nachricht zu signieren. Prüfe jede Anfrage einzeln. Dieses ECDSA-Verfahren steht auf zkSYS nicht zur Verfügung.
+
+Verwende `eth_sendTransaction` für eine Transaktion, `personal_sign` für eine Nachricht und `eth_signTypedData_v4` für strukturierte Daten. Bestätige die Token-Freigabe und den Transfer über die Bridge jeweils separat.
 
 [Frames und Warnungen zur Wiederherstellung](../users/frames-and-guardians.md)

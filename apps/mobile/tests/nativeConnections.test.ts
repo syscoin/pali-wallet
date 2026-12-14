@@ -62,6 +62,7 @@ const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 function fixture(
   options: {
     requestAuthentication?: boolean;
+    officialEthereum?: boolean;
     persistedRows?: ReadonlyMap<string, unknown>;
     walletReads?: boolean;
     actualWalletReads?: NativeConnectionHost['walletReads'];
@@ -201,7 +202,7 @@ function fixture(
     slip44: 60,
     currency: 'eth',
     label: 'Ethereum',
-    url: 'https://rpc.invalid',
+    url: options.officialEthereum ? 'https://ethereum-rpc.publicnode.com' : 'https://rpc.invalid',
   } as const;
   const storage: KeyringStoragePort = {
     get: async (key) => structuredClone(rows.get(key)),
@@ -747,7 +748,7 @@ function fixture(
         approve: async (_proposal, namespaces, guard) => {
           guard();
           approved++;
-          if (!options.utxo) assert.equal(namespaces.eip155!.methods.includes('personal_sign'), false);
+          if (!options.utxo) assert.equal(namespaces.eip155!.methods.includes('personal_sign'), !!options.officialEthereum && !smart);
           await approveWait;
           Object.assign(session, { namespaces });
           return session;
@@ -1925,6 +1926,7 @@ for (const retirement of [
 async function connectedFixture(
   options: {
     requestAuthentication?: boolean;
+    officialEthereum?: boolean;
     walletReads?: boolean;
     actualWalletReads?: NativeConnectionHost['walletReads'];
     actualReads?: NativeConnectionHost['reads'];
@@ -2088,7 +2090,7 @@ test('encryption preview and consent cannot overtake an earlier key request or r
 });
 
 for (const account of ['HDAccount', 'Imported', 'Ledger', 'Trezor', 'SmartAccount'] as const) {
-  test(`${account} never advertises or queues retired EVM signing and Smart Account methods`, async () => {
+  test(`${account} does not offer dapp signing on a custom RPC`, async () => {
     const hardware = account === 'Trezor' || account === 'Ledger' ? account : undefined;
     const smart = account === 'SmartAccount';
     const f = await connectedFixture({
@@ -4786,4 +4788,65 @@ test('WalletConnect withholds a saved P2MR namespace when custody locks during p
     await rejected;
     assert.equal(f.approved(), 0);
   } finally { release(); await f.controller.dispose(); }
+});
+
+test('an Ethereum transaction stays unsigned until its exact review is approved', async () => {
+  const f = await connectedFixture({ officialEthereum: true });
+  try {
+    const review = await messageRequest(f, 'eth_sendTransaction', [{
+      from: ADDRESS, to: '0x' + '22'.repeat(20), value: '0x7', nonce: '0x4',
+      data: '0x12345678', accessList: [{ address: '0x' + '33'.repeat(20), storageKeys: [] }],
+    }]);
+    assert.ok(review?.kind === 'transaction');
+    assert.equal(review.transaction?.value, '7');
+    assert.equal(review.transaction?.nonce, '4');
+    assert.equal(review.maximumFeeUnits, '500000');
+    assert.equal(f.transactions.length, 0);
+    await f.view.approveRequest(review.id, review.revision, false);
+    assert.equal(f.transactions.length, 1);
+    assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: '0x' + '34'.repeat(32) } });
+    assert.equal(f.view.getSnapshot().signingReview, null);
+  } finally { await f.controller.dispose(); }
+});
+
+test('a dapp transaction cannot choose a different signer or chain', async () => {
+  const f = await connectedFixture({ officialEthereum: true });
+  try {
+    for (const transaction of [{ from: '0x' + '22'.repeat(20) }, { chainId: '0x2' }]) {
+      const review = await messageRequest(f, 'eth_sendTransaction', [transaction]);
+      assert.equal(review, null);
+      assert.deepEqual(f.responses.at(-1), { id: 10, result: { error: { code: -32602, message: 'Invalid signing request' } } });
+    }
+    assert.equal(f.transactions.length, 0);
+  } finally { await f.controller.dispose(); }
+});
+
+
+for (const method of ['personal_sign', 'eth_signTypedData_v4'] as const) {
+  test(`a connected Ethereum site needs a fresh review for ${method}`, async () => {
+    const f = await connectedFixture({ officialEthereum: true, imported: true, accountId: 'imported:60:0' });
+    try {
+      const params = method === 'personal_sign' ? ['Hello Pali', ADDRESS] : [ADDRESS, typedMessage];
+      const review = await messageRequest(f, method, params);
+      assert.ok(review?.kind === 'message');
+      assert.equal(review.method, method);
+      assert.equal(f.signatures.length, 0);
+      await f.view.approveRequest(review.id, review.revision, false);
+      assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: '0x' + '12'.repeat(65) } });
+      assert.equal(f.signatures.length, 1);
+      await assert.rejects(f.view.approveRequest(review.id, review.revision, false));
+      assert.equal(f.signatures.length, 1);
+    } finally { await f.controller.dispose(); }
+  });
+}
+test('a retired Smart Account has no Ethereum signing methods even on the registered RPC', async () => {
+  const f = await connectedFixture({ officialEthereum: true, smart: true, accountId: 'smart:60:0' });
+  try {
+    for (const method of ['eth_sendTransaction', 'personal_sign', 'eth_signTypedData_v4', 'wallet_sendCalls']) {
+      assert.equal(f.session.namespaces.eip155!.methods.includes(method), false);
+      assert.equal(await messageRequest(f, method, []), null);
+      assert.equal((f.responses.at(-1) as { result: { error: { code: number } } }).result.error.code, 4200);
+    }
+    assert.equal(f.signatures.length + f.preparedTransactions.length, 0);
+  } finally { await f.controller.dispose(); }
 });

@@ -12,7 +12,10 @@ import {
   getEvmFeeData,
   parseEvmFeeQuantity,
 } from '@sidhujag/sysweb3-keyring/cjs/evm-fees.js';
-import { snapshotPreparedEvmTransaction } from '@sidhujag/sysweb3-keyring/cjs/transactions/evm-envelope.js';
+import {
+  serializePreparedEvmTransaction,
+  snapshotPreparedEvmTransaction,
+} from '@sidhujag/sysweb3-keyring/cjs/transactions/evm-envelope.js';
 import { evmSubmissionFailure } from '@sidhujag/sysweb3-keyring/cjs/transactions/evm-submission.js';
 import { createTrezorWebExtensionHost } from '@sidhujag/sysweb3-keyring/cjs/trezor/webextension-host';
 import {
@@ -152,6 +155,7 @@ import {
 import {
   assertSupportedSyscoinNetwork,
   rejectLegacyEvmSigning,
+  supportsEvmDappSigning,
   supportsLegacyEvmWalletAccount,
 } from '../../../shared/syscoinNetworkPolicy';
 import { utxoFeeRateUnits } from '../../../shared/transactionFeeChoice';
@@ -212,7 +216,10 @@ import {
   importAccountWithRecovery,
   type ImportedRecoveryEntry,
 } from '../../../wallet/importedAccountRecovery';
-import { isLegacyEvmWalletKey } from '../../../wallet/legacyEvmWalletKey';
+import {
+  isEvmDappSigningKey,
+  isLegacyEvmWalletKey,
+} from '../../../wallet/legacyEvmWalletKey';
 import {
   createOwnedLocalPasskeyController,
   type LocalPasskeyAuthority,
@@ -405,6 +412,7 @@ import {
   isAddress,
 } from 'utils/ethersV6Compat';
 import { decodeTransactionData } from 'utils/ethUtil';
+import { getBlacklistTargetsForEvmCallWithContractType } from 'utils/evmCallBlacklist';
 import { getEoaNonceFromHistoryTransaction } from 'utils/evmNonce';
 import {
   EVM_TRANSACTION_CONTEXT_CHANGED,
@@ -559,6 +567,7 @@ import {
 import { PaliEvents, PaliSyscoinEvents } from './message-handler/types';
 import {
   bindGenericEvmFeeDispatch,
+  markGenericEvmFeeSdkEntered,
   captureGenericEvmFeeSdkEntryState,
   captureGenericEvmFeeDispatch,
   consumeGenericEvmFeeReview,
@@ -730,20 +739,26 @@ const utxoRecordsByWallet = new WeakMap<MainController, UtxoSignedRecords>();
 // the reviewed wallet call may enter it, once, even while a send is pending.
 const reviewedWalletSends = new WeakMap<
   KeyringManager,
-  { nonce: NonNullable<EvmSubmissionContext['walletNonce']>; operation: string }
+  {
+    nonce: NonNullable<EvmSubmissionContext['walletNonce']>;
+    operation: string;
+    reviewId?: string;
+  }
 >();
 
 function submitReviewedWalletSend<T>(
   keyring: KeyringManager,
   operation: 'send' | WalletTokenReviewPayload['type'],
   nonce: NonNullable<EvmSubmissionContext['walletNonce']>,
-  submit: () => T
+  submit: () => T,
+  reviewId?: string
 ): T {
   if (reviewedWalletSends.has(keyring))
     throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
   reviewedWalletSends.set(keyring, {
     operation: operation.toLowerCase(),
     nonce,
+    reviewId,
   });
   try {
     return submit();
@@ -2633,7 +2648,7 @@ class MainController {
       context.account.id !== activeAccount.id ||
       context.walletNonce?.nonce !== approval.nonce.nonce ||
       context.walletNonce.source !== approval.nonce.source ||
-      context.review ||
+      context.review?.id !== approval.reviewId ||
       context.origin ||
       context.originalHash !== undefined
     )
@@ -9907,8 +9922,71 @@ class MainController {
       transactionAccounts?: Array<{ id: number; type: KeyringAccountType }>;
     }
   ): Promise<IEvmTransactionResponse> {
-    // The old generic/dapp/4337 dispatches remain disabled. Only a fee
-    // approval minted by this wallet's native send screen is accepted.
+    const markNotBroadcast = (cause: unknown) =>
+      Object.assign(cause instanceof Error ? cause : new Error(String(cause)), {
+        transactionNotBroadcast: true,
+      });
+    if (saveOptions?.authorizeDapp) {
+      const {
+        authorizeDapp,
+        dappApprovalOwner,
+        dappNonceApproval,
+        expectedContext,
+        genericReviewId,
+        submission,
+      } = saveOptions;
+      if (
+        targetAccount ||
+        transactionMetadata ||
+        saveOptions.nativeReview ||
+        !expectedContext ||
+        !genericReviewId ||
+        !dappApprovalOwner ||
+        !dappNonceApproval ||
+        submission?.kind !== 'transaction'
+      )
+        return rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
+
+      const check = () => {
+        assertSynchronousEvmFeeGuard(authorizeDapp);
+        this.assertDappSigner(expectedContext);
+      };
+      let owned: ReturnType<typeof consumeGenericEvmFeeReview> | undefined;
+      let entered: (() => boolean) | undefined;
+      try {
+        owned = consumeGenericEvmFeeReview(
+          this,
+          genericReviewId,
+          expectedContext,
+          check,
+          Math.floor(performance.now()),
+          { kind: 'dapp', request: dappApprovalOwner }
+        );
+        const approved = owned.review.transaction;
+        const requested = snapshotPreparedEvmTransaction(params);
+        if (
+          (isLegacy !== undefined && isLegacy !== (approved.type === 0)) ||
+          owned.walletNonce.nonce !== dappNonceApproval.nonce ||
+          owned.walletNonce.source !== dappNonceApproval.source ||
+          requested.from.toLowerCase() !== approved.from.toLowerCase() ||
+          serializePreparedEvmTransaction(requested) !==
+            serializePreparedEvmTransaction(approved)
+        )
+          throw new Error('Reviewed transaction changed');
+        entered = captureGenericEvmFeeSdkEntryState(this, genericReviewId);
+        return await owned.review.submit(
+          owned.assertCurrent,
+          () => undefined,
+          submission
+        );
+      } catch (error) {
+        if (!entered?.()) throw markNotBroadcast(error);
+        throw error;
+      } finally {
+        owned?.close();
+      }
+    }
+
     if (
       !saveOptions?.nativeReview ||
       targetAccount ||
@@ -9919,10 +9997,6 @@ class MainController {
 
     let response: IEvmTransactionResponse | undefined;
     let signingEntered = false;
-    const markNotBroadcast = (cause: unknown) =>
-      Object.assign(cause instanceof Error ? cause : new Error(String(cause)), {
-        transactionNotBroadcast: true,
-      });
     try {
       const { identity, keyring, assertCurrent } =
         this.captureLegacyEvmWallet();
@@ -10975,6 +11049,18 @@ class MainController {
     return this.getRecommendedEvmNonce(address);
   }
 
+  private assertDappSigner(context: IEvmTransactionContext) {
+    const { vault, vaultGlobal } = store.getState();
+    const { type, id } = context.account;
+    if (
+      vaultGlobal.activeSlip44 !== 60 ||
+      !supportsEvmDappSigning(vault.activeNetwork, type) ||
+      !isEvmDappSigningKey(type, vault.accounts[type]?.[id])
+    )
+      rejectLegacyEvmSigning(vault.activeNetwork);
+    this.smartAccount.assertExpectedExecutionContext(context, undefined, false);
+  }
+
   public async reviewDappEvmFee(
     params: unknown,
     context: IEvmTransactionContext,
@@ -10989,11 +11075,7 @@ class MainController {
       throw new Error('Dapp transaction approval is required');
     const check = () => {
       assertSynchronousEvmFeeGuard(authorizeDapp);
-      this.smartAccount.assertExpectedExecutionContext(
-        context,
-        undefined,
-        false
-      );
+      this.assertDappSigner(context);
     };
     check();
     try {
@@ -11699,6 +11781,66 @@ class MainController {
             ),
           callsMetadata
         );
+        if (feeAuthority.kind === 'dapp') {
+          if (submission.kind !== 'transaction' || !walletNonce)
+            throw new Error('Reviewed transaction and nonce required');
+          for (const target of await getBlacklistTargetsForEvmCallWithContractType(
+            {
+              controller: getController().wallet,
+              data: transaction.data,
+              to: transaction.to,
+              web3Provider: read.keyring.ethereumTransaction.web3Provider,
+            }
+          )) {
+            const risk = await blacklistService.checkAddress(target.address);
+            if (
+              risk.isBlacklisted &&
+              (risk.severity === 'critical' || risk.severity === 'high')
+            )
+              throw new Error(risk.reason || 'Transaction blocked');
+          }
+          const { address: expectedAddress, type, id } = expected.account;
+          const identity = { expectedAddress, type, id };
+          assertCurrent();
+          markGenericEvmFeeSdkEntered(this, reviewId);
+          const response = (await submitReviewedWalletSend(
+            read.keyring,
+            'send',
+            walletNonce,
+            () =>
+              read.keyring.ethereumTransaction.sendFormattedTransaction(
+                transaction,
+                transaction.type === 0,
+                {
+                  assertCurrent,
+                  selectedAccount: identity,
+                  targetAccount: identity,
+                  mode: 'reviewed-generic',
+                  reviewId,
+                  walletNonce,
+                }
+              ),
+            reviewId
+          )) as unknown as IEvmTransactionResponse;
+          // Closing the popup after an acknowledgement cannot undo the broadcast.
+          try {
+            onBroadcast(response.hash);
+            await this.sendAndSaveTransaction(response, identity, {
+              clearNavigation: false,
+              isCurrentContext: () => {
+                try {
+                  check();
+                  return true;
+                } catch {
+                  return false;
+                }
+              },
+            });
+          } catch (error) {
+            if (!response.hash) throw error;
+          }
+          return response;
+        }
         const work = this.sendAndSaveEthTransaction(
           transaction,
           transaction.type === 0,

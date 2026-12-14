@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { Wallet } from 'ethers/wallet';
+import { keccak256 } from 'ethers/crypto';
 import { Transaction } from 'ethers/transaction';
 import { getBytes } from 'ethers/utils';
 import { signTypedData, SignTypedDataVersion } from '@metamask/eth-sig-util';
@@ -541,11 +542,11 @@ async function importAndConnect(f: Awaited<ReturnType<typeof fixture>>) {
   assert.equal(f.owner.getCatalogue(), catalogue);
 }
 
-test('Ledger connections preserve identity without enabling legacy EVM signing', async () => {
+test('Ledger can read the journal without enabling unreviewed EVM signing', async () => {
   const f = await fixture();
   try {
     await importAndConnect(f);
-    await assert.rejects(f.runtime.transfers!.journal(() => undefined), { code: 'NOT_READY' });
+    assert.equal(await (await f.runtime.transfers!.journal(() => undefined)).load(), null);
     for (const type of [0, 2] as const) {
       const transaction = {
         from: deviceWallet.address,
@@ -577,7 +578,7 @@ test('Ledger connections preserve identity without enabling legacy EVM signing',
   }
 });
 
-test('Ledger host supports its internal message API but refuses dapp transaction preparation', async () => {
+test('Ledger dapp host signs messages and journals the reviewed transaction before a lost reply', async () => {
   const f = await fixture(), rpc = hardwareDappRpc(57);
   f.setConnectionFetch(rpc.fetch);
   try {
@@ -596,10 +597,28 @@ test('Ledger host supports its internal message API but refuses dapp transaction
     const request = readDappMessageRequest('personal_sign', ['0x6162', deviceWallet.address], deviceWallet.address)!;
     const input = approveHardwareDappRequest(f.owner, host, request);
     try {
-      await assert.rejects(host.prepareTransaction({ handoff: nonSuiteSigningHandoff, ...input, transaction: { from: deviceWallet.address,
-        to: '0x' + '22'.repeat(20), data: '0x6000' } }, () => undefined, null), {code:'NOT_READY'});
-      assert.equal(f.signedCount, 0);
-      assert.equal(rpc.rawTransactions.length, 0);
+      const review = await host.prepareTransaction({ handoff: nonSuiteSigningHandoff, ...input, transaction: { from: deviceWallet.address,
+        to: '0x' + '22'.repeat(20), data: '0x6000' } }, () => undefined, null);
+      assert(!('operation' in review));
+      assert.equal(f.signedCount, 0, 'review performs no device signing');
+      rpc.onAdmission(async (hash, raw) => {
+        const saved = await (await f.runtime.transfers!.journal(() => undefined)).load(hash);
+        assert.equal(saved?.rawTransaction, raw, 'exact signed bytes are durable before POST');
+      });
+      rpc.loseReply();
+      await assert.rejects(review.submit(() => undefined, hash => { rpc.reports.push(hash); }, { kind: 'transaction' }));
+      assert.equal(rpc.rawTransactions.length, 1);
+      assert.equal(f.signedCount, 1);
+      const raw = rpc.rawTransactions[0]!, transaction = Transaction.from(raw);
+      assert.equal(transaction.from, deviceWallet.address);
+      assert.equal(transaction.to?.toLowerCase(), '0x' + '22'.repeat(20));
+      assert.equal(transaction.data, '0x6000');
+      assert.equal(transaction.chainId, 57n);
+      const retained = await (await f.runtime.transfers!.journal(() => undefined)).load(keccak256(raw));
+      assert.equal(retained?.rawTransaction, raw);
+      await assert.rejects(review.submit(() => undefined, () => assert.fail('cannot resend retired review'), { kind: 'transaction' }), /REVIEW_REQUIRED/);
+      assert.equal(f.signedCount, 1);
+      assert.equal(rpc.rawTransactions.length, 1);
     } finally { input.approval.dispose(); }
   } finally { await f.close(); }
 });
@@ -628,6 +647,9 @@ test('a retained Ledger batch cannot start a new EOA transaction', async () => {
         persistStopped: (submissionId, attempt) => host.recordStoppedEoaCalls({ origin, bundleId, reservationId, submissionId, attempt }),
       });
       await operation.start();
+      const { phase, revision } = operation.getSnapshot();
+      assert.equal(phase, 'review');
+      await operation.approve(revision);
       assert.equal(operation.getSnapshot().phase, 'failed');
       assert.equal(f.signedCount, 0);
       assert.equal(rpc.rawTransactions.length, 0);

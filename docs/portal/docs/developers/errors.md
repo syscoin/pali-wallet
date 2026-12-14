@@ -43,4 +43,4 @@ See [Error codes](../reference/error-codes.md) for the longer reference.
 
 A timeout, closed approval window, or lost connection does not always prove that a transaction was never submitted. Before requesting another signature or submission, check any known transaction hash, transaction history, or bundle status. An acknowledged broadcast remains successful even if a later local history update fails.
 
-Pali declines dapp requests to sign EVM messages or transactions and to submit batches of calls. If you receive error `4200`, do not retry the request or switch signing methods.
+Pali does not support `eth_sign`, `eth_signTransaction` or new `wallet_sendCalls` batches. After error `4200`, stop and show the error to the user.

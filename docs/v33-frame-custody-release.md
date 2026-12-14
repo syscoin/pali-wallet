@@ -6,7 +6,7 @@ This branch does not enable a public Frame signer. These are separate layers:
 | --- | --- |
 | Frame wire, verification and receipt lookup | The paired RPC helpers handle the isolated fixture profile and a separately supplied 5757 descriptor. A working codec or receipt reader does not grant signing authority. |
 | Wallet custody | The existing private signer retains its original 31337 derivation, backup, compact indexes, and review digest. A pinned 5757 client cannot enter that signer. Lookup and replacement check the saved genesis and wallet address. An exact retry authenticates its encrypted envelope to the unlocked wallet instead of deriving a signing key. |
-| Wallet product flow | The extension background and mobile connection controller reject the old EVM signing routes. The common private preview is not called by normal public Send, an injected dapp request, or WalletConnect. |
+| Wallet product flow | The extension and WalletConnect ask for separate approval of each transaction or message for ordinary Ethereum and NEVM accounts. Neither client offers dapp ECDSA signing on zkSYS or passes public requests into the private Frame signer. |
 
 ## Where to wire the release
 
@@ -24,8 +24,8 @@ This branch does not enable a public Frame signer. These are separate layers:
   the fee quote or the native network symbol. A reverted application can have a
   paid fee and a confirmed owner rotation.
 
-Replace the dispatch for approved Frame-capable networks rather than removing
-the no-legacy-signing guard. A custom RPC URL, matching chain number, app-supplied
+Route approved zkSYS requests to the Frame signer. Keep the ECDSA restriction
+on zkSYS in both clients. A custom RPC URL, matching chain number, app-supplied
 descriptor or a public receipt does not grant signing authority.
 
 ## Inputs to approve before public qualification

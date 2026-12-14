@@ -2,7 +2,7 @@
 title: Method matrix
 ---
 
-Pali declines dapp requests to sign EVM messages or transactions and to submit batches of calls. If you receive error `4200`, do not retry the request or switch signing methods.
+On Ethereum (1) and NEVM (57 or 5700), a connected site can ask an ordinary account to send a transaction or sign a message. Review each request separately. This ECDSA flow is unavailable on zkSYS.
 
 [Frames and guardian alerts](../users/frames-and-guardians.md)
 
@@ -42,6 +42,7 @@ This reference summarizes the public dapp-facing methods documented from Pali's 
 | --- | --- |
 | Accounts | `eth_requestAccounts`, `eth_accounts` |
 | RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction` |
+| User approval | `eth_sendTransaction`, `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
 | Network | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | Chain data | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, block and transaction lookup methods |
 | Node data | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

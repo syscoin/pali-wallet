@@ -2,7 +2,7 @@
 title: Method matrix
 ---
 
-Pali는 dapp의 EVM 메시지 또는 트랜잭션 서명 요청과 일괄 호출 전송 요청을 거부합니다. 오류 `4200`이 발생하면 재시도하거나 서명 방식을 바꾸지 마세요.
+Ethereum(1)과 NEVM(57 또는 5700)에서는 연결된 사이트가 일반 계정에 트랜잭션 전송이나 메시지 서명을 요청할 수 있습니다. 각 요청을 개별적으로 검토하세요. zkSYS에서는 이 ECDSA 서명 방식을 사용할 수 없습니다.
 
 [Frame과 가디언 알림](../users/frames-and-guardians.md)
 
@@ -42,6 +42,7 @@ Pali는 dapp의 EVM 메시지 또는 트랜잭션 서명 요청과 일괄 호출
 | --- | --- |
 | Accounts | `eth_requestAccounts`, `eth_accounts` |
 | RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction` |
+| 사용자 승인 | `eth_sendTransaction`, `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
 | Network | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | Chain data | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, block 및 transaction lookup method |
 | Node data | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

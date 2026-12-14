@@ -2966,23 +2966,36 @@ test('two real submissions remain in local Activity after offline cold reopen', 
 });
 
 
-test('connection calls and creation stay unavailable before SDK dispatch or nonce reservation', async () => {
-  let reads = 0;
-  const f = await readyAccounts(undefined, async () => { reads++; throw Error('Unexpected transaction RPC'); });
+test('connection calls and creation use the reviewed signer and the shared journal', async () => {
+  const rpc = hardwareDappRpc(57);
+  const f = await readyAccounts(undefined, rpc.fetch);
   try {
     const host = await f.runtime.openConnectionHost();
-    const before = f.disk.signedValue();
+    rpc.onAdmission(async (hash, raw) => {
+      const saved = await (await f.runtime.transfers!.journal(() => undefined)).load(hash);
+      assert.equal(saved?.rawTransaction, raw);
+    });
     for (const to of [`0x${'22'.repeat(20)}`, null]) {
       const message = readDappMessageRequest('personal_sign', ['0x6162', ADDRESS], ADDRESS)!;
       const { request: _message, ...scope } = approveRuntimeMessage(f, host, message);
       try {
-        await assert.rejects(host.prepareTransaction({
+        const review = await host.prepareTransaction({
           ...scope, transaction: { from: ADDRESS, to, data: '0x6000' },
-        }, () => undefined, createTestPrivateAuthentication(() => undefined)), { code: 'NOT_READY' });
+        }, () => undefined, createTestPrivateAuthentication(() => undefined));
+        assert(!('operation' in review));
+        const count = rpc.rawTransactions.length;
+        const hash = await review.submit(() => undefined, value => { rpc.reports.push(value); }, { kind: 'transaction' });
+        assert.equal(rpc.rawTransactions.length, count + 1);
+        const tx = Transaction.from(rpc.rawTransactions[count]!);
+        assert.equal(tx.hash, hash);
+        assert.equal(tx.to, to);
+        assert.equal(tx.from, ADDRESS);
+        assert.equal(tx.chainId, 57n);
+        assert.equal(tx.data, '0x6000');
+        await assert.rejects(review.submit(() => undefined, () => undefined, { kind: 'transaction' }), /REVIEW_REQUIRED/);
       } finally { scope.approval.dispose(); }
     }
-    assert.equal(reads, 0);
-    assert.equal(f.disk.signedValue(), before);
+    assert.deepEqual(rpc.rawTransactions.map(raw => Transaction.from(raw).nonce), [0, 1]);
   } finally { await f.authority.dispose(); f.disk.restoreNetwork(); }
 });
 
@@ -3218,7 +3231,7 @@ test('Trezor runtime keeps imported accounts across unlock without enabling lega
   } finally { await owner.dispose(); await fixture.sessions.dispose(); }
 });
 
-test('Trezor host supports its internal message API but refuses dapp transaction preparation', async () => {
+test('Trezor dapp host adopts only its owned SDK transfer and preserves signed bytes after a lost reply', async () => {
   const fixture = trezorFixtureSessions(), rpc = hardwareDappRpc(57);
   const disk = memoryDisk(undefined, undefined, rpc.fetch, fixture.sessions);
   const runtime = await disk.factory.open() as KeyringRuntime;
@@ -3244,10 +3257,23 @@ test('Trezor host supports its internal message API but refuses dapp transaction
     const request = readDappMessageRequest('personal_sign', ['0x6162', account.address], account.address)!;
     const input = approveHardwareDappRequest(owner, host, request);
     try {
-      await assert.rejects(host.prepareTransaction({ handoff: nonSuiteSigningHandoff, ...input, transaction: { from: account.address,
-        to: '0x' + '22'.repeat(20), data: '0x6000' } }, () => undefined, null), {code:'NOT_READY'});
-      assert.equal(fixture.signatures(), 3);
-      assert.equal(rpc.rawTransactions.length, 0);
+      const review = await host.prepareTransaction({ handoff: nonSuiteSigningHandoff, ...input, transaction: { from: account.address,
+        to: '0x' + '22'.repeat(20), data: '0x6000' } }, () => undefined, null);
+      assert(!('operation' in review));
+      assert.equal(fixture.signatures(), 3, 'review creates no device signature');
+      rpc.onAdmission(async (hash, raw) => {
+        const saved = await (await runtime.transfers!.journal(() => undefined)).load(hash);
+        assert.equal(saved?.rawTransaction, raw, 'adopted SDK owner writes exact bytes before POST');
+      });
+      rpc.loseReply();
+      await assert.rejects(review.submit(() => undefined, hash => { rpc.reports.push(hash); }, { kind: 'transaction' }));
+      assert.equal(fixture.signatures(), 4); assert.equal(rpc.rawTransactions.length, 1);
+      const raw = rpc.rawTransactions[0]!, transaction = Transaction.from(raw);
+      assert.equal(transaction.from, account.address); assert.equal(transaction.chainId, 57n);
+      assert.equal(transaction.data, '0x6000');
+      assert.equal((await (await runtime.transfers!.journal(() => undefined)).load(keccak256(raw)))?.rawTransaction, raw);
+      await assert.rejects(review.submit(() => undefined, () => assert.fail('cannot repeat retired review'), { kind: 'transaction' }), /REVIEW_REQUIRED/);
+      assert.equal(fixture.signatures(), 4); assert.equal(rpc.rawTransactions.length, 1);
       assert.equal(fixture.sessions.getSnapshot(), null);
     } finally { input.approval.dispose(); }
   } finally { await owner.dispose(); await fixture.sessions.dispose(); disk.restoreNetwork(); }

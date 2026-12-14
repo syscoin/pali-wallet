@@ -43,4 +43,4 @@ Siehe [Fehlercodes](../reference/error-codes.md) für die ausführlichere Refere
 
 Eine Zeitüberschreitung, ein geschlossenes Freigabefenster oder eine unterbrochene Verbindung beweist nicht immer, dass eine Transaktion nie gesendet wurde. Prüfen Sie bekannte Transaktions-Hashes, den Transaktionsverlauf oder den Bundle-Status, bevor Sie eine weitere Signatur oder Übermittlung anfordern. Eine bestätigte Übermittlung bleibt erfolgreich, auch wenn die spätere Aktualisierung des lokalen Transaktionsverlaufs fehlschlägt.
 
-Pali lehnt Anfragen von Dapps zum Signieren von EVM-Nachrichten oder EVM-Transaktionen und zum Senden von Aufrufstapeln ab. Wiederholen Sie bei Fehler `4200` die Anfrage nicht und wechseln Sie nicht die Signaturmethode.
+Pali unterstützt weder `eth_sign` noch `eth_signTransaction` oder neue Aufrufgruppen über `wallet_sendCalls`. Brich bei Fehler `4200` den Vorgang ab und zeige die Fehlermeldung an.

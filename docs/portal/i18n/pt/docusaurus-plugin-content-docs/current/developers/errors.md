@@ -43,4 +43,4 @@ Veja [Códigos de erro](../reference/error-codes.md) para a referência mais lon
 
 Um tempo limite excedido, uma janela de aprovação fechada ou uma conexão perdida nem sempre provam que uma transação nunca foi enviada. Antes de solicitar outra assinatura ou outro envio, confira qualquer hash de transação conhecido, o histórico de transações ou o status do lote. Um broadcast reconhecido pelo provedor continua sendo um envio bem-sucedido mesmo se uma atualização posterior do histórico local falhar.
 
-A Pali recusa pedidos de dapps para assinar mensagens ou transações EVM e para enviar lotes de chamadas. Se receber o erro `4200`, não repita o pedido nem mude de método de assinatura.
+A Pali não aceita `eth_sign`, `eth_signTransaction` nem novos lotes de `wallet_sendCalls`. Ao receber o erro `4200`, interrompa o processo e mostre o erro ao usuário.

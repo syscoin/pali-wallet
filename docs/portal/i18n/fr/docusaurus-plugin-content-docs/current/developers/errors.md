@@ -43,4 +43,4 @@ Voir [Codes d'erreur](../reference/error-codes.md) pour la référence plus long
 
 Un délai dépassé, une fenêtre d’approbation fermée ou une connexion perdue ne prouvent pas toujours qu’une transaction n’a jamais été soumise. Avant de demander une autre signature ou un autre envoi, vérifiez tout hash de transaction connu, l’historique des transactions ou l’état du lot. Une diffusion dont l’envoi a été confirmé par le fournisseur reste réussie même si une mise à jour ultérieure de l’historique local échoue.
 
-Pali refuse les demandes des dapps visant à signer des messages ou des transactions EVM ou à envoyer des lots d’appels. En cas d’erreur `4200`, ne relancez pas la demande et ne changez pas de méthode de signature.
+Pali ne prend pas en charge `eth_sign`, `eth_signTransaction` ni les nouveaux lots `wallet_sendCalls`. En cas d’erreur `4200`, arrêtez le processus et affichez l’erreur à l’utilisateur.

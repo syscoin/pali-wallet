@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Wallet } from 'ethers/wallet';
-import { isLegacyEvmWalletKey } from '../../../source/wallet/legacyEvmWalletKey.ts';
+import { isEvmDappSigningKey, isLegacyEvmWalletKey } from '../../../source/wallet/legacyEvmWalletKey.ts';
 
 import {
-  isLegacyEvmDappSigningMethod,
+  canReviewEvmDappRequest,
 } from '../../../source/shared/syscoinNetworkPolicy.ts';
 import {
   createNativeNetwork,
@@ -13,7 +13,7 @@ import {
   nativeSigningEnabled,
 } from '../src/custody/networkContext.ts';
 
-test('an old software account can migrate on the registered chain without re-enabling dapp ECDSA', () => {
+test('wallet migration and dapp signing have separate permissions on registered networks', () => {
   const network = getNativeNetwork('ethereum');
   const rpc = [network];
   assert.equal(legacyEvmWalletEnabled(network.id, rpc, 'HDAccount'), true);
@@ -24,8 +24,10 @@ test('an old software account can migrate on the registered chain without re-ena
   const foreign = createNativeNetwork({ ...network, rpcUrl: 'https://foreign.example' });
   assert.equal(legacyEvmWalletEnabled(foreign.id, [foreign], 'HDAccount'), false);
   assert.equal(nativeSigningEnabled(network.id, rpc), false);
-  for (const method of ['eth_sendTransaction', 'eth_signTransaction', 'personal_sign', 'wallet_sendCalls'])
-    assert.equal(isLegacyEvmDappSigningMethod(method), true);
+  assert.equal(canReviewEvmDappRequest('eth_sendTransaction', network, 'HDAccount'), true);
+  assert.equal(canReviewEvmDappRequest('eth_sendTransaction', foreign, 'HDAccount'), false);
+  for (const method of ['eth_signTransaction', 'eth_sign', 'wallet_sendCalls'])
+    assert.equal(canReviewEvmDappRequest(method, network, 'HDAccount'), false);
 });
 
 test('an encrypted key record must commit to the selected legacy address', () => {
@@ -35,6 +37,13 @@ test('an encrypted key record must commit to the selected legacy address', () =>
   // Public BIP39 test vector, not a wallet import or network transaction.
   const record = { address: wallet.address, xpub: wallet.signingKey.publicKey, xprv: 'fixture ciphertext' };
   assert.equal(isLegacyEvmWalletKey('HDAccount', record), true);
+  assert.equal(isEvmDappSigningKey('HDAccount', record), true);
+  assert.equal(isEvmDappSigningKey('HDAccount', { ...record, paymentProfile: 'shrincs-pending' }), false);
+  assert.equal(isEvmDappSigningKey('HDAccount', { ...record, xprv: undefined }), false);
+  const ledger = { address: wallet.address, isLedgerWallet: true };
+  assert.equal(isEvmDappSigningKey('Ledger', ledger), true);
+  assert.equal(isEvmDappSigningKey('Trezor', ledger), false);
+  assert.equal(isEvmDappSigningKey('Ledger', { ...ledger, paymentProfile: 'shrincs-pending' }), false);
   assert.equal(isLegacyEvmWalletKey('Imported', record), false);
   assert.equal(isLegacyEvmWalletKey('Imported', { ...record, isImported: true }), true);
   assert.equal(isLegacyEvmWalletKey('HDAccount', { ...record, xpub: wallet.address }), false);

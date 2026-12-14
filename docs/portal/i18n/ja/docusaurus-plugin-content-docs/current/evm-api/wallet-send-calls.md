@@ -15,6 +15,6 @@ if (account) {
 }
 ```
 
-Pali は、dapp からの EVM メッセージやトランザクションへの署名要求と、複数の呼び出しの一括送信要求を拒否します。エラー `4200` が返された場合は、再試行や署名方法の変更をしないでください。
+Pali は `eth_sign`、`eth_signTransaction`、`wallet_sendCalls` による新しい一括呼び出しに対応していません。エラー `4200` が発生したら処理を停止し、ユーザーにエラーを表示してください。
 
 [Frame とガーディアン通知](../users/frames-and-guardians.md)

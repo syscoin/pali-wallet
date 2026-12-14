@@ -2,7 +2,7 @@
 title: EVM API 概览
 ---
 
-Pali 会拒绝 dapp 签署 EVM 消息或交易的请求，也会拒绝批量发送调用的请求。遇到错误 `4200` 时，请勿重试或改用其他签名方式。
+在 Ethereum（1）和 NEVM（57 或 5700）上，已连接的网站可以请求普通账户发送交易或签署消息。请逐项审核请求。zkSYS 不支持这种 ECDSA 签名流程。
 
 Pali 的 EVM provider 通过 `window.ethereum` 暴露，并兼容标准 MetaMask 风格的 dapp 集成。
 
@@ -13,6 +13,7 @@ Pali 的 EVM provider 通过 `window.ethereum` 暴露，并兼容标准 MetaMask
 | 连接 | `eth_requestAccounts`, `eth_accounts` |
 | 网络 | `eth_chainId`, `net_version`, `wallet_switchEthereumChain`, `wallet_addEthereumChain` |
 | RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction`, `eth_getTransactionReceipt` |
+| 用户确认 | `eth_sendTransaction`, `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
 | 权限 | `wallet_requestPermissions`, `wallet_getPermissions`, `wallet_revokePermissions` |
 | 资产 | `wallet_watchAsset` |
 | EIP-5792 | `wallet_getCapabilities`, `wallet_getCallsStatus`, `wallet_showCallsStatus` |

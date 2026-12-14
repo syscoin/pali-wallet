@@ -12,8 +12,12 @@ const receipt = await window.ethereum.request({
 });
 ```
 
+En Ethereum (1) y NEVM (57 o 5700), un sitio conectado puede pedir a una cuenta normal que envíe una transacción o firme un mensaje. Revisa cada solicitud por separado. Este flujo de firma ECDSA no está disponible en zkSYS.
+
+Usa `eth_sendTransaction` para una transacción, `personal_sign` para un mensaje y `eth_signTypedData_v4` para datos estructurados. Debes confirmar por separado la autorización del token y la transferencia a través del puente.
+
 Una dapp conectada puede usar `eth_sendRawTransaction` para transmitir una transacción ya firmada. Pali reenvía los datos firmados al nodo EVM seleccionado sin firmarlos. El nodo puede rechazar la transacción.
 
-Pali rechaza las solicitudes de las dapps para firmar mensajes o transacciones EVM y para enviar lotes de llamadas. Si recibes el error `4200`, no repitas la solicitud ni cambies de método de firma.
+Pali no admite `eth_sign`, `eth_signTransaction` ni nuevos lotes de `wallet_sendCalls`. Si recibes el error `4200`, detén el proceso y muestra el error al usuario.
 
 [Frames y avisos de guardianes](../users/frames-and-guardians.md)

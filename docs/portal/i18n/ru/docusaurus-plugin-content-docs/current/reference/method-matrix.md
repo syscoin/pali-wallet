@@ -2,7 +2,7 @@
 title: Матрица методов
 ---
 
-Pali отклоняет запросы dapp на подпись сообщений или транзакций EVM и на отправку пакетов вызовов. При ошибке `4200` не повторяйте запрос и не меняйте метод подписи.
+В Ethereum (1) и NEVM (57 или 5700) подключённый сайт может запросить отправку транзакции или подпись сообщения с обычного аккаунта. Проверяйте каждый запрос отдельно. В zkSYS такой способ подписи ECDSA недоступен.
 
 [Frames и уведомления о восстановлении](../users/frames-and-guardians.md)
 
@@ -42,6 +42,7 @@ Pali отклоняет запросы dapp на подпись сообщени
 | --- | --- |
 | Аккаунты | `eth_requestAccounts`, `eth_accounts` |
 | RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction` |
+| Подтверждение пользователя | `eth_sendTransaction`, `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
 | Сеть | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | Данные цепи | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, block and transaction lookup methods |
 | Данные узла | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

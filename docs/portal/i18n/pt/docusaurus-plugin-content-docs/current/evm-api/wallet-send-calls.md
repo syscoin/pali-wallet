@@ -15,6 +15,6 @@ if (account) {
 }
 ```
 
-A Pali recusa pedidos de dapps para assinar mensagens ou transações EVM e para enviar lotes de chamadas. Se receber o erro `4200`, não repita o pedido nem mude de método de assinatura.
+A Pali não aceita `eth_sign`, `eth_signTransaction` nem novos lotes de `wallet_sendCalls`. Ao receber o erro `4200`, interrompa o processo e mostre o erro ao usuário.
 
 [Frames e alertas de guardiões](../users/frames-and-guardians.md)

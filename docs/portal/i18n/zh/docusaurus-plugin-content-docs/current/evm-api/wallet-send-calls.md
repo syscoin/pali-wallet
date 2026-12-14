@@ -15,6 +15,6 @@ if (account) {
 }
 ```
 
-Pali 会拒绝 dapp 签署 EVM 消息或交易的请求，也会拒绝批量发送调用的请求。遇到错误 `4200` 时，请勿重试或改用其他签名方式。
+Pali 不支持 `eth_sign`、`eth_signTransaction` 或通过 `wallet_sendCalls` 提交新的批量调用。收到错误 `4200` 后，请停止请求并向用户显示该错误。
 
 [Frame 与守护人提醒](../users/frames-and-guardians.md)

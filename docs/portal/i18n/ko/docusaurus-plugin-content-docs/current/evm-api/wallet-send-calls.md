@@ -15,6 +15,6 @@ if (account) {
 }
 ```
 
-Pali는 dapp의 EVM 메시지 또는 트랜잭션 서명 요청과 일괄 호출 전송 요청을 거부합니다. 오류 `4200`이 발생하면 재시도하거나 서명 방식을 바꾸지 마세요.
+Pali는 `eth_sign`, `eth_signTransaction` 및 `wallet_sendCalls`를 통한 새 일괄 호출을 지원하지 않습니다. 오류 `4200`이 발생하면 처리를 중단하고 사용자에게 오류를 표시하세요.
 
 [Frame과 가디언 알림](../users/frames-and-guardians.md)

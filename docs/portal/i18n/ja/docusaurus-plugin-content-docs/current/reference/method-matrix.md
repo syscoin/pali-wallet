@@ -2,7 +2,7 @@
 title: メソッド一覧
 ---
 
-Pali は、dapp からの EVM メッセージやトランザクションへの署名要求と、複数の呼び出しの一括送信要求を拒否します。エラー `4200` が返された場合は、再試行や署名方法の変更をしないでください。
+Ethereum（1）と NEVM（57 または 5700）では、接続済みのサイトから通常のアカウントにトランザクションの送信やメッセージの署名を依頼できます。リクエストごとに内容を確認してください。zkSYS ではこの ECDSA 署名方式を利用できません。
 
 [Frame とガーディアン通知](../users/frames-and-guardians.md)
 
@@ -42,6 +42,7 @@ Pali は、dapp からの EVM メッセージやトランザクションへの�
 | --- | --- |
 | アカウント | `eth_requestAccounts`, `eth_accounts` |
 | RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction` |
+| ユーザーの承認 | `eth_sendTransaction`, `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
 | ネットワーク | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | チェーンデータ | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, block and transaction lookup methods |
 | ノードデータ | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

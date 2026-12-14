@@ -36,6 +36,8 @@ Depois carregue `build/chrome` pela página de desenvolvedor de extensões do na
 
 ## Solicitações EVM
 
-A Pali recusa pedidos de dapps para assinar mensagens ou transações EVM e para enviar lotes de chamadas. Se receber o erro `4200`, não repita o pedido nem mude de método de assinatura.
+Na Ethereum (1) e na NEVM (57 ou 5700), um site conectado pode solicitar a uma conta comum que envie uma transação ou assine uma mensagem. Revise cada solicitação separadamente. Esse fluxo de assinatura ECDSA não está disponível na zkSYS.
+
+Use `eth_sendTransaction` para uma transação, `personal_sign` para uma mensagem e `eth_signTypedData_v4` para dados estruturados. Confirme separadamente a autorização do token e a transferência pela ponte.
 
 [Frames e alertas de guardiões](../users/frames-and-guardians.md)

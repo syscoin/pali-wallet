@@ -2,7 +2,7 @@
 title: Matriz de métodos
 ---
 
-Pali rechaza las solicitudes de las dapps para firmar mensajes o transacciones EVM y para enviar lotes de llamadas. Si recibes el error `4200`, no repitas la solicitud ni cambies de método de firma.
+En Ethereum (1) y NEVM (57 o 5700), un sitio conectado puede pedir a una cuenta normal que envíe una transacción o firme un mensaje. Revisa cada solicitud por separado. Este flujo de firma ECDSA no está disponible en zkSYS.
 
 [Frames y avisos de guardianes](../users/frames-and-guardians.md)
 
@@ -42,6 +42,7 @@ Esta referencia resume los métodos públicos orientados a dapps documentados de
 | --- | --- |
 | Cuentas | `eth_requestAccounts`, `eth_accounts` |
 | RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction` |
+| Aprobación del usuario | `eth_sendTransaction`, `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
 | Red | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | Datos de cadena | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, métodos de búsqueda de bloques y transacciones |
 | Datos de nodo | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

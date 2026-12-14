@@ -42,3 +42,16 @@ export function isLegacyEvmWalletKey<T extends WalletKey>(
     return false;
   }
 }
+
+export function isEvmDappSigningKey(type: unknown, key: WalletKey | undefined) {
+  if (type !== 'Ledger' && type !== 'Trezor')
+    return isLegacyEvmWalletKey(type, key);
+  return (
+    !!key &&
+    !key.isSmartAccount &&
+    !key.paymentProfile &&
+    !!key.isLedgerWallet === (type === 'Ledger') &&
+    !!key.isTrezorWallet === (type === 'Trezor') &&
+    /^0x[0-9a-f]{40}$/i.test(key.address ?? '')
+  );
+}

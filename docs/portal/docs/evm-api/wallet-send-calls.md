@@ -15,6 +15,6 @@ if (account) {
 }
 ```
 
-Pali declines dapp requests to sign EVM messages or transactions and to submit batches of calls. If you receive error `4200`, do not retry the request or switch signing methods.
+Pali does not support `eth_sign`, `eth_signTransaction` or new `wallet_sendCalls` batches. After error `4200`, stop and show the error to the user.
 
 [Frames and guardian alerts](../users/frames-and-guardians.md)

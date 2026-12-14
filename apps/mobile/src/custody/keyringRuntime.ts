@@ -35,7 +35,7 @@ import { getPaliErc7739PersonalSignHash } from '../../../../source/utils/smartAc
 import { encodeSmartAccountAuthenticatorSignature } from '../../../../source/utils/smartAccount/signature.ts';
 import { captureCompositePolicyChange, createCompositePolicyPossession, type CompositePolicyChange } from '../../../../source/utils/smartAccount/compositePossession.ts';
 import { supportsDappEncryptionAccount } from '../../../../source/shared/dappEncryptionRequest.ts';
-import { bindEoaCallsSignedLifecycle, captureEoaCallsSignedMetadata, readRetainedEoaCall, recoverRetainedEoaCallsAttempt, settleEoaCallsSignedSubmission } from '../../../../source/wallet/dappCallsBundles.ts';
+import { readRetainedEoaCall, recoverRetainedEoaCallsAttempt } from '../../../../source/wallet/dappCallsBundles.ts';
 import { sentrySettingsStorageKey } from '../../../../source/shared/sentrySettings.ts';
 import { buildECDSAAuthenticator, buildSLHDSAAuthenticator, type SmartAccountAuthenticatorBuildResult } from '../../../../source/utils/smartAccount/authenticators.ts';
 import { getSLHDSAStateStorageKey } from '../../../../source/utils/slhDsa/constants.ts';
@@ -96,7 +96,6 @@ import { SLH_DSA_PROFILE_STATE_DOMAIN } from '../../../../source/wallet/slhDsaSt
 import { normalizeSLHDSAPublicKeyField } from '../../../../source/utils/slhDsa/hex.ts';
 import { getInstalledValidatorModule, getInstalledValidatorModuleByAddress } from '../../../../source/utils/smartAccount/modules.ts';
 import { isPaliSignableValidator, isPaliValidatorAlgorithmSupported } from '../../../../source/utils/smartAccount/validatorSignability.ts';
-import { snapshotSmartAccountDappTransaction } from '../../../../source/shared/smartAccountDappTransaction.ts';
 import { summarizeApproval, decodeApprovalData } from '../../../../source/shared/approval.ts';
 import { decodeAssetTransfer } from '../../../../source/shared/assetTransfer.ts';
 import type { NativeGuardianPolicyDraft, NativeSmartAccountAmount, NativeSmartAccountIntent, NativeSmartAccountOperation } from '../smartAccount/operation.ts';
@@ -218,7 +217,8 @@ import { createOwnedKeyringTransfer } from '../hardware/ownedKeyringTransfer.ts'
 import { withOwnedLedgerConnection } from '../hardware/withOwnedLedgerConnection.ts';
 import type { createDappSigningApproval } from '../../../../source/wallet/dappSigningApproval.ts';
 
-import { isLegacyEvmWalletKey } from '../../../../source/wallet/legacyEvmWalletKey.ts';
+import { supportsEvmDappSigning } from '../../../../source/shared/syscoinNetworkPolicy.ts';
+import { isEvmDappSigningKey, isLegacyEvmWalletKey } from '../../../../source/wallet/legacyEvmWalletKey.ts';
 
 type SoftwareSdk = NativeKeyringSdk;
 type NativeRecordAccess = import('../../../../source/wallet/evmSignedRecords.ts').EvmSignedRecordSession['keyring'] & { dispose(): void };
@@ -1306,6 +1306,11 @@ export function createKeyringRuntimeFactory(
         // One-use private refusal receipts, issued only after the owned hardware
         // request retires. Rethrow outside run() without retiring the result screen.
         const infrastructureSigningFailures = new WeakSet<Error>();
+        function requireDappSigner(selected: NativeCatalogueAccount, network: NativeNetworkRegistration) {
+          if (!supportsEvmDappSigning(network, selected.type) ||
+            !isEvmDappSigningKey(selected.type, state.accounts[selected.type][selected.index]))
+            throw new KeyringRuntimeError('NOT_READY');
+        }
         async function prepareOwnedEvmTransaction(input: unknown, selected: NativeCatalogueAccount,
           selectedContext: NativeCatalogueAccount, signal: AbortSignal, check: () => void,
           metadataOrConnection: Readonly<Record<string, unknown>> | 'walletconnect' | undefined, funding: EvmFeeFunding,
@@ -1329,7 +1334,8 @@ export function createKeyringRuntimeFactory(
           if (normalized.from !== undefined && normalized.from.toLowerCase() !== selected.address.toLowerCase())
             throw new KeyringRuntimeError('INVALID_INPUT');
           const network = getNativeNetwork(catalogueSnapshot!.active.networkId, catalogueSnapshot!.networks);
-          if (!nativeSigningEnabled(network.id, catalogueSnapshot!.networks)) throw new KeyringRuntimeError('NOT_READY');
+          if (metadataOrConnection !== 'walletconnect') throw new KeyringRuntimeError('NOT_READY');
+          requireDappSigner(selected, network);
           const fetch = dependencies.connectionFetch ?? walletFetch;
           const rpc = new EvmTransferReadRpc(network, { infrastructureReader, capabilities: transferReadCapabilities.get(network.registrationHash, network.rpcUrl), fetch: transferFetch });
           const sender = new NativeTransferRpc({ registration: network, fetch });
@@ -1416,15 +1422,9 @@ export function createKeyringRuntimeFactory(
               }
               return result.signed;
             },
-            async submit(transaction, signed, assertSubmittingCurrent, verifyDispatch, onBroadcast, submission) {
+            async submit(transaction, signed, assertSubmittingCurrent, verifyDispatch, onBroadcast) {
               if (active || reserved) return Promise.reject(new KeyringRuntimeError('BUSY'));
               const guard = () => { check(); checkGuard(assertSubmittingCurrent); };
-              guard();
-              const registry = submission.kind === 'eoa-calls' ? (await getConnectionRepository(generation)).calls : undefined;
-              const submissionMetadata = submission.kind === 'eoa-calls'
-                ? { ...metadata, ...await captureEoaCallsSignedMetadata(
-                    registry!, submission.attempt, transaction) }
-                : metadata;
               guard();
               const context: EvmSubmissionContext = {
                 account: { id: selected.index, type: signerType, address: selected.address },
@@ -1433,14 +1433,10 @@ export function createKeyringRuntimeFactory(
               };
               // A single external EOA request can retry only after retiring its
               // exact, freshly persisted signed bytes before any dispatch.
-              const directConnection = submission.kind === 'transaction' && metadataOrConnection === 'walletconnect';
               let unsentDiscarded = false;
-              const boundary = sdk.captureEvmSubmission(context, guard, () => {
-                const lifecycle = capturePayerSubmission(context, selectedContext, guard, submissionMetadata, smartReplacement, verifyDispatch, assertSmartAdmission,
-                  directConnection ? { onUnsentDappDiscarded: () => { unsentDiscarded = true; } } : undefined);
-                return submission.kind === 'eoa-calls'
-                  ? bindEoaCallsSignedLifecycle(lifecycle, registry!, submission.attempt) : lifecycle;
-              });
+              const boundary = sdk.captureEvmSubmission(context, guard, () =>
+                capturePayerSubmission(context, selectedContext, guard, metadata, smartReplacement, verifyDispatch, assertSmartAdmission,
+                  { onUnsentDappDiscarded: () => { unsentDiscarded = true; } }));
               const broadcast: Parameters<typeof sdk.submitSignedEvmTransaction<string>>[1] = async ({rawTransaction, admit}) => {
                 if (validateSigningAndBroadcast !== null && !(finalAdmissionIncludesAssets === true &&
                     metadata?.smartAccountExecution === true && typeof assertSmartAdmission === 'function'))
@@ -1455,12 +1451,12 @@ export function createKeyringRuntimeFactory(
                 ? sdk.submitSignedHardwareEvmTransaction<string>(signed.rawTransaction, broadcast, boundary, undefined,
                     serializePreparedEvmTransaction(transaction), () => sender.verifyChain(signal, guard))
                 : sdk.submitSignedEvmTransaction<string>(signed.rawTransaction, broadcast, boundary, undefined, serializePreparedEvmTransaction(transaction));
-              const tracked = submission.kind === 'eoa-calls' ? settleEoaCallsSignedSubmission(work, registry!, submission.attempt) : directConnection ? work.catch(error => {
+              const tracked = work.catch(error => {
                 const failure = sdk.evmSubmissionFailure(error);
                 if (failure) recordNativeConnectionSubmissionFailure(error,
                   failure.transactionNotBroadcast ? unsentDiscarded ? 'retryable' : 'not-sent' : 'uncertain');
                 throw error;
-              }) : work;
+              });
               const pending = tracked.finally(() => { pendingSubmissions.delete(pending); });
               pendingSubmissions.add(pending);
               return pending;
@@ -5519,61 +5515,13 @@ export function createKeyringRuntimeFactory(
                   input,
                   assertRequestCurrent
                 );
+                requireDappSigner(selected, network);
                 const normalized = normalizeDappTransaction(input.transaction);
                 if (
                   normalized.from !== undefined &&
                   normalized.from.toLowerCase() !== selected.address.toLowerCase()
                 )
                   throw new KeyringRuntimeError('INVALID_INPUT');
-                if (selected.type === 'SmartAccount') {
-                  const request = snapshotSmartAccountDappTransaction(normalized);
-                  const operation = await openSmartAccountOperation(
-                    {
-                      kind: 'dapp-call',
-                      recipient: request.to!,
-                      amountUnits: BigInt(request.value ?? '0x0').toString(),
-                      data: request.data ?? '0x',
-                      ...(request.maxFeePerGas === undefined
-                        ? {}
-                        : {
-                            maxFeePerGas: BigInt(request.maxFeePerGas).toString(),
-                          }),
-                      ...(request.maxPriorityFeePerGas === undefined
-                        ? {}
-                        : {
-                            maxPriorityFeePerGas: BigInt(
-                              request.maxPriorityFeePerGas
-                            ).toString(),
-                          }),
-                    },
-                    check, {kind:'dapp',handoff:input.handoff}, authentication
-                  );
-                  try {
-                    const metadata = (decodeApprovalData(request.data ?? '0x').isApproval || decodeAssetTransfer(request.data ?? '0x', request.to))
-                      ? await readNativeApprovalMetadata({
-                          network,
-                          owner: selected.address,
-                          contract: request.to!,
-                          signal: approval.signal,
-                          assertCurrent: check,
-                          fetch: dependencies.connectionFetch ?? walletFetch,
-                        })
-                      : undefined;
-                    check();
-                    return Object.freeze({
-                      operation,
-                      assetTransfer: decodeAssetTransfer(request.data ?? '0x', request.to!, metadata),
-                      approval: summarizeApproval(
-                        request.data ?? '0x',
-                        request.to!,
-                        metadata
-                      ),
-                    });
-                  } catch (error) {
-                    operation.dispose();
-                    throw error;
-                  }
-                }
                 return prepareOwnedEvmTransaction(
                   normalized,
                   selected,
@@ -5649,6 +5597,7 @@ export function createKeyringRuntimeFactory(
                   snapshot.active.networkId,
                   snapshot.networks
                 );
+                if (selected.type !== 'SmartAccount') requireDappSigner(selected, network);
                 const assertTypedData = () => {
                   if (request.method !== 'personal_sign') {
                     assertTypedDataWorkBudget(request.typedData);
@@ -6901,12 +6850,17 @@ export function createKeyringRuntimeFactory(
             },
             async journal(assertCurrent) {
               if (closed || reserved || !keyring.hasPublicSession()) throw new KeyringRuntimeError('CANCELLED');
-              if (!canSign() && selectedAccount().type !== 'SmartAccount') throw new KeyringRuntimeError('NOT_READY');
+              // A hardware dapp send may need recovery even though wallet-initiated signing is disabled.
+              const account = selectedAccount();
+              if (!canSign() && account.type !== 'SmartAccount') {
+                if (account.slip44 !== 60) throw new KeyringRuntimeError('NOT_READY');
+                requireDappSigner(account, getNativeNetwork(catalogueSnapshot!.active.networkId, catalogueSnapshot!.networks));
+              }
               const captured = generation;
               current(captured); checkGuard(assertCurrent);
               if (!keyring.hasPublicSession()) throw new KeyringRuntimeError('CANCELLED');
               activeReplacement?.assertCurrent();
-              const selected = activeReplacement?.payer ?? selectedAccount();
+              const selected = activeReplacement?.payer ?? account;
               const fingerprint = await dataBinding(captured, assertCurrent);
               current(captured); checkGuard(assertCurrent);
               const address = normalizePublicAddress(selected.address, 'ethereum');

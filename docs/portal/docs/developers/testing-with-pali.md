@@ -36,6 +36,8 @@ Then load `build/chrome` through the browser extension developer page.
 
 ## EVM requests
 
-Pali declines dapp requests to sign EVM messages or transactions and to submit batches of calls. If you receive error `4200`, do not retry the request or switch signing methods.
+On Ethereum (1) and NEVM (57 or 5700), a connected site can ask an ordinary account to send a transaction or sign a message. Review each request separately. This ECDSA flow is unavailable on zkSYS.
+
+Use `eth_sendTransaction` for one transaction, `personal_sign` for a message and `eth_signTypedData_v4` for typed data. A token approval and the bridge transfer each need your confirmation.
 
 [Frames and guardian alerts](../users/frames-and-guardians.md)
