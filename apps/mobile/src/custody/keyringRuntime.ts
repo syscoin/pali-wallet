@@ -402,6 +402,15 @@ export interface KeyringRuntime extends CustodyRuntime {
   };
 }
 
+// The window alone does not identify a mnemonic signer. Recheck the active
+// account at approval, independently of any capability returned to the dapp.
+function hasPublicPaymentSigner(type: string, account: IKeyringAccountState, network?: UtxoNetwork) {
+  const chain = p2mrPaymentNetwork(network);
+  return (chain === 'mainnet' || chain === 'testnet') && type === 'HDAccount' &&
+    isMnemonicPaymentAccount(account) && account.paymentProfile === 'p2mr-hd-v1' &&
+    account.paymentSuite === undefined && account.xpub.startsWith('p2mrw1:');
+}
+
 /** A Promise/thenable return cannot satisfy the host's synchronous revocation check. */
 function checkGuard(assertCurrent: () => void): void {
   const result: unknown = assertCurrent();
@@ -5801,6 +5810,9 @@ export function createKeyringRuntimeFactory(
                           address: account.address,
                           xpub: source.xpub,
                           ...(source.paymentCommitment && { paymentCommitment: source.paymentCommitment }),
+                          ...(account.id === snapshot.active.accountId && selectedNetwork.kind === sdk.INetworkType.Syscoin &&
+                            hasPublicPaymentSigner(type, source, findUtxoNetwork(snapshot.active.networkId, snapshot.utxoNetworks)) &&
+                            { hasPublicPaymentSigner: true as const }),
                           label: account.label,
                         }),
                       ];
@@ -6318,6 +6330,8 @@ export function createKeyringRuntimeFactory(
             guard();
             const { prepareNativeDappPsbt } = await import('./dappPsbt.ts'); guard();
             const approval = await prepareNativeDappPsbt(request, signal, {
+              paymentFundingAddress: hasPublicPaymentSigner(selected.type, account, network) &&
+                parseUtxoPublicIdentifier(xpub, network).address === selected.address ? selected.address : undefined,
               network, scope: { profileId,
                 account: { address: selected.address, id: selected.index, type: selected.type, xpub },
                 network: { kind: 'syscoin', currency: sdkNetwork.currency, chainId: sdkNetwork.chainId,

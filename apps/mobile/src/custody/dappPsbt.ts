@@ -19,6 +19,7 @@ import type { NativeSentryApprovals } from './sentryApprovals.ts';
 type Ports = Readonly<{
   network: UtxoNetwork;
   scope: UtxoSignedScope;
+  paymentFundingAddress?: string;
   session: UtxoRecordSession;
   sdk: PsbtApprovalHost['sdk'];
   records: UtxoSignedRecords;
@@ -93,12 +94,14 @@ export async function prepareNativeDappPsbt(request: NativePsbtRequest, lifetime
       check();
       if (scope.account.type !== 'Ledger' && scope.account.type !== 'Trezor') {
         const selectedPayment = ((scope.account.type === 'Imported' && scope.account.xpub === scope.account.address) ||
+          (scope.account.type === 'HDAccount' && ports.paymentFundingAddress === scope.account.address) ||
           (scope.account.xpub.startsWith('p2mrw1:') && p2mrPaymentNetwork(network) === 'regtest')) &&
           isP2MRPaymentAddress(scope.account.address, network)
           ? syscoinUtils.bitcoinjs.address.toOutputScript(scope.account.address, network.addressNetwork) : undefined;
         const ordinaryInputs = inputs.filter(script => !selectedPayment || !Buffer.from(script).equals(selectedPayment));
         const ordinaryOutputs = outputs.map(output => output.script).filter(script => !p2mrPaymentNetwork(network) || !isP2MRScript(script));
         assertUtxoSoftwareSpend(scope.network, [...ordinaryInputs, ...ordinaryOutputs]);
+        if (ports.paymentFundingAddress && ordinaryInputs.length) throw new Error('PSBT_UNEXPECTED_FUNDING_ADDRESS');
       }
     },
     async withRead(current, signal, operation) {
@@ -109,7 +112,9 @@ export async function prepareNativeDappPsbt(request: NativePsbtRequest, lifetime
       const owned = () => { check(); current(); if (signal.aborted || controller.signal.aborted) throw new Error('CONTEXT_CHANGED'); };
       try {
         owned(); await verifyEndpoint(controller.signal, owned);
-        const read = createOwnedUtxoBlockbookRead({ kind: 'wallet', url: scope.network.url, xpub: scope.account.xpub, address: scope.account.address }, controller.signal, owned, ports.fetch);
+        const read = createOwnedUtxoBlockbookRead({ kind: 'wallet', url: scope.network.url,
+          xpub: scope.account.xpub, address: scope.account.address,
+          ...(ports.paymentFundingAddress && { paymentNetwork: p2mrPaymentNetwork(network) }) }, controller.signal, owned, ports.fetch);
         const result = await operation(read); owned(); return result;
       } finally { signal.removeEventListener('abort', abort); lifetime.removeEventListener('abort', abort); controller.abort(); }
     },

@@ -2,6 +2,8 @@ import type { SentryCryptoJob, SentryCryptoResult } from '../../../source/wallet
 import { execute as executePaymentWorker } from './fixtures/sentryWorker.ts';
 import { prepareRecoveryCredential } from './fixtures/recoveryCredential.ts';
 import { testHdKeyExportRuntime } from './fixtures/hdKeyExport.ts';
+import { createNativeDappSyscoinHost } from '../src/custody/dappSyscoin.ts';
+import { normalizeDappSyscoinRead } from '../../../source/shared/dappSyscoinReads.ts';
 import { createTestPrivateAuthentication } from './fixtures/privateAuthentication.ts';
 import { operationAuthenticationCancellation } from '../src/core/operationAuthentication.ts';
 import { createTestOperationAuthorizer } from './fixtures/operationAuthorization.ts';
@@ -1607,6 +1609,7 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   let refuseNextReplacementWitness = false;
   let active = false;
   let rows: {path: string; address: string; value: string; vout: number; confirmations: number; txid: string}[] = [];
+  let external: InstanceType<typeof bitcoin.Transaction> | undefined;
   let initial = '', previous: InstanceType<typeof bitcoin.Transaction> | undefined;
   let signed: InstanceType<typeof bitcoin.Transaction> | undefined;
   const fetcher: typeof fetch = async (input, init) => {
@@ -1632,6 +1635,8 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
     else if (method === 'estimatefee') body = {result:'0.00001000'};
     else if (method === 'tx' && id === signed?.getId()) body = {txid:id,hex:signed!.toHex(),confirmations:0};
     else if (method === 'tx' && id === previous?.getId()) body = {txid:id, hex: previous!.toHex(), confirmations:10, blockHeight:114, blockHash:tip};
+    else if (method === 'tx' && external && id === external.getId())
+      body = {txid:id, hex: external.toHex(), confirmations:10, blockHeight:114, blockHash:tip};
     else if (method === 'tx' && refund && id === refund.getId())
       body = {txid:id, hex: refund.toHex(), confirmations, blockHeight:122, blockHash:canonicalHash};
     else if (method === 'tx' && change && id === change.getId())
@@ -1686,7 +1691,8 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   assert(address.startsWith(network.addressNetwork.bech32 + '1z'));
   await owner.dispose(); owner=open(); await owner.initialize(); await owner.unlock();
   assert.equal(owner.getSnapshot().account!.address,address);
-  const account=(await runtime.openConnectionHost()).context().accounts.find(a=>a.id===accountId)!;
+  const connection = await runtime.openConnectionHost();
+  const account = connection.context().accounts.find(a => a.id === accountId)!;
   initial=account.xpub!;
   const {parsePaymentWindow}=await import('@sidhujag/sysweb3-sentry/payment-window');
   const page=parsePaymentWindow(initial,network.genesisHash,network.addressNetwork.bech32);
@@ -1696,6 +1702,60 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   const signal=new AbortController().signal;
   const balance=await runtime.readUtxoBalance!(network.id,address,signal);
   assert.equal(balance.confirmedUnits,'200000');
+
+  await t.test('a dapp can fund from the approved anchor without receiving the payment window', async () => {
+    const syscoin = createNativeDappSyscoinHost({ source: owner, fetch: fetcher,
+      async readPublic() { throw Error('Unexpected public key read'); } });
+    const read = (method: string) => syscoin.read(normalizeDappSyscoinRead(method, []), account, signal, check);
+    const registration = await read('sys_getNetwork') as { genesisHash: string };
+    assert.equal(registration.genesisHash, network.genesisHash);
+    active = false;
+    await assert.rejects(syscoin.assertPaymentPublication!(address, signal, check));
+    active = true;
+    await syscoin.assertPaymentPublication!(address, signal, check);
+    for (const method of ['sys_getAccount', 'wallet_getAccount']) {
+      assert.deepEqual(await read(method), { id: account.index, label: account.label, address,
+        paymentFundingAddress: address, paymentSignatureSuite: 'shrincs-sha256-v1' });
+    }
+    assert.equal(await read('sys_getPublicKey'), null);
+    for (const unavailable of [{ ...account, hasPublicPaymentSigner: undefined }, { ...account, address: page.change[0]!.address }]) {
+      const response = await syscoin.read(normalizeDappSyscoinRead('wallet_getAccount', []), unavailable, signal, check);
+      assert.deepEqual(response, { id: account.index, label: account.label, address: unavailable.address });
+    }
+    const softwarePsbtHandoff = {
+      id: 'software-fixture', expiresAt: Number.MAX_SAFE_INTEGER, isSuspended: () => false,
+      beforeSuiteOpen() { throw Error('Unexpected hardware handoff'); },
+      beforeSignature() { throw Error('Unexpected hardware signature'); },
+    };
+    const prepare = (from: string) => {
+      external = new bitcoin.Transaction();
+      external.addInput(Buffer.alloc(32, 23), 0);
+      const script = bitcoin.address.toOutputScript(from, network.addressNetwork);
+      external.addOutput(script, 100000n);
+      const psbt = new bitcoin.Psbt({ network: network.addressNetwork });
+      psbt.addInput({ hash: external.getId(), index: 0, witnessUtxo: { script, value: 100000n } });
+      psbt.addUnknownKeyValToInput(0, { key: Buffer.from('address'), value: Buffer.from(from) });
+      psbt.addOutput({ script: bitcoin.address.toOutputScript(address, network.addressNetwork), value: 90000n });
+      return runtime.prepareConnectionPsbt({ method: 'sys_sign', origin: 'https://bridge.example', psbt: PsbtUtils.toPali(psbt) },
+        signal, check, softwarePsbtHandoff, createTestPrivateAuthentication(check));
+    };
+    const other = await prepare(page.change[0]!.address);
+    try { await assert.rejects(other.approve(), { code: 'UTXO_SOFTWARE_SPEND_UNSUPPORTED' }); }
+    finally { other.dispose(); }
+    const ordinary = bitcoin.payments.p2wpkh({hash: Buffer.alloc(20, 9), network: network.addressNetwork}).address!;
+    const legacy = await prepare(ordinary);
+    try { await assert.rejects(legacy.approve(), /PSBT_UNEXPECTED_FUNDING_ADDRESS/); }
+    finally { legacy.dispose(); }
+    const review = await prepare(address);
+    try {
+      assert.equal(review.review.feeSatoshis, '10000');
+      const result = await review.approve();
+      assert('psbt' in result);
+      const tx = PsbtUtils.fromPali(result, getUtxoSdkNetwork(network)).extractTransaction();
+      assert.equal(tx.ins[0]!.witness[0]!.length, 5777);
+      assert.equal(signed, undefined);
+    } finally { review.dispose(); }
+  });
   const next=await runtime.readConnectionUtxoPublic('issueReceivingAddress',{accountId,xpub:initial},false,signal,check);
   assert.notEqual(next,address);
   const send=await runtime.openUtxoSend!(check);

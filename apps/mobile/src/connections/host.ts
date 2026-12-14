@@ -55,6 +55,7 @@ export type NativeConnectionAccount = Readonly<{
   address: string;
   xpub: string;
   paymentCommitment?: string;
+  hasPublicPaymentSigner?: true;
   label: string;
 }>;
 

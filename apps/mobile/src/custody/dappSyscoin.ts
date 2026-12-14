@@ -54,10 +54,17 @@ export function createNativeDappSyscoinHost(ports: Readonly<{
         case 'wallet_getAccount':
         case 'sys_getAccount': {
           const paymentCommitment = projectPaymentCommitment({ ...owner, isImported: owner.type === 'Imported' }, { ...network, kind: 'syscoin' });
-          return { id: owner.index, label: owner.label, address: owner.address, ...(!owner.xpub.startsWith('p2mrw1:') && {xpub: owner.xpub}), ...(paymentCommitment && { paymentCommitment }) };
+          const window = owner.xpub.startsWith('p2mrw1:');
+          const canFund = window && owner.type === 'HDAccount' && owner.hasPublicPaymentSigner &&
+            account.address === owner.address;
+          return {
+            id: owner.index, label: owner.label, address: owner.address,
+            ...(!window && { xpub: owner.xpub }), ...(paymentCommitment && { paymentCommitment }),
+            ...(canFund && { paymentFundingAddress: owner.address, paymentSignatureSuite: 'shrincs-sha256-v1' }),
+          };
         }
         case 'sys_isConnected': return true;
-        case 'sys_getNetwork': return getUtxoSdkNetwork(network);
+        case 'sys_getNetwork': return { ...getUtxoSdkNetwork(network), genesisHash: network.genesisHash };
         case 'sys_getPublicKey': return owner.xpub.startsWith('p2mrw1:') ? null : owner.xpub;
         case 'sys_isValidSYSAddress': try { normalizeUtxoAddress(request.params[0] as string, network); return true; } catch { return false; }
         case 'sys_getSentryCapabilities':
