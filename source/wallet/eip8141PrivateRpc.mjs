@@ -3,6 +3,9 @@ import {
   ZeroHash,
   getAddress,
   getBytes,
+  getCreate2Address,
+  id,
+  zeroPadValue,
   hexlify,
   keccak256,
   toQuantity,
@@ -22,6 +25,7 @@ import {
   frameTransactionId,
 } from './eip8141Frame.mjs';
 
+import { guardianSnapshot, recheckGuardian } from './guardianFrame.mjs';
 import { projectNativeFrameIntent } from './nativeFrameIntent.mjs';
 import {
   frameGasTankPins,
@@ -42,6 +46,8 @@ const proxyHash =
 const bootloader = '0x0000000000000000000000000000000000008001';
 const markerSlot =
   '0x0678b576bbd3b9af1682ceb1adf154bbfad21b773c6a087fc156df41ec0645fc';
+const mainnetMarker =
+  '0xf720218fa28ba623de48c9dcd9154cc40bbd14e2ece3b88479e0ea898b23f720';
 const canonicalMarker =
   '0x9ce093d8469aca33737fb3f9d194c4e982319de91dc4f86237560fa12fd25662';
 
@@ -108,7 +114,7 @@ export function pairPinnedZksysFrameRpc(
   { expectedGenesisHash, profileMarker, gasTank }
 ) {
   const marker = word(profileMarker, 'profile marker');
-  if (marker !== '0xf720218fa28ba623de48c9dcd9154cc40bbd14e2ece3b88479e0ea898b23f720')
+  if (marker !== mainnetMarker)
     throw new Error('Invalid zkSYS Frame profile marker');
   return pairFrameRpc(
     request,
@@ -119,13 +125,178 @@ export function pairPinnedZksysFrameRpc(
   );
 }
 
+// Guardian custody is distinct from the original 31337 signing domain.
+const guardianProfiles = new WeakMap();
+export function guardianProfileFor(client) {
+  const profile = guardianProfiles.get(client);
+  if (!profile) throw Error('Expected a paired 5757 Guardian client');
+  return profile;
+}
+
+// Its deployment manifest, including runtime hashes, comes from the wallet.
+export function pairPrivateGuardianFrameRpc(request, pins) {
+  const { chainId, expectedGenesisHash } = pins;
+  if (chainId !== PRIVATE_FRAME_CHAIN_ID && chainId !== 5757n)
+    throw new Error('Unsupported native account chain');
+  const implementation = getCreate2Address(
+    NATIVE_ACCOUNT_FACTORY,
+    ZeroHash,
+    word(pins.implementationInitHash, 'implementation init hash')
+  );
+  const implementationHash = word(
+    pins.implementationHash,
+    'implementation hash'
+  );
+  const creationCode =
+    privateFrameAccountProfile.creationCode.slice(0, -128) +
+    zeroPadValue(implementation, 32).slice(2) +
+    implementationHash.slice(2);
+  const creationCodeHash = keccak256(creationCode);
+  if (
+    getAddress(pins.implementation) !== implementation ||
+    hexlify(pins.creationCode) !== creationCode ||
+    word(pins.creationCodeHash, 'proxy init hash') !== creationCodeHash
+  )
+    throw new Error('Mismatched guardian account deployment');
+  const proxyHash = keccak256(
+    '0x363d3d373d3d3d363d73' +
+      implementation.slice(2) +
+      '5af43d82803e903d91602b57fd5bf3'
+  );
+  const recovery = getAddress(pins.recovery ?? ZeroAddress);
+  const profile = Object.freeze({
+    implementation,
+    implementationHash,
+    proxyHash,
+    creationCode,
+    creationCodeHash,
+    recovery,
+    recoveryHash:
+      recovery === ZeroAddress
+        ? null
+        : word(pins.recoveryHash, 'recovery module hash'),
+  });
+  const priced = chainId === 5757n;
+  const client = Object.freeze(
+    pairFrameRpc(
+      request,
+      expectedGenesisHash,
+      chainId,
+      priced ? mainnetMarker : canonicalMarker,
+      priced ? frameGasTankPins(pins.gasTank) : null,
+      profile
+    )
+  );
+  if (priced) guardianProfiles.set(client, profile);
+  return client;
+}
+
+async function readGuardian(request, at, sender, deployed, pins, action) {
+  const call = async (to, signature, arg = '') =>
+    word(
+      await request('eth_call', [
+        { to, data: id(signature).slice(0, 10) + arg },
+        at,
+      ]),
+      signature
+    );
+  const get = (name) => call(sender, name + '()');
+  const flag = async (data) => {
+    const value = BigInt(await data);
+    if (value > 1n) throw new Error('Invalid guardian flag');
+    return value === 1n;
+  };
+  const [module, approvalCommitment] = deployed
+    ? await Promise.all([get('recoveryModule'), get('approvalCommitment')])
+    : [ZeroHash, ZeroHash];
+  if (BigInt(module) >> 160n) throw new Error('Invalid recovery module');
+  const recovery = getAddress('0x' + module.slice(26));
+  const next =
+    action?.kind === 'queueProtected' ? action.release?.action : action;
+  const installing =
+    next?.kind === 'setGuardianPolicy'
+      ? getAddress(next.recovery)
+      : next?.kind === 'setRecoveryModule'
+      ? getAddress(next.module)
+      : ZeroAddress;
+  if (recovery !== ZeroAddress || installing !== ZeroAddress) {
+    if (
+      (recovery !== ZeroAddress && recovery !== pins.recovery) ||
+      (installing !== ZeroAddress && installing !== pins.recovery)
+    )
+      throw new Error('Unexpected recovery module');
+    const [code, account] = await Promise.all([
+      request('eth_getCode', [pins.recovery, at]),
+      call(pins.recovery, 'account()'),
+    ]);
+    if (
+      code === '0x' ||
+      keccak256(code) !== pins.recoveryHash ||
+      account !== zeroPadValue(sender, 32)
+    )
+      throw new Error('Pinned recovery module is unavailable');
+  }
+
+  const state = {
+    recovery,
+    approvalCommitment,
+    approvalRotation: 0n,
+    delay: 0n,
+    maxSingleFee: 0n,
+    requireSpendingKey: false,
+    frozen: false,
+    queuedHash: ZeroHash,
+    readyAt: 0n,
+    recoveryConsent: ZeroHash,
+  };
+  if (approvalCommitment !== ZeroHash) {
+    [state.approvalRotation, state.delay, state.maxSingleFee] = (
+      await Promise.all(
+        ['approvalRotation', 'protectionDelay', 'maxSingleFee'].map(get)
+      )
+    ).map(BigInt);
+    if (state.delay) {
+      const [hash, ready] = await Promise.all([
+        get('queuedHash'),
+        get('readyAt'),
+      ]);
+      state.queuedHash = hash;
+      state.readyAt = BigInt(ready);
+    }
+  }
+  if (recovery !== ZeroAddress) {
+    [state.requireSpendingKey, state.frozen] = await Promise.all([
+      flag(get('requiresSpendingKey')),
+      flag(get('frozen')),
+    ]);
+    if (state.frozen && state.requireSpendingKey) {
+      state.recoveryConsent = await get('recoveryConsent');
+      if (action?.kind === 'approveRecovery') {
+        const proposal = word(action.proposal, 'recovery proposal');
+        const ready = (hash) =>
+          flag(call(recovery, 'readyForConsent(bytes32)', hash.slice(2)));
+        if (
+          !(await ready(proposal)) ||
+          (state.recoveryConsent !== ZeroHash &&
+            (await ready(state.recoveryConsent)))
+        )
+          throw new Error('Recovery proposal is not available for consent');
+        state.consentProposal = proposal;
+      }
+    }
+  }
+  return guardianSnapshot(state);
+}
+
 function pairFrameRpc(
   request,
   expectedGenesisHash,
   chainId,
   profileMarker,
-  gasTank = null
+  gasTank = null,
+  guardianPins = null
 ) {
+  const profile = guardianPins ?? privateFrameAccountProfile;
   const genesis = word(expectedGenesisHash, 'genesis hash');
   if (genesis === ZeroHash)
     throw new Error('Invalid native frame genesis hash');
@@ -134,14 +305,18 @@ function pairFrameRpc(
     senderAddress,
     blockHash,
     includeNativeBalance = false,
-    receiptFeeAsset = undefined
+    receiptFeeAsset = undefined,
+    action = undefined
   ) {
     const sender = getAddress(senderAddress);
     const [chain, first] = await Promise.all([
       request('eth_chainId', []),
       request('eth_getBlockByNumber', ['0x0', false]),
     ]);
-    if (chain !== toQuantity(chainId) || word(first?.hash, 'genesis hash') !== genesis)
+    if (
+      chain !== toQuantity(chainId) ||
+      word(first?.hash, 'genesis hash') !== genesis
+    )
       throw new Error('RPC endpoint does not match the paired private chain');
     const header =
       blockHash === undefined
@@ -170,7 +345,10 @@ function pairFrameRpc(
       await Promise.all([
         request('eth_getStorageAt', [bootloader, markerSlot, at]),
         request('eth_getCode', [NATIVE_ACCOUNT_FACTORY, at]),
-        request('eth_getCode', [implementation, at]),
+        request('eth_getCode', [
+          guardianPins?.implementation ?? implementation,
+          at,
+        ]),
         request('eth_getCode', [sender, at]),
         request('eth_getTransactionCount', [sender, at]),
         includeNativeBalance
@@ -180,53 +358,60 @@ function pairFrameRpc(
     if (
       word(marker, 'profile marker') !== profileMarker ||
       keccak256(factoryCode) !== factoryHash ||
-      keccak256(implCode) !== implementationHash
+      keccak256(implCode) !==
+        (guardianPins?.implementationHash ?? implementationHash)
     )
       throw new Error('Pinned native frame profile is unavailable');
     const nonce = ethQuantity(count);
-    const funding = includeNativeBalance
-      ? {
-          balance: feeQuantity(balance),
-          ...(gasTank && { baseFee: feeQuantity(header.baseFeePerGas) }),
-          tankCredit: await readFrameTankCredit(request, gasTank, sender, at),
-        }
-      : {};
-    if (code === '0x') {
-      if (nonce !== 0n)
-        throw new Error('The counterfactual account address is occupied');
+    if (
+      code !== '0x' &&
+      keccak256(code) !== (guardianPins?.proxyHash ?? proxyHash)
+    )
+      throw new Error('Unexpected native account bytecode');
+    const deployed = code !== '0x';
+    if (!deployed && nonce !== 0n)
+      throw new Error('The counterfactual account address is occupied');
+    const [owner, paidAsset, guardian, tankCredit] = await Promise.all([
+      deployed
+        ? Promise.all(
+            ['0x91ee7961', '0xc5dbd5a7', '0x3a5381b5'].map((data) =>
+              request('eth_call', [{ to: sender, data }, at])
+            )
+          )
+        : null,
+      deployed && receiptFeeAsset !== undefined
+        ? readFramePaidAsset(request, gasTank, receiptFeeAsset, at)
+        : null,
+      guardianPins &&
+        readGuardian(request, at, sender, deployed, guardianPins, action),
+      includeNativeBalance && readFrameTankCredit(request, gasTank, sender, at),
+    ]);
+    const snapshot = {
+      paidAsset,
+      blockHash: hash,
+      deployed,
+      nonce,
+      ...(guardian && { guardian, timestamp: ethQuantity(header.timestamp) }),
+      ...(includeNativeBalance && {
+        balance: feeQuantity(balance),
+        tankCredit,
+        ...(gasTank && { baseFee: feeQuantity(header.baseFeePerGas) }),
+      }),
+    };
+    if (!deployed)
       return canonical({
-        ...funding,
-        paidAsset: null,
-        blockHash: hash,
-        deployed: false,
-        nonce,
+        ...snapshot,
         rotation: 0n,
         commitment: null,
         validator: ZeroAddress,
       });
-    }
-    if (keccak256(code) !== proxyHash)
-      throw new Error('Unexpected native account bytecode');
-    const [[commitment, epoch, policy], paidAsset] = await Promise.all([
-      Promise.all(
-        ['0x91ee7961', '0xc5dbd5a7', '0x3a5381b5'].map((data) =>
-          request('eth_call', [{ to: sender, data }, at])
-        )
-      ),
-      receiptFeeAsset === undefined
-        ? null
-        : readFramePaidAsset(request, gasTank, receiptFeeAsset, at),
-    ]);
+    const [commitment, epoch, policy] = owner;
     const rotation = BigInt(word(epoch, 'owner rotation'));
     const validator = word(policy, 'validator');
     if (rotation >= 1n << 64n || !validator.startsWith('0x' + '00'.repeat(12)))
       throw new Error('Malformed native account policy');
     return canonical({
-      ...funding,
-      paidAsset,
-      blockHash: hash,
-      deployed: true,
-      nonce,
+      ...snapshot,
       rotation,
       commitment: word(commitment, 'commitment'),
       validator: getAddress('0x' + validator.slice(26)),
@@ -258,7 +443,8 @@ function pairFrameRpc(
     )
       throw new Error('Private frame transaction missing at its receipt index');
     const frames = receipt.frameReceipts;
-    const frameCount = review.factory === null ? 4 : 5;
+    const frameCount =
+      review.gasBudgets?.length ?? (review.factory === null ? 4 : 5);
     if (
       !Array.isArray(frames) ||
       frames.length !== frameCount ||
@@ -326,17 +512,36 @@ function pairFrameRpc(
         chainId,
         verifier: PRIVATE_SHRINCS_VERIFIER,
         factory: NATIVE_ACCOUNT_FACTORY,
-        creationCode: privateFrameAccountProfile.creationCode,
+        creationCode: profile.creationCode,
       },
     });
     return {
       receipt,
       rotation,
+      ...(state.guardian && { guardian: state.guardian }),
       fee,
       paidAsset: state.paidAsset,
       action,
       intent,
     };
+  }
+
+  // The legacy journal stores only the owner successor. A guardian caller
+  // must supply its authenticated full review to check the second role too.
+  function requireGuardianReview(f, review) {
+    if (
+      !review?.guardian ||
+      review.signingHash !== f.signingHash ||
+      review.sender !== getAddress(f.sender) ||
+      review.nonce !== BigInt(f.nonce) ||
+      review.rotation !== BigInt(f.rotation) ||
+      review.currentOwner !== f.currentOwner ||
+      review.nextOwner !== f.successor ||
+      review.maxFee !== BigInt(f.maxFee) ||
+      (review.factory !== null) !== f.deployment ||
+      review.chainId !== chainId
+    )
+      throw new Error('Missing matching guardian review');
   }
 
   return {
@@ -365,10 +570,17 @@ function pairFrameRpc(
         'The node reports a different spend at this nonce. Review again.'
       );
     },
-    async lookupSaved(ref) {
+    async lookupSaved(ref, review = undefined) {
       if (ref.genesis !== genesis || !ref.frame)
         throw new Error('Receipt belongs to a different private frame profile');
       const f = ref.frame;
+      if (guardianPins) {
+        requireGuardianReview(f, review);
+        return lookup(review, {
+          id: word(ref.id, 'transaction ID'),
+          digest: f.signingHash,
+        });
+      }
       // Saved authorizations contain only the fields needed to verify inclusion
       // and the resulting ownership change. No signing operation is necessary.
       return lookup(
@@ -387,11 +599,20 @@ function pairFrameRpc(
         { id: word(ref.id, 'transaction ID'), digest: f.signingHash }
       );
     },
-    /** @param {() => Promise<void>} [markPending] */
-    async resubmitExact(ref, raw, current, markPending) {
+    /** @param {() => Promise<void>} [markPending]
+     * @param {any} [review] */
+    async resubmitExact(ref, raw, current, markPending, review = undefined) {
       const tx = recoverSignedFrame(ref, raw, genesis, chainId);
       const f = ref.frame;
-      const state = await readAccount(f.sender);
+      if (guardianPins) requireGuardianReview(f, review);
+      const state = await readAccount(
+        f.sender,
+        undefined,
+        false,
+        undefined,
+        review?.action
+      );
+      if (guardianPins) recheckGuardian(review, state);
       if (
         state.nonce !== tx.nonce ||
         state.rotation !== BigInt(f.rotation) ||
@@ -426,7 +647,6 @@ function pairFrameRpc(
       return ref.id;
     },
     async prepare(options) {
-      const profile = privateFrameAccountProfile;
       const action = Object.freeze({ ...options.action });
       const fees = Object.freeze({ ...options.fees });
       const nativeValue = action.kind === 'execute' ? action.value : 0n;
@@ -436,20 +656,29 @@ function pairFrameRpc(
         options.initialOwner,
         chainId
       );
-      const readFunding = async (address) => {
-        const state = await readAccount(address, undefined, true);
+      const readFunding = async (address, reviewedAction) => {
+        const state = await readAccount(
+          address,
+          undefined,
+          true,
+          undefined,
+          reviewedAction
+        );
         if (state.validator !== ZeroAddress)
           throw new Error('Account uses an installed custom validator');
         return state;
       };
-      const state = await readFunding(sender);
-      const prepared = prepareNativeAccountAction({
-        ...options,
-        action,
-        fees,
-        state,
-        profile,
-      }, chainId);
+      const state = await readFunding(sender, action);
+      const prepared = prepareNativeAccountAction(
+        {
+          ...options,
+          action,
+          fees,
+          state,
+          profile,
+        },
+        chainId
+      );
       const quote = (snapshot) =>
         quoteFrameFunding(
           snapshot,
@@ -460,9 +689,11 @@ function pairFrameRpc(
         );
       const review = Object.freeze({ ...prepared.review, ...quote(state) });
       const observe = async (address) => {
-        const latest = await readFunding(address);
+        const latest = await readFunding(address, review.action);
         if (quote(latest).expectedFeeAsset !== review.expectedFeeAsset)
-          throw new Error('Frame fee source changed. Review the payment again.');
+          throw new Error(
+            'Frame fee source changed. Review the payment again.'
+          );
         return latest;
       };
       // Both native loopback transports cap the full JSON message at 64 KiB. A send
@@ -521,7 +752,12 @@ function pairFrameRpc(
   };
 }
 
-export function recoverSignedFrame(ref, raw, genesis, chainId = PRIVATE_FRAME_CHAIN_ID) {
+export function recoverSignedFrame(
+  ref,
+  raw,
+  genesis,
+  chainId = PRIVATE_FRAME_CHAIN_ID
+) {
   const tx = decodeFrameTransaction(raw);
   const f = ref.frame;
   if (

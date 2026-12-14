@@ -9,6 +9,7 @@ import {
 } from 'ethers';
 
 import { frameTransactionId } from './eip8141Frame.mjs';
+import { guardianAccount, guardianCall } from './guardianFrame.mjs';
 
 const rotationSelector = id('rotateCommitment(bytes32)').slice(0, 10);
 const recoverySelector = id('setRecoveryModule(address)').slice(0, 10);
@@ -86,52 +87,101 @@ export function projectNativeFrameIntent({
     if (!Array.isArray(frames) || (frames.length !== 4 && frames.length !== 5))
       return unknown;
 
-    const [proof] = frames;
+    const count = frames[1]?.mode === 3 ? 2 : 1;
+    const dual = count === 2;
     const verifyIndex = frames.length - 3;
     const [verify, rotation, app] = frames.slice(verifyIndex);
+    const deployment = verifyIndex === 2 && !dual;
     if (
-      !isFrame(proof, 3, 0, getAddress(profile.verifier)) ||
+      (deployment && !isDeployment(frames[1], sender, profile)) ||
+      (!deployment && verifyIndex !== count) ||
       !isFrame(verify, 1, 3, null) ||
-      verify.data.length !== 226 ||
+      verify.data.length !== 2 + 224 * count ||
       !isFrame(rotation, 2, 0, null) ||
       rotation.value !== 0n ||
       !isFrame(app, 2, 0) ||
       app.target === null
     )
       return unknown;
-    const successor = dataSlice(verify.data, 80).toLowerCase();
-    const ownerKey = dataSlice(verify.data, 32, 80).toLowerCase();
-    const proposed = proof.proofLength !== undefined;
-    if (
-      proposed
-        ? receipt != null ||
-          proof.data.length !== 130 ||
-          !knownWitnessBytes.some((size) => proof.proofLength === BigInt(size))
-        : !knownWitnessBytes.includes((proof.data.length - 130) / 2) ||
-          dataSlice(proof.data, 64, 112).toLowerCase() !== ownerKey
-    )
-      return unknown;
-    if (
-      successor === ZeroHash ||
-      rotation.data.toLowerCase() !== rotationSelector + successor.slice(2) ||
-      dataSlice(proof.data, 0, 32).toLowerCase() !== sha256(ownerKey) ||
-      dataSlice(proof.data, 32, 64).toLowerCase() !== ZeroHash
-    )
-      return unknown;
 
-    const deployment = verifyIndex === 2;
-    if (deployment && !isDeployment(frames[1], sender, profile)) return unknown;
+    const successors = [];
+    const proposed = frames[0].proofLength !== undefined;
+    const keys = new Set(),
+      salts = new Set();
+    for (let i = 0; i < count; i++) {
+      const proof = frames[i];
+      const offset = 112 * i;
+      const key = dataSlice(verify.data, offset + 32, offset + 80);
+      const successor = dataSlice(verify.data, offset + 80, offset + 112);
+      if (
+        !isFrame(proof, 3, 0, getAddress(profile.verifier)) ||
+        proposed !== (proof.proofLength !== undefined) ||
+        (proposed
+          ? receipt != null ||
+            proof.data.length !== 130 ||
+            !knownWitnessBytes.some(
+              (size) => proof.proofLength === BigInt(size)
+            )
+          : !knownWitnessBytes.includes((proof.data.length - 130) / 2) ||
+            dataSlice(proof.data, 64, 112) !== key) ||
+        successor === ZeroHash ||
+        dataSlice(proof.data, 0, 32) !== sha256(key) ||
+        dataSlice(proof.data, 32, 64) !== ZeroHash
+      )
+        return unknown;
+      keys.add(key);
+      salts.add(dataSlice(verify.data, offset, offset + 32));
+      successors.push(successor);
+    }
+    if (
+      keys.size !== count ||
+      salts.size !== count ||
+      new Set(successors).size !== count
+    )
+      return unknown;
 
     const to = getAddress(app.target);
     const data = app.data.toLowerCase();
-    const recovery =
-      data.length === 74 && data.startsWith(recoverySelector + '0'.repeat(24));
-    const validator =
-      data.length === 138 &&
-      data.startsWith(validatorSelector + '0'.repeat(24)) &&
-      data.endsWith('0'.repeat(64));
-    if (to === sender && (app.value !== 0n || !(recovery || validator)))
-      return unknown;
+    let operation;
+    if (to === sender) {
+      if (app.value !== 0n) return unknown;
+      const recovery =
+        data.length === 74 &&
+        data.startsWith(recoverySelector + '0'.repeat(24));
+      const validator =
+        data.length === 138 &&
+        data.startsWith(validatorSelector + '0'.repeat(24)) &&
+        data.endsWith('0'.repeat(64));
+      if (recovery || validator) {
+        if (dual) return unknown;
+      } else {
+        const call = guardianAccount.parseTransaction({ data });
+        if (!call) return unknown;
+        const reviewed = guardianCall(
+          { kind: call.name, ...call.args.toObject() },
+          sender
+        );
+        operation = reviewed.kind;
+        if (
+          reviewed.data !== data ||
+          (deployment && operation !== 'setGuardianPolicy') ||
+          (operation === 'cancelProtected' && !dual) ||
+          (operation === 'queueProtected' &&
+            (dual || transaction.tip !== 0n)) ||
+          (operation === 'approveRecovery' && dual)
+        )
+          return unknown;
+      }
+    }
+    const rotate = rotation.data.toLowerCase();
+    const approvalOnly =
+      operation === 'approveRecovery' &&
+      rotate ===
+        guardianAccount.encodeFunctionData('rotateApproval', successors);
+    const expected = dual
+      ? guardianAccount.encodeFunctionData('rotateBoth', successors)
+      : rotationSelector + successors[0].slice(2);
+    if (!approvalOnly && rotate !== expected) return unknown;
 
     let status = receipt == null ? 'pending' : 'unknown';
     let rotationStatus = status;
@@ -176,6 +226,11 @@ export function projectNativeFrameIntent({
               : data === '0x' && app.value > 0n
               ? 'native-transfer'
               : 'contract-call',
+          ...(operation && { operation }),
+          ...(dual && { authorization: 'dual' }),
+          ...(operation === 'approveRecovery' && {
+            authorization: approvalOnly ? 'approver' : 'owner',
+          }),
           frameIndex,
           to,
           value: app.value.toString(),

@@ -14,9 +14,11 @@ export const cancelFrameAction = Object.freeze({
 export function framePaymentTerms(tx, deployment) {
   const frames = tx.frames;
   const last = frames.at(-1);
+  const dual = frames[1]?.mode === 3;
   if (
     tx.blobVersionedHashes.length ||
-    frames.length !== (deployment ? 5 : 4) ||
+    frames.length !== (deployment || dual ? 5 : 4) ||
+    (dual && deployment) ||
     frames[0].mode !== 3 ||
     last.mode !== 2 ||
     last.flags !== 0 ||
@@ -34,6 +36,7 @@ export function framePaymentTerms(tx, deployment) {
     }),
     limits: {
       proof: budget(frames[0]),
+      ...(dual && { approvalProof: budget(frames[1]) }),
       deploy: deployment ? budget(frames[1]) : { execution: 0n, state: 0n },
       verify: budget(frames.at(-3)),
       rotate: budget(frames.at(-2)),
@@ -44,11 +47,26 @@ export function framePaymentTerms(tx, deployment) {
 
 export function frameReplacementFees(source, family, review) {
   const before = source.frames;
-  const proof = {
-    ...before[0],
-    data: dataSlice(before[0].data, 0, 64),
-    proofLength: BigInt(48 + review.signatureBytes),
-  };
+  const dual = before[1].mode === 3;
+  // A delay binds the original digest, including both fees and witness sizes.
+  // The user can still cancel the request with a separate dual authorization.
+  if (
+    review.guardian?.delay ||
+    dual !== (review.approvalSignatureBytes !== undefined) ||
+    family.some(
+      ({ frames }) =>
+        (frames[1].mode === 3) !== dual ||
+        (dual && frames.at(-3).data !== before.at(-3).data)
+    )
+  )
+    throw Error('Cannot replace a queued payment or change signing roles.');
+  const proofs = before.slice(0, dual ? 2 : 1).map((proof, i) => ({
+    ...proof,
+    data: dataSlice(proof.data, 0, 64),
+    proofLength: BigInt(
+      48 + (i ? review.approvalSignatureBytes : review.signatureBytes)
+    ),
+  }));
   const action = {
     ...before.at(-1),
     target: review.action.target,
@@ -57,7 +75,7 @@ export function frameReplacementFees(source, family, review) {
   };
   const expected = {
     ...source,
-    frames: [proof, ...before.slice(1, -1), action],
+    frames: [...proofs, ...before.slice(proofs.length, -1), action],
     maxFee: review.maxFee,
     tip: review.tip,
   };

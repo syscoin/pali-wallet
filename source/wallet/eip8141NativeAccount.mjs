@@ -20,6 +20,13 @@ import {
   frameTransactionId,
   maxFrameGas,
 } from './eip8141Frame.mjs';
+import {
+  checkGuardianWindow,
+  guardianAccount,
+  guardianCall,
+  guardianSnapshot,
+  recheckGuardian,
+} from './guardianFrame.mjs';
 import { projectNativeFrameIntent } from './nativeFrameIntent.mjs';
 import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
 
@@ -151,29 +158,117 @@ function actionReview(action, sender) {
       });
     }
     default:
-      throw new Error('Unsupported native account action');
+      return Object.freeze({
+        ...guardianCall(action, sender),
+        target: sender,
+        value: 0n,
+        ...(action.kind === 'approveRecovery' && { signer: action.signer }),
+        ...(action.kind === 'queueProtected' && { release: action.release }),
+      });
+  }
+}
+
+function proofEntry(opts, chainId, tankProfile, approval, rotation, expected) {
+  const { limits } = opts;
+  const owner = approval ? opts.approver : opts.owner;
+  const nextOwner = approval ? opts.nextApprover : opts.nextOwner;
+  const size = approval ? opts.approvalSignatureBytes : opts.signatureBytes;
+  const limit = approval ? limits.approvalProof ?? limits.proof : limits.proof;
+  if (!owner || !nextOwner) throw new Error('Missing required SHRINCS opening');
+  const opening = checkOwnerOpening(chainId, owner, rotation);
+  const next = checkOwnerOpening(chainId, nextOwner, rotation + 1n);
+  if (opening.commitment !== expected)
+    throw new Error('Owner opening does not match the reviewed account state');
+  const gas = proofGas5757.get(size);
+  if (gas === undefined)
+    throw new Error('Unsupported SHRINCS signature length');
+  // On a deployed single-key account there may be no state gas charged.
+  // Include the ordinary transaction's fixed costs in its reviewed proof budget.
+  const ordinary = opts.state.deployed && (!opts.state.guardian || opts.state.guardian.approvalCommitment === ZeroHash);
+  const execution = ordinary && size !== 5777 ? 30100n : gas;
+  const budget = tankProfile && !limit ? { execution, state: 0n } : limit;
+  if (chainId === 5757n && budget.execution < gas)
+    throw new Error('Insufficient zkSYS Frame proof gas');
+  const claim = concat([sha256(opening.publicKey), ZeroHash]);
+  const proof = frame(3, 0, PRIVATE_SHRINCS_VERIFIER, budget, 0n, claim);
+  return { approval, opening, next, size, proof };
+}
+
+function checkIndependent(keys) {
+  for (const field of ['publicKey', 'salt', 'commitment']) {
+    if (new Set(keys.map((key) => key[field])).size !== keys.length)
+      throw new Error('Rotation requires a fresh SHRINCS key and salt');
   }
 }
 
 /**
- * Prepare a single frame action for the locally selected chain.
- * The caller provides the commitment and nonce read at the reviewed block.
- * A contract action is executed only after the opening authorizes the frame
- * and stages the successor, so every action binds the same rotation.
+ * A delayed request binds the complete payment for the next nonce. Expose
+ * only its review until it is independently prepared against live state.
  */
-export function prepareNativeAccountAction({
-  profile,
-  userSalt,
-  initialOwner,
-  owner,
-  nextOwner,
-  state,
-  action,
-  fees,
-  limits,
-  signatureBytes,
-}, chainId = PRIVATE_FRAME_CHAIN_ID) {
+export function prepareNativeAccountAction(
+  options,
+  chainId = PRIVATE_FRAME_CHAIN_ID
+) {
+  return prepare(options, chainId, false);
+}
+
+function prepare(options, chainId, preview) {
+  const {
+    profile,
+    userSalt,
+    initialOwner,
+    nextOwner,
+    approver,
+    state,
+    fees,
+    limits,
+    approvalSignatureBytes,
+  } = options;
+  let { action } = options;
   const { nonce, rotation, commitment, deployed } = state;
+  const guardian = guardianSnapshot(state.guardian);
+  const { kind } = action;
+  const queue = kind === 'queueProtected';
+  const consent = kind === 'approveRecovery';
+  const protectedAccount =
+    !!guardian && guardian.approvalCommitment !== ZeroHash;
+  const approvalOnly = consent && action.signer === 'approver';
+  const dual = protectedAccount && !queue && !consent;
+  if (
+    !guardian &&
+    (!['execute', 'setRecoveryModule', 'setValidator'].includes(kind) ||
+      approver)
+  )
+    throw new Error('Missing reviewed guardian state');
+  if (Boolean(guardian?.frozen) !== consent)
+    throw new Error('Invalid frozen recovery authorization');
+  if (consent) {
+    if (
+      !guardian.requireSpendingKey ||
+      !['owner', 'approver'].includes(action.signer) ||
+      (approvalOnly && !protectedAccount) ||
+      guardian.consentProposal === ZeroHash ||
+      guardian.consentProposal !== action.proposal ||
+      guardian.recoveryConsent === action.proposal
+    )
+      throw new Error('Invalid frozen recovery authorization');
+  }
+  if (
+    (protectedAccount &&
+      ['setValidator', 'setRecoveryModule'].includes(kind)) ||
+    (kind === 'setValidator' &&
+      guardian &&
+      guardian.recovery !== ZeroAddress) ||
+    ((queue || kind === 'cancelProtected') && !guardian?.delay) ||
+    (!deployed && (protectedAccount || consent))
+  )
+    throw new Error('Invalid protected action');
+  if (
+    protectedAccount &&
+    !dual &&
+    (fees.tip !== 0n || fees.maxFee > guardian.maxSingleFee)
+  )
+    throw new Error('Protected single approval exceeds fee or tip policy');
   const deployment = prepareNativeAccountDeployment(
     profile,
     userSalt,
@@ -181,55 +276,90 @@ export function prepareNativeAccountAction({
     chainId
   );
   const sender = deployment.sender;
-  const opening = checkOwnerOpening(chainId, owner, rotation);
-  const next = checkOwnerOpening(chainId, nextOwner, rotation + 1n);
-  if (
-    (!deployed &&
-      (nonce !== 0n ||
-        rotation !== 0n ||
-        commitment !== null ||
-        opening.commitment !== deployment.initialOwner)) ||
-    (deployed &&
-      (commitment === null ||
-        opening.commitment !==
-          fixedBytes(commitment, 32, 'observed owner commitment')))
-  ) {
-    throw new Error('Owner opening does not match the reviewed account state');
-  }
-  if (
-    opening.publicKey === next.publicKey ||
-    opening.salt === next.salt ||
-    next.commitment === ZeroHash ||
-    opening.commitment === next.commitment
-  ) {
-    throw new Error('Rotation requires a fresh SHRINCS key and salt');
-  }
-  const proofGas = proofGas5757.get(signatureBytes);
-  if (proofGas === undefined) {
-    throw new Error('Unsupported SHRINCS signature length');
-  }
-
+  if (!deployed && (nonce !== 0n || rotation !== 0n || commitment !== null))
+    throw new Error('Invalid account birth state');
+  const currentOwner = deployed
+    ? fixedBytes(commitment, 32, 'observed owner commitment')
+    : deployment.initialOwner;
   const tankProfile = chainId === 5757n && typeof state.tankCredit === 'bigint';
-  const proofLimit =
-    tankProfile && limits.proof === undefined
-      ? { execution: proofGas, state: 0n }
-      : limits.proof;
-  if (chainId === 5757n && proofLimit.execution < proofGas)
-    throw new Error('Insufficient zkSYS Frame proof gas');
-  const claim = concat([sha256(opening.publicKey), ZeroHash]);
-  const proofFrame = frame(
-    3,
-    0,
-    PRIVATE_SHRINCS_VERIFIER,
-    proofLimit,
-    0n,
-    claim
+  const entries = [];
+  if (!approvalOnly)
+    entries.push(
+      proofEntry(options, chainId, tankProfile, false, rotation, currentOwner)
+    );
+  if (dual || approvalOnly)
+    entries.push(
+      proofEntry(
+        options,
+        chainId,
+        tankProfile,
+        true,
+        guardian.approvalRotation,
+        guardian.approvalCommitment
+      )
+    );
+  const ownerSuccessor = approvalOnly
+    ? currentOwner
+    : entries[0].next.commitment;
+  const approvalSuccessor =
+    dual || approvalOnly
+      ? entries.at(-1).next.commitment
+      : guardian?.approvalCommitment;
+  const keys = entries.flatMap(({ opening, next }) => [opening, next]);
+  if (kind === 'setGuardianPolicy' && action.approvalCommitment !== ZeroHash) {
+    if (!action.approver) throw new Error('Missing approval opening');
+    const enrollment = checkOwnerOpening(
+      chainId,
+      action.approver,
+      action.approvalRotation
+    );
+    if (enrollment.commitment !== action.approvalCommitment)
+      throw new Error('Approval opening does not match the policy');
+    if (enrollment.commitment !== approvalSuccessor) keys.push(enrollment);
+  }
+  if (queue) {
+    // The request consumes the old key. The future review starts at its
+    // successor, so also compare that old key with the approval opening.
+    keys.push(checkOwnerOpening(chainId, approver, guardian.approvalRotation));
+  }
+  checkIndependent(keys);
+  if (
+    keys.some((key) => key.commitment === ZeroHash) ||
+    ownerSuccessor === approvalSuccessor ||
+    (protectedAccount &&
+      (currentOwner === guardian.approvalCommitment ||
+        ownerSuccessor === guardian.approvalCommitment ||
+        approvalSuccessor === currentOwner))
+  )
+    throw new Error('Invalid guardian key separation');
+  if (queue) {
+    const release = action.release;
+    if (!['execute', 'setGuardianPolicy'].includes(release?.action?.kind))
+      throw new Error('A queue requires a reviewed release');
+    const { review } = prepare(
+      {
+        ...options,
+        owner: nextOwner,
+        nextOwner: release.nextOwner,
+        action: release.action,
+        fees: release.fees,
+        limits: release.limits,
+        signatureBytes: release.signatureBytes,
+        state: {
+          ...state,
+          nonce: nonce + 1n,
+          rotation: rotation + 1n,
+          commitment: ownerSuccessor,
+        },
+      },
+      chainId,
+      true
+    );
+    action = { kind, signingHash: review.signingHash, release: review };
+  }
+  const frames = entries.map(({ proof, size }) =>
+    Object.freeze({ ...proof, proofLength: BigInt(48 + size) })
   );
-  const proof = Object.freeze({
-    ...proofFrame,
-    proofLength: BigInt(48 + signatureBytes),
-  });
-  const frames = [proof];
   if (!deployed) {
     // The counterfactual address can have prepaid credit and no native
     // account. CREATE2 then needs the account, two slots and 45 proxy bytes.
@@ -251,25 +381,33 @@ export function prepareNativeAccountAction({
       null,
       limits.verify,
       0n,
-      concat([opening.salt, opening.publicKey, next.commitment]),
+      concat(
+        entries.flatMap(({ opening, next }) => [
+          opening.salt,
+          opening.publicKey,
+          next.commitment,
+        ])
+      ),
       tankProfile ? tankState : undefined
     )
   );
-  if (limits.rotate.execution < 64000n || limits.rotate.state < 100000n)
+  const count = BigInt(entries.length);
+  if (
+    limits.rotate.execution < count * 64000n ||
+    limits.rotate.state < count * 100000n
+  )
     throw new Error('Insufficient native account rotation gas');
   const reviewedAction = actionReview(action, sender);
-  // The separate first SENDER frame commits the key change before application
-  // execution, and cannot be rolled back by a subsequent action's revert.
-  frames.push(
-    frame(
-      2,
-      0,
-      null,
-      limits.rotate,
-      0n,
-      nativeAccount.encodeFunctionData('rotateCommitment', [next.commitment])
-    )
-  );
+  const rotate = dual
+    ? guardianAccount.encodeFunctionData('rotateBoth', [
+        ownerSuccessor,
+        approvalSuccessor,
+      ])
+    : approvalOnly
+    ? guardianAccount.encodeFunctionData('rotateApproval', [approvalSuccessor])
+    : nativeAccount.encodeFunctionData('rotateCommitment', [ownerSuccessor]);
+  // The first SENDER persists the rollover even if the application reverts.
+  frames.push(frame(2, 0, null, limits.rotate, 0n, rotate));
   frames.push(
     frame(
       2,
@@ -289,6 +427,7 @@ export function prepareNativeAccountAction({
     tip: fees.tip,
   });
   const digest = frameSigningHash(tx);
+  if (!preview) checkGuardianWindow(guardian, state.timestamp, kind, digest);
   const review = Object.freeze({
     chainId: tx.chainId,
     nonce,
@@ -298,8 +437,10 @@ export function prepareNativeAccountAction({
     rotation,
     initCodeHash: deployment.initCodeHash,
     verifier: PRIVATE_SHRINCS_VERIFIER,
-    currentOwner: opening.commitment,
-    nextOwner: next.commitment,
+    currentOwner,
+    nextOwner: ownerSuccessor,
+    ...(guardian && { guardian, nextApproval: approvalSuccessor }),
+    ...((dual || approvalOnly) && { approvalSignatureBytes }),
     action: reviewedAction,
     intent: projectNativeFrameIntent({
       transaction: tx,
@@ -319,58 +460,76 @@ export function prepareNativeAccountAction({
         Object.freeze({ mode, executionGas, stateGas })
       )
     ),
-    signatureBytes,
+    signatureBytes: entries[0].size,
     signingHash: digest,
   });
 
-  function withWitness(witness) {
+  function withWitnesses(witnesses) {
     return {
       ...tx,
       frames: [
-        { ...proofFrame, data: concat([claim, witness]) },
-        ...frames.slice(1),
+        ...entries.map(({ proof }, i) => ({
+          ...proof,
+          data: concat([proof.data, witnesses[i]]),
+        })),
+        ...frames.slice(entries.length),
       ],
     };
   }
-  const reviewedState = Object.freeze({
-    nonce,
-    rotation,
-    commitment,
-    deployed,
-  });
+  async function checkObserved(observe) {
+    const observed = await observe(sender);
+    if (
+      observed.nonce !== nonce ||
+      observed.rotation !== rotation ||
+      observed.commitment !== commitment ||
+      observed.deployed !== deployed
+    )
+      throw new Error('Native account state changed after review');
+    recheckGuardian(review, observed);
+  }
   // Capture only reviewed immutable bytes. A retry requires fresh review and
   // signer reservation; a signer failure may have consumed a stateful leaf.
-  let used = false;
+  let used = preview;
   return {
     review,
     get encodedBytes() {
-      const reserved = new Uint8Array(48 + signatureBytes);
-      return (encodeFrameTransaction(withWitness(reserved)).length - 2) / 2;
+      const reserved = entries.map(({ size }) => new Uint8Array(48 + size));
+      return (encodeFrameTransaction(withWitnesses(reserved)).length - 2) / 2;
     },
-    async authorize({ approve, observe, sign, verify }) {
+    async authorize({
+      approve,
+      observe,
+      sign,
+      verify,
+      signApproval = undefined,
+      verifyApproval = undefined,
+    }) {
       if (used) throw new Error('Native frame review was already consumed');
       used = true;
       if ((await approve(review)) !== true)
         throw new Error('Native frame review was declined');
-      const observed = await observe(sender);
       if (
-        observed.nonce !== reviewedState.nonce ||
-        observed.rotation !== reviewedState.rotation ||
-        observed.commitment !== reviewedState.commitment ||
-        observed.deployed !== reviewedState.deployed
-      ) {
-        throw new Error('Native account state changed after review');
+        (dual || approvalOnly) &&
+        (typeof signApproval !== 'function' ||
+          typeof verifyApproval !== 'function')
+      )
+        throw new Error('Missing approval signer');
+      const witnesses = [];
+      for (const { opening, approval, size } of entries) {
+        await checkObserved(observe);
+        const signature = fixedBytes(
+          await (approval ? signApproval : sign)(digest, size),
+          size,
+          'SHRINCS signature'
+        );
+        const witness = concat([opening.publicKey, signature]);
+        if (
+          (await (approval ? verifyApproval : verify)(digest, witness)) !== true
+        )
+          throw new Error('Native frame proof failed local verification');
+        witnesses.push(witness);
       }
-      const signature = fixedBytes(
-        await sign(digest, signatureBytes),
-        signatureBytes,
-        'SHRINCS signature'
-      );
-      const witness = concat([opening.publicKey, signature]);
-      if ((await verify(digest, witness)) !== true) {
-        throw new Error('Native frame proof failed local verification');
-      }
-      const signed = withWitness(witness);
+      const signed = withWitnesses(witnesses);
       if (frameSigningHash(signed) !== digest)
         throw new Error('Native signing hash changed');
       return {
@@ -424,11 +583,29 @@ export async function confirmNativeAccountRotation(
     commitment === ZeroHash &&
     state.validator != null &&
     getAddress(state.validator) === review.action.module;
+  const approvalOnly = review.action.signer === 'approver';
+  const ownerRotation = approvalOnly ? review.rotation : review.rotation + 1n;
   if (
-    state.rotation !== review.rotation + 1n ||
+    state.rotation !== ownerRotation ||
     (commitment !== review.nextOwner && !installedValidator)
   ) {
     throw new Error('Native owner rotation was not confirmed');
+  }
+  if (review.guardian) {
+    const changed =
+      review.action.kind === 'setGuardianPolicy' && receipt.status === '0x1';
+    const approval = changed
+      ? review.action.approvalCommitment
+      : review.nextApproval;
+    const counter = changed
+      ? review.action.approvalRotation
+      : review.guardian.approvalRotation +
+        (review.approvalSignatureBytes ? 1n : 0n);
+    if (
+      state.guardian?.approvalCommitment !== approval ||
+      state.guardian?.approvalRotation !== counter
+    )
+      throw new Error('Native approval rotation was not confirmed');
   }
   return state.rotation;
 }
