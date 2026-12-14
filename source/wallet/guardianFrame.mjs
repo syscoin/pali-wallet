@@ -10,8 +10,9 @@ import {
 export const guardianAccount = new Interface([
   'function setGuardianPolicy(address recovery,bool requireSpendingKey,bytes32 approvalCommitment,uint64 approvalRotation,uint48 delay,uint128 maxSingleFee)',
   'function queueProtected(bytes32 signingHash)',
-  'function cancelProtected()',
+  'function cancelProtected(bytes32 queuedHash)',
   'function approveRecovery(bytes32 proposal)',
+  'function replaceFrozenGuardian(address recovery,uint256 epoch,uint96 deadline)',
   'function rotateBoth(bytes32,bytes32)',
   'function rotateApproval(bytes32)',
 ]);
@@ -69,6 +70,11 @@ export function guardianSnapshot(input) {
     ...current,
     frozen,
     readyAt,
+    singleGuardian: getAddress(input.singleGuardian ?? ZeroAddress),
+    recoveryDelay: input.recoveryDelay ?? 0n,
+    recoveryWindow: input.recoveryWindow ?? 0n,
+    recoveryEpoch: input.recoveryEpoch ?? 0n,
+    replacementAt: input.replacementAt ?? 0n,
     queuedHash,
     recoveryConsent: word(input.recoveryConsent),
     consentProposal: word(input.consentProposal ?? ZeroHash),
@@ -87,15 +93,26 @@ export function guardianCall(input, sender) {
       args = { signingHash: word(input.signingHash) };
       break;
     case 'cancelProtected':
-      args = {};
+      args = { queuedHash: word(input.queuedHash) };
       break;
+    case 'replaceFrozenGuardian': {
+      const recovery = getAddress(input.recovery);
+      const { epoch, deadline } = input;
+      if (
+        recovery === ZeroAddress || recovery === sender ||
+        typeof epoch !== 'bigint' || epoch <= 0n || epoch >= 1n << 256n ||
+        typeof deadline !== 'bigint' || deadline <= 0n || deadline >= 1n << 96n
+      ) throw Error('Invalid Guardian replacement');
+      args = { recovery, epoch, deadline };
+      break;
+    }
     case 'approveRecovery':
       args = { proposal: word(input.proposal) };
       break;
     default:
       throw new Error('Unsupported native account action');
   }
-  if (args.signingHash === ZeroHash || args.proposal === ZeroHash)
+  if (args.signingHash === ZeroHash || args.queuedHash === ZeroHash || args.proposal === ZeroHash)
     throw new Error('Empty guardian action');
   return {
     kind,
@@ -123,6 +140,12 @@ export function recheckGuardian(review, observed) {
 }
 
 export function checkGuardianWindow(guardian, now, kind, digest) {
+  if (kind === 'replaceFrozenGuardian') {
+    if (!guardian?.frozen || !guardian.replacementAt ||
+        typeof now !== 'bigint' || now < guardian.replacementAt)
+      throw Error('Guardian replacement delay pending');
+    return;
+  }
   if (!guardian?.delay || kind === 'approveRecovery') return;
   if (typeof now !== 'bigint' || now < 0n)
     throw new Error('Missing chain timestamp');

@@ -25,7 +25,7 @@ import {
   frameTransactionId,
 } from './eip8141Frame.mjs';
 
-import { guardianSnapshot, recheckGuardian } from './guardianFrame.mjs';
+import { checkGuardianWindow, guardianCall, guardianSnapshot, recheckGuardian } from './guardianFrame.mjs';
 import { projectNativeFrameIntent } from './nativeFrameIntent.mjs';
 import {
   frameGasTankPins,
@@ -612,7 +612,32 @@ function pairFrameRpc(
         undefined,
         review?.action
       );
-      if (guardianPins) recheckGuardian(review, state);
+      if (guardianPins) {
+        // Re-including the same queue after a reorg can shift the deadline.
+        // Only these already signed bytes may use the shared part of both windows.
+        const original = review.guardian;
+        const cancel = review.action.kind === 'cancelProtected';
+        if (cancel) {
+          const app = tx.frames.at(-1);
+          const expected = guardianCall({ kind: 'cancelProtected', queuedHash: original.queuedHash });
+          if (
+            tx.frames.length !== 5 || tx.frames[1].mode !== 3 ||
+            app.target !== tx.sender || app.value !== 0n || app.data !== expected.data ||
+            (review.action.queuedHash ?? original.queuedHash) !== original.queuedHash
+          ) throw new Error('Saved cancellation differs from the queued request');
+        }
+        if (
+          original.readyAt &&
+          (cancel || original.queuedHash === review.signingHash) &&
+          original.readyAt !== state.guardian.readyAt
+        ) {
+          checkGuardianWindow(original, state.timestamp, review.action.kind, review.signingHash);
+          recheckGuardian({
+            ...review,
+            guardian: { ...original, readyAt: state.guardian.readyAt },
+          }, state);
+        } else recheckGuardian(review, state);
+      }
       if (
         state.nonce !== tx.nonce ||
         state.rotation !== BigInt(f.rotation) ||

@@ -166,6 +166,8 @@ export function projectNativeFrameIntent({
           reviewed.data !== data ||
           (deployment && operation !== 'setGuardianPolicy') ||
           (operation === 'cancelProtected' && !dual) ||
+          (operation === 'replaceFrozenGuardian' &&
+            (!dual || transaction.chainId !== 5757n || transaction.tip !== 0n)) ||
           (operation === 'queueProtected' &&
             (dual || transaction.tip !== 0n)) ||
           (operation === 'approveRecovery' && dual)

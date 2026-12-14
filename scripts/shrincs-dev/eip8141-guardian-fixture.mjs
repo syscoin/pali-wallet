@@ -23,7 +23,7 @@ import {
 
 const [template, surviving = 'approver', tariff = 'reference'] =
   process.argv.slice(2);
-assert.ok(['approver', 'owner', 'birth'].includes(surviving));
+assert.ok(['approver', 'owner', 'birth', 'replace'].includes(surviving));
 assert.ok(['reference', 'native'].includes(tariff));
 const chainId = 5757n;
 const creationCode = readFileSync(template, 'utf8').trim();
@@ -237,6 +237,10 @@ async function send(label, keys, i, action, opts = {}) {
           readyAt: time + guardian.delay,
         };
         break;
+      case 'replaceFrozenGuardian':
+        guardian = { ...guardian, ...idle, recovery: action.recovery, replacementAt: 0n };
+        epoch++;
+        break;
       case 'approveRecovery':
         guardian = { ...guardian, recoveryConsent: action.proposal };
         break;
@@ -282,7 +286,21 @@ const values = [
   hexlify(bytes('recovery-salt')),
 ];
 let stale, releaseAt;
-if (surviving === 'birth') {
+if (surviving === 'replace') {
+  const replacement = getAddress('0xaaaa000000000000000000000000000000000089');
+  await send('enable-at-birth', owners, 0, enable(approvers[0], 0n, delay));
+  await send('queue-payment', owners, 1, queued(pay(29n), owners[3]), pair(0));
+  const deadline = time + delay;
+  guardian = { ...guardian, ...idle, frozen: true, recoveryEpoch: epoch, replacementAt: deadline };
+  await send('freeze', voters, 0, manage('freeze', []));
+  time = deadline;
+  await send('replace', owners, 2, {
+    kind: 'replaceFrozenGuardian', recovery: replacement, epoch, deadline,
+  }, pair(0));
+  await send('queue', owners, 3, queued(pay(11n), owners[5]), pair(1));
+  time = guardian.readyAt;
+  await send('release', owners, 4, pay(11n), pair(1));
+} else if (surviving === 'birth') {
   const protectedOnly = {
     ...enable(approvers[0], 0n, delay),
     recovery: ZeroAddress,
@@ -291,7 +309,7 @@ if (surviving === 'birth') {
   const recoverOnly = { ...noPolicy, recovery: accountModule };
   await send('enable-at-birth', owners, 0, protectedOnly);
   await send('queue-payment', owners, 1, queued(pay(29n), owners[3]), pair(0));
-  await send('cancel', owners, 2, { kind: 'cancelProtected' }, pair(0));
+  await send('cancel', owners, 2, { kind: 'cancelProtected', queuedHash: guardian.queuedHash }, pair(0));
   await send(
     'queue-recovery',
     owners,

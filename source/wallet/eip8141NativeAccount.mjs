@@ -241,8 +241,15 @@ function prepare(options, chainId, preview) {
       approver)
   )
     throw new Error('Missing reviewed guardian state');
-  if (Boolean(guardian?.frozen) !== consent)
+  const replace = kind === 'replaceFrozenGuardian';
+  if (Boolean(guardian?.frozen) !== (consent || replace))
     throw new Error('Invalid frozen recovery authorization');
+  if (replace && (
+    chainId !== 5757n || !dual || fees.tip !== 0n ||
+    guardian.recovery === ZeroAddress || getAddress(action.recovery) === guardian.recovery ||
+    guardian.recoveryEpoch !== action.epoch || guardian.replacementAt !== action.deadline ||
+    guardian.queuedHash !== ZeroHash
+  )) throw new Error('Invalid frozen Guardian replacement');
   if (consent) {
     if (
       !guardian.requireSpendingKey ||
@@ -399,6 +406,8 @@ function prepare(options, chainId, preview) {
   )
     throw new Error('Insufficient native account rotation gas');
   const reviewedAction = actionReview(action, sender);
+  if (kind === 'cancelProtected' && reviewedAction.queuedHash !== guardian.queuedHash)
+    throw new Error('The Guardian request changed. Review it again.');
   const rotate = dual
     ? guardianAccount.encodeFunctionData('rotateBoth', [
         ownerSuccessor,
@@ -593,6 +602,15 @@ export async function confirmNativeAccountRotation(
     throw new Error('Native owner rotation was not confirmed');
   }
   if (review.guardian) {
+    if (review.action.kind === 'replaceFrozenGuardian' && receipt.status === '0x1') {
+      const g = state.guardian;
+      if (!g || g.recovery !== review.action.recovery || g.frozen || g.replacementAt ||
+          g.recoveryEpoch !== review.action.epoch + 1n || g.recoveryConsent !== ZeroHash ||
+          g.queuedHash !== ZeroHash || g.delay !== review.guardian.delay ||
+          g.requireSpendingKey !== review.guardian.requireSpendingKey ||
+          g.maxSingleFee !== review.guardian.maxSingleFee)
+        throw new Error('Guardian replacement was not confirmed');
+    }
     const changed =
       review.action.kind === 'setGuardianPolicy' && receipt.status === '0x1';
     const approval = changed

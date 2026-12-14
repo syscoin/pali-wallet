@@ -271,7 +271,27 @@ test('delayed payment binds a complete second review, exact nonce and release wi
   const args = { ...release, owner: base.nextOwner, state: waiting };
   assert.throws(() => prepare(args), /window/);
   assert.throws(() => prepare({ ...args, action: queue, nextOwner: open(8) }), /queued/);
-  const cancel = prepare({ ...args, action: { kind: 'cancelProtected' } });
+  const queuedHash = waiting.guardian.queuedHash;
+  const action = { kind: 'cancelProtected', queuedHash };
+  const cancel = prepare({ ...args, action });
+  assert.equal(cancel.review.action.data, '0x8066b4f7' + queuedHash.slice(2));
+  const signedCancel = await cancel.authorize(mock(waiting));
+  const tx = decodeFrameTransaction(signedCancel.raw);
+  tx.frames.at(-1).data = '0xdab68bbf';
+  assert.notEqual(frameSigningHash(tx), cancel.review.signingHash);
+  assert.equal(projectNativeFrameIntent({
+    transaction: tx, account: tx.sender,
+    profile: { chainId: 5757n, verifier: cancel.review.verifier },
+  }).kind, 'unknown');
+  for (const invalid of [undefined, ZeroHash, bytes(101)])
+    assert.throws(() => prepare({ ...args, action: { ...action, queuedHash: invalid } }));
+  const alternate = bytes(40);
+  const replacement = prepare({
+    ...args,
+    state: { ...waiting, guardian: { ...waiting.guardian, queuedHash: alternate } },
+    action: { ...action, queuedHash: alternate },
+  });
+  assert.notEqual(replacement.review.signingHash, cancel.review.signingHash);
   assert.equal(cancel.review.intent.actions[0].authorization, 'dual');
   const ready = { ...waiting, timestamp: 560n };
   const expired = { ...ready, timestamp: 560n + 7n * 86400n };
@@ -575,5 +595,37 @@ test('dual payment replacement retains both proof budgets and cannot reprice an 
   assert.throws(
     () => frameReplacementFees(tx, [tx], { ...review, guardian: { ...active, delay: 1n } }),
     /queued/
+  );
+});
+
+test('frozen replacement is dual, delayed and binds the active recovery epoch', async () => {
+  const action = {
+    kind: 'replaceFrozenGuardian',
+    recovery: bytes(13, 20),
+    epoch: 3n,
+    deadline: 500n,
+  };
+  const state = stateWith({
+    frozen: true, delay: 60n, recoveryEpoch: 3n, replacementAt: 500n,
+  });
+  const request = prepare({ state, action });
+  assert.equal(request.review.intent.actions[0].authorization, 'dual');
+  const signed = await request.authorize(mock(state));
+  const frames = decodeFrameTransaction(signed.raw).frames;
+  assert.equal(frames.length, 5);
+  assert.equal(dataSlice(frames.at(-1).data, 0, 4), '0xb912f49d');
+  assert.throws(() => prepare({ state: { ...state, timestamp: 499n }, action }), /delay/);
+  for (const delta of [
+    { epoch: 4n }, { deadline: 501n }, { recovery: active.recovery },
+  ]) {
+    assert.throws(() => prepare({ state, action: { ...action, ...delta } }));
+  }
+  assert.throws(() => prepare({ state, action, fees: { ...base.fees, tip: 1n } }));
+  assert.throws(() => prepare({ state, action: base.action }));
+  assert.throws(() => prepare({ state: stateWith({ ...state.guardian, frozen: false }), action }));
+  const changed = stateWith({ ...state.guardian, recoveryEpoch: 4n });
+  await assert.rejects(
+    prepare({ state, action }).authorize({ ...mock(changed), sign: assert.fail }),
+    /changed after review/
   );
 });
