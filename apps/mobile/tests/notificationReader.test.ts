@@ -36,6 +36,93 @@ test('notification coverage matches the exact registered explorer and explicitly
   assert.deepEqual(notificationCapabilities({ ...scope(), network: getUtxoNetwork('bitcoin') }), { transactions: true, guardian: false });
 });
 
+function paymentEnrollment() {
+  const network = getUtxoNetwork('syscoin');
+  const window = (index: number, receive: string, change: string) =>
+    `p2mrw1:${network.genesisHash}:${index}:${index}:${receive.repeat(32)}:${change.repeat(32)}`;
+  const identifier = window(0, '11', '22');
+  const page = window(1, '33', '44'), next = window(2, '55', '66');
+  const initial = { id: 'native:hd:57:0:syscoin', accountId: 'hd:57:0', accountType: 'HDAccount',
+    accountAddress: parseUtxoPublicIdentifier(identifier, network).address,
+    network: utxoRegistrationData(network), identifier, isAccount: true };
+  const expanded = { ...initial, paymentWatchPages: [page] };
+  let document = emptyNotificationDocument(), sequence = 0;
+  const posted: string[] = [], removed: string[] = [];
+  let read = async (_scope: NativeNotificationScope) => [] as unknown[];
+  const ports: ConstructorParameters<typeof NativeNotificationCoordinator>[0] = {
+    store: { initialize: async () => {}, transact: async (action, guard) => {
+      guard(); const copy = structuredClone(document); const output = await action(copy); guard(); document = copy; return output;
+    } },
+    delivery: { permission: async () => 'granted', backgroundStatus: async () => 'available',
+      register: async () => {}, unregister: async () => {}, post: async id => { posted.push(id); },
+      remove: async id => { removed.push(id); }, prune: async () => {} },
+    normalize: normalizeNotificationScope, factScope: notificationFactScope,
+    read: async value => ({ transactions: await read(value), historyReadSucceeded: true }),
+    randomId: () => `pali-alert-${(++sequence).toString(16).padStart(32, '0')}`,
+  };
+  const coordinator = new NativeNotificationCoordinator(ports);
+  return { initial, expanded, page, next, coordinator, posted, removed, get document() { return document; },
+    background: new NativeNotificationCoordinator(ports),
+    rows: (fn: typeof read) => { read = fn; },
+    reconcile: (...inputs: NativeNotificationScope[]) => coordinator.replaceAccountTypes(['HDAccount'], inputs, () => {}),
+  };
+}
+
+test('native P2MR alerts follow appended catalogue pages without losing delivery history or enrolling other accounts', async () => {
+  const h = paymentEnrollment();
+  await h.coordinator.enable([h.initial], () => {}, { requestPermission: false });
+  const tx = (byte: string) => ({ txid: byte.repeat(32), netUnits: '10' });
+  h.rows(async () => [tx('aa')]);
+  await h.coordinator.runForeground();
+  const prior = structuredClone(h.document);
+  assert.equal(h.posted.length, 1);
+  await h.reconcile(h.expanded, { ...h.initial, accountId: 'hd:57:1', id: 'native:hd:57:1:syscoin' });
+  assert.deepEqual(h.document.scopes, [{ ...prior.scopes[0], scope: normalizeNotificationScope(h.expanded) }]);
+  assert.deepEqual(h.document.events, prior.events);
+  assert.equal(await h.coordinator.shouldPresent(h.posted[0]!), true);
+  const updated = { ...h.initial, paymentWatchPages: [h.page, h.next] };
+  await h.reconcile(updated);
+  await h.reconcile(updated);
+  h.rows(async value => [tx('aa'), tx('bb'), ...(value.paymentWatchPages?.includes(h.next) ? [tx('cc')] : [])]);
+  await h.coordinator.runForeground();
+  await h.coordinator.runForeground();
+  assert.deepEqual(h.document.events.map(event => event.fact.transactionHash), ['aa', 'bb', 'cc'].map(byte => byte.repeat(32)));
+  assert.equal(h.posted.length, 3);
+  assert.deepEqual(h.removed, []);
+});
+
+test('catalogue replacement never extends a changed P2MR identity or modified page history', async () => {
+  for (const mutation of ['owner', 'endpoint', 'identifier', 'shrink', 'replace', 'duplicate'] as const) {
+    const h = paymentEnrollment();
+    await h.coordinator.enable([h.expanded], () => {}, { requestPermission: false });
+    const changed = { ...h.initial, paymentWatchPages: [h.page, h.next] };
+    if (mutation === 'owner') changed.accountId = 'hd:57:1';
+    if (mutation === 'endpoint') changed.network = { ...changed.network, endpoint: 'https://other.example' };
+    if (mutation === 'identifier') changed.identifier = changed.identifier.replace('22'.repeat(32), '77'.repeat(32));
+    if (mutation === 'shrink') changed.paymentWatchPages = [];
+    if (mutation === 'replace') changed.paymentWatchPages = [h.next];
+    if (mutation === 'duplicate') changed.paymentWatchPages = [h.page, h.page];
+    await h.reconcile(changed);
+    assert.deepEqual(h.coordinator.getSnapshot().enabledScopeIds, [], mutation);
+  }
+});
+
+test('a background read of the previous P2MR windows cannot update an expanded enrollment', async () => {
+  const h = paymentEnrollment();
+  await h.coordinator.enable([h.initial], () => {}, { requestPermission: false });
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  h.rows(async () => { started.resolve(); await release.promise; return [{ txid: 'ab'.repeat(32), netUnits: '10' }]; });
+  const poll = h.background.runForeground();
+  await started.promise;
+  await h.reconcile(h.expanded);
+  release.resolve();
+  await poll;
+  assert.deepEqual(h.posted, []);
+  assert.deepEqual(h.document.scopes[0]?.baseline?.transactions, []);
+  await h.coordinator.runForeground();
+  assert.equal(h.posted.length, 1);
+});
+
 test('P2MR alerts keep direct payments before change discovery and include verified successors after refresh', async t => {
   const network = getUtxoNetwork('syscoin');
   const identifier = `p2mrw1:${network.genesisHash}:0:0:${'11'.repeat(32)}:${'22'.repeat(32)}`;

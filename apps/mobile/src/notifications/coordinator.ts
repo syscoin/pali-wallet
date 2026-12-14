@@ -12,6 +12,18 @@ const taskSync = new WeakMap<NotificationDelivery, Promise<void>>();
 const permissionOwners = new WeakMap<NotificationDelivery, object>();
 const supersededPermission = new Error('Notification permission changed');
 
+function extendsPaymentWindows(previous: NativeNotificationScope, candidate: NativeNotificationScope) {
+  const { paymentWatchPages: before = [], ...owner } = previous;
+  const { paymentWatchPages: after = [], ...current } = candidate;
+  // Only the guarded native catalogue can append derived public windows.
+  // Keep the entire registration and all previously granted pages identical.
+  return (owner.accountType === 'HDAccount' || owner.accountType === 'Imported') &&
+    owner.isAccount === true && owner.identifier?.startsWith('p2mrw1:') &&
+    JSON.stringify(owner) === JSON.stringify(current) && after.length > before.length &&
+    before.every((page, index) => page === after[index]) &&
+    new Set([owner.identifier, ...after]).size === after.length + 1;
+}
+
 /** The injected reader has only public read capabilities, never a live wallet controller. */
 export class NativeNotificationCoordinator {
   private snapshot: NotificationSnapshot = Object.freeze({ status: 'loading', enabledScopeIds: [], permission: 'unknown', background: 'unknown', pendingEventId: null, lastRunAt: null });
@@ -124,11 +136,12 @@ export class NativeNotificationCoordinator {
     await this.revoke((scope) => !current.some((entry) => entry.id === scope.id && JSON.stringify(entry) === JSON.stringify(scope)));
   }
   async replaceAccountTypes(accountTypes: readonly string[], inputs: readonly NativeNotificationScope[], assertCurrent: () => void) {
-    const current = inputs.map(this.ports.normalize);
+    const current = new Map(inputs.map(this.ports.normalize).map(scope => [scope.id, scope]));
+    if (current.size !== inputs.length) throw new Error('Duplicate alert scope');
     try {
       assertCurrent();
       await this.revoke((scope) => accountTypes.includes(scope.accountType) &&
-        !current.some((entry) => entry.id === scope.id && JSON.stringify(entry) === JSON.stringify(scope)), assertCurrent);
+        JSON.stringify(current.get(scope.id)) !== JSON.stringify(scope), assertCurrent, current);
     } catch (error) {
       assertCurrent();
       this.publish({ status: 'unavailable' });
@@ -138,17 +151,23 @@ export class NativeNotificationCoordinator {
   async disableScope(id: string) { await this.revoke((scope) => scope.id === id); }
   async disableOwner(accountType: string, accountId: string) { await this.revoke((scope) => scope.accountType === accountType && scope.accountId === accountId); }
   async disableAll() { await this.revoke(() => true); }
-  private async revoke(predicate: (scope: NativeNotificationScope, generation: string) => boolean, assertCurrent: () => void = () => undefined) {
+  private async revoke(predicate: (scope: NativeNotificationScope, generation: string) => boolean,
+    assertCurrent: () => void = () => undefined, catalogue?: ReadonlyMap<string, NativeNotificationScope>) {
     const removed = await this.transact((doc) => {
-      const revoked = doc.scopes.filter((entry) => predicate(entry.scope, entry.generation));
-      const ids = new Set(revoked.map((entry) => entry.scope.id));
+      const ids = new Set<string>();
+      for (const entry of doc.scopes) {
+        if (!predicate(entry.scope, entry.generation)) continue;
+        const candidate = catalogue?.get(entry.scope.id);
+        if (candidate && extendsPaymentWindows(entry.scope, candidate)) entry.scope = candidate;
+        else ids.add(entry.scope.id);
+      }
       doc.scopes = doc.scopes.filter((entry) => !ids.has(entry.scope.id));
       const removed = doc.events.filter((event) => ids.has(event.scopeId)).map((event) => event.id);
       doc.events = doc.events.filter((event) => !ids.has(event.scopeId));
       return removed;
     }, assertCurrent);
-    // The enrollment is durably gone. Stop later RPC steps in reads that were
-    // already admitted, even if OS notification cleanup itself now fails.
+    // Stop reads of the old scope after the change is durable, even if OS
+    // notification cleanup itself now fails.
     for (const active of this.inflight.values())
       if (predicate(active.scope, active.generation)) active.controller.abort();
     await Promise.all(removed.map((id) => this.ports.delivery.remove(id)));
@@ -258,7 +277,9 @@ export class NativeNotificationCoordinator {
           guard();
           await this.transact((doc) => {
             const current = doc.scopes.find((scope) => scope.scope.id === entry.scope.id && scope.generation === entry.generation);
-            if (!current) return;
+            // An expansion keeps its generation and delivery history. Another
+            // runtime may still be finishing a read of the old window set.
+            if (!current || JSON.stringify(current.scope) !== JSON.stringify(admitted.scope)) return;
             const next = detectActivityNotifications({ scope: this.ports.factScope(current.scope), previous: current.baseline,
               ...observation, observedAt: this.now() });
             current.baseline = next.baseline;
