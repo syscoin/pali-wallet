@@ -1,3 +1,4 @@
+import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
 import { ethErrors } from 'helpers/errors';
 
 import { normalizeDappCallsRequest } from '../../../../shared/dappCalls.ts';
@@ -10,7 +11,14 @@ import {
   isDappWalletControlMethod,
   normalizeDappWalletControl,
 } from '../../../../shared/dappWalletControl.ts';
-import { publishedP2MRAccountResponse } from '../../../../shared/p2mrPublication';
+import {
+  p2mrPaymentNetwork,
+  p2mrPaymentParameters,
+} from '../../../../shared/p2mrPaymentAddress';
+import {
+  p2mrAddressChain,
+  publishedP2MRAccountResponse,
+} from '../../../../shared/p2mrPublication';
 import { getController } from 'scripts/Background';
 import cleanErrorStack from 'utils/cleanErrorStack';
 import {
@@ -163,11 +171,52 @@ export const methodRequest = async (
     if (address) {
       const { dapp, wallet } = getController();
       const assertCurrent = dapp.captureApproval(host);
+      const granted = dapp.getAccount(host);
+      const canPublish = (account: typeof granted) => {
+        if (
+          !granted ||
+          !account ||
+          account.id !== granted.id ||
+          account.address !== granted.address ||
+          account.xpub !== granted.xpub ||
+          account.paymentProfile !== granted.paymentProfile
+        )
+          return false;
+        if (
+          methodName !== 'getChangeAddress' ||
+          account.paymentProfile !== 'p2mr-hd-v1'
+        )
+          return account.address === address;
+
+        // Issuance already reserved a child. Check the granted wallet's
+        // change branch without allocating a second address.
+        const network = dapp.getNetwork();
+        const chain = p2mrPaymentNetwork(network);
+        if (
+          !chain ||
+          network.kind !== 'syscoin' ||
+          p2mrAddressChain(account.address) !== network.chainId
+        )
+          return false;
+        const { genesisHash, encoding } = p2mrPaymentParameters(chain);
+        try {
+          return [account.xpub, ...(account.paymentWatchPages ?? [])].some(
+            (page) =>
+              parsePaymentWindow(
+                page,
+                genesisHash,
+                encoding.bech32Hrp
+              ).change.some((child) => child.address === address)
+          );
+        } catch {
+          return false;
+        }
+      };
       if (
-        dapp.getAccount(host)?.address !== address ||
+        !canPublish(granted) ||
         !(await wallet.getP2MRPaymentActive(address)) ||
         requestContext?.signal?.aborted ||
-        dapp.getAccount(host)?.address !== address
+        !canPublish(dapp.getAccount(host))
       ) {
         throw ethErrors.provider.unauthorized(
           'Payment address is unavailable on this network'

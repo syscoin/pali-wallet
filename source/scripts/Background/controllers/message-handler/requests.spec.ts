@@ -6,6 +6,9 @@ jest.mock('@sidhujag/sysweb3-keyring', () => ({
   PsbtUtils: {},
 }));
 
+import { sentryP2MRAddress } from '@sidhujag/sysweb3-sentry/p2mr';
+
+import { SENTRY_NETWORKS } from '../../../../shared/sentryNetworks';
 import { getController } from 'scripts/Background';
 
 import { getMethodConfig } from './method-registry';
@@ -426,6 +429,85 @@ describe('personal_sign byte encoding admission', () => {
 
 describe('saved P2MR provider responses', () => {
   afterEach(() => jest.restoreAllMocks());
+  it.each(['sys_getChangeAddress', 'wallet_getChangeAddress'])(
+    '%s publishes only active change children of the still-approved HD account',
+    async (method) => {
+      const origin = 'https://requester.example';
+      const { genesisHash } = SENTRY_NETWORKS.mainnet;
+      const descriptor = (start: number, receive: string, change: string) =>
+        [
+          'p2mrw1',
+          genesisHash,
+          start,
+          start,
+          receive.repeat(32),
+          change.repeat(32),
+        ].join(':');
+      const address = (root: string) =>
+        sentryP2MRAddress(root.repeat(32), 'sys');
+      const granted = {
+        id: 4,
+        address: address('11'),
+        xpub: descriptor(0, '11', '22'),
+        paymentProfile: 'p2mr-hd-v1',
+        paymentWatchPages: [descriptor(20, '33', '44')],
+      };
+      let account = granted;
+      const getNetwork = jest.fn(() => ({
+        kind: 'syscoin',
+        chainId: 57,
+        slip44: 57,
+      }));
+      const status = jest.fn(async () => true);
+      const assertCurrent = jest.fn();
+      const captureApproval = jest.fn(() => assertCurrent);
+      (getController as jest.Mock).mockReturnValue({
+        wallet: { getP2MRPaymentActive: status },
+        dapp: {
+          captureApproval,
+          getAccount: () => account,
+          getNetwork,
+        },
+      });
+      const execute = jest.spyOn(getPipelineInstance()!, 'execute');
+      const read = (result: string) => {
+        execute.mockResolvedValueOnce(result);
+        return methodRequest(origin, { method });
+      };
+      await expect(read(address('22'))).resolves.toBe(address('22'));
+      await expect(read(address('44'))).resolves.toBe(address('44'));
+      expect(captureApproval).toHaveBeenCalledWith(origin);
+      expect(assertCurrent).toHaveBeenCalledTimes(2);
+      expect(status).toHaveBeenLastCalledWith(address('44'));
+      getNetwork.mockReturnValueOnce({
+        kind: 'syscoin',
+        chainId: 5700,
+        slip44: 1,
+      });
+      await expect(read(address('22'))).rejects.toMatchObject({ code: 4100 });
+      for (const root of ['11', '33', '55'])
+        await expect(read(address(root))).rejects.toMatchObject({ code: 4100 });
+      status.mockResolvedValueOnce(false);
+      await expect(read(address('22'))).rejects.toMatchObject({ code: 4100 });
+      status.mockImplementationOnce(async () => {
+        account = { ...granted, id: 5 };
+        return true;
+      });
+      await expect(read(address('22'))).rejects.toMatchObject({ code: 4100 });
+      account = granted;
+      status.mockImplementationOnce(async () => {
+        account = { ...granted, paymentWatchPages: [] };
+        return true;
+      });
+      await expect(read(address('44'))).rejects.toMatchObject({ code: 4100 });
+      account = granted;
+      assertCurrent.mockImplementationOnce(() => {
+        throw Object.assign(new Error('Revoked'), { code: 4001 });
+      });
+      await expect(read(address('22'))).rejects.toMatchObject({ code: 4001 });
+    }
+  );
+
   it('rechecks preparation and the approved account before returning its address', async () => {
     const origin = 'https://requester.example';
     const address = 'sys1z' + 'q'.repeat(52);

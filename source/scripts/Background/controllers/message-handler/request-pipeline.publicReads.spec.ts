@@ -8,9 +8,10 @@ import { waitForExternalWalletClosure } from '../externalWalletCreation';
 import dappReducer, { addDApp, removeDApp } from 'state/dapp';
 import spamFilterReducer from 'state/spamFilter';
 import vaultReducer, { restoreVaultSnapshot } from 'state/vault';
-import vaultGlobalReducer from 'state/vaultGlobal';
+import vaultGlobalReducer, { setActiveSlip44 } from 'state/vaultGlobal';
 import { INetworkType, KeyringAccountType } from 'types/network';
 import { EVM_TRANSACTION_CONTEXT_CHANGED } from 'utils/evmTransactionContext';
+import { blacklistService } from 'utils/security/blacklistService';
 
 import { onMessage } from './index';
 import { getMethodConfig } from './method-registry';
@@ -339,6 +340,67 @@ function selectNetwork(chainId: number, url: string, paymentProfile?: string) {
 }
 
 it.each([
+  ['personal_sign', 1, 'https://ethereum-rpc.publicnode.com'],
+  ['eth_sendTransaction', 57, 'https://rpc.syscoin.org'],
+] as const)(
+  'allows network and signer selection from UTXO before reviewing %s',
+  async (method, chainId, url) => {
+    selectNetwork(chainId, url);
+    const { vault } = mockStore.getState();
+    mockStore.dispatch(setActiveSlip44(57));
+    mockStore.dispatch(
+      restoreVaultSnapshot({
+        ...vault,
+        isBitcoinBased: true,
+        activeNetwork: { kind: INetworkType.Syscoin, chainId: 57, slip44: 57 },
+        accounts: { HDAccount: { 0: { id: 0, address: 'sys1qfixture' } } },
+      })
+    );
+
+    jest
+      .mocked(popupPromise)
+      .mockImplementationOnce(async () => {
+        mockStore.dispatch(setActiveSlip44(60));
+        // The EVM vault opens on a different account without a signing key.
+        mockStore.dispatch(
+          restoreVaultSnapshot({
+            ...vault,
+            activeAccount: { ...vault.activeAccount, id: 1 },
+            accounts: {
+              ...vault.accounts,
+              HDAccount: {
+                ...vault.accounts.HDAccount,
+                1: { id: 1, address: '0x' + '11'.repeat(20) },
+              },
+            },
+          })
+        );
+        return null;
+      })
+      .mockImplementationOnce(async () => {
+        mockStore.dispatch(restoreVaultSnapshot(vault));
+        return null;
+      })
+      .mockResolvedValueOnce(null);
+
+    const params =
+      method === 'personal_sign'
+        ? ['0x74657374', ACCOUNT]
+        : [{ from: ACCOUNT, to: '0x' + '22'.repeat(20), value: '0x1' }];
+    const result = request(method, CONNECTED_HOST, 2, params);
+    await jest.advanceTimersByTimeAsync(100);
+    await expect(result).resolves.toBeNull();
+    expect(
+      jest.mocked(popupPromise).mock.calls.map(([ui]) => ui.route)
+    ).toEqual([
+      MethodRoute.SwitchNetwork,
+      MethodRoute.ChangeActiveConnectedAccount,
+      getMethodConfig(method)!.popupRoute,
+    ]);
+  }
+);
+
+it.each([
   [1, 'https://ethereum-rpc.publicnode.com'],
   [57, 'https://rpc.syscoin.org'],
   [5700, 'https://rpc.tanenbaum.io'],
@@ -412,6 +474,38 @@ it.each([
     expect(popupPromise).not.toHaveBeenCalled();
   }
 );
+
+it('rejects disabled batch signing without prompting for a connection', async () => {
+  selectNetwork(1, 'https://ethereum-rpc.publicnode.com');
+  await expect(
+    request('wallet_sendCalls', READ_HOST, 1, [
+      {
+        version: '2.0.0',
+        from: ACCOUNT,
+        chainId: '0x1',
+        calls: [{ to: '0x' + '22'.repeat(20), value: '0x1' }],
+      },
+    ])
+  ).resolves.toMatchObject({ error: { code: 4200 } });
+  expect(popupPromise).not.toHaveBeenCalled();
+});
+
+it('rechecks the signer after an asynchronous blacklist lookup', async () => {
+  selectNetwork(1, 'https://ethereum-rpc.publicnode.com');
+  jest
+    .mocked(blacklistService.checkAddress)
+    .mockImplementationOnce(async () => {
+      selectNetwork(5757, 'https://rpc-zk.syscoin.org');
+      return { isBlacklisted: false, severity: 'low' };
+    });
+  await expect(
+    request('eth_sendTransaction', CONNECTED_HOST, 2, [
+      { from: ACCOUNT, to: '0x' + '22'.repeat(20), value: '0x1' },
+    ])
+  ).resolves.toMatchObject({ error: { code: 4200 } });
+  expect(blacklistService.checkAddress).toHaveBeenCalled();
+  expect(popupPromise).not.toHaveBeenCalled();
+});
 
 it('refuses a custom RPC before opening a signing popup', async () => {
   await expect(

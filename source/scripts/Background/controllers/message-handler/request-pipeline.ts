@@ -1487,12 +1487,18 @@ export const frameLaunchSigningMiddleware: Middleware = async (
   return next();
 };
 
+// Batch signing stays disabled before any network, connection or account prompts.
+const batchSigningPolicyMiddleware: Middleware = (context, next) =>
+  context.originalRequest.method === 'wallet_sendCalls'
+    ? frameLaunchSigningMiddleware(context, next)
+    : next();
+
 // Create the default pipeline
 export function createDefaultPipeline(): RequestPipeline {
   return new RequestPipeline()
     .use(networkStatusMiddleware) // Check network status first
     .use(spamFilterMiddleware) // Check spam filter early to block spam requests
-    .use(frameLaunchSigningMiddleware)
+    .use(batchSigningPolicyMiddleware)
     .use(hardwareWalletMiddleware)
     .use(networkCompatibilityMiddleware)
     .use(utxoEvmSwitchMiddleware) // Handle network switching
@@ -1500,9 +1506,10 @@ export function createDefaultPipeline(): RequestPipeline {
     .use(authenticationMiddleware) // Auth check before connection
     .use(connectionMiddleware) // Connection after auth
     .use(accountSwitchingMiddleware)
+    .use(frameLaunchSigningMiddleware)
     .use(typedDataValidationMiddleware) // Validate typed data before showing popup
     .use(blacklistCheckingMiddleware)
-    .use(frameLaunchSigningMiddleware); // Connection can change the selected signer.
+    .use(frameLaunchSigningMiddleware); // Recheck after asynchronous blacklist lookups.
   // Method handler middleware is added in requests.ts
 }
 
