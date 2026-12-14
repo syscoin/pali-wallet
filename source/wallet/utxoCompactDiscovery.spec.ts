@@ -202,6 +202,44 @@ it('retries an uncached marker without hiding verified addresses or completing a
   );
 });
 
+it('scans past a page of uncached markers without saving them as negatives', async () => {
+  const f = durableFixture('deferred pages');
+  const rows = Array.from({ length: 101 }, (_, i) => transaction(i + 1));
+  for (const { tx } of rows) f.detail(tx);
+  const history = rows.map(({ output }) => output.txid);
+  f.history.set('/api/v2/xpub/descriptor', history);
+  const last = rows[100]!;
+  const lookup = jest.fn(async (hex: string) =>
+    hex === last.tx.toHex() ? last.output : null
+  );
+  for (let poll = 0; poll < 4; ++poll) {
+    // New payments at the head must not restart the same slice.
+    if (poll) {
+      const incoming = transaction(180 + poll);
+      f.detail(incoming.tx);
+      history.unshift(incoming.output.txid);
+    }
+    lookup.mockClear();
+    const read = f.open();
+    await read.discoverCompactOutputs(lookup);
+    expect(lookup).toHaveBeenCalledTimes(poll === 3 ? 8 : 32);
+    expect(read.paymentSuccessorAddresses({ allowPartial: true })).toEqual(
+      poll === 3 ? [last.output.address] : []
+    );
+    expect(read.compactDiscoveryPending()).toBe(true);
+  }
+
+  forgetMemory();
+  const first = rows[0]!;
+  const fresh = f.open();
+  await fresh.discoverCompactOutputs(async (hex) =>
+    hex === first.tx.toHex() ? first.output : undefined
+  );
+  expect(fresh.paymentSuccessorAddresses({ allowPartial: true })).toContain(
+    first.output.address
+  );
+});
+
 it('continues a large restore on the next read and never publishes an incomplete zero balance', async () => {
   const f = fixture('budget');
   const rows = Array.from({ length: 33 }, (_, i) => transaction(i + 1));

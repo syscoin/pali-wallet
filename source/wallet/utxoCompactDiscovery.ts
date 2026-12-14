@@ -38,6 +38,7 @@ type HistoryIndex = {
     string,
     { head: string; next: number; pair?: readonly string[] }
   >;
+  deferred: Set<string>;
   found: Map<string, VerifiedCompactOutput>;
   lastSaved?: string;
   pendingOrigins: Map<string, number>;
@@ -56,9 +57,16 @@ const recoveryPending = () =>
   Object.assign(Error('Checking SYS change history. Refresh to continue.'), {
     code: 'PAYMENT_HISTORY_PENDING',
   });
+
+function remember(ids: Set<string>, txid: string) {
+  ids.add(txid);
+  if (ids.size > 16384) ids.delete(ids.values().next().value!);
+}
+
 function historyIndex(key: string) {
   const index = indexes.get(key) ?? {
     seen: new Set<string>(),
+    deferred: new Set<string>(),
     found: new Map(),
     pendingOrigins: new Map<string, number>(),
     savedCursors: new Map(),
@@ -362,6 +370,7 @@ export function createCompactDiscovery(
 
   function resetProgress() {
     index.seen.clear();
+    index.deferred.clear();
     index.found.clear();
     index.checked.clear();
     index.cursors.clear();
@@ -418,7 +427,7 @@ export function createCompactDiscovery(
   }
 
   async function saveProgress(check: () => void) {
-    if (!checkpoint || !index.tip) return;
+    if (!checkpoint || !index.tip || index.deferred.size) return;
     const origins = new Map(index.pendingOrigins);
     for (const o of index.found.values()) origins.set(o.txid, o.vout);
     const cursors = new Map(index.savedCursors);
@@ -634,7 +643,7 @@ export function createCompactDiscovery(
             resetProgress();
             break;
           }
-          index.seen.add(txid);
+          remember(index.seen, txid);
         }
         let detailBudget = 32,
           pageBudget = 64;
@@ -661,6 +670,8 @@ export function createCompactDiscovery(
         }
         const previouslyChecked = index.checked.size;
         const ordered = new Set([...unfinished, ...earlier]);
+        const visited = (txid: string) =>
+          index.seen.has(txid) || index.deferred.has(txid);
         for (const path of ordered) {
           if (index.checked.has(path)) continue;
           const pathHash = checkpointHash(path);
@@ -739,7 +750,7 @@ export function createCompactDiscovery(
               }
             }
             for (const txid of summary.txids) {
-              if (index.seen.has(txid)) continue;
+              if (visited(txid)) continue;
               if (detailBudget === 0) break;
               --detailBudget;
               const detail = await read('/api/v2/tx/' + txid);
@@ -755,8 +766,11 @@ export function createCompactDiscovery(
                   derive,
                   check
                 );
-                // A cache miss cannot advance the cursor or become a negative checkpoint.
-                if (found === null) continue;
+                // Skip cache misses only for this pass, even when new payments change the page head.
+                if (found === null) {
+                  remember(index.deferred, txid);
+                  continue;
+                }
                 if (found) {
                   const path = '/api/v2/address/' + found.address;
                   paths.add(path);
@@ -764,18 +778,16 @@ export function createCompactDiscovery(
                   addresses.set(path, found.address);
                 }
               }
-              index.seen.add(txid);
-              if (index.seen.size > 16384)
-                index.seen.delete(index.seen.values().next().value!);
+              remember(index.seen, txid);
             }
-            if (summary.txids.some((txid: string) => !index.seen.has(txid)))
-              break;
+            if (!summary.txids.every(visited)) break;
             if (
               summary.totalPages === -1
                 ? summary.txids.length < pageSize
                 : page >= summary.totalPages
             ) {
-              cursor!.next = 0;
+              // An unchanged head must still revisit deferred markers on the next pass.
+              cursor!.next = index.deferred.size ? 1 : 0;
               index.checked.add(path);
               break;
             }
@@ -787,10 +799,12 @@ export function createCompactDiscovery(
           }
           if (!pageBudget) break;
         }
-        complete =
+        const passFinished =
           !index.pendingOrigins.size &&
           Array.from(paths).every((path) => index.checked.has(path));
-        if (complete) {
+        complete = passFinished && !index.deferred.size;
+        if (passFinished) {
+          index.deferred.clear();
           index.checked.clear();
           index.savedVisits.clear();
         }

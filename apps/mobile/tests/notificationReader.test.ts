@@ -64,6 +64,7 @@ test('P2MR alerts keep direct payments before change discovery and include verif
   parent.addOutput(Buffer.from('5220' + '33'.repeat(32), 'hex'), 50n);
   parent.addOutput(Buffer.from(script, 'hex'), 50n);
   parent.addOutput(paymentSuccessorScript(1, '77'.repeat(16)), 0n);
+  const parents = new Map([[parent.getId(), parent.toHex()]]);
   const records = new Map<string, string>();
   const store: UtxoCompactStore = { async update(key, decide) {
     const next = decide(records.get(key));
@@ -83,12 +84,15 @@ test('P2MR alerts keep direct payments before change discovery and include verif
         preparationActive: true, shrincsPaymentActive: true, paymentSignatureSuite: 'shrincs-sha256-v1' } } });
     if (path === '/api/v2/block-index/0') return reply({ blockHash: network.genesisHash });
     if (path === '/api/v2/block-index/200') return reply({ blockHash: tip });
-    if (path === '/api/v2/tx/' + parent.getId()) return reply({ txid: parent.getId(), hex: parent.toHex() });
+    if (path.startsWith('/api/v2/tx/')) {
+      const id = path.split('/').at(-1)!;
+      return reply({ txid: id, hex: parents.get(id) });
+    }
     if (path === '/api/v2/utxo/' + change) return reply([]);
     assert(path.startsWith('/api/v2/xpub/') || path === '/api/v2/address/' + change);
     const descriptor = decodeURIComponent(path.split('/').at(-1)!);
     if (searchParams.get('details') === 'txids') {
-      const txids = descriptor === page ? [parent.getId()] : [];
+      const txids = descriptor === page ? [...parents.keys()].reverse() : [];
       return reply({ address: descriptor, txs: txids.length, unconfirmedTxs: 0, page: 1, totalPages: 1, txids });
     }
     calls.push(descriptor);
@@ -106,6 +110,15 @@ test('P2MR alerts keep direct payments before change discovery and include verif
   await assert.rejects(watch.lookup(parent.toHex(), 1, () => {}), /Refresh SYS change history/);
   calls.length = 0;
   await watch.remember({ genesisHash: network.genesisHash, txid: parent.getId(), vout: 1, publicKey: '66'.repeat(48), script }, () => {});
+  // A full slice of newer uncached markers must not hide the verified refund.
+  for (let i = 1; i <= 32; ++i) {
+    const newer = parent.clone();
+    newer.locktime = i;
+    parents.set(newer.getId(), newer.toHex());
+  }
+  assert.deepEqual((await read()).transactions.map(row => 'txid' in row && row.txid), [txid]);
+  assert.deepEqual(calls, [identifier, page]);
+  calls.length = 0;
   const result = await read();
   assert.deepEqual(calls, [identifier, page, change]);
   assert.deepEqual(result.transactions.map(row => 'txid' in row && row.txid).sort(), [txid, refund].sort());
