@@ -261,13 +261,21 @@ export async function readPaymentWindowHistory(
     throw new Error('Invalid HD history page');
   const limit = page * pageSize;
   const rows = new Map<string, any>();
+  const complete: ((selected: any[]) => Promise<void>)[] = [];
+  const block = (row: any) =>
+    row.confirmations ? Number(row.blockHeight ?? 0) : null;
   let hasLater = false;
   for (const descriptor of new Set(descriptors)) {
     const seen = new Set<string>();
-    for (let cursor = 1; cursor <= page; cursor++) {
+    let cursor = 0;
+    let more = true;
+    let last: any;
+    const next = async () => {
       check();
-      const response = normalizeAccountHistory(
-        validateAccountHistory(await read(descriptor, cursor), cursor > 1)
+      cursor++;
+      const response = validateAccountHistory(
+        await read(descriptor, cursor),
+        cursor > 1
       );
       check();
       if (
@@ -282,7 +290,8 @@ export async function readPaymentWindowHistory(
         seen.add(row.txid);
         const previous = rows.get(row.txid);
         if (!previous) {
-          rows.set(row.txid, { ...row });
+          if (cursor <= page) rows.set(row.txid, { ...row });
+          else hasLater = true;
           continue;
         }
         for (const field of ['addressValueIn', 'addressValueOut']) {
@@ -302,13 +311,33 @@ export async function readPaymentWindowHistory(
           }));
         }
       }
-      const more =
-        Number(response.totalPages) >= 0 && response.totalPages !== undefined
-          ? cursor < Number(response.totalPages)
-          : response.transactions.length === pageSize;
-      if (!more) break;
-      if (cursor === page) hasLater = true;
-    }
+      last = response.transactions[response.transactions.length - 1];
+      const count = readHistoryCount(response.totalPages);
+      if (!last && count !== null && cursor < count)
+        throw new Error('Incomplete HD history block');
+      more =
+        !!last &&
+        (count === null
+          ? response.transactions.length === pageSize
+          : cursor < count);
+    };
+    while (more && cursor < page) await next();
+    if (more)
+      complete.push(async (selected) => {
+        // A later page of the same block may still own part of a displayed transfer.
+        while (
+          more &&
+          selected.some(
+            (row) => !seen.has(row.txid) && block(row) === block(last)
+          )
+        ) {
+          // Unknown page counts cannot justify an unlimited scan or a partial amount.
+          if (cursor - page >= 32)
+            throw new Error('Incomplete HD history block');
+          await next();
+        }
+        if (more) hasLater = true;
+      });
   }
   // Stable ties keep each window's backend order as later pages extend the same block.
   const ordered = [...rows.values()].sort(
@@ -317,6 +346,9 @@ export async function readPaymentWindowHistory(
       Number(b.blockHeight ?? 0) - Number(a.blockHeight ?? 0) ||
       Number(b.blockTime ?? 0) - Number(a.blockTime ?? 0)
   );
+  const transactions = ordered.slice(limit - pageSize, limit);
+  for (const finish of complete) await finish(transactions);
+  check();
   return {
     address: descriptors[0],
     page,
@@ -324,6 +356,6 @@ export async function readPaymentWindowHistory(
     totalPages: page + Number(hasLater || rows.size > limit),
     txs: ordered.filter((row) => !!row.confirmations).length,
     unconfirmedTxs: ordered.filter((row) => !row.confirmations).length,
-    transactions: ordered.slice(limit - pageSize, limit),
+    transactions,
   };
 }

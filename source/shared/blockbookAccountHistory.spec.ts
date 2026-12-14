@@ -426,3 +426,91 @@ it('keeps the backend order when one block spans merged history pages', async ()
   }
   expect(merged).toEqual([4, 3, 2, 1, 5].map(id));
 });
+
+describe('payment ownership at the merged page boundary', () => {
+  const id = (n: number) => String(n).padStart(64, '0');
+  const batch = (
+    address: string,
+    page: number,
+    ids: number[],
+    blockHeight = 8
+  ) => ({
+    address,
+    page,
+    totalPages: -1,
+    transactions: ids.map((n) => ({
+      txid: id(n),
+      confirmations: 2,
+      blockHeight,
+      blockTime: 15,
+      addressValueIn: address === 'a' ? '100' : '0',
+      addressValueOut: address === 'b' ? '99' : '0',
+    })),
+  });
+  const history = (
+    read: (address: string, page: number) => Promise<any>,
+    page = 1
+  ) => readPaymentWindowHistory(['a', 'b'], page, 2, read, jest.fn());
+
+  it.each([3, -1, undefined])(
+    'merges a later contribution without moving the row (pages %s)',
+    async (totalPages) => {
+      const read = jest.fn(async (address: string, page: number) => ({
+        ...batch(
+          address,
+          page,
+          address === 'a' ? [1] : [[2, 3], [4, 1], [5]][page - 1]
+        ),
+        totalPages: address === 'a' ? 1 : totalPages,
+      }));
+      const first = await history(read);
+      expect(read.mock.calls).toEqual([
+        ['a', 1],
+        ['b', 1],
+        ['b', 2],
+      ]);
+      expect(first.transactions[0]).toMatchObject({
+        txid: id(1),
+        addressValueIn: '100',
+        addressValueOut: '99',
+      });
+      const pages = [first, await history(read, 2), await history(read, 3)];
+      expect(pages.flatMap((p) => p.transactions.map((t) => t.txid))).toEqual(
+        [1, 2, 3, 4, 5].map(id)
+      );
+    }
+  );
+
+  it('stops at an older block or an empty terminal page', async () => {
+    for (const end of [[], [4, 5]]) {
+      const read = jest.fn(async (address: string, page: number) =>
+        page > 1
+          ? batch(address, page, end, 7)
+          : batch(address, page, address === 'a' ? [1] : [2, 3])
+      );
+      const first = await history(read);
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(first.transactions[0].addressValueOut).toBe('0');
+    }
+  });
+
+  it('rejects repeated transactions during the boundary read', async () => {
+    await expect(
+      history(async (address, page) =>
+        batch(address, page, address === 'a' ? [1] : [2, 3])
+      )
+    ).rejects.toThrow('HD history changed');
+  });
+
+  it('bounds a never-ending same-block response without publishing partial amounts', async () => {
+    const read = jest.fn(async (address: string, page: number) => {
+      if (page > 33) throw new Error('Unbounded history read');
+      return batch(
+        address,
+        page,
+        address === 'a' ? [1] : [page * 2, page * 2 + 1]
+      );
+    });
+    await expect(history(read)).rejects.toThrow('Incomplete HD history block');
+  });
+});
