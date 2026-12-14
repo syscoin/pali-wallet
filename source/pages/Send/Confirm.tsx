@@ -23,6 +23,7 @@ import {
 import { getEvmTransferCost } from '../../shared/evmTransferCost';
 import { usesP2MRPaymentSigner } from '../../shared/p2mrPaymentAddress';
 import { SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED } from '../../shared/smartAccountFeeQuote';
+import { getPqFrameLaunchNetworkMode } from '../../shared/syscoinNetworkPolicy';
 import {
   isUtxoFundingError,
   UTXO_FUNDING_UNAVAILABLE,
@@ -534,6 +535,9 @@ export const SendConfirm = () => {
     ) &&
     (!basicTxValues?.transactionType ||
       basicTxValues.transactionType === TransactionType.NATIVE_ETH);
+  const hardwareFrameUnavailable =
+    isNativeHardwareSend &&
+    getPqFrameLaunchNetworkMode(activeNetwork) === 'zkSYS-frames';
   const isOrdinaryNativeSend = isNativeSoftwareSend || isNativeHardwareSend;
   const isFixedNativeSoftwareSend =
     isNativeSoftwareSend && !basicTxValues.isMax;
@@ -676,7 +680,8 @@ export const SendConfirm = () => {
   );
   const feeEstimateReady =
     isBitcoinBased ||
-    (!isCalculatingFees &&
+    (!hardwareFrameUnavailable &&
+      !isCalculatingFees &&
       !feeCalculationError &&
       isEIP1559Compatible !== undefined &&
       (!(isNativeSoftwareSend || isOrdinaryTokenSend) ||
@@ -1954,6 +1959,7 @@ export const SendConfirm = () => {
     if (
       !basicTxValues ||
       isBitcoinBased ||
+      hardwareFrameUnavailable ||
       recipientIssue ||
       isEIP1559Compatible === undefined
     )
@@ -2203,6 +2209,7 @@ export const SendConfirm = () => {
     isBitcoinBased,
     isEIP1559Compatible,
     activeNetwork.chainId,
+    hardwareFrameUnavailable,
     recipientIssue,
     resolvedToAddress,
     customFee.isCustom,
@@ -2371,9 +2378,15 @@ export const SendConfirm = () => {
     });
   };
 
-  // Don't render main content if transaction is confirmed (toast will show)
-  // The overlay handles loading display, so we just check for confirmed state
-  const shouldShowMainContent = !confirmed;
+  // A pending submission or unknown outcome still owns the confirmation screen.
+  const hardwareNotice =
+    hardwareFrameUnavailable &&
+    basicTxValues &&
+    !confirmed &&
+    !submission.blocked
+      ? t('send.hardwareZksysFrameUnavailable')
+      : null;
+  const shouldShowMainContent = !confirmed && !hardwareNotice;
 
   const renderFeeAmount = (feeAmount: number | string | undefined) => {
     const formattedFee = getFormattedFee(feeAmount);
@@ -3198,15 +3211,17 @@ export const SendConfirm = () => {
           )}
         </div>
       ) : null}
-      {!basicTxValues &&
-        submission.interrupted &&
+      {(hardwareNotice || (!basicTxValues && submission.interrupted)) &&
         !(submission.unknown && submission.canOpenActivity) && (
           <div className="text-center">
             <p
               role="alert"
               className="break-all whitespace-pre-line select-text text-sm text-warning-info"
             >
-              {submission.unknown ? unknownMessage : t('send.cantCompleteTxs')}
+              {hardwareNotice ??
+                (submission.unknown
+                  ? unknownMessage
+                  : t('send.cantCompleteTxs'))}
             </p>
             <Button
               variant="secondary"
