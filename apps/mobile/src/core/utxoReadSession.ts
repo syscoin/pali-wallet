@@ -94,7 +94,8 @@ export interface UtxoReadSession {
   close(): void;
 }
 
-function openUtxoTransport(endpoint: string, options: Readonly<{ fetch: UtxoFetch; timeoutMs: number }>, external: AbortSignal,
+type UtxoTransportOptions = Readonly<{ fetch: UtxoFetch; timeoutMs: number; retryNetworkFailure?: boolean }>;
+function openUtxoTransport(endpoint: string, options: UtxoTransportOptions, external: AbortSignal,
   totalBytes: number, responseBytes: number, assertCurrent?: () => void) {
   if (!Number.isSafeInteger(responseBytes) || responseBytes < 1 || responseBytes > 1024 * 1024) return utxoFailure('INVALID_INPUT');
   if (external.aborted) return utxoFailure('CANCELLED');
@@ -126,7 +127,7 @@ function openUtxoTransport(endpoint: string, options: Readonly<{ fetch: UtxoFetc
       const response = await Promise.resolve().then(() => fetchUtxoRead(options.fetch, url, {
         method: 'GET', headers: { Accept: 'application/json' }, signal: controller.signal,
         credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
-      }, check, deadline));
+      }, check, deadline, true, options.retryNetworkFailure));
       check();
       const discard = () => { try { void response.body?.cancel().catch(() => undefined); } catch { /* Best effort. */ } };
       if (!response.ok) { discard(); return utxoFailure('UNAVAILABLE'); }
@@ -158,7 +159,7 @@ function openUtxoTransport(endpoint: string, options: Readonly<{ fetch: UtxoFetc
 /** Recheck the exact saved endpoint before a custody read or dispatch. */
 export async function verifySavedUtxoEndpoint(
   network: UtxoNetwork,
-  options: Readonly<{ fetch: UtxoFetch; timeoutMs: number }>,
+  options: UtxoTransportOptions,
   signal: AbortSignal,
   assertCurrent: () => void
 ): Promise<void> {
@@ -171,7 +172,7 @@ export async function verifySavedUtxoEndpoint(
 export async function verifyUtxoRegistration(
   draft: Readonly<{ endpoint: string; name: string; explorer: string }>,
   expected: UtxoNetwork | undefined,
-  options: Readonly<{ fetch: UtxoFetch; timeoutMs: number }>,
+  options: UtxoTransportOptions,
   external: AbortSignal,
   assertCurrent: () => void
 ): Promise<UtxoNetwork> {

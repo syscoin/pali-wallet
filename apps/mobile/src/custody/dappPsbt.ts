@@ -51,8 +51,8 @@ export async function prepareNativeDappPsbt(request: NativePsbtRequest, lifetime
     prepared?.dispose();
   };
   lifetime.addEventListener('abort', dispose, { once: true });
-  const verifyEndpoint = (signal: AbortSignal, current: () => void) =>
-    verifySavedUtxoEndpoint(network, { fetch: ports.fetch, timeoutMs: 10_000 }, signal, current);
+  const verifyEndpoint = (signal: AbortSignal, current: () => void, retryNetworkFailure = false) =>
+    verifySavedUtxoEndpoint(network, { fetch: ports.fetch, timeoutMs: 10_000, retryNetworkFailure }, signal, current);
   const sender: PsbtApprovalHost['sdk'] = {
     decodeRawTransaction: (...args) => sdk.decodeRawTransaction(...args),
     signPSBT: (...args) => sdk.signPSBT(...args),
@@ -60,7 +60,8 @@ export async function prepareNativeDappPsbt(request: NativePsbtRequest, lifetime
       ...authority,
       async prepare(candidate) {
         await authority.prepare(candidate);
-        await verifyEndpoint(authority.signal, authority.assertCurrent);
+        // Retry a transient identity read within this admission, never the signed POST.
+        await verifyEndpoint(authority.signal, authority.assertCurrent, true);
         authority.assertCurrent();
       },
     }),

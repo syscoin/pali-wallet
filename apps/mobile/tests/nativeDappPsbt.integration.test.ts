@@ -36,11 +36,12 @@ for (const journey of ['HDAccount', 'Ledger', 'Sentry Ledger'] as const) test(jo
   const network = getUtxoNetwork(sentryLedger ? 'syscoin' : 'bitcoin'), sdkNetwork = getUtxoSdkNetwork(network);
   const derivation = `m/84'/${network.slip44}'/0'/0/0`;
   const directory = await mkdtemp(join(tmpdir(), 'pali-native-psbt-'));
-  let wrongGenesis = false, changeGenesisOnPersist = false;
+  let wrongGenesis = false, dropStatus = false;
+  let onPersist: (() => void) | undefined;
   const database = nodeConnection(join(directory, 'wallet.sqlite'), { after(kind, sql) {
-    if (changeGenesisOnPersist && kind === 'run' && sql.startsWith('INSERT INTO keyring_records')) {
-      changeGenesisOnPersist = false;
-      wrongGenesis = true;
+    if (kind === 'run' && sql.startsWith('INSERT INTO keyring_records')) {
+      onPersist?.();
+      onPersist = undefined;
     }
   } });
   const storage = await SqliteWalletStorage.open(database.connection, digest, INSTALLATION, true);
@@ -103,6 +104,7 @@ for (const journey of ['HDAccount', 'Ledger', 'Sentry Ledger'] as const) test(jo
     const fetcher: typeof globalThis.fetch = async (input, init) => {
       const url = String(input); assert(url.startsWith(network.endpoint + '/'));
       const path = url.slice(network.endpoint.length); reads.push(`${init?.method} ${path}`);
+      if (path === '/api/v2/' && dropStatus) { dropStatus = false; throw new TypeError('Synthetic connection reset'); }
       if (path === '/api/v2/') return reply(url, metadata(network));
       if (path === '/api/v2/block-index/0') return reply(url, { blockHash: wrongGenesis ? 'ab'.repeat(32) : network.genesisHash });
       if (path === '/api/v2/estimatefee/1') return reply(url, { result: '0.00001024' });
@@ -208,7 +210,7 @@ for (const journey of ['HDAccount', 'Ledger', 'Sentry Ledger'] as const) test(jo
     if (custody === 'HDAccount') {
       const refusal = candidate.clone().setLocktime(1);
       const refused = await prepareNativeDappPsbt({ method: 'sys_signAndSend', origin, psbt: PsbtUtils.toPali(refusal) }, lifetime.signal, ports);
-      changeGenesisOnPersist = true;
+      onPersist = () => { wrongGenesis = true; };
       await assert.rejects(refused.approve());
       assert.equal(wrongGenesis, true);
       assert.equal(postCount, 0);
@@ -220,7 +222,11 @@ for (const journey of ['HDAccount', 'Ledger', 'Sentry Ledger'] as const) test(jo
     const beforeSend = sign.mock.callCount();
     const sending = await prepareNativeDappPsbt({ method: 'sys_signAndSend', origin, psbt: quote.psbt }, lifetime.signal, ports);
     assert.equal(sign.mock.callCount(), beforeSend); assert.equal(postCount, 0);
+    if (custody === 'HDAccount') onPersist = () => { dropStatus = true; };
     await assert.rejects(sending.approve(), error => !!error && typeof error === 'object' && 'code' in error && error.code === 'UTXO_SUBMISSION_UNKNOWN');
+    if (custody === 'HDAccount') assert.deepEqual(reads.slice(-4), [
+      'GET /api/v2/', 'GET /api/v2/', 'GET /api/v2/block-index/0', 'POST /api/v2/sendtx/',
+    ]);
     const txid = bitcoin.Transaction.fromHex(retainedRaw).getId();
     assert.deepEqual(sending.disposition(), { transactionNotBroadcast: false, txid });
     assert.equal(postCount, 1); assert.equal(sign.mock.callCount(), beforeSend + 1); sending.dispose();

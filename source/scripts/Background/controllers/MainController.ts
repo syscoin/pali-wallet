@@ -15467,7 +15467,11 @@ class MainController {
       decoded.feeSatoshis = summary.feeSatoshis;
       signing.assertCurrent();
       if (sentry) decoded.sentry = sentry;
+      // The decoder copies caller-supplied display metadata. Keep it out
+      // of the review and its JSON export alongside the verified amounts.
+      for (const input of decoded.vin ?? []) delete input.assetInfo;
       decoded.vout.forEach((output: any, index: number) => {
+        delete output.assetInfo;
         output.valueSatoshis = summary.outputValuesSatoshis[index];
       });
       if (decoded.syscoin) {

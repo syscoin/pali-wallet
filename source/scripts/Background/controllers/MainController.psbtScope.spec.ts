@@ -574,12 +574,15 @@ describe('PSBT approval context', () => {
       const burn = { ethaddress: '', allocation: ['legacy-non-NEVM'] };
       keyring.syscoinTransaction.decodeRawTransaction.mockReturnValue({
         version: 141,
-        vout: psbt.txOutputs.map(() => ({})),
+        vin: [{ assetInfo: { symbol: 'unverified' } }],
+        vout: psbt.txOutputs.map(() => ({ assetInfo: { value: '99' } })),
         ...(version === 138 ? { syscoin: { burn } } : {}),
       });
       const decoded = await decoderController().decodeRawTransaction(
         signedEnvelope()
       );
+      expect(decoded.vin[0]).not.toHaveProperty('assetInfo');
+      expect(decoded.vout[0]).not.toHaveProperty('assetInfo');
       if (version === 138) expect(decoded.syscoin.burn).toBe(burn);
       else expect(decoded.syscoin).toBeUndefined();
     }

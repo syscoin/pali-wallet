@@ -9,6 +9,8 @@ import {
 } from '@testing-library/react';
 import React from 'react';
 
+import { SyscoinTransactionDetailsFromPSBT } from 'components/TransactionDetails/SyscoinTransactionDetailsFromPSBT';
+
 import { SendConfirm } from './Confirm';
 
 const mockEmitter = jest.fn();
@@ -355,4 +357,48 @@ it('invalidates a previously completed review when the unsigned SPT changes', as
       }) as HTMLButtonElement
     ).disabled
   ).toBe(true);
+});
+
+it('keeps caller-supplied asset amounts out of technical PSBT details', async () => {
+  const hint = {
+    assetGuid: '123456',
+    value: '500000000',
+    decimals: 8,
+    symbol: 'UNTRUSTED',
+  };
+  mockDecoded.vin = [
+    {
+      txid: '33'.repeat(32),
+      vout: 0,
+      assetInfo: {
+        ...hint,
+        assetGuid: '123458',
+        value: '199999999',
+        decimals: 0,
+      },
+    },
+  ];
+  Object.assign(mockDecoded.vout[0], { assetInfo: hint, value: 99 });
+  mockDecoded.syscoin.inputAssets = [
+    {
+      assetGuid: '123458',
+      inputIndex: 0,
+      previousTxid: '33'.repeat(32),
+      previousOutputIndex: 0,
+      value: '199999999',
+    },
+  ];
+  render(
+    <SyscoinTransactionDetailsFromPSBT
+      psbt="reviewed"
+      showTechnicalDetails={false}
+      showTransactionOptions={false}
+    />
+  );
+  const show = await screen.findByRole('button', { name: 'send.showDetails' });
+  fireEvent.click(show);
+  expect(await screen.findByText('transactions.technicalDetails')).toBeTruthy();
+  expect(screen.getAllByText('1.99999999 E20ZERO')).toHaveLength(4);
+  expect(screen.getAllByText('0.00000546 TSYS')).toHaveLength(2);
+  expect(screen.queryByText(/UNTRUSTED|5 SYSX|99 TSYS/)).toBeNull();
 });
