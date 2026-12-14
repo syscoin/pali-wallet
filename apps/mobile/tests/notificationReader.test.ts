@@ -6,6 +6,7 @@ import type { UtxoCompactStore } from '../../../source/wallet/utxoCompactSuccess
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { notificationCapabilities } from '../src/notifications/capabilities.ts';
+import { nativeNotificationChoices } from '../src/notifications/choices.ts';
 import type { NativeNotificationScope } from '../src/notifications/types.ts';
 import { createNativeNetwork, getNativeNetwork } from '../src/custody/networkContext.ts';
 import { getUtxoNetwork, utxoRegistrationData } from '../src/core/utxoNetworks.ts';
@@ -45,7 +46,12 @@ function paymentEnrollment() {
   const initial = { id: 'native:hd:57:0:syscoin', accountId: 'hd:57:0', accountType: 'HDAccount',
     accountAddress: parseUtxoPublicIdentifier(identifier, network).address,
     network: utxoRegistrationData(network), identifier, isAccount: true };
-  const expanded = { ...initial, paymentWatchPages: [page] };
+  // Reconcile an existing enrollment against the same public projection as NativeWallet.
+  const expanded = nativeNotificationChoices({ revision: 2, networks: [], utxoNetworks: [network],
+    accounts: [{ kind: 'utxo', chainId: network.chainId, identifier, isAccount: true, paymentWatchPages: [page],
+      account: { id: initial.accountId, type: 'HDAccount', index: 0, slip44: network.slip44,
+        label: 'Payments', address: initial.accountAddress, paymentProfile: 'p2mr-hd-v1' } }],
+  })[0]!.scope;
   let document = emptyNotificationDocument(), sequence = 0;
   const calls = { transactions: 0, registrations: 0, prunes: 0 };
   const posted: string[] = [], removed: string[] = [];
@@ -118,13 +124,18 @@ test('appending payment windows never opts a disabled account back in', async ()
 });
 
 test('catalogue replacement never extends a changed P2MR identity or modified page history', async () => {
-  for (const mutation of ['owner', 'endpoint', 'identifier', 'shrink', 'replace', 'duplicate'] as const) {
+  for (const mutation of ['owner', 'endpoint', 'identifier', 'address', 'shrink', 'replace', 'duplicate'] as const) {
     const h = paymentEnrollment();
     await h.coordinator.enable([h.expanded], () => {}, { requestPermission: false });
     const changed = { ...h.initial, paymentWatchPages: [h.page, h.next] };
     if (mutation === 'owner') changed.accountId = 'hd:57:1';
     if (mutation === 'endpoint') changed.network = { ...changed.network, endpoint: 'https://other.example' };
     if (mutation === 'identifier') changed.identifier = changed.identifier.replace('22'.repeat(32), '77'.repeat(32));
+    if (mutation === 'address') {
+      changed.identifier = changed.identifier.replace('11'.repeat(32), '88'.repeat(32));
+      changed.accountAddress = parseUtxoPublicIdentifier(changed.identifier, getUtxoNetwork('syscoin')).address;
+      assert.notEqual(changed.accountAddress, h.initial.accountAddress);
+    }
     if (mutation === 'shrink') changed.paymentWatchPages = [];
     if (mutation === 'replace') changed.paymentWatchPages = [h.next];
     if (mutation === 'duplicate') changed.paymentWatchPages = [h.page, h.page];

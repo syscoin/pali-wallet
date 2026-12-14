@@ -33,25 +33,32 @@ const HOST = 'https://network-switch.invalid';
 const target = {
   kind: INetworkType.Ethereum,
   chainId: 57,
-  url: 'https://evm.invalid',
+  url: 'https://rpc.syscoin.org',
   slip44: 60,
   label: 'EVM 57',
 };
-const paramsFor = (method: string) => [
+const paramsFor = (method: string, chainId = 57) => [
   {
-    chainId: '0x39',
+    chainId: '0x' + chainId.toString(16),
     ...(method === 'wallet_addEthereumChain'
       ? { rpcUrls: [target.url], chainName: target.label }
       : {}),
   },
 ];
-const request = (method = 'wallet_switchEthereumChain') =>
+const request = (method = 'wallet_switchEthereumChain', chainId = 57) =>
   onMessage(
-    { type: 'METHOD_REQUEST', data: { method, params: paramsFor(method) } },
+    {
+      type: 'METHOD_REQUEST',
+      data: { method, params: paramsFor(method, chainId) },
+    },
     { url: `${HOST}/dapp`, origin: HOST, tab: { id: 100 } } as any
   );
 
-function setup(kind: INetworkType, chainId = 57, hasTarget = true) {
+function setup(
+  kind: INetworkType,
+  chainId = 57,
+  registration: typeof target | null = target
+) {
   const vault = vaultReducer(undefined, { type: 'test/init' });
   const global = vaultGlobalReducer(undefined, { type: 'test/init' });
   const type = KeyringAccountType.HDAccount;
@@ -86,7 +93,9 @@ function setup(kind: INetworkType, chainId = 57, hasTarget = true) {
         activeSlip44: 57,
         networks: {
           ...global.networks,
-          ethereum: hasTarget ? { 57: target } : {},
+          ethereum: registration
+            ? { [registration.chainId]: registration }
+            : {},
         },
       },
       dapp: { dapps: {} },
@@ -101,8 +110,8 @@ function setup(kind: INetworkType, chainId = 57, hasTarget = true) {
   };
   jest.mocked(popupPromise).mockImplementation(async (popup) => {
     if (popup.route === MethodRoute.SwitchEthChain) {
-      expect(popup.data).toEqual({ chainId: 57 });
-      mockStore.dispatch(setActiveNetwork(target as any));
+      expect(popup.data).toEqual({ chainId: registration?.chainId });
+      mockStore.dispatch(setActiveNetwork(registration as any));
     } else {
       expect(popup.route).toBe(MethodRoute.AddEthChain);
       expect(popup.data).toEqual({
@@ -154,10 +163,47 @@ it('switches from a same-ID UTXO network to the requested EVM chain', async () =
 });
 
 it('rejects an absent EVM network even if a UTXO network shares its ID', async () => {
-  setup(INetworkType.Syscoin, 57, false);
+  setup(INetworkType.Syscoin, 57, null);
   await expect(request()).resolves.toMatchObject({ error: { code: 4902 } });
   expect(popupPromise).not.toHaveBeenCalled();
 });
+
+it.each([
+  [570, 'https://rpc.rollux.com'],
+  [57, 'https://evm.invalid'],
+] as const)(
+  'refuses stored disabled EVM chain %i before approval',
+  async (chainId, url) => {
+    setup(INetworkType.Syscoin, 57, { ...target, chainId, url });
+    for (const method of ['wallet_switchEthereumChain', 'eth_changeUTXOEVM']) {
+      await expect(request(method, chainId)).resolves.toMatchObject({
+        error: {
+          code: -32603,
+          message: 'This network is unavailable for wallet activity.',
+        },
+      });
+    }
+    expect(popupPromise).not.toHaveBeenCalled();
+  }
+);
+
+it.each([
+  [1, 'https://ethereum-rpc.publicnode.com'],
+  [5700, 'https://rpc.tanenbaum.io'],
+] as const)(
+  'offers approval for registered EVM chain %i',
+  async (chainId, url) => {
+    setup(INetworkType.Syscoin, 57, { ...target, chainId, url });
+    await expect(
+      request('wallet_switchEthereumChain', chainId)
+    ).resolves.toBeNull();
+    expect(popupPromise).toHaveBeenCalledTimes(1);
+    expect(mockStore.getState().vault.activeNetwork).toMatchObject({
+      chainId,
+      url,
+    });
+  }
+);
 
 it('the terminal handler also distinguishes a same-ID UTXO network', async () => {
   setup(INetworkType.Syscoin);
@@ -172,7 +218,7 @@ it('the terminal handler also distinguishes a same-ID UTXO network', async () =>
 });
 
 it('offers to add a missing EVM network whose ID matches the active UTXO network', async () => {
-  setup(INetworkType.Syscoin, 57, false);
+  setup(INetworkType.Syscoin, 57, null);
   await expect(request('wallet_addEthereumChain')).resolves.toBeNull();
   expect(popupPromise).toHaveBeenCalledTimes(1);
   expect(jest.mocked(popupPromise).mock.calls[0][0].route).toBe(
@@ -190,7 +236,7 @@ it.each([INetworkType.Ethereum, INetworkType.Syscoin])(
 );
 
 it('offers to add a missing EVM network from a different-ID UTXO network', async () => {
-  setup(INetworkType.Syscoin, 5700, false);
+  setup(INetworkType.Syscoin, 5700, null);
   await expect(request('wallet_addEthereumChain')).resolves.toBeNull();
   expect(popupPromise).toHaveBeenCalledTimes(1);
 });

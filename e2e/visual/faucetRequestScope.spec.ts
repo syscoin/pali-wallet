@@ -24,8 +24,8 @@ import {
 
 const ORIGINAL_HASH = '0x' + 'ad'.repeat(32);
 const CURRENT_HASH = '0x' + 'be'.repeat(32);
-const ROLLUX_RPC = 'https://rpc.rollux.com';
-const ROLLUX_EXPLORER = 'https://explorer.rollux.com';
+const MAINNET_RPC = 'https://rpc.syscoin.org';
+const MAINNET_EXPLORER = 'https://explorer.syscoin.org';
 const CLAIM_ORIGIN = 'https://chains.tools';
 async function tabTo(page: Page, target: Locator) {
   for (let index = 0; index < 32; index++) {
@@ -100,7 +100,7 @@ async function switchOther(
     await section.click();
   await menu.getByRole('menuitem', { name: label, exact: true }).click();
   const faucetTitle = en.faucet.firstAccessTitle
-    .replace('{{token}}', chainId === 570 ? 'SYS' : 'TSYS')
+    .replace('{{token}}', chainId === 57 ? 'SYS' : 'TSYS')
     .replace('{{network}}', label);
   const prompt = page.getByRole('dialog', { name: faucetTitle, exact: true });
   let previouslyReady = false;
@@ -167,15 +167,15 @@ async function runFaucetScope(
   const claims: Array<{ address: string; networkKey: string }> = [];
   const releases: Array<(success: boolean) => Promise<void>> = [];
   const deniedClaims: string[] = [];
-  const deniedRollux: unknown[] = [];
-  const rolluxReads: string[] = [];
-  const rolluxHeadReads: Array<{
+  const deniedMainnet: unknown[] = [];
+  const mainnetReads: string[] = [];
+  const mainnetHeadReads: Array<{
     hash: string;
     number: string;
     params: unknown[];
   }> = [];
-  const deniedRolluxExplorer: string[] = [];
-  const rolluxExplorerReads: Array<{
+  const deniedMainnetExplorer: string[] = [];
+  const mainnetExplorerReads: Array<{
     action: string;
     address: string;
     status: number;
@@ -197,9 +197,9 @@ async function runFaucetScope(
       fixture,
       server.url
     );
-    // Exact additional ordinary Rollux endpoint. Every value is synthetic;
+    // Exact additional ordinary Syscoin NEVM endpoint. Every value is synthetic;
     // the launch proxy continues to deny all unhandled public traffic.
-    await wallet.context.route(ROLLUX_RPC + '/**', async (route) => {
+    await wallet.context.route(MAINNET_RPC + '/**', async (route) => {
       let payload: any;
       try {
         payload = route.request().postDataJSON();
@@ -217,10 +217,10 @@ async function runFaucetScope(
         let result: unknown;
         switch (call.method) {
           case 'eth_chainId':
-            result = '0x23a';
+            result = '0x39';
             break;
           case 'net_version':
-            result = '570';
+            result = '57';
             break;
           case 'eth_blockNumber':
             result = '0x1';
@@ -271,7 +271,7 @@ async function runFaucetScope(
             };
             result = block;
             if (call.params[0] === 'latest' && call.params[1] === false)
-              rolluxHeadReads.push({
+              mainnetHeadReads.push({
                 params: call.params,
                 number: block.number,
                 hash: block.hash,
@@ -281,11 +281,11 @@ async function runFaucetScope(
           default:
             return undefined;
         }
-        rolluxReads.push(call.method);
+        mainnetReads.push(call.method);
         return { jsonrpc: '2.0', id: call.id, result };
       });
       if (!calls.length || replies.some((reply) => reply === undefined)) {
-        deniedRollux.push(payload);
+        deniedMainnet.push(payload);
         return route.abort('blockedbyclient');
       }
       return route.fulfill({
@@ -293,10 +293,10 @@ async function runFaucetScope(
         body: JSON.stringify(Array.isArray(payload) ? replies : replies[0]),
       });
     });
-    // Ordinary Rollux history uses its configured explorer before RPC scanning.
+    // Ordinary Syscoin NEVM history uses its configured explorer before RPC scanning.
     // An unavailable explorer is not a successful empty history; explicitly
     // serve only the healthy, empty account feeds needed by this fixture.
-    await wallet.context.route(ROLLUX_EXPLORER + '/**', async (route) => {
+    await wallet.context.route(MAINNET_EXPLORER + '/**', async (route) => {
       const url = new URL(route.request().url());
       const action = url.searchParams.get('action') || '';
       const address = fixture.evmAddresses.find(
@@ -313,7 +313,7 @@ async function runFaucetScope(
         : ['action', 'address', 'module', 'sort'];
       if (
         route.request().method() !== 'GET' ||
-        url.origin !== ROLLUX_EXPLORER ||
+        url.origin !== MAINNET_EXPLORER ||
         url.pathname !== '/api' ||
         url.searchParams.get('module') !== 'account' ||
         !['txlist', 'tokentx', 'pendingtxlist'].includes(action) ||
@@ -325,7 +325,7 @@ async function runFaucetScope(
           (url.searchParams.get('page') !== '1' ||
             url.searchParams.get('offset') !== '30'))
       ) {
-        deniedRolluxExplorer.push(url.href);
+        deniedMainnetExplorer.push(url.href);
         return route.abort('blockedbyclient');
       }
       await route.fulfill({
@@ -334,7 +334,7 @@ async function runFaucetScope(
         headers: { 'access-control-allow-origin': '*' },
         body: JSON.stringify({ status: '1', message: 'OK', result: [] }),
       });
-      rolluxExplorerReads.push({ action, address, status: 200 });
+      mainnetExplorerReads.push({ action, address, status: 200 });
     });
     // Never forwards a faucet request: this handler owns each exact GET and
     // resolves it only with a locally authored response after the UI action.
@@ -348,7 +348,7 @@ async function runFaucetScope(
           route.request().method() !== 'GET' ||
           [...url.searchParams.keys()].sort().join(',') !==
             'networkKey,walletAddress' ||
-          !['nevm-testnet', 'rollux-mainnet'].includes(networkKey) ||
+          !['nevm-testnet', 'nevm-mainnet'].includes(networkKey) ||
           !fixture.evmAddresses.includes(address)
         ) {
           deniedClaims.push(route.request().url());
@@ -457,10 +457,10 @@ async function runFaucetScope(
     await wallet.step(
       'faucet-scope: change the selected network using only the second document menu',
       async (capture) => {
-        await switchOther(other!, 'Rollux', 'EVM', 570);
+        await switchOther(other!, 'Syscoin NEVM', 'EVM', 57);
         await expect
           .poll(() => state(wallet!.page))
-          .toMatchObject({ chainId: 570, kind: 'ethereum', status: 'idle' });
+          .toMatchObject({ chainId: 57, kind: 'ethereum', status: 'idle' });
         await expect(wallet!.page).toHaveURL(/#\/faucet$/);
         await expect(
           wallet!.page.getByRole('button', {
@@ -473,7 +473,7 @@ async function runFaucetScope(
         // Observe the actual first healthy history read and finite RPC scan.
         // No direct controller refresh, fabricated head read or sleep is used.
         await expect
-          .poll(() => rolluxExplorerReads)
+          .poll(() => mainnetExplorerReads)
           .toEqual(
             expect.arrayContaining(
               ['txlist', 'tokentx', 'pendingtxlist'].map((action) => ({
@@ -484,7 +484,7 @@ async function runFaucetScope(
             )
           );
         await expect
-          .poll(() => rolluxReads)
+          .poll(() => mainnetReads)
           .toEqual(
             expect.arrayContaining([
               'eth_getBalance',
@@ -492,16 +492,16 @@ async function runFaucetScope(
               'eth_getBlockByNumber',
             ])
           );
-        expect(rolluxHeadReads).toContainEqual({
+        expect(mainnetHeadReads).toContainEqual({
           params: ['latest', false],
           number: '0x1',
           hash: '0x' + '31'.repeat(32),
         });
-        observations.rolluxHistory = {
+        observations.mainnetHistory = {
           address,
-          explorerReads: rolluxExplorerReads.slice(),
-          rpcReads: rolluxReads.slice(),
-          headReads: rolluxHeadReads.slice(),
+          explorerReads: mainnetExplorerReads.slice(),
+          rpcReads: mainnetReads.slice(),
+          headReads: mainnetHeadReads.slice(),
         };
         await capture(other!);
       }
@@ -515,7 +515,7 @@ async function runFaucetScope(
           .click();
         await expect.poll(() => claims.length).toBe(2);
         expect(claims[1]).toEqual({
-          networkKey: 'rollux-mainnet',
+          networkKey: 'nevm-mainnet',
           address: (observations.afterSwitch as any).address,
         });
         await releases[1](true);
@@ -524,7 +524,7 @@ async function runFaucetScope(
         ).toBeVisible();
         await expect(
           wallet!.page.getByText(
-            'Some $SYS has just been sent to your Rollux wallet.',
+            'Some $SYS has just been sent to your Syscoin NEVM wallet.',
             { exact: true }
           )
         ).toBeVisible();
@@ -1029,21 +1029,21 @@ async function runFaucetScope(
       'faucet-scope: retain exact public-target and unchanged-runtime evidence',
       async () => {
         expect(deniedClaims).toEqual([]);
-        expect(deniedRollux).toEqual([]);
-        expect(deniedRolluxExplorer).toEqual([]);
+        expect(deniedMainnet).toEqual([]);
+        expect(deniedMainnetExplorer).toEqual([]);
         expect(routes!.deniedWrites).toEqual([]);
         // The configured static provider need not request eth_chainId. The
         // selected chain/address and both exact claim targets are asserted
         // above. Balance/nonce reads and the first healthy empty-history RPC
         // scan are observed above; block scanning is not a per-claim promise.
-        expect(rolluxReads).toEqual(
+        expect(mainnetReads).toEqual(
           expect.arrayContaining([
             'eth_getBalance',
             'eth_getTransactionCount',
             'eth_getBlockByNumber',
           ])
         );
-        expect(rolluxExplorerReads).toEqual(
+        expect(mainnetExplorerReads).toEqual(
           expect.arrayContaining(
             ['txlist', 'tokentx', 'pendingtxlist'].map((action) => ({
               action,
@@ -1053,7 +1053,7 @@ async function runFaucetScope(
           )
         );
         expect(
-          rolluxExplorerReads.every(
+          mainnetExplorerReads.every(
             (read) =>
               read.address === (observations.afterSwitch as any).address &&
               read.status === 200
@@ -1085,11 +1085,11 @@ async function runFaucetScope(
             observations,
             claims,
             deniedClaims,
-            rolluxReads,
-            rolluxHeadReads,
-            deniedRollux,
-            rolluxExplorerReads,
-            deniedRolluxExplorer,
+            mainnetReads,
+            mainnetHeadReads,
+            deniedMainnet,
+            mainnetExplorerReads,
+            deniedMainnetExplorer,
             deniedWrites: routes?.deniedWrites,
             proxyBlocked: server?.blocked,
           },

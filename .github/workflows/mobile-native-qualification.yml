@@ -343,10 +343,19 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/pali-native-android"
-          (cd android && ./gradlew :pali-wallet-crypto:testDebugUnitTest \
-            --tests expo.modules.paliwalletcrypto.PaliSlhLeafOperationTest \
-            --no-daemon --max-workers 2 -PreactNativeArchitectures=arm64-v8a,x86_64) \
-            2>&1 | tee "$RUNNER_TEMP/pali-native-android/slh-leaf-ownership.log"
+          slh_log="$RUNNER_TEMP/pali-native-android/slh-leaf-ownership.log"
+          check_slh() {
+            (cd android && ./gradlew :pali-wallet-crypto:testDebugUnitTest \
+              --tests expo.modules.paliwalletcrypto.PaliSlhLeafOperationTest \
+              --no-daemon --max-workers 2 -PreactNativeArchitectures=arm64-v8a,x86_64 "$@") \
+              2>&1 | tee "$slh_log"
+          }
+          if ! check_slh; then
+            grep -Fxq "Plugin [id: 'org.gradle.toolchains.foojay-resolver-convention', version: '1.0.0'] was not found in any of the following sources:" "$slh_log" || exit 1
+            mv "$slh_log" "$slh_log.foojay"
+            sleep 10
+            check_slh --refresh-dependencies
+          fi
           (cd android && ./gradlew :pali-walletconnect-socket:testDebugUnitTest \
             --tests org.syscoin.pali.websocket.SocketRegistryTest \
             --no-daemon --max-workers 2 -PreactNativeArchitectures=arm64-v8a,x86_64) \

@@ -16,6 +16,7 @@ import {
   projectWalletBalance,
   projectWalletTokens,
 } from '../../../../shared/dappWalletReads';
+import { assertSupportedSyscoinNetwork } from '../../../../shared/syscoinNetworkPolicy';
 import { hasLiveEoaCallsSequence } from '../../handlers/approvalSubmission';
 import { getController } from 'scripts/Background';
 import { EthProvider } from 'scripts/Provider/EthProvider';
@@ -124,13 +125,15 @@ export class WalletMethodHandler implements IMethodHandler {
         return null; // Already on the correct chain
       }
 
-      if (!networks.ethereum[targetChainId]) {
+      const target = networks.ethereum[targetChainId];
+      if (!target) {
         throw ethErrors.provider.custom({
           code: 4902,
           message:
             'Chain not found. Please add it first using wallet_addEthereumChain.',
         });
       }
+      assertSupportedSyscoinNetwork(target);
 
       return requestCoordinator.coordinatePopupRequest(
         context,

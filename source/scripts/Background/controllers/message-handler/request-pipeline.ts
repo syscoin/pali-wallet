@@ -12,6 +12,7 @@ import {
 import { projectDappPermissions } from '../../../../shared/dappPermissions.ts';
 import { projectWalletAccount } from '../../../../shared/dappWalletReads';
 import {
+  assertSupportedSyscoinNetwork,
   canReviewEvmDappRequest,
   isLegacyEvmDappSigningMethod,
   legacyEvmSigningDisabledReason,
@@ -711,6 +712,7 @@ export const utxoEvmSwitchMiddleware: Middleware = async (context, next) => {
   }
 
   if (validatePrefixAndCurrentChain) {
+    assertSupportedSyscoinNetwork(targetNetwork);
     const eventName =
       originalRequest.method === 'sys_switchChain'
         ? 'sys_switchChain'
