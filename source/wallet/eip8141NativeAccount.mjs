@@ -182,12 +182,13 @@ function proofEntry(opts, chainId, tankProfile, approval, rotation, expected) {
   const gas = proofGas5757.get(size);
   if (gas === undefined)
     throw new Error('Unsupported SHRINCS signature length');
-  // On a deployed single-key account there may be no state gas charged.
-  // Include the ordinary transaction's fixed costs in its reviewed proof budget.
-  const ordinary = opts.state.deployed && (!opts.state.guardian || opts.state.guardian.approvalCommitment === ZeroHash);
+  // On a deployed, unprotected Guardian account, the fixed transaction cost
+  // may have no state charge to cover it. Keep the original profile unchanged.
+  const ordinary =
+    opts.state.deployed && opts.state.guardian?.approvalCommitment === ZeroHash;
   const execution = ordinary && size !== 5777 ? 30100n : gas;
   const budget = tankProfile && !limit ? { execution, state: 0n } : limit;
-  if (chainId === 5757n && budget.execution < gas)
+  if (chainId === 5757n && budget.execution < execution)
     throw new Error('Insufficient zkSYS Frame proof gas');
   const claim = concat([sha256(opening.publicKey), ZeroHash]);
   const proof = frame(3, 0, PRIVATE_SHRINCS_VERIFIER, budget, 0n, claim);

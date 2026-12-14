@@ -130,6 +130,18 @@ test('the same address supports optional policy setup at birth or later', () => 
     limits: single,
   }).review;
   const normal = prepare({ state: stateWith(inactive), limits: single }).review;
+  assert.equal(first.gasBudgets[0].executionGas, 10100n);
+  assert.equal(normal.gasBudgets[0].executionGas, 30100n);
+  for (const signatureBytes of [548, 564, 580, 5777]) {
+    const minimum = signatureBytes === 5777 ? 80100n : 30100n;
+    const priced = (execution) => prepare({
+      signatureBytes,
+      state: stateWith(inactive),
+      limits: { ...single, proof: { execution, state: 0n } },
+    });
+    assert.throws(() => priced(minimum - 1n), /Insufficient zkSYS Frame proof gas/);
+    assert.equal(priced(minimum).review.gasBudgets[0].executionGas, minimum);
+  }
   assert.equal(first.sender, normal.sender);
   assert.equal(later.sender, first.sender);
   assert.equal(first.intent.actions[0].operation, 'setGuardianPolicy');
@@ -423,6 +435,16 @@ function rpcFixture() {
   };
   return { state, client: pairPrivateGuardianFrameRpc(read, pins) };
 }
+
+test('a deployed single-key account requires its full fee cap even with prepaid credit', async () => {
+  const { client, state } = rpcFixture();
+  for (const getter of Object.keys(state.getters)) state.getters[getter] = 0n;
+  const payment = { ...base, limits: single };
+  const { review } = await client.prepare(payment);
+  assert.equal(review.gasBudgets[0].executionGas, 30100n);
+  const fees = { maxFee: review.maxGas * 1000n - 1n, tip: 0n };
+  await assert.rejects(client.prepare({ ...payment, fees }), /fee cap does not fit/);
+});
 
 test('a guardian RPC checks CREATE2, proxy, module and all policy reads at one canonical block', async () => {
   for (const bad of [

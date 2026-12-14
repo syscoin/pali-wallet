@@ -147,7 +147,7 @@ test('5757 defaults reproduce both signed payments at 100 native per gas', async
   review.fees.maxFee = reviewedFeeCap;
   const sign = async (key, maxGas, id) => {
     const prepared = await client.prepare(review);
-    assert.equal(prepared.review.gasBudgets[0].executionGas, state.deployed ? 30100n : 10100n);
+    assert.equal(prepared.review.gasBudgets[0].executionGas, 10100n);
     assert.equal(prepared.review.maxGas, maxGas);
     assert.equal(prepared.review.reservation, 1007n * maxGas);
     const signed = await prepared.authorize({
@@ -164,13 +164,8 @@ test('5757 defaults reproduce both signed payments at 100 native per gas', async
   const next = await createFixtureSigner(wasm, Buffer.alloc(48, 196), false, 'zksys');
   review.owner = review.nextOwner;
   review.nextOwner = { publicKey: next.publicKey, salt: Buffer.alloc(32, 196) };
-  // A deployed transfer reserves 20,000 extra execution gas. Even a funded
-  // tank must not override a wallet cap computed for the previous budget.
-  review.fees.maxFee = 959624n * 1000n - 1n;
-  await assert.rejects(client.prepare(review), /fee cap does not fit/);
-  review.fees.maxFee = reviewedFeeCap;
-  await sign(successor, 959624n,
-    '0x291d3365e442bf03463683ccd5111efb78200b7de0ae649409de45fcf5c75739');
+  await sign(successor, 939624n,
+    '0x3675ea779408a94255acf56933f33d2c17867b63716b102f02074b890daeafb8');
 });
 
 test('5757 rejects explicit proof gas below the selected signature cost', async () => {
