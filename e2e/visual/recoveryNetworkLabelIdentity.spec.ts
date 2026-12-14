@@ -1,4 +1,10 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Request,
+} from '@playwright/test';
 import { getNetworkConfig } from '@sidhujag/sysweb3-network';
 import { createHash } from 'crypto';
 import fs from 'fs';
@@ -798,8 +804,20 @@ for (const scenario of [
           wallet.context,
           owner
         );
+        // Switching networks can cancel a stale body after the offline RPC replied.
+        const routedRpc = new WeakMap<
+          Request,
+          { rpcMethods: string[]; responseStatus?: number }
+        >();
+        wallet.context.on('response', (response) => {
+          const rpc = routedRpc.get(response.request());
+          if (rpc) rpc.responseStatus = response.status();
+        });
         wallet.context.on('requestfailed', (request) => {
+          const rpc = routedRpc.get(request);
+          const error = request.failure()?.errorText;
           if (
+            (rpc?.responseStatus === 200 && error === 'net::ERR_ABORTED') ||
             isOfflineWalletReleaseAbort(request, releasePage) ||
             canceledHistory(request)
           )
@@ -808,7 +826,8 @@ for (const scenario of [
             httpFailures.push({
               method: request.method(),
               url: request.url(),
-              error: request.failure()?.errorText,
+              error,
+              ...rpc,
             });
         });
         // One complete top-level HTTP gate, not a fallback into a method-only
@@ -856,6 +875,9 @@ for (const scenario of [
             calls.length &&
             results.every((value) => value !== undefined)
           ) {
+            routedRpc.set(request, {
+              rpcMethods: calls.map((call: any) => call.method),
+            });
             const replies = calls.map((call: any, index: number) => {
               if (failEthereumBalance && call.method === 'eth_getBalance') {
                 expectedBalanceFailures.push({
