@@ -10,14 +10,13 @@ const directory = path.resolve(process.argv[2] || 'build/chrome');
 const budget = {
   app: 1600000,
   external: 1600000,
-  // Sentry custody/review adds under 100 KB over 4,288,463-byte baseline startup.
-  // Count every mandatory MV3 warm chunk below, including the optional feature.
-  background: 4400000,
+  // Include the worker's synchronous imports and all warm chunks.
+  background: 4200000,
   contentScript: 16000,
   // The isolated device page loads only when a Ledger operation is requested.
-  ledgerHost: 3100000,
+  ledgerHost: 2650000,
   // The background and Ledger window share code but keep separate runtimes.
-  package: 9500000,
+  package: 9000000,
 };
 const allFiles = (root) =>
   fs.readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
@@ -51,12 +50,16 @@ for (const asset of ['shrincs.wasm', 'sentry-shrincs.wasm']) {
   )
     throw new Error(`Invalid or mismatched program: ${asset}`);
 }
-const shared = path.join(directory, 'js/wallet-core.bundle.js');
+const base = path.join(directory, 'js/wallet-base.bundle.js');
+const state = path.join(directory, 'js/wallet-state.bundle.js');
+const core = path.join(directory, 'js/wallet-core.bundle.js');
 const scripts = {
   app: pageScripts('app'),
   external: pageScripts('external'),
   background: [
-    shared,
+    base,
+    state,
+    core,
     background,
     guardian,
     // This packaged recovery chunk is preloaded when the worker evaluates.
@@ -77,15 +80,20 @@ const scripts = {
   contentScript: [path.join(directory, 'js/contentScript.bundle.js')],
   ledgerHost: pageScripts('ledger'),
 };
-const ledger = scripts.ledgerHost;
-if (
-  ledger.filter((file) => file === shared).length !== 1 ||
-  ledger.indexOf(shared) >=
-    ledger.indexOf(path.join(directory, 'js/ledgerHost.bundle.js')) ||
-  scripts.app.includes(shared) ||
-  scripts.external.includes(shared)
-)
-  throw new Error('Unexpected wallet-core load order');
+for (const name of ['app', 'external', 'ledgerHost']) {
+  const files = scripts[name];
+  const entry = files.indexOf(
+    path.join(directory, 'js/' + name + '.bundle.js')
+  );
+  const ledger = name === 'ledgerHost';
+  for (const file of [base, ledger ? core : state]) {
+    const index = files.indexOf(file);
+    if (index < 0 || index >= entry || index !== files.lastIndexOf(file))
+      throw new Error('Unexpected shared script order for ' + name);
+  }
+  if (files.includes(ledger ? state : core))
+    throw new Error('Unexpected shared script for ' + name);
+}
 const report = Object.fromEntries(
   Object.entries(scripts).map(([name, files]) => [
     name,

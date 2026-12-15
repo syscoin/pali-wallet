@@ -3,6 +3,10 @@ import type { TFunction } from 'i18next';
 export const TRANSACTION_APPROVAL_EXPIRED = 'TRANSACTION_APPROVAL_EXPIRED';
 export const TRANSACTION_APPROVAL_LOADING = 'TRANSACTION_APPROVAL_LOADING';
 
+declare const TARGET_BROWSER: string | undefined;
+export const FIREFOX_EVENT_PAGE =
+  typeof TARGET_BROWSER !== 'undefined' && TARGET_BROWSER === 'firefox';
+export const APPROVAL_EVENT = 'PALI_APPROVAL_EVENT';
 export const APPROVAL_REGISTER = 'PALI_APPROVAL_REGISTER';
 export const EVM_APPROVAL_DECLINED = 'evm-approval-declined';
 export const UTXO_APPROVAL_FAILED = 'utxo-approval-failed';
@@ -11,6 +15,25 @@ export const APPROVAL_HANDSHAKE_TIMEOUT_MS = 1800;
 
 /** Wait for the bound worker before closing the popup so window removal cannot race the decline. */
 export async function declineEvmApproval(eventName: string): Promise<void> {
+  if (FIREFOX_EVENT_PAGE) {
+    await new Promise<void>((resolve) => {
+      const timeout = setTimeout(resolve, APPROVAL_HANDSHAKE_TIMEOUT_MS);
+      chrome.runtime.sendMessage(
+        {
+          type: APPROVAL_EVENT,
+          eventName,
+          waitForReply: true,
+          detail: JSON.stringify({ type: EVM_APPROVAL_DECLINED }),
+        },
+        () => {
+          void chrome.runtime.lastError;
+          clearTimeout(timeout);
+          resolve();
+        }
+      );
+    });
+    return;
+  }
   const worker = navigator.serviceWorker?.controller;
   if (!worker) return;
   const channel = new MessageChannel();
@@ -149,6 +172,41 @@ export const connectApprovalClient = (
           )
             return;
 
+          const ready = {
+            eventName: APPROVAL_CLIENT_READY,
+            approvalId,
+            challenge: reply.challenge,
+          };
+          const onBound = (response: any) => {
+            if (
+              response?.eventName !== APPROVAL_CLIENT_READY ||
+              response.approvalId !== approvalId
+            )
+              return;
+            if (response.status === 'ready') finish();
+            else if (response.status === 'unavailable') {
+              finish(
+                new Error(
+                  'This approval has expired. Close this window and request it again.'
+                )
+              );
+            }
+          };
+          if (FIREFOX_EVENT_PAGE) {
+            chrome.runtime.sendMessage(
+              { type: APPROVAL_EVENT, ...ready },
+              (response) => {
+                if (chrome.runtime.lastError) {
+                  finish(
+                    new Error(
+                      'Could not connect this approval. Retry or close this window.'
+                    )
+                  );
+                } else onBound(response);
+              }
+            );
+            return;
+          }
           const bind = () => {
             if (settled) return;
             closeChannel();
@@ -156,30 +214,9 @@ export const connectApprovalClient = (
             if (worker) {
               try {
                 channel = new MessageChannel();
-                channel.port1.onmessage = (event) => {
-                  if (
-                    event.data?.eventName !== APPROVAL_CLIENT_READY ||
-                    event.data?.approvalId !== approvalId
-                  )
-                    return;
-                  if (event.data?.status === 'ready') finish();
-                  else if (event.data?.status === 'unavailable') {
-                    finish(
-                      new Error(
-                        'This approval has expired. Close this window and request it again.'
-                      )
-                    );
-                  }
-                };
+                channel.port1.onmessage = (event) => onBound(event.data);
                 channel.port1.start();
-                worker.postMessage(
-                  {
-                    eventName: APPROVAL_CLIENT_READY,
-                    approvalId,
-                    challenge: reply.challenge,
-                  },
-                  [channel.port2]
-                );
+                worker.postMessage(ready, [channel.port2]);
                 return;
               } catch {
                 closeChannel();

@@ -19,6 +19,8 @@ import { getController } from 'scripts/Background';
 import { KeyringAccountType } from 'types/network';
 import {
   APPROVAL_CLIENT_READY,
+  APPROVAL_EVENT,
+  FIREFOX_EVENT_PAGE,
   APPROVAL_REGISTER,
   EVM_APPROVAL_DECLINED,
   UTXO_APPROVAL_FAILED,
@@ -63,6 +65,17 @@ const isApprovalClientLive = (
   route: MethodRoute
 ) =>
   probeDocumentLiveness(async () => {
+    if (FIREFOX_EVENT_PAGE) {
+      const contexts = await chrome.runtime.getContexts({
+        documentIds: [clientId],
+      });
+      return contexts.some((context) => {
+        if (context.documentId !== clientId || context.frameId !== 0)
+          return false;
+        const url = readApprovalUrl(context.documentUrl || '', approvalId);
+        return Boolean(url && isApprovalRoute(url, route));
+      });
+    }
     const { clients } = self as unknown as {
       clients: { get: (id: string) => Promise<{ url: string } | undefined> };
     };
@@ -70,6 +83,16 @@ const isApprovalClientLive = (
     const url = client && readApprovalUrl(client.url, approvalId);
     return Boolean(url && isApprovalRoute(url, route));
   });
+
+const approvalReply = (event: any) => {
+  if (FIREFOX_EVENT_PAGE) return event.reply;
+  const port = event.ports?.[0];
+  if (!port) return undefined;
+  return (data: unknown) => {
+    port.postMessage(data);
+    port.close();
+  };
+};
 
 const handleResponseEvent = async (
   event: ICustomEvent,
@@ -285,6 +308,30 @@ const openApprovalPopup = async (
     registrationSender: chrome.runtime.MessageSender,
     reply: (response: any) => void
   ) => {
+    if (FIREFOX_EVENT_PAGE && message?.type === APPROVAL_EVENT) {
+      // An event page has no ServiceWorker Client. Firefox attests the same
+      // popup document on registration, ready and each response.
+      const url = readApprovalUrl(registrationSender.url || '', approvalId);
+      if (
+        !approvalDocumentId ||
+        !url ||
+        !isApprovalRoute(url, route) ||
+        registrationSender.id !== chrome.runtime.id ||
+        registrationSender.frameId !== 0 ||
+        registrationSender.documentId !== approvalDocumentId ||
+        approvalTabId === undefined ||
+        registrationSender.tab?.id !== approvalTabId ||
+        registrationSender.tab.windowId !== popup?.id
+      )
+        return false;
+      messageHandler({
+        data: message,
+        source: { id: approvalDocumentId, url: url.href },
+        reply,
+      });
+      // Ready is synchronous. Only decline waits for the originating page check.
+      return message.waitForReply === true;
+    }
     if (
       message?.type !== APPROVAL_REGISTER ||
       message.approvalId !== approvalId
@@ -311,7 +358,7 @@ const openApprovalPopup = async (
     if (event.data?.eventName === APPROVAL_CLIENT_READY) {
       const source = event.source;
       const url = readApprovalUrl(source?.url, approvalId);
-      const port = event.ports?.[0];
+      const respond = approvalReply(event);
       if (
         !challenge ||
         event.data?.challenge !== challenge ||
@@ -319,7 +366,7 @@ const openApprovalPopup = async (
         url?.pathname !== '/external.html' ||
         typeof source?.id !== 'string' ||
         !source.id ||
-        !port
+        !respond
       )
         return;
       const available =
@@ -475,12 +522,11 @@ const openApprovalPopup = async (
         }
         onClientBound?.();
       }
-      port.postMessage({
+      respond({
         eventName: APPROVAL_CLIENT_READY,
         approvalId,
         status: available ? 'ready' : 'unavailable',
       });
-      port.close();
       return;
     }
     responseHandler?.(event);
@@ -488,7 +534,7 @@ const openApprovalPopup = async (
 
   // The initial document may execute before windows.create invokes its
   // callback. Register first, then verify its browser-supplied popup identity.
-  self.addEventListener('message', messageHandler);
+  if (!FIREFOX_EVENT_PAGE) self.addEventListener('message', messageHandler);
   chrome.runtime.onMessage.addListener(registrationHandler);
 
   try {
@@ -620,8 +666,7 @@ const openApprovalPopup = async (
                 ? cancellationError()
                 : cleanErrorStack(ethErrors.provider.userRejectedRequest())
             );
-            swEvent.ports?.[0]?.postMessage(EVM_APPROVAL_DECLINED);
-            swEvent.ports?.[0]?.close();
+            approvalReply(swEvent)?.(EVM_APPROVAL_DECLINED);
             return;
           }
           if (

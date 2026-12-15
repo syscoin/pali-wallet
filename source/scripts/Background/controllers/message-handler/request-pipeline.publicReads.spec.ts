@@ -550,20 +550,23 @@ it('rechecks zkSYS policy when a pending approval reaches its popup slot', async
   expect(popupPromise).not.toHaveBeenCalled();
 });
 
-it('rejects disabled batch signing without prompting for a connection', async () => {
-  selectNetwork(1, 'https://ethereum-rpc.publicnode.com');
-  await expect(
-    request('wallet_sendCalls', READ_HOST, 1, [
-      {
-        version: '2.0.0',
-        from: ACCOUNT,
-        chainId: '0x1',
-        calls: [{ to: '0x' + '22'.repeat(20), value: '0x1' }],
-      },
-    ])
-  ).resolves.toMatchObject({ error: { code: 4200 } });
-  expect(popupPromise).not.toHaveBeenCalled();
-});
+it.each([CONNECTED_HOST, READ_HOST])(
+  'rejects disabled batch signing before any popup for %s',
+  async (host) => {
+    selectNetwork(1, 'https://ethereum-rpc.publicnode.com');
+    await expect(
+      request('wallet_sendCalls', host, 1, [
+        {
+          version: '2.0.0',
+          from: ACCOUNT,
+          chainId: '0x1',
+          calls: [{ to: '0x' + '22'.repeat(20), value: '0x1' }],
+        },
+      ])
+    ).resolves.toMatchObject({ error: { code: 4200 } });
+    expect(popupPromise).not.toHaveBeenCalled();
+  }
+);
 
 it('rechecks the signer after an asynchronous blacklist lookup', async () => {
   selectNetwork(1, 'https://ethereum-rpc.publicnode.com');

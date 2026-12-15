@@ -42,7 +42,12 @@ const MV2_OPTIONS = {
     chrome_style: false,
   },
   background: {
-    scripts: ['js/wallet-core.bundle.js', 'js/background.bundle.js'],
+    scripts: [
+      'js/wallet-base.bundle.js',
+      'js/wallet-state.bundle.js',
+      'js/wallet-core.bundle.js',
+      'js/background.bundle.js',
+    ],
     persistent: true,
   },
   content_scripts: [

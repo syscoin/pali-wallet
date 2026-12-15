@@ -24,18 +24,6 @@
   "plugins": [
     ["@babel/plugin-proposal-class-properties"],
     [
-      "@babel/plugin-transform-destructuring",
-      {
-        "useBuiltIns": true
-      }
-    ],
-    [
-      "@babel/plugin-proposal-object-rest-spread",
-      {
-        "useBuiltIns": true
-      }
-    ],
-    [
       "@babel/plugin-transform-runtime",
       {
         "helpers": true,

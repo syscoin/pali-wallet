@@ -22,6 +22,19 @@ export const payloadBudgetError = (detail: string): Error & { code: number } =>
     code: -32602,
   });
 
+declare const TARGET_BROWSER: string | undefined;
+
+// In Firefox's isolated content script, postMessage already cloned the request
+// into the page's realm. Recognize its two JSON prototypes without cloning an
+// unbounded message a second time. Other realms keep the normal checks.
+const page =
+  typeof TARGET_BROWSER !== 'undefined' &&
+  TARGET_BROWSER === 'firefox' &&
+  typeof window !== 'undefined' &&
+  window.Object !== Object
+    ? window
+    : undefined;
+
 /** Bound JSON serialization work without recursively walking or stringifying it. */
 export const measureJsonWorkBudget = (
   value: unknown,
@@ -88,7 +101,9 @@ export const measureJsonWorkBudget = (
       if (
         prototype !== Object.prototype &&
         prototype !== Array.prototype &&
-        prototype !== null
+        prototype !== null &&
+        prototype !== page?.Object.prototype &&
+        prototype !== page?.Array.prototype
       ) {
         throw payloadBudgetError('non-JSON object');
       }

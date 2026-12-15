@@ -51,14 +51,20 @@ it('counts both SHRINCS loaders and rejects missing or mismatched programs', () 
   try {
     fs.mkdirSync(resolve(dir, 'js'));
     fs.mkdirSync(resolve(dir, 'assets'));
-    for (const file of [
-      'app.html',
-      'external.html',
-      'js/contentScript.bundle.js',
-    ])
-      fs.writeFileSync(resolve(dir, file), '');
+    fs.writeFileSync(resolve(dir, 'js/contentScript.bundle.js'), '');
+    const base = '<script src="js/wallet-base.bundle.js"></script>';
+    const state = '<script src="js/wallet-state.bundle.js"></script>';
+    fs.writeFileSync(resolve(dir, 'js/wallet-base.bundle.js'), 'base');
+    fs.writeFileSync(resolve(dir, 'js/wallet-state.bundle.js'), 'state');
+    for (const name of ['app', 'external']) {
+      fs.writeFileSync(resolve(dir, 'js/' + name + '.bundle.js'), name);
+      fs.writeFileSync(
+        resolve(dir, name + '.html'),
+        base + state + '<script src="js/' + name + '.bundle.js"></script>'
+      );
+    }
     const ledger = resolve(dir, 'ledger.html');
-    const preload = '<script src="js/wallet-core.bundle.js"></script>';
+    const preload = base + '<script src="js/wallet-core.bundle.js"></script>';
     const host = '<script src="js/ledgerHost.bundle.js"></script>';
     fs.writeFileSync(ledger, preload + host);
     fs.writeFileSync(resolve(dir, 'js/ledgerHost.bundle.js'), 'host');
@@ -82,14 +88,32 @@ it('counts both SHRINCS loaders and rejects missing or mismatched programs', () 
     const result = check();
     expect(result.status).toBe(0);
     expect(JSON.parse(result.stdout).background.bytes).toBe(
-      Buffer.byteLength(chunk) + Buffer.byteLength(background) + 4
+      Buffer.byteLength(chunk) + Buffer.byteLength(background) + 13
     );
-    expect(JSON.parse(result.stdout).ledgerHost.bytes).toBe(8);
-    for (const scripts of [host, host + preload, preload + preload + host]) {
+    expect(JSON.parse(result.stdout).ledgerHost.bytes).toBe(12);
+    expect(JSON.parse(result.stdout).app.bytes).toBe(12);
+    for (const scripts of [
+      host,
+      host + preload,
+      preload + preload + host,
+      preload + state + host,
+    ]) {
       fs.writeFileSync(ledger, scripts);
       expect(check().status).toBe(1);
     }
     fs.writeFileSync(ledger, preload + host);
+    const app = resolve(dir, 'app.html');
+    const original = fs.readFileSync(app, 'utf8');
+    for (const html of [
+      original.replace(state, ''),
+      original.replace(base, ''),
+      state + original,
+      preload + original,
+    ]) {
+      fs.writeFileSync(app, html);
+      expect(check().status).toBe(1);
+    }
+    fs.writeFileSync(app, original);
     fs.unlinkSync(resolve(dir, 'js/wallet-core.bundle.js'));
     expect(check().status).toBe(1);
     fs.writeFileSync(resolve(dir, 'js/wallet-core.bundle.js'), 'core');

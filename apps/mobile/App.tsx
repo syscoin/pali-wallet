@@ -53,7 +53,6 @@ import { WatchAccounts } from './src/core/watchAccounts';
 import type { WatchAccountNetwork } from './src/core/watchOnlyAuthority';
 import { nativeAccountSelection, type AccountSelection } from './src/core/accountDirectory';
 import type { NativeWalletCatalogueSnapshot } from './src/custody/walletCatalogue';
-import { DesignStudio } from './src/design/Studio';
 import { SettingsScreen, InformationScreen } from './src/screens/Settings';
 import {
   WatchOnlyAuthority,
@@ -793,7 +792,12 @@ function AppContent({ availableWatchNetworks }: AppProps) {
   };
   const navigateInfo = (s: string) => go(s as Route);
   const back = () => go('home');
-  if (route === 'design') return <DesignStudio onExit={exit} />;
+  if (Platform.OS === 'web' && route === 'design') {
+    // Only web onboarding offers the sample catalogue. Let Metro omit it on devices.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { DesignStudio } = require('./src/design/Studio') as typeof import('./src/design/Studio');
+    return <DesignStudio onExit={exit} />;
+  }
   const watchNetworkActions = isNativePersistence ? {
     networkSettings: watchUtxoNetworkSettings,
     onNetworksChanged: async () => { await loadAccounts(); },

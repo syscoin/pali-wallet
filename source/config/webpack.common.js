@@ -21,6 +21,20 @@ const passkeyGuardianShortRecoveryDelaySeconds = Number(
   process.env.PASSKEY_GUARDIAN_SHORT_RECOVERY_DELAY_SECONDS || 0
 );
 
+// Only share modules already required at startup by every listed entry.
+// Each page and worker still instantiates its own modules.
+function sharedStartup(name, entries, priority) {
+  return {
+    test: /\.(?:[cm]?[jt]sx?|json)$/,
+    chunks: (chunk) => entries.includes(chunk.name),
+    name,
+    priority,
+    usedExports: true,
+    minChunks: entries.length,
+    enforce: true,
+  };
+}
+
 function isLazyUiChunk(chunk) {
   const runtimes =
     typeof chunk.runtime === 'string'
@@ -45,9 +59,11 @@ module.exports = {
       : {}),
     background: {
       import: join(sourcePath, 'scripts/Background', 'index.ts'),
-      // MV3 runs without a DOM. Only packaged scripts may load in its worker.
+      // Firefox MV3 uses a document for the background, Chrome uses a worker.
       chunkLoading:
-        process.env.MANIFEST_TYPE === 'MV2' ? 'jsonp' : 'import-scripts',
+        targetBrowser === 'firefox' || process.env.MANIFEST_TYPE === 'MV2'
+          ? 'jsonp'
+          : 'import-scripts',
     },
     inpage: join(sourcePath, 'scripts/ContentScript', 'inject/inpage.ts'),
     pali: join(sourcePath, 'scripts/ContentScript', 'inject/pali.ts'),
@@ -114,6 +130,36 @@ module.exports = {
         test: /[\\/]source[\\/]wallet[\\/]utxoCompactDiscovery\.ts$/,
         resolve: {
           alias: { 'bitcoinjs-lib$': require.resolve('bitcoinjs-lib') },
+        },
+      },
+      {
+        // micro-ftch selects browser fetch in both extension pages and workers.
+        // Avoid shipping the HTTP and decompression shims for its Node branch.
+        test: /[\\/]node_modules[\\/]micro-ftch[\\/]index\.js$/,
+        resolve: {
+          alias: Object.freeze({
+            http$: false,
+            https$: false,
+            zlib$: false,
+            url$: false,
+          }),
+        },
+      },
+      {
+        // These SDK files use only randomBytes and createHash. Other callers
+        // keep the full Node compatibility layer.
+        test: /[\\/](?:syscoinjs-lib[\\/]bip84-replacement|@sidhujag[\\/]sysweb3-keyring[\\/]cjs[\\/]keyring-core)\.js$/,
+        resolve: {
+          alias: { crypto$: join(__dirname, 'sdkCrypto.js') },
+        },
+      },
+      {
+        // Ledger imports only TypedDataUtils from this package.
+        test: /[\\/]@sidhujag[\\/]sysweb3-keyring[\\/]esm[\\/]ledger[\\/]dmk-evm\.js$/,
+        resolve: {
+          alias: {
+            '@metamask/eth-sig-util$': '@metamask/eth-sig-util/sign-typed-data',
+          },
         },
       },
       {
@@ -474,15 +520,25 @@ module.exports = {
           priority: -5,
           reuseExistingChunk: true,
         },
-        // Only factories already initial in both isolated runtimes. Keep the
-        // page-only vendor group above this one in the split priority order.
+        walletBase: sharedStartup(
+          'wallet-base',
+          ['background', 'ledgerHost', 'app', 'external'],
+          32
+        ),
+        walletState: sharedStartup(
+          'wallet-state',
+          ['background', 'app', 'external'],
+          31
+        ),
+        // Prefer the page-only vendor group when it also matches. Share
+        // the remaining worker and Ledger imports across export subsets.
         walletCore: {
           test: /[\\/]node_modules[\\/].+\.(?:[cm]?js|json)$/,
           chunks: (chunk) =>
             chunk.name === 'background' || chunk.name === 'ledgerHost',
           name: 'wallet-core',
           priority: 10,
-          usedExports: true,
+          usedExports: false,
           minChunks: 2,
           enforce: true,
         },

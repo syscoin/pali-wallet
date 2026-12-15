@@ -22,13 +22,19 @@ test.each(['import-scripts', 'jsonp'])(
         fs.writeFileSync(name, text);
         return name;
       };
-      write('node_modules/both/index.js', 'module.exports = {count: 0};');
+      write('node_modules/base/index.js', 'module.exports = {count: 0};');
+      write('node_modules/core/index.js', 'self.core = true;');
+      write('node_modules/state/index.js', 'self.state = true;');
       write('node_modules/device/index.js', 'self.device = true');
       write('warm.js', 'self.warm = true');
-      const use = "self.result = ++require('both').count;";
+      const use = "self.result = ++require('base').count;";
+      const state = "require('state');";
+      const core = "require('core');";
       const background = write(
         'background.js',
         use +
+          state +
+          core +
           (worker
             ? "void import(/* webpackChunkName: 'warm' */ './warm');"
             : '')
@@ -36,9 +42,13 @@ test.each(['import-scripts', 'jsonp'])(
       const pageModule = 'i18next/dist/esm/i18next.js';
       write('node_modules/' + pageModule, 'self.translated = true;');
       const pageUse = use + "require('" + pageModule + "');";
-      const ledgerHost = write('ledger.js', pageUse + "require('device');");
-      const app = write('app.js', pageUse);
-      const { walletCore, walletPageVendors } =
+      const ledgerHost = write(
+        'ledger.js',
+        pageUse + core + "require('device');"
+      );
+      const app = write('app.js', pageUse + state);
+      const external = write('external.js', pageUse + state);
+      const { walletBase, walletState, walletCore, walletPageVendors } =
         common.optimization.splitChunks.cacheGroups;
       await new Promise<void>((resolve, reject) =>
         webpack(
@@ -49,10 +59,18 @@ test.each(['import-scripts', 'jsonp'])(
               background: { import: background, chunkLoading },
               ledgerHost,
               app,
+              external,
             },
             output: { filename: common.output.filename, path: output },
             optimization: {
-              splitChunks: { cacheGroups: { walletCore, walletPageVendors } },
+              splitChunks: {
+                cacheGroups: {
+                  walletBase,
+                  walletState,
+                  walletCore,
+                  walletPageVendors,
+                },
+              },
               minimize: false,
             },
             plugins: common.plugins.filter(
@@ -72,6 +90,8 @@ test.each(['import-scripts', 'jsonp'])(
       );
       const files = (file: string) =>
         fs.readFileSync(path.join(output, file), 'utf8');
+      const base = 'js/wallet-base.bundle.js';
+      const walletStateFile = 'js/wallet-state.bundle.js';
       const shared = 'js/wallet-core.bundle.js';
       const vendors = 'js/wallet-page-vendors.bundle.js';
       expect(files(shared)).not.toContain('self.device');
@@ -93,23 +113,45 @@ test.each(['import-scripts', 'jsonp'])(
       await Promise.resolve();
       expect(synchronousResult).toBe(1);
       expect(context.device).toBeUndefined();
-      if (worker) expect(calls).toEqual([shared, 'js/warm.bundle.js']);
-      const ordinary = createContext({});
-      ordinary.self = ordinary;
-      runInContext(files(vendors), ordinary);
-      runInContext(files('js/app.bundle.js'), ordinary);
-      expect(ordinary.result).toBe(1);
-      expect(ordinary.device).toBeUndefined();
+      expect(context.state).toBe(true);
+      expect(context.core).toBe(true);
+      expect(context.translated).toBeUndefined();
+      if (worker) {
+        expect(calls.slice(0, 3).sort()).toEqual([
+          base,
+          shared,
+          walletStateFile,
+        ]);
+        expect(calls.slice(3)).toEqual(['js/warm.bundle.js']);
+      }
+      for (const name of ['app', 'external']) {
+        const ordinary = createContext({});
+        ordinary.self = ordinary;
+        for (const file of [
+          base,
+          walletStateFile,
+          vendors,
+          'js/' + name + '.bundle.js',
+        ])
+          runInContext(files(file), ordinary);
+        expect(ordinary.translated).toBe(true);
+        expect(ordinary.state).toBe(true);
+        expect(ordinary.core).toBeUndefined();
+        expect(ordinary.result).toBe(1);
+        expect(ordinary.device).toBeUndefined();
+      }
       const page = createContext({});
       page.self = page;
       const scripts = [
         ...files('ledger.html').matchAll(/src="(js\/[^"]+.js)"/g),
       ].map((m) => m[1]);
-      expect(scripts.slice(0, -1).sort()).toEqual([shared, vendors]);
+      expect(scripts.slice(0, -1).sort()).toEqual([base, shared, vendors]);
       expect(scripts.at(-1)).toBe('js/ledgerHost.bundle.js');
       for (const file of scripts) runInContext(files(file), page);
       expect(page.result).toBe(1);
       expect(page.translated).toBe(true);
+      expect(page.core).toBe(true);
+      expect(page.state).toBeUndefined();
       expect(page.device).toBe(true);
       expect(context.device).toBeUndefined();
     } finally {

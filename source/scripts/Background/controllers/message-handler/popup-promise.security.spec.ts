@@ -150,6 +150,95 @@ describe('approval popup boundary', () => {
     return { pending };
   };
 
+  it.each(['current', 'replaced'])(
+    'binds Firefox registration, ready and decline to the %s popup document',
+    async (state) => {
+      const send = chrome.runtime.sendMessage as jest.Mock;
+      const url = (path: string) => 'moz-extension://internal-uuid/' + path;
+      const host = 'https://site.test';
+      const route = MethodRoute.SendEthTx;
+      try {
+        (global as any).TARGET_BROWSER = 'firefox';
+        (chrome.runtime as any).getURL = url;
+        await jest.isolateModulesAsync(async () => {
+          const client = await import('utils/approvalClient');
+          const { popupPromise: open } = await import('./popup-promise');
+          const pending = open({ host, route, eventName: POPUP_EVENT });
+          const rejected = expect(pending).rejects.toMatchObject({
+            code: 4001,
+          });
+          await new Promise(setImmediate);
+          const sender = {
+            id: chrome.runtime.id,
+            frameId: 0,
+            documentId: 'approval-document',
+            tab: { id: 19, windowId: 9 },
+            url: source().url.replace(getURL(''), url('')),
+          };
+          (global as any).window = { location: { href: sender.url } };
+          send.mockImplementation((message, reply) =>
+            registrationListener(message, sender, reply)
+          );
+          await client.connectApprovalClient();
+          expect(send.mock.calls[1][0]).toEqual({
+            type: client.APPROVAL_EVENT,
+            eventName: APPROVAL_CLIENT_READY,
+            approvalId: 'random-approval-id',
+            challenge: 'random-challenge',
+          });
+
+          sender.url = sender.url.replace('external.html', 'external/' + route);
+          const context = {
+            documentId:
+              state === 'current' ? sender.documentId : 'new-document',
+            frameId: 0,
+            documentUrl: sender.url,
+          };
+          const lookup = chrome.runtime.getContexts as jest.Mock;
+          lookup.mockResolvedValue([context]);
+          const updated = chrome.tabs.onUpdated.addListener as jest.Mock;
+          const navigate = updated.mock.calls[0][0];
+          navigate(sender.tab.id, { status: 'loading', url: sender.url });
+          await new Promise(setImmediate);
+          expect(lookup).toHaveBeenCalledWith({
+            documentIds: [sender.documentId],
+          });
+          if (state === 'replaced') {
+            await rejected;
+            expect(chrome.windows.remove).toHaveBeenCalledWith(
+              9,
+              expect.any(Function)
+            );
+            return;
+          }
+          navigate(sender.tab.id, { status: 'complete' });
+          await new Promise(setImmediate);
+          const ack = jest.fn();
+          send.mockImplementationOnce((message, reply) =>
+            registrationListener(message, sender, (value: unknown) =>
+              ack(value, reply)
+            )
+          );
+          const closed = jest.fn();
+          const decline = client
+            .declineEvmApproval(POPUP_EVENT + '.' + host)
+            .then(closed);
+          await rejected;
+          const [response, reply] = ack.mock.calls[0];
+          expect(response).toBe(EVM_APPROVAL_DECLINED);
+          expect(closed).not.toHaveBeenCalled();
+          reply(response);
+          await decline;
+          expect(closed).toHaveBeenCalledTimes(1);
+        });
+      } finally {
+        send.mockReset();
+        delete (global as any).window;
+        delete (global as any).TARGET_BROWSER;
+      }
+    }
+  );
+
   const startSubmission = (
     senderOverrides: any = {},
     methods = ['wallet', 'sendAndSaveEthTransaction'],

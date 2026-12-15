@@ -1,4 +1,8 @@
-import { ensureOffscreenDocument } from 'utils/slhDsa/offscreenClient';
+import { FIREFOX_EVENT_PAGE } from 'utils/approvalClient';
+import {
+  backgroundSigningSignal,
+  ensureOffscreenDocument,
+} from 'utils/slhDsa/offscreenClient';
 
 import type {
   SentryCryptoJob,
@@ -15,16 +19,18 @@ export const runSentryCrypto = async <T extends SentryCryptoResult>(
   if (job.type === 'signGuardianFrame')
     throw new Error('Wallet custody required');
   if (
-    (job.type === 'signPayment' ||
+    (FIREFOX_EVENT_PAGE ||
+      job.type === 'signPayment' ||
       job.type === 'deriveRegtestShrincsPayment' ||
       job.type === 'signRegtestShrincsPayment' ||
       job.type === 'verifyRegtestShrincsPayment') &&
     typeof chrome.offscreen?.createDocument !== 'function'
   ) {
-    const { runBackgroundPaymentWorker } = await import(
+    const session = FIREFOX_EVENT_PAGE ? backgroundSigningSignal() : undefined;
+    const { runBackgroundSentryWorker } = await import(
       './backgroundPaymentWorker'
     );
-    return runBackgroundPaymentWorker<T>(job, assertCurrent);
+    return runBackgroundSentryWorker<T>(job, assertCurrent, session);
   }
   await ensureOffscreenDocument();
   assertCurrent();

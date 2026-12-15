@@ -16,7 +16,7 @@ const initialUrl = (route: string, value = data) =>
   })}`;
 
 describe('document-local onboarding continuation', () => {
-  it.each(['connect-wallet', 'tx/ethSign', 'tx/send/calls', 'login'])(
+  it.each(['connect-wallet', 'tx/ethSign', 'tx/calls-status', 'login'])(
     'preserves original %s request data without interpreting it',
     (route) => {
       const continuation = readOnboardingContinuation(initialUrl(route));
@@ -62,6 +62,7 @@ describe('document-local onboarding continuation', () => {
   it.each([
     ['https://attacker.example', data],
     ['../home', data],
+    ['tx/send/calls', data],
     ['settings/account/hardware', data],
     ['connect-wallet', '{}'],
     ['connect-wallet', '[]'],

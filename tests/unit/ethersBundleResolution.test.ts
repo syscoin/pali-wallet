@@ -17,6 +17,13 @@ const requests = Object.keys(ethersPackage.exports).map((request) =>
   request === '.' ? 'ethers' : `ethers${request.slice(1)}`
 );
 
+// Exercise the actual issuer rules without booting wallet custody or Ledger.
+const sdkImports = {
+  'syscoinjs-lib/bip84-replacement.js': 'crypto',
+  '@sidhujag/sysweb3-keyring/cjs/keyring-core.js': 'crypto',
+  '@sidhujag/sysweb3-keyring/esm/ledger/dmk-evm.js': '@metamask/eth-sig-util',
+};
+
 // This fixture uses both syntaxes plus the installed SDK's real CommonJS
 // provider/compatibility modules. Its only network responses are synthetic.
 const entry = `
@@ -31,6 +38,10 @@ import { Transaction } from './source/wallet/utxoCompactDiscovery.ts';
 import { Transaction as separate } from 'bitcoinjs-lib';
 const bitcoin = require('bitcoinjs-lib');
 export const parser = { Transaction, separate, common: bitcoin.Transaction };
+export const scoped = [${Object.keys(sdkImports)
+  .map((file) => `require('./node_modules/${file}')`)
+  .join(',')}];
+export { default as microFetch } from 'micro-ftch';
 import axios from 'axios';
 const rpc = require('axios');
 const { getChecksumAddress, isValidChecksumAddress, isValidHexAddress } = require('@metamask/utils');
@@ -130,6 +141,11 @@ describe('ethers public browser bundle resolution', () => {
       path.join(wallet, 'utxoCompactDiscovery.ts'),
       "export { Transaction } from 'bitcoinjs-lib';"
     );
+    for (const [issuer, request] of Object.entries(sdkImports)) {
+      const file = path.join(directory, 'node_modules', issuer);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `module.exports = require('${request}');`);
+    }
     const compiler = webpack({
       mode: 'production',
       target: ['web', 'es2020'],
@@ -148,8 +164,9 @@ describe('ethers public browser bundle resolution', () => {
       resolve: {
         ...(common.resolve as webpack.Configuration['resolve']),
         modules: [
-          path.resolve(__dirname, '../../node_modules'),
+          // Resolve dependencies next to their issuer before falling back to the fixture's installed packages.
           'node_modules',
+          path.resolve(__dirname, '../../node_modules'),
         ],
       },
       optimization: { minimize: false, concatenateModules: false },
@@ -247,6 +264,63 @@ describe('ethers public browser bundle resolution', () => {
     const tx = parser.Transaction.fromHex(raw);
     expect(tx.toHex()).toBe(raw);
     expect(tx.outs[0].value).toBe(BigInt(1000));
+  });
+
+  it('retains the installed SDK crypto and Ledger APIs only at their scoped issuers', () => {
+    const [bip84, keyring, ledger] = Object.keys(sdkImports).map((file) =>
+      fs.readFileSync(require.resolve(file), 'utf8')
+    );
+    expect(bip84.match(/^.*require\(['"]crypto['"]\).*$/gm)).toEqual([
+      "const { createHash } = require('crypto')",
+    ]);
+    expect(keyring.match(/require\(['"]crypto['"]\)/g)).toHaveLength(1);
+    expect(keyring.match(/\bcrypto_1[\w.]*/g)).toEqual([
+      'crypto_1',
+      'crypto_1.default.randomBytes',
+      'crypto_1.default.randomBytes',
+    ]);
+    expect(
+      ledger.match(/^.*from ['"]@metamask\/eth-sig-util['"].*$/gm)
+    ).toEqual(["import { TypedDataUtils } from '@metamask/eth-sig-util';"]);
+    const { api, getRandomValues } = runtime();
+    const [hash, crypto, typed] = api.scoped;
+    expect(hash).toBe(crypto);
+    for (const file of ['randombytes/browser.js', 'create-hash/browser.js'])
+      expect(resources).toContain(require.resolve(file));
+    expect(Object.keys(crypto).sort()).toEqual(['createHash', 'randomBytes']);
+    expect(hash.createHash('sha256').update('abc').digest('hex')).toBe(
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+    );
+    expect(crypto.randomBytes(16)).toHaveLength(16);
+    expect(getRandomValues).toHaveBeenCalledTimes(1);
+    expect(() => runtime(false).api.scoped[1].randomBytes(16)).toThrow(
+      /secure random/i
+    );
+    expect(typed.TypedDataUtils.eip712Hash).toEqual(expect.any(Function));
+    expect(resources).not.toContain(require.resolve('@metamask/eth-sig-util'));
+    expect(resources).toContain(
+      require.resolve('@metamask/eth-sig-util/sign-typed-data')
+    );
+  });
+
+  it('routes micro-ftch through browser fetch without Node transports', async () => {
+    const { api, fetch } = runtime();
+    fetch.mockResolvedValueOnce(new Response('{"ok":true}'));
+    await expect(
+      api.microFetch('https://read.invalid/', { type: 'json' })
+    ).resolves.toEqual({ ok: true });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    fetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await expect(api.microFetch('https://read.invalid/')).rejects.toMatchObject(
+      { statusCode: 503 }
+    );
+    for (const dep of [
+      'stream-http',
+      'https-browserify',
+      'browserify-zlib',
+      'url/',
+    ])
+      expect(resources).not.toContain(require.resolve(dep));
   });
 
   it('uses one browser Axios entry and an isolated client for wallet reads', async () => {

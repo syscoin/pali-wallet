@@ -38,6 +38,10 @@ yarn dev:chrome
 
 Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select `build/chrome/`. Keep the command running to rebuild after edits. Use a separate browser profile and disposable wallets for development.
 
+### Firefox testing
+
+To try the extension in Firefox, see [Firefox test builds](docs/build-and-release.md#firefox-test-builds) for temporary installation and hardware limitations.
+
 ### Mobile
 
 Install the root dependencies above first, then:

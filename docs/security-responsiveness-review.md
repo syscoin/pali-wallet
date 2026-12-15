@@ -231,6 +231,8 @@ Fresh Start loads **1,494,440 bytes** of JavaScript, **37.2% less** than the ori
 
 ## RPC identity and Firefox follow-up
 
+> The Firefox findings below describe the revisions tested in this review. For the current event-page build and its tested scope, see [Firefox test builds](build-and-release.md#firefox-test-builds).
+
 Runtime source `76e9f44dada1bae28b8b50ababf5ef49dc220c9a` has fingerprint `d72cae6d6e0b2a0836caa762d410c71e8d41cba13284802bbc0c75b7f315c9aa`. Validation used a clean Git archive with the reviewed local dependencies, not a clean registry install. The test-only receiving-origin correction supplies Istanbul bookkeeping when executing the real serialized browser callback in an isolated context.
 
 Window ownership now compares the URL protocol and host with `runtime.getURL('/')`, accepting Firefox's `moz-extension:` UUID host as well as Chrome. The 56 focused tests cover approval and hardware routes, live/pending tabs, foreign extensions, lookalike hosts and recovery after closure. The existing recovery messages are translated in all nine locales without fallback text in the calls.

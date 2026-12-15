@@ -1,11 +1,14 @@
+/* eslint-disable @typescript-eslint/no-var-requires */
+const { spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createHash } = require('node:crypto');
-const { spawnSync } = require('node:child_process');
-const { reserveBuildNumber, assertBuildSource } = require('./build-number.cjs');
+
 const {
   extensionBuildVersion,
 } = require('../source/config/extensionBuildVersion.cjs');
+
+const { reserveBuildNumber, assertBuildSource } = require('./build-number.cjs');
 
 const repositoryRoot = path.resolve(__dirname, '..');
 
@@ -14,17 +17,23 @@ function parseArguments(argv) {
   if (
     !['production', 'canary'].includes(channel) ||
     flags.length > 1 ||
-    flags.some((flag) => flag !== '--store') ||
-    (channel === 'production' && flags.length)
+    flags.some(
+      (flag) => flag !== (channel === 'production' ? '--firefox' : '--store')
+    )
   )
     throw Error(
-      'Usage: build-extension.cjs production|canary [--store (Canary only)]'
+      'Usage: build-extension.cjs production [--firefox] | canary [--store]'
     );
-  return { channel, purpose: flags.length ? 'store' : 'qa' };
+  return {
+    channel,
+    purpose: flags.includes('--store') ? 'store' : 'qa',
+    browser: flags.includes('--firefox') ? 'firefox' : 'chrome',
+  };
 }
 
 async function buildExtension(argv, ports = {}) {
   const options = parseArguments(argv);
+  const { browser } = options;
   const root = ports.root ?? repositoryRoot;
   const directory = path.join(root, '.pali-build');
   const lock = path.join(directory, 'extension-inflight');
@@ -64,7 +73,11 @@ async function buildExtension(argv, ports = {}) {
     const artifact = path.join(
       root,
       'build',
-      `pali-wallet-${process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' ? 'regtest' : options.channel}-chrome-${version.version}.zip`
+      `pali-wallet-${
+        process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
+          ? 'regtest'
+          : options.channel
+      }-${browser}-${version.version}.${browser === 'firefox' ? 'xpi' : 'zip'}`
     );
     const receiptFile =
       receipt && path.join(directory, `canary-${version.version}.json`);
@@ -81,7 +94,8 @@ async function buildExtension(argv, ports = {}) {
     const env = {
       ...process.env,
       NODE_ENV: options.channel,
-      TARGET_BROWSER: 'chrome',
+      TARGET_BROWSER: browser,
+      MANIFEST_TYPE: 'MV3',
       PALI_EXTENSION_MANIFEST: manifestFile,
     };
     // An inherited number must never select an unrelated build.
@@ -127,7 +141,10 @@ async function buildExtension(argv, ports = {}) {
     );
     await assertSource();
     const packaged = JSON.parse(
-      fs.readFileSync(path.join(root, 'build/chrome/manifest.json'), 'utf8')
+      fs.readFileSync(
+        path.join(root, 'build', browser, 'manifest.json'),
+        'utf8'
+      )
     );
     if (
       packaged.version !== version.version ||

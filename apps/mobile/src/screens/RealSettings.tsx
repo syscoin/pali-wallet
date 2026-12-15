@@ -108,14 +108,14 @@ export function RealSettings({ accountLabel, watchOnly, guardianHd, onSecurity, 
   useLayoutEffect(() => () => { languageOwner.current = null; notificationsOwner.current = null; }, []);
   useLayoutEffect(() => navigation?.registerBack(() => { back(); return true; }));
   useLayoutEffect(() => { navigation?.setImmersive(leaf !== null); return () => navigation?.setImmersive(false); }, [navigation, leaf]);
-  const showPrivateFrames = !watchOnly && process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1';
+  const showPrivateFrames = process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' && !watchOnly;
   if (leaf === 'guardian-hd' && guardian) {
     // Load the authenticated host only from an eligible wallet's Settings.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { NativeGuardianHd } = require('./NativeGuardianHd') as typeof import('./NativeGuardianHd');
     return <NativeGuardianHd key={guardian.scope} open={guardian.open} onBack={back} />;
   }
-  if (leaf === 'private-zksys' && showPrivateFrames) {
+  if (showPrivateFrames && leaf === 'private-zksys') {
     // Release bundles omit the development profile and its host.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { PrivateZksysProfile } = require('./PrivateZksysProfile') as typeof import('./PrivateZksysProfile');

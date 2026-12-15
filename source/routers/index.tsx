@@ -38,6 +38,11 @@ const ExternalQueryHandler = () => {
     const route = searchParams.get('route');
     // Mark that we've handled the redirect
     hasRedirectedRef.current = true;
+    // A stale batch request cannot be resumed. Historical IDs use tx/calls-status.
+    if (route === 'tx/send/calls' || (route === 'login' && isUnlocked)) {
+      window.close();
+      return;
+    }
     if (route) {
       if (!isUnlocked) {
         // If not authenticated, redirect to auth flow and preserve the external route info
@@ -50,12 +55,6 @@ const ExternalQueryHandler = () => {
 
         navigate(`/?${newSearchParams.toString()}`, { replace: true });
       } else {
-        // Special handling for login route when already authenticated
-        if (route === 'login') {
-          window.close();
-          return;
-        }
-
         // If authenticated, redirect to the external route
         const routePath = `/external/${route}`;
 
@@ -142,7 +141,12 @@ const CreatePasswordImport = lazy(() =>
   }))
 );
 const ManageAccounts = lazy(() => import('pages/Settings/ManageAccounts'));
-const GuardianSettings = lazy(() => import('pages/Settings/GuardianSettings'));
+const GuardianSettings = lazy(
+  () =>
+    import(
+      /* webpackChunkName: "guardian-settings" */ 'pages/Settings/GuardianSettings'
+    )
+);
 const SentryKeys = lazy(() => import('pages/Settings/SentryKeys'));
 const SentryOperation = lazy(
   () => import('pages/Transactions/SentryOperation')
@@ -198,9 +202,6 @@ const SendTransaction = lazy(() =>
   import('pages/Send/SendTransaction').then((m) => ({
     default: m.SendTransaction,
   }))
-);
-const SendCalls = lazy(() =>
-  import('pages/Send/SendCalls').then((m) => ({ default: m.SendCalls }))
 );
 const CallsStatus = lazy(() =>
   import('pages/Send/CallsStatus').then((m) => ({ default: m.CallsStatus }))
@@ -363,7 +364,6 @@ export const Router = () => {
               <Route path="tx">
                 <Route path="send/confirm" element={<SendConfirm />} />
                 <Route path="send/ethTx" element={<SendTransaction />} />
-                <Route path="send/calls" element={<SendCalls />} />
                 <Route path="calls-status" element={<CallsStatus />} />
                 <Route path="sign" element={<SignAndSend />} />
                 <Route path="ethSign" element={<EthSign />} />
