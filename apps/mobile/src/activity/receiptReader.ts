@@ -19,7 +19,8 @@ export type ActivityTransferEvent = Readonly<{
   /** Network/account scope is supplied by the owning Activity controller. */
   id: string;
   logIndex: string;
-  contractAddress: string;
+  /** Native Frame movements have no token contract. */
+  contractAddress: string | null;
   from: string;
   to: string;
   amountUnits: string;
@@ -219,6 +220,7 @@ function readReceipt(
   if (status !== null && status !== 0n && status !== 1n) return fail('INVALID_RESPONSE');
   if (!Array.isArray(raw.logs) || raw.logs.length > MAX_LOGS)
     return fail('INVALID_RESPONSE');
+  const frame = isZkSysHistoryFrame({ chainId: Number(chainId), type: raw.type ?? transactionType });
   const events: ActivityTransferEvent[] = [];
   const indices = new Map<string, string>();
   for (const value of raw.logs) {
@@ -256,16 +258,12 @@ function readReceipt(
     const from = topicAddress(topics[1]!);
     const to = topicAddress(topics[2]!);
     if (from !== owner && to !== owner) continue;
-    // EIP-7708 uses the ERC20 Transfer ABI. Native value is displayed separately.
-    if (
-      contractAddress.toLowerCase() === NATIVE_TRANSFER_EMITTER &&
-      isZkSysHistoryFrame({ chainId: Number(chainId), type: raw.type ?? transactionType })
-    ) continue;
+    // An internal payment can be the only evidence that this account participated.
     events.push(
       Object.freeze({
         id: `${expectedHash}:${logIndex}`,
         logIndex,
-        contractAddress,
+        contractAddress: frame && contractAddress.toLowerCase() === NATIVE_TRANSFER_EMITTER ? null : contractAddress,
         from,
         to,
         amountUnits: BigInt(data).toString(),
@@ -836,7 +834,6 @@ export class ActivityReceiptReader {
               feeUnits: null,
             });
           }
-          const receipt = readReceipt(rawReceipt, expectedHash, owner, registration.chainId, object(rawTransaction).type);
           // A transaction can become mined between the two parallel reads.
           if (!transaction.block) {
             rawTransaction = await read('eth_getTransactionByHash', [
@@ -845,6 +842,7 @@ export class ActivityReceiptReader {
             if (rawTransaction === null) return fail('CONTEXT_CHANGED');
             transaction = readTransaction(rawTransaction, expectedHash);
           }
+          const receipt = readReceipt(rawReceipt, expectedHash, owner, registration.chainId, object(rawTransaction).type);
           assertPair(transaction, receipt);
           if (
             transaction.from !== owner &&

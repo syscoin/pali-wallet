@@ -25,7 +25,7 @@ import { formatBaseUnits } from '../core/amounts';
 import { formatTokenUnits } from '../../../../source/shared/erc20';
 import { EVM_TRANSACTION_HISTORY_SOURCE, isZkSysHistoryFrame } from '../../../../source/shared/evmHistory';
 import type { SmartAccountCancellationRequest } from '../../../../source/wallet/smartAccountCancellation';
-import { activityRowDirection as direction, matchesActivityView, zeroOnlyActivity as zeroOnly } from '../activity/activityFiltering';
+import { activityRowDirection as direction, matchesActivityView, singleNativeTransfer, zeroOnlyActivity as zeroOnly } from '../activity/activityFiltering';
 import { compactActivityAmountLabel } from '../activity/activityAmountLabel';
 import { ActivityListRow, activityDate } from './ActivityListRow';
 import { activityAssetIcon } from '../activity/assetIcon';
@@ -173,14 +173,22 @@ function amount(row: ActivityRow, symbol: string): string {
       : `${formatBaseUnits(row.local.amountUnits, 18)} ${symbol}`;
   if (!row.observation)
     return row.candidate?.tokenHint ? t('mobile.activityViews.nativeActivity.erc20Activity') : t('mobile.activityViews.nativeActivity.networkActivity');
-  if (row.observation.events.length)
-    return t('mobile.activityViews.nativeActivity.tokenTransferEvents', { count: row.observation.events.length });
+  const payment = singleNativeTransfer(row);
+  if (payment) return `${formatBaseUnits(payment.amountUnits, 18)} ${symbol}`;
+  const events = row.observation.events;
+  if (events.length) {
+    const tokens = events.filter(event => event.contractAddress !== null).length;
+    return [
+      tokens < events.length && t('transactions.symbolTransfer', { symbol }),
+      tokens > 0 && t('mobile.activityViews.nativeActivity.tokenTransferEvents', { count: tokens }),
+    ].filter(Boolean).join(' + ');
+  }
   return `${formatBaseUnits(row.observation.valueUnits, 18)} ${symbol}`;
 }
 const rowMonetaryAmount = (row: ActivityRow) => {
   if (row.local?.collectibleTransfer || row.local?.contractInteraction && row.local.amountUnits === '0') return false;
   if (row.display) return !row.display.amountUnavailable && !row.display.hasUnknownDecimals;
-  return !row.indexed && (!!row.local || !!row.observation && row.observation.events.length === 0);
+  return !row.indexed && (!!row.local || !!row.observation && (row.observation.events.length === 0 || !!singleNativeTransfer(row)));
 };
 const rowDate = (row: ActivityRow) => activityDate(activityRowTimestamp(row) || undefined);
 /** Shared list presentation for concrete-network and account-wide Activity. */
@@ -221,13 +229,28 @@ function fee(row: ActivityRow, symbol: string): string {
 
 function sender(row: ActivityRow, owner: string): string | null {
   return (
-    row.local?.collectibleTransfer?.from ?? row.indexed?.from ?? row.observation?.from ?? (row.local ? owner : null)
+    singleNativeTransfer(row)?.from ?? row.local?.collectibleTransfer?.from ?? row.indexed?.from ?? row.observation?.from ?? (row.local ? owner : null)
   );
 }
 function recipient(row: ActivityRow): string | null {
   if (row.local?.collectibleTransfer) return row.local.collectibleTransfer.recipient;
   if (row.indexed) return row.display?.actualRecipient || null;
-  return row.local?.recipient ?? row.observation?.to ?? null;
+  return row.local?.recipient ?? singleNativeTransfer(row)?.to ?? row.observation?.to ?? null;
+}
+
+// Preserve every log in the receipt. Skip at most the one payment already shown
+// by the detail header, even if two logs have identical addresses and amounts.
+function detailTransfers(row: ActivityRow, owner: string) {
+  const events = row.observation?.events ?? [];
+  if (!events.length || singleNativeTransfer(row)) return [];
+  if (row.display?.isErc20Transfer || row.display?.isNft || row.display?.amountUnavailable ||
+      row.local?.token || row.local?.collectibleTransfer || !rowMonetaryAmount(row)) return events;
+  const from = sender(row, owner)?.toLowerCase(), to = recipient(row)?.toLowerCase();
+  const shown = events.findIndex(event => event.contractAddress === null &&
+    event.from.toLowerCase() === from && event.to.toLowerCase() === to &&
+    (row.display ? formatBaseUnits(event.amountUnits, 18).replace(/\.0$/, '') === row.display.formattedValue
+      : event.amountUnits === row.local?.amountUnits));
+  return shown < 0 ? events : events.filter((_, i) => i !== shown);
 }
 
 export type NativeActivityReviewAction = 'speed-up' | 'cancel' | 'cancel-saved';
@@ -876,13 +899,18 @@ function NativeActivityContent({
               </Text>
             </Card>
           )}
-          {(chosen.observation?.events ?? []).map((event) => (
+          {detailTransfers(chosen, owner).map((event) => (
             <Card key={event.id} style={s.detail}>
-              <Text style={s.label}>
-                {t('mobile.activityViews.nativeActivity.erc20TransferLog', { index: event.logIndex })}
-              </Text>
-              <Text style={s.full}>{event.contractAddress}</Text>
-              <Text>{t('mobile.activityViews.nativeActivity.rawTokenUnits', { amount: event.amountUnits })}</Text>
+              {event.contractAddress === null ? <>
+                <Text style={s.label}>{t('transactions.symbolTransfer', { symbol: snapshot.nativeSymbol })} · #{event.logIndex}</Text>
+                <Text style={s.full}>{formatBaseUnits(event.amountUnits, 18)} {snapshot.nativeSymbol}</Text>
+              </> : <>
+                <Text style={s.label}>
+                  {t('mobile.activityViews.nativeActivity.erc20TransferLog', { index: event.logIndex })}
+                </Text>
+                <Text style={s.full}>{event.contractAddress}</Text>
+                <Text>{t('mobile.activityViews.nativeActivity.rawTokenUnits', { amount: event.amountUnits })}</Text>
+              </>}
               <Text style={s.label}>{t('send.from')}</Text>
               <Text style={s.full}>{event.from}</Text>
               <Button icon="copy"

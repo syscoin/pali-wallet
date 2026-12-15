@@ -129,7 +129,37 @@ test('ERC20 receipt identity retains identical transfers at different indices an
   assert.deepEqual(result?.events.map((event) => [event.id, event.amountUnits]), [[`${HASH}:3`, '43981'], [`${HASH}:4`, '43981']]);
 });
 
-test('EIP-7708 native transfers in zkSYS Frames do not duplicate value or hide ERC20 events', async () => {
+test('a Frame recipient can receive SYS without being the outer sender or target', async () => {
+  const emitter = '0xfffffffffffffffffffffffffffffffffffffffe';
+  const transfer = log({ address: emitter, topics: [TRANSFER, topic(TOKEN), topic(OWNER)] });
+  for (const id of ['zksys', 'zksys-testnet'] as const) {
+    const network = getNativeNetwork(id);
+    const outer = { from: OTHER, to: TOKEN, value: '0x0' };
+    const read = (logs: unknown[], owner = OWNER) => {
+      const f = fixture(call => call.method === 'eth_getTransactionByHash' ? tx({ ...outer, type: '0x6' }) :
+        call.method === 'eth_getTransactionReceipt' ? receipt({ ...outer, logs }) : undefined, undefined, network);
+      return { result: f.reader.read(HASH, owner, signal(), () => undefined, network), calls: f.calls };
+    };
+    const { result, calls } = read([transfer, transfer]);
+    const received = await result;
+    assert.equal(received?.status, 'confirmed');
+    assert.equal(received?.valueUnits, '0');
+    assert.equal(received?.from, OTHER);
+    assert.equal(received?.to, TOKEN);
+    assert.deepEqual(received?.events, [{ id: `${HASH}:3`, logIndex: '3', contractAddress: null,
+      from: TOKEN, to: OWNER, amountUnits: '43981' }]);
+    assert.deepEqual(calls.map(call => call.method), ['eth_chainId', 'eth_getTransactionByHash',
+      'eth_getTransactionReceipt', 'eth_getBlockByNumber', 'eth_chainId']);
+    const mixed = await read([{ ...transfer, logIndex: '0x8' }, log({ logIndex: '0x4' }), transfer]).result;
+    assert.deepEqual(mixed?.events.map(event => [event.logIndex, event.contractAddress]),
+      [['3', null], ['4', TOKEN], ['8', null]]);
+    await assert.rejects(read([{ ...transfer, removed: true }]).result, { code: 'CONTEXT_CHANGED' });
+    await assert.rejects(read([{ ...transfer, topics: [TRANSFER, topic(OTHER), topic(TOKEN)] }]).result,
+      { code: 'IRRELEVANT' });
+  }
+});
+
+test('EIP-7708 preserves the outer transaction and separates native and token events', async () => {
   const emitter = '0xfffffffffffffffffffffffffffffffffffffffe';
   const native = log({ address: emitter, topics: [TRANSFER, topic(OWNER), topic(OTHER)], data: `0x${'0'.repeat(62)}64` });
   const read = (id: 'zksys' | 'zksys-testnet' | 'ethereum', logs: unknown[], type = '0x6', omitReceiptType = false) => {
@@ -143,16 +173,16 @@ test('EIP-7708 native transfers in zkSYS Frames do not duplicate value or hide E
     const direct = await read(id, [native]);
     assert.equal(direct?.status, 'confirmed');
     assert.equal(direct?.valueUnits, '100');
-    assert.deepEqual(direct?.events, []);
+    assert.deepEqual(direct?.events.map(event => [event.contractAddress, event.amountUnits]), [[null, '100']]);
     const mixed = await read(id, [{ ...native, address: `0x${emitter.slice(2).toUpperCase()}` }, log({ logIndex: '0x4' })]);
     assert.deepEqual(mixed?.events.map((event) => [event.contractAddress, event.logIndex, event.amountUnits]),
-      [[TOKEN, '4', '43981']]);
-    assert.deepEqual((await read(id, [native], '0x6', true))?.events, []);
-    assert.equal((await read(id, [native], '0x2'))?.events[0]?.contractAddress.toLowerCase(), emitter);
+      [[null, '3', '100'], [TOKEN, '4', '43981']]);
+    assert.deepEqual((await read(id, [native], '0x6', true))?.events, direct?.events);
+    assert.equal((await read(id, [native], '0x2'))?.events[0]?.contractAddress?.toLowerCase(), emitter);
     await assert.rejects(read(id, [native, log()]), { code: 'INVALID_RESPONSE' });
     await assert.rejects(read(id, [{ ...native, data: '0x01' }]), { code: 'INVALID_RESPONSE' });
   }
-  assert.equal((await read('ethereum', [native]))?.events[0]?.contractAddress.toLowerCase(), emitter);
+  assert.equal((await read('ethereum', [native]))?.events[0]?.contractAddress?.toLowerCase(), emitter);
 });
 
 test('zero-value events stay exact, self transfers occur once and unrelated/ERC721 logs are not ERC20 events', async () => {

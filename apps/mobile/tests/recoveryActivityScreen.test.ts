@@ -15,7 +15,7 @@ import { ActivityExplorerReader } from '../src/activity/explorerReader.ts';
 import { activityAssetIcon } from '../src/activity/assetIcon.ts';
 import { getEvmTransactionDisplayInfo, type EvmDisplayTokenMetadata } from '../../../source/shared/evmTransactionDisplay.ts';
 import * as evmHistory from '../../../source/shared/evmHistory.ts';
-import { activityRowDirection, matchesActivityView, zeroOnlyActivity } from '../src/activity/activityFiltering.ts';
+import { activityRowDirection, matchesActivityView, singleNativeTransfer, zeroOnlyActivity } from '../src/activity/activityFiltering.ts';
 import { observeEvmTransaction } from '../../../source/shared/evmTransactionObservation.ts';
 
 type Element = { type: any; props: Record<string, any>; children: unknown[] };
@@ -154,7 +154,7 @@ function fixture(initialHash?: string, held = false, props: Record<string, unkno
     '../../../../source/shared/erc20': { formatTokenUnits: () => '0' },
     '../../../../source/shared/evmHistory': evmHistory,
     '../activity/activityFiltering': {
-      activityRowDirection, matchesActivityView, zeroOnlyActivity,
+      activityRowDirection, matchesActivityView, singleNativeTransfer, zeroOnlyActivity,
     },
   };
   const module = {
@@ -443,6 +443,72 @@ test('Activity waits for a ready scope and drops a late result after unmount', a
   assert.equal(f.replays(), 0);
 });
 
+
+test('Activity shows a native Frame payment once with its own endpoints, symbol and direction', async () => {
+  const to = '0x' + '22'.repeat(20), from = '0x' + '44'.repeat(20), caller = '0x' + '33'.repeat(20);
+  const event = { id: `${hash}:3`, logIndex: '3', contractAddress: null, from, to, amountUnits: '1250000000000000000' };
+  for (const [symbol, direct] of [['SYS', true], ['SYS', false], ['TSYS', false]] as const) {
+    const f = fixture();
+    const row = { hash, checking: false, unavailable: false, observation: { status: 'confirmed', timestamp: 1700000000000,
+      from: direct ? from : caller, to: direct ? to : from, valueUnits: direct ? event.amountUnits : '0',
+      block: { hash, number: '1' }, feeUnits: '21000', nonce: '0', events: [event] } };
+    try {
+      f.state({ nativeSymbol: symbol, chainId: symbol === 'SYS' ? '5757' : '57057', rows: [row] });
+      const item = () => all(f.render()).find(node => node.type === 'FlatList')!.props.renderItem({ item: row, index: 0 }).props;
+      assert.equal(item().title, 'Received');
+      assert.equal(item().amount, `+1.25 ${symbol}`);
+      f.privacy(true);
+      assert.equal(item().amount, '••••');
+      assert(!item().label.includes('1.25'));
+      item().onPress(); await settle();
+      const tree = all(f.render());
+      const detail = tree.find(node => node.type === 'TransactionDetailLayout')!;
+      assert.equal(detail.props.amount, `+1.25 ${symbol}`);
+      assert.equal(detail.props.asset, undefined);
+      assert(detail.props.rows.some((r: { value: string }) => r.value === from));
+      assert(detail.props.rows.some((r: { value: string }) => r.value === to));
+      tree.find(node => node.type === 'Button' && node.props.title === 'Details')!.props.onPress();
+      const expanded = all(f.render()).flatMap(node => node.children).filter(c => typeof c === 'string');
+      assert(!expanded.some(c => /ERC20|Raw token|Log 3/.test(c)));
+    } finally { f.dispose(); }
+  }
+});
+
+test('Frame details retain each native and token movement except the exact payment in the header', async () => {
+  const to = '0x' + '22'.repeat(20), from = '0x' + '33'.repeat(20), token = '0x' + '44'.repeat(20);
+  const event = { id: hash + ':3', logIndex: '3', contractAddress: null, from, to, amountUnits: '1250000000000000000' };
+  const events = [event, { ...event, id: hash + ':4', logIndex: '4' },
+    { ...event, id: hash + ':5', logIndex: '5', contractAddress: token }];
+  const observation = { hash, status: 'confirmed', timestamp: 1700000000000, from, to, valueUnits: event.amountUnits,
+    block: { hash, number: '1' }, feeUnits: '21000', nonce: '0', events };
+  const indexed = { hash, from, to, value: event.amountUnits, blockNumber: '1', confirmations: '1' };
+  const display = { displaySymbol: 'SYS', formattedValue: '1.25', actualRecipient: to, isNft: false, isErc20Transfer: false };
+  for (const [body, shown] of [
+    [{}, false],
+    [{ indexed, display }, true],
+    [{ indexed, display: { ...display, actualRecipient: token } }, false],
+    [{ indexed, display: { ...display, formattedValue: '1.24' } }, false],
+    [{ indexed: { ...indexed, from: token }, display }, false],
+  ] as const) {
+    const f = fixture();
+    try {
+      const row = { hash, checking: false, unavailable: false, observation, ...body };
+      f.state({ nativeSymbol: 'SYS', chainId: '5757', rows: [row] });
+      const list = all(f.render()).find(node => node.type === 'FlatList')!;
+      const item = list.props.renderItem({ item: row, index: 0 }).props;
+      if (!('indexed' in body)) assert.equal(item.title, 'SYS Transfer + 1 token transfer event');
+      item.onPress(); await settle();
+      const tree = all(f.render());
+      tree.find(node => node.type === 'Button' && node.props.title === 'Details')!.props.onPress();
+      const text = all(f.render()).filter(node => node.type === 'Text').map(node => node.children.join(''));
+      assert.equal(text.includes('SYS Transfer · #3'), !shown);
+      assert(text.includes('SYS Transfer · #4'));
+      assert(text.includes('ERC20 transfer event · Log 5'));
+      assert(text.includes(token));
+      assert(text.includes('1.25 SYS'));
+    } finally { f.dispose(); }
+  }
+});
 
 test('privacy masks Activity list quantities and accessibility labels but keeps opened transaction details exact', async () => {
   const f = fixture();

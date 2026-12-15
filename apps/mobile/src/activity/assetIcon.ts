@@ -18,10 +18,12 @@ export function activityAssetIcon(row: ActivityRow, chainId: string | null, regi
     contractAddress = row.local.token?.contractAddress ?? row.local.collectibleTransfer?.contractAddress;
     decimals = row.local.token?.decimals;
   } else if (!row.indexed && !row.local && row.observation?.valueUnits === '0' && row.observation.events.length) {
-    if (row.observation.events.some(event => typeof event?.contractAddress !== 'string')) return;
-    const contracts = new Set(row.observation.events.map(event => event.contractAddress.toLowerCase()));
-    if (contracts.size !== 1) return;
-    contractAddress = contracts.values().next().value;
+    for (const event of row.observation.events) {
+      if (typeof event?.contractAddress !== 'string') return;
+      const token = event.contractAddress.toLowerCase();
+      if (contractAddress !== undefined && token !== contractAddress) return;
+      contractAddress = token;
+    }
   }
   if (typeof contractAddress !== 'string') return;
   const precision = decimals === undefined ? undefined : typeof decimals === 'number' ? decimals
