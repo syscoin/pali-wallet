@@ -151,6 +151,20 @@ for (const [screen, purpose] of [['wallet', 'filter'], ['wallet', 'Send'], ['wal
     } finally { f.close(); }
   });
 
+test('Activity waits for the current feed before allowing another refresh', () => {
+  const f = fixture('activity');
+  const refresh = () => f.nodes(f.render()).find(node => node.props.label === 'Refresh activity')!;
+  const list = () => f.nodes(f.render()).find(node => node.type === 'FlatList')!;
+  try {
+    f.setActivity({ hasMore: true, loadingMore: true, refreshing: false });
+    assert.equal(refresh().props.disabled, true);
+    assert.equal(list().props.ListEmptyComponent, undefined);
+    f.setActivity({ loadingMore: false, partial: true });
+    assert.equal(refresh().props.disabled, false);
+    assert(list().props.ListEmptyComponent);
+  } finally { f.close(); }
+});
+
 test('activity pagination waits for refresh and distinguishes an incomplete feed from older history', () => {
   const f = fixture('activity');
   const titles = () => f.nodes(f.render()).filter(node => node.type === 'Button').map(node => node.props.title);

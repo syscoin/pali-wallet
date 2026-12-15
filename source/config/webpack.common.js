@@ -530,15 +530,15 @@ module.exports = {
           ['background', 'app', 'external'],
           31
         ),
-        // The vault reducer already loads in all three runtimes. Share its
-        // packaged code across different action imports, keeping state local.
-        vaultReducer: {
+        // These modules already load in all three runtimes. Share their code
+        // across different export subsets while keeping state local.
+        walletStartup: {
           ...sharedStartup(
             'wallet-state',
             ['background', 'app', 'external'],
             30
           ),
-          test: /[\\/]source[\\/]state[\\/]vault[\\/]index\.ts$/,
+          test: /[\\/]source[\\/](?:state[\\/](?:vault(?:Global)?[\\/]index|vaultCache)|utils[\\/]smartAccount[\\/](?:contracts|deploymentMetadata))\.ts$/,
           usedExports: false,
         },
         // Prefer the page-only vendor group when it also matches. Share
