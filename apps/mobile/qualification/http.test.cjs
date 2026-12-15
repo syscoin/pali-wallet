@@ -405,6 +405,49 @@ test('real child IPC, same-source sidecar, server audit and shutdown compose wit
   } finally { await companion.close(); }
   await assert.rejects(fetch(endpoint));
 });
+test('the first GET reports only a fixed failure step and never retries', async () => {
+  const marker = 'private test message';
+  const cases = {
+    fetch: () => { throw Error(marker); },
+    status: () => ({ ok: false }),
+    url: () => ({ url: 'http://localhost/' + marker }),
+    redirect: () => ({ redirected: true }),
+    read: () => ({ text: async () => { throw Error(marker); } }),
+    empty: () => ({ text: async () => '' }),
+    content: () => ({ text: async () => marker }),
+  };
+  for (const [step, change] of Object.entries(cases)) {
+    let calls = 0;
+    const walletFetch = async (url) => {
+      calls++;
+      return { ok: true, url, redirected: false, headers: new Headers(), text: async () => '{"ok":true}', ...change() };
+    };
+    await assert.rejects(qualifyNativeHttp({ launch: { port: 45454, token: expected.token }, build,
+      walletFetch, cookieFetch: cookieControl(), phase: 'create', scenario: 'import', platform: 'ios',
+      sessionId: report().sessionId, networkCalls: () => 0 }), error => {
+      assert.equal(error.failedCase, 'exact-get-url');
+      assert.equal(error.failureDetail, step);
+      assert(!JSON.stringify(error).includes(marker));
+      return true;
+    });
+    assert.equal(calls, 1);
+  }
+});
+
+test('the first GET deadline aborts the request without qualifying it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let signal;
+  const walletFetch = async (_, init) => { signal = init.signal; return new Promise(() => {}); };
+  const result = qualifyNativeHttp({ launch: { port: 45454, token: expected.token }, build,
+    walletFetch, cookieFetch: cookieControl(), phase: 'create', scenario: 'import', platform: 'ios',
+    sessionId: report().sessionId, networkCalls: () => 0 });
+  t.mock.timers.tick(7999);
+  assert.equal(signal.aborted, false);
+  t.mock.timers.tick(1);
+  await assert.rejects(result, { failedCase: 'exact-get-url', failureDetail: 'timeout' });
+  assert.equal(signal.aborted, true);
+});
+
 test('real child partial diagnostics are bounded, source-bound and never pass evidence', async () => {
   const companion = await startHttpCompanion({ platform: 'ios', sourceRevision: build.sourceRevision,
     run() { throw Error('No device commands'); } });
@@ -420,6 +463,16 @@ test('real child partial diagnostics are bounded, source-bound and never pass ev
     assert.equal(diagnostic.server.counts.exact, 1); assert.equal(diagnostic.server.counts.target, 0); assert.equal(diagnostic.server.closed.body, false);
     assert(Buffer.byteLength(JSON.stringify(diagnostic)) < 8192);
     assert.throws(() => companion.assertComplete(['import:create'])); assert.throws(() => assertHttpReport(failed, expected));
+    const first = { ...failed, failedCase: 'exact-get-url', failureDetail: 'read' };
+    const observed = await companion.diagnostics(() => JSON.stringify(first));
+    assert.equal(observed.http.failedCase, 'exact-get-url');
+    assert.equal(observed.http.failureDetail, 'read');
+    assert.throws(() => assertHttpReport(first, expected));
+    for (const invalid of [{ ...first, failureDetail: 'untrusted text' }, { ...first, failureDetail: { step: 'read' } },
+      { ...first, token: '0'.repeat(32) }, { ...first, failedCase: 'abort-stream' }]) {
+      const result = await companion.diagnostics(() => JSON.stringify(invalid));
+      assert.equal(result.http.failureDetail, null);
+    }
     assert.equal(httpDiagnosticCase({ ...failed, failedCase: 'untrusted arbitrary text' }, { ...expected, token: launch.token }), undefined);
   } finally { await companion.close(); }
 });

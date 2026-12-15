@@ -9,6 +9,9 @@ export const QUOTE_EARLY_REJECTIONS = Object.freeze([
   { route: 'quote-oversize', status: 200, length: '16385' },
 ] as const);
 export const STALLED_QUOTE_ROUTE = 'quote-stalled';
+// Only the fixed step may leave the app. URLs, response data and native error text stay local.
+const FIRST_GET_STEPS = Object.freeze(['fetch', 'status', 'url', 'redirect', 'read', 'empty', 'content', 'timeout'] as const);
+export type FirstGetStep = typeof FIRST_GET_STEPS[number];
 export type HttpCase = typeof HTTP_CASES[number];
 export type HttpFailureCase = HttpCase | 'host-verification' | 'unavailable';
 export type HttpLaunch = Readonly<{ port: number; token: string }>;
@@ -50,6 +53,7 @@ export function httpDiagnosticCase(value: unknown, expected: Record<string, unkn
       Object.entries(expected).some(([key, entry]) => value[key] !== entry) ||
       typeof value.sessionId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.sessionId) ||
       !HTTP_CASES.includes(value.failedCase as HttpCase) ||
-      value.failureDetail !== null) return undefined;
+      (value.failureDetail !== null && (value.failedCase !== 'exact-get-url' ||
+        !FIRST_GET_STEPS.includes(value.failureDetail as FirstGetStep)))) return undefined;
   return value.failedCase as HttpCase;
 }

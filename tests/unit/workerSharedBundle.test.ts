@@ -58,7 +58,7 @@ test.each(['import-scripts', 'jsonp'])(
       const {
         walletBase,
         walletState,
-        vaultReducer,
+        walletStartup,
         walletCore,
         walletPageVendors,
       } = common.optimization.splitChunks.cacheGroups;
@@ -79,7 +79,7 @@ test.each(['import-scripts', 'jsonp'])(
                 cacheGroups: {
                   walletBase,
                   walletState,
-                  vaultReducer,
+                  walletStartup,
                   walletCore,
                   walletPageVendors,
                 },

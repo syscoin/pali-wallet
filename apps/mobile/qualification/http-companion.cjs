@@ -179,13 +179,13 @@ async function startHttpCompanion({ platform, sourceRevision, run, spawn = fork,
     async diagnostics(read = () => undefined) {
       const scope = active;
       if (!scope) return undefined;
-      let failedGetCase = failedCase;
+      let failedGetCase = failedCase, getDetail = null;
       let failedPostCase = 'unavailable', failureDetail = null;
       try {
         const text = read(`pali-native-http-${scope.token}.json`);
         if (typeof text === 'string' && Buffer.byteLength(text) <= 8192) {
           const value = JSON.parse(text), validCase = httpDiagnosticCase(value, scope);
-          if (validCase) failedGetCase = validCase;
+          if (validCase) { failedGetCase = validCase; getDetail = value.failureDetail; }
         }
       } catch { /* Missing or malformed native evidence remains unavailable. */ }
       try {
@@ -219,7 +219,7 @@ async function startHttpCompanion({ platform, sourceRevision, run, spawn = fork,
       return {
         http: { ...diagnostic, kind: 'native-http-diagnostic', failedCase: failedGetCase,
           ...(walletConnectIdentity ? { walletConnect } : {}),
-          failureDetail: null, serverStatus: get ? 'available' : unavailable, server: get },
+          failureDetail: getDetail, serverStatus: get ? 'available' : unavailable, server: get },
         post: { ...diagnostic, kind: 'native-post-diagnostic', failedCase: failedPostCase, failureDetail,
           serverStatus: post ? 'available' : unavailable, server: post },
       };
