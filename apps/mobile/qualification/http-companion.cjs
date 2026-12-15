@@ -96,7 +96,9 @@ async function startHttpCompanion({ platform, sourceRevision, run, spawn = fork,
     try { if (mapped) run('adb', ['-s', serial, 'reverse', '--remove', `tcp:${port}`]); }
     finally { mapped = false; await stopChild(); }
   };
-  const timer = setTimeout(() => readyReject(Error('HTTP_FIXTURE_START_TIMEOUT')), 5000);
+  // A cold Node fork can take several seconds alongside simulator boot.
+  // Keep the shorter command and native request deadlines once it is ready.
+  const timer = setTimeout(() => readyReject(Error('HTTP_FIXTURE_START_TIMEOUT')), 30_000);
   try {
     await ready;
     if (platform === 'android') {

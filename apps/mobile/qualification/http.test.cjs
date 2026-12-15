@@ -225,7 +225,7 @@ test('cache-busting, foreign-token and aliased quote URLs fail closed without a 
   } finally { await fixture.close(); }
 });
 
-function childControl(snapshot = (value) => value) {
+function childControl(snapshot = (value) => value, announce = queueMicrotask) {
   const child = new EventEmitter(); child.exitCode = null; child.signalCode = null;
   child.send = (message, callback) => {
     callback?.();
@@ -236,9 +236,38 @@ function childControl(snapshot = (value) => value) {
     queueMicrotask(() => child.emit('message', { id: message.id, ok: true, value }));
   };
   child.kill = () => { child.signalCode = 'SIGTERM'; queueMicrotask(() => child.emit('exit')); return true; };
-  queueMicrotask(() => child.emit('message', { kind: 'ready', port: 45454 }));
+  announce(() => child.emit('message', { kind: 'ready', port: 45454 }));
   return child;
 }
+test('slow helper startup leaves the HTTP companion command deadline intact', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const child = childControl(undefined, ready => setTimeout(ready, 6000));
+  const opening = startHttpCompanion({ platform: 'ios', sourceRevision: build.sourceRevision,
+    run() { throw Error('No device commands'); }, spawn: () => child });
+  t.mock.timers.tick(6000);
+  const companion = await opening;
+  try {
+    child.send = () => {};
+    const begin = companion.begin('create', 'import');
+    t.mock.timers.tick(5000);
+    await assert.rejects(begin, /HTTP_FIXTURE_COMMAND_TIMEOUT/);
+  } finally { await companion.close(); }
+  assert.equal(child.signalCode, 'SIGTERM');
+});
+
+test('a helper that never announces readiness is stopped at the startup deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const child = childControl(undefined, () => {});
+  const opening = startHttpCompanion({ platform: 'ios', sourceRevision: build.sourceRevision,
+    run() { throw Error('No device commands'); }, spawn: () => child });
+  t.mock.timers.tick(29999);
+  await Promise.resolve();
+  assert.equal(child.signalCode, null);
+  t.mock.timers.tick(1);
+  await assert.rejects(opening, /HTTP_FIXTURE_START_TIMEOUT/);
+  assert.equal(child.signalCode, 'SIGTERM');
+});
+
 test('Android companion verifies one reverse mapping and all three custody cases by phase and session', async () => {
   const commands = []; let child, mapped = false;
   const companion = await startHttpCompanion({ platform: 'android', sourceRevision: build.sourceRevision,
