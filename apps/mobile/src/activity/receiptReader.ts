@@ -1,5 +1,6 @@
 import { JsonRpcReadClient, RpcReadCapabilities } from '@sidhujag/sysweb3-keyring/cjs/rpc-read-client.js';
 import { getAddress } from 'ethers/address';
+import { NATIVE_TRANSFER_EMITTER, isZkSysHistoryFrame } from '../../../../source/shared/evmHistory.ts';
 import { observeEvmTransaction, readEvmReceiptFeeUnits, readHistoricalEvmReceiptRoot, type EvmObservationRequest, type EvmTransactionObservation } from '../../../../source/shared/evmTransactionObservation.ts';
 import { boundedResponseText, cancelResponseBody, parseRpcQuantity, utf8ByteLength } from '../platformRpc.ts';
 import { createBoundedRpcFetch } from '../custody/boundedRpcFetch.ts';
@@ -197,7 +198,8 @@ function readReceipt(
   value: unknown,
   expectedHash: string,
   owner: string,
-  chainId: string
+  chainId: string,
+  transactionType: unknown
 ): Receipt {
   const raw = object(value);
   if (hash(raw.transactionHash) !== expectedHash)
@@ -254,6 +256,11 @@ function readReceipt(
     const from = topicAddress(topics[1]!);
     const to = topicAddress(topics[2]!);
     if (from !== owner && to !== owner) continue;
+    // EIP-7708 uses the ERC20 Transfer ABI. Native value is displayed separately.
+    if (
+      contractAddress.toLowerCase() === NATIVE_TRANSFER_EMITTER &&
+      isZkSysHistoryFrame({ chainId: Number(chainId), type: raw.type ?? transactionType })
+    ) continue;
     events.push(
       Object.freeze({
         id: `${expectedHash}:${logIndex}`,
@@ -658,7 +665,8 @@ export class ActivityReceiptReader {
                         rawReceipt,
                         expected.hash,
                         expected.from,
-                        expected.chainId
+                        expected.chainId,
+                        object(body).type
                       );
                       assertPair(tx, receipt);
                       const block = detailsCovered ? readBlock(rawBlock) : readBlock(await read(
@@ -828,7 +836,7 @@ export class ActivityReceiptReader {
               feeUnits: null,
             });
           }
-          const receipt = readReceipt(rawReceipt, expectedHash, owner, registration.chainId);
+          const receipt = readReceipt(rawReceipt, expectedHash, owner, registration.chainId, object(rawTransaction).type);
           // A transaction can become mined between the two parallel reads.
           if (!transaction.block) {
             rawTransaction = await read('eth_getTransactionByHash', [

@@ -129,6 +129,32 @@ test('ERC20 receipt identity retains identical transfers at different indices an
   assert.deepEqual(result?.events.map((event) => [event.id, event.amountUnits]), [[`${HASH}:3`, '43981'], [`${HASH}:4`, '43981']]);
 });
 
+test('EIP-7708 native transfers in zkSYS Frames do not duplicate value or hide ERC20 events', async () => {
+  const emitter = '0xfffffffffffffffffffffffffffffffffffffffe';
+  const native = log({ address: emitter, topics: [TRANSFER, topic(OWNER), topic(OTHER)], data: `0x${'0'.repeat(62)}64` });
+  const read = (id: 'zksys' | 'zksys-testnet' | 'ethereum', logs: unknown[], type = '0x6', omitReceiptType = false) => {
+    const network = getNativeNetwork(id);
+    const f = fixture((call) => call.method === 'eth_getTransactionByHash' ? tx({ type }) :
+      call.method === 'eth_getTransactionReceipt' ? receipt({ type: omitReceiptType ? undefined : type, logs }) : undefined,
+    undefined, network);
+    return f.reader.read(HASH, OWNER, signal(), () => undefined, network);
+  };
+  for (const id of ['zksys', 'zksys-testnet'] as const) {
+    const direct = await read(id, [native]);
+    assert.equal(direct?.status, 'confirmed');
+    assert.equal(direct?.valueUnits, '100');
+    assert.deepEqual(direct?.events, []);
+    const mixed = await read(id, [{ ...native, address: `0x${emitter.slice(2).toUpperCase()}` }, log({ logIndex: '0x4' })]);
+    assert.deepEqual(mixed?.events.map((event) => [event.contractAddress, event.logIndex, event.amountUnits]),
+      [[TOKEN, '4', '43981']]);
+    assert.deepEqual((await read(id, [native], '0x6', true))?.events, []);
+    assert.equal((await read(id, [native], '0x2'))?.events[0]?.contractAddress.toLowerCase(), emitter);
+    await assert.rejects(read(id, [native, log()]), { code: 'INVALID_RESPONSE' });
+    await assert.rejects(read(id, [{ ...native, data: '0x01' }]), { code: 'INVALID_RESPONSE' });
+  }
+  assert.equal((await read('ethereum', [native]))?.events[0]?.contractAddress.toLowerCase(), emitter);
+});
+
 test('zero-value events stay exact, self transfers occur once and unrelated/ERC721 logs are not ERC20 events', async () => {
   const f = fixture((call) => call.method === 'eth_getTransactionReceipt' ? receipt({ logs: [
     log({ topics: [TRANSFER, topic(OWNER), topic(OWNER)], data: `0x${'0'.repeat(64)}` }),

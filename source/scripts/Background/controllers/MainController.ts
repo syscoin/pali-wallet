@@ -13888,6 +13888,8 @@ class MainController {
             ...tx,
             from: receipt.from || tx.from,
             to: receipt.to ?? tx.to,
+            // Ethers uses zero for an omitted receipt type. Keep a known Frame type.
+            type: receipt.type || tx.type,
             blockNumber: receiptBlock,
             balanceRefreshBlockNumber: Math.max(block, receiptBlock),
             blockHash: receipt.blockHash,
@@ -13910,7 +13912,7 @@ class MainController {
     const block = Number(tx.balanceRefreshBlockNumber || tx.blockNumber);
     if (!Number.isSafeInteger(block) || block <= 0) return;
     if (tx.chainId && Number(tx.chainId) !== network.chainId) return;
-    const targets = receiptBalanceTargets(tx);
+    const targets = receiptBalanceTargets(tx, network.chainId);
     const provider = this.ethereumTransaction?.web3Provider;
     if (!provider) return;
     // One shared, uncached head read per receipt, not one per affected token.

@@ -1,4 +1,8 @@
 import { formatErc20Balance } from '../../../../shared/erc20';
+import {
+  NATIVE_TRANSFER_EMITTER,
+  isZkSysHistoryFrame,
+} from '../../../../shared/evmHistory';
 import { ITokenEthProps } from 'types/tokens';
 import { Contract, id } from 'utils/ethersV6Compat';
 
@@ -151,7 +155,14 @@ const TRANSFER_BATCH = id(
 
 // API token-history rows and direct EOA/AA receipts both reach this planner.
 // Only known local accounts and already-tracked contracts are refreshed.
-export const receiptBalanceTargets = (tx: any) => {
+export const receiptBalanceTargets = (
+  tx: any,
+  chainId = Number(tx.chainId)
+) => {
+  const frame = isZkSysHistoryFrame({
+    chainId,
+    type: tx.receipt?.type || tx.type,
+  });
   const tokens = new Set<string>();
   const owners = new Set<string>();
   const native = new Set<string>();
@@ -181,17 +192,22 @@ export const receiptBalanceTargets = (tx: any) => {
   for (const value of list(tx.balanceRefreshTokenAddresses)) add(tokens, value);
   add(tokens, tx.contractAddress);
   if (!tx.smartAccountExecutionFrom) add(tokens, tx.to);
+  // Explorer hints can also contain the system address.
+  if (frame) tokens.delete(NATIVE_TRANSFER_EMITTER);
   for (const log of list(tx.logs || tx.receipt?.logs)) {
     if (!log || typeof log !== 'object') continue;
-    add(tokens, log.address);
+    const emitter = address(log.address);
+    const system = frame && emitter === NATIVE_TRANSFER_EMITTER;
+    if (emitter && !system) tokens.add(emitter);
     const topics = list(log.topics);
     const signature =
       typeof topics[0] === 'string' ? topics[0].toLowerCase() : '';
+    if (system && (signature !== TRANSFER || topics.length !== 3)) continue;
     if ([TRANSFER, TRANSFER_SINGLE, TRANSFER_BATCH].includes(signature)) {
       const offset = signature === TRANSFER ? 1 : 2;
       for (const topic of topics.slice(offset, offset + 2)) {
         if (typeof topic === 'string' && /^0x0{24}[0-9a-f]{40}$/i.test(topic))
-          add(owners, `0x${topic.slice(-40)}`);
+          add(system ? native : owners, `0x${topic.slice(-40)}`);
       }
     }
   }

@@ -1,6 +1,10 @@
 import { CHAIN_IDS } from './evmNetworks.ts';
 import { isTransactionInBlock as isHistoryTransactionInBlock } from './transactionBlockStatus.ts';
 
+// EIP-7708 native transfers use the same event signature as ERC-20 transfers.
+export const NATIVE_TRANSFER_EMITTER =
+  '0xfffffffffffffffffffffffffffffffffffffffe';
+
 /** A Frame can have no unique external call target without deploying a contract. */
 export const isZkSysHistoryFrame = (tx?: {
   chainId?: unknown;
