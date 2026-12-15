@@ -6,13 +6,26 @@ import {
   renderHook,
   screen,
 } from '@testing-library/react';
+import { ZeroHash } from 'ethers';
 import React from 'react';
 
 import { GuardianPanel } from '../pages/Settings/GuardianPanel';
 import { useGuardianQrInput } from '../shared/useGuardianQr';
 
+import { prepareNativeAccountDeployment } from './eip8141NativeAccount.mjs';
+import { guardianDeployment } from './guardianDeployment.mjs';
 import { createGuardianFlow } from './guardianFlow.mjs';
-import { createGuardianQrReader, encodeGuardianQr } from './guardianQr.mjs';
+import {
+  createGuardianQrReader,
+  encodeGuardianQr,
+  guardianPartsReader,
+  guardianQrParts,
+} from './guardianQr.mjs';
+import { pairGuardianRecovery } from './guardianRecovery.mjs';
+import {
+  encodeGuardianRescue,
+  prepareGuardianRescue,
+} from './guardianRescue.mjs';
 import { useGuardianPanel } from './useGuardianPanel';
 
 const mockGuardianSession = jest.fn();
@@ -278,11 +291,12 @@ test('a live confirmation can only be scanned in the current wallet session', ()
   expect(result.current.scan?.handoff).toBeUndefined();
 });
 
-test('a picker lock preserves public requests and drops the live confirmation', async () => {
+test('a picker lock preserves public requests and drops live confirmations', async () => {
   const exit = jest.fn();
   const open = (c: ReturnType<typeof connect>) =>
     renderHook(() => useGuardianQrInput(useGuardianPanel(c, exit).scan!));
-  for (const kind of ['confirm', 'enroll', 'handoff']) {
+  const resumable = ['enroll', 'handoff', 'receive'];
+  for (const kind of [...resumable, 'confirm', 'accept', 'received']) {
     const old = connect(scan);
     const picker = open(old);
     const part = 'PG1:' + kind + ':' + 'a'.repeat(64) + ':1/1:YQ==';
@@ -296,7 +310,7 @@ test('a picker lock preserves public requests and drops the live confirmation', 
     const next = connect(scan);
     const { result, unmount } = open(next);
     expect(next.send).not.toHaveBeenCalled();
-    expect(!!result.current.resume).toBe(kind !== 'confirm');
+    expect(!!result.current.resume).toBe(resumable.includes(kind));
     act(() => result.current.reset());
     unmount();
   }
@@ -340,6 +354,7 @@ test.each(['start over', 'back', 'retry invalid code'])(
       genesis,
       read: jest.fn(),
       save,
+      receiving: { close: jest.fn() },
       open: () => ({
         state: {
           balance: BigInt(0),
@@ -446,3 +461,180 @@ test('the real panel scans to a display, pages locally and exits on a failed com
   expect(exit).toHaveBeenCalledTimes(1);
   expect(screen.queryByText('private')).toBeNull();
 });
+
+// Exercise the real receiving screens, multipart reader and panel. Keep the
+// device's live challenge at the session boundary, just like its signing keys.
+test.each(['review', 'reset', 'reset then back', 'back'])(
+  'a recovery confirmation in flight honors %s and retires its invitation',
+  async (intent) => {
+    const hex = (byte: string, n = 32) => '0x' + byte.repeat(n);
+    const genesis = hex('ab'),
+      salt = hex('71'),
+      epoch = BigInt(3);
+    const primary = { address: hex('11', 20) };
+    const key = (id: string) => ({ publicKey: hex(id, 48), salt: hex(id) });
+    const keys = { guardianOpening: () => key('22') };
+    const accounts = { get: () => keys, describe: () => primary };
+    const initialOwner = key('44');
+    const { sender: address, initCodeHash } = prepareNativeAccountDeployment(
+      guardianDeployment,
+      ZeroHash,
+      initialOwner,
+      guardianDeployment.chainId
+    );
+    const info = { address, initCodeHash, initialOwner, userSalt: ZeroHash };
+    const config = {
+      account: address,
+      guardian: hex('77', 20),
+      delay: BigInt(60),
+      window: BigInt(3600),
+    };
+    const { client: base, recovery } = pairGuardianRecovery(
+      jest.fn(),
+      { ...guardianDeployment, expectedGenesisHash: genesis },
+      config
+    );
+    const state = {
+      balance: BigInt(0),
+      rotation: BigInt(0),
+      recoveryState: { epoch, proposal: ZeroHash },
+      guardian: {
+        recovery,
+        recoveryEpoch: epoch,
+        delay: BigInt(0),
+        recoveryDelay: config.delay,
+        recoveryWindow: config.window,
+        approvalCommitment: hex('12'),
+        readyAt: BigInt(0),
+        approvalRotation: BigInt(0),
+      },
+    };
+    const pair = { inspect: () => ({ state, installed: true, epoch }) };
+    const details = await prepareGuardianRescue(pair, keys, {
+      guardianOpening: () => key('88'),
+    });
+    const frames = guardianQrParts('receive', genesis, hex('aa', 1800));
+    const reply = guardianQrParts('received', salt, hex('bb', 7100));
+    let active = false;
+    const check = () => {
+      if (!active) throw Error('Retired');
+    };
+    const save = jest.fn();
+    mockGuardianSession.mockResolvedValueOnce({
+      genesis,
+      primary,
+      accounts,
+      base,
+      save,
+      read: jest.fn(),
+      open: () => ({ info: primary, state, recovery: pair }),
+      choiceFor: (_: unknown, draft: unknown) => draft,
+      receiving: {
+        close: () => {
+          active = false;
+        },
+        invite() {
+          active = true;
+          return {
+            salt,
+            frames,
+            reader: (done: () => void) =>
+              guardianPartsReader(
+                'received',
+                { scope: salt, check },
+                () => ({ id: 'paired', details }),
+                done
+              ),
+          };
+        },
+      },
+    });
+    const flow = await createGuardianFlow(
+      {
+        primary,
+        accounts,
+        check: jest.fn(),
+        close: jest.fn(),
+        vault: jest.fn(),
+      },
+      {},
+      { genesis }
+    );
+    const click = (label: string) => {
+      const { rev, actions } = flow.view();
+      return flow.act({
+        rev,
+        op: 'action',
+        index: actions.findIndex((a: { label: string }) => a.label === label),
+      });
+    };
+    await click('Recovery');
+    await click('Recover or freeze an account');
+    const card = await click('Scan recovery card');
+    const [part] = encodeGuardianRescue(base, info, config);
+    await flow.act({ rev: card.rev, op: 'scan', part });
+    await click('Prepare replacement keys');
+    expect((await click('On another device')).display?.frames).toEqual(frames);
+    const initial = await click('Scan confirmation');
+    const ready = Promise.withResolvers<void>(),
+      delay = Promise.withResolvers<void>();
+    const exit = jest.fn();
+    const restored: string[] = [];
+    const connection = {
+      initial,
+      close: flow.close,
+      async send(command: Record<string, unknown>) {
+        const page = await flow.act(command);
+        if (command.op === 'rescan') restored.push(page.scan.scope);
+        if (command.part === reply.at(-1)) {
+          ready.resolve();
+          await delay.promise;
+        }
+        return page;
+      },
+    };
+    const { result } = renderHook(() => useGuardianPanel(connection, exit));
+    const qr = result.current.scan!;
+    expect(qr.liveOnly).toBe(true);
+    expect(qr.handoff).toBeUndefined();
+    const input = renderHook(() => useGuardianQrInput(qr)).result;
+    const scanReply = () => {
+      input.current.scan();
+      for (const chunk of reply) input.current.onFrame(chunk);
+    };
+    await act(async () => {
+      scanReply();
+      await ready.promise;
+      expect(flow.view().title).toBe('Review recovery');
+      if (intent === 'back') input.current.cancel();
+      if (intent.startsWith('reset')) input.current.reset();
+      if (intent === 'reset') scanReply();
+      delay.resolve();
+    });
+    expect(exit).not.toHaveBeenCalled();
+    expect(restored).toEqual(intent === 'review' ? [] : [initial.scan.scope]);
+    expect(active).toBe(true);
+    if (intent === 'reset then back') {
+      expect(flow.view().scan?.scope).toBe(initial.scan.scope);
+      expect(result.current.title).toBe('Scan confirmation');
+      await act(async () => result.current.back!());
+    }
+    if (intent === 'back' || intent === 'reset then back') {
+      expect(result.current.title).toBe('Pair device');
+      expect(result.current.scan).toBeUndefined();
+      expect(result.current.display?.frames).toEqual(frames);
+      expect(active).toBe(true);
+    } else {
+      expect(result.current.title).toBe('Review recovery');
+      expect(result.current.rows).toContainEqual(
+        expect.objectContaining({ value: 'Other device · confirmed' })
+      );
+      await act(async () => result.current.back!());
+      expect(active).toBe(false);
+    }
+    flow.close();
+    expect(active).toBe(false);
+    expect(() => flow.view()).toThrow('Unlock Guardian again.');
+    expect(save).not.toHaveBeenCalled();
+  }
+);

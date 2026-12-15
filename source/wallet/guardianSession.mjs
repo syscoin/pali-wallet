@@ -7,7 +7,8 @@ import { guardianRecoveryProfile } from './guardianModule.mjs';
 import {
   acceptanceDigest, acceptancePacket, contactKey, contactState, guardianInvite, inviteGuardian, verifyAcceptance,
 } from './guardianAcceptance.mjs';
-import { lookupGuardianCard } from './guardianRescue.mjs';
+import { lookupGuardianCard, replacementState } from './guardianRescue.mjs';
+import { guardianReceiving, installedReplacement } from './guardianReceiving.mjs';
 import { guardianEnrollment } from './guardianEnrollment.mjs';
 import { prepareGuardianDevice } from './guardianDevice.mjs';
 import { matchGuardianRequest, prepareGuardianRequest, guardianReleaseRecord } from './guardianRequest.mjs';
@@ -616,23 +617,75 @@ export async function guardianSession(host, expectedGenesisHash, current) {
     return { info, client, state, recovery, stored, approver, prepare, recoveryPermission, rememberRecovery, showCard,
       scanContact, scanGuardianInvite, acceptGuardianInvite, scanPair, rememberPair, scanEnrollment, confirmKey, pending, submitted, lookup, retry, scanTransfer, importTransfer, resumeGrant, handoffReceipt };
   }
-  async function confirmRescue({ info, details }, state) {
+  function prove(id, info, name, details, state, challenge) {
+    const device = accounts.get(id).guardianDevice(base, {
+      ...role(info, name), generation: 0n, current: active, verify, approve: value => value === details,
+    });
+    return device.confirmReplacement(details, state.guardian, challenge);
+  }
+  const receiving = guardianReceiving({ base, accounts, role, check, verify, prove });
+  async function choiceFor({ info, summary }, draft) {
+    if (draft?.id === 'paired') {
+      if (!receiving.matches(draft, summary.proposal)) throw Error('Confirm the replacement approval key again.');
+      return draft;
+    }
+    if (draft) return draft;
+    const saved = (await read('rescue/' + info.address))?.approval;
+    if (saved?.proposal === summary.proposal) return saved;
+    return { id: 'primary' };
+  }
+  async function confirmRescue(card, state, draft) {
+    const { info, details, summary } = card;
+    const choice = await choiceFor(card, draft);
     async function recheck() {
       const fresh = await base.readAccount(info.address);
       check();
       if (fresh.nonce !== state.nonce || fresh.commitment !== state.commitment ||
           fresh.recoveryState?.proposal !== state.recoveryState?.proposal ||
-          Object.keys(state.guardian).some(key => fresh.guardian?.[key] !== state.guardian[key]))
+          Object.keys(state.guardian).some(key => fresh.guardian?.[key] !== state.guardian[key]) ||
+          details.newRotation !== fresh.rotation + 2n ||
+          (details.nextApproval !== ZeroHash && details.approvalRotation !== fresh.guardian.approvalRotation + 2n) ||
+          (choice.id === 'paired' && (choice.stamp !== replacementState(summary, fresh) ||
+            choice.pair.value.commitment !== details.nextApproval)))
         throw Error('Recovery changed. Review the new keys again.');
     }
     await recheck();
-    for (const name of details.nextApproval === ZeroHash ? ['owner'] : ['owner', 'approver']) {
-      const device = accounts.get('primary').guardianDevice(base, {
-        ...role(info, name), generation: 0n, current: active, verify, approve: value => value === details,
-      });
-      await device.confirmReplacement(details, state.guardian);
-    }
+    await prove('primary', info, 'owner', details, state);
+    if (details.nextApproval !== ZeroHash && choice.id !== 'paired')
+      await prove(choice.id, info, 'approver', details, state);
     await recheck();
+    if (details.nextApproval !== ZeroHash)
+      return { proposal: summary.proposal, id: choice.id, pair: choice.pair, stamp: choice.stamp };
+  }
+
+  async function confirmsApproval(info, details, id = 'primary') {
+    check();
+    let account;
+    try { account = accounts.get(id); }
+    catch { check(); return false; }
+    const setup = await guardianEnrollment(base, {
+      ...identity(info), approver: { account, generation: 0n },
+    });
+    const card = await setup.card('approver', state => installedReplacement(details, state));
+    check();
+    return !!card;
+  }
+
+  // A saved proposal can describe an earlier policy. Only select its approval
+  // account when both installed roles match, without requiring it to open the owner.
+  async function restoreApprover(info, state) {
+    const { address } = info;
+    const key = 'rescue/' + address;
+    const record = await read(key);
+    const { approval, details } = record ?? {};
+    if (!approval || !installedReplacement(details, state)) return;
+    if (approval.id === 'paired') {
+      const target = await open(info, undefined, approval.id);
+      if (!installedReplacement(details, target.state)) return;
+      await target.rememberPair(approval.pair);
+    } else if (!await confirmsApproval(info, details, approval.id)) return;
+    await save('approval/' + address, approval.id);
+    await save(key, { info: record.info, config: record.config, details });
   }
   async function lookupRecovery(address) {
     check();
@@ -640,5 +693,5 @@ export async function guardianSession(host, expectedGenesisHash, current) {
     check();
     return result;
   }
-  return { primary, accounts, genesis, base, read, save, open, lookupRecovery, confirmRescue, contact, scanInvitation };
+  return { primary, accounts, genesis, base, read, save, open, lookupRecovery, receiving, choiceFor, confirmRescue, confirmsApproval, restoreApprover, contact, scanInvitation };
 }

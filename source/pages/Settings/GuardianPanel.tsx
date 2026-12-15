@@ -82,9 +82,9 @@ export function GuardianPanel<T>({ view }: { view: GuardianView<T> }) {
     <section
       aria-labelledby={prefix}
       aria-busy={busy}
-      className="mx-auto flex w-full min-w-0 max-w-md flex-col gap-4 text-left text-sm text-content-primary [overflow-wrap:anywhere]"
+      className="mx-auto flex w-full min-w-0 max-w-md flex-col gap-4 text-left text-sm text-content-primary [overflow-wrap:anywhere] [container-type:inline-size]"
     >
-      <header className="flex items-start gap-3">
+      <header className="flex items-start gap-3 [@container(max-width:16em)]:grid [@container(max-width:16em)]:grid-cols-[1fr_auto] [@container(max-width:16em)]:gap-y-2">
         {back && (
           <button
             type="button"
@@ -96,7 +96,7 @@ export function GuardianPanel<T>({ view }: { view: GuardianView<T> }) {
             <Icon wrapperClassname="flex" name="arrow-left" size={18} />
           </button>
         )}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 [@container(max-width:16em)]:col-span-full [@container(max-width:16em)]:row-start-2">
           <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1">
             <h2
               id={prefix}
@@ -119,7 +119,7 @@ export function GuardianPanel<T>({ view }: { view: GuardianView<T> }) {
             type="button"
             aria-label={t('guardianControls.exit')}
             onClick={view.exit}
-            className={`grid h-11 w-11 shrink-0 place-items-center rounded-full text-content-muted hover:bg-surface-elevated ${focus}`}
+            className={`grid [@container(max-width:16em)]:col-start-2 [@container(max-width:16em)]:justify-self-end h-11 w-11 shrink-0 place-items-center rounded-full text-content-muted hover:bg-surface-elevated ${focus}`}
           >
             <Icon wrapperClassname="flex" name="close" size={18} />
           </button>
@@ -127,7 +127,7 @@ export function GuardianPanel<T>({ view }: { view: GuardianView<T> }) {
         {busy && (
           <Icon
             name="loading"
-            className="animate-spin text-content-accent"
+            className="animate-spin text-content-accent [@container(max-width:16em)]:col-start-2 [@container(max-width:16em)]:justify-self-end"
             size={18}
           />
         )}

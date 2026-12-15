@@ -118,20 +118,21 @@ export function guardianCustody({ opening, sign, backup, slots, active }) {
     };
     return Object.freeze({
       role, address, chainId, genesis, initCodeHash, verify, token,
-      async confirmReplacement(replacement, guardian) {
+      async confirmReplacement(replacement, guardian, challenge = hexlify(randomBytes(32))) {
         if (used || !await permitted(replacement)) throw Error('Review the replacement keys first.');
         used = true;
         const rotation = role === 'owner' ? replacement.newRotation : replacement.approvalRotation;
-        const job = { replacement, guardian, address, genesis, challenge: hexlify(randomBytes(32)),
+        const job = { replacement, guardian, address, genesis, challenge,
           key: { role, generation, rotation }, index: null };
         const { publicKey, signingHash } = await checkedGuardianJob(job, opening);
         if (await approve(replacement) !== true || !await permitted(replacement))
           throw Error('Review the replacement keys first.');
-        // Check possession locally. Neither the proof nor the opening belongs on a public card.
+        // Neither a receiving-key proof nor its opening belongs on a public card.
         const signature = await sign(job);
         if (!isHexString(signature, frameSlotSize(null)) || !signature.startsWith('0xff') ||
             await verify(signingHash, concat([publicKey, signature])) !== true || !await permitted(replacement))
           throw Error('Could not confirm the replacement key.');
+        return signature;
       },
       async acceptGuardian(job, summary) {
         if (used || job.address !== address || job.genesis !== genesis || !job.invite ||

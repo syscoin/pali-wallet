@@ -39,6 +39,19 @@ The receiving wallet prepares new keys. Your recovery contact checks those keys 
 
 A contact QR identifies an account. To invite someone, choose **Show guardian invite**. Your contact opens **Recovery → Confirm guardian role**, scans the invitation and reviews the rules. Scan their confirmation back. A protected contact confirms with both keys. For a local contact, confirm each role in Pali. On a paired approval device, open **Help someone else → Confirm guardian role**. Then review and sign the change.
 
+### Choose who will approve after recovery
+
+On the receiving account, choose **Prepare replacement keys**. For a Protected account, choose where the new approval key lives.
+
+- **In this wallet** — Select an account. It shares your recovery phrase. No scan is needed to confirm this key.
+- **On another device** — On that device, open **Guardian → Recovery → Recover or freeze an account → Scan recovery card**. Compare the pairing code and confirm the key. Scan the reply on the receiving wallet. Start again if that wallet locks.
+
+Compare the proposal on both devices before sharing it with your guardian. Your existing keys stay active until recovery succeeds. After recovery, connect the approval device **before you queue or send the first payment**. Choose **Approve for another account → Check recovered account**, verify the address and tap **Use this account**.
+
+If you already queued a payment, reconnect from the owner’s wallet. Choose **Spending protection → Choose approval key → Show pairing QR**. On the approval device, choose **Approve for another account → Scan owner invitation** and follow the prompts.
+
+### Who can complete or stop recovery?
+
 | Mode | If you lose a key | Who can stop recovery |
 | --- | --- | --- |
 | Regular · Key required | You need the owner key to finish. Losing it blocks recovery. | Owner |

@@ -274,8 +274,8 @@ test('Guardian display pages through only while the account is current', () => {
   expect(view.container.childElementCount).toBe(0);
 });
 
-test.each(['plan', 'request'])(
-  'Guardian cycles a signed %s until manual paging',
+test.each(['plan', 'request', 'receive', 'received'])(
+  'Guardian cycles multipart %s codes until manual paging',
   (kind) => {
     jest.useFakeTimers();
     try {

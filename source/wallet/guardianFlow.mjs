@@ -198,19 +198,20 @@ export async function createGuardianFlow(access, storage, transport) {
     if (closed) return;
     closed = true;
     reader?.close();
+    session?.receiving.close();
     screen = account = session = previousScan = undefined;
     access.close();
   }
   function view() {
     check();
-    const { back, createReader, scanned, ...visible } = screen;
+    const { back, createReader, scanned, retire, ...visible } = screen;
     return JSON.parse(JSON.stringify({ rev, ...visible, ...(back && { back: true }) }));
   }
   function display(title, frames, back, notice) {
     show(title, { back, notice, display: { frames, label: title } });
   }
-  function scan(title, instructions, createReader, scanned, back = home, scope = info.address, liveOnly) {
-    show(title, { back, createReader, scanned,
+  function scan(title, instructions, createReader, scanned, back = home, scope = info.address, liveOnly, retire) {
+    show(title, { back, createReader, scanned, retire,
       scan: { title, instructions, liveOnly, scope: [session.genesis,primary.address,scope,title].join('/') } });
   }
   async function accept(c) {
@@ -240,6 +241,9 @@ export async function createGuardianFlow(access, storage, transport) {
         (c.op === 'rescan' && !previousScan))
       throw Error('Guardian review changed.');
     const before = screen;
+    // The panel may reset a scanner while its last frame is in flight. Keep
+    // that challenge until the next action accepts the transition out of it.
+    if (!screen.scan && c.op !== 'rescan') previousScan?.retire?.();
     busy = true;
     try {
       if (c.op === 'compose') {
@@ -581,15 +585,17 @@ export async function createGuardianFlow(access, storage, transport) {
     });
   }
   function approverLabel() {
+    if (!selectionKnown && dual()) return 'Choose the enrolled account';
     return approver === 'paired' ? 'Another device' : approver === 'primary' ? 'Separate key in this account' : accountLabel;
   }
-  let accountLabel;
+  let accountLabel, selectionKnown;
   async function selectKey(id) {
     const local = id !== 'paired' && await accounts.describe(id);
     const chosen = await open(info, undefined, id);
     if (local && chosen.state.guardian.approvalCommitment !== ZeroHash) await chosen.showCard('approver');
     await session.save('approval/' + info.address, id);
     approver = id;
+    selectionKnown = true;
     accountLabel = local?.label;
     account = chosen;
     return dual() ? home() : policy(true);
@@ -631,7 +637,7 @@ export async function createGuardianFlow(access, storage, transport) {
         'Every payment needs a second approval. Select a local account or enter a zkSYS address whose holder must confirm setup.',
       fields: installed ? [] : [{ ...field('address', 'Approval account', address), accountPicker: true, placeholder: 'Account name or zkSYS address' }],
       choices: people.map(p => person(p.id === 'primary' ? 'This account · separate key' : p.label,
-        p.address, () => selectKey(p.id), approver === p.id)),
+        p.address, () => selectKey(p.id), (!installed || selectionKnown) && approver === p.id)),
       actions: [
         ...(!installed ? [action('Use approval account', ({ address }) => {
           const holder = addressInput(address);
@@ -646,7 +652,9 @@ export async function createGuardianFlow(access, storage, transport) {
   }
   async function activate(original) {
     info = original;
-    approver = await session.read('approval/' + info.address) ?? 'primary';
+    const saved = await session.read('approval/' + info.address);
+    selectionKnown = !!saved;
+    approver = saved ?? 'primary';
     if (approver !== 'paired') {
       try { accountLabel = (await accounts.describe(approver)).label; }
       catch { check(); accountLabel = 'Choose the enrolled account'; }
@@ -949,15 +957,38 @@ export async function createGuardianFlow(access, storage, transport) {
     if (enrolled) actions.push(menu('Help someone else', undefined, help, 'help'));
     present();
   }
-  function remote() {
+  async function remote() {
+    const next = await session.read('receiving-companion');
+    async function connect() {
+      const { address, initCodeHash, details } = next;
+      if (!await session.confirmsApproval({ address, initCodeHash }, details)) return show('Recovery not confirmed', {
+        back: remote, rows: [row('Account', address)],
+        notice: 'The proposed keys are not active. If they have rotated, scan a new owner invitation.',
+        actions: [action('Check again', connect, 'primary')],
+      });
+      show('Connect recovered account', {
+        back: remote, rows: [row('Recovered account', address), row('Approval account', primary.address)],
+        actions: [action('Use this account', async () => {
+          if (!await session.confirmsApproval({ address, initCodeHash }, details)) return remote();
+          origin = { address, initCodeHash };
+          await session.save('companion', origin);
+          await session.save('receiving-companion', null);
+          return companion();
+        }, 'primary')],
+      });
+    }
     const invite = () => scan('Scan owner invitation', 'Scan the pairing code shown on the owner device.',
       session.scanInvitation, pair => {
         const {sender: address, initCodeHash} = pair.summary;
         show('Check owner account', {
           back: remote, rows: [row('Owner', address, true), digest('Account code', initCodeHash)],
           actions: [action('Use this account', async () => {
-            origin = { address, initCodeHash };
-            await session.save('companion', origin);
+            const owner = { address, initCodeHash };
+            const recovered = next?.address === address && next.initCodeHash === initCodeHash &&
+              await session.confirmsApproval(owner, next.details);
+            await session.save('companion', owner);
+            origin = owner;
+            if (recovered) await session.save('receiving-companion', null);
             await companion();
           }, 'primary')],
         });
@@ -966,7 +997,7 @@ export async function createGuardianFlow(access, storage, transport) {
       back: backHome,
       rows: origin ? [row('Saved owner', origin.address)] : [],
       actions: [...(origin ? [action('Continue with saved owner', companion, 'primary')] : []),
-        action('Scan owner invitation', invite)],
+        ...(next ? [action('Check recovered account', connect)] : []), action('Scan owner invitation', invite)],
     });
   }
   function spending() {

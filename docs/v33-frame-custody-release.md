@@ -1,6 +1,6 @@
 # Guardian and Frame release gates for zkSYS 5757
 
-**Public Frame signing is off.** [Guardian's network registration](../source/wallet/guardianNetwork.ts)
+**Public Frame signing is off.** [Guardian's network registration](../source/shared/guardianNetworkConfig.ts)
 has no approved L2 genesis hash. A custom RPC, chain ID or receipt cannot
 enable it. The steps below describe qualification with a matched deployment.
 
@@ -126,14 +126,32 @@ These setup confirmations are stateless and only prove control to Pali.
 The contract checks the current signing authority. Another client can omit
 Pali's confirmation step. Keep the old setup until the change succeeds.
 
+### Replacement approval key
+
+Choose the new owner in the receiving wallet. On Protected accounts, choose
+an approval account **In this wallet** or **On another device**. Local
+accounts share a phrase. A separate device can use its own phrase.
+
+The receiving wallet checks both new keys with stateless signatures over the
+exact proposal and policy. On the second device choose **Guardian → Recovery →
+Recover or freeze an account → Scan recovery card**. Scan the invitation
+and show the encrypted confirmation. Compare the pairing code and the proposal on
+both devices. Keep the receiving wallet open through the return scan.
+Locking it discards the one-use decryption key. Start again if interrupted.
+
+The invitation commits to the account, chain, active policy, owner replacement
+and a one-use ML-KEM-768 public key. The reply uses AES-256-GCM with the
+invitation digest as associated data. It carries the public approval opening,
+next commitment and confirmation. Pali keeps the pairing in encrypted storage
+and selects it only after both replacements match the account on zkSYS.
+No proof or opening is added to the public proposal. These wallet checks
+use no fee or compact slot. The Guardian and the contract do not verify them.
+
 ### Recover or reject
 
-1. Prepare new keys on the receiving account. Before sharing the proposal,
-   Pali checks the new owner key and, for Protected, the new approval key
-   on this device. These stateless confirmations cost no fee or compact
-   slot. They stay local. The Guardian and the contract do not verify them.
-   Save the card and compare the account and each new key with the Guardian.
-   The Guardian requests those keys. Spending continues unless separately frozen.
+1. Choose **Prepare replacement keys**. Check the new keys and use
+   **Save and share proposal**. Compare the account and proposal with the
+   Guardian. The Guardian starts recovery. Spending continues unless frozen.
 2. Open **Review recovery** in Pali. The wait includes the account's spending
    delay plus its recovery delay. Check the on-chain opening and expiry times.
    To reject, use the owner key on Regular or both keys on Protected.
@@ -154,6 +172,13 @@ and Guardian. A used freeze stays spent. Regular removes the Guardian on
 success. **Open saved recovery** opens the latest card. For a different
 saved proposal, choose **Find by address → Open saved proposal**.
 
+Connect the approval device before the first queue or send. Choose **Approve
+for another account → Check recovered account → Use this account** after
+verifying the address. The first queue rotates the owner key. If it has
+already rotated, pair again with **Spending protection → Choose approval
+key → Show pairing QR** on the owner and **Approve for another account →
+Scan owner invitation** on the approval device.
+
 ## Restore and qualify
 
 The phrase restores HD keys. Pali derives a root per `account/60/5757/<index>`,
@@ -163,7 +188,10 @@ genesis. To reopen a recovered address, select the same HD account that
 received control. Choose **Find by address**, enter the original address and
 select **Open recovered account**. If the first transaction is unavailable,
 scan the public account card. Pali verifies the original account and checks
-the current owner key before opening it.
+the current owner key before opening it. On the new approval device, choose
+**Approve for another account → Check recovered account → Use this account**.
+If the saved pairing is missing or stale, choose **Spending protection →
+Choose approval key** and reconnect the installed key.
 
 Only the creating extension or iOS vault with intact history can reserve a
 compact slot per HD account, spending role and rotation. Reserve before

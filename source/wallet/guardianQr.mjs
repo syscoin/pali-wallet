@@ -196,9 +196,14 @@ export async function encodeGuardianQr(context, kind, value, grant) {
   )
     invalid();
   const packet = concat([checked.summary.signingHash, bytes]);
-  const tag = keccak256(concat([s.scope, packet])).slice(2);
+  return guardianQrParts(kind, s.scope, packet);
+}
+
+export function guardianQrParts(kind, scope, packet) {
+  const tag = keccak256(concat([scope, packet])).slice(2);
   const encoded = encodeBase64(packet);
   const count = Math.ceil(encoded.length / width);
+  if (!count || count > maxParts) invalid();
   return Object.freeze(
     Array.from(
       { length: count },
@@ -211,6 +216,10 @@ export async function encodeGuardianQr(context, kind, value, grant) {
 // Authorization and submission still belong to the enrolled devices.
 export function createGuardianQrReader(context, kind, onReview) {
   const s = session(context, kind, false);
+  return guardianPartsReader(kind, s, packet => validate(s, packet.subarray(32), dataSlice(packet, 0, 32)), onReview);
+}
+
+export function guardianPartsReader(kind, s, decode, onReview) {
   const parts = new Map();
   let tag,
     count,
@@ -253,7 +262,7 @@ export function createGuardianQrReader(context, kind, onReview) {
         keccak256(concat([s.scope, packet])).slice(2) !== tag
       )
         invalid();
-      const checked = await validate(s, packet.subarray(32), dataSlice(packet, 0, 32));
+      const checked = await decode(packet);
       if (!closed) {
         s.check();
         close();

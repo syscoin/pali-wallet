@@ -40,7 +40,7 @@ export function useGuardianQrDisplay({
   const cycling =
     frames.length > 1 &&
     !manual &&
-    /^PG1:(plan|request):/.test(frames[0] ?? '');
+    /^PG1:(?:plan|request|receive|received):/.test(frames[0] ?? '');
   useEffect(() => {
     setIndex(0);
     setManual(false);
@@ -94,13 +94,13 @@ export function clearGuardianQrHandoff() {
   }
 }
 function retain(scope: string, parts: string[]) {
-  // Setup is a public request. Its confirmation is valid only for the live owner's challenge.
+  // Public invitations can resume after a lock. Replies require the live challenge.
   if (
     !parts.length ||
     parts.some(
       (part) =>
         part.length > 920 ||
-        !/^PG1:(?:contact|pair|enroll|invite|plan|request|grant|approval|signed|rescue|handoff):[a-f0-9]{64}:[1-9]\d?\/[1-9]\d?:[A-Za-z0-9+/]+={0,2}$/.test(
+        !/^PG1:(?:contact|pair|enroll|invite|plan|request|grant|approval|signed|rescue|handoff|receive):[a-f0-9]{64}:[1-9]\d?\/[1-9]\d?:[A-Za-z0-9+/]+={0,2}$/.test(
           part
         )
     )

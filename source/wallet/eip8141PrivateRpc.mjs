@@ -227,10 +227,20 @@ async function readGuardian(request, at, sender, deployed, pins, action, readRet
     throw new Error('Unexpected recovery module');
   // The selected replacement may differ from the installed module. Validate
   // both against the original account, even when local metadata was lost.
-  const [installed, candidate] = await Promise.all([
+  const [installed, candidate, protection, timing] = await Promise.all([
     recovery !== ZeroAddress && readGuardianModule(request, at, sender, recovery),
     installing !== ZeroAddress && installing !== recovery &&
       readGuardianModule(request, at, sender, installing),
+    approvalCommitment !== ZeroHash &&
+      Promise.all(['approvalRotation', 'protectionDelay', 'maxSingleFee'].map(get)),
+    // A successful decline or single-key recovery removes the module, but
+    // the receipt still needs the epoch and cleared policy at this block.
+    (recovery !== ZeroAddress || (deployed && readRetiredEpoch)) && Promise.all([
+      flag(get('requiresSpendingKey')),
+      flag(get('frozen')),
+      get('recoveryEpoch').then(BigInt),
+      get('freezeUntil').then(BigInt),
+    ]),
   ]);
   if (installing !== ZeroAddress && (candidate || installed).recoveryHash !== pins.recoveryHash)
     throw new Error('Pinned recovery module is unavailable');
@@ -254,12 +264,8 @@ async function readGuardian(request, at, sender, deployed, pins, action, readRet
     readyAt: 0n,
     freezeUntil: 0n,
   };
-  if (approvalCommitment !== ZeroHash) {
-    [state.approvalRotation, state.delay, state.maxSingleFee] = (
-      await Promise.all(
-        ['approvalRotation', 'protectionDelay', 'maxSingleFee'].map(get)
-      )
-    ).map(BigInt);
+  if (protection) {
+    [state.approvalRotation, state.delay, state.maxSingleFee] = protection.map(BigInt);
     if (state.delay) {
       const [hash, ready] = await Promise.all([
         get('queuedHash'),
@@ -274,16 +280,8 @@ async function readGuardian(request, at, sender, deployed, pins, action, readRet
     state.recoveryDelay = installed.delay;
     state.recoveryWindow = installed.window;
   }
-  // A successful decline or single-key recovery removes the module. Confirm
-  // the epoch and cleared policy at the receipt block even in that case.
-  if (installed || (deployed && readRetiredEpoch)) {
-    [state.requireSpendingKey, state.frozen, state.recoveryEpoch, state.freezeUntil] = await Promise.all([
-      flag(get('requiresSpendingKey')),
-      flag(get('frozen')),
-      get('recoveryEpoch').then(BigInt),
-      get('freezeUntil').then(BigInt),
-    ]);
-  }
+  if (timing)
+    [state.requireSpendingKey, state.frozen, state.recoveryEpoch, state.freezeUntil] = timing;
   return guardianSnapshot(state);
 }
 
@@ -300,16 +298,7 @@ function pairFrameRpc(
   if (genesis === ZeroHash)
     throw new Error('Invalid native frame genesis hash');
 
-  async function readAccount(
-    senderAddress,
-    blockHash,
-    includeNativeBalance = false,
-    receiptFeeAsset = undefined,
-    action = undefined,
-    readRetiredEpoch = false,
-    checkTransfer = false
-  ) {
-    const sender = getAddress(senderAddress);
+  async function accountBlock(blockHash) {
     const [chain, first] = await Promise.all([
       request('eth_chainId', []),
       request('eth_getBlockByNumber', ['0x0', false]),
@@ -341,6 +330,20 @@ function pairFrameRpc(
         throw new Error('Native frame block changed during account reads');
       return state;
     }
+    return { header, hash, canonical };
+  }
+
+  async function readAccount(
+    senderAddress,
+    blockHash,
+    includeNativeBalance = false,
+    receiptFeeAsset = undefined,
+    action = undefined,
+    readRetiredEpoch = false,
+    checkTransfer = false
+  ) {
+    const sender = getAddress(senderAddress);
+    const { header, hash, canonical } = await accountBlock(blockHash);
     const at = { blockHash: hash, requireCanonical: true };
     const [marker, factoryCode, implCode, code, count, balance] =
       await Promise.all([
@@ -595,6 +598,12 @@ function pairFrameRpc(
   return {
     genesis,
     readAccount,
+    async checkBlock(hash, timestamp) {
+      const { header, canonical } = await accountBlock(hash);
+      if (ethQuantity(header.timestamp) !== timestamp)
+        throw Error('Guardian block timestamp changed');
+      await canonical();
+    },
     async checkReplacementPool(sender, nonce, competingIds) {
       const address = getAddress(sender);
       const pending = ethQuantity(

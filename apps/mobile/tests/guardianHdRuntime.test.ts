@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { id } from 'ethers';
+import { ownerCommitment } from '../../../scripts/shrincs-dev/payment-frame.mjs';
+import { pairPrivateGuardianFrameRpc } from '../../../source/wallet/eip8141PrivateRpc.mjs';
+import { guardianDeployment } from '../../../source/wallet/guardianDeployment.mjs';
 import { NativeCustodyAuthority } from '../src/custody/authority.ts';
 import { createKeyringRuntimeFactory, type KeyringRuntime } from '../src/custody/keyringRuntime.ts';
 import { loadNativeKeyringSdk } from '../src/custody/keyringSdk.ts';
@@ -19,6 +23,7 @@ for (const fresh of [true, false]) test(`Guardian ${fresh ? 'created' : 'restore
   const sdk = await loadNativeKeyringSdk();
   const connection = nodeConnection(':memory:').connection;
   let reads = 0, workerBusy = false;
+  let confirmation: string[] | undefined;
   class Observed extends sdk.HostKeyring {
     constructor(...args: ConstructorParameters<typeof sdk.HostKeyring>) {
       super(...args);
@@ -43,7 +48,10 @@ for (const fresh of [true, false]) test(`Guardian ${fresh ? 'created' : 'restore
     loadSdk: async () => ({ ...sdk, HostKeyring: Observed }),
     runSentryCrypto: createSentryCryptoExecutor(async () => { throw Error('Expected isolated worker'); }, async (job, check) => {
       check();
-      assert.equal(job.type, 'deriveRegtestShrincsPayment');
+      if (job.type !== 'deriveRegtestShrincsPayment') {
+        assert.ok(confirmation && (job.type === 'signRegtestShrincsPayment' || job.type === 'verifyRegtestShrincsPayment'));
+        confirmation.push(job.type);
+      }
       assert.equal(job.domain, 'private-zksys');
       assert.equal(workerBusy, false);
       workerBusy = true;
@@ -103,6 +111,32 @@ for (const fresh of [true, false]) test(`Guardian ${fresh ? 'created' : 'restore
     assert.equal(accounts[1]!.address, first);
     assert.throws(() => again.accounts.get('hd-3'));
     assert.equal((await again.accounts.get('hd-0').guardianOpening('owner', 0n, 0n)).nextSignatureBytes, fresh ? 548 : 5777);
+
+    // The receiving approver proves possession without reserving a spending slot.
+    const savedSlots = new Map(rows);
+    const client = pairPrivateGuardianFrameRpc(assert.fail, { ...guardianDeployment, expectedGenesisHash: id('test genesis') });
+    const recipient = again.accounts.get('hd-0');
+    const key = await recipient.guardianOpening('approver', 0n, 3n);
+    assert.equal(key.nextSignatureBytes, fresh ? 548 : 5777);
+    const guardian = {
+      recovery: '0x' + '15'.repeat(20), recoveryEpoch: 7n, requireSpendingKey: true,
+      approvalCommitment: id('prior approval'), approvalRotation: 1n, delay: 3600n, maxSingleFee: 1000000n,
+    };
+    const replacement = {
+      nextCommitment: id('new owner'), newRotation: 2n, epoch: guardian.recoveryEpoch, salt: id('proposal'),
+      nextApproval: ownerCommitment(5757n, 3n, key.salt, key.publicKey), approvalRotation: 3n,
+    };
+    const device = recipient.guardianDevice(client, {
+      ...again.primary, chainId: 5757n, genesis: client.genesis, role: 'approver', generation: 0n,
+      verify: again.verify, current: () => true, approve: (review: unknown) => review === replacement,
+    });
+    confirmation = [];
+    const signature = await device.confirmReplacement(replacement, guardian, id('private challenge'));
+    assert.match(signature, /^0xff[0-9a-f]{11552}$/);
+    assert.deepEqual(confirmation, ['signRegtestShrincsPayment', 'verifyRegtestShrincsPayment']);
+    confirmation = undefined;
+    assert.deepEqual(rows, savedSlots);
+    assert.deepEqual(await recipient.guardianOpening('approver', 0n, 3n), key);
     rows.clear();
     assert.equal((await again.accounts.get('hd-0').guardianOpening('owner', 1n, 1n)).nextSignatureBytes, 5777);
     await owner.lock();

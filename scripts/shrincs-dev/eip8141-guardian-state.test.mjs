@@ -40,6 +40,26 @@ test('new Guardian session reconstructs the exact recovery request with no local
   assert.deepEqual((await read()).recoveryState, state.recoveryState);
 });
 
+test('a recovery preview rechecks the block and contact without repeating the opened account', async () => {
+  const { s, request, calls } = reader(active);
+  const host = { request, current: () => true, accounts: { list: async () => [user] },
+    vault: { readSealed: async () => undefined, writeSealed: assert.fail } };
+  const target = await (await guardianSession(host, pins.expectedGenesisHash, host.current)).open();
+  calls.length = 0;
+  const preview = () => target.recovery.inspect(details, target);
+  const { votes, readyAt } = await preview();
+  assert.deepEqual([votes, readyAt], [1n, active.ready]);
+  assert.ok(!calls.includes(clock) && !calls.includes(current));
+  assert.deepEqual(calls.filter(v => v.startsWith('eth_')), [
+    'eth_getBlockByNumber', 'eth_chainId', 'eth_getBlockByNumber', 'eth_getBlockByHash',
+    'eth_getBlockByNumber', 'eth_getCode', 'eth_getBlockByNumber',
+  ]);
+  await target.recovery.inspect(details);
+  assert.ok(calls.includes(clock) && calls.includes(current));
+  s.canonical = { ...header, hash: bytes(45) };
+  await assert.rejects(preview(), /block changed/);
+});
+
 test('read every installed module, even idle and thawed, without fetching an empty proposal', async () => {
   const { read, calls } = reader({ epoch: 8n });
   const state = await read();

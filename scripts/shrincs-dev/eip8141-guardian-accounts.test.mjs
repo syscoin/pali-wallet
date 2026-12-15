@@ -1664,6 +1664,11 @@ test('two devices independently pair the replacement before sharing a resumed ow
   assert.equal(owner.signatures(), 1);
 });
 
+async function prepareLocal(device) {
+  await device.click('Prepare replacement keys');
+  if (device.page().title === 'Choose approval key') await device.click('In this wallet');
+}
+
 async function recoverViews(t, survivor, payer) {
   const dual = !!survivor;
   const owner = await session(t, 11);
@@ -1800,7 +1805,7 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
   await a.start();
   await a.click('Show account card');
   await c.read(a.page().codes);
-  await c.click('Prepare replacement keys');
+  await prepareLocal(c);
   await c.click('Save and share proposal');
   const saved = await c.app.read('rescue/' + original.address);
   s.current = saved.details;
@@ -1948,7 +1953,7 @@ for (const [survivor, required] of [
       assert.equal(b.prepared().summary.recoveryAction, 'freeze');
     } else assert.ok(!b.page().actions.some(x => x.label === 'Review freeze'));
     await c.read(card);
-    await c.click('Prepare replacement keys');
+    await prepareLocal(c);
     assert.equal(await c.app.read('rescue'), undefined);
     await c.click('Save and share proposal');
     const proposal = c.page().codes;
@@ -2720,7 +2725,7 @@ for (const choice of ['hd-1', 'paired']) {
     await a.click('Show account card');
     const card = a.page().codes;
     await c.read(card);
-    await c.click('Prepare replacement keys');
+    await prepareLocal(c);
     await c.click('Save and share proposal');
     const open = wallet => createGuardianFlow(wallet, local.journal, { request, genesis });
     let flow = await open(access);
@@ -2736,7 +2741,9 @@ for (const choice of ['hd-1', 'paired']) {
       for (const part of frames) assert.equal((await flow.act({ rev, op: 'scan', part })).error, undefined);
     }
     await click('Spending protection');
-    assert.ok(!(await click('Choose approval key')).fields?.length);
+    const chooser = await click('Choose approval key');
+    assert.ok(!chooser.fields?.length);
+    assert.deepEqual(chooser.choices.map(p => p.selected), [false, false]);
     if (choice === 'paired') {
       const device = await screen(remote);
       const peer = await device.app.open({ address: contact.address, initCodeHash: contact.initCodeHash });
@@ -2936,6 +2943,263 @@ test('emergency freeze is separate, cancels the queue once and stays spent at ex
   assert.equal(guardian.signatures(), 1);
 });
 
+test('local recovery keeps the other HD approval account after installation and reopen', async t => {
+  const { owner, guardian, fresh, original, screen, s, request, writes } = await recoverViews(t, 'owner');
+  const phrase = Mnemonic.fromEntropy(bytes(13, 16)).phrase;
+  const unlock = (indices = [0, 1]) => guardianHdAccess({
+    phrase, index: 0, crypto, current() {}, run: fresh.host.run,
+    accounts: indices.map(index => ({
+      index, address: HDNodeWallet.fromPhrase(phrase, '', "m/44'/60'/0'/0/" + index).address,
+    })),
+  });
+  let access = await unlock();
+  const primary = await onChain(access);
+  const rpc = (method, params) =>
+    ((method === 'eth_call' ? params[0].to : params[0]) === access.primary.address ? primary.request : request)(method, params);
+  const open = () => createGuardianFlow(access, fresh.journal, { request: rpc, genesis });
+  let flow = await open();
+  t.after(() => flow.close());
+  function click(label, op = 'action') {
+    const page = flow.view();
+    const index = page[op + 's'].findIndex(a => a.label === label);
+    assert.notEqual(index, -1, page.title + ' missing ' + label);
+    return flow.act({ rev: page.rev, op, index });
+  }
+  const a = await screen(owner), g = await screen(guardian);
+  await a.start();
+  await a.click('Show account card');
+  await click('Recovery');
+  await click('Recover or freeze an account');
+  const { rev } = await click('Scan recovery card');
+  for (const part of a.page().codes) await flow.act({ rev, op: 'scan', part });
+  await click('Prepare replacement keys');
+  await click('In this wallet');
+  const second = await access.accounts.describe('hd-1');
+  const review = await click(second.label, 'choice');
+  assert.ok(!review.scan && !review.display);
+  assert.equal(review.rows.find(r => r.label === 'Approval account').value, second.address);
+  const proposal = (await click('Save and share proposal')).display.frames;
+  assert.deepEqual([fresh.signatures(), writes.length], [2, 0]);
+  flow.close();
+  const pending = new Map(fresh.records);
+  access = await unlock([0]);
+  flow = await open();
+  await click('Recovery');
+  await click('Recover or freeze an account');
+  const missing = await click('Open saved recovery');
+  assert.match(missing.notice, /wallet with the new approval account/);
+  assert.ok(!missing.actions.some(a => a.label === 'Save and share proposal'));
+  assert.deepEqual(fresh.records, pending);
+  assert.deepEqual([fresh.signatures(), writes.length], [2, 0]);
+  flow.close();
+  await g.read(proposal);
+  await g.click('Review recovery request');
+  await g.prepared().authorize();
+  s.now = s.ready;
+  await a.read(proposal);
+  await a.click('Review and recover');
+  await a.prepared().authorize();
+  async function reopen(indices) {
+    access = await unlock(indices);
+    flow = await open();
+    for (const item of ['Recovery', 'Recover or freeze an account', 'Open saved recovery', 'Open recovered account'])
+      await click(item);
+    return click('Spending protection');
+  }
+  const partial = await reopen([0]);
+  assert.equal(partial.rows.find(r => r.label === 'Account').value, original.address);
+  assert.equal(partial.rows.find(r => r.label === 'Approval key').value, 'Choose the enrolled account');
+  assert.deepEqual((await click('Choose approval key')).choices.map(p => p.selected), [false]);
+  flow.close();
+  const management = await reopen();
+  assert.equal(management.rows.find(r => r.label === 'Account').value, original.address);
+  assert.equal(management.rows.find(r => r.label === 'Approval key').value, second.label);
+  const choices = (await click('Choose approval key')).choices;
+  assert.deepEqual(choices.filter(p => p.selected).map(p => p.detail), [second.address]);
+  const restored = await guardianSession({
+    ...access, current: () => true, request: rpc, vault: access.vault(fresh.journal),
+  }, genesis, () => true);
+  assert.equal(await restored.read('approval/' + original.address), 'hd-1');
+  assert.equal((await restored.read('rescue/' + original.address)).approval, undefined);
+  assert.deepEqual([fresh.signatures(), writes.length], [2, 2]);
+});
+
+test('split recovery proves the remote approval key before sharing and reconnects only after installation', async t => {
+  const { owner, fresh, original, s, screen, guardian, contact, request, writes } = await recoverViews(t, 'owner');
+  const phone = await session(t, 16);
+  const phrase = Mnemonic.fromEntropy(bytes(16, 16)).phrase;
+  const unlock = () => guardianHdAccess({
+    phrase, index: 0, crypto, current() {}, run: phone.host.run,
+    accounts: [{ index: 0, address: HDNodeWallet.fromPhrase(phrase).address }],
+  });
+  const access = await unlock();
+  const a = await screen(owner), b = await screen(fresh);
+  const c = await screen({ connected: { ...access, current: () => true, vault: access.vault(phone.journal) } });
+  const prior = { address: contact.address, initCodeHash: contact.initCodeHash };
+  await c.app.save('companion', prior);
+  await a.start();
+  await a.click('Show account card');
+  await b.read(a.page().codes);
+  await b.click('Prepare replacement keys');
+  assert.equal(b.page().title, 'Choose approval key');
+  await b.click('On another device');
+  const invitation = b.page().display.frames;
+  assert.ok(invitation.length > 1 && invitation.every(p => p.startsWith('PG1:receive:') && p.length <= 920));
+  await c.read([...invitation].reverse());
+  assert.equal(b.page().rows[0].value, c.page().rows[0].value);
+  const digest = c.page().rows.find(r => r.label === 'Proposal').value;
+  assert.equal(phone.signatures(), 0);
+  await c.click('Confirm approval key');
+  const reply = c.page().display.frames;
+  assert.ok(reply.length > 1 && reply.every(p => p.startsWith('PG1:received:') && p.length <= 920));
+  assert.deepEqual([fresh.signatures(), phone.signatures()], [0, 1]);
+  assert.deepEqual(await c.app.read('companion'), prior);
+  await b.click('Scan confirmation');
+  await b.feed([...reply].reverse());
+  assert.equal(b.page().rows.find(r => r.label === 'Proposal').value, digest);
+  assert.equal(await b.app.read('rescue'), undefined);
+  assert.equal(await b.app.read('approval/' + original.address), undefined);
+  await b.click('Save and share proposal');
+  const proposal = b.page().codes;
+  const { approval: pending, details: d } = await b.app.read('rescue/' + original.address);
+  assert.equal(pending.proposal, digest);
+  const approval = await access.accounts.get().guardianOpening('approver', 0n, d.approvalRotation);
+  const local = await fresh.accounts.get().guardianOpening('approver', 0n, d.approvalRotation);
+  const receiver = await fresh.accounts.get().guardianOpening('owner', 0n, d.newRotation);
+  assert.equal(ownerCommitment(5757n, d.approvalRotation, approval.salt, approval.publicKey), d.nextApproval);
+  assert.notEqual(approval.publicKey, local.publicKey);
+  assert.deepEqual(pending.pair.value.current, approval);
+  qrFields(proposal, receiver, approval);
+  for (const codes of [invitation, reply]) {
+    const raw = Buffer.from(codes.map(p => p.split(':').at(-1)).join(''), 'base64');
+    for (const key of [approval, receiver]) {
+      assert.equal(raw.includes(getBytes(key.publicKey)), false);
+      assert.equal(raw.includes(getBytes(key.salt)), false);
+    }
+  }
+  assert.deepEqual([fresh.signatures(), phone.signatures(), writes.length], [1, 1, 0]);
+  const reconnect = await session(t, 16, new Map(phone.records));
+  const open = key => createGuardianFlow(key, phone.journal, { request, genesis });
+  let flow = await open(access);
+  t.after(() => flow.close());
+  async function click(label) {
+    const { rev, title, actions } = flow.view();
+    const index = actions.findIndex(a => a.label === label);
+    assert.notEqual(index, -1, title + ' missing ' + label);
+    const page = await flow.act({ rev, op: 'action', index });
+    assert.equal(page.error, undefined);
+    return page;
+  }
+  await click('Approve for another account');
+  const waiting = await click('Check recovered account');
+  assert.equal(waiting.title, 'Recovery not confirmed');
+  assert.deepEqual(waiting.actions.map(a => a.label), ['Check again']);
+  assert.deepEqual(await c.app.read('companion'), prior);
+  const reloaded = await screen(await session(t, 13, fresh.records));
+  await reloaded.reopen();
+  assert.ok(reloaded.page().actions.some(a => a.label === 'Save and share proposal'));
+  assert.equal(await reloaded.app.read('approval/' + original.address), undefined);
+  const g = await screen(guardian);
+  await g.read(proposal);
+  await g.click('Review recovery request');
+  assert.equal(g.prepared().summary.proposal, digest);
+  await g.prepared().authorize();
+  s.now = s.ready;
+  await a.read(proposal);
+  await a.click('Review and recover');
+  await a.prepared().authorize();
+  await reloaded.reopen();
+  await reloaded.click('Open recovered account');
+  assert.equal(reloaded.activated().address, original.address);
+  assert.equal(await reloaded.app.read('approval/' + original.address), 'paired');
+  assert.deepEqual(await reloaded.app.read('pair/' + original.address), pending.pair);
+  assert.equal((await reloaded.app.read('rescue/' + original.address)).approval, undefined);
+  assert.equal((await click('Check again')).title, 'Connect recovered account');
+  assert.deepEqual(await c.app.read('companion'), prior);
+  // A different approval key at the same rotation invalidates the reviewed recovery.
+  s.approval = ownerCommitment(5757n, d.approvalRotation, local.salt, local.publicKey);
+  assert.equal((await click('Use this account')).title, 'Approval device');
+  assert.deepEqual(await c.app.read('companion'), prior);
+  s.approval = d.nextApproval;
+  await click('Check recovered account');
+  assert.equal((await click('Use this account')).title, 'Approvals');
+  assert.equal(await c.app.read('receiving-companion'), null);
+  flow.close();
+  flow = await open(await unlock());
+  const saved = await click('Approve for another account');
+  assert.equal(saved.rows.find(r => r.label === 'Saved owner').value, original.address);
+  const approvals = await click('Continue with saved owner');
+  assert.ok(approvals.actions.some(a => a.label === 'Scan request'));
+  const card = await click('Show approval card');
+  assert.equal(card.rows.find(r => r.label === 'Owner account').value, original.address);
+  assert.equal(card.rows.find(r => r.label === 'Key commitment').value, d.nextApproval);
+
+  // A new owner invitation can also reconnect the device after recovery.
+  flow.close();
+  const again = await unlock();
+  const alternate = await guardianSession({
+    ...again, current: () => true, request, vault: again.vault(reconnect.journal),
+  }, genesis, () => true);
+  flow = await createGuardianFlow(again, reconnect.journal, { request, genesis });
+  async function pairWith(peer) {
+    await click('Approve for another account');
+    const { rev } = await click('Scan owner invitation');
+    for (const part of (await peer.showCard('owner')).frames) await flow.act({ rev, op: 'scan', part });
+    await click('Use this account');
+    await flow.act({ rev: flow.view().rev, op: 'back' });
+  }
+  const savedSetup = await alternate.read('receiving-companion');
+  assert.equal(savedSetup.proposal, digest);
+  await pairWith(await g.app.open());
+  assert.deepEqual(await alternate.read('receiving-companion'), savedSetup);
+  const recovered = await reloaded.app.open(reloaded.activated());
+  const installed = s.approval;
+  s.approval = ownerCommitment(5757n, d.approvalRotation, local.salt, local.publicKey);
+  await pairWith(recovered);
+  assert.deepEqual(await alternate.read('receiving-companion'), savedSetup);
+  s.approval = installed;
+  await pairWith(recovered);
+  assert.equal(await alternate.read('receiving-companion'), null);
+  assert.equal((await alternate.read('companion')).address, original.address);
+  assert.deepEqual([fresh.signatures(), phone.signatures(), writes.length], [1, 1, 2]);
+});
+
+test('split recovery rejects a reply from another invitation, changed policy, or closed scanner', async t => {
+  const { owner, fresh, s, screen, writes } = await recoverViews(t, 'owner');
+  const phone = await session(t, 16);
+  const a = await screen(owner), b = await screen(fresh), c = await screen(phone);
+  await a.start();
+  await a.click('Show account card');
+  async function begin() {
+    await b.read(a.page().codes);
+    await b.click('Prepare replacement keys');
+    await b.click('On another device');
+    const codes = b.page().display.frames;
+    await b.click('Scan confirmation');
+    return codes;
+  }
+  const first = await begin();
+  await c.read(first);
+  await c.click('Confirm approval key');
+  const reply = c.page().display.frames;
+  await c.read(await begin());
+  await assert.rejects(b.feed(reply));
+  await c.click('Confirm approval key');
+  assert.equal(c.page().title, 'Replace pending approval?');
+  s.requireKey = false;
+  await assert.rejects(c.click('Replace and confirm'), /changed/);
+  s.requireKey = true;
+  await c.click('Replace and confirm');
+  const freshReply = c.page().display.frames;
+  s.epoch++;
+  await assert.rejects(b.feed(freshReply), /changed/);
+  s.epoch--;
+  b.app.receiving.close();
+  await assert.rejects(b.feed(freshReply), /changed/);
+  assert.equal(await b.app.read('rescue'), undefined);
+  assert.deepEqual([fresh.signatures(), writes.length], [0, 0]);
+});
+
 test('a receiving wallet checks both replacement keys locally before saving or sharing', async t => {
   const { owner, fresh, s, screen, original, writes } = await recoverViews(t, 'owner');
   const sender = await screen(owner);
@@ -2961,7 +3225,7 @@ test('a receiving wallet checks both replacement keys locally before saving or s
     },
   } });
   await recipient.read(sender.page().codes);
-  await recipient.click('Prepare replacement keys');
+  await prepareLocal(recipient);
   assert.equal(fresh.signatures(), 0);
   await assert.rejects(recipient.click('Save and share proposal'), /replacement key/i);
   assert.equal(await recipient.app.read('rescue/' + original.address), undefined);
@@ -3029,7 +3293,7 @@ test('guardian saves a verified account card and reopens it without the owner or
   assert.deepEqual(restored.page().codes, card);
   await c.read(restored.page().codes);
   assert.ok(!c.page().actions.some(x => x.label === 'Save account card'));
-  await c.click('Prepare replacement keys');
+  await prepareLocal(c);
   await c.click('Save and share proposal');
   await restored.read(c.page().codes);
   await restored.click('Save proposal');
@@ -3065,7 +3329,7 @@ test('a second local proposal needs confirmation and cannot replace an active on
   const card = a.page().codes;
   const draft = async () => {
     await c.read(card);
-    await c.click('Prepare replacement keys');
+    await prepareLocal(c);
     await c.click('Save and share proposal');
   };
   await draft();
@@ -3082,6 +3346,11 @@ test('a second local proposal needs confirmation and cannot replace an active on
   assert.equal(c.page().title, 'Replace saved proposal?');
   assert.deepEqual(await c.app.read(key), saved);
   await c.page().back();
+  await c.click('Continue on another device');
+  if (c.page().title === 'Choose an action') await c.click('Start recovery');
+  assert.equal(c.page().title, 'Replace saved proposal?');
+  assert.deepEqual(await c.app.read(key), saved);
+  await c.page().back();
   await c.click('Save and share proposal');
   await c.click('Replace saved proposal');
   const next = c.page().codes;
@@ -3093,7 +3362,9 @@ test('a second local proposal needs confirmation and cannot replace an active on
   Object.assign(s, { ready: s.now, current: saved.details });
   await b.read(next);
   assert.ok(!b.page().actions.some(x => ['Review recovery request', 'Save proposal'].includes(x.label)));
-  assert.deepEqual(await b.app.read(key), saved);
+  const publicCard = ({ info, config, details }) => ({ info, config, details });
+  assert.ok(saved.approval);
+  assert.deepEqual(await b.app.read(key), publicCard(saved));
   await b.click('Review current request');
   assert.equal(b.page().rows.find(r => r.label === 'Proposal').value, approved);
   assert.ok(!b.page().actions.some(x => x.label === 'Review completion'));
@@ -3101,7 +3372,7 @@ test('a second local proposal needs confirmation and cannot replace an active on
   await b.read(next);
   await b.click('Save proposal');
   await b.click('Replace saved proposal');
-  assert.deepEqual(await b.app.read(key), await c.app.read(key));
+  assert.deepEqual(await b.app.read(key), publicCard(await c.app.read(key)));
   assert.deepEqual([guardian.signatures(), fresh.signatures(), writes.length], [0, 6, 0]);
 });
 
@@ -3111,7 +3382,7 @@ test('changing the recovery shortcut preserves proposals by address', async t =>
   await a.start();
   await a.click('Show account card');
   await c.read(a.page().codes);
-  await c.click('Prepare replacement keys');
+  await prepareLocal(c);
   await c.click('Save and share proposal');
   const other = { info: user, config, details: { ...rescueDetails, newRotation: 2n, approvalRotation: 2n } };
   await b.app.save('rescue/' + user.address, other);
@@ -3300,7 +3571,7 @@ for (const required of [true, false]) {
     await a.start();
     await a.click('Show account card');
     await c.read(a.page().codes);
-    await c.click('Prepare replacement keys');
+    await prepareLocal(c);
     await c.click('Save and share proposal');
     const proposal = c.page().codes;
     const { details } = await c.app.read('rescue/' + original.address);

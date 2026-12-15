@@ -3,13 +3,15 @@
 import assert from 'node:assert/strict';
 import { createHash, webcrypto } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
-import { ZeroHash, dataLength } from 'ethers';
+import { ZeroHash, concat, dataLength } from 'ethers';
 import { bytes, fixture, user } from './eip8141-guardian-recovery-fixture.mjs';
 import { ownerCommitment } from './payment-frame.mjs';
 import { enrollmentChallenge } from '../../source/wallet/guardianEnrollmentProof.mjs';
 import { privateFreshUri } from '../../apps/mobile/src/crypto/privateFreshPage.generated.ts';
 import { prepareNativeAccountAction } from '../../source/wallet/eip8141NativeAccount.mjs';
-import { packGuardian } from '../../source/wallet/guardianCustody.mjs';
+import { checkedGuardianJob, packGuardian } from '../../source/wallet/guardianCustody.mjs';
+import { guardianVerifier } from '../../source/wallet/guardianVerifier.ts';
+import { runShrincsPaymentJob } from '../../source/wallet/regtestShrincsPayment.ts';
 import { privateFrameAccountProfile } from '../../source/wallet/eip8141PrivateRpc.mjs';
 
 const html = Buffer.from(privateFreshUri.split(',')[1], 'base64').toString();
@@ -174,6 +176,32 @@ const confirmKey = index => request({
 });
 await assert.rejects(confirmKey(0), /refused/);
 assert.equal(dataLength(await confirmKey(null)), 5777);
+
+// A private replacement challenge is a stateless proof, even on the fresh signer.
+const { guardian } = await fixture().pair.client.readAccount(user.address);
+const receiving = { ...key, rotation: guardian.approvalRotation + 2n };
+const peer = await request({ op: 'guardianOpening', key: packGuardian(receiving) });
+const replacement = {
+  nextCommitment: bytes(30), newRotation: 2n, epoch: guardian.recoveryEpoch, salt: bytes(31),
+  nextApproval: ownerCommitment(user.chainId, receiving.rotation, peer.salt, peer.publicKey),
+  approvalRotation: receiving.rotation,
+};
+const job = {
+  address: user.address, genesis: user.genesis, challenge: bytes(32), key: receiving,
+  guardian, replacement, index: null,
+};
+const confirm = changes => request({ op: 'guardianAuthorize', job: packGuardian({ ...job, ...changes }) });
+await assert.rejects(confirm({ index: 0 }), /refused/);
+await assert.rejects(confirm({ replacement: { ...replacement, nextApproval: bytes(33) } }), /refused/);
+const proof = await confirm({});
+assert.match(proof, /^0xff[0-9a-f]{11552}$/);
+const verify = guardianVerifier(runShrincsPaymentJob, () => {});
+const check = async challenge => {
+  const { signingHash } = await checkedGuardianJob({ ...job, challenge }, async () => peer);
+  return verify(signingHash, concat([peer.publicKey, proof]));
+};
+assert.equal(await check(job.challenge), true);
+assert.equal(await check(bytes(34)), false);
 
 console.log(
   'Native bundle: bounded opening cache, tampered review refusal, and one-use compact signing passed.'

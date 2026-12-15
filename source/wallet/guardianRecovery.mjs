@@ -126,9 +126,17 @@ export function pairGuardianRecovery(request, pins, options) {
   )
     throw Error('Guardian birth does not match the selected contact');
 
-  async function inspect(proposal, details) {
+  async function inspect(proposal, details, view) {
     const head = await request('eth_getBlockByNumber', ['latest', false]);
-    const state = await client.readAccount(account, head.hash, false);
+    // A preview has just opened this account. Recheck the chain and block
+    // before sharing its immutable reads. Action preparation never passes a view.
+    let state;
+    if (view?.client === client && view.info.address === account && view.state.blockHash === head.hash) {
+      state = view.state;
+      await client.checkBlock(head.hash, state.timestamp);
+    } else {
+      state = await client.readAccount(account, head.hash, false);
+    }
     const at = { blockHash: state.blockHash, requireCanonical: true };
     const read = async (to, name, input = []) => {
       const data = moduleAbi.encodeFunctionData(name, input);
@@ -158,9 +166,12 @@ export function pairGuardianRecovery(request, pins, options) {
     const epoch = installed ? state.guardian.recoveryEpoch : null;
     let votes, readyAt;
     if (proposal && installed) {
-      if ((await read(recovery, 'proposalId', args(details))) !== proposal)
-        throw Error('Mismatched Guardian proposal');
-      [votes, readyAt] = abi.decode(['uint256', 'uint256'], await read(recovery, 'status', [proposal]));
+      const [expected, status] = await Promise.all([
+        read(recovery, 'proposalId', args(details)),
+        read(recovery, 'status', [proposal]),
+      ]);
+      if (expected !== proposal) throw Error('Mismatched Guardian proposal');
+      [votes, readyAt] = abi.decode(['uint256', 'uint256'], status);
     }
     const canonical = await request('eth_getBlockByNumber', [head.number, false]);
     if (canonical?.hash !== state.blockHash || canonical.number !== head.number)
@@ -301,10 +312,9 @@ export function pairGuardianRecovery(request, pins, options) {
     guardianClient,
     recovery,
     recoveryHash,
-    inspect(input) {
-      if (input === undefined) return inspect();
-      const details = guardianRecoveryDetails(input);
-      return inspect(guardianProposal(5757n, recovery, account, details), details);
+    inspect(input, view) {
+      const details = input === undefined ? undefined : guardianRecoveryDetails(input);
+      return inspect(details && guardianProposal(5757n, recovery, account, details), details, view);
     },
     prepare,
   });

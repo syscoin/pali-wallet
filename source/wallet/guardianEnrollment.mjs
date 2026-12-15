@@ -89,11 +89,12 @@ export async function guardianEnrollment(client, options) {
     throw Error('Missing Guardian account identity');
   }
 
-  async function card(role) {
+  async function card(role, accept) {
     const replacing = role === 'nextApprover';
     const selected = replacing ? replacement : role === 'owner' ? owner : approver;
     if (!selected?.read) throw Error('Select a local Pali account');
     const state = await client.readAccount(address);
+    if (accept && accept(state) !== true) return;
     if (replacing && state.guardian.approvalCommitment === ZeroHash)
       throw Error('No installed spending key to replace');
     const keys = replacing ? await pair(selected) : await installed(state, role);

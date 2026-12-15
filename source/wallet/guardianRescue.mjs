@@ -63,6 +63,7 @@ function handoffHash(summary, kind, state) {
   const dual = g.approvalCommitment !== ZeroHash;
   const active = proposal === c?.proposal;
   const allowed = progress && (
+    (kind === 'receive' && !named && dual && (c.proposal === ZeroHash || progress.expired)) ||
     (kind === 'freeze' && !named && !g.freezeUntil && dual) ||
     (kind === 'vote' && named && !active && (c.proposal === ZeroHash || progress.expired)) ||
     (kind === 'retire' && active && progress.retirementOpen) ||
@@ -80,6 +81,10 @@ function handoffHash(summary, kind, state) {
     toBeHex(g.requireSpendingKey ? 1 : 0), toBeHex(g.delay), toBeHex(g.maxSingleFee),
     g.queuedHash, toBeHex(g.readyAt), toBeHex(g.freezeUntil), toBeHex(g.frozen ? 1 : 0),
   ]));
+}
+
+export function replacementState(summary, state) {
+  return keccak256(concat([handoffHash({ ...summary, proposal: ZeroHash }, 'receive', state), toBeHex(state.nonce, 32)]));
 }
 
 export function checkGuardianHandoff(card, state, kind = card.handoff?.kind) {
@@ -151,7 +156,7 @@ export function encodeGuardianHandoff(client, { info, config, details }, kind, s
   return Object.freeze([card(client, info, config, details, { kind, state }).text]);
 }
 
-function decode(client, text, allowHandoff) {
+export function readRescueCard(client, text, allowHandoff) {
   if (typeof text !== 'string' || text.length > 920) invalid();
   const [, type, part] = /^PG1:(rescue|handoff):[0-9a-f]{64}:1\/1:([A-Za-z0-9+/]+={0,2})$/.exec(text) ?? [];
   if (!part || part.length > 832 || part.length % 4) invalid();
@@ -225,7 +230,7 @@ export function currentGuardianCard(client, info, g) {
     return { info };
   }
   const config = { guardian: g.singleGuardian, delay: g.recoveryDelay, window: g.recoveryWindow };
-  const result = decode(client, card(client, info, config).text);
+  const result = readRescueCard(client, card(client, info, config).text);
   if (result.summary.recovery !== g.recovery) invalid();
   return result;
 }
@@ -278,7 +283,7 @@ export function createGuardianRescueReader(client, current, done, allowHandoff =
       checking = true;
       try {
         if (current() !== true) invalid();
-        const result = await decode(client, text, allowHandoff);
+        const result = await readRescueCard(client, text, allowHandoff);
         if (!closed && result.handoff) {
           if (current() !== true) invalid();
           checkGuardianHandoff(result, await client.readAccount(result.info.address));
@@ -296,23 +301,14 @@ export function createGuardianRescueReader(client, current, done, allowHandoff =
   };
 }
 
-async function commitments(account, newRotation, approvalRotation) {
-  let first;
-  const key = async (role, rotation) => {
-    const opening = await account.guardianOpening(role, 0n, rotation);
-    const publicKey = hexlify(opening.publicKey);
-    const salt = hexlify(opening.salt);
-    if (BigInt(publicKey) === 0n || first?.publicKey === publicKey || first?.salt === salt) invalid();
-    first = { publicKey, salt };
-    return ownerCommitment(chainId, rotation, salt, publicKey);
-  };
-  return {
-    nextCommitment: await key('owner', newRotation),
-    nextApproval: approvalRotation ? await key('approver', approvalRotation) : ZeroHash,
-  };
+async function receivingKey(account, role, rotation, owner) {
+  const key = await account.guardianOpening(role, 0n, rotation);
+  const publicKey = hexlify(key.publicKey), salt = hexlify(key.salt);
+  if (!BigInt(publicKey) || owner?.publicKey === publicKey || owner?.salt === salt) invalid();
+  return { publicKey, salt, commitment: ownerCommitment(chainId, rotation, salt, publicKey) };
 }
 
-export async function prepareGuardianRescue(pair, account) {
+export async function prepareGuardianRescue(pair, account, approver = account) {
   const { state, installed, epoch } = await pair.inspect();
   if (!installed) throw Error('Guardian recovery is not installed');
   // Skip the intermediate successor consumed by an atomic spending-key approval.
@@ -320,7 +316,9 @@ export async function prepareGuardianRescue(pair, account) {
   const approvalRotation =
     state.guardian.approvalCommitment === ZeroHash ? 0n : state.guardian.approvalRotation + 2n;
   if (newRotation >= limit || approvalRotation >= limit) invalid();
-  const keys = await commitments(account, newRotation, approvalRotation);
+  const owner = await receivingKey(account, 'owner', newRotation);
+  const nextApproval = approvalRotation
+    ? (await receivingKey(approver, 'approver', approvalRotation, owner)).commitment : ZeroHash;
   const fresh = await pair.inspect();
   if (
     !fresh.installed ||
@@ -331,11 +329,19 @@ export async function prepareGuardianRescue(pair, account) {
     fresh.state.guardian.approvalCommitment !== state.guardian.approvalCommitment
   )
     throw Error('Guardian recovery changed during preparation');
-  return replacement({ ...keys, newRotation, approvalRotation, epoch, salt: hexlify(randomBytes(32)) });
+  return replacement({ nextCommitment: owner.commitment, nextApproval, newRotation, approvalRotation, epoch, salt: hexlify(randomBytes(32)) });
 }
 
-export async function matchesGuardianRescue(details, account) {
+export async function receivingOwner(details, account) {
+  const owner = await receivingKey(account, 'owner', details.newRotation);
+  if (owner.commitment === details.nextCommitment) return owner;
+}
+
+export async function matchesGuardianRescue(details, account, approver = account, knownOwner) {
   const d = replacement(details);
-  const keys = await commitments(account, d.newRotation, d.approvalRotation);
-  return keys.nextCommitment === d.nextCommitment && keys.nextApproval === d.nextApproval;
+  const owner = knownOwner ?? await receivingOwner(d, account);
+  if (owner?.commitment !== d.nextCommitment) return false;
+  if (!d.approvalRotation) return true;
+  const key = await receivingKey(approver, 'approver', d.approvalRotation, owner);
+  return key.commitment === d.nextApproval;
 }
