@@ -2646,8 +2646,18 @@ export function createKeyringRuntimeFactory(
                       }
                       const nextIndex = (Math.floor(Math.max(issued.receive, issued.change) / 20) + 1) * 20;
                       if (nextIndex < 0x80000000) {
-                        const extra = await keyring.deriveP2MRPaymentWindow({ receiveStart: nextIndex, changeStart: nextIndex, count: Math.min(20,0x80000000-nextIndex) });
-                        pages.add(extra.descriptor);
+                        const count = Math.min(20, 0x80000000 - nextIndex);
+                        // Discovery or an earlier refresh may already have covered both branches.
+                        const cached = paymentNetwork !== 'regtest' && previous.paymentProfile === 'p2mr-hd-v1' && [...pages].some(descriptor => {
+                          const { receive, change } = parsePaymentWindow(descriptor, network.genesisHash, network.addressNetwork.bech32);
+                          return receive[0]?.index === nextIndex && change[0]?.index === nextIndex &&
+                            receive.length === count && change.length === count;
+                        });
+                        if (cached) await read.assertP2MRPaymentActive(network.genesisHash);
+                        else {
+                          const extra = await keyring.deriveP2MRPaymentWindow({ receiveStart: nextIndex, changeStart: nextIndex, count });
+                          pages.add(extra.descriptor);
+                        }
                       }
                       guard(); committing = true;
                       return catalogue.mutate(expectedRevision, { kind: 'refresh-payment', id: request.id,
@@ -6304,18 +6314,20 @@ export function createKeyringRuntimeFactory(
                 const journal = utxoRecords.addressDiscovery({keyring: transactionRecordKeyring(keyring, guard), assertCurrent: guard},
                   {chainId: network.chainId, slip44: network.slip44, genesisHash: network.genesisHash, account: {id:index, type, xpub}});
                 const found = await keyring.discoverP2MRPaymentAccount({...owned, ...journal});
-                const session = await openUtxoReadSession(network, { fetch: dependencies.utxoFetch, timeoutMs: 12000 },
+                const watch = paymentNetwork !== 'regtest' && dependencies.paymentWatchStore
+                  ? paymentSuccessorWatch(dependencies.paymentWatchStore, network.genesisHash, xpub, network.addressNetwork.bech32)
+                  : undefined;
+                const fetch = watch ? exactUtxoResponseFetch(dependencies.utxoFetch) : dependencies.utxoFetch;
+                const session = await openUtxoReadSession(network, { fetch, timeoutMs: 12000 },
                   controller.signal, true, 2 * 1024 * 1024, 128 * 1024, guard);
                 try {
                   const balance = await readPaymentWindowBalance(found.windows.map(page => page.descriptor),
-                    page => session.read('/api/v2/xpub/' + encodeURIComponent(page) + '?details=txids&page=1&pageSize=100'), guard, paymentNetwork);
-                  if (paymentNetwork !== 'regtest' && dependencies.paymentWatchStore) {
-                    const watch = paymentSuccessorWatch(dependencies.paymentWatchStore,network.genesisHash,xpub,network.addressNetwork.bech32);
-                    await owned.discoverCompactOutputs((hex,vout) => watch.lookup(hex,vout,guard),guard);
-                    const extra = owned.successorBalance();
-                    balance.confirmedUnits = (BigInt(balance.confirmedUnits) + BigInt(extra.confirmedUnits)).toString();
-                    balance.pendingDeltaUnits = (BigInt(balance.pendingDeltaUnits) + BigInt(extra.pendingDeltaUnits)).toString();
-                  }
+                    page => session.read('/api/v2/xpub/' + encodeURIComponent(page) + '?details=txids&page=1&pageSize=100'), guard, paymentNetwork,
+                    watch && (async visit => {
+                      // Keep the sampled session's response budget and anchor for every balance page.
+                      await owned.discoverCompactOutputs((hex, vout) => watch.lookup(hex, vout, guard), guard, page => visit(page));
+                      return owned.successorBalance();
+                    }));
                   await session.verifyAnchor(); guard();
                   reconcilePublicUtxo(network, { id: index, type, xpub }, assertScope);
                   return { networkId: network.id, kind: 'utxo' as const, chainId: network.chainId, genesisHash: network.genesisHash,

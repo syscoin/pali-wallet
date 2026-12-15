@@ -1607,10 +1607,12 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   let interruptAfterSign = false;
   let interruptedBytes = 0;
   let refuseNextReplacementWitness = false;
+  let workerCalls = 0;
   let active = false;
   let rows: {path: string; address: string; value: string; vout: number; confirmations: number; txid: string}[] = [];
   let external: InstanceType<typeof bitcoin.Transaction> | undefined;
   let initial = '', previous: InstanceType<typeof bitcoin.Transaction> | undefined;
+  const windowReads: string[] = [];
   let signed: InstanceType<typeof bitcoin.Transaction> | undefined;
   const fetcher: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
@@ -1623,6 +1625,7 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
         shrincsPaymentActive: active, paymentSignatureSuite: 'shrincs-sha256-v1'} } };
     else if (method === 'block-index') body = {blockHash: id === '0' ? network.genesisHash : id === '122' ? canonicalHash : indexedTip};
     else if ((method === 'xpub' || method === 'address') && url.searchParams.get('details') === 'txids') {
+      if (method === 'xpub' && url.searchParams.get('page') === '1') windowReads.push(id);
       const txids = id === initial ? [...(change ? [change.getId()] : []), ...(previous ? [previous.getId()] : [])] :
         id === changeAddress && change ? [change.getId(), ...(refund ? [refund.getId()] : [])] : [];
       body = { address: id, balance: id === initial ? String(rows.length * 100000) : '0', unconfirmedBalance: '0',
@@ -1653,6 +1656,7 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
     const storage = await SqliteWalletStorage.open(nodeConnection(file).connection, digest, INSTALLATION, true);
     const factory = createKeyringRuntimeFactory({credentialPort, compactPaymentStore, paymentWatchStore, async runSentryCrypto<T extends SentryCryptoResult>(job: SentryCryptoJob, guard: () => void) {
       guard();
+      workerCalls++;
       const result = await executePaymentWorker<T>(job);
       guard();
       if (refuseNextReplacementWitness && job.type === 'verifyRegtestShrincsPayment') {
@@ -1691,6 +1695,11 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   assert(address.startsWith(network.addressNetwork.bech32 + '1z'));
   await owner.dispose(); owner=open(); await owner.initialize(); await owner.unlock();
   assert.equal(owner.getSnapshot().account!.address,address);
+  const activationCalls = workerCalls;
+  assert(activationCalls > 0);
+  await activate();
+  assert.equal(workerCalls, activationCalls, 'refresh must reuse the full approved lookahead after reopen');
+  assert.equal(owner.getSnapshot().account!.address,address);
   const connection = await runtime.openConnectionHost();
   const account = connection.context().accounts.find(a => a.id === accountId)!;
   initial=account.xpub!;
@@ -1700,7 +1709,10 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   for(const child of [page.receive[0]!,page.change[0]!]) previous.addOutput(bitcoin.address.toOutputScript(child.address,network.addressNetwork),100000n);
   rows=[page.receive[0]!,page.change[0]!].map((child,i)=>({txid:previous!.getId(),vout:i,value:'100000',address:child.address,path:'p2mr/'+i+'/0',confirmations:10}));
   const signal=new AbortController().signal;
+  windowReads.length = 0;
   const balance=await runtime.readUtxoBalance!(network.id,address,signal);
+  assert(windowReads.includes(initial));
+  assert.equal(windowReads.length, new Set(windowReads).size);
   assert.equal(balance.confirmedUnits,'200000');
 
   await t.test('a dapp can fund from the approved anchor without receiving the payment window', async () => {

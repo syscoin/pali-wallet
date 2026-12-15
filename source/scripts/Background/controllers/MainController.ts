@@ -125,6 +125,7 @@ import {
 } from '../../../shared/nativeCoinQuotes';
 import { snapshotNftTransferIntent } from '../../../shared/nftTransfer';
 import {
+  type ReadPaymentBalanceWindow,
   ownsCachedPaymentScript,
   requiredPaymentWatchRange,
   scopedPublicShrincsGenesis,
@@ -581,7 +582,6 @@ import {
   captureGenericEvmFeeDispatch,
   consumeGenericEvmFeeReview,
   issueGenericEvmFeeReview,
-  readSettingsEvmFeeNonce,
   consumeNativeEvmFeeReview,
   discardNativeEvmFeeReview,
   issueNativeEvmFeeReview,
@@ -1411,8 +1411,6 @@ class MainController {
           saveOptions
         ),
       reviewSettingsEvmFee: (...args) => this.reviewSettingsEvmFee(...args),
-      readSettingsEvmFeeNonce: (id, contractId) =>
-        readSettingsEvmFeeNonce(this, id, contractId),
       sendAndSaveTransaction: (tx, targetAccount, options) =>
         this.sendAndSaveTransaction(tx, targetAccount, options),
     });
@@ -12908,15 +12906,17 @@ class MainController {
                   assertCurrent,
                   identityContext: String(this.walletSessionGeneration),
                   utxoPaymentNetwork: p2mrPaymentNetwork(activeNetwork),
-                  readCompactBalance: () =>
-                    this.readCompactPaymentBalance(
+                  readCompactBalance: (readWindow) =>
+                    this.readCompactPayment(
                       store.getState().vault.accounts[activeAccount.type][
                         activeAccount.id
                       ],
                       activeAccount.type,
                       activeNetwork,
                       lifetime.signal,
-                      assertCurrent
+                      assertCurrent,
+                      (read) => read.successorBalance(),
+                      readWindow
                     ),
                 }
               );
@@ -14939,30 +14939,14 @@ class MainController {
     );
   }
 
-  private readCompactPaymentBalance(
-    account: IKeyringAccountState,
-    type: KeyringAccountType,
-    network: INetwork,
-    signal: AbortSignal,
-    check: () => void
-  ) {
-    return this.readCompactPayment(
-      account,
-      type,
-      network,
-      signal,
-      check,
-      (read) => read.successorBalance()
-    );
-  }
-
   private readCompactPayment<T>(
     account: IKeyringAccountState,
     type: KeyringAccountType,
     network: INetwork,
     signal: AbortSignal | undefined,
     check: () => void,
-    project: (read: ReturnType<typeof createOwnedUtxoBlockbookRead>) => T
+    project: (read: ReturnType<typeof createOwnedUtxoBlockbookRead>) => T,
+    readWindow?: ReadPaymentBalanceWindow
   ) {
     return this.withOwnedUtxoRead(
       {
@@ -14976,11 +14960,16 @@ class MainController {
       async (read) => {
         for (const descriptor of account.paymentWatchPages ?? [])
           read.authorizeP2MRWatchPage(descriptor);
-        await this.getActiveKeyring().discoverPaymentSuccessorOutputs(read, {
-          id: account.id,
-          type,
-          expectedXpub: account.xpub,
-        });
+        await this.getActiveKeyring().discoverPaymentSuccessorOutputs(
+          readWindow
+            ? {
+                ...read,
+                discoverCompactOutputs: (derive, guard) =>
+                  read.discoverCompactOutputs(derive, guard, readWindow),
+              }
+            : read,
+          { id: account.id, type, expectedXpub: account.xpub }
+        );
         check();
         return project(read);
       },
@@ -17218,13 +17207,15 @@ class MainController {
           assertCurrent: assertReadCurrent,
           identityContext: String(this.walletSessionGeneration),
           utxoPaymentNetwork: p2mrPaymentNetwork(activeNetwork),
-          readCompactBalance: () =>
-            this.readCompactPaymentBalance(
+          readCompactBalance: (readWindow) =>
+            this.readCompactPayment(
               storedAccount,
               resolvedType,
               activeNetwork,
               signal,
-              assertReadCurrent
+              assertReadCurrent,
+              (read) => read.successorBalance(),
+              readWindow
             ),
         }
       )

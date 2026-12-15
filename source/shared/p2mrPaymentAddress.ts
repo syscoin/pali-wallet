@@ -149,20 +149,32 @@ export function ownsCachedPaymentScript(
   );
 }
 
+export type ReadPaymentBalanceWindow = (
+  descriptor: string,
+  load?: () => Promise<unknown>
+) => Promise<unknown>;
+
+export type ReadCompactBalance = (window: ReadPaymentBalanceWindow) => Promise<{
+  confirmedUnits: string;
+  pendingDeltaUnits: string;
+}>;
+
 /** The native balance is the sum over disjoint receive and change scripts under the selected account. */
 export async function readPaymentWindowBalance(
   descriptors: readonly string[],
   read: (descriptor: string) => Promise<unknown>,
   check: () => void,
-  network: PaymentNetwork
+  network: PaymentNetwork,
+  readCompact?: ReadCompactBalance
 ) {
+  const remaining = new Set(descriptors);
   const pending = new Set<string>(),
     roots = new Set<string>();
   let confirmedUnits = BigInt(0),
     pendingDeltaUnits = BigInt(0);
-  for (const descriptor of new Set(descriptors)) {
+  const { genesisHash, encoding } = p2mrPaymentParameters(network);
+  for (const descriptor of remaining) {
     check();
-    const { genesisHash, encoding } = p2mrPaymentParameters(network);
     const window = parsePaymentWindow(
       descriptor,
       genesisHash,
@@ -173,7 +185,14 @@ export async function readPaymentWindowBalance(
         throw new Error('Overlapping HD payment windows');
       roots.add(child.root);
     }
-    const value = await read(descriptor);
+  }
+  // Discovery reads the same page after checking the indexed tip. Count it once
+  // and fetch only windows skipped by a resumed scan or the scan's page limit.
+  const visit: ReadPaymentBalanceWindow = async (descriptor, load) => {
+    check();
+    if (!remaining.delete(descriptor))
+      throw new Error('Unexpected HD payment window');
+    const value = await (load ? load() : read(descriptor));
     check();
     const summary = value as {
       address?: string;
@@ -205,7 +224,16 @@ export async function readPaymentWindowBalance(
     }
     confirmedUnits += BigInt(summary.balance);
     pendingDeltaUnits += BigInt(summary.unconfirmedBalance);
+    return value;
+  };
+  if (readCompact) {
+    check();
+    const extra = await readCompact(visit);
+    check();
+    confirmedUnits += BigInt(extra.confirmedUnits);
+    pendingDeltaUnits += BigInt(extra.pendingDeltaUnits);
   }
+  for (const descriptor of remaining) await visit(descriptor);
   return {
     confirmedUnits: confirmedUnits.toString(),
     pendingDeltaUnits: pendingDeltaUnits.toString(),

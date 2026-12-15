@@ -75,7 +75,6 @@ import {
 import {
   aggregateContractCalls,
   AggregateCallResult,
-  clearMulticall3AddressCache,
   getGuardianRecoveryDigestContext,
   getPaliErc7739PersonalSignHash,
   SmartAccountGuardianRecoveryDigestContext,
@@ -99,10 +98,6 @@ import {
   SmartAccountUserOpGasEstimate,
 } from 'utils/smartAccount';
 import { assertSmartAccountSpendability } from 'utils/smartAccount/assetSpendability';
-import {
-  getPaliInfrastructureContracts,
-  type PaliInfrastructureContractId,
-} from 'utils/smartAccount/deployment';
 import { readSmartAccountDeploymentState } from 'utils/smartAccount/deploymentState';
 import {
   snapshotSmartAccountExpectedErc20Transfers,
@@ -144,11 +139,7 @@ import {
   type GuardianRecoveryObservation,
 } from 'utils/smartAccount/guardianStatus';
 import { guardianStatusProvider } from 'utils/smartAccount/guardianStatusProvider';
-import {
-  buildInfrastructureDeploymentCommand,
-  settleInfrastructurePending,
-  validInfrastructureReceipt,
-} from 'utils/smartAccount/infrastructureActions';
+import { settleInfrastructurePending } from 'utils/smartAccount/infrastructureActions';
 import {
   assertSmartAccountInfrastructureReady,
   createSmartAccountInfrastructureReader,
@@ -186,7 +177,6 @@ import {
   infrastructurePendingIdentity,
   InfrastructureJournalEntry,
   readInfrastructureJournal,
-  writeInfrastructureJournal,
   clearInfrastructureJournal,
 } from './infrastructureJournal';
 import type { SmartAccountControllerAuthority } from '../../../../shared/smartAccountControllerAuthority';
@@ -220,7 +210,6 @@ export interface ISmartAccountControllerDependencies {
   ) => Promise<boolean>;
   getWalletSessionGeneration?: () => number;
   getWalletStateGeneration: () => number;
-  readSettingsEvmFeeNonce(id: string, contractId: string): number;
   reconcileMinedTransaction(
     hash: string,
     chainId: number,
@@ -257,7 +246,6 @@ export interface ISmartAccountControllerDependencies {
       clearNavigation?: boolean;
       confirmFee?: SmartAccountControllerAuthority['confirmFee'];
       genericReviewId?: string;
-      onBroadcast?: (response: IEvmTransactionResponse) => Promise<void>;
       persist?: boolean;
       skipRapidPolling?: boolean;
       transactionAccounts?: Array<{ id: number; type: PaliKeyringAccountType }>;
@@ -310,14 +298,6 @@ type SettingsEvmFeeReview = ReturnType<
   typeof import('../nativeEvmFeeReviews').issueGenericEvmFeeReview
 >;
 
-type InfrastructureDeploymentResult = {
-  contractName?: string;
-  deployed: PaliInfrastructureContractId[];
-  feeReview?: SettingsEvmFeeReview;
-  pending?: InfrastructurePending;
-  skipped: PaliInfrastructureContractId[];
-};
-
 type SmartAccountInfrastructureStatus =
   SmartAccountInfrastructureObservation & {
     pending?: InfrastructurePending;
@@ -337,13 +317,8 @@ const HYDRATED_METADATA_TTL_MS = 30_000;
 const PROVIDER_UNAVAILABLE_ERROR = 'Web3 provider not available';
 const INFRASTRUCTURE_TIMEOUT_ERROR =
   'Infrastructure RPC timed out. Refresh status before retrying.';
-const INFRASTRUCTURE_CODE_ERROR =
-  'Invalid infrastructure code response. Refresh status before deploying.';
-const DEPLOYMENT_RECEIPT_ERROR =
-  'Invalid deployment receipt. Refresh status before retrying.';
 const RECOVERY_MANAGEMENT_ADDRESS_ERROR =
   'A wallet management address is required for smart-account recovery lookup';
-const DEPLOYMENT_NONCE_ERROR = 'Invalid deployment nonce response';
 const GUARDIAN_POLICY_ERROR =
   'Guardian policy editing is handled by module templates';
 
@@ -394,10 +369,6 @@ class SmartAccountController {
       snapshot: ReturnType<SmartAccountController['infrastructureContext']>;
       userOperation?: SmartAccountPackedUserOperation;
     }
-  >();
-  private readonly infrastructureDeployments = new Map<
-    number,
-    { contextKey: string; operation: Promise<InfrastructureDeploymentResult> }
   >();
   private readonly pendingInfrastructure = new Map<
     number,
@@ -1155,287 +1126,6 @@ class SmartAccountController {
   ): Promise<SmartAccountInfrastructureStatus> {
     assertCurrent();
     return this.readInfrastructureStatus(context, assertCurrent, forceRefresh);
-  }
-
-  public deploySmartAccountInfrastructure(
-    params: { feeReviewId?: string } = {}
-  ): Promise<InfrastructureDeploymentResult> {
-    const context = this.infrastructureContext();
-    const existing = this.infrastructureDeployments.get(context.chainId);
-    if (existing) {
-      if (existing.contextKey === context.key) return existing.operation;
-      return Promise.reject(
-        new Error(
-          'Another infrastructure deployment is pending on this network.'
-        )
-      );
-    }
-    const operation = this.deployInfrastructureForContext(
-      context,
-      params.feeReviewId
-    ).finally(() => {
-      if (
-        this.infrastructureDeployments.get(context.chainId)?.operation ===
-        operation
-      )
-        this.infrastructureDeployments.delete(context.chainId);
-    });
-    this.infrastructureDeployments.set(context.chainId, {
-      contextKey: context.key,
-      operation,
-    });
-    return operation;
-  }
-
-  private async deployInfrastructureForContext(
-    context: ReturnType<SmartAccountController['infrastructureContext']>,
-    feeReviewId?: string
-  ): Promise<InfrastructureDeploymentResult> {
-    const deployed: PaliInfrastructureContractId[] = [];
-    const skipped: PaliInfrastructureContractId[] = [];
-    const assertCurrent = () => this.assertInfrastructureContext(context);
-    const status = await this.readInfrastructureStatus(context, assertCurrent);
-    assertCurrent();
-    if (status.pending) return { deployed, skipped, pending: status.pending };
-    if (!status.create2Deployer.deployed)
-      throw new Error(
-        'Cannot deploy Pali smart account infrastructure because this network is missing the canonical CREATE2 deployer.'
-      );
-    if (!context.address)
-      throw new Error('Deployment gas payer is unavailable');
-    let nextNonce = 0;
-    for (const contract of getPaliInfrastructureContracts(context.chainId)) {
-      this.assertInfrastructureContext(context);
-      const code = await this.infrastructureDeadline(
-        context.provider.send('eth_getCode', [contract.address, 'latest'])
-      );
-      this.assertInfrastructureContext(context);
-      if (typeof code !== 'string' || !/^0x(?:[0-9a-fA-F]{2})*$/.test(code))
-        throw new Error(INFRASTRUCTURE_CODE_ERROR);
-      if (code !== '0x') {
-        skipped.push(contract.id);
-        continue;
-      }
-      if (contract.externallyDeployed || !contract.deployCalldata)
-        throw new Error(
-          `${contract.displayName} must be deployed by the zkSYS launch flow before Pali smart account infrastructure can be deployed.`
-        );
-      const pendingNonce = await this.infrastructureDeadline(
-        context.provider.send('eth_getTransactionCount', [
-          context.address,
-          'pending',
-        ])
-      );
-      this.assertInfrastructureContext(context);
-      if (
-        typeof pendingNonce !== 'string' ||
-        !/^0x(?:0|[1-9a-fA-F][0-9a-fA-F]*)$/.test(pendingNonce)
-      )
-        throw new Error(DEPLOYMENT_NONCE_ERROR);
-      const parsedNonce = Number(pendingNonce);
-      if (!Number.isSafeInteger(parsedNonce) || parsedNonce < 0)
-        throw new Error(DEPLOYMENT_NONCE_ERROR);
-      const nonce =
-        feeReviewId === undefined
-          ? Math.max(nextNonce, parsedNonce)
-          : this.deps.readSettingsEvmFeeNonce(feeReviewId, contract.id);
-      const command = buildInfrastructureDeploymentCommand({
-        contract,
-        chainId: context.chainId,
-        from: context.address,
-        nonce,
-      });
-      const metadata = {
-        smartAccountInfrastructureDeployment: true,
-        smartAccountInfrastructureId: contract.id,
-        smartAccountInfrastructureRpcUrl: context.url,
-      };
-      if (feeReviewId === undefined) {
-        const feeReview = await this.deps.reviewSettingsEvmFee(
-          command,
-          context.account,
-          metadata,
-          {
-            clearNavigation: false,
-            persist: true,
-            assertBeforeSign: assertCurrent,
-            assertCurrentContext: assertCurrent,
-          }
-        );
-        assertCurrent();
-        return {
-          deployed,
-          skipped,
-          feeReview,
-          contractName: contract.displayName,
-        };
-      }
-      const reservation: InfrastructurePending = {
-        contractId: contract.id,
-        attemptId: randomBytes32Hex(),
-        payerAddress: context.address,
-        rpcUrl: context.url,
-        // Hardware paths currently choose their own nonce. Trust theirs only
-        // once an acknowledged response supplies it.
-        nonce: [
-          PaliKeyringAccountType.HDAccount,
-          PaliKeyringAccountType.Imported,
-        ].includes(context.account.type)
-          ? nonce
-          : undefined,
-      };
-      const reservationWrite = writeInfrastructureJournal(context, reservation);
-      try {
-        await this.infrastructureDeadline(reservationWrite);
-      } catch (error) {
-        // No sender has been invoked. Storage may finish after its deadline;
-        // release only this unsent attempt once the write actually settles.
-        const clearUnsentAttempt = () =>
-          clearInfrastructureJournal(context, reservation, null);
-        void reservationWrite
-          .then(clearUnsentAttempt, clearUnsentAttempt)
-          .catch(() => undefined);
-        throw error;
-      }
-      this.pendingInfrastructure.set(context.chainId, reservation);
-      let response: IEvmTransactionResponse;
-      try {
-        this.assertInfrastructureContext(context);
-        response = await this.deps.sendAndSaveEthTransaction(
-          command,
-          false,
-          context.account,
-          metadata,
-          {
-            clearNavigation: false,
-            persist: true,
-            genericReviewId: feeReviewId,
-            assertBeforeSign: () => this.assertInfrastructureContext(context),
-            assertCurrentContext: () =>
-              this.assertInfrastructureContext(context),
-            onBroadcast: async (broadcast) => {
-              const pending = {
-                ...reservation,
-                transactionHash: broadcast.hash,
-                nonce:
-                  Number.isSafeInteger(broadcast.nonce) && broadcast.nonce >= 0
-                    ? broadcast.nonce
-                    : reservation.nonce,
-              };
-              this.pendingInfrastructure.set(context.chainId, pending);
-              await this.infrastructureDeadline(
-                writeInfrastructureJournal(context, pending)
-              );
-            },
-          }
-        );
-      } catch (error) {
-        const hash = (error as any)?.transactionHash;
-        if (hash) {
-          const acknowledged = this.pendingInfrastructure.get(context.chainId);
-          const pending = {
-            ...reservation,
-            ...(infrastructurePendingIdentity(acknowledged) ===
-            reservation.attemptId
-              ? acknowledged
-              : {}),
-            transactionHash: hash,
-          };
-          const acknowledgedNonce = (error as any)?.transactionNonce;
-          if (Number.isSafeInteger(acknowledgedNonce) && acknowledgedNonce >= 0)
-            pending.nonce = acknowledgedNonce;
-          this.pendingInfrastructure.set(context.chainId, pending);
-          // The broadcast callback may have failed its first storage write.
-          // Retry this same acknowledged attempt before reporting the error;
-          // permanent storage failure keeps the existing reservation closed.
-          await this.infrastructureDeadline(
-            writeInfrastructureJournal(context, pending)
-          ).catch(() => undefined);
-        }
-        // Definite pre-broadcast rejection is safe to release. Ambiguous
-        // transport failures retain the reservation across worker restarts.
-        const transactionNotBroadcast = (error as any)?.transactionNotBroadcast;
-        if (
-          !hash &&
-          (transactionNotBroadcast === true ||
-            (transactionNotBroadcast === undefined &&
-              ((error as any)?.code === 'ACTION_REJECTED' ||
-                (error as any)?.code === 4001 ||
-                // Keyring hardware signers use this error only when signing
-                // fails, before their provider.sendTransaction call.
-                ([
-                  PaliKeyringAccountType.Trezor,
-                  PaliKeyringAccountType.Ledger,
-                ].includes(context.account.type) &&
-                  /^Transaction Signature Failed\. Error: /.test(
-                    (error as Error)?.message || ''
-                  )) ||
-                /insufficient funds|user rejected|user denied|denied transaction|rejected by user|wallet context changed|transaction blocked|target account .*not found/i.test(
-                  (error as Error)?.message || ''
-                ))))
-        ) {
-          const releaseRejectedAttempt = clearInfrastructureJournal(
-            context,
-            reservation,
-            null
-          ).then(() => {
-            // A successful clear may arrive after its deadline. Settle the
-            // same unsent in-memory attempt then, without touching a retry.
-            if (
-              infrastructurePendingIdentity(
-                this.pendingInfrastructure.get(context.chainId)
-              ) === reservation.attemptId
-            )
-              this.pendingInfrastructure.delete(context.chainId);
-          });
-          await this.infrastructureDeadline(releaseRejectedAttempt);
-        }
-        throw error;
-      }
-      const pending = {
-        ...reservation,
-        transactionHash: response.hash,
-        nonce:
-          Number.isSafeInteger(response.nonce) && response.nonce >= 0
-            ? response.nonce
-            : reservation.nonce,
-      };
-      this.pendingInfrastructure.set(context.chainId, pending);
-      // One explicit confirmation authorizes one exact deployment envelope.
-      feeReviewId = undefined;
-      nextNonce = nonce + 1;
-      const deadline = Date.now() + 15000;
-      let receipt: any;
-      do {
-        receipt = await this.infrastructureDeadline(
-          context.provider.getTransactionReceipt(response.hash),
-          Math.max(1, Math.min(1800, deadline - Date.now()))
-        ).catch(() => null);
-        if (receipt && !validInfrastructureReceipt(receipt, response.hash))
-          throw new Error(DEPLOYMENT_RECEIPT_ERROR);
-        if (receipt) break;
-        if (Date.now() >= deadline) return { deployed, skipped, pending };
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-      } while (true);
-      await this.infrastructureDeadline(
-        clearInfrastructureJournal(context, pending, null)
-      );
-      if (
-        infrastructurePendingIdentity(
-          this.pendingInfrastructure.get(context.chainId)
-        ) === infrastructurePendingIdentity(pending)
-      )
-        this.pendingInfrastructure.delete(context.chainId);
-      if (Number(receipt.status) !== 1)
-        throw new Error(
-          `${contract.displayName} deployment failed. Refresh status before retrying.`
-        );
-      deployed.push(contract.id);
-      if (contract.id === 'multicall3')
-        clearMulticall3AddressCache(context.chainId);
-    }
-    await this.readInfrastructureStatus(context, assertCurrent);
-    return { deployed, skipped };
   }
 
   private deriveSmartAccountDescriptor(

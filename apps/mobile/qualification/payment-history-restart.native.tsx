@@ -5,6 +5,7 @@ import * as SecureStore from 'expo-secure-store';
 import React, { useEffect, useState } from 'react';
 import { Platform, Text } from 'react-native';
 import { openDatabaseAsync } from 'expo-sqlite';
+import { readNativeExecutionCode, readNativeExecutionTiming } from '../../../source/scripts/sentryCrypto/nativeExecutionDiagnostic.ts';
 import { SqliteWalletStorage } from '../src/storage/sqlite.ts';
 import { requireSqlCipher } from '../src/storage/sqlCipher.ts';
 import { assertQualificationBuild } from './launch-parameters.ts';
@@ -31,7 +32,11 @@ async function run(update: (text: string) => void) {
     update('complete');
     return;
   }
-  const store = (stage: string) => {
+  const started = Date.now();
+  let stage = 'launch', completedJobs = 0;
+  let workerFailure: object | undefined;
+  const store = (value: string) => {
+    stage = value;
     update(stage);
     void FileSystem.writeAsStringAsync(path + 'stage.txt', stage);
   };
@@ -120,7 +125,16 @@ async function run(update: (text: string) => void) {
       (fetch) => {
         const worker = createNativeSentryCryptoExecutor();
         const execute = async <T extends SentryCryptoResult>(job: SentryCryptoJob, guard: () => void) => {
-          const result = await worker<T>(job, guard);
+          // Custody intentionally normalizes failures. Retain only fixed diagnostics from the isolated worker.
+          const result = await worker<T>(job, guard).catch((error: unknown) => {
+            workerFailure = {
+              type: job.type,
+              nativeExecutionCode: readNativeExecutionCode(error),
+              nativeExecutionTiming: readNativeExecutionTiming(error),
+            };
+            throw error;
+          });
+          completedJobs++;
           if (job.type === 'signRegtestShrincsPayment' && job.reservedSlot === 0)
             reservedPublicKey = job.expectedPublicKey;
           return result;
@@ -188,12 +202,14 @@ async function run(update: (text: string) => void) {
     update('complete');
   } catch (error) {
     await FileSystem.writeAsStringAsync(
-      path + 'error.json',
+      path + 'error.tmp',
       JSON.stringify({
+        stage, elapsedMs: Date.now() - started, completedJobs, workerFailure,
         message: String(error),
         code: typeof error === 'object' && error && 'code' in error ? error.code : undefined,
       })
     );
+    await FileSystem.moveAsync({ from: path + 'error.tmp', to: path + 'error.json' });
     update('failed');
   }
 }

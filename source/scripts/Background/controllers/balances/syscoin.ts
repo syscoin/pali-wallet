@@ -1,8 +1,6 @@
 import { IKeyringAccountState } from '@sidhujag/sysweb3-keyring';
 
 import { readPaymentWindowBalance } from '../../../../shared/p2mrPaymentAddress';
-// Removed unused import: INetworkType
-
 import { fetchBackendAccountCached } from '../utils/fetchBackendAccountWrapper';
 import { BigNumber } from 'utils/ethersV6Compat';
 import { formatSyscoinValue } from 'utils/formatSyscoinValue';
@@ -34,17 +32,15 @@ const SyscoinBalanceController = (): ISysBalanceController => {
             owner?.signal
           ),
         owner.assertCurrent,
-        owner.utxoPaymentNetwork
-      );
-      const extra =
+        owner.utxoPaymentNetwork,
         currentAccount.paymentKeyDerivation === 'slip27-shrincs-v1'
-          ? await owner.readCompactBalance?.()
-          : undefined;
+          ? owner.readCompactBalance
+          : undefined
+      );
       owner.assertCurrent();
-      const total = BigNumber.from(result.confirmedUnits)
-        .add(result.pendingDeltaUnits)
-        .add(extra?.confirmedUnits ?? 0)
-        .add(extra?.pendingDeltaUnits ?? 0);
+      const total = BigNumber.from(result.confirmedUnits).add(
+        result.pendingDeltaUnits
+      );
       return total.gt(0) ? formatSyscoinValue(total) : '0';
     }
     const requestDetails = 'details=tokenBalances&tokens=used';

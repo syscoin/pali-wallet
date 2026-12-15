@@ -12,6 +12,7 @@ import {
 export type { CompactHistoryCheckpointStore } from './utxoCompactCheckpoint.ts';
 
 import type { UtxoCompactOutput } from './utxoCompactSuccessor.ts';
+import type { ReadPaymentBalanceWindow } from '../shared/p2mrPaymentAddress.ts';
 
 export type VerifiedCompactOutput = UtxoCompactOutput &
   Readonly<{ address: string; origin?: Point; value: string }>;
@@ -606,7 +607,8 @@ export function createCompactDiscovery(
     },
     async discoverCompactOutputs(
       derive: Derive,
-      guard: () => void = assertCurrent
+      guard: () => void = assertCurrent,
+      readBalanceWindow?: ReadPaymentBalanceWindow
     ) {
       const check = () => {
         assertCurrent();
@@ -673,8 +675,8 @@ export function createCompactDiscovery(
         let detailBudget = 32,
           pageBudget = 64;
         complete = false;
-        const paths = new Set(
-          descriptors().map((d) => '/api/v2/xpub/' + encodeURIComponent(d))
+        const windows = new Map(
+          descriptors().map((d) => ['/api/v2/xpub/' + encodeURIComponent(d), d])
         );
         const addresses = new Map(
           Array.from(index.found.values(), (o) => [
@@ -682,12 +684,11 @@ export function createCompactDiscovery(
             o.address,
           ])
         );
-        for (const path of addresses.keys()) paths.add(path);
         // Recheck saved heads after restart or tip advance. Rotate through
         // unfinished paths first so repeated advances cannot starve later pages.
         const unfinished: string[] = [],
           earlier: string[] = [];
-        for (const path of paths) {
+        for (const path of [...windows.keys(), ...addresses.keys()]) {
           (index.savedVisits.has(checkpointHash(path))
             ? earlier
             : unfinished
@@ -710,9 +711,13 @@ export function createCompactDiscovery(
             cursor = index.cursors.get(path) ?? saved;
           while (pageBudget > 0) {
             --pageBudget;
-            const summary = await read(
-              path + '?details=txids&page=' + page + '&pageSize=' + pageSize
-            );
+            const url =
+              path + '?details=txids&page=' + page + '&pageSize=' + pageSize;
+            const window = page === 1 && windows.get(path);
+            const summary =
+              window && readBalanceWindow
+                ? await readBalanceWindow(window, () => read(url))
+                : await read(url);
             check();
             if (
               summary &&
@@ -803,7 +808,6 @@ export function createCompactDiscovery(
                 }
                 if (found) {
                   const path = '/api/v2/address/' + found.address;
-                  paths.add(path);
                   ordered.add(path);
                   addresses.set(path, found.address);
                 }
@@ -829,15 +833,16 @@ export function createCompactDiscovery(
           }
           if (!pageBudget) break;
         }
+        const checkedPaths = Array.from(ordered);
         const passFinished =
           !index.pendingOrigins.size &&
-          Array.from(paths).every((path) => index.checked.has(path));
+          checkedPaths.every((path) => index.checked.has(path));
         complete = passFinished && !index.deferred.size;
         // A cold alert rotation can span several wakes. Saved visits affect
         // retry order only, never ownership or completion of a wallet sweep.
         const alertRotation =
           generation &&
-          Array.from(paths).every(
+          checkedPaths.every(
             (path) =>
               index.checked.has(path) ||
               index.savedVisits.has(checkpointHash(path))

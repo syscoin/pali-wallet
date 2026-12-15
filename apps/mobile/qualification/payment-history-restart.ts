@@ -188,6 +188,7 @@ export async function qualifyPaymentHistoryRestart(
   if (phase === 'first') {
     progress('restore');
     await owner.importPhrase(PUBLIC_PAYMENT_PHRASE);
+    progress('select-network');
     await owner.selectNetwork(
       network.id,
       owner.getSnapshot().revision,
@@ -205,6 +206,7 @@ export async function qualifyPaymentHistoryRestart(
     progress('unlock');
     await owner.unlock();
   }
+  progress('open-account');
   const accountId = owner.getCatalogue()!.active.accountId;
   const account = (await host.runtime().openConnectionHost())
     .context()
