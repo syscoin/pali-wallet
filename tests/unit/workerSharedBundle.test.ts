@@ -27,6 +27,12 @@ test.each(['import-scripts', 'jsonp'])(
       write('node_modules/state/index.js', 'self.state = true;');
       write('node_modules/device/index.js', 'self.device = true');
       write('warm.js', 'self.warm = true');
+      write(
+        'source/state/vault/index.ts',
+        "let count = 0; export const view = () => 'page-' + ++count; export const read = () => 'worker-' + ++count;"
+      );
+      const vault = (action: 'read' | 'view') =>
+        `import { ${action} } from './source/state/vault/index.ts'; self.vault = ${action}();`;
       const use = "self.result = ++require('base').count;";
       const state = "require('state');";
       const core = "require('core');";
@@ -34,6 +40,7 @@ test.each(['import-scripts', 'jsonp'])(
         'background.js',
         use +
           state +
+          vault('read') +
           core +
           (worker
             ? "void import(/* webpackChunkName: 'warm' */ './warm');"
@@ -46,10 +53,15 @@ test.each(['import-scripts', 'jsonp'])(
         'ledger.js',
         pageUse + core + "require('device');"
       );
-      const app = write('app.js', pageUse + state);
-      const external = write('external.js', pageUse + state);
-      const { walletBase, walletState, walletCore, walletPageVendors } =
-        common.optimization.splitChunks.cacheGroups;
+      const app = write('app.js', pageUse + state + vault('view'));
+      const external = write('external.js', pageUse + state + vault('view'));
+      const {
+        walletBase,
+        walletState,
+        vaultReducer,
+        walletCore,
+        walletPageVendors,
+      } = common.optimization.splitChunks.cacheGroups;
       await new Promise<void>((resolve, reject) =>
         webpack(
           {
@@ -67,6 +79,7 @@ test.each(['import-scripts', 'jsonp'])(
                 cacheGroups: {
                   walletBase,
                   walletState,
+                  vaultReducer,
                   walletCore,
                   walletPageVendors,
                 },
@@ -114,6 +127,9 @@ test.each(['import-scripts', 'jsonp'])(
       expect(synchronousResult).toBe(1);
       expect(context.device).toBeUndefined();
       expect(context.state).toBe(true);
+      expect(context.vault).toBe('worker-1');
+      expect(files(walletStateFile)).toContain('worker-');
+      expect(files(walletStateFile)).toContain('page-');
       expect(context.core).toBe(true);
       expect(context.translated).toBeUndefined();
       if (worker) {
@@ -136,6 +152,7 @@ test.each(['import-scripts', 'jsonp'])(
           runInContext(files(file), ordinary);
         expect(ordinary.translated).toBe(true);
         expect(ordinary.state).toBe(true);
+        expect(ordinary.vault).toBe('page-1');
         expect(ordinary.core).toBeUndefined();
         expect(ordinary.result).toBe(1);
         expect(ordinary.device).toBeUndefined();
@@ -149,6 +166,7 @@ test.each(['import-scripts', 'jsonp'])(
       expect(scripts.at(-1)).toBe('js/ledgerHost.bundle.js');
       for (const file of scripts) runInContext(files(file), page);
       expect(page.result).toBe(1);
+      expect(page.vault).toBeUndefined();
       expect(page.translated).toBe(true);
       expect(page.core).toBe(true);
       expect(page.state).toBeUndefined();
