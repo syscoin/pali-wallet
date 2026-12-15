@@ -58,6 +58,21 @@ test('nested non-renderer dependencies keep their own hierarchy, while shared mo
   assert.equal(dispatch(nested, 'crypto', 'web').request, 'crypto');
 });
 
+test('web preview keeps P2MR reads without shipping the native custody worker', () => {
+  const originModulePath = path.join(mobileRoot, 'node_modules/@sidhujag/sysweb3-sentry/dist/p2mr.js');
+  const request = './shrincs-verifier.js';
+  const context = { originModulePath, resolveRequest: () => 'unchanged' };
+  const target = resolve(context, request, 'web');
+  assert.equal(target.filePath, path.join(mobileRoot, 'src/platform/unsupportedSentryCustody.web.js'));
+  const port = appRequire(target.filePath);
+  for (const method of [port.shrincsKeyOrSignature, port.verifyShrincs])
+    assert.throws(method, /Native custody is unavailable on web/);
+  for (const platform of ['ios', 'android'])
+    assert.equal(resolve(context, request, platform), 'unchanged');
+  assert.equal(resolve(context, './bytes.js', 'web'), 'unchanged');
+  assert.equal(resolve({ ...context, originModulePath: path.join(repository, 'other/p2mr.js') }, request, 'web'), 'unchanged');
+});
+
 test('watch fixture retains scoped host aliases and normal non-renderer dependency hierarchy', () => {
   const nested = path.join(repository, 'node_modules/nested-library/index.js');
   const dispatch = (originModulePath: string, name: string) => fixtureResolve({originModulePath,

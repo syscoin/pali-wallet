@@ -7,6 +7,11 @@ const sharedSourceRoot = path.resolve(__dirname, '../../source') + path.sep;
 config.watchFolders = [path.resolve(__dirname, '../..')];
 config.resolver.nodeModulesPaths = [path.resolve(__dirname, 'node_modules')];
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  // The web preview reads P2MR addresses and status. Metro also follows the SDK's unused backup and signing imports.
+  if (platform === 'web' && moduleName === './shrincs-verifier.js' &&
+      context.originModulePath === path.join(mobileRoot, 'node_modules/@sidhujag/sysweb3-sentry/dist/p2mr.js')) {
+    return { type: 'sourceFile', filePath: path.join(mobileRoot, 'src/platform/unsupportedSentryCustody.web.js') };
+  }
   if (platform === 'ios' || platform === 'android') {
     if (moduleName === 'crypto' || moduleName === 'node:crypto') moduleName = 'react-native-quick-crypto';
     if (moduleName === 'buffer' || moduleName === 'node:buffer') moduleName = '@craftzdog/react-native-buffer';

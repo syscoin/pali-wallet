@@ -546,6 +546,29 @@ function durableFixture(scope: string) {
   };
 }
 
+it('reads each verified parent once per discovery, warm refresh and cold replay', async () => {
+  const f = durableFixture('verified-parent'),
+    { tx, output } = transaction(9);
+  f.history.set('/api/v2/xpub/descriptor', [output.txid]);
+  f.detail(tx);
+  f.unspent(output);
+  const derive = jest.fn(async () => output);
+  const path = '/api/v2/utxo/' + output.address;
+  for (const phase of ['initial', 'warm', 'cold']) {
+    if (phase === 'cold') forgetMemory();
+    f.read.mockClear();
+    const read = f.open();
+    expect(await read.discoverCompactOutputs(derive)).toHaveLength(1);
+    expect(read.successorBalance().confirmedUnits).toBe('50');
+    expect(
+      f.read.mock.calls.filter(([url]) => url === '/api/v2/tx/' + output.txid)
+    ).toHaveLength(1);
+    expect(f.read).toHaveBeenCalledWith(path);
+    expect(f.read).toHaveBeenCalledWith(path + '?confirmed=true');
+  }
+  expect(derive).toHaveBeenCalledTimes(2);
+});
+
 it('rotates cold alert paths and revalidates queued change while the tip advances', async () => {
   const f = durableFixture('cold-alert');
   const paths = Array.from({ length: 130 }, (_, i) => 'd' + i);

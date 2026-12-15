@@ -16,6 +16,7 @@ import type { ReadPaymentBalanceWindow } from '../shared/p2mrPaymentAddress.ts';
 
 export type VerifiedCompactOutput = UtxoCompactOutput &
   Readonly<{ address: string; origin?: Point; value: string }>;
+type Parent = { hex: string; tx: Transaction };
 type Proof = Readonly<{ hex: string; vout: number }>;
 type Funding = Proof &
   Readonly<{ confirmations: number; origin?: Proof; txid: string }>;
@@ -278,7 +279,10 @@ export function createCompactDiscovery(
     }
   }
 
-  async function refreshOutputs(check: () => void) {
+  async function refreshOutputs(
+    check: () => void,
+    parents: Map<string, Parent>
+  ) {
     const owned = new Map<string, VerifiedCompactOutput>();
     const outputs: Funding[] = [];
     const addresses = new Map(
@@ -286,7 +290,6 @@ export function createCompactDiscovery(
     );
     // All amounts are taken from the actual funding transaction. The original
     // marker provides the key derivation for a later refund to this address.
-    const parents = new Map<string, { hex: string; tx: Transaction }>();
     const confirmed = new Map<string, bigint>();
     let spendable = BigInt(0);
     for (const [address, source] of addresses) {
@@ -650,6 +653,9 @@ export function createCompactDiscovery(
           }
         }
         index.tip = tip;
+        // The txid commits to the funding outputs. Reuse verified markers only
+        // within this pass and always fetch both live UTXO sets.
+        const parents = new Map<string, Parent>();
         // Saved positive outpoints get no ownership or signing privileges from
         // storage. Recheck the raw transaction and derive under this wallet.
         let replayed = 0;
@@ -670,6 +676,7 @@ export function createCompactDiscovery(
             resetProgress();
             break;
           }
+          parents.set(txid, { tx, hex: detail.hex });
           remember(index.seen, txid);
         }
         let detailBudget = 32,
@@ -807,6 +814,7 @@ export function createCompactDiscovery(
                   continue;
                 }
                 if (found) {
+                  parents.set(txid, { tx, hex: detail.hex });
                   const path = '/api/v2/address/' + found.address;
                   ordered.add(path);
                   addresses.set(path, found.address);
@@ -852,7 +860,7 @@ export function createCompactDiscovery(
           index.checked.clear();
           index.savedVisits.clear();
         }
-        const outputs = await refreshOutputs(check);
+        const outputs = await refreshOutputs(check, parents);
         // A resumed scan can recheck parents and page heads in further
         // slices within the caller's MAX time budget.
         continueSweep =
