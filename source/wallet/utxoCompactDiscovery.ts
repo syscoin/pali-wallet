@@ -658,7 +658,7 @@ export function createCompactDiscovery(
           }
         }
         index.tip = tip;
-        // The txid commits to the funding outputs. Reuse verified markers only
+        // The txid commits to the funding outputs. Reuse verified parents only
         // within this pass and always fetch both live UTXO sets.
         const parents = new Map<string, Parent>();
         // Saved positive outpoints get no ownership or signing privileges from
@@ -685,7 +685,8 @@ export function createCompactDiscovery(
           remember(index.seen, txid);
         }
         let detailBudget = 32,
-          pageBudget = 64;
+          pageBudget = 64,
+          refundHexBudget = 128 * 1024;
         complete = false;
         const windows = new Map(
           descriptors().map((d) => ['/api/v2/xpub/' + encodeURIComponent(d), d])
@@ -824,6 +825,13 @@ export function createCompactDiscovery(
                   ordered.add(path);
                   addresses.set(path, found.address);
                 }
+              } else if (
+                addresses.has(path) &&
+                detail.hex.length <= refundHexBudget
+              ) {
+                // Bound speculative reuse until the live UTXO reads identify refunds.
+                refundHexBudget -= detail.hex.length;
+                parents.set(txid, { tx, hex: detail.hex });
               }
               remember(index.seen, txid);
             }

@@ -500,14 +500,18 @@ it('recovers later refunds to a spent change address, including vout zero and du
     f.read.mock.calls.filter(
       ([path]) => path === '/api/v2/tx/' + original.output.txid
     );
+  const refundReads = () =>
+    f.read.mock.calls.filter(([path]) => path === '/api/v2/tx/' + txid);
   await restored.discoverCompactOutputs(derive);
   expect(restored.paymentSuccessors()).toEqual(reopened.paymentSuccessors());
   expect(restored.paymentSuccessorAddresses()).toEqual([address]);
   expect(originReads()).toHaveLength(1);
+  expect(refundReads()).toHaveLength(1);
   expect(await restored.getPaymentSuccessorOrigin(txid, 2)).toEqual(expected);
   expect(originReads()).toHaveLength(2);
   await restored.discoverCompactOutputs(derive);
   expect(originReads()).toHaveLength(3);
+  expect(refundReads()).toHaveLength(2);
 });
 
 it('checks the origin once whether a refund appears before or after its unspent marker', async () => {
