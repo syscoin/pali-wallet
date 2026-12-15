@@ -5,6 +5,8 @@ const ForkTsCheckerWebpackPlugin = require('fork-ts-checker-webpack-plugin');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
 const MiniCssExtractPlugin = require('mini-css-extract-plugin');
 const NodePolyfillPlugin = require('node-polyfill-webpack-plugin');
+const { createHash } = require('node:crypto');
+const { readFileSync } = require('node:fs');
 const { join, resolve } = require('path');
 const { DefinePlugin, IgnorePlugin, ProvidePlugin } = require('webpack');
 
@@ -169,10 +171,13 @@ module.exports = {
         },
       },
       {
-        // This one SDK module only uses memoize. Other Lodash callers keep their
-        // normal resolution, including any future imports of the full API.
-        test: /[\\/]@metamask[\\/]utils[\\/]dist[\\/]hex\.cjs$/,
-        resolve: { alias: { lodash$: require.resolve('lodash/function') } },
+        // Only the reviewed @metamask/utils 11.11.0 helper uses memoize alone.
+        // A changed caller must retain its own Lodash resolution.
+        test: (file) =>
+          /[\\/]@metamask[\\/]utils[\\/]dist[\\/]hex\.cjs$/.test(file) &&
+          createHash('sha256').update(readFileSync(file)).digest('hex') ===
+            'c2cca8c2325ac441b85ea1bff89cdf51f12db4f6e7dec96a96c3659275c2b03c',
+        resolve: { alias: { lodash$: join(__dirname, 'sdkMemoize.js') } },
       },
       {
         test: [

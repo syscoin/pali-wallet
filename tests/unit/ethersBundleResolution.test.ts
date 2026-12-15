@@ -46,6 +46,7 @@ import axios from 'axios';
 const rpc = require('axios');
 const { getChecksumAddress, isValidChecksumAddress, isValidHexAddress } = require('@metamask/utils');
 export const browser = { axios, rpc, getChecksumAddress, isValidChecksumAddress, isValidHexAddress };
+export const changedHelper = require('./changed/node_modules/@metamask/utils/dist/hex.cjs');
 import * as api from 'ethers';
 const sdk = require('@sidhujag/sysweb3-keyring/cjs/ethers-v6');
 const { CustomJsonRpcProvider } = require('@sidhujag/sysweb3-keyring/cjs/providers');
@@ -146,6 +147,14 @@ describe('ethers public browser bundle resolution', () => {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, `module.exports = require('${request}');`);
     }
+    const changed = path.join(directory, 'changed/node_modules');
+    const hex = path.join(changed, '@metamask/utils/dist/hex.cjs');
+    fs.mkdirSync(path.dirname(hex), { recursive: true });
+    fs.writeFileSync(hex, "module.exports = require('lodash').VERSION;");
+    fs.writeFileSync(
+      path.join(changed, 'lodash.js'),
+      "exports.VERSION = 'local';"
+    );
     const compiler = webpack({
       mode: 'production',
       target: ['web', 'es2020'],
@@ -350,7 +359,13 @@ describe('ethers public browser bundle resolution', () => {
     expect(api.browser.isValidHexAddress(address)).toBe(true);
     expect(api.browser.isValidChecksumAddress(checksum)).toBe(true);
     expect(api.browser.isValidChecksumAddress(address)).toBe(false);
+    expect(resources).toContain(require.resolve('lodash/memoize'));
+    expect(resources).not.toContain(require.resolve('lodash/function'));
     expect(resources).not.toContain(require.resolve('lodash'));
+  });
+
+  it('leaves changed MetaMask helpers on normal Lodash resolution', () => {
+    expect(runtime().api.changedHelper).toBe('local');
   });
 
   it('bundles one ESM implementation for imports and installed SDK CommonJS callers', () => {
