@@ -356,11 +356,25 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/pali-native-android"
           slh_log="$RUNNER_TEMP/pali-native-android/slh-leaf-ownership.log"
-          check_slh() {
+          run_slh() {
             (cd android && ./gradlew :pali-wallet-crypto:testDebugUnitTest \
               --tests expo.modules.paliwalletcrypto.PaliSlhLeafOperationTest \
               --no-daemon --max-workers 2 -PreactNativeArchitectures=arm64-v8a,x86_64 "$@") \
               2>&1 | tee "$slh_log"
+          }
+          check_slh() {
+            run_slh "$@" && return 0
+            # A missing POM may be cached. Refresh once before any task runs.
+            [[ $# == 0 && ! -e "$slh_log.classpath" ]] || return 1
+            grep -Fxq "Error resolving plugin [id: 'com.facebook.react.settings']" "$slh_log" || return 1
+            grep -Fxq "> A problem occurred configuring project ':gradle-plugin'." "$slh_log" || return 1
+            grep -Fq "Could not resolve all artifacts for configuration 'classpath'." "$slh_log" || return 1
+            grep -Fq '> Could not find ' "$slh_log" || return 1
+            grep -Eq '^[[:space:]]+- https://repo\.maven\.apache\.org/maven2/[^ ]+\.pom$' "$slh_log" || return 1
+            if grep -q '^> Task ' "$slh_log"; then return 1; fi
+            mv "$slh_log" "$slh_log.classpath" || return 1
+            sleep 45 || return 1
+            run_slh --refresh-dependencies
           }
           if ! check_slh; then
             grep -Fxq "Plugin [id: 'org.gradle.toolchains.foojay-resolver-convention', version: '1.0.0'] was not found in any of the following sources:" "$slh_log" || exit 1
