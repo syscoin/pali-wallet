@@ -1,5 +1,6 @@
 const { getDefaultConfig } = require('expo/metro-config');
 const path = require('path');
+const isMemoizeOnly = require('../../source/config/isMemoizeOnly');
 
 const config = getDefaultConfig(__dirname);
 const mobileRoot = __dirname;
@@ -18,6 +19,9 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     return { type: 'sourceFile', filePath: path.join(mobileRoot, 'src/platform/unsupportedSentryCustody.web.js') };
   }
   if (platform === 'ios' || platform === 'android') {
+    if (moduleName === 'lodash' && isMemoizeOnly(context.originModulePath)) {
+      return { type: 'sourceFile', filePath: path.join(sharedSourceRoot, 'config/sdkMemoize.js') };
+    }
     if (moduleName === 'crypto' || moduleName === 'node:crypto') moduleName = 'react-native-quick-crypto';
     if (moduleName === 'buffer' || moduleName === 'node:buffer') moduleName = '@craftzdog/react-native-buffer';
     if (moduleName === 'stream' || moduleName === 'node:stream') moduleName = 'readable-stream';

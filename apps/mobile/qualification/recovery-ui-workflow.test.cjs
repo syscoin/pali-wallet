@@ -81,10 +81,13 @@ test('portable recovery output is exercised in the existing CI budget and upload
 });
 
 
-test('both mobile workflows include shared wallet and token discovery code', () => {
+test('both mobile workflows include shared wallet, token discovery and bundler code', () => {
   for (const name of ['mobile.yml', 'mobile-native-qualification.yml']) {
     const workflow = yaml.load(fs.readFileSync(path.join(root, '.github/workflows', name), 'utf8'));
     assert(workflow.on.pull_request.paths.includes('source/wallet/**'));
+    for (const helper of ['ethChainLookup', 'isMemoizeOnly', 'sdkMemoize']) {
+      assert(workflow.on.pull_request.paths.includes(`source/config/${helper}.js`), `${name} omits ${helper}`);
+    }
     assert(workflow.on.pull_request.paths.includes('source/utils/tokenDiscovery.ts'), name);
   }
 });

@@ -17,6 +17,7 @@ function resolver(relative: string) {
     require(name: string) {
       if (name === 'path' || name === 'node:path') return path;
       if (name === 'node:fs') return { realpathSync };
+      if (name === '../../source/config/isMemoizeOnly') return appRequire(name);
       assert.equal(name, 'expo/metro-config');
       return { getDefaultConfig: () => ({ resolver: {} }) };
     },
@@ -96,6 +97,32 @@ test('only Network RPC uses the deferred chain table from the mobile dependency 
   assert.deepEqual(requests, []);
   assert.equal(port.chains.getById(1), appRequire('eth-chains').chains.getById(1));
   assert.deepEqual(requests, ['eth-chains/dist/src/chains.js']);
+});
+
+test('native builds narrow only the reviewed MetaMask helper to mobile Lodash memoize', () => {
+  const originModulePath = path.join(mobileRoot, 'node_modules/@metamask/utils/dist/hex.cjs');
+  const context = { originModulePath, resolveRequest: () => 'unchanged' };
+  const bridge = path.join(repository, 'source/config/sdkMemoize.js');
+  for (const platform of ['ios', 'android']) {
+    assert.equal(resolve(context, 'lodash', platform).filePath, bridge);
+    assert.equal(resolve(context, 'lodash/memoize', platform), 'unchanged');
+    assert.equal(resolve({ ...context, originModulePath: path.join(mobileRoot, 'src/other.js') }, 'lodash', platform), 'unchanged');
+    const port = { memoize: undefined as unknown };
+    runInNewContext(readFileSync(bridge, 'utf8'), {
+      exports: port,
+      require(name: string) {
+        const result = resolve({
+          originModulePath: bridge,
+          resolveRequest: (issuer: { originModulePath: string }, request: string) =>
+            createRequire(issuer.originModulePath).resolve(request),
+        }, name, platform);
+        assert.equal(result, appRequire.resolve('lodash/memoize'));
+        return appRequire(result);
+      },
+    });
+    assert.equal(port.memoize, appRequire('lodash/memoize'));
+  }
+  assert.equal(resolve(context, 'lodash', 'web'), 'unchanged');
 });
 
 test('web preview keeps P2MR reads without shipping the native custody worker', () => {
