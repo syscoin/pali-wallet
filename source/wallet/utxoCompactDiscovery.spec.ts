@@ -495,9 +495,57 @@ it('recovers later refunds to a spent change address, including vout zero and du
     async () => ({ height: 15, hash }),
     'fresh-refund-install'
   );
+  f.read.mockClear();
+  const originReads = () =>
+    f.read.mock.calls.filter(
+      ([path]) => path === '/api/v2/tx/' + original.output.txid
+    );
   await restored.discoverCompactOutputs(derive);
   expect(restored.paymentSuccessors()).toEqual(reopened.paymentSuccessors());
   expect(restored.paymentSuccessorAddresses()).toEqual([address]);
+  expect(originReads()).toHaveLength(1);
+  expect(await restored.getPaymentSuccessorOrigin(txid, 2)).toEqual(expected);
+  expect(originReads()).toHaveLength(2);
+  await restored.discoverCompactOutputs(derive);
+  expect(originReads()).toHaveLength(3);
+});
+
+it('checks the origin once whether a refund appears before or after its unspent marker', async () => {
+  const f = fixture('refund-order');
+  const { tx, output } = transaction(24);
+  const refund = new Transaction();
+  refund.addInput(Buffer.alloc(32, 25), 0);
+  refund.addOutput(Buffer.from(output.script, 'hex'), BigInt(101));
+  f.history.set('/api/v2/xpub/descriptor', [output.txid]);
+  f.detail(tx);
+  f.detail(refund);
+  const read = f.probe();
+  const derive = async () => output;
+  const payment = {
+    txid: refund.getId(),
+    vout: 0,
+    confirmations: 4,
+    value: '101',
+  };
+  const marker = { txid: output.txid, vout: 1, confirmations: 4, value: '50' };
+  for (const rows of [
+    [marker, payment],
+    [payment, marker],
+    [marker, payment],
+  ]) {
+    f.read.mockClear();
+    f.funds.set(output.address, rows);
+    f.funds.set(output.address + '?confirmed=true', rows);
+    const found = await read.discoverCompactOutputs(derive);
+    expect(found.find((o) => o.txid === payment.txid)?.origin).toEqual({
+      hex: tx.toHex(),
+      vout: 1,
+    });
+    expect(read.successorBalance().confirmedUnits).toBe('151');
+    expect(
+      f.read.mock.calls.filter(([path]) => path === '/api/v2/tx/' + output.txid)
+    ).toHaveLength(1);
+  }
 });
 
 // Fill the in-memory cache past its limit to exercise the real cold-load path.

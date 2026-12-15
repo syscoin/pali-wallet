@@ -218,17 +218,22 @@ export function createCompactDiscovery(
   async function proof(
     output: VerifiedCompactOutput,
     origin: Point,
-    check: () => void
+    check: () => void,
+    parents?: Map<string, Parent>
   ): Promise<Proof> {
-    const detail = await read('/api/v2/tx/' + origin.txid);
+    // Only discovery can share its txid-checked parent with a refund.
+    const parent = parents?.get(origin.txid);
+    const detail = parent ?? (await read('/api/v2/tx/' + origin.txid));
     check();
-    const tx = rawTransaction(detail, origin.txid);
+    const tx = parent?.tx ?? rawTransaction(detail, origin.txid);
     if (
       markerVout(tx, genesis) !== origin.vout ||
       Buffer.from(tx.outs[origin.vout]!.script).toString('hex') !==
         output.script
     )
       throw new HistoryUnavailable('Invalid SYS change origin');
+    // The refund may precede the marker in either UTXO list.
+    if (!parent) parents?.set(origin.txid, { tx, hex: detail.hex });
     return { hex: detail.hex, vout: origin.vout };
   }
 
@@ -360,7 +365,7 @@ export function createCompactDiscovery(
             throw new HistoryUnavailable('Duplicate SYS successor funding');
           owned.set(key, output);
           if (origin && !originProof)
-            originProof = await proof(output, origin, check);
+            originProof = await proof(output, origin, check, parents);
           outputs.push({
             txid: row.txid,
             vout: row.vout,
