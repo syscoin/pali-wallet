@@ -71,13 +71,13 @@ function fixture(name: string) {
       async () => (active ? tip : undefined),
       name
     );
-  const detail = (tx: Transaction) =>
+  const detail = (tx: Transaction, confirmations = 4) =>
     details.set(tx.getId(), {
       txid: tx.getId(),
       hex: tx.toHex(),
       blockHeight: 12,
       blockHash: hash,
-      confirmations: 4,
+      confirmations,
     });
   const unspent = (o: VerifiedCompactOutput) => {
     const rows = [
@@ -384,6 +384,52 @@ it('keeps probing an omitted output and retires it only after verifying its exac
   expect(f.read).not.toHaveBeenCalledWith(
     '/api/v2/utxo/' + parent.output.address
   );
+});
+
+it('keeps probing change when a shared spender loses confirmation during the scan', async () => {
+  const f = fixture('shared-spender'),
+    first = transaction(5),
+    second = transaction(6);
+  const spend = transaction(7, first.tx).tx;
+  spend.addInput(second.tx.getHash(), 1);
+  f.detail(spend);
+  const markers = [first, second];
+  f.history.set(
+    '/api/v2/xpub/descriptor',
+    markers.map((m) => m.output.txid)
+  );
+  for (const { tx, output } of markers) {
+    f.detail(tx);
+    f.history.set('/api/v2/address/' + output.address, [
+      spend.getId(),
+      output.txid,
+    ]);
+  }
+  const read = f.read.getMockImplementation()!;
+  f.read.mockImplementation(async (path) => {
+    const marker = markers.find(
+      (m) => path === '/api/v2/tx/' + m.output.txid + '?spending=true'
+    );
+    if (!marker) return read(path);
+    // The block index still has the old hash when the transaction feed updates.
+    if (marker === second) f.detail(spend, 0);
+    return {
+      txid: marker.output.txid,
+      hex: marker.tx.toHex(),
+      vout: [{}, { spentTxId: spend.getId() }],
+    };
+  });
+  const derive = async (hex: string) =>
+    markers.find((m) => m.tx.toHex() === hex)?.output;
+  await f.probe().discoverCompactOutputs(derive);
+  f.unspent(second.output);
+  f.funds.set(second.output.address, []);
+  const next = f.probe();
+  await next.discoverCompactOutputs(derive);
+  expect(next.successorBalance()).toEqual({
+    confirmedUnits: '50',
+    pendingDeltaUnits: '-50',
+  });
 });
 
 it('preserves independent funding on a missing history page and never swallows a custody cancellation', async () => {

@@ -115,6 +115,46 @@ it('shares the matching base codecs without replacing the older version', async 
   expect(result).toEqual({ shared: true, separate: true, encoded: '19p' });
 });
 
+it('shares Ledger version checks only when their internal files match', async () => {
+  const management = installed('semver', '@ledgerhq/device-management-kit');
+  const contacts = installed('semver', '@ledgerhq/device-contacts-kit');
+  const copy = path.join(
+    directory,
+    'node_modules/@ledgerhq/device-contacts-kit/node_modules/semver'
+  );
+  fs.cpSync(path.dirname(contacts), copy, { recursive: true });
+  fs.writeFileSync(
+    path.join(copy, 'functions/valid.js'),
+    'module.exports = () => null;'
+  );
+
+  const source = `
+    const app = require(${JSON.stringify(management)});
+    const contact = require(${JSON.stringify(contacts)});
+    const changed = require(${JSON.stringify(path.join(copy, 'index.js'))});
+    export default {
+      shared: app === contact,
+      checks: [
+        app.gte('1.11.0-rc3', '1.11.0'),
+        contact.gte('1.11.0', '1.11.0'),
+        contact.valid(contact.coerce('1.11.0-rc3')),
+        changed.valid('1.11.0'),
+      ],
+    };`;
+  const baseline = await compile(source, false);
+  const bundled = await compile(source);
+  expect(baseline.result).toEqual({
+    shared: false,
+    checks: [false, true, '1.11.0', null],
+  });
+  expect(bundled.result).toEqual({
+    shared: true,
+    checks: baseline.result.checks,
+  });
+  expect(bundled.resources).not.toContain(contacts);
+  expect(bundled.resources).toContain(management);
+});
+
 it('shares identical browser streams while preserving a different installed major', async () => {
   const browserEntry = (anchor?: string) =>
     path.join(

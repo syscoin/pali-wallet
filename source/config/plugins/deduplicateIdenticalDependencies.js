@@ -18,7 +18,25 @@ const dependencies = [
     packageJsonEntry: true,
     file: 'readable-browser.js',
     match: /[\\/]node_modules[\\/]readable-stream[\\/]readable-browser\.js$/,
-    compareDependencies: 'streams',
+    compareDependencies: [
+      'buffer/',
+      'events/',
+      'inherits',
+      'process/browser',
+      'string_decoder/',
+      'util-deprecate',
+    ],
+  },
+  {
+    name: 'semver',
+    version: '7.7.2',
+    anchor: '@ledgerhq/device-management-kit',
+    file: 'index.js',
+    match:
+      /[\\/]@ledgerhq[\\/]device-(?:contacts|management)-kit[\\/]node_modules[\\/]semver[\\/]index\.js$/,
+    // This version imports only relative files. Webpack provides the same
+    // process shim to both kits, so no external resolutions need matching.
+    compareDependencies: [],
   },
   {
     name: 'bn.js',
@@ -117,9 +135,9 @@ function canonicalResource(dependency) {
 // Only canonicalize these modules when their dependencies remain equivalent.
 function equivalentDependencies(original, target, dependency) {
   try {
-    if (dependency.compareDependencies === 'streams') {
-      // The browser entry imports the package's internal stream classes. Keep
-      // different implementations or different browser dependency trees apart.
+    if (Array.isArray(dependency.compareDependencies)) {
+      // Entry bytes alone do not identify internal implementations or the
+      // browser dependencies those files resolve from their package root.
       const files = (root) =>
         fs
           .readdirSync(root, { recursive: true })
@@ -138,14 +156,7 @@ function equivalentDependencies(original, target, dependency) {
               .readFileSync(path.join(original.root, file))
               .equals(fs.readFileSync(path.join(target.root, file)))
         ) &&
-        [
-          'buffer/',
-          'events/',
-          'inherits',
-          'process/browser',
-          'string_decoder/',
-          'util-deprecate',
-        ].every(
+        dependency.compareDependencies.every(
           (name) =>
             require.resolve(name, { paths: [original.root] }) ===
             require.resolve(name, { paths: [target.root] })
