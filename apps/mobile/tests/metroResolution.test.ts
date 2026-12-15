@@ -75,6 +75,29 @@ test('Settings resolves the watch-only Guardian fallback on web and the HD scree
   }
 });
 
+test('only Network RPC uses the deferred chain table from the mobile dependency graph', () => {
+  const originModulePath = path.join(mobileRoot, 'node_modules/@sidhujag/sysweb3-network/cjs/rpc.js');
+  const context = { originModulePath, resolveRequest: () => 'unchanged' };
+  const lookup = path.join(repository, 'source/config/ethChainLookup.js');
+  for (const platform of ['web', 'ios', 'android']) {
+    assert.equal(resolve(context, 'eth-chains', platform).filePath, lookup);
+    assert.equal(resolve(context, 'ethers/utils', platform), 'unchanged');
+    assert.equal(resolve({ ...context, originModulePath: path.join(mobileRoot, 'other/rpc.js') }, 'eth-chains', platform), 'unchanged');
+  }
+  const port = {} as { chains: { getById: (id: number) => unknown } };
+  const requests: string[] = [];
+  runInNewContext(readFileSync(lookup, 'utf8'), {
+    exports: port,
+    require(name: string) {
+      requests.push(name);
+      return appRequire(name);
+    },
+  });
+  assert.deepEqual(requests, []);
+  assert.equal(port.chains.getById(1), appRequire('eth-chains').chains.getById(1));
+  assert.deepEqual(requests, ['eth-chains/dist/src/chains.js']);
+});
+
 test('web preview keeps P2MR reads without shipping the native custody worker', () => {
   const originModulePath = path.join(mobileRoot, 'node_modules/@sidhujag/sysweb3-sentry/dist/p2mr.js');
   const request = './shrincs-verifier.js';

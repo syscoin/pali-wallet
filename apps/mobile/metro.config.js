@@ -7,6 +7,11 @@ const sharedSourceRoot = path.resolve(__dirname, '../../source') + path.sep;
 config.watchFolders = [path.resolve(__dirname, '../..')];
 config.resolver.nodeModulesPaths = [path.resolve(__dirname, 'node_modules')];
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  // Only Network's RPC helper uses the extension's ID-only chain lookup.
+  if (moduleName === 'eth-chains' &&
+      context.originModulePath === path.join(mobileRoot, 'node_modules/@sidhujag/sysweb3-network/cjs/rpc.js')) {
+    return { type: 'sourceFile', filePath: path.join(sharedSourceRoot, 'config/ethChainLookup.js') };
+  }
   // The web preview reads P2MR addresses and status. Metro also follows the SDK's unused backup and signing imports.
   if (platform === 'web' && moduleName === './shrincs-verifier.js' &&
       context.originModulePath === path.join(mobileRoot, 'node_modules/@sidhujag/sysweb3-sentry/dist/p2mr.js')) {
