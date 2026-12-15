@@ -233,6 +233,14 @@ const requestRows = async (
           throw new TokenDiscoveryError(
             'Token discovery pagination limit reached'
           );
+        // ERC-721 collections are appended after all ERC-1155 items. A full
+        // mobile preview with a verified extra item already fixes that ordering.
+        if (
+          kind === 'erc1155' &&
+          owned?.collectiblesOnly &&
+          owned.stopTokenPages?.(rows)
+        )
+          break;
         cursors.add(cursor);
         // Never follow provider-supplied URLs; cursors stay on the configured host.
         url.searchParams.set('next', cursor);

@@ -84,6 +84,49 @@ function selectTokenSuggestions(
   return false;
 }
 
+function selectCollectibleSuggestions(
+  rows: readonly Record<string, unknown>[],
+  chainId: number,
+  seen: Set<string>,
+  collectibles: OwnedCollectibleSuggestion[]
+): boolean {
+  for (const row of rows) {
+    const item = projectOwnedNftRow(row, chainId);
+    if (!item || seen.has(item.id)) continue;
+    try {
+      const raw =
+        item.tokenStandard === 'ERC-1155' ? item.rawBalance : row.balance;
+      const units = parseErc20Units(
+        typeof raw === 'number' && Number.isSafeInteger(raw)
+          ? String(raw)
+          : raw
+      );
+      if (units === '0') continue;
+      const contractAddress = normalizeErc20Address(item.contractAddress);
+      let name = 'Collectible';
+      try {
+        name = parseErc20Text(item.name, 'name');
+      } catch {
+        /* Local fallback. */
+      }
+      if (collectibles.length === MAX_SUGGESTIONS) return true;
+      seen.add(item.id);
+      collectibles.push(
+        Object.freeze({
+          contractAddress,
+          name,
+          tokenStandard: item.tokenStandard,
+          tokenId: item.tokenId,
+          units,
+        })
+      );
+    } catch {
+      /* Malformed provider rows are not suggestions. */
+    }
+  }
+  return false;
+}
+
 /** One operation's indexer observations. Only its contract address can enter review. */
 export function createOwnedTokenReader(
   fetcher: WalletHttpFetch
@@ -105,15 +148,21 @@ export function createOwnedTokenReader(
     };
     current();
     let bytes = 0, checked = 0, stopped = false;
-    const seen = new Set(saved);
+    const seen = new Set(collectiblesOnly ? undefined : saved);
     const tokens: OwnedTokenSuggestions['tokens'][number][] = [];
+    const collectibles: OwnedCollectibleSuggestion[] = [];
+    const selectPage = (rows: readonly Record<string, unknown>[]) => {
+      const page = checked ? rows.slice(checked) : rows;
+      checked = rows.length;
+      return collectiblesOnly
+        ? selectCollectibleSuggestions(page, chainId, seen, collectibles)
+        : selectTokenSuggestions(page, seen, tokens);
+    };
     const rows = await fetchOwnedTokenRows(apiUrl, address, chainId, !!collectiblesOnly, {
       signal,
       collectiblesOnly,
       stopTokenPages(rows) {
-        selectTokenSuggestions(rows.slice(checked), seen, tokens);
-        checked = rows.length;
-        stopped = tokens.length === MAX_SUGGESTIONS;
+        stopped = selectPage(rows) || tokens.length === MAX_SUGGESTIONS;
         return stopped;
       },
       async fetch(url, init, paced) {
@@ -160,54 +209,11 @@ export function createOwnedTokenReader(
     });
     current();
     if (rows.length > MAX_ROWS) throw new Error('Too many token holdings');
-    if (collectiblesOnly) {
-      const collectibles: OwnedCollectibleSuggestion[] = [];
-      const seen = new Set<string>();
-      let limited = false;
-      for (const row of rows) {
-        const item = projectOwnedNftRow(row, chainId);
-        if (!item || seen.has(item.id)) continue;
-        try {
-          const raw =
-            item.tokenStandard === 'ERC-1155' ? item.rawBalance : row.balance;
-          const units = parseErc20Units(
-            typeof raw === 'number' && Number.isSafeInteger(raw)
-              ? String(raw)
-              : raw
-          );
-          if (units === '0') continue;
-          const contractAddress = normalizeErc20Address(item.contractAddress);
-          let name = 'Collectible';
-          try {
-            name = parseErc20Text(item.name, 'name');
-          } catch {
-            /* Local fallback. */
-          }
-          if (collectibles.length === MAX_SUGGESTIONS) {
-            limited = true;
-            break;
-          }
-          seen.add(item.id);
-          collectibles.push(
-            Object.freeze({
-              contractAddress,
-              name,
-              tokenStandard: item.tokenStandard,
-              tokenId: item.tokenId,
-              units,
-            })
-          );
-        } catch {
-          /* Malformed provider rows are not suggestions. */
-        }
-      }
-      return Object.freeze({
-        tokens: Object.freeze([]),
-        collectibles: Object.freeze(collectibles),
-        limited,
-      });
-    }
-    const result = selectTokenSuggestions(rows.slice(checked), seen, tokens);
-    return Object.freeze({ tokens: Object.freeze(tokens), limited: stopped || result });
+    const limited = stopped || selectPage(rows);
+    return Object.freeze({
+      tokens: Object.freeze(tokens),
+      ...(collectiblesOnly ? { collectibles: Object.freeze(collectibles) } : {}),
+      limited,
+    });
   };
 }
