@@ -57,6 +57,21 @@ test('nested non-renderer dependencies keep their own hierarchy, while shared mo
   assert.equal(dispatch(shared, './child', 'android').origin, shared);
   assert.equal(dispatch(nested, 'crypto', 'android').request, 'react-native-quick-crypto');
   assert.equal(dispatch(nested, 'crypto', 'web').request, 'crypto');
+  const context = 'node_modules/@ledgerhq/context-module/lib/esm/src/modules/ethereum';
+  for (const loader of ['external-plugin/domain/ExternalPluginContextLoader.js',
+    'uniswap/domain/UniswapContextLoader.js', 'uniswap/data/EthersAbiDecoderDataSource.js']) {
+    const file = path.join(mobileRoot, context, loader);
+    const imports = readFileSync(file, 'utf8').split(';').filter(line => /from\s*['"]ethers['"]/.test(line));
+    assert.equal(imports.length, 1, loader);
+    assert.match(imports[0]!, /import\s*\{\s*(?:Interface|AbiCoder)(?:\s+as\s+\w+)?\s*\}\s*from\s*['"]ethers['"]/);
+    for (const platform of ['ios', 'android']) {
+      const { origin, request } = dispatch(file, 'ethers', platform);
+      assert.equal(origin, file);
+      assert.equal(request, 'ethers/abi');
+      assert.equal(dispatch(nested, 'ethers', platform).request, 'ethers');
+    }
+    assert.equal(dispatch(file, 'ethers', 'web').request, 'ethers');
+  }
   const feed = path.join(repository, 'source/utils/security/blacklistService.ts');
   for (const platform of ['android', 'ios']) {
     const { origin, request } = dispatch(feed, 'axios', platform);

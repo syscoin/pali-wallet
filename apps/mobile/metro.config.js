@@ -5,6 +5,13 @@ const isMemoizeOnly = require('../../source/config/isMemoizeOnly');
 const config = getDefaultConfig(__dirname);
 const mobileRoot = __dirname;
 const sharedSourceRoot = path.resolve(__dirname, '../../source') + path.sep;
+// These three Ledger loaders use only the ABI exports. Keep their own ethers
+// version while leaving its provider, wallet and contract code out of native bundles.
+const ledgerAbiLoaders = new Set([
+  'external-plugin/domain/ExternalPluginContextLoader.js',
+  'uniswap/domain/UniswapContextLoader.js',
+  'uniswap/data/EthersAbiDecoderDataSource.js',
+].map(file => path.join(mobileRoot, 'node_modules/@ledgerhq/context-module/lib/esm/src/modules/ethereum', file)));
 config.watchFolders = [path.resolve(__dirname, '../..')];
 config.resolver.nodeModulesPaths = [path.resolve(__dirname, 'node_modules')];
 config.resolver.resolveRequest = (context, moduleName, platform) => {
@@ -19,6 +26,7 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     return { type: 'sourceFile', filePath: path.join(mobileRoot, 'src/platform/unsupportedSentryCustody.web.js') };
   }
   if (platform === 'ios' || platform === 'android') {
+    if (moduleName === 'ethers' && ledgerAbiLoaders.has(context.originModulePath)) moduleName = 'ethers/abi';
     if (moduleName === 'lodash' && isMemoizeOnly(context.originModulePath)) {
       return { type: 'sourceFile', filePath: path.join(sharedSourceRoot, 'config/sdkMemoize.js') };
     }
