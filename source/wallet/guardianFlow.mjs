@@ -49,12 +49,28 @@ function balances({ balance, tankCredit }, home = false) {
   if (tankCredit != null) rows.push(row('Prepaid fee credit', amount(tankCredit) + ' zkSYS'));
   return rows;
 }
-const nameOf = s => s.recoveryAction === 'execute' ? 'Complete recovery' : names[s.recoveryAction ?? s.kind];
-const actionName = s => s.release ? 'Queue · ' + nameOf(s.release) : nameOf(s);
+function actionKind(s) {
+  const t = s.release ?? s;
+  if (t.kind !== 'setGuardianPolicy')
+    return t.recoveryAction === 'execute' ? 'complete' : t.recoveryAction ?? t.kind;
+
+  // A policy edit can also rearm the freeze. Only an unchanged policy uses the rearm review.
+  const g = s.guardian;
+  if (t.recovery !== g.recovery) {
+    if (t.recovery === ZeroAddress) return 'remove';
+    return g.recovery === ZeroAddress ? 'enable' : 'change';
+  }
+  return rearms(s) && ['delay', 'maxSingleFee', 'requireSpendingKey'].every(k => t[k] === g[k])
+    ? 'rearm' : t.kind;
+}
+function actionName(s) {
+  const label = names[actionKind(s)];
+  return s.release && label ? 'Queue · ' + label : label;
+}
 const names = {
   setGuardianPolicy: 'Update protection', execute: 'Send', cancelProtected: 'Cancel request',
-  deploy: 'Create recovery module',
-  enable: 'Enable recovery', vote: 'Start recovery',
+  deploy: 'Create recovery module', complete: 'Complete recovery', rearm: 'Rearm freeze',
+  enable: 'Enable recovery', change: 'Change guardian', remove: 'Remove recovery', vote: 'Start recovery',
   freeze: 'Freeze account', replace: 'Replace frozen guardian', deployReplacement: 'Deploy replacement module',
   queueProtected: 'Queue request', approve: 'Approve and recover', retire: 'Remove guardian',
 };
@@ -374,9 +390,7 @@ export async function createGuardianFlow(access, storage, transport) {
       case 'replace': return 'Review replacement. Choose the new guardian first.';
       case 'enable':
         if (!s.protected) return settings + 'Review turning off protection. Match the recovery rule.';
-        // Rearm restores the existing policy. Changed settings need their own review.
-        if (rearms(s) && ['recovery', 'delay', 'maxSingleFee', 'requireSpendingKey'].every(k => s[k] === s.guardian[k]))
-          return settings + 'Rearm freeze.';
+        if (actionKind(s) === 'rearm') return settings + 'Rearm freeze.';
         return settings + 'Review recovery setup. Match the guardian, timing and spending rules.';
       case 'deploy': return settings + 'Review recovery setup. Match the guardian and timing.';
       case 'deployReplacement': return help + 'Review deployment for a frozen account. Enter the frozen account address.';
@@ -454,7 +468,7 @@ export async function createGuardianFlow(access, storage, transport) {
     }
     const first = s.authorization === 'dual' && s.role === 'owner';
     const title = actionName(s);
-    const rearm = rearms(s) && !s.release;
+    const rearm = !s.release && actionKind(s) === 'rearm';
     if (!title) throw Error('Unrecognized request.');
     show(title, {
       back, badge: 'Review', rows: requestRows(s),
@@ -816,7 +830,7 @@ export async function createGuardianFlow(access, storage, transport) {
     if (decision?.id) actions.push(menu('Recovery decision receipt', 'Check the result on the original account.',
       async () => receipt(await open(decision), decision.id)));
     if (editable && installed) {
-      if (dual() && g.freezeUntil) actions.push(menu('Rearm freeze', 'Both keys must reinstall the policy. This cancels any pending recovery.', () => rearm(account)));
+      if (dual() && g.freezeUntil) actions.push(menu('Rearm freeze', 'Give your guardian one more 7-day freeze. Both keys must approve. This cancels any pending recovery.', () => rearm(account)));
       actions.push(menu('Recovery rules', 'Choose whether a spending key is needed.', () => policy(dual())),
         menu('Change guardian', 'Choose a new recovery account.', () => contact(configure, recovery)));
     }
@@ -843,7 +857,7 @@ export async function createGuardianFlow(access, storage, transport) {
       notice: g.frozen ? 'Spending resumes when the freeze ends. A recovery request has its own deadline.' :
         !editable ? 'Finish or cancel your queued request before changing recovery.' :
         !installed ? 'You can set up recovery here, even if spending protection is off.' :
-        dual() && g.freezeUntil ? 'The freeze was used. Reinstalling the policy lets your guardian pause spending again.' :
+        dual() && g.freezeUntil ? 'Your guardian cannot freeze again until both spending keys approve a reset.' :
         keyLoss(dual(), g.requireSpendingKey),
       actions,
     });

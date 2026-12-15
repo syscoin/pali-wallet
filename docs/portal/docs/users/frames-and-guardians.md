@@ -69,11 +69,25 @@ A request leaves spending and queued payments active. Regular accounts cannot fr
 
 Any spending delay runs first, then the recovery delay. Two 48-hour delays add up to 4 days. Finish during the recovery window that follows. Successful recovery installs the new keys and clears the queue. After recovery, protected accounts keep their guardian. For a regular account, set up recovery again.
 
-Rejecting removes the guardian and lifts any freeze. The rejection must take effect before recovery completes.
+To reopen a recovered account, select the wallet account that received it. Go to **Guardian → Recovery → Recover or freeze an account → Find by address**. Enter the original address, choose **Check address** and then **Open recovered account**.
 
-On a **Protected** account, the guardian can separately freeze spending once for 7 days. This clears the queue. Both keys together can replace or remove the guardian during the freeze. The freeze cannot be extended. To use it again, choose **Rearm freeze** and authorize it with both keys. Rearming cancels any pending recovery request.
+### Stop a recovery you didn't request
 
-The 7-day freeze and the recovery request have separate deadlines. When the freeze ends, normal spending rules resume. If the request expires, the guardian must submit a new one. Neither deadline changes your keys or restores a used freeze.
+Choose **Guardian → Review recovery → Reject and remove guardian**. Use your owner key for Regular or both spending keys for Protected. You can act immediately, even if spending has a delay. Check that the rejection confirms before recovery opens. Once it opens, whichever action succeeds first decides the outcome.
+
+### Can my guardian freeze spending again?
+
+**Only if you allow another freeze.** On a Protected account, your guardian can use **Recovery → Recover or freeze an account → Scan recovery card → Review freeze** to pause spending for 7 days. This clears the queue. The guardian cannot extend the freeze. If there is no recovery request, both spending keys can still use **Review recovery → Remove guardian and unfreeze** or choose **Recovery → Replace guardian**.
+
+Spending resumes after 7 days. The freeze stays used even after a successful recovery. If a freeze and a recovery request start together with the default delays, you can finish recovery from day 4 until day 11. Starting the request 3 days later leaves no time to finish while spending is paused.
+
+### Allow another freeze
+
+After the freeze ends, choose **Recovery → Rearm freeze**. This requires both spending keys and cancels any pending recovery. Changing guardians or reinstalling the policy also resets the freeze.
+
+1. If a spending delay applies, choose **Sign and queue**. After the delay, open **Review queued request** or tap **Check again** if the waiting screen is open.
+2. Choose **Approve rearm as owner**. If both keys are here, choose **Review as approver**. Otherwise, choose **Show request QR**. On the approval device, open **Approve for another account → Continue with saved owner → Account settings → Rearm freeze** and scan the request.
+3. Check the account and guardian, then choose **Rearm and send → Check receipt**. Once confirmed, **Recovery** shows **Once for 7 days**.
 
 ## Guardian alerts
 
