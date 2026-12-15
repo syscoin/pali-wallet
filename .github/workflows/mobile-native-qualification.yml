@@ -347,7 +347,7 @@ jobs:
           check_slh() {
             (cd android && ./gradlew :pali-wallet-crypto:testDebugUnitTest \
               --tests expo.modules.paliwalletcrypto.PaliSlhLeafOperationTest \
-              --no-daemon --max-workers 2 -PreactNativeArchitectures=arm64-v8a,x86_64) \
+              --no-daemon --max-workers 2 -PreactNativeArchitectures=arm64-v8a,x86_64 "$@") \
               2>&1 | tee "$slh_log"
           }
           if ! check_slh; then
@@ -379,7 +379,20 @@ jobs:
           KTS
               mv "$tmp" "$settings"
               sleep 10
-              check_slh
+              if ! check_slh; then
+                grep -Fxq "Build file '$PWD/node_modules/@react-native/gradle-plugin/build.gradle.kts' line: 8" "$slh_log"
+                grep -Fxq "Plugin [id: 'org.jetbrains.kotlin.jvm', version: '2.2.0', artifact: 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.0', apply: false] was not found in any of the following sources:" "$slh_log"
+                grep -Fq "could not resolve plugin artifact 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.0'" "$slh_log"
+                mv "$slh_log" "$slh_log.implementation"
+                # Gradle hides the HTTP status. Record the pinned Central POM's reachability
+                # without adding a repository or feeding the response to the build.
+                curl --disable --silent --output /dev/null --connect-timeout 5 --max-time 10 \
+                  --write-out 'Kotlin 2.2.0 POM on Maven Central HTTP %{http_code} (curl %{exitcode})\n' \
+                  https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin/2.2.0/kotlin-gradle-plugin-2.2.0.pom \
+                  || echo 'Central probe unavailable'
+                sleep 45
+                check_slh --refresh-dependencies
+              fi
             fi
           fi
           (cd android && ./gradlew :pali-walletconnect-socket:testDebugUnitTest \
