@@ -19,9 +19,9 @@ import {
 } from '../../shared/erc20';
 import { findLocalEvmRecipientChoices } from '../../shared/evmRecipientChoices';
 import { EVM_NATIVE_INTRINSIC_GAS } from '../../shared/evmTransferCost';
+import { guardianNetworkConfig } from '../../shared/guardianNetworkConfig';
 import { canOpenGuardian } from '../../shared/guardianPort';
 import { TransactionType } from '../../types/transactions';
-import { guardianNetwork } from '../../wallet/guardianNetwork';
 import { guardianToken } from '../../wallet/guardianToken.mjs';
 import { AccountExplorerAvatar } from 'components/AccountExplorerAvatar';
 import { PaliWhiteSmallIconSvg, ArrowDownSvg } from 'components/Icon/Icon';
@@ -252,7 +252,7 @@ const HardwareSendDraft = ({
 
 function WalletSend({ scopeKey }: { scopeKey: string }) {
   const [payment, setPayment] = useState<GuardianPayment>();
-  const guardian = useSelector(canOpenGuardian) && guardianNetwork();
+  const guardian = useSelector(canOpenGuardian) && guardianNetworkConfig();
   return payment && guardian ? (
     <GuardianSettings payment={payment} onExit={() => setPayment(undefined)} />
   ) : (

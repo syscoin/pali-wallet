@@ -48,7 +48,7 @@ import type { NotificationChoice } from '../notifications/choices';
 import { sendDraftForNetwork, NETWORK_CHANGED_DRAFT_NOTICE, type NativeUnsignedSendDraft } from './sendNetworkDraft';
 import { publicSendContext, type PublicSendContext } from './publicSendDraft';
 import type { NativeNetworkSelectionReceipt } from '../custody/accounts';
-import { guardianNetwork } from '../../../../source/wallet/guardianNetwork';
+import { guardianNetworkConfig } from '../../../../source/shared/guardianNetworkConfig';
 import { guardianToken } from '../../../../source/wallet/guardianToken.mjs';
 import type { GuardianPayment } from './NativeGuardianHd';
 import { NativeSend, type NativeRecipientPicker } from './NativeSend';
@@ -1050,7 +1050,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   const sendTarget = stage === 'send' && sendDraft &&
     sendDraft.origin.context === (sendDraft.origin.publicDraft ? publicSendContext(snapshot, catalogue) : custodyContext(snapshot, catalogue))?.context
     ? sendDraft.target : undefined;
-  const frameAsset: GuardianPayment['asset'] | undefined = guardianHd && sendDraft?.origin.publicDraft && !sendDraft.resume && sendTarget && guardianNetwork()
+  const frameAsset: GuardianPayment['asset'] | undefined = guardianHd && sendDraft?.origin.publicDraft && !sendDraft.resume && sendTarget && guardianNetworkConfig()
     ? sendTarget.kind === 'native' ? 'SYS' : sendTarget.kind === 'token' &&
       sendTarget.token.contractAddress.toLowerCase() === guardianToken.address.toLowerCase() &&
       sendTarget.token.symbol === guardianToken.symbol && sendTarget.token.decimals === guardianToken.decimals ? 'zkSYS' : undefined

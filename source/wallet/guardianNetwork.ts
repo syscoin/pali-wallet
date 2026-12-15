@@ -1,23 +1,49 @@
-import { CHAIN_IDS, EVM_NETWORK_DEFINITIONS } from '../shared/evmNetworks';
+import {
+  JsonRpcReadClient,
+  type RpcReadRequest,
+} from '@sidhujag/sysweb3-keyring/cjs/rpc-read-client.js';
+import {
+  captureRpcRequests,
+  isReadOnlyRpcMethod,
+} from '@sidhujag/sysweb3-keyring/cjs/rpc-transport.js';
 
-// Add the independent L2 block-zero hash only after the release deployment
-// has been matched to the signed guest, tank and account manifest.
-const genesisByChain: Readonly<Partial<Record<number, string>>> = {};
+import { guardianNetworkConfig } from '../shared/guardianNetworkConfig';
 
 export function guardianNetwork() {
-  const chain = CHAIN_IDS.ZKSYS_MAINNET;
-  const genesis = genesisByChain[chain];
-  const url = EVM_NETWORK_DEFINITIONS.find(
-    ({ network }) => network.chainId === chain
-  )?.network.url;
-  if (!genesis || !url) return;
+  const config = guardianNetworkConfig();
+  if (!config) return;
+  const { genesis, url } = config;
+  const timeoutMs = 20_000;
+  const client = new JsonRpcReadClient(url, {
+    requestInit: { credentials: 'omit', redirect: 'error', cache: 'no-store' },
+    timeoutMs,
+    recoverResponse: false,
+  });
+  let pending: ReturnType<typeof batch> | undefined;
+  function batch() {
+    const inputs: RpcReadRequest[] = [];
+    // A later canonical check must start its own request even while this one is in flight.
+    const results = Promise.resolve().then(() => {
+      pending = undefined;
+      return client.readMany(inputs);
+    });
+    return { inputs, results };
+  }
   let seq = 0;
   return {
     genesis,
     async request(method: string, params: unknown[]) {
+      if (isReadOnlyRpcMethod(method)) {
+        const snapshot = captureRpcRequests([{ method, params }]);
+        const group = (pending ??= batch());
+        const index = group.inputs.push(...snapshot) - 1;
+        const result = (await group.results)[index];
+        if (result?.status === 'fulfilled') return result.value;
+        throw Error('Could not verify the zkSYS response.');
+      }
       const id = ++seq;
       const abort = new AbortController();
-      const timer = setTimeout(() => abort.abort(), 20000);
+      const timer = setTimeout(() => abort.abort(), timeoutMs);
       try {
         const response = await fetch(url, {
           method: 'POST',

@@ -411,7 +411,9 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
     ])
   );
   Object.assign(dependencies, {
-    '../../../../source/wallet/guardianNetwork': { guardianNetwork: () => qualified ? { request: assert.fail } : undefined },
+    '../../../../source/shared/guardianNetworkConfig': {
+      guardianNetworkConfig: () => qualified ? { genesis: '0x' + '12'.repeat(32), url: 'https://rpc-zk.syscoin.org' } : undefined,
+    },
     '../../../../source/wallet/guardianToken.mjs': { guardianToken },
     './NativeGuardianHd': { NativeGuardianHd: 'NativeGuardianHd' },
     './publicSendDraft': publicSendDraft,

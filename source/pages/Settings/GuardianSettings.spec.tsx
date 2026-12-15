@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 
-import * as network from '../../wallet/guardianNetwork';
+import * as network from '../../shared/guardianNetworkConfig';
 
 import GuardianSettings from './GuardianSettings';
 
@@ -48,9 +48,9 @@ beforeEach(() => {
   mockState = wallet();
   window.history.replaceState(null, '', '/app.html#/settings/guardian');
   jest.clearAllMocks();
-  jest.spyOn(network, 'guardianNetwork').mockReturnValue({
+  jest.spyOn(network, 'guardianNetworkConfig').mockReturnValue({
     genesis: '0x' + '12'.repeat(32),
-    request: jest.fn(),
+    url: 'https://rpc-zk.syscoin.org',
   });
 });
 afterEach(() => {
@@ -82,7 +82,7 @@ function unlock() {
 }
 
 test('an unpinned deployment never asks for the wallet password', () => {
-  jest.spyOn(network, 'guardianNetwork').mockReturnValue(undefined);
+  jest.spyOn(network, 'guardianNetworkConfig').mockReturnValue(undefined);
   render(<GuardianSettings />);
   expect(screen.getByRole('status').textContent).toBe('guardian.notReady');
   expect(screen.queryByLabelText('localPasskey.password')).toBeNull();

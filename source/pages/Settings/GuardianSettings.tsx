@@ -2,8 +2,8 @@ import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 
+import { guardianNetworkConfig } from '../../shared/guardianNetworkConfig';
 import { canOpenGuardian, openGuardianPort } from '../../shared/guardianPort';
-import { guardianNetwork } from '../../wallet/guardianNetwork';
 import { useGuardianPanel } from '../../wallet/useGuardianPanel';
 import { Button } from 'components/Button/Button';
 import { getWalletNavigationScope } from 'utils/navigationState';
@@ -141,7 +141,7 @@ export default function GuardianSettings(props: Props) {
   const { t } = useTranslation();
   const available = useSelector(canOpenGuardian);
   const scope = useSelector(() => getWalletNavigationScope());
-  if (available && !guardianNetwork())
+  if (available && !guardianNetworkConfig())
     return <p role="status">{t('guardian.notReady')}</p>;
   return available ? (
     <GuardianUnlock key={scope.account + scope.network} {...props} />

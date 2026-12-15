@@ -12,7 +12,7 @@ import userEvent from '@testing-library/user-event';
 import React from 'react';
 
 import { smartAccountAddressFixture } from '../../../tests/fixtures/smartAccountAddress';
-import * as profile from '../../wallet/guardianNetwork';
+import * as profile from '../../shared/guardianNetworkConfig';
 import de from 'assets/locales/de.json';
 import en from 'assets/locales/en.json';
 import es from 'assets/locales/es.json';
@@ -655,9 +655,9 @@ it.each([
   setup('https://rpc-zk.syscoin.org');
   const view = render(route());
   expect(screen.queryByText(en.guardian.send)).toBeNull();
-  const pinned = jest.spyOn(profile, 'guardianNetwork').mockReturnValue({
+  const pinned = jest.spyOn(profile, 'guardianNetworkConfig').mockReturnValue({
     genesis: '0x' + '42'.repeat(32),
-    request: jest.fn(),
+    url: 'https://rpc-zk.syscoin.org',
   });
   try {
     setup('https://unlisted.invalid');
@@ -707,8 +707,11 @@ it.each([
   'Guardian handoff respects the selected asset: %s',
   async (_name, asset, enabled) => {
     const profileMock = jest
-      .spyOn(profile, 'guardianNetwork')
-      .mockReturnValue({ genesis: '0x' + '12'.repeat(32), request: jest.fn() });
+      .spyOn(profile, 'guardianNetworkConfig')
+      .mockReturnValue({
+        genesis: '0x' + '12'.repeat(32),
+        url: 'https://rpc-zk.syscoin.org',
+      });
     mockState.vault = {
       ...mockState.vault,
       activeNetwork: {
