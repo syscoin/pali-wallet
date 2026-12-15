@@ -41,7 +41,7 @@ test('a real stateless signature proves first enrollment only for the exact revi
   const raw = enrollmentChallenge(user, state, plan.action, challenge);
   const independent = await fixture({ approval: ZeroHash, requireKey: false }).pair.client.readAccount(user.address);
   const result = readEnrollmentChallenge(user, independent, { current: key, rotation: independent.nonce }, getBytes(raw));
-  assert.equal(result.digest, '0x40e72b3f821a35a58e605a358540db20c57cdfddc619b6001927c43dd084c328');
+  assert.equal(result.digest, '0xa445e09e3e61d6976018f54f744bd3d1319bc130b9373dbec201381a9aa123f3');
   assert.notEqual(result.digest, plan.expectedSigningHash);
   assert.deepEqual(result.action, plan.action);
   assert.equal(result.summary.requireSpendingKey, true);

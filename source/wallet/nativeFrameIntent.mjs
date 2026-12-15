@@ -174,14 +174,14 @@ export function projectNativeFrameIntent({
             (dual || transaction.tip !== 0n)) ||
           (operation === 'decideRecovery' &&
             (transaction.chainId !== 5757n || transaction.tip !== 0n)) ||
-          ((operation === 'approveRecovery' || approve) && dual)
+          (approve && dual)
         )
           return unknown;
       }
     }
     const rotate = rotation.data.toLowerCase();
     const approvalOnly =
-      (operation === 'approveRecovery' || approve) &&
+      approve &&
       rotate ===
         guardianAccount.encodeFunctionData('rotateApproval', successors);
     const expected = dual
@@ -235,7 +235,7 @@ export function projectNativeFrameIntent({
           ...(operation && { operation }),
           ...(dual && { authorization: 'dual' }),
           ...(operation === 'decideRecovery' && { approve }),
-          ...(!dual && (operation === 'approveRecovery' || operation === 'decideRecovery') && {
+          ...(!dual && operation === 'decideRecovery' && {
             authorization: approvalOnly ? 'approver' : 'owner',
           }),
           frameIndex,

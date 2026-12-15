@@ -131,8 +131,29 @@ test('chain time bounds eligibility and an expired grant cannot be signed after 
   state.timestamp += 604800n;
   await assert.rejects(release.authorize(), /window/);
   await assert.rejects(read(), /window/);
-  state.guardian.frozen = true;
+  Object.assign(state.guardian, { freezeUntil: state.timestamp + 604800n, frozen: true });
   assert.equal((await read()).status, 'frozen');
+});
+
+test('a recovery request does not interrupt a queued payment, but quorum freeze clears it', async () => {
+  const { client, state, device, vault, queue } = fixture();
+  Object.assign(state.guardian, { recovery: bytes(18, 20), recoveryEpoch: 7n });
+  await queue();
+  const read = () => matchGuardianRequest(client, device, vault);
+  state.recoveryState = { epoch: 7n, proposal: bytes(87), readyAt: 700n, expiresAt: 900n };
+  const release = await read();
+  assert.equal(release.status, 'matched');
+  assert.equal((await release.authorize()).signingHash, state.guardian.queuedHash);
+  const pending = await read();
+  device.sign = assert.fail;
+  Object.assign(state.guardian, {
+    freezeUntil: state.timestamp + 604800n, frozen: true, queuedHash: ZeroHash, readyAt: 0n,
+  });
+  await assert.rejects(pending.authorize(), /changed|frozen|queue/);
+  assert.equal((await read()).status, 'none');
+  state.timestamp = state.guardian.freezeUntil;
+  state.guardian.frozen = false;
+  assert.equal((await read()).status, 'none');
 });
 
 test('a queue disappearing between canonical read and preparation cannot turn into a direct payment', async () => {

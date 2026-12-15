@@ -46,6 +46,7 @@ function quantity(n) {
 // Never serialize caller objects. A signer record can contain private fields.
 // All public inputs are copied before the first asynchronous permission check.
 const opening = (key) => key && { publicKey: bytes(key.publicKey, 48), salt: bytes(key.salt, 32) };
+const successor = key => typeof key === 'string' ? bytes(key, 32) : opening(key);
 function payment({ fees, limits, action, nextOwner, signatureBytes }, nested = false) {
   const budgets = {};
   for (const name of ['proof', 'approvalProof', 'deploy', 'verify', 'rotate', 'send']) {
@@ -79,18 +80,15 @@ function payment({ fees, limits, action, nextOwner, signatureBytes }, nested = f
     };
   } else if (!nested && kind === 'queueProtected') {
     call = { kind, release: payment(action.release, true) };
-  } else if (!nested && (kind === 'approveRecovery' || kind === 'decideRecovery')) {
-    const decision = kind === 'decideRecovery';
+  } else if (!nested && kind === 'decideRecovery') {
     const { details: d, approve, signer } = action;
-    if (decision && (typeof approve !== 'boolean' || (!approve && signer !== undefined)))
+    if (typeof approve !== 'boolean' || (!approve && signer !== undefined))
       throw Error('Invalid Guardian decision');
-    if (!d && !(decision && !approve && action.proposal === ZeroHash))
+    if (!d && (approve || action.proposal !== ZeroHash))
       throw Error('Recovery requires the full replacement proposal');
     call = {
       kind, signer,
-      ...(decision && {
-        module: getAddress(action.module), epoch: quantity(action.epoch), opensAt: quantity(action.opensAt), approve,
-      }),
+      module: getAddress(action.module), epoch: quantity(action.epoch), opensAt: quantity(action.opensAt), approve,
       proposal: bytes(action.proposal, 32),
       details: d && {
         nextCommitment: bytes(d.nextCommitment, 32),
@@ -113,7 +111,7 @@ function payment({ fees, limits, action, nextOwner, signatureBytes }, nested = f
     action: call,
     fees: { maxFee: quantity(fees.maxFee), tip: quantity(fees.tip) },
     limits: budgets,
-    nextOwner: opening(nextOwner),
+    nextOwner: successor(nextOwner),
     signatureBytes,
   };
 }
@@ -125,7 +123,7 @@ function publicPlan(input) {
     initialOwner: opening(p.initialOwner),
     owner: opening(p.owner),
     approver: opening(p.approver),
-    nextApprover: opening(p.nextApprover),
+    nextApprover: successor(p.nextApprover),
     approvalSignatureBytes: p.approvalSignatureBytes,
     ...payment(p),
     expectedSigningHash: p.expectedSigningHash === undefined ? undefined : bytes(p.expectedSigningHash, 32),
@@ -193,12 +191,12 @@ function describe(review, details, token, recovery) {
       maxSingleFee,
     };
   }
-  if (a.kind === 'approveRecovery' || a.kind === 'decideRecovery') {
+  if (a.kind === 'decideRecovery') {
     if (details && guardianProposal(review.chainId, g.recovery, review.sender, details) !== a.proposal)
       throw Error('Recovery proposal differs from the reviewed replacements');
     return {
       ...terms, proposal: a.proposal, ...details,
-      ...(a.kind === 'decideRecovery' && { module: a.module, epoch: a.epoch, opensAt: a.opensAt, approve: a.approve }),
+      module: a.module, epoch: a.epoch, opensAt: a.opensAt, approve: a.approve,
     };
   }
   if (a.kind === 'queueProtected')
@@ -216,7 +214,7 @@ function describe(review, details, token, recovery) {
  * Each device supplies its own pinned client, enrollment and callbacks.
  * current(scope) must establish local permission for the exact key pair.
  */
-export async function prepareGuardianDevice(client, input, device, permission) {
+export async function prepareGuardianDevice(client, input, device, permission, expectedApproverAddress) {
   const plan = publicPlan(input);
   const { role, address, chainId, genesis, initCodeHash, current, approve, sign, verify } = device;
   const prepared = await client.prepare(plan);
@@ -241,6 +239,18 @@ export async function prepareGuardianDevice(client, input, device, permission) {
     throw Error('Guardian device is not enrolled for this account or role');
 
   const owner = role === 'owner';
+  // A QR can carry the installed approval key's next commitment. A new
+  // holder must complete enrollment before taking over this role.
+  const effective = action.release ?? review;
+  const change = effective.action;
+  if (guardian.approvalCommitment !== ZeroHash && change.kind === 'setGuardianPolicy' &&
+      change.approvalCommitment !== ZeroHash && (change.approvalCommitment !== effective.nextApproval ||
+        change.approvalRotation !== guardian.approvalRotation + 1n))
+    throw Error('Confirm a new approval key in protection setup.');
+  const enrolling = action.kind === 'setGuardianPolicy' && guardian.approvalCommitment === ZeroHash &&
+    action.approvalCommitment !== ZeroHash;
+  const approverAddress = enrolling && expectedApproverAddress !== undefined
+    ? getAddress(expectedApproverAddress) : undefined;
   const summary = freeze(
     JSON.parse(
       json({
@@ -250,9 +260,10 @@ export async function prepareGuardianDevice(client, input, device, permission) {
         genesis,
         initCodeHash,
         guardian,
+        ...(approverAddress && { approverAddress }),
         authorization: dual ? 'dual' : role,
         ...(guardian.readyAt &&
-          action.kind !== 'queueProtected' && { expiresAt: guardian.readyAt + 604800n }),
+          action.kind !== 'queueProtected' && action.kind !== 'decideRecovery' && { expiresAt: guardian.readyAt + 604800n }),
         ownerSuccessor: review.nextOwner,
         approvalSuccessor: review.nextApproval,
         ...describe(review, plan.action.details, device.token, recovery),
@@ -291,19 +302,25 @@ export async function prepareGuardianDevice(client, input, device, permission) {
     });
   if (recovery) await recovery.recheck();
   await check();
-  let enrollment, confirmed = false, used = false;
-  if (action.kind === 'setGuardianPolicy' && guardian.approvalCommitment === ZeroHash &&
-      action.approvalCommitment !== ZeroHash) {
-    const identity = { address, genesis, initCodeHash, chainId, pinnedRecovery: guardianProfileFor(client).recovery };
+  let enrollment, recheckLink, confirmed = false, used = false;
+  if (enrolling) {
+    const identity = { address, genesis, initCodeHash, chainId, pinnedRecovery: guardianProfileFor(client).recovery, approverAddress };
     const state = await client.readAccount(address, undefined, true);
     if (state.nonce !== review.nonce) throw Error('Guardian account changed.');
+    const external = approverAddress && await client.readAccount(approverAddress, state.blockHash);
+    if (external) recheckLink = async () => {
+      const fresh = await client.readAccount(approverAddress);
+      if (['deployed', 'nonce', 'rotation', 'commitment', 'validator'].some(k => external[k] !== fresh[k]))
+        throw Error('The approval account changed. Pair it again.');
+    };
     // A pairing card is public. Require a fresh proof before the first activation.
     const challenge = hexlify(randomBytes(32));
     enrollment = Object.freeze({
       bytes: enrollmentChallenge(identity, state, plan.action, challenge),
       async confirm(signature) {
         await check();
-        await verifyEnrollmentProof(identity, state, plan.action, challenge, signature, verify);
+        await verifyEnrollmentProof(identity, state, plan.action, challenge, signature, verify, external);
+        if (recheckLink) await recheckLink();
         await check();
         confirmed = true;
       },
@@ -336,6 +353,7 @@ export async function prepareGuardianDevice(client, input, device, permission) {
       const localSign = async (digest, size) => {
         if (digest !== signingHash) throw Error('Guardian digest changed');
         if (recovery) await recovery.recheck();
+        if (recheckLink) await recheckLink();
         await check();
         auth.signing = true;
         try {

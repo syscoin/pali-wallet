@@ -1,7 +1,7 @@
 import { prepareGuardianDevice } from '../../source/wallet/guardianDevice.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Interface, ZeroAddress, ZeroHash } from 'ethers';
+import { Interface, ZeroAddress, ZeroHash, decodeRlp, getBytes } from 'ethers';
 import {
   prepareGuardianRequest,
   matchGuardianRequest,
@@ -10,6 +10,27 @@ import { ownerCommitment } from './payment-frame.mjs';
 import { bytes, fixture, input, pay, storage } from './eip8141-guardian-payment-fixture.mjs';
 import { pair } from './eip8141-guardian-qr-fixture.mjs';
 import { encodeGuardianQr, createGuardianQrReader } from '../../source/wallet/guardianQr.mjs';
+
+function assertSharedPlan(frames, source, received, rotation) {
+  const request = received.kind === 'request' ? JSON.parse(source) : undefined;
+  const plan = JSON.parse(request?.plan ?? source);
+  const packet = Buffer.from(frames.map(frame => frame.split(':').at(-1)).join(''), 'base64');
+  const fields = decodeRlp(packet.subarray(32));
+  if (plan.action.approver) {
+    assert.deepEqual(plan.action.approver, plan.nextApprover);
+    assert.equal(fields[12].length, 6);
+    delete plan.action.approver;
+  }
+  for (const [key, index] of [['nextOwner', rotation + 1n], ['nextApprover', 1n]]) {
+    const { publicKey, salt } = plan[key];
+    assert.equal(packet.includes(getBytes(publicKey)), false);
+    assert.equal(packet.includes(getBytes(salt)), false);
+    plan[key] = ownerCommitment(5757n, index, salt, publicKey);
+  }
+  assert.deepEqual(fields.slice(5, 7), [plan.nextOwner, plan.nextApprover]);
+  const encoded = JSON.stringify(plan);
+  assert.equal(received.value, request ? JSON.stringify({ ...request, plan: encoded }) : encoded);
+}
 
 async function roundtrip(from, to, kind, value) {
   const frames = await encodeGuardianQr(from, kind, value);
@@ -25,7 +46,9 @@ async function roundtrip(from, to, kind, value) {
   assert.equal(seen.length, 1);
   assert.equal(seen[0].summary.recipient, pay.target);
   assert.equal(seen[0].summary.role, to.device.role);
-  assert.deepEqual(seen[0].value, value);
+  if (kind === 'plan' || kind === 'request')
+    assertSharedPlan(frames, value, seen[0], kind === 'request' ? 2n : 1n);
+  else assert.deepEqual(seen[0].value, value);
   assert.equal(seen[0].authorize, undefined);
   if (kind === 'signed') assert.equal(seen[0].summary.reviewOnly, true);
   return frames;
@@ -189,6 +212,9 @@ test('single QR pairing is reciprocal, bound to trusted scope and returns public
     { current: { ...pairing.current, secret: bytes(9) } },
     { rotation: (1n << 64n) - 1n },
     { next: pairing.current },
+    { next: ZeroHash },
+    { next: bytes(23, 48) },
+    { next: ownerCommitment(device.chainId, 1n, bytes(20), bytes(21, 48)) },
   ])
     await assert.rejects(encodeGuardianQr(owner, 'pair', { ...pairing, ...change }));
 });
@@ -256,7 +282,9 @@ test('a delayed policy change presents its new terms and requires the exact revi
   Object.assign(state.guardian, { queuedHash: q.summary.release.signingHash, readyAt: 560n });
   const received = [];
   const reader = createGuardianQrReader(partner, 'request', (value) => received.push(value));
-  for (const code of await encodeGuardianQr(owner, 'request', record)) await reader.push(code);
+  const parts = await encodeGuardianQr(owner, 'request', record);
+  for (const code of parts) await reader.push(code);
+  assertSharedPlan(parts, record, received[0], state.rotation);
   const { summary, value } = received[0];
   assert.equal(summary.kind, 'setGuardianPolicy');
   assert.equal(summary.approvalCommitment, ZeroHash);
@@ -357,28 +385,34 @@ test('typed token requests round trip full terms and reject changed display unit
     return found[0];
   };
   const reviewed = await read(second.device);
-  assert.equal(reviewed.value, record);
+  assertSharedPlan(parts, record, reviewed, 2n);
   assert.equal(reviewed.summary.amount, '1.000001');
   assert.equal(reviewed.summary.recipient, bytes(9, 20));
   await assert.rejects(read({ ...second.device, token: { ...token, decimals: 18 } }));
 });
 
-test('paired recovery deployment and vote require independent local permissions', async () => {
-  const { fixture, opening, commit, details } = await import(
+test('paired recovery operations require independent local permissions and matching clocks', async () => {
+  const { fixture, opening, commit, details, fees } = await import(
     './eip8141-guardian-recovery-fixture.mjs'
   );
-  for (const kind of ['deploy', 'vote']) {
-    const make = () =>
-      fixture(
-        kind === 'deploy'
-          ? { installed: false, module: '0x' }
-          : { guardianApproval: commit(opening(14)) }
-      );
-    const left = make(),
-      right = make();
-    const permission = await left.pair.prepare(kind, kind === 'vote' ? details : undefined);
+  const approver = opening(5);
+  for (const [kind, state, request] of [
+    ['deploy', { installed: false, module: '0x' }],
+    ['vote', { guardianApproval: commit(opening(14)) }, details],
+    ['freeze', { guardianApproval: commit(opening(14)), delay: 60n, queuedHash: bytes(75), readyAt: 1050n }],
+    ['enable', { freezeUntil: 999n }, {
+      requireSpendingKey: true, delay: 0n, maxSingleFee: fees.maxFee, approver,
+      approvalCommitment: ownerCommitment(5757n, 1n, approver.salt, approver.publicKey),
+      approvalRotation: 1n,
+    }],
+    ['retire', { delay: 60n, ready: 1060n, queuedHash: bytes(75), readyAt: 1050n }, details],
+    ['retire', { delay: 60n, freezeUntil: 605800n }],
+  ]) {
+    const left = fixture(state),
+      right = fixture(state);
+    const permission = await left.pair.prepare(kind, request);
     const { device, review } = await left.review(permission);
-    const local = await right.pair.prepare(kind, kind === 'vote' ? details : undefined);
+    const local = await right.pair.prepare(kind, request);
     const from = {
       client: left.pair.client,
       device,
@@ -404,7 +438,35 @@ test('paired recovery deployment and vote require independent local permissions'
     await assert.rejects(scan({ ...local }));
     const imported = await scan(local);
     assert.equal(imported.summary.recoveryAction, kind);
-    assert.equal(imported.value, review.plan);
+    assertSharedPlan(parts, review.plan, imported, review.review.rotation);
     assert.equal(imported.authorize, undefined);
+    if (state.queuedHash) {
+      assert.equal(imported.summary.cancelledQueuedHash, state.queuedHash);
+      right.s.queuedHash = bytes(76);
+      await assert.rejects(scan(await right.pair.prepare(kind, request)));
+    }
+    if (kind === 'enable') {
+      assert.equal(imported.summary.freezeUntil, '999');
+      right.s.freezeUntil = 0n;
+      await assert.rejects(scan(await right.pair.prepare(kind, request)));
+    }
+    if (kind === 'retire') {
+      assert.equal(imported.summary.approve, false);
+      assert.equal(imported.summary.opensAt, String(state.ready ?? state.freezeUntil));
+      assert.equal(imported.summary.proposal, permission.action.proposal);
+      // A freeze can start independently while a proposal is still pending.
+      Object.assign(right.s, { freezeUntil: 605799n, queuedHash: ZeroHash, readyAt: 0n });
+      await assert.rejects(scan(await right.pair.prepare(kind, request)));
+    }
   }
+});
+
+test('a surviving key approves the exact replacement locally, never by a paired plan', async () => {
+  const { fixture, details } = await import('./eip8141-guardian-recovery-fixture.mjs');
+  const { pair, review } = fixture({ ready: 1000n, delay: 60n });
+  const recoveryAction = await pair.prepare('approve', details, 'owner');
+  const { device, review: prepared } = await review(recoveryAction);
+  assert.deepEqual(prepared.review.action.details, details);
+  const context = { client: pair.client, current: () => true, device, recoveryAction };
+  await assert.rejects(encodeGuardianQr(context, 'plan', prepared.plan));
 });

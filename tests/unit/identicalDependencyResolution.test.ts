@@ -99,6 +99,22 @@ async function compile(source: string, deduplicate = true) {
   return { resources, dependencies, packageMetadata, result: result.exports };
 }
 
+it('shares the matching base codecs without replacing the older version', async () => {
+  const base = (anchor?: string) =>
+    JSON.stringify(installed('@scure/base', anchor));
+  const source = `
+    const keys = require(${base('bip32')});
+    const bytes = require(${base('@metamask/utils')});
+    const older = require(${base()});
+    export default {
+      shared: keys === bytes,
+      separate: keys !== older,
+      encoded: keys.base58.encode(bytes.hex.decode('0001ff')),
+    };`;
+  const { result } = await compile(source);
+  expect(result).toEqual({ shared: true, separate: true, encoded: '19p' });
+});
+
 it('shares identical browser streams while preserving a different installed major', async () => {
   const browserEntry = (anchor?: string) =>
     path.join(

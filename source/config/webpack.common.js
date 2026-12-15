@@ -105,6 +105,10 @@ module.exports = {
   module: {
     rules: [
       {
+        test: /[\\/]source[\\/]wallet[\\/]guardianDeployment\.mjs$/,
+        use: join(__dirname, 'loaders/compactGuardian.js'),
+      },
+      {
         // Share only the transaction parser. Ledger's ESM address helpers
         // must keep their own ECC configuration.
         test: /[\\/]source[\\/]wallet[\\/]utxoCompactDiscovery\.ts$/,

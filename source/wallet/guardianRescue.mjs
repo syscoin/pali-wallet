@@ -22,6 +22,7 @@ import { NATIVE_ACCOUNT_FACTORY, PRIVATE_SHRINCS_VERIFIER, prepareNativeAccountD
 import { guardianProfileFor } from './eip8141PrivateRpc.mjs';
 import { guardianDeployment } from './guardianDeployment.mjs';
 import { guardianProposal, guardianRecoveryDetails, guardianRecoveryProfile } from './guardianRecovery.mjs';
+import { recoveryProgress } from './guardianRecoveryState.mjs';
 
 const chainId = guardianDeployment.chainId;
 const limit = (1n << 64n) - 1n;
@@ -51,7 +52,44 @@ function verifiedBirth(client, info) {
   return birth;
 }
 
-function card(client, info, config, input) {
+// A handoff is a public review request. Skip the block hash so an unchanged
+// account remains reviewable on a later block, but bind the live deadlines.
+const operations = ['vote', 'freeze', 'execute', 'approve', 'retire'];
+function handoffHash(summary, kind, state) {
+  const { guardian: g, recoveryState: c } = state;
+  const progress = recoveryProgress(state);
+  const proposal = summary.proposal ?? ZeroHash;
+  const named = proposal !== ZeroHash;
+  const dual = g.approvalCommitment !== ZeroHash;
+  const active = proposal === c?.proposal;
+  const allowed = progress && (
+    (kind === 'freeze' && !named && !g.freezeUntil && dual) ||
+    (kind === 'vote' && named && !active && (c.proposal === ZeroHash || progress.expired)) ||
+    (kind === 'retire' && active && progress.retirementOpen) ||
+    (kind === 'approve' && active && progress.approvalOpen) ||
+    (kind === 'execute' && active && progress.completionOpen)
+  );
+  if (!allowed || !state.deployed || state.validator !== ZeroAddress ||
+      g.recovery !== summary.recovery || g.singleGuardian !== summary.guardian ||
+      (named && (summary.epoch !== c.epoch || (summary.nextApproval !== ZeroHash) !== dual)))
+    throw Error('This recovery handoff is no longer available.');
+  return keccak256(encodeRlp([
+    id('PG1:handoff:' + kind), toBeHex(chainId), summary.genesis, summary.sender, summary.initCodeHash,
+    g.recovery, toBeHex(c.epoch), c.proposal, proposal, toBeHex(c.readyAt), toBeHex(c.expiresAt),
+    state.commitment, toBeHex(state.rotation), g.approvalCommitment, toBeHex(g.approvalRotation),
+    toBeHex(g.requireSpendingKey ? 1 : 0), toBeHex(g.delay), toBeHex(g.maxSingleFee),
+    g.queuedHash, toBeHex(g.readyAt), toBeHex(g.freezeUntil), toBeHex(g.frozen ? 1 : 0),
+  ]));
+}
+
+export function checkGuardianHandoff(card, state, kind = card.handoff?.kind) {
+  if (card.kind !== 'handoff' || card.handoff?.kind !== kind ||
+      card.handoff.hash !== handoffHash(card.summary, kind, state))
+    throw Error('Recovery changed. Request a new code.');
+  return true;
+}
+
+function card(client, info, config, input, handoff) {
   const birth = verifiedBirth(client, info);
   const { initialOwner: { publicKey, salt }, userSalt, initCodeHash } = info;
   const { guardian, delay, window, recovery } = guardianRecoveryProfile({
@@ -59,6 +97,20 @@ function card(client, info, config, input) {
     account: birth.sender,
   });
   const d = input === undefined ? undefined : replacement(input);
+  const type = handoff ? 'handoff' : 'rescue';
+  const summary = {
+    sender: birth.sender,
+    chainId,
+    genesis: client.genesis,
+    initCodeHash,
+    guardian,
+    delay,
+    window,
+    recovery,
+    ...(handoff && !d && { proposal: ZeroHash }),
+    ...(d && { proposal: guardianProposal(chainId, recovery, birth.sender, d), ...d }),
+  };
+  const stamp = handoff && (handoff.hash ?? handoffHash(summary, handoff.kind, handoff.state));
   const raw = encodeRlp([
     toBeHex(chainId),
     client.genesis,
@@ -80,37 +132,39 @@ function card(client, info, config, input) {
           d.salt,
         ]
       : []),
+    ...(handoff ? [concat([toBeHex(operations.indexOf(handoff.kind)), stamp])] : []),
   ]);
   const signingHash = keccak256(raw);
-  const scope = id(JSON.stringify(['PG1', 'rescue', String(chainId), client.genesis]));
+  const scope = id(JSON.stringify(['PG1', type, String(chainId), client.genesis]));
   const packet = concat([signingHash, raw]);
   const tag = keccak256(concat([scope, packet])).slice(2);
   const part = encodeBase64(packet);
   if (part.length > 832) invalid();
-  const summary = Object.freeze({
-    sender: birth.sender,
-    chainId,
-    genesis: client.genesis,
-    initCodeHash,
-    signingHash,
-    guardian,
-    delay,
-    window,
-    recovery,
-    ...(d && { proposal: guardianProposal(chainId, recovery, birth.sender, d), ...d }),
-  });
-  return { text: 'PG1:rescue:' + tag + ':1/1:' + part, summary };
+  return { text: 'PG1:' + type + ':' + tag + ':1/1:' + part, summary: Object.freeze({ ...summary, signingHash }) };
 }
 
 export function encodeGuardianRescue(client, info, config, details) {
   return Object.freeze([card(client, info, config, details).text]);
 }
 
-function decode(client, text) {
+export function encodeGuardianHandoff(client, { info, config, details }, kind, state) {
+  return Object.freeze([card(client, info, config, details, { kind, state }).text]);
+}
+
+function decode(client, text, allowHandoff) {
   if (typeof text !== 'string' || text.length > 920) invalid();
-  const part = /^PG1:rescue:[0-9a-f]{64}:1\/1:([A-Za-z0-9+/]+={0,2})$/.exec(text)?.[1];
+  const [, type, part] = /^PG1:(rescue|handoff):[0-9a-f]{64}:1\/1:([A-Za-z0-9+/]+={0,2})$/.exec(text) ?? [];
   if (!part || part.length > 832 || part.length % 4) invalid();
   const fields = decodeRlp(decodeBase64(part).slice(32));
+  let handoff;
+  if (type === 'handoff') {
+    if (allowHandoff !== true || !Array.isArray(fields)) invalid();
+    const tag = fields.pop();
+    if (!isHexString(tag, 33)) invalid();
+    const kind = operations[Number(dataSlice(tag, 0, 1))];
+    if (!kind) invalid();
+    handoff = Object.freeze({ kind, hash: dataSlice(tag, 1) });
+  }
   if (
     !Array.isArray(fields) ||
     ![10, 16].includes(fields.length) ||
@@ -158,9 +212,9 @@ function decode(client, text) {
           salt: nonce,
         })
       : undefined;
-  const rebuilt = card(client, info, config, details);
+  const rebuilt = card(client, info, config, details, handoff);
   if (rebuilt.text !== text) invalid();
-  return Object.freeze({ kind: 'rescue', info, config, details, summary: rebuilt.summary });
+  return Object.freeze({ kind: type, info, config, details, summary: rebuilt.summary, ...(handoff && { handoff }) });
 }
 
 // A completed recovery can remove the module. Its public birth still
@@ -212,7 +266,7 @@ export async function lookupGuardianCard(client, request, input) {
 
 // This path only returns public review data. A matching live policy and the
 // acting wallet's own permission are established separately by the controller.
-export function createGuardianRescueReader(client, current, done) {
+export function createGuardianRescueReader(client, current, done, allowHandoff = false) {
   let closed = false,
     checking = false;
   return {
@@ -224,7 +278,11 @@ export function createGuardianRescueReader(client, current, done) {
       checking = true;
       try {
         if (current() !== true) invalid();
-        const result = await decode(client, text);
+        const result = await decode(client, text, allowHandoff);
+        if (!closed && result.handoff) {
+          if (current() !== true) invalid();
+          checkGuardianHandoff(result, await client.readAccount(result.info.address));
+        }
         if (!closed) {
           if (current() !== true) invalid();
           closed = true;
@@ -257,7 +315,7 @@ async function commitments(account, newRotation, approvalRotation) {
 export async function prepareGuardianRescue(pair, account) {
   const { state, installed, epoch } = await pair.inspect();
   if (!installed) throw Error('Guardian recovery is not installed');
-  // A survivor can rotate once when consenting before execution.
+  // Skip the intermediate successor consumed by an atomic spending-key approval.
   const newRotation = state.rotation + 2n;
   const approvalRotation =
     state.guardian.approvalCommitment === ZeroHash ? 0n : state.guardian.approvalRotation + 2n;

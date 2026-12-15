@@ -4,23 +4,46 @@ title: Frames e alertas de guardiões
 
 ## Transações Frame
 
-Um Frame separa a autorização da conta, o pagamento de taxas e a execução. A Pali pode consultar recibos nas redes compatíveis. Esta versão não permite assinar Frames em redes públicas pelo botão Enviar, por dapps via provedor injetado ou pelo WalletConnect.
+Um Frame separa a autorização, o pagamento de taxas e a execução. A Pali pode consultar recibos nas redes compatíveis. A assinatura de Frames da zkSYS e a configuração do Guardian ainda não estão disponíveis em redes públicas. Você só pode gerenciar o Guardian e as chaves de pagamento dentro da Pali. As dapps não podem solicitar alterações.
 
 Para mover fundos de uma conta ECDSA antiga, use Enviar na carteira em uma rede compatível. Confirme o destino por outro meio e confira a rede e a taxa. A conta antiga assina a transferência.
 
-## Proteção planejada com o Guardian
+## Proteção de pagamentos
 
-O Guardian protegerá sua conta Frame na zkSYS sem mudar o endereço. Você poderá exigir uma segunda chave para pagamentos e definir um prazo de espera. Confirmar a nova chave é grátis e não movimenta fundos. Ativar a proteção é uma transação separada com taxa de rede.
+Você mantém seu endereço na zkSYS e seu saldo. A proteção de pagamentos e a recuperação podem ser configuradas separadamente.
 
-O guardião que você escolher poderá bloquear os pagamentos imediatamente. A recuperação muda quem controla a conta sem movimentar os fundos. A recuperação deve terminar antes que a solicitação expire.
+No modo **Normal**, basta a chave do titular para pagar. No modo **Protegido**, os pagamentos sempre exigem as duas chaves, mesmo sem espera. Se definir um prazo de espera, coloque o pagamento na fila. Ao fim da espera, você terá 7 dias para aprová-lo com as duas chaves.
 
-- **Consentimento obrigatório.** Você deve aprovar a solicitação com uma chave de pagamento ainda disponível. O guardião também precisa esperar o fim do prazo de recuperação.
-- **Consentimento opcional.** Após o prazo de espera dos pagamentos, basta uma chave para aprovar. Os dois prazos correm em sequência a partir da solicitação. Ao fim de ambos, o guardião poderá concluir a recuperação sozinho, mesmo que você perca todas as chaves de pagamento.
+- **Nesta carteira** — Escolha uma chave separada desta conta ou outra conta local da Pali. Elas compartilham sua frase de recuperação.
+- **Com outra pessoa** — Mostre o QR code de pareamento. Na carteira Pali dela, a pessoa escolhe **Aprovar para outra conta** e lê o código. Em seguida, leia o cartão de aprovação que ela mostrar. Comparem o endereço e a chave nas duas telas. Depois, mostre o QR code de configuração e leia a confirmação da outra pessoa. Você precisará da ajuda dela para cada pagamento protegido.
 
-Com o consentimento opcional, você poderá remover o guardião e desbloquear os pagamentos depois de cumprir o prazo de espera dos pagamentos, contado desde o bloqueio. Use a chave do titular ou ambas as chaves se tiver ativado a segunda. A remoção precisa entrar em vigor antes da conclusão da recuperação.
+Nos dois casos, a Pali exige uma nova assinatura SHRINCS sem estado com a chave de aprovação para confirmar as configurações. Essa verificação gratuita não autoriza pagamentos, não exporta chaves privadas nem adiciona provas à blockchain. A ativação é uma transação separada com taxa de rede.
 
-A Pali usa a conta do guardião para concluir a recuperação. Se o guardião ficar offline depois de iniciá-la, qualquer conta poderá pagar a taxa e enviar a mesma solicitação diretamente ao contrato assim que todos os requisitos forem atendidos e antes que a solicitação expire. Quem paga a taxa não pode alterar as novas chaves.
+## Opções de recuperação
 
-## Alertas de guardiões
+Escolha outra conta Pali de confiança ou leia o QR code do guardião. O guardião inicia a recuperação propondo novas chaves.
 
-Os alertas opcionais do Sysnode podem chegar atrasados. O Sysnode não pode aprovar solicitações, bloquear pagamentos nem recuperar sua conta. Confira o endereço e os prazos na Pali. Mantenha sua frase de recuperação em segredo.
+| Modo | Quem pode concluir na Pali após a espera | Quem pode recusar de imediato |
+| --- | --- | --- |
+| Normal · Chave obrigatória | Titular | Titular |
+| Normal · Apenas o guardião | Guardião | Titular |
+| Protegido · Chave obrigatória | Qualquer uma das chaves de pagamento | As duas chaves |
+| Protegido · Apenas o guardião | Guardião | As duas chaves |
+
+Com **Chave obrigatória**, perder todas as chaves de pagamento impede a recuperação. Com **Apenas o guardião**, o guardião pode assumir o controle sem sua aprovação. Depois da espera, qualquer pessoa pode enviar a mesma solicitação sem alterações antes do vencimento.
+
+## Prazos e bloqueio de emergência
+
+A solicitação permite continuar pagando e mantém os pagamentos na fila. No modo normal não é possível bloquear pagamentos. Quem roubar a chave do titular poderá continuar gastando.
+
+Primeiro passa o prazo de espera para pagamentos, se houver, e depois o de recuperação. Duas esperas de 48 horas somam 4 dias. Compare as chaves propostas com as da carteira de destino. Após a espera, conclua a recuperação antes do vencimento do prazo. As novas chaves serão instaladas e a fila será limpa. Se for preciso usar uma chave, **Aprovar e recuperar** faz as duas coisas em uma única transação. Depois da recuperação, a conta protegida mantém o guardião. Em uma conta normal, configure a recuperação novamente.
+
+Recusar a solicitação remove o guardião e encerra qualquer bloqueio. A recusa precisa entrar em vigor antes da conclusão da recuperação.
+
+No modo **Protegido**, o guardião pode bloquear os pagamentos em uma ação separada, uma única vez, por 7 dias. O bloqueio limpa a fila. Com as duas chaves, você pode substituir ou remover o guardião durante o bloqueio. O bloqueio não pode ser prorrogado. Para disponibilizá-lo novamente, autorize **Reativar bloqueio** com as duas chaves. A reativação cancela qualquer pedido de recuperação pendente.
+
+O bloqueio de 7 dias e o pedido de recuperação têm prazos independentes. Ao fim do bloqueio, voltam a valer as regras de pagamento habituais. Se o pedido expirar, o guardião terá de fazer outro. Em ambos os casos, suas chaves permanecem as mesmas e o bloqueio não volta a ficar disponível automaticamente.
+
+## Alertas do Guardian
+
+Os alertas opcionais do Sysnode podem chegar atrasados. O Sysnode não pode aprovar solicitações, bloquear pagamentos nem recuperar sua conta. Confira os prazos na Pali. Mantenha sua frase de recuperação em segredo.

@@ -363,7 +363,13 @@ jobs:
             tmp=$(mktemp "$settings.XXXXXXXX")
             grep -Fxv 'plugins { id("org.gradle.toolchains.foojay-resolver-convention").version("1.0.0") }' "$settings" > "$tmp"
             mv "$tmp" "$settings"
-            check_slh
+            if ! check_slh; then
+              grep -Fxq "Build file '$PWD/node_modules/@react-native/gradle-plugin/build.gradle.kts' line: 8" "$slh_log"
+              grep -Fxq "Plugin [id: 'org.jetbrains.kotlin.jvm', version: '2.2.0', apply: false] was not found in any of the following sources:" "$slh_log"
+              mv "$slh_log" "$slh_log.kotlin"
+              sleep 10
+              check_slh
+            fi
           fi
           (cd android && ./gradlew :pali-walletconnect-socket:testDebugUnitTest \
             --tests org.syscoin.pali.websocket.SocketRegistryTest \

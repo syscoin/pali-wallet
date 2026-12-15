@@ -14,7 +14,7 @@ function deployment(pins, account, guardian, delay, window) {
   if (
     pins.chainId !== 5757n ||
     pins.creationCodeHash !== guardianDeployment.creationCodeHash ||
-    keccak256(code) !== '0xdf669f8f94689ca76e589523573b6741cf5b6a1751c30af0c1ab1fcbc0682795'
+    keccak256(code) !== '0x4268f0a4914164960e8c655b0a4e8d5bce8421b43299f5dbbf2ae9cac126194e'
   )
     throw Error('Unexpected Guardian recovery bootstrap');
   const init = concat([
@@ -24,12 +24,12 @@ function deployment(pins, account, guardian, delay, window) {
       [account, [guardian], 1n, delay, window]
     ),
   ]);
-  const runtime = getBytes(code).slice(921);
+  const runtime = getBytes(code).slice(935);
   for (const [value, offsets] of [
-    [account, [543, 1339, 2832, 3233, 3900, 4034, 4245, 4375, 4611, 4801, 4930]],
-    [1n, [308, 1805]],
-    [delay, [633, 4207]],
-    [window, [361, 4574]],
+    [account, [513, 1545, 1969, 2164, 2620, 2784, 3048, 3448, 3582, 3711, 4093, 4222]],
+    [1n, [297, 3843]],
+    [delay, [595, 1504]],
+    [window, [350, 1721, 3396]],
   ]) {
     const word = getBytes(toBeHex(value, 32));
     for (const pos of offsets) runtime.set(word, pos);

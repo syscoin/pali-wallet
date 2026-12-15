@@ -4,7 +4,9 @@ import { SMART_ACCOUNT_MODULE_REQUEST_METHODS, type SmartAccountModuleRequest } 
 import { buildNativeSmartModuleCommand } from '../src/smartAccount/modules.ts';
 import { freshSmartOperationDeadline } from './nonSuiteSigningHandoff.ts';
 import type { NativeSigningHandoff } from '../src/connections/signingHandoff.ts';
-import { createNativeNetwork } from '../src/custody/networkContext.ts';
+import { Interface } from 'ethers/abi';
+import { guardianAccount } from '../../../source/wallet/guardianFrame.mjs';
+import { createNativeNetwork, getNativeNetwork } from '../src/custody/networkContext.ts';
 import { dappCaipChain, DAPP_MODE_METHODS } from '../../../source/shared/dappChainScope.ts';
 import { DAPP_SYSCOIN_READ_METHODS } from '../../../source/shared/dappSyscoinReads.ts';
 import { SENTRY_DAPP_METHODS, type NativeSentryDetails, type NativeSentryAssent } from '../src/connections/sentryRequests.ts';
@@ -18,7 +20,7 @@ import { DAPP_PUBLIC_RPC_METHODS } from '../../../source/shared/dappRpcReads.ts'
 import { DAPP_WALLET_READ_METHODS } from '../../../source/shared/dappWalletReads.ts';
 import { EthereumRpcErrorHandler } from '../../../source/helpers/errors/errorClassesHandlers.ts';
 import type { EvmDappFeeComparison } from '../../../source/shared/evmDappFeePolicy.ts';
-import { createSmartAccountCallsExecutions } from '../../../source/shared/dappCalls.ts';
+import { createSmartAccountCallsExecutions, normalizeDappCallsRequest } from '../../../source/shared/dappCalls.ts';
 import { NativeSmartAccountOperation } from '../src/smartAccount/operation.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -62,7 +64,7 @@ const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 function fixture(
   options: {
     requestAuthentication?: boolean;
-    officialEthereum?: boolean;
+    registered?: string;
     persistedRows?: ReadonlyMap<string, unknown>;
     walletReads?: boolean;
     actualWalletReads?: NativeConnectionHost['walletReads'];
@@ -95,6 +97,9 @@ function fixture(
   } = {}
 ) {
   const { secondAccount = false, smart = false } = options;
+  const registered = options.registered ? getNativeNetwork(options.registered) : undefined;
+  const networkId = registered?.id ?? 'ethereum';
+  const evmChain = 'eip155:' + (registered?.chainId ?? '1');
   const firstAccountType = options.hardware ?? (smart ? 'SmartAccount' : options.imported ? 'Imported' : 'HDAccount');
   const utxoAccountType = options.hardware ?? 'HDAccount';
   const utxoAccountId = options.hardware ? `${options.hardware.toLowerCase()}:57:0` : 'hd:57:0';
@@ -104,7 +109,7 @@ function fixture(
     revision: 1,
     presence: 'existing',
     backup: 'confirmed',
-    account: { network: 'ethereum', address: ADDRESS },
+    account: { network: networkId, address: ADDRESS },
     error: null,
   };
   let promptActive = false, credentialWait: Promise<void> = Promise.resolve();
@@ -188,7 +193,7 @@ function fixture(
   let rejectFailure: Error | undefined;
   let rejectWait: Promise<void> = Promise.resolve(), cancelPairWait: Promise<void> = Promise.resolve();
   let pairFailure: { error: Error; beforeHandle: boolean } | undefined;
-  let selectedChainId = 1;
+  let selectedChainId = Number(registered?.chainId ?? 1);
   let selectedUtxo = options.utxo ?? false, defaultEvmAccountId = firstAccountId;
   let pairingExpiry = Date.now() + 300000;
   let openFailures = options.openFailures ?? 0;
@@ -198,11 +203,11 @@ function fixture(
   const transportEvents: ((event: WalletConnectTransportEvent) => void)[] = [];
   const network = {
     kind: 'ethereum',
-    chainId: 1,
+    chainId: selectedChainId,
     slip44: 60,
-    currency: 'eth',
-    label: 'Ethereum',
-    url: options.officialEthereum ? 'https://ethereum-rpc.publicnode.com' : 'https://rpc.invalid',
+    currency: registered?.symbol ?? 'eth',
+    label: registered?.name ?? 'Ethereum',
+    url: registered?.rpcUrl ?? 'https://rpc.invalid',
   } as const;
   const storage: KeyringStoragePort = {
     get: async (key) => structuredClone(rows.get(key)),
@@ -262,7 +267,7 @@ function fixture(
       return method === 'wallet_getTokens' ? { ethereum: [], syscoin: [] } : method === 'wallet_getBalance' ? 0 : '123';
     } } } : {}),
     signingContext: (accountId) => ({ trezor: options.hardware === 'Trezor' || options.smartTrezor === true, binding: smart ? smartSigningBinding ?? accountId : accountId }),
-    registration: () => createNativeNetwork({ id: 'ethereum', name: network.label + registrationSuffix, kind: 'evm', chainId: String(selectedChainId), slip44: 60, rpcUrl: network.url, symbol: network.currency, decimals: 18, testnet: false }),
+    registration: () => registered ?? createNativeNetwork({ id: 'ethereum', name: network.label + registrationSuffix, kind: 'evm', chainId: String(selectedChainId), slip44: 60, rpcUrl: network.url, symbol: network.currency, decimals: 18, testnet: false }),
     async cancelSigningHandoff(job) { canceledPsbtJobs.push(job); },
     syscoin: {
       registration: () => { if (!selectedUtxo || snapshot.phase !== 'ready') throw new Error('CONTEXT_CHANGED'); return getUtxoNetwork('syscoin'); },
@@ -291,7 +296,7 @@ function fixture(
     } },
     reads: options.actualReads ?? { async read(request, signal, check) { readRequests.push(request); await readWait; check(); if (signal.aborted) throw new Error('ABORTED'); if (readError) throw readError; return '0x42'; } },
     controls: {
-      context: () => snapshot.phase === 'ready' ? ({ revision: snapshot.revision, catalogueRevision: snapshot.revision, activeAccountId: selectedAccountId, networkId: selectedUtxo ? 'syscoin' : 'ethereum', networkLabel: selectedUtxo ? 'Syscoin' : 'Ethereum', accounts: [
+      context: () => snapshot.phase === 'ready' ? ({ revision: snapshot.revision, catalogueRevision: snapshot.revision, activeAccountId: selectedAccountId, networkId: selectedUtxo ? 'syscoin' : networkId, networkLabel: selectedUtxo ? 'Syscoin' : network.label, accounts: [
         { id: firstAccountId, index: 0, type: firstAccountType, address: ADDRESS, slip44: 60, label: 'Account 1' },
         ...(options.mixedAccounts ? [{ id: 'smart:60:9', index: 9, type: 'SmartAccount' as const, address: '0x' + '99'.repeat(20), slip44: 60, label: 'Other-chain Smart', smartAccount: { chainId: 10, isDeployed: true, localEcdsa: true, managementAddress: ADDRESS } }] : []),
         ...(secondAccount ? [{ id: 'hd:60:1', index: 1, type: 'HDAccount' as const, address: '0x' + '22'.repeat(20), slip44: 60, label: 'Account 2' }] : []),
@@ -480,7 +485,7 @@ function fixture(
       }
       const legacy = value.type === '0x0' || value.type === 0 || value.gasPrice !== undefined;
       const transaction = snapshotPreparedEvmTransaction({
-        from: ADDRESS, to: value.to ?? null, chainId: '1', value: BigInt(value.value as string ?? '0').toString(),
+        from: ADDRESS, to: value.to ?? null, chainId: String(network.chainId), value: BigInt(value.value as string ?? '0').toString(),
         data: String(value.data ?? '0x'), nonce: BigInt(value.nonce as string ?? (options.batch ? transactions.length : 0)).toString(), gasLimit: (BigInt(value.gasLimit as string ?? '50000') < BigInt(options.minimumGasLimit ?? '0') ? BigInt(options.minimumGasLimit!) : BigInt(value.gasLimit as string ?? '50000')).toString(),
         ...(legacy ? { type: 0, gasPrice: BigInt(value.gasPrice as string ?? '10').toString() }
           : { type: 2, accessList: value.accessList ?? [], maxFeePerGas: BigInt(value.maxFeePerGas as string ?? '10').toString(), maxPriorityFeePerGas: BigInt(value.maxPriorityFeePerGas as string ?? '1').toString() }),
@@ -511,8 +516,8 @@ function fixture(
       network: (selectedUtxo ? { ...network, kind: 'syscoin', chainId: 57, slip44: 57 } : { ...network, chainId: selectedChainId }) as ReturnType<
         NativeConnectionHost['context']
       >['network'],
-      networkId: selectedUtxo ? 'syscoin' : 'ethereum',
-      networkLabel: selectedUtxo ? 'Syscoin' : 'Ethereum',
+      networkId: selectedUtxo ? 'syscoin' : networkId,
+      networkLabel: selectedUtxo ? 'Syscoin' : network.label,
       activeAccountId: ['ready', 'authenticating'].includes(snapshot.phase) ? selectedAccountId : null,
       unlocked: ['ready', 'authenticating'].includes(snapshot.phase),
       accounts:
@@ -554,8 +559,8 @@ function fixture(
     expiry: Math.floor(Date.now() / 1000) + 3600,
     namespaces: {
       [options.utxo ? 'bip122' : 'eip155']: {
-        accounts: [options.utxo ? `${dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' })}:${UTXO_ADDRESSES.syscoin}` : `eip155:1:${ADDRESS}`],
-        chains: [options.utxo ? dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' }) : 'eip155:1'],
+        accounts: [options.utxo ? `${dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' })}:${UTXO_ADDRESSES.syscoin}` : `${evmChain}:${ADDRESS}`],
+        chains: [options.utxo ? dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' }) : evmChain],
         methods: [
           ...(options.capabilities ? ['wallet_getCapabilities'] : []),
           ...(options.moduleInventory ? ['wallet_getSmartAccountModules'] : []),
@@ -592,7 +597,7 @@ function fixture(
     requiredNamespaces: {},
     optionalNamespaces: {
       [options.utxo ? 'bip122' : 'eip155']: {
-        chains: [options.utxo ? dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' }) : 'eip155:1'],
+        chains: [options.utxo ? dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' }) : evmChain],
         methods: [
           ...(options.capabilities ? ['wallet_getCapabilities'] : []),
           ...(options.moduleInventory ? ['wallet_getSmartAccountModules'] : []),
@@ -748,7 +753,7 @@ function fixture(
         approve: async (_proposal, namespaces, guard) => {
           guard();
           approved++;
-          if (!options.utxo) assert.equal(namespaces.eip155!.methods.includes('personal_sign'), !!options.officialEthereum && !smart);
+          if (!options.utxo) assert.equal(namespaces.eip155!.methods.includes('personal_sign'), !!registered && [1, 57, 5700].includes(network.chainId) && !smart);
           await approveWait;
           Object.assign(session, { namespaces });
           return session;
@@ -813,7 +818,7 @@ function fixture(
   });
   return {
     setCredentialWait(wait: Promise<void>) { credentialWait = wait; },
-    controller, creationRequests, preparedAccountUpdates, creationGrantPublications,
+    controller, evmChain, creationRequests, preparedAccountUpdates, creationGrantPublications,
     currentSession: () => latestSession,
     holdAccountUpdate: (wait: Promise<void>) => { accountUpdateWait = wait; },
     failCreationUpdate() { creationUpdateFailure = true; },
@@ -979,7 +984,7 @@ function fixture(
         ...snapshot,
         phase: 'ready',
         revision: snapshot.revision + 1,
-        account: { network: 'ethereum', address: ADDRESS },
+        account: { network: networkId, address: ADDRESS },
       };
       for (const listener of listeners) listener();
     },
@@ -1926,7 +1931,7 @@ for (const retirement of [
 async function connectedFixture(
   options: {
     requestAuthentication?: boolean;
-    officialEthereum?: boolean;
+    registered?: string;
     walletReads?: boolean;
     actualWalletReads?: NativeConnectionHost['walletReads'];
     actualReads?: NativeConnectionHost['reads'];
@@ -1964,7 +1969,7 @@ async function connectedFixture(
   await f.view.approve(
     3,
     options.accountId ?? (options.utxo ? options.hardware ? `${options.hardware.toLowerCase()}:57:0` : 'hd:57:0' : 'hd:60:0'),
-    options.utxo ? 'syscoin' : 'ethereum',
+    options.utxo ? 'syscoin' : options.registered ?? 'ethereum',
     f.view.getSnapshot().revision
   );
   return f;
@@ -2026,7 +2031,7 @@ async function messageRequest(
     request: { freshness: 'fresh',
       id,
       session: f.session,
-      chainId: 'eip155:1',
+      chainId: f.evmChain,
       method,
       params,
       expiresAt: Date.now() + 300000,
@@ -2089,6 +2094,26 @@ test('encryption preview and consent cannot overtake an earlier key request or r
   } finally { await f.controller.dispose(); }
 });
 
+async function assertRequestsUnavailable(f: ReturnType<typeof fixture>, requests: [string, unknown[]][]) {
+  const methods = f.session.namespaces.eip155!.methods;
+  for (const [i, [method, params]] of requests.entries()) {
+    assert.equal(methods.includes(method), false, method);
+    assert.equal(await messageRequest(f, method, params, 40 + i), null, method);
+    assert.equal(f.view.getSnapshot().controlReview, null, method);
+    const response = f.responses.at(-1) as { id: number; result: { error: { code: number } } };
+    assert.equal(response.id, 40 + i);
+    assert.equal(response.result.error.code, 4200, method);
+  }
+  assert.equal(f.responses.length, requests.length);
+  assert.equal(f.controlCommits.length, 0);
+  assert.equal(f.moduleInventoryReads.length, 0);
+  assert.equal(f.moduleChangeRequests.length, 0);
+  assert.equal(f.preparedTransactions.length, 0);
+  assert.equal(f.transactions.length, 0);
+  assert.equal(f.signatures.length, 0);
+  assert.equal(await (await f.repository).calls.getStoredSendCallsBundle(ORIGIN, '0xab'), null);
+}
+
 for (const account of ['HDAccount', 'Imported', 'Ledger', 'Trezor', 'SmartAccount'] as const) {
   test(`${account} does not offer dapp signing on a custom RPC`, async () => {
     const hardware = account === 'Trezor' || account === 'Ledger' ? account : undefined;
@@ -2109,23 +2134,11 @@ for (const account of ['HDAccount', 'Imported', 'Ledger', 'Trezor', 'SmartAccoun
         ['eth_sign', [ADDRESS, '0xab']], ['personal_sign', ['Hello', ADDRESS]],
         ['eth_signTypedData', [ADDRESS, []]], ['eth_signTypedData_v3', [ADDRESS, typedMessage]], ['eth_signTypedData_v4', [ADDRESS, typedMessage]],
         ['wallet_sendCalls', [{version:'2.0.0', id:'0xab', calls:[{to: ADDRESS}]}]],
+        ['wallet_requestGuardian', [{ chainId: '0x167d', action: 'protection' }]],
         ['wallet_prepareSmartAccount', []], ['wallet_getSmartAccountModules', []],
         ...SMART_ACCOUNT_MODULE_REQUEST_METHODS.map((method): [string, unknown[]] => [method,[{address: ADDRESS}]]),
       ];
-      for (const [i, [method, params]] of requests.entries()) {
-        assert.equal(methods.includes(method), false, method);
-        assert.equal(await messageRequest(f, method, params, 40 + i), null, method);
-        const response = f.responses.at(-1) as { id: number; result: { error: { code: number } } };
-        assert.equal(response.id, 40 + i);
-        assert.equal(response.result.error.code, 4200, method);
-      }
-      assert.equal(f.responses.length, requests.length);
-      assert.equal(f.moduleInventoryReads.length, 0);
-      assert.equal(f.moduleChangeRequests.length, 0);
-      assert.equal(f.preparedTransactions.length, 0);
-      assert.equal(f.transactions.length, 0);
-      assert.equal(f.signatures.length, 0);
-      assert.equal(await (await f.repository).calls.getStoredSendCallsBundle(ORIGIN, '0xab'), null);
+      await assertRequestsUnavailable(f, requests);
     } finally { await f.controller.dispose(); }
   });
 }
@@ -4790,8 +4803,31 @@ test('WalletConnect withholds a saved P2MR namespace when custody locks during p
   } finally { release(); await f.controller.dispose(); }
 });
 
-test('an Ethereum transaction stays unsigned until its exact review is approved', async () => {
-  const f = await connectedFixture({ officialEthereum: true });
+for (const registered of ['zksys', 'zksys-testnet']) test(`${registered} keeps Guardian and recovery actions in Pali even in a mixed WalletConnect batch`, async () => {
+  const f = await connectedFixture({ registered, batch: true });
+  try {
+    const chainId = '0x' + BigInt(getNativeNetwork(registered).chainId).toString(16);
+    const account = '0x' + '22'.repeat(20), recovery = '0x' + '33'.repeat(20);
+    const policy = { to: account, data: guardianAccount.encodeFunctionData('setGuardianPolicy', [recovery, true, '0x' + '44'.repeat(32), 0, 0, 1]) };
+    const freeze = { to: recovery, data: new Interface(['function freeze(uint256)']).encodeFunctionData('freeze', [7]) };
+    const payment = { to: ADDRESS, value: '0x1' };
+    const batch = { version: '2.0.0', id: '0xab', from: ADDRESS, chainId, atomicRequired: false, calls: [payment, policy, freeze] };
+    assert.equal(normalizeDappCallsRequest(batch).calls.length, 3);
+    await assertRequestsUnavailable(f, [
+      ...batch.calls.map((call): [string, unknown[]] => ['eth_sendTransaction', [{ from: ADDRESS, chainId, ...call }]]),
+      ['wallet_sendCalls', [batch]],
+      ['eth_sendRawTransaction', ['0xab']],
+      ['wallet_requestGuardian', [{ chainId, action: 'recovery' }]],
+      ['wallet_requestSpendingKey', []],
+      ['personal_sign', ['Hello Pali', ADDRESS]],
+    ]);
+    await messageRequest(f, 'eth_chainId', [], 99);
+    assert.deepEqual(f.responses.at(-1), { id: 99, result: { result: chainId } });
+  } finally { await f.controller.dispose(); }
+});
+
+for (const registered of ['ethereum', 'syscoin-nevm', 'syscoin-nevm-testnet']) test(`${registered} transactions stay unsigned until explicitly approved`, async () => {
+  const f = await connectedFixture({ registered });
   try {
     const review = await messageRequest(f, 'eth_sendTransaction', [{
       from: ADDRESS, to: '0x' + '22'.repeat(20), value: '0x7', nonce: '0x4',
@@ -4810,7 +4846,7 @@ test('an Ethereum transaction stays unsigned until its exact review is approved'
 });
 
 test('a dapp transaction cannot choose a different signer or chain', async () => {
-  const f = await connectedFixture({ officialEthereum: true });
+  const f = await connectedFixture({ registered: 'ethereum' });
   try {
     for (const transaction of [{ from: '0x' + '22'.repeat(20) }, { chainId: '0x2' }]) {
       const review = await messageRequest(f, 'eth_sendTransaction', [transaction]);
@@ -4824,7 +4860,7 @@ test('a dapp transaction cannot choose a different signer or chain', async () =>
 
 for (const method of ['personal_sign', 'eth_signTypedData_v4'] as const) {
   test(`a connected Ethereum site needs a fresh review for ${method}`, async () => {
-    const f = await connectedFixture({ officialEthereum: true, imported: true, accountId: 'imported:60:0' });
+    const f = await connectedFixture({ registered: 'ethereum', imported: true, accountId: 'imported:60:0' });
     try {
       const params = method === 'personal_sign' ? ['Hello Pali', ADDRESS] : [ADDRESS, typedMessage];
       const review = await messageRequest(f, method, params);
@@ -4840,7 +4876,7 @@ for (const method of ['personal_sign', 'eth_signTypedData_v4'] as const) {
   });
 }
 test('a retired Smart Account has no Ethereum signing methods even on the registered RPC', async () => {
-  const f = await connectedFixture({ officialEthereum: true, smart: true, accountId: 'smart:60:0' });
+  const f = await connectedFixture({ registered: 'ethereum', smart: true, accountId: 'smart:60:0' });
   try {
     for (const method of ['eth_sendTransaction', 'personal_sign', 'eth_signTypedData_v4', 'wallet_sendCalls']) {
       assert.equal(f.session.namespaces.eip155!.methods.includes(method), false);

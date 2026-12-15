@@ -7,13 +7,12 @@ import {
   isHexString,
 } from 'ethers';
 
-import { recoveryProgress } from './guardianRecoveryState.mjs';
+import { guardianProposalArgs, recoveryProgress } from './guardianRecoveryState.mjs';
 
 export const guardianAccount = new Interface([
   'function setGuardianPolicy(address recovery,bool requireSpendingKey,bytes32 approvalCommitment,uint64 approvalRotation,uint48 delay,uint128 maxSingleFee)',
   'function queueProtected(bytes32 signingHash)',
   'function cancelProtected(bytes32 queuedHash)',
-  'function approveRecovery(bytes32 proposal)',
   'function decideRecovery(address module,uint256 epoch,bytes32 proposal,uint96 opensAt,bool approve)',
   'function replaceFrozenGuardian(address recovery,uint256 epoch,uint96 deadline)',
   'function rotateBoth(bytes32,bytes32)',
@@ -59,11 +58,14 @@ function policy(input) {
 
 export function guardianSnapshot(input) {
   if (input === undefined) return undefined;
-  const { frozen, readyAt } = input;
+  const { frozen, readyAt, freezeUntil = 0n } = input;
   const current = policy(input);
   const queuedHash = word(input.queuedHash);
   if (
     typeof frozen !== 'boolean' ||
+    typeof freezeUntil !== 'bigint' || freezeUntil < 0n || freezeUntil >= 1n << 96n ||
+    (frozen && (!freezeUntil || queuedHash !== ZeroHash)) ||
+    (freezeUntil && (current.recovery === ZeroAddress || current.approvalCommitment === ZeroHash)) ||
     typeof readyAt !== 'bigint' ||
     readyAt < 0n ||
     (queuedHash === ZeroHash ? readyAt !== 0n : !readyAt || !current.delay)
@@ -77,10 +79,8 @@ export function guardianSnapshot(input) {
     recoveryDelay: input.recoveryDelay ?? 0n,
     recoveryWindow: input.recoveryWindow ?? 0n,
     recoveryEpoch: input.recoveryEpoch ?? 0n,
-    replacementAt: input.replacementAt ?? 0n,
+    freezeUntil,
     queuedHash,
-    recoveryConsent: word(input.recoveryConsent),
-    consentProposal: word(input.consentProposal ?? ZeroHash),
   });
 }
 
@@ -121,9 +121,6 @@ export function guardianCall(input, sender) {
       args = { module, epoch, proposal: word(input.proposal), opensAt, approve };
       break;
     }
-    case 'approveRecovery':
-      args = { proposal: word(input.proposal) };
-      break;
     default:
       throw new Error('Unsupported native account action');
   }
@@ -141,18 +138,22 @@ export function guardianCall(input, sender) {
 }
 
 export function checkRecoveryDecision(action, state) {
-  const { module, epoch, proposal, opensAt, approve, signer } = action;
+  const { module, epoch, proposal, opensAt, approve, signer, details } = action;
   const { guardian: g, recoveryState: current } = state;
   const progress = recoveryProgress(state);
+  const expected = current?.details && guardianProposalArgs(current.details);
   if (
     !progress || typeof state.timestamp !== 'bigint' || typeof approve !== 'boolean' ||
     getAddress(module) !== getAddress(g.recovery) || epoch !== current.epoch ||
-    proposal !== current.proposal || current.consent !== g.recoveryConsent ||
+    proposal !== current.proposal || opensAt !== (current.readyAt || g.freezeUntil) ||
+    (proposal === ZeroHash
+      ? details != null
+      : !details || !expected || guardianProposalArgs(details).some((v, i) => v !== expected[i])) ||
     (approve
-      ? !progress.approvalOpen || opensAt !== current.approveAt ||
+      ? !progress.approvalOpen ||
         !(signer === 'owner' || (signer === 'approver' && g.approvalCommitment !== ZeroHash))
-      : !progress.retirementOpen || opensAt !== current.retireAt || signer !== undefined)
-  ) throw Error('Guardian decision no longer available. Review the frozen account again.');
+      : !progress.retirementOpen || signer !== undefined)
+  ) throw Error('Guardian decision no longer available. Review the account again.');
 }
 
 // Use the chain clock. The next observed block may cross either end of a
@@ -181,12 +182,11 @@ export const guardianPending = (g, now) => g.readyAt !== 0n && now < guardianRel
 
 export function checkGuardianWindow(guardian, now, kind, digest) {
   if (kind === 'replaceFrozenGuardian') {
-    if (!guardian?.frozen || !guardian.replacementAt ||
-        typeof now !== 'bigint' || now < guardian.replacementAt)
-      throw Error('Guardian replacement delay pending');
+    if (!guardian?.frozen || typeof now !== 'bigint' || now >= guardian.freezeUntil)
+      throw Error('Guardian freeze is no longer active');
     return;
   }
-  if (!guardian?.delay || kind === 'approveRecovery') return;
+  if (!guardian?.delay) return;
   if (typeof now !== 'bigint' || now < 0n)
     throw new Error('Missing chain timestamp');
   const pending = guardianPending(guardian, now);

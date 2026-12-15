@@ -1,6 +1,8 @@
 import { useLayoutEffect, useMemo, useReducer } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { findLocalEvmRecipientChoices } from '../shared/evmRecipientChoices';
+
 import type { GuardianView } from '../shared/guardianPanel';
 import type { GuardianQrInputProps } from '../shared/useGuardianQr';
 
@@ -17,7 +19,9 @@ type Wire = Pick<
   back?: true;
   choices?: Omit<NonNullable<GuardianView['choices']>[number], 'run'>[];
   display?: { frames: string[]; label: string };
-  fields?: Omit<NonNullable<GuardianView['fields']>[number], 'change'>[];
+  fields?: (Omit<NonNullable<GuardianView['fields']>[number], 'change'> & {
+    accountPicker?: true;
+  })[];
   rev: number;
   scan?: {
     instructions: string;
@@ -167,19 +171,40 @@ export function useGuardianPanel(
     [session, current]
   );
 
+  const fields = view.fields?.map((field) => ({
+    ...field,
+    value: values[field.id] ?? '',
+    change(value: string) {
+      if (!isCurrent() || session.busy) return;
+      values[field.id] = value;
+      render();
+    },
+  }));
+  const picker = fields?.find((field) => field.accountPicker);
+  // Filter only the Frame addresses supplied by this unlocked session.
+  const choices = picker
+    ? findLocalEvmRecipientChoices(
+        (view.choices ?? []).map(({ label, detail }) => ({
+          label,
+          address: detail,
+        })),
+        picker.value.trim()
+      ).map(({ label, address }) => ({
+        label,
+        detail: address,
+        selected: picker.value.trim().toLowerCase() === address.toLowerCase(),
+        run: () => picker.change(address),
+      }))
+    : view.choices?.map((choice, index) => ({
+        ...choice,
+        run: () => run('choice', index),
+      }));
   return {
     ...view,
     busy: session.busy,
     back: view.back ? () => run('back') : undefined,
-    fields: view.fields?.map((field) => ({
-      ...field,
-      value: values[field.id] ?? '',
-      change(value) {
-        if (!isCurrent() || session.busy) return;
-        values[field.id] = value;
-        render();
-      },
-    })),
+    fields,
+    choices,
     actions: [
       ...view.actions.map((action, index) => ({
         ...action,
@@ -189,10 +214,6 @@ export function useGuardianPanel(
       })),
       { label: t('guardianControls.exit'), style: 'link', run: exit },
     ],
-    choices: view.choices?.map((choice, index) => ({
-      ...choice,
-      run: () => run('choice', index),
-    })),
     display: display && {
       ...display,
       previous: t('guardianControls.previous'),

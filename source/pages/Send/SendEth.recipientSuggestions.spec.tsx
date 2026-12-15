@@ -12,6 +12,7 @@ import userEvent from '@testing-library/user-event';
 import React from 'react';
 
 import { smartAccountAddressFixture } from '../../../tests/fixtures/smartAccountAddress';
+import * as profile from '../../wallet/guardianNetwork';
 import de from 'assets/locales/de.json';
 import en from 'assets/locales/en.json';
 import es from 'assets/locales/es.json';
@@ -38,6 +39,7 @@ import {
 } from 'types/network';
 import { EVM_TRANSACTION_HISTORY_SOURCE } from 'utils/evmNonce';
 import { ellipsis } from 'utils/format';
+import { getWalletNavigationScope } from 'utils/navigationState';
 
 // This native regression uses the real SendEth form, Ant Design inputs,
 // account reducers, compatibility/recipient selectors and locale resources.
@@ -57,7 +59,7 @@ let mockLocale: any = en;
 const mockLocation = {
   key: 'recipient',
   pathname: '/send/eth',
-  state: undefined,
+  state: undefined as Record<string, unknown> | undefined,
 };
 const FIRST = '0x1111111111111111111111111111111111111111';
 const SECOND = '0x2222222222222222222222222222222222222222';
@@ -73,6 +75,12 @@ const locales = [
   ['ru', ru],
   ['zh', zh],
 ] as const;
+const mockGuardian = jest.fn().mockReturnValue(null);
+jest.mock('../Settings/GuardianSettings', () => ({
+  __esModule: true,
+  default: (p: any) => mockGuardian(p),
+}));
+
 const originalResizeObserver = globalThis.ResizeObserver;
 const originalMessageChannel = globalThis.MessageChannel;
 const originalMatchMedia = window.matchMedia;
@@ -230,7 +238,7 @@ beforeEach(() => {
     vaultGlobal: { activeSlip44: 60, isBitcoinBased: false, ensCache: {} },
   };
   mockEmitter.mockImplementation(async (path) =>
-    path[1] === 'getFeeDataWithDynamicMaxPriorityFeePerGas'
+    path.at(-1) === 'getFeeDataWithDynamicMaxPriorityFeePerGas'
       ? { maxFeePerGas: '1000000000', maxPriorityFeePerGas: '100000000' }
       : undefined
   );
@@ -586,7 +594,7 @@ it.each(locales)(
     mockLocale = resource;
     mockEmitter.mockImplementation(async (path) => {
       if (path[1] === 'resolveEns') return RECENT;
-      if (path[1] === 'getFeeDataWithDynamicMaxPriorityFeePerGas')
+      if (path.at(-1) === 'getFeeDataWithDynamicMaxPriorityFeePerGas')
         return {
           maxFeePerGas: '1000000000',
           maxPriorityFeePerGas: '100000000',
@@ -617,5 +625,107 @@ it.each(locales)(
     );
     expect(receiver()).toHaveValue('destination.eth');
     expect(mockNavigateWithContext).not.toHaveBeenCalled();
+  }
+);
+
+it('only a qualified local zkSYS wallet opens Guardian with the entered payment', async () => {
+  const payment = {
+    asset: 'SYS',
+    recipient: SECOND,
+    amount: '0.123456789012345678',
+  };
+  const setup = (url: string) => {
+    mockState.vault = {
+      ...mockState.vault,
+      activeNetwork: { ...mockState.vault.activeNetwork, url, chainId: 5757 },
+    };
+  };
+  const route = () => (
+    <React.Suspense fallback={null}>
+      <SendEth />
+    </React.Suspense>
+  );
+  setup('https://rpc-zk.syscoin.org');
+  const view = render(route());
+  expect(screen.queryByText(en.guardian.send)).toBeNull();
+  const pinned = jest.spyOn(profile, 'guardianNetwork').mockReturnValue({
+    genesis: '0x' + '42'.repeat(32),
+    request: jest.fn(),
+  });
+  try {
+    setup('https://unlisted.invalid');
+    view.rerender(route());
+    expect(screen.queryByText(en.guardian.send)).toBeNull();
+    setup('https://rpc-zk.syscoin.org');
+    view.rerender(route());
+    fireEvent.change(receiver(), { target: { value: payment.recipient } });
+    fireEvent.change(screen.getByPlaceholderText(en.send.amount), {
+      target: { value: payment.amount },
+    });
+    expect(mockGuardian).not.toHaveBeenCalled();
+    const choice = screen.getByRole('button', { name: en.guardian.send });
+    await waitFor(() => expect(choice).toBeEnabled());
+    fireEvent.click(choice);
+    await waitFor(() =>
+      expect(mockGuardian).toHaveBeenCalledWith(
+        expect.objectContaining({ payment })
+      )
+    );
+    expect(mockNavigateWithContext).not.toHaveBeenCalled();
+  } finally {
+    pinned.mockRestore();
+  }
+});
+
+it.each([
+  ['pinned token', {}, true],
+  ['same symbol, other contract', { contractAddress: SECOND }, false],
+  ['wrong chain', { chainId: 57057 }, false],
+  ['wrong decimals', { decimals: 6 }, false],
+] as const)(
+  'Guardian handoff respects the selected asset: %s',
+  async (_name, asset, enabled) => {
+    const profileMock = jest
+      .spyOn(profile, 'guardianNetwork')
+      .mockReturnValue({ genesis: '0x' + '12'.repeat(32), request: jest.fn() });
+    mockState.vault = {
+      ...mockState.vault,
+      activeNetwork: {
+        ...mockState.vault.activeNetwork,
+        chainId: 5757,
+        url: 'https://rpc-zk.syscoin.org',
+      },
+    };
+    mockLocation.state = {
+      walletScope: getWalletNavigationScope(),
+      selectedAsset: {
+        contractAddress: '0x6ebb170f69d886916d9ee9e585ce39e626cbc35d',
+        chainId: 5757,
+        tokenSymbol: 'zkSYS',
+        decimals: 18,
+        isNft: false,
+        ...asset,
+      },
+    };
+    try {
+      render(
+        <React.Suspense fallback={null}>
+          <SendEth />
+        </React.Suspense>
+      );
+      const button = screen.queryByRole('button', { name: en.guardian.send });
+      if (!enabled) return expect(button).toBeNull();
+      fireEvent.click(button!);
+      await waitFor(() =>
+        expect(mockGuardian).toHaveBeenCalledWith(
+          expect.objectContaining({
+            payment: { asset: 'zkSYS', recipient: '', amount: '' },
+          })
+        )
+      );
+    } finally {
+      mockLocation.state = undefined;
+      profileMock.mockRestore();
+    }
   }
 );

@@ -82,7 +82,7 @@ function retain(scope: string, parts: string[]) {
     parts.some(
       (part) =>
         part.length > 920 ||
-        !/^PG1:(?:contact|pair|enroll|plan|request|grant|approval|signed|rescue):[a-f0-9]{64}:[1-9]\d?\/[1-9]\d?:[A-Za-z0-9+/]+={0,2}$/.test(
+        !/^PG1:(?:contact|pair|enroll|invite|plan|request|grant|approval|signed|rescue|handoff):[a-f0-9]{64}:[1-9]\d?\/[1-9]\d?:[A-Za-z0-9+/]+={0,2}$/.test(
           part
         )
     )

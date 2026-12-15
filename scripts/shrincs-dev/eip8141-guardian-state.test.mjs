@@ -8,7 +8,7 @@ import { pairPrivateGuardianFrameRpc } from '../../source/wallet/eip8141PrivateR
 import { block, header } from './eip8141-rpc-fixture.mjs';
 import { bytes, call, config, details, fixture, pins, user } from './eip8141-guardian-recovery-fixture.mjs';
 
-const active = { frozen: true, requireKey: false, delay: 60n, current: details, retireAt: 1050n, ready: 1120n };
+const active = { requireKey: true, delay: 60n, current: details, ready: 1120n };
 const clock = call('recoveryState()'), current = call('currentRequest()');
 function reader(overrides, alter = (_, value) => value) {
   const { s, pair, transport } = fixture(overrides);
@@ -33,57 +33,67 @@ test('new Guardian session reconstructs the exact recovery request with no local
   assert.equal(stored.guardian, config.guardian);
   assert.deepEqual(state.recoveryState, {
     proposal: guardianProposal(5757n, recovery, user.address, details), details, epoch: details.epoch,
-    retireAt: 1050n, approveAt: 1060n, fallbackAt: 1120n, expiresAt: 4720n, consent: ZeroHash,
+    readyAt: 1120n, expiresAt: 4720n,
   });
   assert.deepEqual(calls.filter(v => v === clock || v === current), [clock, current]);
   assert.equal(calls.at(-1), 'eth_getBlockByNumber');
   assert.deepEqual((await read()).recoveryState, state.recoveryState);
 });
 
-test('no clock lookup on ordinary accounts or idle modules, retired epoch is receipt-only', async () => {
-  for (const installed of [true, false]) {
-    const { calls, read } = reader({ installed, epoch: 8n });
-    assert.equal((await read()).recoveryState, undefined);
-    assert.ok(!calls.includes(clock) && !calls.includes(current));
-    if (!installed) {
-      assert.ok(!calls.includes(call('recoveryEpoch()')));
-      assert.equal((await read(true)).guardian.recoveryEpoch, 8n);
-    }
-  }
-  const { read, calls } = reader({ ...active, current: null, ready: 0n, now: 1050n });
+test('read every installed module, even idle and thawed, without fetching an empty proposal', async () => {
+  const { read, calls } = reader({ epoch: 8n });
   const state = await read();
-  assert.equal(state.recoveryState.details, null);
-  assert.deepEqual(recoveryProgress(state), { approvalOpen:false, retirementOpen:true, completionOpen:false, expired:false });
-  assert.ok(!calls.includes(current));
+  assert.deepEqual(state.recoveryState, {
+    epoch: 8n, proposal: ZeroHash, readyAt: 0n, expiresAt: 0n, details: null,
+  });
+  assert.ok(calls.includes(clock) && !calls.includes(current));
+  assert.deepEqual(recoveryProgress(state), {
+    approvalOpen: false, retirementOpen: false, completionOpen: false, expired: false,
+  });
+  const empty = reader({ installed: false, epoch: 8n });
+  const removed = await empty.read();
+  assert.equal(removed.recoveryState, undefined);
+  assert.equal(recoveryProgress(removed), null);
+  assert.ok(!empty.calls.includes(clock) && !empty.calls.includes(call('recoveryEpoch()')));
+  assert.equal((await empty.read(true)).guardian.recoveryEpoch, 8n);
 });
 
-test('clock boundaries are inclusive except expiry, consent and fallback are alternatives', async () => {
-  const { read, s } = reader(active);
-  const at = async now => { s.now = now; return recoveryProgress(await read()); };
-  assert.equal((await at(1049n)).retirementOpen, false);
-  assert.equal((await at(1050n)).retirementOpen, true);
-  assert.equal((await at(1059n)).approvalOpen, false);
-  assert.equal((await at(1060n)).approvalOpen, true);
-  s.consent = (await read()).recoveryState.proposal;
-  assert.equal((await at(1061n)).completionOpen, true);
-  assert.equal((await at(1061n)).approvalOpen, false);
-  s.consent = bytes(43);
-  assert.equal((await at(1119n)).completionOpen, false);
-  assert.equal((await at(1120n)).approvalOpen, false);
-  assert.equal((await at(1120n)).completionOpen, true);
-  assert.equal((await at(4719n)).completionOpen, true);
-  assert.deepEqual(await at(4720n), { approvalOpen:false, retirementOpen:true, completionOpen:false, expired:true });
-  const required = await reader({ ...active, ready: 1060n, requireKey: true, consent: bytes(43) }).read();
-  assert.equal(required.recoveryState.expiresAt, 4660n);
-  assert.equal(required.recoveryState.consent, bytes(43));
-  assert.equal(recoveryProgress(required), null);
+test('required and optional recoveries use the same opening and exclusive expiry without a freeze', async () => {
+  for (const requireKey of [false, true]) {
+    const { read, s } = reader({ ...active, requireKey, queuedHash: bytes(34), readyAt: 1040n });
+    for (const now of [1000n, 1119n, 1120n, 4719n, 4720n]) {
+      s.now = now;
+      const state = await read();
+      const open = now >= 1120n && now < 4720n;
+      assert.equal(state.guardian.frozen, false);
+      assert.equal(state.guardian.queuedHash, s.queuedHash);
+      assert.deepEqual(recoveryProgress(state), {
+        approvalOpen: open && requireKey, retirementOpen: true,
+        completionOpen: open && !requireKey, expired: now >= 4720n,
+      });
+    }
+  }
+});
+
+test('emergency freeze alone is actionable until equality and then remains spent', async () => {
+  const { read, s } = reader({ freezeUntil: 605800n });
+  const before = await read();
+  assert.equal(before.guardian.frozen, true);
+  assert.equal(recoveryProgress(before).retirementOpen, true);
+  s.now = s.freezeUntil;
+  const after = await read();
+  assert.equal(after.guardian.frozen, false);
+  assert.equal(after.guardian.freezeUntil, 605800n);
+  assert.equal(recoveryProgress(after).retirementOpen, false);
+  await assert.rejects(reader({ freezeUntil: 605801n }).read(), /freeze/);
+  await assert.rejects(reader({ freezeUntil: 999n }, (name, raw) => name === call('frozen()') ? toBeHex(1, 32) : raw).read(), /freeze/);
 });
 
 test('reject invalid clock, proposal, unavailable getters and a changed canonical block', async () => {
   const replace = (raw, i, val) => raw.slice(0, 2 + i*64) + toBeHex(val, 32).slice(2) + raw.slice(66 + i*64);
   for (const [selector, mutate] of [
     [clock, () => '0x'], [clock, x => replace(x, 0, 8n)], [clock, x => replace(x, 3, 1059n)],
-    [clock, x => replace(x, 2, 1n << 96n)], [current, x => replace(x, 1, 1n << 64n)],
+    [clock, x => replace(x, 2, 1n << 96n)], [clock, x => replace(x, 1, 0n)], [current, x => replace(x, 1, 1n << 64n)],
     [current, x => replace(x, 4, 123n)], [current, x => x + '00'],
   ]) {
     const { read } = reader(active, (name, raw) => name === selector ? mutate(raw) : raw);

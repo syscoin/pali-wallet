@@ -78,12 +78,19 @@ export function pairingBytes(device, value) {
     (role !== 'owner' && role !== 'approver')
   )
     throw Error('Invalid Guardian pairing');
+  if (typeof next !== 'string') opening(next);
+  const successor = typeof next === 'string' ? next
+    : ownerCommitment(device.chainId, rotation + 1n, next.salt, next.publicKey);
+  if (!isHexString(successor, 32) || successor === ZeroHash ||
+      successor === ownerCommitment(device.chainId, rotation, current.salt, current.publicKey) ||
+      (typeof next !== 'string' && (current.publicKey === next.publicKey || current.salt === next.salt)))
+    throw Error('Invalid Guardian successor');
   return encodeRlp([
     ...identity(device),
     role === 'owner' ? '0x01' : '0x02',
     toBeHex(rotation),
     ...opening(current),
-    ...opening(next),
+    successor,
     toBeHex(current.nextSignatureBytes),
   ]);
 }
@@ -99,8 +106,7 @@ export function readPairing(device, bytes, sending, digest) {
     counter,
     pub,
     salt,
-    nextPub,
-    nextSalt,
+    next,
     length,
   ] = decodeRlp(raw);
   const role = tag === '0x01' ? 'owner' : 'approver';
@@ -109,7 +115,6 @@ export function readPairing(device, bytes, sending, digest) {
   const rotation = BigInt(counter);
   const invitation = !sending && role === 'owner' && !device.address && !device.initCodeHash;
   const current = { publicKey: pub, salt, nextSignatureBytes: Number(length) };
-  const next = { publicKey: nextPub, salt: nextSalt };
   const value = { rotation, current, next };
   const summary = {
     role,
@@ -127,8 +132,6 @@ export function readPairing(device, bytes, sending, digest) {
     genesis !== device.genesis ||
     (!invitation &&
       (sender !== getAddress(device.address) || initCodeHash !== device.initCodeHash)) ||
-    pub === nextPub ||
-    salt === nextSalt ||
     pairingBytes({ ...summary, address: sender }, value) !== raw
   )
     throw Error('Guardian pairing does not match this account or role');
@@ -136,9 +139,9 @@ export function readPairing(device, bytes, sending, digest) {
     kind: 'pair',
     summary,
     value: {
-      ...value,
+      rotation, current,
       commitment: ownerCommitment(chainId, rotation, salt, pub),
-      nextCommitment: ownerCommitment(chainId, rotation + 1n, nextSalt, nextPub),
+      nextCommitment: next,
     },
   };
 }

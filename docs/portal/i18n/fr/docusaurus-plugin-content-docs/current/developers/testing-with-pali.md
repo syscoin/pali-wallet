@@ -36,7 +36,7 @@ Chargez ensuite `build/chrome` via la page développeur des extensions du naviga
 
 ## Requêtes EVM
 
-Sur Ethereum (1) et NEVM (57 ou 5700), un site connecté peut demander à un compte ordinaire d’envoyer une transaction ou de signer un message. Vérifiez chaque demande séparément. Cette procédure de signature ECDSA est indisponible sur zkSYS.
+Sur Ethereum (1) et NEVM (57 ou 5700), un site connecté peut demander à un compte ordinaire d’envoyer une transaction ou de signer un message. Vérifiez chaque demande séparément. Sur zkSYS (5757 et 57057), Pali refuse les demandes des dapps visant à signer des messages ou des transactions, ou à relayer des transactions déjà signées.
 
 Utilisez `eth_sendTransaction` pour une transaction, `personal_sign` pour un message et `eth_signTypedData_v4` pour des données structurées. L’autorisation du jeton et le transfert via le pont nécessitent deux confirmations distinctes.
 

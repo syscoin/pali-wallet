@@ -28,6 +28,7 @@ import {
   guardianSnapshot,
   recheckGuardian,
 } from './guardianFrame.mjs';
+import { guardianProposal, guardianRecoveryDetails } from './guardianRecoveryState.mjs';
 import { projectNativeFrameIntent } from './nativeFrameIntent.mjs';
 import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
 
@@ -120,12 +121,24 @@ function frame(mode, flags, target, limits, value, data, minState) {
   });
 }
 
-function actionReview(action, sender, consent) {
+// Only the proposal ID is on the wire. Store its typed preimage with the
+// review so a later receipt can confirm the final keys after a restart.
+function decisionDetails(action, sender) {
+  if (!action.approve && action.proposal === ZeroHash && action.details == null) return null;
+  const d = guardianRecoveryDetails(action.details);
+  if (d.epoch !== action.epoch || guardianProposal(5757n, action.module, sender, d) !== action.proposal)
+    throw new Error('Guardian decision differs from the reviewed replacement keys');
+  return d;
+}
+
+function actionReview(action, sender, recovery) {
   switch (action.kind) {
     case 'execute': {
       const target = getAddress(action.target);
-      if (target === sender)
-        throw new Error('Account self-calls require explicit policy review');
+      // App input cannot identify the installed module. Use the verified
+      // snapshot for both immediate calls and the release inside a queue.
+      if (target === sender || (recovery !== ZeroAddress && target === recovery))
+        throw new Error('Account and recovery calls require explicit policy review.');
       return Object.freeze({
         kind: action.kind,
         target,
@@ -163,13 +176,16 @@ function actionReview(action, sender, consent) {
         ...guardianCall(action, sender),
         target: sender,
         value: 0n,
-        ...(consent && { signer: action.signer }),
+        ...(action.kind === 'decideRecovery' && {
+          details: decisionDetails(action, sender),
+          ...(action.approve && { signer: action.signer }),
+        }),
         ...(action.kind === 'queueProtected' && { release: action.release }),
       });
   }
 }
 
-function proofEntry(opts, chainId, tankProfile, approval, rotation, expected) {
+function proofEntry(opts, chainId, tankProfile, approval, rotation, expected, dual) {
   const { limits } = opts;
   const owner = approval ? opts.approver : opts.owner;
   const nextOwner = approval ? opts.nextApprover : opts.nextOwner;
@@ -177,7 +193,11 @@ function proofEntry(opts, chainId, tankProfile, approval, rotation, expected) {
   const limit = approval ? limits.approvalProof ?? limits.proof : limits.proof;
   if (!owner || !nextOwner) throw new Error('Missing required SHRINCS opening');
   const opening = checkOwnerOpening(chainId, owner, rotation);
-  const next = checkOwnerOpening(chainId, nextOwner, rotation + 1n);
+  // Only a joint action may carry a peer's unopened successor. Each
+  // custodian checks its own derivation again before signing the digest.
+  const next = dual && chainId === 5757n && typeof nextOwner === 'string'
+    ? { commitment: fixedBytes(nextOwner, 32, 'successor commitment') }
+    : checkOwnerOpening(chainId, nextOwner, rotation + 1n);
   if (opening.commitment !== expected)
     throw new Error('Owner opening does not match the reviewed account state');
   const gas = proofGas5757.get(size);
@@ -198,7 +218,8 @@ function proofEntry(opts, chainId, tankProfile, approval, rotation, expected) {
 
 function checkIndependent(keys) {
   for (const field of ['publicKey', 'salt', 'commitment']) {
-    if (new Set(keys.map((key) => key[field])).size !== keys.length)
+    const values = keys.map((key) => key[field]).filter((v) => v !== undefined);
+    if (new Set(values).size !== values.length)
       throw new Error('Rotation requires a fresh SHRINCS key and salt');
   }
 }
@@ -232,11 +253,11 @@ function prepare(options, chainId, preview) {
   const { kind } = action;
   const queue = kind === 'queueProtected';
   const decision = kind === 'decideRecovery';
-  const consent = kind === 'approveRecovery' || (decision && action.approve === true);
+  const approval = decision && action.approve === true;
   const protectedAccount =
     !!guardian && guardian.approvalCommitment !== ZeroHash;
-  const approvalOnly = consent && action.signer === 'approver';
-  const dual = protectedAccount && !queue && !consent;
+  const approvalOnly = approval && action.signer === 'approver';
+  const dual = protectedAccount && !queue && !approval;
   if (
     !guardian &&
     (!['execute', 'setRecoveryModule', 'setValidator'].includes(kind) ||
@@ -244,28 +265,18 @@ function prepare(options, chainId, preview) {
   )
     throw new Error('Missing reviewed guardian state');
   const replace = kind === 'replaceFrozenGuardian';
-  if (Boolean(guardian?.frozen) !== (consent || decision || replace))
+  if (guardian?.frozen && !decision && !replace)
     throw new Error('Invalid frozen recovery authorization');
   if (replace && (
     chainId !== 5757n || !dual || fees.tip !== 0n ||
     guardian.recovery === ZeroAddress || getAddress(action.recovery) === guardian.recovery ||
-    guardian.recoveryEpoch !== action.epoch || guardian.replacementAt !== action.deadline ||
+    guardian.recoveryEpoch !== action.epoch || guardian.freezeUntil !== action.deadline ||
     guardian.queuedHash !== ZeroHash
   )) throw new Error('Invalid frozen Guardian replacement');
   if (decision) {
     if (chainId !== 5757n || !deployed || fees.tip !== 0n)
       throw new Error('Invalid Guardian decision');
     checkRecoveryDecision(action, state);
-  } else if (consent) {
-    if (
-      !guardian.requireSpendingKey ||
-      !['owner', 'approver'].includes(action.signer) ||
-      (approvalOnly && !protectedAccount) ||
-      guardian.consentProposal === ZeroHash ||
-      guardian.consentProposal !== action.proposal ||
-      guardian.recoveryConsent === action.proposal
-    )
-      throw new Error('Invalid frozen recovery authorization');
   }
   if (
     (protectedAccount &&
@@ -274,7 +285,7 @@ function prepare(options, chainId, preview) {
       guardian &&
       guardian.recovery !== ZeroAddress) ||
     ((queue || kind === 'cancelProtected') && !guardian?.delay) ||
-    (!deployed && (protectedAccount || consent))
+    (!deployed && protectedAccount)
   )
     throw new Error('Invalid protected action');
   if (
@@ -299,7 +310,7 @@ function prepare(options, chainId, preview) {
   const entries = [];
   if (!approvalOnly)
     entries.push(
-      proofEntry(options, chainId, tankProfile, false, rotation, currentOwner)
+      proofEntry(options, chainId, tankProfile, false, rotation, currentOwner, dual)
     );
   if (dual || approvalOnly)
     entries.push(
@@ -309,7 +320,8 @@ function prepare(options, chainId, preview) {
         tankProfile,
         true,
         guardian.approvalRotation,
-        guardian.approvalCommitment
+        guardian.approvalCommitment,
+        dual
       )
     );
   const ownerSuccessor = approvalOnly
@@ -321,15 +333,20 @@ function prepare(options, chainId, preview) {
       : guardian?.approvalCommitment;
   const keys = entries.flatMap(({ opening, next }) => [opening, next]);
   if (kind === 'setGuardianPolicy' && action.approvalCommitment !== ZeroHash) {
-    if (!action.approver) throw new Error('Missing approval opening');
-    const enrollment = checkOwnerOpening(
-      chainId,
-      action.approver,
-      action.approvalRotation
-    );
-    if (enrollment.commitment !== action.approvalCommitment)
-      throw new Error('Approval opening does not match the policy');
-    if (enrollment.commitment !== approvalSuccessor) keys.push(enrollment);
+    if (!action.approver) {
+      if (!dual || action.approvalRotation !== guardian.approvalRotation + 1n ||
+          action.approvalCommitment !== approvalSuccessor)
+        throw new Error('Missing approval opening');
+    } else {
+      const enrollment = checkOwnerOpening(
+        chainId,
+        action.approver,
+        action.approvalRotation
+      );
+      if (enrollment.commitment !== action.approvalCommitment)
+        throw new Error('Approval opening does not match the policy');
+      if (enrollment.commitment !== approvalSuccessor) keys.push(enrollment);
+    }
   }
   if (queue) {
     // The request consumes the old key. The future review starts at its
@@ -411,7 +428,7 @@ function prepare(options, chainId, preview) {
     limits.rotate.state < count * 100000n
   )
     throw new Error('Insufficient native account rotation gas');
-  const reviewedAction = actionReview(action, sender, consent);
+  const reviewedAction = actionReview(action, sender, guardian?.recovery);
   if (kind === 'cancelProtected' && reviewedAction.queuedHash !== guardian.queuedHash)
     throw new Error('The Guardian request changed. Review it again.');
   const rotate = dual
@@ -599,44 +616,41 @@ export async function confirmNativeAccountRotation(
     commitment === ZeroHash &&
     state.validator != null &&
     getAddress(state.validator) === review.action.module;
-  const approvalOnly = review.action.signer === 'approver';
-  const ownerRotation = approvalOnly ? review.rotation : review.rotation + 1n;
+  const { action, guardian } = review;
+  const success = receipt.status === '0x1';
+  const decision = action.kind === 'decideRecovery';
+  const recovered = decision && success && action.approve
+    ? decisionDetails(action, review.sender)
+    : null;
+  const approvalOnly = action.signer === 'approver';
+  const ownerRotation = recovered?.newRotation ?? (approvalOnly ? review.rotation : review.rotation + 1n);
   if (
     state.rotation !== ownerRotation ||
-    (commitment !== review.nextOwner && !installedValidator)
+    (commitment !== (recovered?.nextCommitment ?? review.nextOwner) && !installedValidator)
   ) {
     throw new Error('Native owner rotation was not confirmed');
   }
-  if (review.guardian) {
-    if (review.action.kind === 'replaceFrozenGuardian' && receipt.status === '0x1') {
-      const g = state.guardian;
-      if (!g || g.recovery !== review.action.recovery || g.frozen || g.replacementAt ||
-          g.recoveryEpoch !== review.action.epoch + 1n || g.recoveryConsent !== ZeroHash ||
-          g.queuedHash !== ZeroHash || g.delay !== review.guardian.delay ||
-          g.requireSpendingKey !== review.guardian.requireSpendingKey ||
-          g.maxSingleFee !== review.guardian.maxSingleFee)
-        throw new Error('Guardian replacement was not confirmed');
+  if (guardian) {
+    const g = state.guardian;
+    if (success && (decision || action.kind === 'replaceFrozenGuardian')) {
+      const retained = !!recovered && guardian.approvalCommitment !== ZeroHash;
+      const module = decision ? (retained ? action.module : ZeroAddress) : action.recovery;
+      const freezeUntil = retained
+        ? (guardian.freezeUntil > state.timestamp ? state.timestamp : guardian.freezeUntil)
+        : 0n;
+      if (!g || g.recovery !== module || g.frozen || g.freezeUntil !== freezeUntil ||
+          g.recoveryEpoch !== action.epoch + 1n || g.queuedHash !== ZeroHash || g.readyAt ||
+          g.requireSpendingKey !== (module !== ZeroAddress && guardian.requireSpendingKey) ||
+          g.delay !== guardian.delay || g.maxSingleFee !== guardian.maxSingleFee ||
+          (retained && (g.singleGuardian !== guardian.singleGuardian ||
+            g.recoveryDelay !== guardian.recoveryDelay || g.recoveryWindow !== guardian.recoveryWindow)))
+        throw new Error('Guardian ' + (decision ? 'decision' : 'replacement') + ' was not confirmed');
     }
-    if (review.action.kind === 'decideRecovery' && receipt.status === '0x1') {
-      const { approve, module, epoch, proposal } = review.action;
-      const g = state.guardian;
-      if (!g || g.frozen !== approve || g.requireSpendingKey !== false ||
-          getAddress(g.recovery) !== (approve ? module : ZeroAddress) ||
-          g.recoveryEpoch !== (approve ? epoch : epoch + 1n) ||
-          g.recoveryConsent !== (approve ? proposal : ZeroHash) ||
-          g.delay !== review.guardian.delay || g.maxSingleFee !== review.guardian.maxSingleFee ||
-          g.queuedHash !== ZeroHash || (!approve && g.replacementAt))
-        throw new Error('Guardian decision was not confirmed');
-    }
-    const changed =
-      review.action.kind === 'setGuardianPolicy' && receipt.status === '0x1';
-    const approval = changed
-      ? review.action.approvalCommitment
-      : review.nextApproval;
-    const counter = changed
-      ? review.action.approvalRotation
-      : review.guardian.approvalRotation +
-        (review.approvalSignatureBytes ? 1n : 0n);
+    const changed = action.kind === 'setGuardianPolicy' && success;
+    const approval = recovered?.nextApproval ?? (changed ? action.approvalCommitment : review.nextApproval);
+    const counter = recovered?.approvalRotation ?? (changed
+      ? action.approvalRotation
+      : guardian.approvalRotation + (review.approvalSignatureBytes ? 1n : 0n));
     if (
       state.guardian?.approvalCommitment !== approval ||
       state.guardian?.approvalRotation !== counter

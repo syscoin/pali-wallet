@@ -6,12 +6,10 @@ import { createRetainedPrivateSigner } from '../../source/wallet/privateFreshCap
 import { unlockPrivateProfile } from '../../source/wallet/privateZksysProfile.ts';
 import { privateFrameSlots } from '../../source/wallet/privateFrameSlots.ts';
 import {
-  AbiCoder,
   Interface,
   ZeroAddress,
   ZeroHash,
   getBytes,
-  keccak256,
   toBeHex,
   toQuantity,
 } from 'ethers';
@@ -29,7 +27,7 @@ import {
 import { privateRpc, genesis, block } from './eip8141-rpc-fixture.mjs';
 import { ownerCommitment } from './payment-frame.mjs';
 import {
-  fixture as recoveryFixture, config, implementationCode, pins as deployment, proxy,
+  fixture as recoveryFixture, config, details, implementationCode, pins as deployment, proxy,
 } from './eip8141-guardian-recovery-fixture.mjs';
 import { createFixtureSigner } from './development-signer.mjs';
 
@@ -66,7 +64,7 @@ function fixture(owner = opening(2), approver = opening(3), initialOwner = openi
     plan.initialOwner,
     chainId
   );
-  const module = recoveryFixture({ epoch: 2n, ready: 1060n }, { ...config, account: address });
+  const module = recoveryFixture({ epoch: 2n }, { ...config, account: address });
   const pins = { ...deployment, recovery: module.pair.recovery, recoveryHash: module.pair.recoveryHash };
   const { state, request } = privateRpc({
     chain: '0x167d',
@@ -82,6 +80,7 @@ function fixture(owner = opening(2), approver = opening(3), initialOwner = openi
     ready: 0n,
     now: 1000n,
     approval: commit(approver),
+    freezeUntil: 0n,
   });
   async function transport(method, params) {
     if (method === 'eth_getBlockByNumber')
@@ -100,9 +99,9 @@ function fixture(owner = opening(2), approver = opening(3), initialOwner = openi
       if (to.toLowerCase() === pins.gasTank.address) return toBeHex(state.credit, 32);
       if (to === pins.recovery) return module.transport(method, params);
       const reads = {
-        '0x0ee9bf14': state.frozen ? pins.recovery : ZeroAddress,
+        '0x0ee9bf14': state.freezeUntil ? pins.recovery : ZeroAddress,
         '0xd4e4518a': 2n,
-        '0x401ede5b': 0n,
+        '0x7432a553': state.freezeUntil,
         '0x306d77a9': state.approval,
         '0x9de0c164': 0n,
         '0xcde67a71': state.delay,
@@ -110,8 +109,7 @@ function fixture(owner = opening(2), approver = opening(3), initialOwner = openi
         '0x031530c8': state.queued,
         '0xdb8ce8a4': state.ready,
         '0x2ec33363': 1n,
-        '0x054f7d9c': 1n,
-        '0x2c849e31': 0n,
+        '0x054f7d9c': state.freezeUntil > state.now ? 1n : 0n,
       };
       if (data in reads) return toBeHex(reads[data], 32);
     }
@@ -269,8 +267,8 @@ test('a queued policy change is reviewed in full and released only on its origin
   await assert.rejects(prepare('owner', JSON.stringify(edited)), /window/);
 });
 
-test('a recognized token transfer shows its asset, exact amount and recipient, while consent needs typed replacements', async () => {
-  const { prepare, plan, state, address, pins } = fixture();
+test('a recognized token transfer shows its asset, exact amount and recipient', async () => {
+  const { prepare, plan } = fixture();
   const token = { address: pay.target, symbol: 'TOKEN', decimals: 6 };
   const data = new Interface(['function transfer(address,uint256)']).encodeFunctionData('transfer', [
     bytes(8, 20),
@@ -279,31 +277,20 @@ test('a recognized token transfer shows its asset, exact amount and recipient, w
   const payment = await prepare('owner', { ...plan, action: { ...pay, data, value: 0n } }, { token });
   assert.equal(payment.summary.amount, '1.000001');
   assert.equal(payment.summary.recipient, bytes(8, 20));
-  state.frozen = true;
-  const details = {
-    nextCommitment: bytes(41),
-    newRotation: 0n,
-    nextApproval: bytes(42),
-    approvalRotation: 0n,
-    epoch: 2n,
-    salt: bytes(43),
-  };
-  const proposal = keccak256(
-    AbiCoder.defaultAbiCoder().encode(
-      ['uint256', 'address', 'address', 'bytes32', 'uint64', 'bytes32', 'uint64', 'uint256', 'bytes32'],
-      [chainId, pins.recovery, address, ...Object.values(details)]
-    )
-  );
-  const action = { kind: 'approveRecovery', proposal, signer: 'approver' };
-  await assert.rejects(prepare('approver', { ...plan, action }), /full replacement/);
-  const request = { ...plan, action: { ...action, details } };
-  await assert.rejects(prepare('owner', request), /not enrolled/);
-  const surviving = await prepare('approver', request);
-  assert.equal(surviving.summary.nextCommitment, details.nextCommitment);
-  assert.ok((await surviving.authorize()).raw);
+});
+
+test('a surviving approver needs a locally reviewed decision with the exact replacement keys', async () => {
+  const { pair, review } = recoveryFixture({ ready: 1000n });
+  const permission = await pair.prepare('approve', details, 'approver');
+  const { plan, device, review: prepared } = await review(permission, { sign: (_, size) => bytes(44, size) });
+  const prepare = (role, action) => prepareGuardianDevice(pair.client, { ...plan, action }, { ...device, role }, permission);
+  await assert.rejects(prepare('approver', { ...plan.action, details: undefined }), /full replacement/);
+  await assert.rejects(prepare('owner', plan.action), /not enrolled/);
+  assert.equal(prepared.summary.nextCommitment, details.nextCommitment);
+  assert.ok((await prepared.authorize()).raw);
   await assert.rejects(
-    prepare('approver', { ...plan, action: { ...action, details: { ...details, epoch: 3n } } }),
-    /differs/
+    prepare('approver', { ...plan.action, details: { ...details, epoch: 3n } }),
+    /decision|differs/
   );
 });
 
@@ -584,7 +571,7 @@ test('enrollment uses the same address at birth and later, with recovery, protec
   }
 });
 
-test('a companion pair card supplies public openings only and stays bound to its account and installed role', async () => {
+test('a companion card binds its current opening and successor commitment to its account and installed role', async () => {
   const { client, device, enrollWith, state } = setupFixture();
   const ctx = (role) => ({ client, device: device(role), current: () => true });
   const companion = await enrollWith({ owner: undefined });
@@ -604,7 +591,12 @@ test('a companion pair card supplies public openings only and stays bound to its
   const corrupt = structuredClone(reviewedPair);
   corrupt.value.current.salt = bytes(37);
   await assert.rejects(enrollWith({ approver: { reviewedPair: corrupt } }), /pairing/);
+  const changed = structuredClone(reviewedPair);
+  changed.value.nextCommitment = bytes(37);
+  await assert.rejects(enrollWith({ approver: { reviewedPair: changed } }), /pairing/);
   const plan = await owner.prepare(enroll);
+  assert.equal(plan.nextApprover, reviewedPair.value.nextCommitment);
+  assert.equal('approver' in plan.action, false);
   assert.equal(plan.action.approvalRotation, 1n);
   assert.equal(plan.action.approvalCommitment, commit(opening(5),1n));
   const first = await prepareGuardianDevice(client, plan, device('owner'));
@@ -622,6 +614,9 @@ test('reconfiguring a delayed policy and scheduling a payment both reserve the s
   const setup = await enrollWith();
   const replacement = await enrollWith({ nextApprover: local({ approver:[11,12] }) });
   assert.equal((await replacement.card('nextApprover')).current.publicKey, opening(11).publicKey);
+  const direct = await replacement.prepare(enroll);
+  assert.equal(direct.action.approvalCommitment, commit(opening(11)));
+  await assert.rejects(prepare('owner', direct), /Confirm a new approval key/);
   state.delay = 60n;
   await assert.rejects(setup.prepare(enroll), /queue terms/);
   const queue = { fees, limits };
@@ -638,7 +633,9 @@ test('reconfiguring a delayed policy and scheduling a payment both reserve the s
   const plan = await replacement.prepare({ ...enroll, queue });
   assert.equal(plan.action.release.action.approvalCommitment, commit(opening(11)));
   assert.deepEqual(plan.approver, opening(3));
-  const request = await prepare('owner', plan);
+  await assert.rejects(prepare('owner', plan), /Confirm a new approval key/);
+  const request = await prepare('owner', await setup.prepare({ ...enroll, queue }));
+  assert.equal(request.summary.release.approvalCommitment, commit(opening(5), 1n));
   const queued = request.summary.release.signingHash;
   Object.assign(state, {
     nonce: '0x4', rotation: 2n, commitment: request.review.nextOwner, queued, ready: 1060n,
@@ -687,8 +684,8 @@ test('a cancellation reads the pending hash by account and requires both current
 test('a scanned action cannot stand in for local recovery permission', async () => {
   const { enrollWith, address, state } = setupFixture();
   const setup = await enrollWith();
-  state.frozen = true;
-  const action = { kind: 'approveRecovery', signer: 'approver', proposal: bytes(12) };
+  state.freezeUntil = state.now + 604800n;
+  const action = { kind: 'decideRecovery', approve: true, signer: 'approver', proposal: bytes(12) };
   await assert.rejects(setup.prepare({ action, fees, limits }), /typed Guardian/);
   await assert.rejects(setup.prepare({ recoveryAction: { sender: address, action }, fees, limits }), /local Guardian/);
   await assert.rejects(setup.prepare({ action: pay, fees, limits }), /unavailable/);

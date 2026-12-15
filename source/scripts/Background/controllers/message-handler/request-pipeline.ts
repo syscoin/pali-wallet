@@ -13,6 +13,7 @@ import { projectDappPermissions } from '../../../../shared/dappPermissions.ts';
 import { projectWalletAccount } from '../../../../shared/dappWalletReads';
 import {
   assertSupportedSyscoinNetwork,
+  assertZksysDappPolicy,
   canReviewEvmDappRequest,
   isLegacyEvmDappSigningMethod,
   legacyEvmSigningDisabledReason,
@@ -76,6 +77,12 @@ const NETWORK_RECOVERY_METHODS = new Set([
   'eth_changeUTXOEVM',
   'sys_changeUTXOEVM',
 ]);
+const checkZksysPolicy = ({ originalRequest }: IEnhancedRequestContext) =>
+  assertZksysDappPolicy(
+    originalRequest.method,
+    store.getState()?.vault?.activeNetwork
+  );
+
 const isNetworkReadyForRequest = (context: IEnhancedRequestContext) => {
   const { networkStatus } = store.getState().vaultGlobal;
   const { method } = context.originalRequest;
@@ -223,6 +230,7 @@ class RequestCoordinator {
       this.popupGuards.delete(context);
       if (guard) await guard();
       assertRequestActive(context.originalRequest.signal);
+      checkZksysPolicy(context);
       return await popupFunction();
     } catch (error) {
       throw error;
@@ -355,6 +363,7 @@ export class RequestPipeline {
 
   async execute(context: IEnhancedRequestContext): Promise<any> {
     assertRequestActive(context.originalRequest.signal);
+    checkZksysPolicy(context);
     const origin = context.originalRequest.host;
     const originCount = this.pendingByOrigin.get(origin) || 0;
     if (
@@ -514,6 +523,8 @@ export const networkStatusMiddleware: Middleware = async (context, next) => {
       signal?.addEventListener('abort', onAbort, { once: true });
     });
   }
+  // A request can wait behind another approval or a network change.
+  checkZksysPolicy(context);
   return next();
 };
 

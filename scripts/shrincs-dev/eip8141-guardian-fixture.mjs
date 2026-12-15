@@ -23,9 +23,14 @@ import {
 
 const [template, surviving = 'approver', tariff = 'reference'] =
   process.argv.slice(2);
-const timed = ['retire-solo', 'retire-dual', 'early-solo', 'early', 'timeout-solo', 'timeout-dual'].includes(surviving);
-const solo = surviving.endsWith('-solo');
-assert.ok(timed || ['approver', 'owner', 'birth', 'replace'].includes(surviving));
+const requiredDual = ['owner', 'approver'].includes(surviving);
+const solo = surviving.endsWith('-solo') || surviving === 'birth';
+const retire = surviving.startsWith('retire-');
+const timeout = surviving.startsWith('timeout-');
+assert.ok(requiredDual || [
+  'birth', 'replace', 'retire-solo', 'retire-dual', 'required-solo',
+  'freeze-only', 'timeout-solo', 'timeout-dual',
+].includes(surviving));
 assert.ok(['reference', 'native'].includes(tariff));
 const chainId = 5757n;
 const creationCode = readFileSync(template, 'utf8').trim();
@@ -46,10 +51,9 @@ const recipient = getAddress('0xaaaa000000000000000000000000000000000070');
 const reverter = getAddress('0xaaaa000000000000000000000000000000000099');
 const args = ['bytes32', 'uint64', 'bytes32', 'uint64', 'uint256', 'bytes32'];
 const recovery = new Interface([
-  'function freeze()',
-  ...['vote', 'execute'].map(
-    (k) => 'function ' + k + '(' + args.join(',') + ')'
-  ),
+  'function freeze(uint256)',
+  'function execute(bytes32)',
+  'function vote(' + args.join(',') + ')',
 ]);
 const pay = (value) => ({
   kind: 'execute',
@@ -72,13 +76,13 @@ const noPolicy = {
   delay: 0n,
   maxSingleFee: 0n,
 };
-const idle = {
-  queuedHash: ZeroHash,
-  readyAt: 0n,
-  recoveryConsent: ZeroHash,
-  frozen: false,
-};
-const blank = { ...noPolicy, ...idle };
+const emptyQueue = { queuedHash: ZeroHash, readyAt: 0n };
+const idle = { ...emptyQueue, freezeUntil: 0n };
+const blank = { ...noPolicy, ...idle, frozen: false };
+const delay = 48n * 3600n;
+const freezePeriod = 7n * 86400n;
+const recoveryDelay = 60n;
+const recoveryWindow = 3600n;
 const bytes = (name, alg = 'sha256') =>
   createHash(alg)
     .update(
@@ -115,7 +119,7 @@ async function key(role, generation, index, compact) {
       signer.verifyProof(getBytes(digest), getBytes(witness)),
   };
 }
-// The dropped transfer and the later consent share the same on-chain key.
+// The dropped transfer and the later decision share the same on-chain key.
 // Use the stateless path for both of those messages.
 function keys(role, count, generation = 0n, portable = []) {
   return Promise.all(
@@ -124,8 +128,8 @@ function keys(role, count, generation = 0n, portable = []) {
     )
   );
 }
-const owners = await keys('owner', 10, 0n, [8]);
-const approvers = await keys('approver', 6, 0n, timed ? [] : [0, 4]);
+const owners = await keys('owner', 10, 0n, requiredDual ? [8] : []);
+const approvers = await keys('approver', 6, 0n, requiredDual ? [0, 4] : []);
 const restored = await keys('owner', 4, 1n);
 const second = await keys('approver', 2, 1n);
 const voters = await keys('guardian', 5);
@@ -171,13 +175,48 @@ let nonce = 0n;
 let voterNonce = 0n;
 let epoch = 0n;
 let time = 1000n;
+let readyAt = 0n;
+function observed() {
+  const active = guardian.recovery !== ZeroAddress;
+  return {
+    ...guardian,
+    recoveryEpoch: epoch,
+    frozen: time < guardian.freezeUntil,
+    singleGuardian: active ? guardian.recovery === accountModule
+      ? voter.sender : getAddress('0x0000000000000000000000000000000000000043') : ZeroAddress,
+    recoveryDelay: active ? recoveryDelay : 0n,
+    recoveryWindow: active ? recoveryWindow : 0n,
+  };
+}
+function recoveryState() {
+  return {
+    epoch,
+    proposal: readyAt ? proposal : ZeroHash,
+    readyAt,
+    expiresAt: readyAt ? readyAt + recoveryWindow : 0n,
+    details: readyAt ? details : null,
+  };
+}
+function recovered() {
+  // Installing the replacement keys is part of this transaction. Never
+  // resume with the intermediate keys from the signature rotation.
+  guardian = solo ? { ...blank } : {
+    ...guardian,
+    ...emptyQueue,
+    approvalCommitment: details.nextApproval,
+    approvalRotation: details.approvalRotation,
+    freezeUntil: time < guardian.freezeUntil ? time : guardian.freezeUntil,
+  };
+  epoch++;
+  readyAt = 0n;
+}
 async function send(label, keys, i, action, opts = {}) {
   const voting = keys === voters;
   const { pair = [], signatureRole = '', dry = false, revert = false } = opts;
   const [approval, nextApproval] = pair;
   const who = voting ? voter : main;
   const stateNonce = voting ? voterNonce : nonce;
-  const prior = voting ? blank : guardian;
+  const prior = voting ? blank : observed();
   const key = keys[i];
   const secondaryOnly = signatureRole === 'approver';
   const state = {
@@ -186,7 +225,7 @@ async function send(label, keys, i, action, opts = {}) {
     commitment: stateNonce ? openingHash(key, BigInt(i)) : null,
     deployed: stateNonce !== 0n,
     guardian: prior,
-    recoveryState: opts.recoveryState,
+    recoveryState: prior.recovery === ZeroAddress ? null : recoveryState(),
     timestamp: time,
     balance: 10n ** 18n,
     ...(tariff === 'native' && { tankCredit: 0n }),
@@ -219,8 +258,14 @@ async function send(label, keys, i, action, opts = {}) {
     verifyApproval: approval?.verify,
   });
   if (dry) return signed;
-  if (voting) voterNonce += voterNonce ? 1n : 2n;
-  else {
+  if (voting) {
+    voterNonce += voterNonce ? 1n : 2n;
+    if (!revert) {
+      if (label === 'vote') readyAt = time + guardian.delay + recoveryDelay;
+      else if (label === 'recover') recovered();
+      else guardian = { ...guardian, ...emptyQueue, freezeUntil: time + freezePeriod };
+    }
+  } else {
     nonce += nonce ? 1n : 2n;
     if (review.approvalSignatureBytes)
       guardian = {
@@ -232,6 +277,7 @@ async function send(label, keys, i, action, opts = {}) {
       case 'setGuardianPolicy':
         guardian = { ...action, ...idle };
         epoch++;
+        readyAt = 0n;
         break;
       case 'queueProtected':
         guardian = {
@@ -242,40 +288,40 @@ async function send(label, keys, i, action, opts = {}) {
         break;
       case 'decideRecovery':
         if (action.approve) {
-          guardian = { ...guardian, recoveryConsent: action.proposal };
-          break;
+          recovered();
+        } else {
+          guardian = { ...guardian, ...idle, recovery: ZeroAddress, requireSpendingKey: false };
+          epoch++;
+          readyAt = 0n;
         }
-        guardian = { ...guardian, ...idle, recovery: ZeroAddress };
-        epoch++;
         break;
       case 'replaceFrozenGuardian':
-        guardian = { ...guardian, ...idle, recovery: action.recovery, replacementAt: 0n };
+        guardian = { ...guardian, ...idle, recovery: action.recovery };
         epoch++;
-        break;
-      case 'approveRecovery':
-        guardian = { ...guardian, recoveryConsent: action.proposal };
+        readyAt = 0n;
         break;
       default:
-        guardian = { ...guardian, ...idle };
+        guardian = { ...guardian, ...emptyQueue };
     }
   }
+  const installed = action.kind === 'decideRecovery' && action.approve;
   transactions.push({
     label,
     ...signed,
     time,
     voting,
     revert,
-    expectedOwner: review.nextOwner,
-    rotation: state.rotation + (secondaryOnly ? 0n : 1n),
+    expectedOwner: installed ? details.nextCommitment : review.nextOwner,
+    rotation: installed ? details.newRotation : state.rotation + (secondaryOnly ? 0n : 1n),
     nonce: voting ? voterNonce : nonce,
     paid: !revert && action.target === recipient ? action.value : 0n,
     approval: guardian.approvalCommitment,
     index: guardian.approvalRotation,
     readyAt: guardian.readyAt,
     queued: guardian.queuedHash,
-    consent: guardian.recoveryConsent,
+    freezeUntil: guardian.freezeUntil,
     epoch,
-    frozen: guardian.frozen,
+    frozen: time < guardian.freezeUntil,
     delay: guardian.delay,
     required: guardian.requireSpendingKey,
     module: guardian.recovery,
@@ -287,13 +333,12 @@ async function send(label, keys, i, action, opts = {}) {
   return signed;
 }
 const pair = (i) => ({ pair: approvers.slice(i, i + 2) });
-const delay = 48n * 3600n;
 const values = [
   openingHash(restored[0], 0n),
   0n,
-  solo || surviving === 'birth' ? ZeroHash : openingHash(second[0], 0n),
+  solo ? ZeroHash : openingHash(second[0], 0n),
   0n,
-  timed ? 1n : 2n,
+  requiredDual || surviving === 'birth' ? 2n : 1n,
   hexlify(bytes('recovery-salt')),
 ];
 const proposal = keccak256(
@@ -302,63 +347,85 @@ const proposal = keccak256(
     [chainId, accountModule, main.sender, ...values]
   )
 );
-let stale, releaseAt;
-if (timed) {
-  const policy = (key) => solo
-    ? { ...noPolicy, recovery: accountModule }
-    : { ...enable(key, 0n, delay), requireSpendingKey: false };
-  await send('enable-at-birth', owners, 0, policy(approvers[0]));
-  const opensAt = time + guardian.delay;
-  const fallbackAt = opensAt + 60n;
-  const recoveryState = {
-    epoch, proposal, retireAt: opensAt, approveAt: opensAt,
-    fallbackAt, expiresAt: fallbackAt + 3600n, consent: ZeroHash,
-  };
-  guardian = { ...guardian, frozen: true, recoveryEpoch: epoch };
-  await send('vote', voters, 0, manage('vote', values));
-  if (time < opensAt) time = opensAt;
-  const retire = surviving.startsWith('retire');
-  const timeout = surviving.startsWith('timeout');
-  if (timeout) {
-    // This failed application consumes a voter nonce, not an owner or approval key.
-    time = fallbackAt - 1n;
-    await send('too-soon', voters, 1, manage('execute', values), { revert: true });
-  } else {
-    const signer = retire ? undefined : solo ? 'owner' : 'approver';
-    await send(retire ? 'retire' : 'early', owners, 1, {
-      kind: 'decideRecovery', module: accountModule, epoch, proposal, opensAt,
-      approve: !retire, signer,
-    }, { recoveryState, signatureRole: signer, ...(!solo && pair(0)) });
-  }
-  if (!retire) {
-    guardian = solo ? { ...blank } : { ...policy(second[0]), ...idle };
-    epoch++;
-    await send('recover', voters, timeout ? 2 : 1, manage('execute', values));
-  }
-  const spending = retire ? owners : restored;
-  const index = retire ? 2 : 0;
+const details = {
+  nextCommitment: values[0], newRotation: values[1],
+  nextApproval: values[2], approvalRotation: values[3],
+  epoch: values[4], salt: values[5],
+};
+const vote = (i) => {
+  assert.equal(epoch, details.epoch);
+  return send('vote', voters, i, manage('vote', values));
+};
+const freeze = (i, label = 'freeze', revert = false) =>
+  send(label, voters, i, manage('freeze', [epoch]), { revert });
+const execute = (i, label = 'recover', revert = false) =>
+  send(label, voters, i, manage('execute', [proposal]), { revert });
+const decide = (i, signer, approval) =>
+  send(signer ? 'approve' : 'retire', owners, i, {
+    kind: 'decideRecovery', module: accountModule, epoch,
+    proposal: readyAt ? proposal : ZeroHash, opensAt: readyAt || guardian.freezeUntil,
+    approve: Boolean(signer), signer, details: readyAt ? details : null,
+  }, { signatureRole: signer, ...approval });
+async function again(spending, index, approval) {
   if (solo) {
     await send('ordinary-again', spending, index, pay(11n));
-  } else {
-    const approval = retire ? pair(1) : { pair: second };
-    await send('queue', spending, index, queued(pay(11n), spending[index + 2]), approval);
-    time = guardian.readyAt;
-    await send('release', spending, index + 1, pay(11n), approval);
+    return;
   }
+  await send('queue', spending, index, queued(pay(11n), spending[index + 2]), approval);
+  time = guardian.readyAt;
+  await send('release', spending, index + 1, pay(11n), approval);
+}
+let stale, releaseAt;
+if (retire || timeout || surviving === 'required-solo') {
+  const policy = solo ? { ...noPolicy, recovery: accountModule } : enable(approvers[0], 0n, delay);
+  policy.requireSpendingKey = surviving === 'required-solo' || surviving === 'retire-dual';
+  await send('enable-at-birth', owners, 0, policy);
+  if (timeout && !solo)
+    await send('queue-payment', owners, 1, queued(pay(29n), owners[3]), pair(0));
+  if (timeout && solo) await freeze(0, 'unprotected-freeze', true);
+  await vote(timeout && solo ? 1 : 0);
+  if (retire) {
+    await decide(1, undefined, !solo && pair(0));
+    await again(owners, 2, pair(1));
+  } else {
+    if (timeout) {
+      time = readyAt - 1n;
+      await execute(solo ? 2 : 1, 'too-soon', true);
+      await execute(solo ? 3 : 2);
+    } else {
+      // A request by itself cannot interrupt a regular account's payment.
+      await send('during-notice', owners, 1, pay(17n));
+      time = readyAt;
+      await execute(1, 'required-key', true);
+      await decide(2, 'owner');
+    }
+    await again(restored, 0, { pair: second });
+  }
+} else if (surviving === 'freeze-only') {
+  await send('enable-at-birth', owners, 0, enable(approvers[0], 0n, delay));
+  await freeze(0);
+  await freeze(1, 'repeat-freeze', true);
+  time = guardian.freezeUntil;
+  await send('queue-payment', owners, 1, queued(pay(3n), owners[3]), pair(0));
+  time = guardian.readyAt;
+  await send('release-after-thaw', owners, 2, pay(3n), pair(0));
+  await freeze(2, 'spent-freeze', true);
+  const samePolicy = enable(approvers[2], 2n, delay);
+  await send('queue-rearm', owners, 3, queued(samePolicy, owners[5]), pair(1));
+  time = guardian.readyAt;
+  await send('rearm', owners, 4, samePolicy, pair(1));
+  await freeze(3, 'refreeze');
+  await decide(5, undefined, pair(2));
+  await again(owners, 6, pair(3));
 } else if (surviving === 'replace') {
   const replacement = getAddress('0xaaaa000000000000000000000000000000000089');
   await send('enable-at-birth', owners, 0, enable(approvers[0], 0n, delay));
   await send('queue-payment', owners, 1, queued(pay(29n), owners[3]), pair(0));
-  const deadline = time + delay;
-  guardian = { ...guardian, ...idle, frozen: true, recoveryEpoch: epoch, replacementAt: deadline };
-  await send('freeze', voters, 0, manage('freeze', []));
-  time = deadline;
+  await freeze(0);
   await send('replace', owners, 2, {
-    kind: 'replaceFrozenGuardian', recovery: replacement, epoch, deadline,
+    kind: 'replaceFrozenGuardian', recovery: replacement, epoch, deadline: guardian.freezeUntil,
   }, pair(0));
-  await send('queue', owners, 3, queued(pay(11n), owners[5]), pair(1));
-  time = guardian.readyAt;
-  await send('release', owners, 4, pay(11n), pair(1));
+  await again(owners, 3, pair(1));
 } else if (surviving === 'birth') {
   const protectedOnly = {
     ...enable(approvers[0], 0n, delay),
@@ -378,14 +445,10 @@ if (timed) {
   );
   time = guardian.readyAt;
   await send('recovery-only', owners, 4, recoverOnly, pair(1));
-  assert.equal(epoch, values[4]);
-  guardian = { ...guardian, frozen: true };
-  await send('vote', voters, 0, manage('vote', values));
-  time += 59n;
-  guardian = { ...blank };
-  epoch++;
-  await send('recover', voters, 1, manage('execute', values));
-  await send('ordinary-again', restored, 0, pay(11n));
+  await vote(0);
+  time = readyAt;
+  await execute(1);
+  await again(restored, 0);
 } else {
   await send('ordinary', owners, 0, pay(7n));
   await send('enable', owners, 1, enable(approvers[0], 0n, 0n));
@@ -416,26 +479,13 @@ if (timed) {
     dry: true,
   });
   time = now;
-  guardian = { ...guardian, ...idle, frozen: true };
-  await send('freeze', voters, 0, manage('freeze', []));
+  await freeze(0);
   time = releaseAt;
-  assert.equal(epoch, values[4]);
-  await send('vote', voters, 1, manage('vote', values));
-  time += 59n;
-  await send('missing-consent', voters, 2, manage('execute', values), {
-    revert: true,
-  });
-  guardian = { ...guardian, consentProposal: proposal };
-  await send(
-    'consent',
-    owners,
-    8,
-    { kind: 'approveRecovery', signer: surviving, proposal },
-    { ...pair(4), signatureRole: surviving }
-  );
-  guardian = { ...enable(second[0], 0n, delay), ...idle };
-  epoch++;
-  await send('recover', voters, 3, manage('execute', values));
+  await vote(1);
+  time = readyAt;
+  await execute(2, 'required-key', true);
+  await decide(8, surviving, pair(4));
+  await freeze(3, 'spent-freeze', true);
   const after = { pair: second };
   await send(
     'queue-removal',
@@ -462,7 +512,7 @@ process.stdout.write(
       accountModule,
       creationCodeHash: profile.creationCodeHash,
       restoredOwner: values[0],
-      ...(timed && { proposal, proposalValues: values }),
+      proposal, proposalValues: values,
       stale,
       releaseAt,
       transactions,

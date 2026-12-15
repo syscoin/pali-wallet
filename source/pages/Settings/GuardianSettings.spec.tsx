@@ -165,3 +165,22 @@ test.each([
   expect(screen.queryByLabelText('localPasskey.password')).toBeNull();
   expect(connect).not.toHaveBeenCalled();
 });
+
+test('Guardian Send only prefills the freshly unlocked session, never requests a signature', async () => {
+  const payment = {
+    asset: 'zkSYS' as const,
+    recipient: '0x' + '12'.repeat(20),
+    amount: '0.123456789012345678',
+  };
+  render(<GuardianSettings payment={payment} />);
+  const port = unlock();
+  expect(port.postMessage).toHaveBeenCalledTimes(1);
+  await port.reply({ result: { rev: 4 } });
+  expect(port.postMessage).toHaveBeenLastCalledWith({
+    id: 2,
+    command: { ...payment, op: 'compose', rev: 4 },
+  });
+  await port.reply({ id: 2, result: { title: 'Send zkSYS' } });
+  expect(screen.getByText('Send zkSYS')).toBeDefined();
+  expect(port.postMessage).toHaveBeenCalledTimes(2);
+});

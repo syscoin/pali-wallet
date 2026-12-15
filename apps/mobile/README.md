@@ -34,7 +34,7 @@ UTXO Activity requests at most 20 rows per page and keeps a 100-row navigation w
 
 ### Guardian on zkSYS
 
-**Public Frame signing is off pending 5757 deployment verification.** For a Pali HD account on built-in zkSYS, **Settings → Guardian** uses a separate Frame address. Ordinary Send and WalletConnect do not sign Frames. Pali can read supported receipts. Legacy Smart Account setup and module installation remain retired.
+**Public Frame signing is off pending 5757 deployment verification.** For a Pali HD account on built-in zkSYS, **Settings → Guardian** uses a separate Frame address. Manage Guardian and spending keys only inside Pali. Dapps cannot request changes. Ordinary Send and WalletConnect do not sign Frames. Pali can read supported receipts. Legacy Smart Account setup and module installation remain retired.
 
 For qualification, choose a local approval key in **Protect spending** or pair another device by QR. Local HD accounts share a phrase. **Recovery** is optional. Check the [timing and consent rules](../../docs/v33-frame-custody-release.md#recovery) and keep the recovery proposal card. Android and fresh restores sign statelessly. Eligible iOS vaults can reserve compact signatures locally. [Guardian alerts](../../docs/portal/docs/users/frames-and-guardians.md) cannot sign or cancel recovery.
 
@@ -153,7 +153,7 @@ Native onboarding offers wallet creation, phrase restoration and watch-only acco
 
 The native build uses Pali Mobile's public [WalletConnect project ID](https://dashboard.walletconnect.com/). Set `EXPO_PUBLIC_WALLETCONNECT_PROJECT_ID` at build time to select another project. This public client identifier is separate from the Chrome Web Store extension ID.
 
-Connect by link or QR code, select the account and network, and review permissions. On Ethereum (1) and NEVM (57 and 5700), an ordinary account can review transaction and message requests separately. Public reads, saved sessions and revocation remain available. A hardware wallet return requires a fresh unlock and confirmation.
+Connect by link or QR code, select the account and network, and review permissions. On Ethereum (1) and NEVM (57 and 5700), review each transaction or message request for an ordinary account separately. On zkSYS (5757 and 57057), dapps cannot use Pali to sign messages, sign transactions or relay signed transactions. Public reads, saved sessions and revocation remain available. A hardware wallet return requires a fresh unlock and confirmation.
 
 ## Shared code and dependencies
 

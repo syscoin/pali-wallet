@@ -12,6 +12,8 @@ import {
 } from 'ethers';
 import { pairingBytes, readPairing, contactBytes, readContact } from './guardianPairing.mjs';
 import { prepareGuardianDevice } from './guardianDevice.mjs';
+import { enrollmentPacket } from './guardianEnrollmentProof.mjs';
+import { acceptancePacket, guardianInvite } from './guardianAcceptance.mjs';
 import { guardianReleaseRecord } from './guardianRequest.mjs';
 import { packGuardianPlan, unpackGuardianPlan } from './guardianPlanQr.mjs';
 import { decodeFrameTransaction, frameSigningHash, frameTransactionId } from './eip8141Frame.mjs';
@@ -20,7 +22,7 @@ import { decodeFrameTransaction, frameSigningHash, frameTransactionId } from './
 // compact signature plus its digest fits in one code.
 const width = 832;
 const maxParts = 24;
-const kinds = ['contact', 'pair', 'enroll', 'confirm', 'plan', 'request', 'grant', 'approval', 'signed'];
+const kinds = ['invite', 'accept', 'contact', 'pair', 'enroll', 'confirm', 'plan', 'request', 'grant', 'approval', 'signed'];
 const invalid = () => {
   throw Error('Invalid Guardian QR transfer');
 };
@@ -29,7 +31,10 @@ function session({ client, device, prepared, current, recoveryAction, enrollment
   const { role, chainId, genesis, initCodeHash, address } = device;
   const from = kind === 'approval' || kind === 'signed' || kind === 'confirm' ? 'approver' : 'owner';
   if (!kinds.includes(kind) || client.genesis !== genesis) invalid();
-  if (kind === 'contact') {
+  const invite = kind === 'invite' || kind === 'accept';
+  if (invite) {
+    if (role !== (sending === (kind === 'invite') ? 'owner' : 'guardian')) invalid();
+  } else if (kind === 'contact') {
     if (role !== (sending ? 'guardian' : 'owner')) invalid();
   } else if (
     !['owner', 'approver'].includes(role) ||
@@ -48,7 +53,7 @@ function session({ client, device, prepared, current, recoveryAction, enrollment
       kind,
       String(chainId),
       genesis,
-      ...(kind === 'pair' || kind === 'contact' ? [] : [getAddress(address), initCodeHash]),
+      ...(kind === 'pair' || kind === 'contact' ? [] : invite ? [getAddress(address)] : [getAddress(address), initCodeHash]),
       ...(cancel && ['grant', 'approval', 'signed'].includes(kind) ? [cancel] : []),
     ])
   );
@@ -60,7 +65,7 @@ function session({ client, device, prepared, current, recoveryAction, enrollment
     scope,
     kind,
     cancel,
-    recoveryAction, enrollment,
+    recoveryAction, enrollment, invite,
   };
 }
 
@@ -69,9 +74,20 @@ async function validate(s, bytes, digest) {
   if ((kind === 'contact' || kind === 'pair') && bytes.length > 512) invalid();
   if (kind === 'contact') return readContact(device, bytes, digest);
   if (kind === 'pair') return readPairing(device, bytes, !digest, digest);
+  if (s.invite) {
+    const challenge = kind === 'invite' ? bytes : s.enrollment;
+    guardianInvite(challenge, s.device.genesis, s.device.address);
+    if (kind === 'accept') acceptancePacket(bytes);
+    const signingHash = keccak256(challenge);
+    if (digest && digest !== signingHash) invalid();
+    return { kind, summary: { signingHash }, value: hexlify(bytes) };
+  }
   if (kind === 'enroll' || kind === 'confirm') {
-    if (kind === 'enroll' ? bytes.length > 338 : bytes.length !== 5777 || bytes[0] !== 0xff) invalid();
-    const signingHash = keccak256(kind === 'enroll' ? bytes : s.enrollment);
+    const challenge = kind === 'enroll' ? bytes : s.enrollment;
+    try {
+      enrollmentPacket(challenge, kind === 'confirm' ? bytes : undefined);
+    } catch { invalid(); }
+    const signingHash = keccak256(challenge);
     if (digest && digest !== signingHash) invalid();
     return { kind, summary: { signingHash }, value: hexlify(bytes) };
   }
@@ -90,7 +106,7 @@ async function validate(s, bytes, digest) {
     !['execute', 'setGuardianPolicy', 'cancelProtected', 'replaceFrozenGuardian', 'decideRecovery'].includes(summary.kind) ||
     summary.authorization !== 'dual' ||
     (digest && digest !== review.signingHash) ||
-    (kind === 'plan' && !cancel && review.guardian.readyAt) ||
+    (kind === 'plan' && !cancel && summary.kind !== 'decideRecovery' && review.guardian.readyAt) ||
     (kind === 'plan' && cancel && !digest && s.cancel !== summary.queuedHash) ||
     (!transfer && (plan !== s.plan || (cancel && s.cancel !== summary.queuedHash)))
   )
@@ -147,7 +163,7 @@ export async function encodeGuardianQr(context, kind, value) {
       ? contactBytes(s.device)
       : kind === 'pair'
       ? pairingBytes(s.device, value)
-      : text || kind === 'enroll' || kind === 'confirm'
+      : text || s.invite || kind === 'enroll' || kind === 'confirm'
       ? value
       : kind === 'signed'
       ? value?.raw
@@ -158,7 +174,7 @@ export async function encodeGuardianQr(context, kind, value) {
   if (bytes.length + 32 > (width * maxParts * 3) / 4) invalid();
   s.check();
   if (
-    !text &&
+    !text && !s.invite &&
     kind !== 'pair' &&
     kind !== 'contact' && kind !== 'enroll' && kind !== 'confirm' &&
     (Object.keys(value).length !== Object.keys(checked.value).length ||

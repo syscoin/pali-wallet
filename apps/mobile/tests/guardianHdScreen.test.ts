@@ -3,7 +3,8 @@ import test from 'node:test';
 import { URL } from 'node:url';
 import { screenElements, screenFixture } from './screenFixture.ts';
 
-function fixture(ready = true) {
+function fixture(ready = true, payment?: { asset: 'SYS' | 'zkSYS'; recipient: string; amount: string }) {
+  const commands: unknown[] = [];
   const supplied = ready ? { genesis: '0x' + '12'.repeat(32), request: assert.fail } : undefined;
   let listener: ((state: string) => void) | undefined;
   let closed = 0, opened = 0, acts = 0, exits = 0;
@@ -16,7 +17,7 @@ function fixture(ready = true) {
     },
     change(state: string) { this.currentState = state; listener?.(state); },
   };
-  const journal = {}, access = {}, initial = { title: 'Guardian' };
+  const journal = {}, access = {}, initial = { title: 'Guardian', rev: 7 };
   const f = screenFixture(new URL('../src/screens/NativeGuardianHd.tsx', import.meta.url), 'NativeGuardianHd', {
     'react-native': { AppState: app, KeyboardAvoidingView: 'KeyboardAvoidingView', Platform: { OS: 'ios' } },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
@@ -29,7 +30,7 @@ function fixture(ready = true) {
         assert.equal(storage, journal);
         assert.ok(supplied);
         assert.equal(network, supplied);
-        return { view: () => initial, act() { acts++; return initial; }, close() { closed++; } };
+        return { view: () => initial, act(command: unknown) { commands.push(command); acts++; return payment ? { title: 'Compose' } : initial; }, close() { closed++; } };
       },
     },
     '../../../../source/wallet/useGuardianPanel': { useGuardianPanel: (conn: { initial: unknown }) => conn.initial },
@@ -37,7 +38,7 @@ function fixture(ready = true) {
     '../ui': { colors: {}, Header: 'Header', Button: 'Button', Notice: 'Notice', Screen: 'Screen' },
   }, { AbortController });
   const signals: AbortSignal[] = [];
-  const props = {
+  const props = { payment,
     async open(signal: AbortSignal, current: () => void) {
       opened++;
       signals.push(signal);
@@ -47,7 +48,7 @@ function fixture(ready = true) {
     onBack() { exits++; },
   };
   return {
-    f, app, props, signals, initial,
+    f, app, props, signals, initial, commands,
     button: () => screenElements(f.render(props)).find(el => el.type === 'Button')!,
     connected: () => screenElements(f.render(props)).find(el => typeof el.type === 'function')!,
     counts: () => ({ closed, opened, acts, exits }),
@@ -99,4 +100,18 @@ test('leaving a pending Guardian unlock discards its result and stale callbacks'
   await open();
   assert.equal(signals[0]!.aborted, true);
   assert.deepEqual(counts(), { closed: 0, opened: 1, acts: 0, exits: 0 });
+});
+
+test('wallet Send opens one unsigned payment form only after explicit unlock', async () => {
+  const payment = { asset: 'zkSYS' as const, recipient: '0x' + '44'.repeat(20), amount: '0.123456789123456789' };
+  const f = fixture(true, payment);
+  try {
+    const button = f.button();
+    assert.deepEqual(f.commands, []);
+    await button.props.onPress();
+    assert.deepEqual(JSON.parse(JSON.stringify(f.commands)), [{ rev: 7, op: 'compose', ...payment }]);
+    assert.equal(f.connected().props.connection.initial.title, 'Compose');
+    f.connected().props.onExit();
+    assert.deepEqual(f.counts(), { closed: 1, opened: 1, acts: 1, exits: 1 });
+  } finally { f.f.close(); }
 });

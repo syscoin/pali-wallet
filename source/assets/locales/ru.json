@@ -81,6 +81,8 @@
   "guardian": {
     "title": "Guardian",
     "description": "Введите пароль Pali, чтобы проверить настройки защиты и восстановления этого аккаунта zkSYS.",
+    "send": "Отправить из Guardian",
+    "sendDescription": "Введите пароль Pali, чтобы проверить платёж со своего аккаунта Frame в zkSYS. На этом этапе платёж не отправляется.",
     "open": "Открыть Guardian",
     "unavailable": "Откройте Guardian в Pali с поддерживаемым аккаунтом zkSYS.",
     "notReady": "Guardian станет доступен, когда Pali сможет проверить развёртывание zkSYS.",

@@ -18,6 +18,7 @@ import {
   confirmNativeAccountRotation,
   prepareNativeAccountAction,
 } from '../../source/wallet/eip8141NativeAccount.mjs';
+import { guardianProposal, recoveryProgress } from '../../source/wallet/guardianRecoveryState.mjs';
 import { projectNativeFrameIntent } from '../../source/wallet/nativeFrameIntent.mjs';
 
 import {
@@ -47,7 +48,7 @@ const inactive = {
   queuedHash: ZeroHash,
   readyAt: 0n,
   frozen: false,
-  recoveryConsent: ZeroHash,
+  freezeUntil: 0n,
 };
 const active = {
   ...inactive,
@@ -100,6 +101,20 @@ const mock = (state) => ({
 const stateWith = (guardian) => ({
   ...base.state,
   guardian: { ...active, ...guardian },
+});
+
+test('an application call cannot target the account or its installed recovery module', () => {
+  const { sender } = prepare().review;
+  for (const target of [sender, active.recovery]) {
+    const action = { ...base.action, target, data: id('freeze(uint256)').slice(0, 10) + bytes(0) };
+    const release = { action, fees: base.fees, nextOwner: open(7), limits, signatureBytes: 564 };
+    assert.throws(() => prepare({ action }), /explicit policy review/);
+    assert.throws(() => prepare({
+      state: stateWith({ delay: 60n }), limits: single,
+      action: { kind: 'queueProtected', release },
+    }), /explicit policy review/);
+  }
+  assert.equal(prepare().review.action.target, base.action.target);
 });
 
 test('the same address supports optional policy setup at birth or later', () => {
@@ -310,17 +325,16 @@ test('delayed payment binds a complete second review, exact nonce and release wi
   );
 });
 
-test('only a surviving role may consent during a freeze with a checked proposal and bounded fee', async () => {
-  const proposal = bytes(12);
-  const state = stateWith({ frozen: true, consentProposal: proposal });
-  const action = { kind: 'approveRecovery', signer: 'owner', proposal };
+test('one surviving role may recover during a freeze with a checked proposal and bounded fee', async () => {
+  const { state, action } = decision(true, 'owner');
+  Object.assign(state.guardian, { frozen: true, freezeUntil: 900n });
   assert.throws(() => prepare({ state }), /frozen/);
-  assert.throws(() => prepare({ state, action: { ...action, proposal: bytes(13) } }), /frozen/);
+  assert.throws(() => prepare({ state, action: { ...action, proposal: bytes(13) } }), /decision/);
   for (const fees of [
     { maxFee: 1n, tip: 1n },
     { maxFee: active.maxSingleFee + 1n, tip: 0n },
   ])
-    assert.throws(() => prepare({ state, action, fees }), /fee/);
+    assert.throws(() => prepare({ state, action, fees }), fees.tip ? /decision/ : /fee/);
   for (const signer of ['owner', 'approver']) {
     const approval = signer === 'approver';
     const prepared = prepare({
@@ -368,7 +382,7 @@ test('each signer gets a current state check, distinct keys and sufficient rollo
     prepare().authorize({
       ...mock(base.state),
       signApproval: assert.fail,
-      observe: () => (++reads === 1 ? base.state : stateWith({ frozen: true })),
+      observe: () => (++reads === 1 ? base.state : stateWith({ frozen: true, freezeUntil: 600n })),
     }),
     /state changed/
   );
@@ -379,7 +393,7 @@ const { sender } = prepareNativeAccountDeployment(pins, base.userSalt, base.init
 const tankCode = readFileSync(new URL('./eip8141-tank-runtime.hex', import.meta.url), 'utf8').trim();
 
 function rpcFixture() {
-  const module = fixture({ epoch: 1n }, { ...config, account: sender });
+  const module = fixture({ epoch: 1n, now: 500n }, { ...config, account: sender });
   const { recovery } = module.pair;
   const { state, request } = privateRpc({
     chain: '0x167d',
@@ -390,18 +404,17 @@ function rpcFixture() {
     commitment: base.state.commitment,
     rotation: 1n,
     recoveryCode: module.s.module,
-    ready: true,
+    moduleState: module.s,
     getters: {
       '0x0ee9bf14': recovery,
       '0xd4e4518a': 1n,
-      '0x401ede5b': 0n,
+      '0x7432a553': 0n,
       '0x306d77a9': active.approvalCommitment,
       '0x9de0c164': 5n,
       '0xcde67a71': 0n,
       '0x033be7da': active.maxSingleFee,
       '0x2ec33363': 1n,
       '0x054f7d9c': 0n,
-      '0x2c849e31': ZeroHash,
       '0x031530c8': ZeroHash,
       '0xdb8ce8a4': 0n,
     },
@@ -423,7 +436,6 @@ function rpcFixture() {
         if (to !== recovery) return module.transport(method, [{ to: recovery, data }, params[1]]);
         if (data === '0x' + id('account()').slice(2, 10))
           return zeroPadValue(state.moduleAccount ?? sender, 32);
-        if (data.slice(0, 10) === '0x8d34349c') return toBeHex(state.ready ? 1n : 0n, 32);
         return module.transport(method, params);
       }
       assert.equal(to, sender);
@@ -485,20 +497,25 @@ test('a guardian RPC checks CREATE2, proxy, module and all policy reads at one c
   await assert.rejects(client.readAccount(sender), /bytecode/);
 });
 
-test('frozen consent checks the module again at approval and blocks a second live proposal', async () => {
+test('recovery decisions verify the installed module and reread the unfrozen proposal', async () => {
   const { client, state, discovery } = rpcFixture();
-  const args = { ...base, action: { kind: 'approveRecovery', signer: 'approver', proposal: bytes(7) } };
-  state.getters['0x054f7d9c'] = 1n;
+  state.moduleState.ready = 500n;
+  const { guardian, recoveryState: current } = await client.readAccount(sender);
+  assert.equal(guardian.frozen, false);
+  const action = {
+    kind: 'decideRecovery', approve: true, signer: 'approver', module: guardian.recovery,
+    epoch: current.epoch, proposal: current.proposal, opensAt: current.readyAt, details: current.details,
+  };
+  const args = { ...base, action };
   await assert.rejects(discovery.prepare(args), /Unexpected recovery module/);
   const prepared = await client.prepare(args);
-  state.ready = false;
+  state.moduleState.current = { ...current.details, salt: bytes(42) };
   await assert.rejects(
-    prepared.authorize({ ...mock(base.state), signApproval: assert.fail }),
-    /available for consent/
+    prepared.authorize({ ...mock(base.state), signApproval: assert.fail }), /decision/
   );
-  state.ready = true;
-  state.getters['0x2c849e31'] = bytes(8);
-  await assert.rejects(client.prepare(args), /available for consent/);
+  await assert.rejects(client.prepare(args), /decision/);
+  state.moduleState.current = null;
+  await assert.rejects(client.prepare(args), /decision/);
 });
 
 test('dual receipt requires both successor commitments and both proof statuses', async () => {
@@ -588,15 +605,15 @@ test('dual payment replacement retains both proof budgets and cannot reprice an 
   );
 });
 
-test('frozen replacement is dual, delayed and binds the active recovery epoch', async () => {
+test('frozen replacement needs both keys, the exact active epoch and an unexpired freeze', async () => {
   const action = {
     kind: 'replaceFrozenGuardian',
     recovery: bytes(13, 20),
     epoch: 3n,
-    deadline: 500n,
+    deadline: 501n,
   };
   const state = stateWith({
-    frozen: true, delay: 60n, recoveryEpoch: 3n, replacementAt: 500n,
+    frozen: true, delay: 60n, recoveryEpoch: 3n, freezeUntil: 501n,
   });
   const request = prepare({ state, action });
   assert.equal(request.review.intent.actions[0].authorization, 'dual');
@@ -604,9 +621,9 @@ test('frozen replacement is dual, delayed and binds the active recovery epoch', 
   const frames = decodeFrameTransaction(signed.raw).frames;
   assert.equal(frames.length, 5);
   assert.equal(dataSlice(frames.at(-1).data, 0, 4), '0xb912f49d');
-  assert.throws(() => prepare({ state: { ...state, timestamp: 499n }, action }), /delay/);
+  assert.throws(() => prepare({ state: { ...state, timestamp: 501n }, action }), /frozen|freeze|replacement/i);
   for (const delta of [
-    { epoch: 4n }, { deadline: 501n }, { recovery: active.recovery },
+    { epoch: 4n }, { deadline: 500n }, { recovery: active.recovery },
   ]) {
     assert.throws(() => prepare({ state, action: { ...action, ...delta } }));
   }
@@ -620,27 +637,31 @@ test('frozen replacement is dual, delayed and binds the active recovery epoch', 
   );
 });
 
-function decision(approve, signer, protectedAccount = true) {
-  const recoveryState = {
-    epoch: 3n, proposal: bytes(8), retireAt: 450n, approveAt: 500n,
-    fallbackAt: 600n, expiresAt: 700n, consent: ZeroHash,
+function decision(approve, signer, protectedAccount = true, requireSpendingKey = true) {
+  const details = {
+    nextCommitment: bytes(81), newRotation: 11n, epoch: 3n, salt: bytes(83),
+    nextApproval: protectedAccount ? bytes(82) : ZeroHash,
+    approvalRotation: protectedAccount ? 12n : 0n,
   };
+  const account = prepareNativeAccountDeployment(base.profile, base.userSalt, base.initialOwner, 5757n);
+  const proposal = guardianProposal(5757n, active.recovery, account.sender, details);
   return {
     state: {
       ...stateWith({
         ...(protectedAccount ? { delay: 60n } : disabled),
-        recovery: active.recovery, frozen: true, requireSpendingKey: false, recoveryEpoch: 3n,
+        recovery: active.recovery, requireSpendingKey, recoveryEpoch: 3n,
+        recoveryDelay: 60n, recoveryWindow: 200n, singleGuardian: bytes(18, 20),
       }),
-      recoveryState,
+      recoveryState: { epoch: 3n, proposal, readyAt: 500n, expiresAt: 700n, details },
     },
     action: {
-      kind: 'decideRecovery', module: active.recovery, epoch: 3n, proposal: bytes(8),
-      opensAt: approve ? 500n : 450n, approve, ...(signer && { signer }),
+      kind: 'decideRecovery', module: active.recovery, epoch: 3n, proposal,
+      opensAt: 500n, approve, details, ...(signer && { signer }),
     },
   };
 }
 
-test('optional recovery binds the installed decision and rotates only the required roles', async () => {
+test('a successful decision installs the reviewed replacement or removes the guardian in one transaction', async () => {
   for (const [approve, signer, protectedAccount, role] of [
     [true, 'approver', true, 'approver'], [true, 'owner', true, 'owner'],
     [true, 'owner', false, 'owner'], [false, undefined, true, 'dual'],
@@ -674,50 +695,71 @@ test('optional recovery binds the installed decision and rotates only the requir
     }
 
     const receipt = { transactionHash: signed.id, blockHash: bytes(10), status: '0x1' };
-    const after = {
+    const rotated = {
       ...state, blockHash: receipt.blockHash, nonce: 4n,
       rotation: role === 'approver' ? 1n : 2n, commitment: review.nextOwner,
       guardian: {
-        ...state.guardian, approvalCommitment: review.nextApproval,
+        ...review.guardian, approvalCommitment: review.nextApproval,
         approvalRotation: state.guardian.approvalRotation + (role === 'owner' ? 0n : 1n),
-        ...(approve
-          ? { recoveryConsent: action.proposal }
-          : { recovery: ZeroAddress, recoveryEpoch: 4n, frozen: false }),
       },
     };
-    const reconcile = (guardian) =>
-      confirmNativeAccountRotation(review, signed, receipt, () => ({ ...after, guardian }));
-    assert.equal(await reconcile(after.guardian), after.rotation);
-    await assert.rejects(reconcile({ ...after.guardian, recoveryEpoch: 9n }), /decision/);
-    await assert.rejects(reconcile({ ...after.guardian, frozen: !approve }), /decision/);
-    const reverted = {
-      ...state.guardian, approvalCommitment: review.nextApproval,
-      approvalRotation: after.guardian.approvalRotation,
+    const d = action.details;
+    const after = {
+      ...rotated, recoveryState: null,
+      ...(approve && { rotation: d.newRotation, commitment: d.nextCommitment }),
+      guardian: {
+        ...rotated.guardian, recoveryEpoch: 4n,
+        ...(approve && { approvalCommitment: d.nextApproval, approvalRotation: d.approvalRotation }),
+        ...(!approve || !protectedAccount ? { recovery: ZeroAddress, requireSpendingKey: false } : {}),
+      },
     };
-    await assert.rejects(reconcile(reverted), /decision/);
+    const reconcile = (state) => confirmNativeAccountRotation(review, signed, receipt, () => state);
+    assert.equal(await reconcile(after), after.rotation);
+    await assert.rejects(reconcile({ ...after, commitment: bytes(72) }), /owner rotation/);
+    for (const wrong of [
+      { recoveryEpoch: 9n }, { frozen: true }, { queuedHash: bytes(64), readyAt: 800n },
+      { approvalCommitment: bytes(73) },
+    ]) await assert.rejects(reconcile({ ...after, guardian: { ...after.guardian, ...wrong } }), /confirmed/);
+    await assert.rejects(reconcile(rotated), /confirmed/);
     receipt.status = '0x0';
-    assert.equal(await reconcile(reverted), after.rotation);
+    assert.equal(await reconcile(rotated), rotated.rotation);
   }
 });
 
-test('optional decisions require a current window and matching proposal at each signature', async () => {
+test('every mode has one exclusive completion window, immediate veto and no implicit freeze', () => {
+  for (const dual of [false, true]) for (const required of [false, true]) {
+    const { state, action } = decision(true, 'owner', dual, required);
+    const veto = decision(false, undefined, dual, required);
+    for (const now of [499n, 500n, 699n, 700n]) {
+      state.timestamp = now;
+      const open = now >= 500n && now < 700n;
+      assert.deepEqual(recoveryProgress(state), {
+        approvalOpen: required && open, completionOpen: !required && open,
+        retirementOpen: true, expired: now >= 700n,
+      });
+      if (required && open) prepare({ state, action });
+      else assert.throws(() => prepare({ state, action }), /decision/);
+      const review = prepare({ state, action: veto.action }).review;
+      assert.equal(review.intent.actions[0].authorization, dual ? 'dual' : 'owner');
+    }
+  }
+});
+
+test('decisions bind proposal details at each signature and freeze-only rejection binds its deadline', async () => {
   const { state, action } = decision(true, 'owner');
   const changed = (delta) => ({ ...state, recoveryState: { ...state.recoveryState, ...delta } });
   for (const delta of [
     { module: bytes(9, 20) }, { epoch: 4n }, { proposal: bytes(9) }, { opensAt: 499n },
-    { approve: 1 }, { signer: undefined }, { signer: 'both' },
+    { approve: 1 }, { signer: undefined }, { signer: 'both' }, { details: undefined },
+    { details: { ...action.details, nextApproval: bytes(64) } },
   ]) assert.throws(() => prepare({ action: { ...action, ...delta }, state }));
-  for (const bad of [
-    { ...state, timestamp: 499n }, { ...state, timestamp: 600n }, changed({ consent: action.proposal }),
-    { ...state, recoveryState: undefined }, { ...state, guardian: { ...state.guardian, requireSpendingKey: true } },
-  ]) assert.throws(() => prepare({ action, state: bad }));
+  assert.throws(() => prepare({ action, state: { ...state, recoveryState: undefined } }));
   assert.throws(() => prepareNativeAccountAction({ ...base, state, action }, 31337n), /decision/);
   assert.throws(() => prepare(decision(true, 'approver', false)));
   assert.throws(() => prepare(decision(false, 'owner')));
   assert.throws(() => prepare({ state, action, fees: { ...base.fees, maxFee: base.fees.maxFee + 1n } }));
   const no = decision(false);
   assert.throws(() => prepare({ ...no, fees: { ...base.fees, tip: 1n } }));
-  assert.throws(() => prepare({ ...no, state: { ...state, timestamp: 449n } }));
   const request = prepare(no);
   let count = 0;
   await assert.rejects(request.authorize({
@@ -727,15 +769,15 @@ test('optional decisions require a current window and matching proposal at each 
   }), /decision/);
   assert.equal(count, 2);
   await assert.rejects(prepare({ state, action }).authorize({
-    ...mock({ ...state, timestamp: 600n }), sign: assert.fail,
+    ...mock({ ...state, timestamp: 700n }), sign: assert.fail,
   }), /decision/);
-  prepare({ ...no, state: { ...state, timestamp: 450n } });
-  prepare({ ...no, state: { ...state, timestamp: 700n } });
-  const accepted = changed({ consent: action.proposal });
-  accepted.guardian = { ...state.guardian, recoveryConsent: action.proposal };
-  assert.throws(() => prepare({ state: accepted, action }));
-  prepare({ ...no, state: accepted });
-  const freezeOnly = changed({ proposal: ZeroHash, approveAt: 0n, fallbackAt: 0n, expiresAt: 0n });
+  const freezeOnly = changed({ proposal: ZeroHash, readyAt: 0n, expiresAt: 0n, details: null });
+  freezeOnly.guardian = { ...state.guardian, frozen: true, freezeUntil: 800n };
+  const reject = { ...no.action, proposal: ZeroHash, details: null, opensAt: 800n };
   assert.throws(() => prepare({ ...no, state: freezeOnly }));
-  prepare({ action: { ...no.action, proposal: ZeroHash }, state: freezeOnly });
+  assert.throws(() => prepare({ action: { ...reject, opensAt: 801n }, state: freezeOnly }));
+  assert.equal(prepare({ action: reject, state: freezeOnly }).review.intent.actions[0].authorization, 'dual');
+  freezeOnly.timestamp = 800n;
+  freezeOnly.guardian.frozen = false;
+  assert.throws(() => prepare({ action: reject, state: freezeOnly }), /decision/);
 });

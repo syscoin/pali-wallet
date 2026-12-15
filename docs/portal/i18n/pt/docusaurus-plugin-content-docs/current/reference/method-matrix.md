@@ -2,7 +2,7 @@
 title: Matriz de métodos
 ---
 
-Na Ethereum (1) e na NEVM (57 ou 5700), um site conectado pode solicitar a uma conta comum que envie uma transação ou assine uma mensagem. Revise cada solicitação separadamente. Esse fluxo de assinatura ECDSA não está disponível na zkSYS.
+Na Ethereum (1) e na NEVM (57 ou 5700), um site conectado pode solicitar a uma conta comum que envie uma transação ou assine uma mensagem. Revise cada solicitação separadamente. Na zkSYS (5757 e 57057), a Pali recusa solicitações de dapps para assinar mensagens ou transações e para retransmitir transações já assinadas.
 
 [Frames e alertas de guardiões](../users/frames-and-guardians.md)
 

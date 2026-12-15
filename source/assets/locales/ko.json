@@ -81,6 +81,8 @@
   "guardian": {
     "title": "Guardian",
     "description": "Pali 비밀번호로 이 zkSYS 계정의 보호 및 복구 설정을 확인하세요.",
+    "send": "Guardian에서 보내기",
+    "sendDescription": "Pali 비밀번호를 입력해 zkSYS Frame 계정의 결제 내용을 검토하세요. 이 단계에서는 전송되지 않습니다.",
     "open": "Guardian 열기",
     "unavailable": "Pali에서 지원되는 zkSYS 계정으로 Guardian을 여세요.",
     "notReady": "Pali에서 zkSYS 배포를 확인할 수 있게 되면 Guardian을 사용할 수 있습니다.",

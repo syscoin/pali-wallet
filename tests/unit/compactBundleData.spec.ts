@@ -15,8 +15,25 @@ import { runInNewContext } from 'vm';
 
 import compactAbiJson from '../../source/config/loaders/compactAbiJson';
 import compactEnglishWordlist from '../../source/config/loaders/compactEnglishWordlist';
+import compactGuardian from '../../source/config/loaders/compactGuardian';
 import packageShrincs from '../../source/config/loaders/packageShrincs';
 import { SHRINCS_PAYMENT_BASE64 } from '../../source/wallet/regtestShrincsPaymentBytes';
+
+it('preserves every byte of the packaged Guardian deployment', () => {
+  const file = 'source/wallet/guardianDeployment.mjs';
+  const original = fs.readFileSync(resolve(file), 'utf8');
+  const packed = compactGuardian(original);
+  expect(packed.length).toBeLessThan(original.length);
+  const run = spawnSync(process.execPath, ['--input-type=module'], {
+    encoding: 'utf8',
+    input: `import {deepStrictEqual} from 'node:assert/strict';
+      import {guardianDeployment as original} from './${file}';
+      ${packed}
+      deepStrictEqual(guardianDeployment, original);`,
+  });
+  expect([run.status, run.stderr]).toEqual([0, '']);
+  expect(() => compactGuardian("recoveryInitCode: '0xabc'")).toThrow(/hex/);
+});
 
 it('counts both SHRINCS loaders and rejects missing or mismatched programs', () => {
   const dir = fs.mkdtempSync(resolve(tmpdir(), 'pali-guardian-budget-'));

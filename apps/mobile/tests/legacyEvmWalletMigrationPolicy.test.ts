@@ -5,6 +5,7 @@ import { isEvmDappSigningKey, isLegacyEvmWalletKey } from '../../../source/walle
 
 import {
   canReviewEvmDappRequest,
+  getPqFrameLaunchNetworkMode,
 } from '../../../source/shared/syscoinNetworkPolicy.ts';
 import {
   createNativeNetwork,
@@ -28,6 +29,19 @@ test('wallet migration and dapp signing have separate permissions on registered 
   assert.equal(canReviewEvmDappRequest('eth_sendTransaction', foreign, 'HDAccount'), false);
   for (const method of ['eth_signTransaction', 'eth_sign', 'wallet_sendCalls'])
     assert.equal(canReviewEvmDappRequest(method, network, 'HDAccount'), false);
+});
+
+test('registered 5757 keeps Guardian and signing out of dapp requests', () => {
+  const network = getNativeNetwork('zksys');
+  assert.equal(network.chainId, '5757');
+  assert.equal(getPqFrameLaunchNetworkMode(network), 'zkSYS-frames');
+  for (const method of ['eth_sendTransaction', 'personal_sign', 'eth_signTypedData', 'eth_signTypedData_v3', 'eth_signTypedData_v4']) {
+    assert.equal(canReviewEvmDappRequest(method, network, 'HDAccount'), false, method);
+    for (const id of ['ethereum', 'syscoin-nevm'])
+      assert.equal(canReviewEvmDappRequest(method, getNativeNetwork(id), 'HDAccount'), true, method);
+  }
+  for (const method of ['eth_signTransaction', 'eth_sign', 'wallet_sendCalls', 'wallet_requestGuardian'])
+    assert.equal(canReviewEvmDappRequest(method, network, 'HDAccount'), false, method);
 });
 
 test('an encrypted key record must commit to the selected legacy address', () => {

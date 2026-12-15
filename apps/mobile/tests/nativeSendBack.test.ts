@@ -1,3 +1,4 @@
+import { isPublicAddress } from '../src/core/addresses.ts';
 import { walletUiFixture } from './walletUiFixture.ts';
 import { screenFixture } from './screenFixture.ts';
 import { AUTOMATIC_FEE, snapshotEvmFeeChoice } from '../../../source/shared/transactionFeeChoice.ts';
@@ -63,6 +64,7 @@ function setup(token?: { contractAddress: string; decimals: number; symbol: stri
     './NativeTokenMaximum': { NativeTokenMaximum: 'TokenMaximum', nativeTokenAvailableAmount: (token: { balance?: string }) => token.balance },
     react,'react-native':native,'react-native-safe-area-context':{SafeAreaView:'SafeAreaView'},'../ui':ui,
     './IdleActivityBoundary':{IdlePressable:'IdlePressable',IdleTextInput:'IdleTextInput'},
+    '../core/addresses': { isPublicAddress },
     '../core/amounts':{formatBaseUnits},
     '../../../../source/shared/decimalInput': { normalizeDecimalInput },
     '../../../../source/shared/erc20':{formatTokenUnits:()=>'',parseErc20Units},
@@ -133,9 +135,11 @@ function setup(token?: { contractAddress: string; decimals: number; symbol: stri
   };
   let context={networkId:'ethereum',name:'Ethereum',symbol:'ETH',chainId:1,rpcUrl:'https://example.invalid',testnet:false,registrationHash:'ethereum-registration'};
   let account={address:'0x1111111111111111111111111111111111111111',network:'ethereum',revision:1};
-  const render=()=>{cursor=0;const tree=module.exports.NativeSend({controller,context,token,collectible,initialDraft,replacement,ledgerConnection,beforeClose,tokenView,recipientResolver,account,availableAmount,onChangeNetwork,onChangeAsset,assetChoices,onViewTransaction,onBack(){backs++;}}) as Element;effects.splice(0).forEach(run=>run());return tree;};
+  let onGuardian: ((recipient: string, amount: string) => void) | undefined;
+  const render=()=>{cursor=0;const tree=module.exports.NativeSend({controller,context,onGuardian,token,collectible,initialDraft,replacement,ledgerConnection,beforeClose,tokenView,recipientResolver,account,availableAmount,onChangeNetwork,onChangeAsset,assetChoices,onViewTransaction,onBack(){backs++;}}) as Element;effects.splice(0).forEach(run=>run());return tree;};
   return {render, privacy(hidden: boolean) { privacyHidden = hidden; }, available(value: string | undefined) { availableAmount = value; }, selectedFees, replacementRequests, seedReplacement(value: NonNullable<typeof replacement>) { replacement = value; }, renderInput: (props: unknown) => module.exports.NativeSendInput(props) as Element,prepared,maximumPrepared,confirmed,credentials,get snapshot(){return snapshot;},setSnapshot(value: any){snapshot=value;},controller,
     tokenConnections,
+    enableGuardian(open: NonNullable<typeof onGuardian>) { onGuardian = open; },
     clearCachedAssets() { assetChoices = undefined; },
     seedDraft(draft: NativeSendInitialDraft, saved?: SavedCollectible) { initialDraft = draft; collectible = saved; },
     failConfirmation(message: string) { confirmationFailure = new Error(message); },
@@ -912,4 +916,30 @@ for (const choice of [
     changed.seedDraft(reset as NativeSendInitialDraft); changed.snapshot.phase = 'idle';
     assert(button(changed.render(), 'Network Fee · Automatic'));
   } finally { changed.dispose(); }
+});
+
+test('Send passes only an ordinary draft to Guardian, excluding MAX and custom nonce', () => {
+  const recipient = '0x' + '22'.repeat(20);
+  const draft = { recipient, amount: '1.000000000000000001', nonce: '' };
+  const starts: string[][] = [];
+  for (const form of [draft, { ...draft, max: true }, { ...draft, advanced: true, nonce: '2' }]) {
+    const f = setup();
+    try {
+      f.snapshot.phase = 'idle';
+      f.seedDraft(form);
+      const option = () => all(f.render()).find(el => el.props.title === 'Send from Guardian');
+      assert.equal(option(), undefined);
+      f.enableGuardian((...values) => starts.push(values));
+      if (form === draft) {
+        assert.equal(option()?.props.disabled, false);
+        option()!.props.onPress();
+        const stale = option()!.props.onPress;
+        f.setSnapshot({ ...f.snapshot, phase: 'preparing' });
+        stale();
+      } else assert.equal(option(), undefined);
+      assert.deepEqual(f.prepared, []);
+      assert.equal(f.signatures(), 0);
+    } finally { f.dispose(); }
+  }
+  assert.deepEqual(starts, [[recipient, draft.amount]]);
 });

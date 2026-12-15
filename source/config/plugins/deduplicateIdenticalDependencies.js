@@ -5,6 +5,13 @@ const { NormalModuleReplacementPlugin } = require('webpack');
 
 const dependencies = [
   {
+    name: '@scure/base',
+    version: '1.2.6',
+    anchor: 'bip32',
+    file: 'lib/index.js',
+    match: /[\\/]node_modules[\\/]@scure[\\/]base[\\/]lib[\\/]index\.js$/,
+  },
+  {
     name: 'readable-stream',
     version: '3.6.2',
     anchor: 'stream-browserify',

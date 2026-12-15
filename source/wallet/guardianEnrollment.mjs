@@ -16,7 +16,7 @@ function sourceFor(identity, role, source) {
   if (!source) return null;
   if (source.reviewedPair) {
     const { kind, summary, value } = source.reviewedPair;
-    const { current, next, rotation } = value;
+    const { current, nextCommitment: next, rotation } = value;
     if (Object.keys(source).length !== 1 || kind !== 'pair' || summary.role !== role ||
         summary.invitation !== false || summary.sender !== identity.address ||
         summary.chainId !== identity.chainId || summary.genesis !== identity.genesis ||
@@ -29,12 +29,12 @@ function sourceFor(identity, role, source) {
     ).value;
     if (remote.commitment !== value.commitment || remote.nextCommitment !== value.nextCommitment)
       throw Error('Guardian pairing commitment changed');
-    return { remote };
+    return { remote, role };
   }
   const { account, generation, rotation = 0n } = source;
   guardianRolePath(identity.chainId, role, generation, rotation);
   return {
-    rotation,
+    rotation, role,
     read: (n) => account.guardianOpening(role, generation, n),
   };
 }
@@ -42,17 +42,17 @@ function sourceFor(identity, role, source) {
 async function pair(source, rotation, installed) {
   if (!source) throw Error('Missing Guardian role');
   const n = rotation ?? source.remote?.rotation ?? source.rotation;
-  const { current, next } = source.remote ?? {
+  const { current, next } = source.remote ? { current: source.remote.current, next: source.remote.nextCommitment } : {
     current: await source.read(n),
     next: await source.read(n + 1n),
   };
   if ((source.remote && source.remote.rotation !== n) ||
       (installed && commitment(current, n) !== installed))
-    throw Error('Guardian opening does not match the installed role');
+    throw Error('Guardian opening does not match the installed role: ' + source.role);
   return {
     rotation: n,
     current: { ...opening(current), nextSignatureBytes: current.nextSignatureBytes },
-    next: { ...opening(next), nextSignatureBytes: next.nextSignatureBytes },
+    next: source.remote ? next : { ...opening(next), nextSignatureBytes: next.nextSignatureBytes },
   };
 }
 
@@ -125,9 +125,9 @@ export async function guardianEnrollment(client, options) {
       const { target, value, data } = input.action;
       requested = { kind: 'execute', target: getAddress(target), value, data: hexlify(data) };
     } else throw Error('Expected a typed Guardian operation');
-    const frozen = ['approveRecovery', 'decideRecovery', 'replaceFrozenGuardian'].includes(requested.kind);
+    const management = requested.kind === 'decideRecovery' || requested.kind === 'replaceFrozenGuardian';
     const state = await client.readAccount(address, undefined, true, undefined, requested);
-    if (!birth || state.validator !== ZeroAddress || state.guardian?.frozen !== frozen)
+    if (!birth || state.validator !== ZeroAddress || !state.guardian || (state.guardian.frozen && !management))
       throw Error('Guardian action unavailable for this account');
     const dual = state.guardian.approvalCommitment !== ZeroHash;
     if (replacement && (!dual || !protect))
@@ -135,7 +135,7 @@ export async function guardianEnrollment(client, options) {
     if (cancel && (!dual || state.guardian.queuedHash === ZeroHash))
       throw Error('No active Guardian request to cancel');
     if (cancel && requested.queuedHash === undefined) requested.queuedHash = state.guardian.queuedHash;
-    if (!!queue !== (!cancel && !frozen && state.guardian.delay > 0n))
+    if (!!queue !== (!cancel && !management && state.guardian.delay > 0n))
       throw Error('Use explicit queue terms only for an active delay');
     // Only a locally verified recovery approval can select a sole surviving
     // signer. Retirement still needs every installed role.
@@ -144,21 +144,22 @@ export async function guardianEnrollment(client, options) {
       ? await installed(state, 'approver') : null;
     let action = requested;
     if (policy) {
-      let approvalRotation = 0n, enrollment;
+      let approvalRotation = 0n, enrollment, approvalCommitment = ZeroHash;
       if (protect) {
         if (second && !replacement) {
           // The approval proof rotates before the policy call executes.
           approvalRotation = second.rotation + 1n;
-          enrollment = opening(second.next);
+          approvalCommitment = typeof second.next === 'string' ? second.next : commitment(second.next, approvalRotation);
         } else {
           const target = await pair(second ? replacement : approver);
           approvalRotation = target.rotation;
           enrollment = opening(target.current);
+          approvalCommitment = commitment(enrollment, approvalRotation);
         }
       }
       action = {
         ...requested, approvalRotation,
-        approvalCommitment: enrollment ? commitment(enrollment, approvalRotation) : ZeroHash,
+        approvalCommitment,
         ...(enrollment && { approver: enrollment }),
       };
     }
@@ -177,11 +178,13 @@ export async function guardianEnrollment(client, options) {
       initialOwner: opening(initialOwner), userSalt, action,
       fees: queue ? queue.fees : fees, limits: queue ? queue.limits : limits,
       ...(first && {
-        owner: opening(first.current), nextOwner: opening(first.next),
+        owner: opening(first.current),
+        nextOwner: typeof first.next === 'string' ? first.next : opening(first.next),
         signatureBytes: first.current.nextSignatureBytes,
       }),
       ...(second && {
-        approver: opening(second.current), nextApprover: opening(second.next),
+        approver: opening(second.current),
+        nextApprover: typeof second.next === 'string' ? second.next : opening(second.next),
         approvalSignatureBytes: second.current.nextSignatureBytes,
       }),
     };

@@ -11,6 +11,7 @@ import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
 import * as networks from '../src/custody/networkContext.ts';
+import { guardianToken } from '../../../source/wallet/guardianToken.mjs';
 import * as publicSendDraft from '../src/screens/publicSendDraft.ts';
 import * as utxoNetworks from '../src/core/utxoNetworks.ts';
 import type { NativePairingEntry } from '../src/connections/pairingLinks.ts';
@@ -410,6 +411,9 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
     ])
   );
   Object.assign(dependencies, {
+    '../../../../source/wallet/guardianNetwork': { guardianNetwork: () => qualified ? { request: assert.fail } : undefined },
+    '../../../../source/wallet/guardianToken.mjs': { guardianToken },
+    './NativeGuardianHd': { NativeGuardianHd: 'NativeGuardianHd' },
     './publicSendDraft': publicSendDraft,
     './NativeAccountOverview': { NativePortfolioRoute: 'NativePortfolio' },
     '../notifications/permissionReturn': { NotificationPermissionReturn },
@@ -537,6 +541,7 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
       return dependencies[name];
     },
   });
+  let qualified = false;
   const controllerRef = { current: null };
   const accountBridge = { onNativeCatalogue() {}, onSelectWatch() {} };
   const render = () => {
@@ -579,6 +584,9 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
     beforeMetadataPublished(callback: () => void) { metadataPublishing = callback; },
     metadataReads: () => metadataReads,
     authoritySnapshot: () => snapshot,
+    qualifyGuardian() {
+      qualified = true;
+    },
     selectGuardianScope(network: string, actual = network, mismatch?: 'rpc' | 'address') {
       catalogue = {
         ...catalogue, active: { ...catalogue.active, networkId: actual },
@@ -1462,4 +1470,47 @@ test('registered zkSYS HD alone offers Guardian with no automatic unlock', async
       assert.equal(entry(), undefined);
     } finally { f.dispose(); }
   }
+});
+
+test('only local zkSYS HD Send drafts for SYS and the pinned zkSYS token can open Guardian', async () => {
+  const token = { contractAddress: guardianToken.address, decimals: 18, symbol: 'zkSYS', name: 'zkSYS' };
+  const f = await mounted(true, false, false);
+  try {
+    const send = (asset?: typeof token) => {
+      const portfolio = find(f.render(), n => n.type === 'NativePortfolio')!;
+      if (asset) portfolio.props.onSendToken(asset); else portfolio.props.onSend();
+      const form = f.render();
+      assert.equal(form.type, 'NativeSend');
+      return form.props;
+    };
+    f.selectGuardianScope('zksys');
+    const unpinned = send();
+    assert.equal(unpinned.onGuardian, undefined);
+    unpinned.onBack();
+    f.qualifyGuardian();
+    for (const asset of [undefined, token]) {
+      const form = send(asset);
+      const recipient = '0x' + '77'.repeat(20);
+      form.onGuardian(recipient, '1.25');
+      const page = f.render();
+      assert.equal(page.type, 'NativeGuardianHd');
+      assert.deepEqual(JSON.parse(JSON.stringify(page.props.payment)), { asset: asset ? 'zkSYS' : 'SYS', recipient, amount: '1.25' });
+      page.props.onBack();
+    }
+    for (const asset of [{ ...token, decimals: 6 }, { ...token, contractAddress: '0x' + '88'.repeat(20) }]) {
+      const form = send(asset);
+      assert.equal(form.onGuardian, undefined);
+      form.onBack();
+    }
+    f.selectGuardianScope('syscoin-nevm');
+    const ordinary = send();
+    assert.equal(ordinary.onGuardian, undefined);
+    ordinary.onBack();
+    f.selectGuardianScope('zksys');
+    const stale = send();
+    f.selectGuardianScope('syscoin-nevm');
+    stale.onGuardian('', '');
+    assert.notEqual(f.render().type, 'NativeGuardianHd');
+    assert.deepEqual(f.transferRequests(), []);
+  } finally { f.dispose(); }
 });

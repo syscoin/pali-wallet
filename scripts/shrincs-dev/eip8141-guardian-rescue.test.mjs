@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ZeroHash, concat, decodeBase64, decodeRlp, encodeBase64, encodeRlp, id, keccak256 } from 'ethers';
 import {
+  checkGuardianHandoff,
   createGuardianRescueReader,
+  encodeGuardianHandoff,
   encodeGuardianRescue,
   prepareGuardianRescue,
   matchesGuardianRescue,
@@ -31,7 +33,7 @@ function replacement(seed = 16) {
   };
 }
 
-async function read(client, text) {
+async function read(client, text, handoff = false) {
   let result;
   const reader = createGuardianRescueReader(
     client,
@@ -39,7 +41,8 @@ async function read(client, text) {
     (r) => {
       assert.equal(result, undefined);
       result = r;
-    }
+    },
+    handoff
   );
   assert.deepEqual(await reader.push(text), { received: 1, total: 1 });
   assert.equal(await reader.push(text), undefined);
@@ -93,6 +96,11 @@ test('the replacement backup and guardian agree on the exact vote through a publ
   assert.equal(scanned.summary.proposal, vote.summary.proposal);
   assert.equal(scanned.summary.recovery, vote.summary.recoveryModule);
   assert.notEqual(scanned.summary.signingHash, scanned.summary.proposal);
+  Object.assign(s, { current: scanned.details, ready: 1060n, now: 1060n });
+  const approved = await pair.prepare('approve', scanned.details, 'approver');
+  assert.equal(approved.action.proposal, scanned.summary.proposal);
+  assert.deepEqual(approved.action.details, details);
+  await assert.rejects(pair.prepare('execute', scanned.details), /unavailable/);
   assert.ok(!s.requests.includes('eth_sendRawTransaction'));
 });
 
@@ -183,4 +191,65 @@ test('rejects malformed and retagged public fields, extra payloads and exhausted
     await assert.rejects(read(pair.client, input));
   const end = fixture({ rotation: (1n << 64n) - 3n });
   await assert.rejects(prepareGuardianRescue(end.pair, { guardianOpening: assert.fail }), /Invalid/);
+});
+
+test('one typed recovery handoff preserves the exact request without granting authority', async () => {
+  const { pair, s } = fixture();
+  const details = await prepareGuardianRescue(pair, replacement());
+  const request = { info: user, config, details };
+  const state = () => pair.client.readAccount(user.address);
+  const encode = async (kind) => encodeGuardianHandoff(pair.client, request, kind, await state())[0];
+  const vote = await encode('vote');
+  assert.match(vote, /^PG1:handoff:[a-f0-9]{64}:1\/1:/);
+  await assert.rejects(read(pair.client, vote));
+  await assert.rejects(read(pair.client, vote.replace('handoff', 'rescue'), true));
+  const scanned = await read(pair.client, vote, true);
+  assert.equal(scanned.kind, 'handoff');
+  assert.equal(scanned.handoff.kind, 'vote');
+  assert.deepEqual(scanned.details, details);
+  assert.throws(() => recoveryActionFor(pair.client, scanned), /permission/);
+  const initial = await state();
+  assert.throws(() => checkGuardianHandoff(scanned, initial, 'freeze'));
+  assert.throws(() => encodeGuardianHandoff(pair.client, request, 'payment', initial));
+
+  Object.assign(s, { current: details, ready: 1060n });
+  await assert.rejects(read(pair.client, vote, true));
+  const decline = await encode('retire');
+  assert.equal((await read(pair.client, decline, true)).handoff.kind, 'retire');
+  await assert.rejects(encode('approve'));
+  s.now = 1060n;
+  const approve = await encode('approve');
+  s.now++;
+  const approval = await read(pair.client, approve, true);
+  assert.equal(checkGuardianHandoff(approval, await state(), 'approve'), true);
+  await assert.rejects(encode('execute'));
+  s.requireKey = false;
+  await assert.rejects(read(pair.client, approve, true));
+  const execute = await encode('execute');
+  assert.equal((await read(pair.client, execute, true)).handoff.kind, 'execute');
+  s.now = 4660n;
+  await assert.rejects(read(pair.client, execute, true));
+  assert.ok(!s.requests.includes('eth_sendRawTransaction'));
+});
+
+test('emergency handoffs bind the current queue and freeze-only deadline without a proposal', async () => {
+  const { pair, s } = fixture({ delay: 60n, queuedHash: bytes(86), readyAt: 1050n });
+  const encode = async kind => encodeGuardianHandoff(pair.client, { info: user, config }, kind,
+    await pair.client.readAccount(user.address))[0];
+  const freeze = await encode('freeze');
+  assert.equal((await read(pair.client, freeze, true)).summary.proposal, ZeroHash);
+  s.queuedHash = bytes(87);
+  await assert.rejects(read(pair.client, freeze, true));
+  Object.assign(s, { queuedHash: ZeroHash, readyAt: 0n, freezeUntil: 1200n });
+  const retire = await encode('retire');
+  assert.equal((await read(pair.client, retire, true)).details, undefined);
+  s.epoch++;
+  await assert.rejects(read(pair.client, retire, true));
+  s.epoch--;
+  s.freezeUntil++;
+  await assert.rejects(read(pair.client, retire, true));
+  s.freezeUntil--;
+  s.now = 1200n;
+  await assert.rejects(read(pair.client, retire, true));
+  await assert.rejects(encode('freeze'));
 });

@@ -24,11 +24,11 @@ assert.equal(keccak256(implementationCode), pins.implementationHash);
 assert.equal(keccak256(tank), pins.gasTank.runtimeHash);
 const call = (name) => id(name).slice(0, 10);
 const word = (n) => toBeHex(n, 32);
-const fees = { maxFee: 26000000000n, tip: 0n };
+const fees = { maxFee: 22000000000n, tip: 0n };
 const limits = {
   verify: { execution: 150000n, state: 500000n },
   rotate: { execution: 128000n, state: 200000n },
-  send: { execution: 1500000n, state: 9000000n },
+  send: { execution: 400000n, state: 8000000n },
 };
 const details = {
   nextCommitment: bytes(31),
@@ -60,10 +60,10 @@ function fixture(overrides = {}, options = config) {
   const { account, guardian, delay, window } = options;
   // Materialize PUSH32 immutable placeholders in compiler order.
   const values = [
-    1n, window, account, delay, account, 1n, account, account, account,
-    account, delay, account, account, window, account, account, account,
+    1n, window, account, delay, delay, account, window, account, account, account,
+    account, account, window, account, account, account, 1n, account, account,
   ];
-  const code = dataSlice(pins.recoveryInitCode, -5623).replace(
+  const code = dataSlice(pins.recoveryInitCode, -4906).replace(
     /7f0{64}/g,
     () => '7f' + word(values.shift()).slice(2)
   );
@@ -79,9 +79,10 @@ function fixture(overrides = {}, options = config) {
     installed: true,
     contact: proxy,
     approval: commit(opening(4)),
-    frozen: false,
+    freezeUntil: 0n,
     requireKey: true,
-    consent: ZeroHash,
+    queuedHash: ZeroHash,
+    readyAt: 0n,
     epoch: 7n,
     ready: 0n,
     member: true,
@@ -95,7 +96,7 @@ function fixture(overrides = {}, options = config) {
     const target = method === 'eth_call' ? params[0].to : params[0];
     if (method === 'eth_call' && target === (s.previous?.pair.recovery ?? recovery)) {
       const { data } = params[0];
-      if (data === call('recoveryState()') || data === call('currentRequest()')) {
+      if (data === call('recoveryState()') || data === call('currentRequest()') || data.startsWith(call('status(bytes32)'))) {
         assert.deepEqual(params[1], { blockHash: block, requireCanonical: true });
         const d = s.current === undefined && s.ready
           ? { ...details, epoch: s.epoch, ...(s.approval === ZeroHash && { nextApproval: ZeroHash, approvalRotation: 0n }) }
@@ -108,11 +109,13 @@ function fixture(overrides = {}, options = config) {
           ['uint256', 'address', 'address', 'bytes32', 'uint64', 'bytes32', 'uint64', 'uint256', 'bytes32'],
           [chainId, target, account, d.nextCommitment, d.newRotation, d.nextApproval, d.approvalRotation, d.epoch, d.salt]
         )) : ZeroHash;
-        const start = s.requireKey || !d ? 0n : s.ready - delay;
-        const retire = s.requireKey ? 0n : s.retireAt ?? (d ? start : s.now);
+        if (data.startsWith(call('status(bytes32)'))) {
+          const voted = d && dataSlice(data, 4) === hash;
+          return abi.encode(['uint256', 'uint256'], voted ? [1n, s.ready] : [0n, 0n]);
+        }
         return abi.encode(
-          ['uint256', 'bytes32', 'uint96', 'uint96', 'uint96', 'uint96'],
-          [s.epoch, hash, retire, start, s.requireKey || !d ? 0n : s.ready, d ? s.ready + window : 0n]
+          ['uint256', 'bytes32', 'uint96', 'uint96'],
+          [s.epoch, hash, d ? s.ready : 0n, d ? s.ready + window : 0n]
         );
       }
     }
@@ -145,10 +148,6 @@ function fixture(overrides = {}, options = config) {
               abi.encode(['uint256', 'address', 'address'], [chainId, recovery, account]) + data.slice(10)
             )
           );
-        if (data.startsWith(call('status(bytes32)')))
-          return abi.encode(['uint256', 'uint256'], [s.ready ? 1n : 0n, s.ready]);
-        if (data.startsWith(call('readyForConsent(bytes32)')))
-          return word(s.ready && s.now < s.ready + window ? 1n : 0n);
         for (const [name, val] of Object.entries({ account, threshold: 1n, delay, window, singleGuardian: s.sole ?? guardian }))
           if (data === call(name + '()')) return word(val);
         assert.fail('Unexpected recovery read ' + data);
@@ -157,19 +156,18 @@ function fixture(overrides = {}, options = config) {
       const reads = {
         recoveryModule: protectedAccount && s.installed ? s.previous?.pair.recovery ?? recovery : ZeroAddress,
         approvalCommitment: protectedAccount ? s.approval : s.guardianApproval ?? ZeroHash,
-        approvalRotation: 0n,
+        approvalRotation: protectedAccount ? s.approvalRotation ?? 0n : 0n,
         protectionDelay: protectedAccount ? s.delay ?? 0n : s.guardianDelay ?? 0n,
         maxSingleFee: s.singleFee ?? fees.maxFee,
-        queuedHash: ZeroHash,
-        readyAt: 0n,
-        requiresSpendingKey: s.requireKey ? 1n : 0n,
-        frozen: protectedAccount && s.frozen ? 1n : 0n,
-        recoveryConsent: s.consent,
+        queuedHash: protectedAccount ? s.queuedHash : ZeroHash,
+        readyAt: protectedAccount ? s.readyAt : 0n,
+        requiresSpendingKey: protectedAccount && s.installed && s.requireKey ? 1n : 0n,
+        frozen: protectedAccount && s.now < s.freezeUntil ? 1n : 0n,
         recoveryEpoch: s.epoch,
-        guardianReplacementAt: protectedAccount ? s.replacementAt ?? 0n : 0n,
+        freezeUntil: protectedAccount ? s.freezeUntil : 0n,
       };
       for (const [name, val] of Object.entries(reads)) if (data === call(name + '()')) return word(val);
-      if (data === '0x91ee7961') return commit((to === user.address ? user : contact).initialOwner);
+      if (data === '0x91ee7961') return to === account ? s.ownerCommitment ?? commit(user.initialOwner) : commit(contact.initialOwner);
     }
     return request(method, params);
   }

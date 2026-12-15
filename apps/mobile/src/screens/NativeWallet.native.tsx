@@ -48,6 +48,9 @@ import type { NotificationChoice } from '../notifications/choices';
 import { sendDraftForNetwork, NETWORK_CHANGED_DRAFT_NOTICE, type NativeUnsignedSendDraft } from './sendNetworkDraft';
 import { publicSendContext, type PublicSendContext } from './publicSendDraft';
 import type { NativeNetworkSelectionReceipt } from '../custody/accounts';
+import { guardianNetwork } from '../../../../source/wallet/guardianNetwork';
+import { guardianToken } from '../../../../source/wallet/guardianToken.mjs';
+import type { GuardianPayment } from './NativeGuardianHd';
 import { NativeSend, type NativeRecipientPicker } from './NativeSend';
 import { NativeUtxoSendScreen } from './NativeUtxoSend';
 import { NativeSecurity } from './NativeSecurity';
@@ -221,7 +224,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   const [importScope, setImportScope] = useState<{ contextRevision: number; catalogueRevision: number; networkLabel: string; utxo: boolean; utxoAddressTypes?: readonly UtxoImportAddressType[]; token: number; imports: NativeImportView } | null>(null);
   const importRequest = useRef({ token: 0, active: false });
   const [importActiveToken, setImportActiveToken] = useState<number | null>(null);
-  const [sendDraft, setSendDraft] = useState<Readonly<{ origin: RootOrigin; target: SendTarget; recipientPicker?: NativeRecipientPicker; resume?: ReturnType<typeof trezorResumeDraft>; resumeId?: string; form?: NativeUnsignedSendDraft; notice?: string }> | null>(null);
+  const [sendDraft, setSendDraft] = useState<Readonly<{ origin: RootOrigin; target: SendTarget; payment?: GuardianPayment; recipientPicker?: NativeRecipientPicker; resume?: ReturnType<typeof trezorResumeDraft>; resumeId?: string; form?: NativeUnsignedSendDraft; notice?: string }> | null>(null);
   const [portfolioSend, setPortfolioSend] = useState<{ choice: NotificationChoice; target: SendTarget; epoch: number; assertCurrent(): void; release(): void } | null>(null);
   const accountNavigation = useRef<AccountNavigation | null>(null);
   const [portfolioDetail, setPortfolioDetail] = useState<{ owner: Controllers; context: string; detail: NativeAccountDetail } | null>(null);
@@ -420,6 +423,10 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   const visiblePortfolioDetail = portfolioDetail?.owner === controllerOwner && portfolioDetail.context === publicPortfolioContext ? portfolioDetail.detail : undefined;
   const selectedAccountType = selectedCatalogueAccount?.type;
   const guardianContext = custodyContext(snapshot, catalogue)?.context;
+  const guardianHd = guardianContext && selectedAccountType === 'HDAccount' && controllerOwner?.openGuardianHd &&
+    snapshot.account?.network === 'zksys' && catalogue?.active.networkId === snapshot.account.network &&
+    selectedCatalogueAccount?.address === snapshot.account.address && catalogue.networks.some(n => n.id === 'zksys' && findKnownNativeNetwork(n.id, n))
+    ? { scope: guardianContext, open: controllerOwner.openGuardianHd } : undefined;
   const activityTarget = transactionActivity?.context === guardianContext ? transactionActivity : null;
   const consumeActivityTarget = useCallback(() => {
     setTransactionActivity(current => current === activityTarget ? null : current);
@@ -1043,6 +1050,11 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   const sendTarget = stage === 'send' && sendDraft &&
     sendDraft.origin.context === (sendDraft.origin.publicDraft ? publicSendContext(snapshot, catalogue) : custodyContext(snapshot, catalogue))?.context
     ? sendDraft.target : undefined;
+  const frameAsset: GuardianPayment['asset'] | undefined = guardianHd && sendDraft?.origin.publicDraft && !sendDraft.resume && sendTarget && guardianNetwork()
+    ? sendTarget.kind === 'native' ? 'SYS' : sendTarget.kind === 'token' &&
+      sendTarget.token.contractAddress.toLowerCase() === guardianToken.address.toLowerCase() &&
+      sendTarget.token.symbol === guardianToken.symbol && sendTarget.token.decimals === guardianToken.decimals ? 'zkSYS' : undefined
+    : undefined;
   const completedOrigin = rootOrigin.current;
   const viewCompletedTransaction = (hash: string) => {
     const context = readyContext();
@@ -1234,6 +1246,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     latestBack.current = () => {
       if (updateSession.current) { void closeWalletUpdate(); return true; }
       if (accountNavigation.current) { revoke(); return true; }
+      if (stage === 'send' && sendDraft?.payment) { closeStage(); return true; }
       if (snapshot.phase === 'empty' && (stage === 'create' || stage === 'import-security' && !!phrase)) {
         backFromSetupSecurity(); return true;
       }
@@ -1910,7 +1923,17 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       <Text style={[styles.muted, s.backupCompleteBody]}>{t("mobile.walletViews.keepYourRecoveryPhrasePrivateAndOffline")}</Text>
     </View>;
   }
-  else if (snapshot.phase === 'ready' && sendTarget && sendTarget.kind !== 'spt' && sendTarget.kind !== 'utxo' && sendTarget.kind !== 'utxo-replacement' && (canSign) && transferView && snapshot.account) return <NativeSend availableAmount={sendAvailable} recipientResolver={recipientResolver} key={`${sendDraft?.resumeId ?? ''}:${sendTarget.kind === 'token' ? sendTarget.token.contractAddress : sendTarget.kind}`}
+  else if (guardianHd && frameAsset && sendDraft?.payment?.asset === frameAsset) {
+    // Load the authenticated signer only after an explicit wallet action.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { NativeGuardianHd } = require('./NativeGuardianHd') as typeof import('./NativeGuardianHd');
+    return <NativeGuardianHd key={guardianHd.scope} open={guardianHd.open} payment={sendDraft.payment} onBack={closeStage} />;
+  }
+  else if (snapshot.phase === 'ready' && sendTarget && !sendDraft?.payment && sendTarget.kind !== 'spt' && sendTarget.kind !== 'utxo' && sendTarget.kind !== 'utxo-replacement' && (canSign) && transferView && snapshot.account) return <NativeSend availableAmount={sendAvailable} recipientResolver={recipientResolver} key={`${sendDraft?.resumeId ?? ''}:${sendTarget.kind === 'token' ? sendTarget.token.contractAddress : sendTarget.kind}`}
+    onGuardian={frameAsset && sendDraft ? (recipient, amount) => {
+      if (rootOrigin.current !== sendDraft.origin || draftContext()?.context !== sendDraft.origin.context) return;
+      setSendDraft(current => current === sendDraft ? { ...current, payment: { asset: frameAsset, recipient, amount } } : current);
+    } : undefined}
     assetChoices={accountPortfolio?.cachedAssets(snapshot.account.network)?.tokens}
     onChangeAsset={sendTarget.kind === 'native' || sendTarget.kind === 'token' ? changeSendAsset : undefined}
     beforeClose={selectedAccountType === 'Trezor' ? trezorView?.cancel : undefined}
@@ -2000,10 +2023,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
       onSentryKeys={sentryAvailable ? () => openStage('sentry-keys') : undefined}
       onBack={() => shell.select('wallet')} navigation={shell.navigation} />;
     else content = <RealSettings navigation={shell.navigation}
-      guardianHd={guardianContext && selectedAccountType === 'HDAccount' && controllerOwner?.openGuardianHd &&
-        snapshot.account?.network === 'zksys' && catalogue?.active.networkId === snapshot.account.network &&
-        selectedCatalogueAccount?.address === snapshot.account.address && catalogue.networks.some(n => n.id === 'zksys' && findKnownNativeNetwork(n.id, n))
-        ? { scope: guardianContext, open: controllerOwner.openGuardianHd } : undefined} notifications={notificationSettings} notificationReturn={notificationReturn} accountLabel={accountLabel} watchOnly={false} onSecurity={() => openStage('security')} backupRequired={snapshot.backup !== 'confirmed'} onBackup={() => openStage('backup-intro')} onConnections={connectionView ? () => openStage('connections') : undefined}
+      guardianHd={guardianHd} notifications={notificationSettings} notificationReturn={notificationReturn} accountLabel={accountLabel} watchOnly={false} onSecurity={() => openStage('security')} backupRequired={snapshot.backup !== 'confirmed'} onBackup={() => openStage('backup-intro')} onConnections={connectionView ? () => openStage('connections') : undefined}
       activityReset={(canSign || (utxo && utxoActivityView)) && catalogue && snapshot.account ? {
         scope: custodyContext(snapshot, catalogue)!.context,
         networkLabel: utxo?.name ?? getNativeNetwork(snapshot.account.network, catalogue.networks).name,

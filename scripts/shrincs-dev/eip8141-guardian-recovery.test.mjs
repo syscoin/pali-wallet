@@ -75,9 +75,9 @@ test('a counterfactual contact requires local matching birth data', async () => 
 test('only paired guardian actions can be reviewed, with exact sender and replacements', async () => {
   const { s, pair, review } = fixture();
   const freeze = await pair.prepare('freeze');
-  assert.equal(freeze.action.data, call('freeze()'));
+  assert.equal(freeze.action.data, call('freeze(uint256)') + abi.encode(['uint256'], [s.epoch]).slice(2));
   assert.equal((await review(freeze)).review.summary.sender, config.guardian);
-  s.frozen = true;
+  s.freezeUntil = s.now + 604800n;
   await assert.rejects(freeze.recheck());
   const vote = await pair.prepare('vote', details);
   const prepared = await review(vote);
@@ -103,26 +103,85 @@ test('only paired guardian actions can be reviewed, with exact sender and replac
 });
 
 for (const signer of ['owner', 'approver'])
-  test('frozen consent from only the surviving ' + signer + ' and time-bounded execution', async () => {
-    const { pair, review, s } = fixture({ frozen: true, ready: 1060n });
-    const consent = await pair.prepare('consent', details, signer);
-    const accepted = await review(consent);
+  test('only the surviving ' + signer + ' authorizes atomic recovery during the required window', async () => {
+    const { pair, review, s } = fixture({ ready: 1060n, freezeUntil: signer === 'owner' ? 0n : 1200n });
+    await assert.rejects(pair.prepare('approve', details, signer), /decision/);
+    s.now = 1060n;
+    const permission = await pair.prepare('approve', details, signer);
+    const accepted = await review(permission, { sign: (_, size) => bytes(55, size) });
     assert.equal(accepted.review.summary.authorization, signer);
     assert.equal(accepted.review.summary.recoveryReadyAt, '1060');
-    assert.equal(accepted.review.summary.proposal, consent.action.proposal);
+    assert.equal(accepted.review.summary.recoveryExpiresAt, '4660');
+    assert.equal(accepted.review.summary.proposal, permission.action.proposal);
+    assert.equal(permission.action.opensAt, 1060n);
+    assert.deepEqual(permission.action.details, details);
+    const signed = await accepted.review.authorize();
+    const tx = decodeFrameTransaction(signed.raw);
+    assert.deepEqual(tx.frames.map(f => f.mode), [3, 1, 2, 2]);
+    assert.equal(tx.frames.at(-1).data, permission.action.data);
+    assert.equal(tx.frames.at(-1).target, user.address.toLowerCase());
     await assert.rejects(prepareGuardianDevice(pair.client, accepted.plan, accepted.device), /permission/);
-    await assert.rejects(pair.prepare('execute', details), /pending/);
-    s.now = 1060n;
-    await assert.rejects(pair.prepare('execute', details), /pending/);
-    s.consent = consent.action.proposal;
-    await assert.rejects(consent.recheck());
-    const execute = await pair.prepare('execute', details);
-    assert.equal(execute.summary.proposal, consent.action.proposal);
-    assert.equal(execute.action.target, pair.recovery);
-    assert.equal((await review(execute)).review.summary.recoveryExpiresAt, '4660');
-    s.now = 4660n;
     await assert.rejects(pair.prepare('execute', details), /unavailable/);
+    s.now = 4660n;
+    await assert.rejects(permission.recheck(), /decision/);
+    await assert.rejects(pair.prepare('approve', details, signer), /decision/);
   });
+
+test('one current proposal, no implied freeze, and only optional completion by exact id', async () => {
+  const { pair, review, s } = fixture({ ready: 1120n, requireKey: false, delay: 60n });
+  const other = { ...details, salt: bytes(92) };
+  assert.equal((await pair.inspect()).state.guardian.frozen, false);
+  await assert.rejects(pair.prepare('vote', other), /unavailable/);
+  await assert.rejects(pair.prepare('execute', details), /unavailable/);
+  s.now = 1120n;
+  await assert.rejects(pair.prepare('approve', details, 'owner'), /decision/);
+  await assert.rejects(pair.prepare('execute', other), /unavailable/);
+  const execute = await pair.prepare('execute', details);
+  assert.equal(execute.action.data, call('execute(bytes32)') + execute.summary.proposal.slice(2));
+  assert.equal(execute.action.target, pair.recovery);
+  assert.equal((await review(execute)).review.summary.recoveryExpiresAt, '4720');
+  s.now = 4720n;
+  await assert.rejects(execute.recheck(), /unavailable/);
+  await assert.rejects(pair.prepare('execute', details), /unavailable/);
+  await assert.rejects(pair.prepare('vote', details), /unavailable/);
+  assert.equal((await pair.prepare('vote', other)).summary.salt, other.salt);
+});
+
+test('decline requires all spending roles immediately despite a separate pending payment', async () => {
+  const { pair, review, s } = fixture({ delay: 60n, queuedHash: bytes(93), readyAt: 1050n, ready: 1120n });
+  const decline = await pair.prepare('retire', details);
+  assert.equal(decline.action.opensAt, 1120n);
+  assert.equal(decline.summary.cancelledQueuedHash, s.queuedHash);
+  const { review: checked } = await review(decline);
+  assert.equal(checked.summary.authorization, 'dual');
+  assert.equal(checked.summary.expiresAt, undefined);
+  assert.equal(checked.review.action.kind, 'decideRecovery');
+  assert.equal(checked.review.guardian.queuedHash, s.queuedHash);
+  await assert.rejects(pair.prepare('retire'), /decision/);
+  await assert.rejects(pair.prepare('retire', { ...details, salt: bytes(92) }), /decision/);
+  const freeze = await pair.prepare('freeze');
+  assert.equal(freeze.summary.cancelledQueuedHash, s.queuedHash);
+  s.queuedHash = ZeroHash;
+  s.readyAt = 0n;
+  await assert.rejects(freeze.recheck(), /changed/);
+  await assert.rejects(decline.recheck(), /changed/);
+  s.now = 4720n;
+  assert.equal((await pair.prepare('retire', details)).action.opensAt, 1120n);
+});
+
+test('only a protected account has one freeze and freeze-only removal ends at the deadline', async () => {
+  const ordinary = fixture({ approval: ZeroHash });
+  await assert.rejects(ordinary.pair.prepare('freeze'), /unavailable/);
+  const { pair, review, s } = fixture({ freezeUntil: 1200n });
+  const decline = await pair.prepare('retire');
+  assert.equal(decline.action.proposal, ZeroHash);
+  assert.equal(decline.action.opensAt, 1200n);
+  assert.equal((await review(decline)).review.summary.authorization, 'dual');
+  await assert.rejects(pair.prepare('freeze'), /unavailable/);
+  s.now = s.freezeUntil;
+  await assert.rejects(decline.recheck(), /decision/);
+  await assert.rejects(pair.prepare('freeze'), /unavailable/);
+});
 
 test('vote rechecks the protected account epoch after review and before signing', async () => {
   const { pair, s, review } = fixture();
@@ -140,16 +199,24 @@ test('vote rechecks the protected account epoch after review and before signing'
 test('retaining a verified recovery module allows explicit dual policy edits only before a freeze', async () => {
   const { pair, s, review } = fixture();
   await assert.rejects(pair.prepare('enable'), /unavailable/);
+  const approver = opening(5);
   const policy = {
     kind: 'setGuardianPolicy',
     recovery: pair.recovery,
     requireSpendingKey: true,
-    approvalCommitment: commit(opening(42)),
-    approvalRotation: 0n,
-    approver: opening(42),
+    approvalCommitment: ownerCommitment(5757n, 1n, approver.salt, approver.publicKey),
+    approvalRotation: 1n,
+    approver,
     delay: 3600n,
     maxSingleFee: fees.maxFee,
   };
+  const unrelated = opening(42);
+  const replacement = await pair.prepare('enable', {
+    ...policy,
+    approvalCommitment: ownerCommitment(5757n, 1n, unrelated.salt, unrelated.publicKey),
+    approver: unrelated,
+  });
+  await assert.rejects(review(replacement), /Confirm a new approval key/);
   const edit = await pair.prepare('enable', policy);
   const changed = await review(edit);
   assert.equal(changed.review.summary.authorization, 'dual');
@@ -159,6 +226,7 @@ test('retaining a verified recovery module allows explicit dual policy edits onl
   const disable = await pair.prepare('enable', {
     ...policy,
     approvalCommitment: ZeroHash,
+    approvalRotation: 0n,
     approver: undefined,
     delay: 0n,
     maxSingleFee: 0n,
@@ -168,7 +236,7 @@ test('retaining a verified recovery module allows explicit dual policy edits onl
   assert.equal(removed.review.summary.protected, false);
   assert.equal(removed.review.summary.recovery, pair.recovery);
   await assert.rejects(pair.prepare('enable', { ...policy, recovery: contact.address }), /policy/);
-  s.frozen = true;
+  s.freezeUntil = s.now + 604800n;
   await assert.rejects(edit.recheck(), /unavailable/);
   await assert.rejects(disable.recheck(), /unavailable/);
 });
@@ -176,7 +244,7 @@ test('retaining a verified recovery module allows explicit dual policy edits onl
 test('an independent actor enrollment must match the profile, genesis and selected guardian', async () => {
   const { pair, transport } = fixture();
   const { pair: other } = fixture(
-    { approval: ZeroHash },
+    { approval: ZeroHash, ownerCommitment: commit(contact.initialOwner) },
     { ...config, account: contact.address, guardian: user.address }
   );
   assert.notEqual(other.recovery, pair.recovery);
@@ -202,19 +270,19 @@ test('an independent actor enrollment must match the profile, genesis and select
   );
 });
 
-test('a consent rotation cannot make the proposed recovery keys unusable', async () => {
-  const { pair, review } = fixture({ frozen: true, ready: 1060n });
+test('atomic approval cannot reinstall the signer’s intermediate successor', async () => {
   const successor = opening(2);
   const proposal = {
     ...details,
     nextCommitment: ownerCommitment(5757n, 1n, successor.salt, successor.publicKey),
   };
-  const permission = await pair.prepare('consent', proposal, 'owner');
-  await assert.rejects(review(permission), /consent key/);
+  const { pair, review } = fixture({ current: proposal, ready: 1000n });
+  const permission = await pair.prepare('approve', proposal, 'owner');
+  await assert.rejects(review(permission), /successor/);
 });
 
 test('a proposal expiring during journal persistence is never submitted', async () => {
-  const { pair, s, review } = fixture({ ready: 1000n, frozen: true, requireKey: false });
+  const { pair, s, review } = fixture({ ready: 1000n, requireKey: false });
   const permission = await pair.prepare('execute', details);
   const { review: prepared } = await review(permission, { sign: (_, size) => bytes(50, size) });
   const signed = await prepared.authorize();
@@ -231,7 +299,7 @@ test('a proposal expiring during journal persistence is never submitted', async 
 function frozen(overrides = {}, candidate = config) {
   const previous = fixture({}, { ...config, guardian: identity(29).address });
   const current = fixture({
-    previous, frozen: true, replacementAt: 1000n, delay: 172800n, singleFee: 1n, ...overrides,
+    previous, freezeUntil: 1200n, delay: 172800n, singleFee: 1n, ...overrides,
   }, candidate);
   return { ...current, previous };
 }
@@ -244,7 +312,7 @@ test('seed-only owner discovers exactly one guardian from verified CREATE2 and r
   assert.equal(g.recovery, previous.pair.recovery);
   assert.equal(g.singleGuardian, identity(29).address);
   assert.equal(g.recoveryEpoch, 7n);
-  assert.equal(g.replacementAt, 1000n);
+  assert.equal(g.freezeUntil, 1200n);
   const restored = pairGuardianRecovery(transport, pins, {
     account: user.address, guardian: g.singleGuardian, delay: g.recoveryDelay, window: g.recoveryWindow,
   });
@@ -275,8 +343,10 @@ test('the new guardian prepares the exact zero-value constructor independently b
   await assert.rejects(pair.prepare('replace'), /unavailable/);
   s.module = code;
   await assert.rejects(deploy.recheck(), /unavailable/);
-  await assert.rejects(pair.prepare('replace'), /delay/);
-  await assert.rejects(pair.prepare('enable'), /unavailable/);
+  const replace = await pair.prepare('replace');
+  assert.equal(replace.action.deadline, 1200n);
+  s.now = 1200n;
+  await assert.rejects(replace.recheck(), /unavailable/);
   assert.ok(!s.requests.includes('eth_sendRawTransaction'));
 });
 
@@ -289,7 +359,7 @@ test('frozen replacement binds both local reviews and QR grants to the exact old
   assert.equal(first.summary.previousModule, previous.pair.recovery);
   assert.equal(first.summary.recoveryGuardian, contact.address);
   assert.equal(first.summary.recoveryModule, pair.recovery);
-  assert.equal(first.summary.replacementAt, '1000');
+  assert.equal(first.summary.freezeUntil, '1200');
   assert.equal(first.summary.requireSpendingKey, true);
   assert.equal(first.summary.delay, '172800');
   assert.equal(first.review.intent.actions[0].operation, 'replaceFrozenGuardian');
@@ -310,7 +380,11 @@ test('frozen replacement binds both local reviews and QR grants to the exact old
     return result.value;
   }
   const card = await scan('plan', first.plan);
-  assert.equal(card, first.plan);
+  assert.deepEqual(JSON.parse(card), {
+    ...JSON.parse(first.plan),
+    nextOwner: first.review.nextOwner,
+    nextApprover: first.review.nextApproval,
+  });
   const second = await prepareGuardianDevice(other.client, card, approver, secondContext.recoveryAction);
   secondContext.prepared = second;
   const signed = await second.authorize(await scan('grant', await first.authorize()));
@@ -326,9 +400,9 @@ test('frozen replacement binds both local reviews and QR grants to the exact old
     frame: { signingHash: signed.digest, sender: user.address, nonce: r.nonce, rotation: r.rotation,
       currentOwner: r.currentOwner, successor: r.nextOwner, maxFee: r.maxFee, deployment: false },
   };
-  s.replacementAt--;
+  s.freezeUntil--;
   await assert.rejects(pair.client.resubmitExact(saved, signed.raw, assert.fail, undefined, r), /changed/);
-  s.replacementAt++;
+  s.freezeUntil++;
   assert.ok(!s.requests.includes('eth_sendRawTransaction'));
   const receipt = { transactionHash: signed.id, blockHash: bytes(23), status: '0x1' };
   const after = {
@@ -337,7 +411,7 @@ test('frozen replacement binds both local reviews and QR grants to the exact old
     guardian: {
       ...r.guardian, recovery: pair.recovery, singleGuardian: contact.address,
       approvalCommitment: r.nextApproval, approvalRotation: r.guardian.approvalRotation + 1n,
-      frozen: false, replacementAt: 0n, recoveryEpoch: 8n,
+      frozen: false, freezeUntil: 0n, recoveryEpoch: 8n,
     },
   };
   const confirm = (change) => confirmNativeAccountRotation(r, signed, receipt,
@@ -345,11 +419,10 @@ test('frozen replacement binds both local reviews and QR grants to the exact old
   assert.equal(await confirm({}), after.rotation);
   for (const change of [
     { frozen: true }, { recovery: previous.pair.recovery }, { recoveryEpoch: 7n },
-    { delay: 0n }, { requireSpendingKey: false }, { recoveryConsent: bytes(22) },
+    { delay: 0n }, { requireSpendingKey: false }, { freezeUntil: 1n },
   ]) await assert.rejects(confirm(change), /not confirmed/);
   s.previous = null;
-  s.replacementAt = 0n;
-  s.frozen = false;
+  s.freezeUntil = 0n;
   s.epoch++;
   assert.equal((await pair.inspect()).installed, true);
   await assert.rejects(permission.recheck(), /unavailable/);
@@ -360,7 +433,7 @@ test('thaw rejects changed policy, late reorg and any nonzero tip before releasi
     const other = frozen({}, { ...config, ...change });
     await assert.rejects(other.pair.prepare('replace'), /unavailable/);
   }
-  for (const override of [{ frozen: false, replacementAt: 0n }, { replacementAt: 0n }, { previous: null }])
+  for (const override of [{ freezeUntil: 0n }, { freezeUntil: 1000n }, { previous: null }])
     await assert.rejects(frozen(override).pair.prepare('replace'), /unavailable/);
   const { s, pair, review } = frozen();
   const permission = await pair.prepare('replace');
@@ -371,19 +444,24 @@ test('thaw rejects changed policy, late reorg and any nonzero tip before releasi
   assert.ok(!s.requests.includes('eth_sendRawTransaction'));
 });
 
-test('new guardians must be able to release a completion before expiry, even after a review', async () => {
+test('only optional recovery needs a guardian able to complete before expiry', async () => {
   const { pair, s } = fixture({ installed: false, approval: ZeroHash, guardianApproval: commit(opening(14)),
     guardianDelay: config.window - 1n });
   const enable = await pair.prepare('enable');
   s.guardianDelay++;
   await assert.rejects(enable.recheck(), /spending delay/);
   await assert.rejects(pair.prepare('enable'), /spending delay/);
+  const required = { ...enable.action, requireSpendingKey: true };
+  assert.equal((await pair.prepare('enable', required)).action.requireSpendingKey, true);
   s.installed = true;
-  assert.equal((await pair.prepare('freeze')).sender, config.guardian);
+  await assert.rejects(pair.prepare('enable', enable.action), /spending delay/);
+  await assert.rejects(pair.prepare('freeze'), /unavailable/);
   s.installed = false;
   s.module = '0x';
-  await assert.rejects(pair.prepare('deploy'), /spending delay/);
-  const next = frozen({ guardianApproval: commit(opening(14)), guardianDelay: config.window + 1n });
+  assert.equal((await pair.prepare('deploy')).action.target, NATIVE_ACCOUNT_FACTORY);
+  const slow = { guardianApproval: commit(opening(14)), guardianDelay: config.window + 1n };
+  assert.equal((await frozen(slow).pair.prepare('replace')).action.kind, 'replaceFrozenGuardian');
+  const next = frozen({ ...slow, requireKey: false });
   await assert.rejects(next.pair.prepare('replace'), /spending delay/);
   next.s.module = '0x';
   await assert.rejects(next.pair.prepare('deployReplacement'), /spending delay/);

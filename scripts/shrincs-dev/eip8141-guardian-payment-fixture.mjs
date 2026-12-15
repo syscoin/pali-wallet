@@ -77,7 +77,7 @@ function fixture() {
       queuedHash: ZeroHash,
       readyAt: 0n,
       frozen: false,
-      recoveryConsent: ZeroHash,
+      freezeUntil: 0n,
     },
   };
   const readAccount = async () => structuredClone(state);

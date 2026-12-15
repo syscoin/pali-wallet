@@ -81,6 +81,8 @@
   "guardian": {
     "title": "Guardian",
     "description": "Pali のパスワードを入力して、この zkSYS アカウントの保護と復元の設定を確認します。",
+    "send": "Guardian から送金",
+    "sendDescription": "Pali のパスワードを入力して、zkSYS の Frame アカウントからの支払いを確認します。この時点ではまだ送金されません。",
     "open": "Guardian を開く",
     "unavailable": "Pali で対応する zkSYS アカウントを選び、Guardian を開いてください。",
     "notReady": "Pali が zkSYS のデプロイを検証できるようになると、Guardian が利用可能になります。",

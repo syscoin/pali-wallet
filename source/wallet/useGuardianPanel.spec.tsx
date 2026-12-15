@@ -134,6 +134,65 @@ test('sends local strings on the selected choice and action only, and goes back 
   expect(c.send).toHaveBeenCalledTimes(3);
 });
 
+test('filters Frame accounts and fills the address without sending or changing other fields', async () => {
+  const one = '0x' + '12'.repeat(20);
+  const two = '0x' + '34'.repeat(20);
+  const external = '0x' + '56'.repeat(20);
+  const c = connect({
+    ...home,
+    fields: [
+      { id: 'address', label: 'Approval account', accountPicker: true },
+      { id: 'fee', label: 'Fee', value: '0.01' },
+    ],
+    choices: [
+      { label: 'Main', detail: one },
+      { label: 'Savings', detail: two },
+    ],
+    actions: [{ label: 'Continue' }],
+  });
+  c.send.mockResolvedValue(review);
+  render(<Panel connection={c} exit={jest.fn()} />);
+  const input = screen.getByLabelText('Approval account') as HTMLInputElement;
+  fireEvent.change(input, { target: { value: ' SaVin' } });
+  expect(screen.queryByText('Main')).toBeNull();
+  fireEvent.click(screen.getByText('Savings'));
+  expect(input.value).toBe(two);
+  expect(
+    screen.getByRole('button', { name: /Savings/ }).getAttribute('aria-pressed')
+  ).toBe('true');
+  expect(c.send).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: external } });
+  expect(screen.queryByText('Savings')).toBeNull();
+  await act(async () => {
+    fireEvent.click(screen.getByText('Continue'));
+  });
+  expect(c.send.mock.calls).toEqual([
+    [
+      {
+        op: 'action',
+        index: 0,
+        rev: 1,
+        values: { address: external, fee: '0.01' },
+      },
+    ],
+  ]);
+});
+
+test('a retired account suggestion cannot fill the next form', () => {
+  const picker = {
+    ...home,
+    fields: [{ id: 'address', label: 'Address', accountPicker: true }],
+    choices: [{ label: 'Savings', detail: '0x' + '12'.repeat(20) }],
+  };
+  const h = renderHook((c) => useGuardianPanel(c, jest.fn()), {
+    initialProps: connect(picker),
+  });
+  const stale = h.result.current.choices![0];
+  h.rerender(connect(picker));
+  act(() => stale.run());
+  expect(h.result.current.fields![0].value).toBe('');
+});
+
 test('prevents duplicate actions, and retired callbacks and replies cannot affect another connection', async () => {
   let finish!: (reply: unknown) => void;
   const first = connect({
@@ -219,11 +278,11 @@ test('a live confirmation can only be scanned in the current wallet session', ()
   expect(result.current.scan?.handoff).toBeUndefined();
 });
 
-test('a picker lock can resume a setup request but not its session-bound signature', async () => {
+test('a picker lock preserves public requests and drops the live confirmation', async () => {
   const exit = jest.fn();
   const open = (c: ReturnType<typeof connect>) =>
     renderHook(() => useGuardianQrInput(useGuardianPanel(c, exit).scan!));
-  for (const kind of ['confirm', 'enroll']) {
+  for (const kind of ['confirm', 'enroll', 'handoff']) {
     const old = connect(scan);
     const picker = open(old);
     const part = 'PG1:' + kind + ':' + 'a'.repeat(64) + ':1/1:YQ==';
@@ -237,7 +296,7 @@ test('a picker lock can resume a setup request but not its session-bound signatu
     const next = connect(scan);
     const { result, unmount } = open(next);
     expect(next.send).not.toHaveBeenCalled();
-    expect(!!result.current.resume).toBe(kind === 'enroll');
+    expect(!!result.current.resume).toBe(kind !== 'confirm');
     act(() => result.current.reset());
     unmount();
   }

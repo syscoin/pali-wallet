@@ -19,7 +19,10 @@ import {
 } from '../../shared/erc20';
 import { findLocalEvmRecipientChoices } from '../../shared/evmRecipientChoices';
 import { EVM_NATIVE_INTRINSIC_GAS } from '../../shared/evmTransferCost';
+import { canOpenGuardian } from '../../shared/guardianPort';
 import { TransactionType } from '../../types/transactions';
+import { guardianNetwork } from '../../wallet/guardianNetwork';
+import { guardianToken } from '../../wallet/guardianToken.mjs';
 import { AccountExplorerAvatar } from 'components/AccountExplorerAvatar';
 import { PaliWhiteSmallIconSvg, ArrowDownSvg } from 'components/Icon/Icon';
 import { Button, Icon, Tooltip } from 'components/index';
@@ -70,6 +73,11 @@ import {
   useSendDraftWriter,
   useSendPreparationGuard,
 } from './useSendDraftWriter';
+import type { GuardianPayment } from '../Settings/GuardianSettings';
+
+const GuardianSettings = React.lazy(
+  () => import('../Settings/GuardianSettings')
+);
 
 const ASSET_OPTION_CLASS_SUFFIX =
   'w-full hover:text-brand-royalblue text-brand-white font-poppins text-sm border-0 border-transparent transition-all duration-300';
@@ -174,7 +182,7 @@ export const SendEth = () => {
       scopeKey={scopeKey}
     />
   ) : (
-    <SendEthForm key={scopeKey} scopeKey={scopeKey} />
+    <WalletSend key={scopeKey} scopeKey={scopeKey} />
   );
 };
 
@@ -239,7 +247,26 @@ const HardwareSendDraft = ({
   );
 };
 
-const SendEthForm = ({ scopeKey }: { scopeKey: string }) => {
+function WalletSend({ scopeKey }: { scopeKey: string }) {
+  const [payment, setPayment] = useState<GuardianPayment>();
+  const guardian = useSelector(canOpenGuardian) && guardianNetwork();
+  return payment && guardian ? (
+    <GuardianSettings payment={payment} onExit={() => setPayment(undefined)} />
+  ) : (
+    <SendEthForm
+      scopeKey={scopeKey}
+      onGuardian={guardian ? setPayment : undefined}
+    />
+  );
+}
+
+const SendEthForm = ({
+  scopeKey,
+  onGuardian,
+}: {
+  onGuardian?: (payment: GuardianPayment) => void;
+  scopeKey: string;
+}) => {
   const { alert, navigate } = useUtils();
   const { t } = useTranslation();
   const suggestionSourceLabels = {
@@ -1438,6 +1465,44 @@ const SendEthForm = ({ scopeKey }: { scopeKey: string }) => {
       } as any);
   }, []);
 
+  const guardianAsset = !selectedAsset
+    ? 'SYS'
+    : !selectedAsset.isNft &&
+      !selectedAsset.tokenId &&
+      (!selectedAsset.tokenStandard ||
+        selectedAsset.tokenStandard === 'ERC-20') &&
+      selectedAsset.chainId === activeNetwork.chainId &&
+      selectedAsset.contractAddress?.toLowerCase() ===
+        guardianToken.address.toLowerCase() &&
+      String(selectedAsset.decimals) === String(guardianToken.decimals)
+    ? 'zkSYS'
+    : undefined;
+  const openGuardian = async () => {
+    if (!onGuardian || !guardianAsset || isMaxSend || !isCurrentForm()) return;
+    const revision = assetSelectionRevision.current;
+    const { receiver, amount } = form.getFieldsValue();
+    // The recipient checks still apply. MAX and affordability belong to the selected EVM account.
+    if (receiver) {
+      try {
+        await form.validateFields(['receiver']);
+      } catch {
+        return;
+      }
+    }
+    if (
+      !isCurrentForm() ||
+      revision !== assetSelectionRevision.current ||
+      receiver !== form.getFieldValue('receiver') ||
+      amount !== form.getFieldValue('amount')
+    )
+      return;
+    onGuardian({
+      asset: guardianAsset,
+      recipient: receiver ?? '',
+      amount: amount ?? '',
+    });
+  };
+
   const isErc1155Selection =
     selectedAsset?.isNft && selectedAsset?.tokenStandard === 'ERC-1155';
   const isAmountDisabled =
@@ -2303,6 +2368,18 @@ const SendEthForm = ({ scopeKey }: { scopeKey: string }) => {
               </p>
             </div>
           )}
+
+        {onGuardian && guardianAsset && !isMaxSend && !isHardwareAccount && (
+          <Button
+            type="button"
+            variant="secondary"
+            fullWidth
+            disabled={!isUnlocked || controllerLoading || connectionUnavailable}
+            onClick={openGuardian}
+          >
+            {t('guardian.send')}
+          </Button>
+        )}
 
         <ToastActionFooter className="fixed z-10 bottom-4 left-4 right-4 md:relative md:bottom-auto md:left-auto md:right-auto md:mt-3 md:w-[96%]">
           <Button

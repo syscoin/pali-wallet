@@ -9,14 +9,25 @@ enable it. The steps below describe qualification with a matched deployment.
 Select a Pali HD account on built-in zkSYS in the full extension or mobile
 app. Open **Settings → Guardian** and check the Frame address. Protection
 keeps that address and balance. Review existing token allowances separately.
-Guardian handles SYS and zkSYS transfers independently of ordinary Send,
-legacy migration, dapps, WalletConnect and the private 31337 signer.
+In **Send**, choose **Send from Guardian** for SYS or the registered zkSYS
+token. Unlock Pali, check the Frame address and balance, and review the
+editable amount and recipient. Pending approvals or recovery can return
+you to the account overview first. The ordinary EVM balance and Max apply
+to the EVM account only.
+
+Use Pali itself for Guardian changes. On zkSYS, Pali declines dapp signing,
+raw submission and call batches. This includes sites connected through
+WalletConnect. A transfer cannot call the account or its installed recovery
+contract directly. Ordinary sends rotate the signing keys automatically.
 
 In **Protect spending**, choose a separate approval key in this account
 or another local HD account. Both share the wallet phrase. For independent
 custody, use **Show pairing QR**. On a device with its own phrase, select
 **Approve for another account** and scan the invitation. Return the approval
 card and compare the owner address and key commitment on both screens.
+To require a specific external account, enter its zkSYS address before pairing
+and again if you restart setup. Its owner and the separate approval key must
+both sign the setup confirmation. Leaving it blank pairs by approval key alone.
 Use **Confirm protection** on the approval device. Review the account,
 approval key, delay, fee limit and recovery settings on both devices. The
 approval key signs a fresh, stateless setup challenge. This costs no fee and
@@ -28,7 +39,11 @@ account → Continue with saved owner → Confirm protection**. Review the
 imported request or scan the setup QR again. On the owner device, scan the
 confirmation with the camera. The extension can also import an image while
 the challenge is active. If the owner device locks, restart setup and
-request a new confirmation.
+request a new confirmation. An enrollment confirmation is valid only for
+the reviewed account and policy. Pali verifies it before the owner signs.
+Choosing an approval key on an already protected account reconnects its
+current signer. A different key cannot replace it in an edit to fees or delay.
+A queued policy change leaves the existing policy active until execution.
 
 A protected payment needs both SHRINCS proofs through `0x0102` and rotates
 both keys. With zero delay both sign immediately. Otherwise the owner queues
@@ -37,66 +52,82 @@ the pending digest or release the exact call once ready. The request expires
 exactly seven days after readiness. L2 inclusion timestamps govern. The
 current policy also applies to weakening protection.
 
+For two-device payments, the owner reviews and signs first. On the approval
+device, scan the request, check the amount, recipient and fee, then scan
+the owner's signature. The approval device adds its signature and submits.
+Closing a screen does not restore a used signing slot. Request and pairing
+codes carry commitments for the next keys. They still contain public account
+data and the current openings. Share them only with the intended device.
+
 ## Recovery
 
-Choose a different Frame account locally or by QR. Before sharing a guardian
-QR, activate that account with a zkSYS transaction. The guardian signs and
-pays for its own actions in Pali. Its spending delay must be **shorter** than the
-execution window. Leave time for inclusion. Alerts can arrive late.
+A Guardian starts a recovery request. Starting one leaves spending active.
+In **Compare recovery options**, preview what happens with your account.
 
-Once deployment confirms, select **Continue setup** for a first guardian.
+- **Regular** uses the owner key to spend or reject recovery. Someone with
+  that key can spend during the wait. A Guardian cannot freeze this account.
+- **Protected** requires both spending keys to spend or reject recovery.
+  The Guardian can separately freeze spending once for seven days.
+  This cancels the queued request. Expiry restores normal spending rules.
+
+**Require a spending key** controls who finishes recovery after the wait.
+Turn it on to require your owner key on Regular or either spending key on
+Protected. Losing all spending keys then makes recovery impossible. Turn it
+off to recover after losing all spending keys. Your Guardian can then take
+control after the wait if you do nothing.
+
+The clocks run independently. With a two-day spending delay and two-day
+recovery delay, a request opens on day four. A freeze started on day zero
+ends on day seven. A seven-day recovery window closes on day eleven.
+The Guardian cannot extend the freeze. Reinstalling or changing a policy
+cancels pending recovery and can rearm the freeze. Both existing spending
+keys must approve that change on a Protected account.
+
+### Set up recovery
+
+Choose a different Frame account locally or by QR. Before sharing a Guardian
+QR, activate that account with a zkSYS transaction. The Guardian pays for
+its own actions. Allow time for any spending delay on that account and for
+inclusion on-chain. Sysnode email alerts are optional and can arrive late.
+
+After deploying the module, select **Continue setup** for a first Guardian.
 For a replacement, return to **Change guardian** and choose the same account
-and timing. Enable recovery, then verify the installed guardian. Deployment alone grants no authority.
-Pali checks the one-guardian CREATE2 address, runtime and membership.
-It reads both policies at one canonical block and rechecks before signing.
-Refresh and review again if either policy changes.
+and timing. Before signing the change, Pali checks the module and reads
+both accounts at the same block. A queued change needs confirmation at
+release. Deployment alone gives the new Guardian no authority.
 
-Enabling recovery leaves spending available. **Freeze** clears the payment
-queue and stops spending on inclusion. **Start recovery** also proposes new
-keys. A freeze by itself never hands over the account. In Pali, open
-**Guardian → Review recovery** to see the current request and deadlines
-directly from zkSYS. Sysnode email alerts are optional.
+For a local Guardian, review **Confirm guardian role**. On another device,
+choose **Show guardian invite** on the initiating wallet. The Guardian scans
+it under **Recovery → Confirm guardian role**, checks the account and rules,
+and shows a signed confirmation for the initiator to scan. If the Guardian
+uses two keys, its approver confirms the same invitation too. The initiator
+can now review the policy and sign under the current spending rules.
 
-### Who can recover
+These setup confirmations are stateless and only prove control to Pali.
+The contract checks the current signing authority. Another client can omit
+Pali's confirmation step. Keep the old setup until the change succeeds.
 
-| Setting | With one spending key | With two spending keys |
-| --- | --- | --- |
-| Require a spending key | Guardian and owner. Losing the owner key blocks recovery. | Guardian and either key. Keep at least one. |
-| Allow guardian-only recovery | The guardian can recover after the wait. The owner can reject. | The guardian can recover after the wait. Both keys are needed to reject. |
+### Recover or reject
 
-**Required consent.** A surviving key approves the exact proposal. Completion
-requires both consent and the recovery delay. On a frozen protected account,
-both spending keys together can replace the guardian after the longer of
-the spending delay and the recovery delay plus execution window. With the
-default two-day delays and seven-day window, that is nine days from the
-first freeze. A new freeze cannot postpone replacement. The replacement
-preserves spending protection. A single-key account needs recovery to thaw.
+1. Prepare new keys on the receiving account. Save the proposal card and
+   compare the account and replacement keys with the Guardian. The Guardian
+   requests exactly those keys. Spending continues unless separately frozen.
+2. Open **Review recovery** in Pali. The wait includes the account's spending
+   delay plus its recovery delay. Check the on-chain opening and expiry times.
+   To reject, use the owner key on Regular or both keys on Protected.
+   Rejection removes the Guardian and ends any freeze. Act before recovery
+   becomes available to avoid competing transactions.
+3. Once the wait ends, confirm the exact replacement before the window closes.
+   If a spending key is required, the surviving key finishes recovery in one
+   transaction. On a paired approval device use **Approve for another account →
+   Continue with saved owner → Review recovery**. No owner signature is needed
+   when the approval key is the survivor. Otherwise the Guardian can finish alone.
+   Expiry requires a fresh proposal. No deadline moves funds automatically.
 
-**Guardian-only recovery.** The spending delay runs first. Once it passes,
-a spending key can approve early completion of the exact proposal. Otherwise
-the guardian must wait out the recovery delay too. With the defaults, recovery
-without a key opens two days after a request on a single-key account or four
-days on a protected account. To reject, remove the guardian after the spending
-delay measured from the first freeze. This restores spending. Act before
-recovery becomes eligible. Once eligible, the first completed action wins.
-
-### Use a new account to recover
-
-In **Recovery → Recover or freeze an account**, use **Find by address** or
-scan the original account card if the first transaction is unavailable.
-Prepare new keys and compare the proposal on both devices. Have the guardian
-start recovery and collect any required consent. Complete it before the
-execution window closes. A deadline never moves funds automatically. An
-expired proposal leaves spending frozen and requires a fresh proposal.
-Pali submits completion from the guardian account. Once the contract's
-requirements are met, another fee payer can submit the same proposal to
-`execute`. Paying for completion grants no vote or choice of new keys.
-
-Recovery keeps the address and dual protection. Single-key recovery removes
-the module. **Open saved recovery** opens the most recent card. To review
-a different saved proposal, use **Find by address → Open saved proposal**.
-Keep the original card if you replace a proposal. Earlier consent may still
-be valid.
+Recovery keeps the same address. Protected keeps its two-key spending rules
+and Guardian. A used freeze stays spent. Regular removes the Guardian on
+success. **Open saved recovery** opens the latest card. For a different
+saved proposal, choose **Find by address → Open saved proposal**.
 
 ## Restore and qualify
 

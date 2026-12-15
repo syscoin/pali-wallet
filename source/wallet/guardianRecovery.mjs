@@ -22,9 +22,10 @@ export { guardianRecoveryProfile, guardianProposal, guardianRecoveryDetails };
 
 const abi = AbiCoder.defaultAbiCoder();
 const moduleAbi = new Interface([
-  'function freeze()',
+  'function freeze(uint256)',
+  'function execute(bytes32)',
   'function status(bytes32)',
-  ...['vote', 'execute', 'proposalId'].map((k) => 'function ' + k + '(' + types.join(',') + ')'),
+  ...['vote', 'proposalId'].map((k) => 'function ' + k + '(' + types.join(',') + ')'),
 ]);
 const local = new WeakMap();
 const paired = new WeakSet();
@@ -69,9 +70,7 @@ export function recoveryFor(client, review, permission) {
   if (permission === undefined) {
     if (
       action.kind === 'replaceFrozenGuardian' || action.kind === 'decideRecovery' ||
-      (paired.has(client) &&
-        (action.kind === 'approveRecovery' ||
-          (action.kind === 'setGuardianPolicy' && action.recovery !== ZeroAddress)))
+      (paired.has(client) && action.kind === 'setGuardianPolicy' && action.recovery !== ZeroAddress)
     )
       throw Error('Missing local Guardian recovery permission');
     return;
@@ -86,11 +85,11 @@ export function recoveryFor(client, review, permission) {
     action.signer !== permission.action.signer
   )
     throw Error('Guardian recovery differs from the local review');
-  if (action.kind === 'approveRecovery' || (action.kind === 'decideRecovery' && action.approve)) {
+  if (action.kind === 'decideRecovery' && action.approve) {
     const { nextCommitment, nextApproval } = permission.action.details;
     const rotating = action.signer === 'owner' ? effective.nextOwner : effective.nextApproval;
     if (nextCommitment === rotating || nextApproval === rotating)
-      throw Error('Recovery would reinstall the consent key');
+      throw Error('Recovery would reinstall the approval signer’s successor');
   }
   return permission;
 }
@@ -127,9 +126,9 @@ export function pairGuardianRecovery(request, pins, options) {
   )
     throw Error('Guardian birth does not match the selected contact');
 
-  async function inspect(proposal, details, action) {
+  async function inspect(proposal, details) {
     const head = await request('eth_getBlockByNumber', ['latest', false]);
-    const state = await client.readAccount(account, head.hash, false, undefined, action);
+    const state = await client.readAccount(account, head.hash, false);
     const at = { blockHash: state.blockHash, requireCanonical: true };
     const read = async (to, name, input = []) => {
       const data = moduleAbi.encodeFunctionData(name, input);
@@ -172,53 +171,47 @@ export function pairGuardianRecovery(request, pins, options) {
   async function prepare(kind, input, signer) {
     const approve = kind === 'approve';
     const decision = approve || kind === 'retire';
-    if (!decision && !['deploy', 'enable', 'freeze', 'vote', 'consent', 'execute', 'deployReplacement', 'replace'].includes(kind))
+    if (!decision && !['deploy', 'enable', 'freeze', 'vote', 'execute', 'deployReplacement', 'replace'].includes(kind))
       throw Error('Unsupported Guardian recovery action');
     const replacing = kind === 'deployReplacement' || kind === 'replace';
     const deploying = kind === 'deploy' || kind === 'deployReplacement';
     const setup = kind === 'deploy' || kind === 'enable' || replacing;
-    const explicitPolicy = kind === 'enable' && !!input;
+    const policy = kind === 'enable' && enable(recovery, input);
     const details = setup || kind === 'freeze' || (kind === 'retire' && input == null)
       ? undefined : guardianRecoveryDetails(input);
     const proposal = details && guardianProposal(5757n, recovery, account, details);
-    const consent = kind === 'consent';
     // A frozen account cannot call a factory. Its new guardian can deploy the
     // deterministic module but only both existing spending keys can install it.
-    const sender = (setup && kind !== 'deployReplacement') || consent || decision ? account : guardian;
+    const sender = (setup && kind !== 'deployReplacement') || decision ? account : guardian;
     const actor = sender === account ? client : guardianClient;
-    const approval = consent && { ...guardianCall({ kind: 'approveRecovery', proposal }), signer, details };
     const decisionFor = (epoch, opensAt) => ({
-      kind: 'decideRecovery', module: recovery, epoch, proposal: proposal ?? ZeroHash, opensAt, approve, signer,
+      kind: 'decideRecovery', module: recovery, epoch, proposal: proposal ?? ZeroHash, opensAt, approve, signer, details,
     });
 
     async function check() {
       const { state, deployed, installed, epoch, votes, readyAt } = await inspect(
-        decision ? undefined : proposal,
-        details,
-        approval || undefined
+        decision ? undefined : proposal, details
       );
-      const { guardian: g, timestamp, recoveryState: clock } = state;
+      const { guardian: g, recoveryState: clock } = state;
       const progress = recoveryProgress(state);
       if (
         state.validator !== ZeroAddress ||
         (deploying ? deployed : !deployed) ||
         (!setup && !installed) ||
-        ((setup || kind === 'freeze') && g.frozen !== replacing) ||
-        (replacing && (installed || !g.replacementAt || g.approvalCommitment === ZeroHash ||
+        (setup && g.frozen !== replacing) ||
+        (kind === 'freeze' && (g.freezeUntil !== 0n || g.approvalCommitment === ZeroHash)) ||
+        (replacing && (installed || !g.freezeUntil || g.approvalCommitment === ZeroHash ||
           delay !== g.recoveryDelay || window !== g.recoveryWindow)) ||
-        (kind === 'enable' && !explicitPolicy && (g.recovery !== ZeroAddress || g.approvalCommitment !== ZeroHash))
+        (policy && !input && (g.recovery !== ZeroAddress || g.approvalCommitment !== ZeroHash))
       )
         throw Error('Guardian recovery action unavailable');
-      const selecting = setup && !installed;
-      if (actor !== client || selecting) {
+      const guardianCompletes = policy ? !policy.requireSpendingKey : replacing && !g.requireSpendingKey;
+      if (actor !== client || (setup && !installed) || guardianCompletes) {
         const contact = await guardianClient.readAccount(guardian, state.blockHash);
-        // Pali queues completion only after recovery becomes ready. A delay
-        // equal to the execution window already lands at the excluded end.
-        if (selecting && contact.guardian.delay >= window)
+        // Only optional completion needs another guardian transaction after readiness.
+        if (guardianCompletes && contact.guardian.delay >= window)
           throw Error('Choose a guardian with a spending delay shorter than the recovery window.');
       }
-      if (kind === 'replace' && timestamp < g.replacementAt)
-        throw Error('Guardian replacement delay pending');
       if (details && kind !== 'retire') {
         const { nextApproval, nextCommitment } = details;
         if (
@@ -228,42 +221,23 @@ export function pairGuardianRecovery(request, pins, options) {
           (nextApproval !== ZeroHash && [state.commitment, g.approvalCommitment].includes(nextApproval))
         )
           throw Error('Guardian recovery proposal no longer matches the protected account');
-        if (!decision && (
-          kind === 'vote'
-            ? votes !== 0n || readyAt !== 0n || (progress && clock.proposal !== ZeroHash && !progress.expired)
-            : votes !== 1n || !readyAt || !g.frozen || timestamp >= readyAt + window
-        ))
+        if (kind === 'vote' &&
+            (votes !== 0n || readyAt !== 0n || !progress || (clock.proposal !== ZeroHash && !progress.expired)))
           throw Error('Guardian recovery proposal unavailable');
-        if (
-          consent &&
-          (!g.requireSpendingKey ||
-            !['owner', 'approver'].includes(signer) ||
-            (signer === 'approver' && g.approvalCommitment === ZeroHash) ||
-            g.consentProposal !== proposal)
-        )
-          throw Error('Guardian consent unavailable');
-        if (
-          kind === 'execute' &&
-          (progress
-            ? clock.proposal !== proposal || clock.fallbackAt !== readyAt || !progress.completionOpen
-            : timestamp < readyAt || (g.requireSpendingKey && g.recoveryConsent !== proposal))
-        )
-          throw Error('Guardian recovery delay or consent pending');
+        if (kind === 'execute' &&
+            (!progress?.completionOpen || clock.proposal !== proposal || votes !== 1n || readyAt !== clock.readyAt))
+          throw Error('Guardian recovery completion unavailable');
       }
-      const opensAt = approve ? clock?.approveAt : clock?.retireAt;
+      const opensAt = decision && (details ? clock.readyAt : g.freezeUntil);
       if (decision) checkRecoveryDecision(decisionFor(epoch, opensAt), state);
       return {
         epoch: replacing ? g.recoveryEpoch : epoch,
-        ...(replacing && {
-          previousGuardian: g.singleGuardian, previousModule: g.recovery,
-          replacementAt: g.replacementAt, recoveryConsent: g.recoveryConsent,
-        }),
-        readyAt: decision ? clock.fallbackAt : readyAt,
-        ...(decision && {
-          opensAt, retireAt: clock.retireAt, approveAt: clock.approveAt, fallbackAt: clock.fallbackAt,
-          expiresAt: clock.expiresAt, recoveryConsent: clock.consent,
-        }),
+        ...(replacing && { previousGuardian: g.singleGuardian, previousModule: g.recovery }),
+        ...(decision && { opensAt }),
+        ...((kind === 'freeze' || decision) && { cancelledQueuedHash: g.queuedHash }),
+        readyAt: decision ? clock.readyAt : readyAt,
         frozen: g.frozen,
+        freezeUntil: g.freezeUntil,
         commitment: state.commitment,
         approvalCommitment: g.approvalCommitment,
         requireSpendingKey: g.requireSpendingKey,
@@ -275,14 +249,15 @@ export function pairGuardianRecovery(request, pins, options) {
       decision
         ? { ...guardianCall(decisionFor(seen.epoch, seen.opensAt)), ...(approve && { signer }), ...(details && { details }) }
         : kind === 'replace'
-        ? guardianCall({ kind: 'replaceFrozenGuardian', recovery, epoch: seen.epoch, deadline: seen.replacementAt })
-        : kind === 'enable'
-        ? enable(recovery, input)
-        : approval || {
+        ? guardianCall({ kind: 'replaceFrozenGuardian', recovery, epoch: seen.epoch, deadline: seen.freezeUntil })
+        : policy
+        ? policy
+        : {
             kind: 'execute',
             target: deploying ? NATIVE_ACCOUNT_FACTORY : recovery,
             value: 0n,
-            data: deploying ? data : moduleAbi.encodeFunctionData(kind, details ? args(details) : []),
+            data: deploying ? data : moduleAbi.encodeFunctionData(kind,
+              kind === 'freeze' ? [seen.epoch] : kind === 'vote' ? args(details) : [proposal]),
           }
     );
     const summary = Object.freeze({
@@ -294,13 +269,11 @@ export function pairGuardianRecovery(request, pins, options) {
       recoveryWindow: window,
       recoveryEpoch: seen.epoch,
       threshold: 1n,
-      ...(decision && {
-        proposal: action.proposal, approve, opensAt: seen.opensAt, retireAt: seen.retireAt,
-        approveAt: seen.approveAt, fallbackAt: seen.fallbackAt, expiresAt: seen.expiresAt,
-      }),
+      freezeUntil: seen.freezeUntil,
+      ...(decision && { proposal: action.proposal, approve, opensAt: seen.opensAt }),
+      ...(seen.cancelledQueuedHash && { cancelledQueuedHash: seen.cancelledQueuedHash }),
       ...(replacing && {
         previousGuardian: seen.previousGuardian, previousModule: seen.previousModule,
-        replacementAt: seen.replacementAt,
       }),
       ...(details && {
         proposal,

@@ -2,7 +2,7 @@
 title: 方法矩阵
 ---
 
-在 Ethereum（1）和 NEVM（57 或 5700）上，已连接的网站可以请求普通账户发送交易或签署消息。请逐项审核请求。zkSYS 不支持这种 ECDSA 签名流程。
+在 Ethereum（1）和 NEVM（57 或 5700）上，已连接的网站可以请求普通账户发送交易或签署消息。请逐项审核请求。在 zkSYS（5757 和 57057）上，Pali 会拒绝 dapp 的消息签名、交易签名和已签名交易转发请求。
 
 [Frame 与守护人提醒](../users/frames-and-guardians.md)
 

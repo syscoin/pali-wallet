@@ -1,4 +1,4 @@
-import { AbiCoder, ZeroHash, hexlify, id, isHexString, keccak256 } from 'ethers';
+import { AbiCoder, ZeroAddress, ZeroHash, hexlify, id, isHexString, keccak256 } from 'ethers';
 
 const abi = AbiCoder.defaultAbiCoder();
 const types = ['bytes32', 'uint64', 'bytes32', 'uint64', 'uint256', 'bytes32'];
@@ -46,16 +46,17 @@ export async function readRecoveryState(request, at, account, g, now) {
     if (abi.encode(fields, values) !== hexlify(raw)) throw Error('Invalid recovery fields');
     return values;
   }
-  const [epoch, proposal, retireAt, approveAt, fallbackAt, expiresAt] = await read(
-    'recoveryState()', ['uint256', 'bytes32', 'uint96', 'uint96', 'uint96', 'uint96']
+  const [epoch, proposal, readyAt, expiresAt] = await read(
+    'recoveryState()', ['uint256', 'bytes32', 'uint96', 'uint96']
   );
   const named = proposal !== ZeroHash;
-  const invalid = g.requireSpendingKey
-    ? retireAt || approveAt || fallbackAt || (named && (expiresAt < g.recoveryWindow || expiresAt > now + g.recoveryDelay + g.recoveryWindow))
-    : !retireAt || retireAt > now + g.delay ||
-      (named && (approveAt < retireAt || approveAt > now + g.delay ||
-        fallbackAt !== approveAt + g.recoveryDelay || expiresAt !== fallbackAt + g.recoveryWindow));
-  if (!g.frozen || epoch !== g.recoveryEpoch || invalid || (!named && (approveAt || fallbackAt || expiresAt)))
+  const delay = g.delay + g.recoveryDelay;
+  if (
+    epoch !== g.recoveryEpoch ||
+    (named
+      ? !readyAt || readyAt < delay || readyAt > now + delay || expiresAt !== readyAt + g.recoveryWindow
+      : readyAt || expiresAt)
+  )
     throw Error('Unexpected recovery clock');
   let details = null;
   if (named) {
@@ -67,21 +68,18 @@ export async function readRecoveryState(request, at, account, g, now) {
         guardianProposal(5757n, g.recovery, account, details) !== proposal)
       throw Error('Unexpected recovery proposal');
   }
-  return Object.freeze({ epoch, proposal, retireAt, approveAt, fallbackAt, expiresAt, details, consent: g.recoveryConsent });
+  return Object.freeze({ epoch, proposal, readyAt, expiresAt, details });
 }
 
-// A required-consent module may have other eligible proposals. Its existing
-// per-proposal checks remain authoritative, even when a later vote is visible.
 export function recoveryProgress({ guardian: g, recoveryState: c, timestamp: now }) {
-  if (!g?.frozen || g.requireSpendingKey || !c || c.epoch !== g.recoveryEpoch) return null;
-  const proposed = c.proposal !== ZeroHash;
-  const accepted = c.consent === c.proposal;
-  const expired = proposed && now >= c.expiresAt;
-  const open = proposed && now >= c.approveAt && !expired;
+  if (!g || g.recovery === ZeroAddress || !c || c.epoch !== g.recoveryEpoch) return null;
+  const named = c.proposal !== ZeroHash;
+  const expired = named && now >= c.expiresAt;
+  const open = named && now >= c.readyAt && !expired;
   return {
-    approvalOpen: open && !accepted && now < c.fallbackAt,
-    retirementOpen: now >= c.retireAt,
-    completionOpen: open && (accepted || now >= c.fallbackAt),
+    approvalOpen: g.requireSpendingKey && open,
+    retirementOpen: named || g.frozen,
+    completionOpen: !g.requireSpendingKey && open,
     expired,
   };
 }

@@ -2,7 +2,7 @@
 title: Vue d'ensemble de l'API EVM
 ---
 
-Sur Ethereum (1) et NEVM (57 ou 5700), un site connecté peut demander à un compte ordinaire d’envoyer une transaction ou de signer un message. Vérifiez chaque demande séparément. Cette procédure de signature ECDSA est indisponible sur zkSYS.
+Sur Ethereum (1) et NEVM (57 ou 5700), un site connecté peut demander à un compte ordinaire d’envoyer une transaction ou de signer un message. Vérifiez chaque demande séparément. Sur zkSYS (5757 et 57057), Pali refuse les demandes des dapps visant à signer des messages ou des transactions, ou à relayer des transactions déjà signées.
 
 Le provider EVM de Pali est exposé via `window.ethereum` et est compatible avec les intégrations de dapps standard de style MetaMask.
 

@@ -135,6 +135,26 @@ export function isLegacyEvmDappSigningMethod(method: string): boolean {
   );
 }
 
+/** The wallet owns zkSYS spending. A custom endpoint does not change that policy. */
+export function assertZksysDappPolicy(
+  method: string,
+  network: WalletNetworkPolicyInput
+) {
+  const chain = Number(network?.chainId);
+  if (
+    (chain === CHAIN_IDS.ZKSYS_MAINNET ||
+      chain === CHAIN_IDS.ZKSYS_TANENBAUM_TESTNET) &&
+    (method === 'eth_sendRawTransaction' ||
+      isLegacyEvmDappSigningMethod(method))
+  )
+    throw Object.assign(
+      new Error(
+        'Pali does not sign messages or submit transactions for sites on zkSYS.'
+      ),
+      { code: 4200 }
+    );
+}
+
 export function canReviewEvmDappRequest(
   method: string,
   network: WalletNetworkPolicyInput,

@@ -35,6 +35,7 @@ import {
   type TextInputProps,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { isPublicAddress } from '../core/addresses';
 import { formatBaseUnits } from '../core/amounts';
 import {
   formatTokenUnits,
@@ -227,7 +228,9 @@ export function NativeSend({
   availableAmount,
   assetChoices,
   onChangeAsset,
+  onGuardian,
 }: {
+  onGuardian?(recipient: string, amount: string): void;
   controller: NativeTransferView;
   onChangeNetwork?(draft: Extract<NativeUnsignedSendDraft, { kind: 'evm' }>): void;
   draftNotice?: string;
@@ -732,6 +735,8 @@ export function NativeSend({
   const availableBalanceLabel = typeof availableBalanceAmount === 'string'
     ? t('mobile.sendAssetViews.utxo.availableAmount', { amount: shownAvailableBalance, symbol: availableBalanceSymbol })
     : `${t(token && (activeTokenSnapshot?.status === 'loading' || selectedToken?.status === 'loading') ? 'mobile.activityViews.nativeSptAssets.loadingBalance' : 'mobile.accountPortfolio.balanceUnavailable')} · ${availableBalanceSymbol}`;
+  const guardianReady = onGuardian && snapshot.phase === 'idle' && !draftCollectible && !recipientDraft.owner &&
+    !maximum && !nonce && feeChoice.kind === 'automatic';
   const footer = review ? <>
               <Button
                 title={reviewCancellation ? t('mobile.sendAssetViews.evm.submitCancellation') : review.replacement ? t('mobile.sendAssetViews.evm.submitSpeedUp') : t('mobile.sendAssetViews.evm.confirmAndSend')}
@@ -1005,6 +1010,15 @@ export function NativeSend({
                   if (busy || !lifetime.current.alive) return;
                   closeScanner(); onChangeNetwork(Object.freeze({ kind: 'evm', recipient, amount, nonce, tokenId, max: maximum, advanced, feeChoice: snapshotEvmFeeChoice(feeChoice) }));
                 } : undefined} />}
+              {guardianReady && <Button title={t('guardian.send')} icon="shield" variant="secondary"
+                disabled={busy || amount.length > 128 || !!recipient.trim() && !isPublicAddress(recipient.trim(), account.network)}
+                onPress={() => {
+                  const latest = latestRecipientOwner.current;
+                  if (!lifetime.current.alive || busy || controller.getSnapshot() !== snapshot ||
+                      latest.account !== account || latest.recipient !== recipient || latest.amount !== amount) return;
+                  Keyboard.dismiss();
+                  onGuardian(recipient.trim(), amount.trim());
+                }} />}
               {draftNotice && <Text accessibilityLiveRegion="polite" style={styles.muted}>{draftNotice}</Text>}
               <NativeSendInput
                 label={draftCollectible ? t('blacklist.recipientDescription') : t('mobile.sendAssetViews.evm.addressLabel', { network: capturedContext.name })}

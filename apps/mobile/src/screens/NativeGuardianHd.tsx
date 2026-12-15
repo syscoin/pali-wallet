@@ -11,6 +11,8 @@ import { useNativeTranslation } from '../platform/localization';
 import { Button, Header, Notice, Screen, colors } from '../ui';
 import { GuardianPanel } from './GuardianPanel';
 
+export type GuardianPayment = Readonly<{ asset: 'SYS' | 'zkSYS'; recipient: string; amount: string }>;
+
 export type GuardianEntry = Readonly<{
   scope: string;
   open(lifetime: AbortSignal, current: () => void): Promise<GuardianAccess>;
@@ -30,7 +32,7 @@ function Connected({ connection, onExit }: { connection: Connection; onExit(): v
   return <Screen scrollResetKey={view.title}><GuardianPanel view={view} /></Screen>;
 }
 
-export function NativeGuardianHd({ open, onBack }: Pick<GuardianEntry, 'open'> & { onBack(): void }) {
+export function NativeGuardianHd({ open, onBack, payment }: Pick<GuardianEntry, 'open'> & { onBack(): void; payment?: GuardianPayment }) {
   const { t } = useNativeTranslation();
   const transport = guardianNetwork();
   const mounted = useRef(false);
@@ -74,8 +76,14 @@ export function NativeGuardianHd({ open, onBack }: Pick<GuardianEntry, 'open'> &
       const flow = await createGuardianFlow(access, storage, transport);
       if (owner.signal.aborted) { flow.close(); return; }
       owner.signal.addEventListener('abort', () => flow.close(), { once: true });
+      let initial = flow.view();
+      if (payment) {
+        const { asset, recipient, amount } = payment;
+        initial = await flow.act({ rev: initial.rev, op: 'compose', asset, recipient, amount });
+        current();
+      }
       setConnection({
-        initial: flow.view(),
+        initial,
         async send(cmd: unknown) {
           current();
           const view = await flow.act(cmd);
@@ -97,7 +105,7 @@ export function NativeGuardianHd({ open, onBack }: Pick<GuardianEntry, 'open'> &
   return <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: colors.bg }}>
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       {connection ? <Connected connection={connection} onExit={exit} /> : <Screen>
-        <Header title={t('mobile.settings.guardianTitle')} subtitle={transport ? t('mobile.settings.guardianUnlock') : t('guardian.notReady')} onBack={exit} />
+        <Header title={t(payment ? 'guardian.send' : 'mobile.settings.guardianTitle')} subtitle={transport ? t('mobile.settings.guardianUnlock') : t('guardian.notReady')} onBack={exit} />
         {error && <Notice title={t('mobile.settings.guardianError')} tone="red" announce />}
         {transport && <Button title={t('mobile.settings.guardianOpen')} icon="shield" busy={busy} disabled={busy} onPress={unlock} />}
       </Screen>}

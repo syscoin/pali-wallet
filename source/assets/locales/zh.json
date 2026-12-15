@@ -81,6 +81,8 @@
   "guardian": {
     "title": "Guardian",
     "description": "输入 Pali 密码，查看此 zkSYS 账户的保护和恢复设置。",
+    "send": "通过 Guardian 发送",
+    "sendDescription": "输入 Pali 密码，核对从 zkSYS Frame 账户发起的付款。此时不会发送任何款项。",
     "open": "打开 Guardian",
     "unavailable": "请在 Pali 中使用受支持的 zkSYS 账户打开 Guardian。",
     "notReady": "待 Pali 验证 zkSYS 部署后，即可使用 Guardian。",

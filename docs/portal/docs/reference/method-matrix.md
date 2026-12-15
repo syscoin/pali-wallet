@@ -2,7 +2,7 @@
 title: Method matrix
 ---
 
-On Ethereum (1) and NEVM (57 or 5700), a connected site can ask an ordinary account to send a transaction or sign a message. Review each request separately. This ECDSA flow is unavailable on zkSYS.
+On Ethereum (1) and NEVM (57 or 5700), a connected site can ask an ordinary account to send a transaction or sign a message. Review each request separately. On zkSYS (5757 and 57057), dapps cannot use Pali to sign messages, sign transactions or relay signed transactions.
 
 [Frames and guardian alerts](../users/frames-and-guardians.md)
 

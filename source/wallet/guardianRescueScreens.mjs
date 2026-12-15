@@ -2,7 +2,8 @@ import { ZeroAddress, ZeroHash, getAddress } from 'ethers';
 import { recoveryProgress } from './guardianRecoveryState.mjs';
 import { ownerCommitment } from '../../scripts/shrincs-dev/payment-frame.mjs';
 import {
-  createGuardianRescueReader, currentGuardianCard, encodeGuardianRescue, matchesGuardianRescue, prepareGuardianRescue,
+  checkGuardianHandoff, createGuardianRescueReader, currentGuardianCard,
+  encodeGuardianHandoff, encodeGuardianRescue, matchesGuardianRescue, prepareGuardianRescue,
 } from './guardianRescue.mjs';
 
 export function guardianRescueScreens({
@@ -13,7 +14,7 @@ export function guardianRescueScreens({
   const live = () => { if (!current()) throw Error('Open recovery again.'); };
   const reader = done => createGuardianRescueReader(base, current, done);
   const scanCard = () => scan('Scan recovery card', 'Scan the account or proposal from the other device.',
-    reader, preview, approve ? home : start, info.address);
+    done => createGuardianRescueReader(base, current, done, !approve), preview, approve ? home : start, info.address);
   const frames = ({ info, config, details }) => encodeGuardianRescue(base, info, config, details);
   async function checked(input) {
     // Apply the same public birth and deployment checks to saved and scanned cards.
@@ -75,12 +76,11 @@ export function guardianRescueScreens({
       actions,
     });
   }
-  // A frozen owner must be able to respond from the on-chain request alone,
-  // even if no other device, saved QR or alert service is available.
+  // The on-chain request is sufficient even without a saved card or alert.
   async function active() {
     const target = await open(info, undefined, account.approver);
     const { guardian: g, recoveryState: clock } = target.state;
-    if (!clock || !g.frozen) return home();
+    if (!clock || (!clock.details && !g.frozen)) return home();
     return preview({
       info, config: target.stored, details: clock.details ?? undefined,
       summary: { recovery: g.recovery, proposal: clock.proposal, chainId: 5757n },
@@ -92,18 +92,25 @@ export function guardianRescueScreens({
     const guardian = info.address === config?.guardian;
     if (approve && !guardian && !localTarget) throw Error('Scan a recovery card for this guardian.');
     const selected = config && { ...config, ...(guardian && info.initialOwner && { guardianBirth: info }) };
-    const target = localTarget ?? await open(original, selected);
+    const typed = card.kind === 'handoff';
+    const target = localTarget ?? await open(original, selected, info.address === address ? account.approver : undefined);
     const refresh = localTarget ? active : () => preview(card);
     const local = accounts.get('primary');
     const rows = [row('Account to recover', address, true)];
-    const actions = [];
-    const present = (notice) => {
+    const actions = [], transfers = [];
+    const present = (notice, title = 'Review recovery') => {
       live();
-      show('Review recovery', { back: approve || localTarget ? home : start, notice, rows, actions: [...actions, action('Refresh', refresh)] });
+      const next = [...actions];
+      if (transfers.length) next.push(action('Continue on another device', () => transfers.length === 1
+        ? transfers[0].run() : show('Choose an action', {
+          back: refresh, rows: [rows[0]], actions: transfers,
+          notice: 'Show a QR code for the selected action. Scanning opens a review without signing.',
+        })));
+      show(title, { back: approve || localTarget ? home : start, notice, rows, actions: [...next, action('Refresh', refresh)] });
     };
     const other = !localTarget && !approve && primary.address !== address;
     const fresh = other && !guardian;
-    const receiving = fresh && details && await matchesGuardianRescue(details, local);
+    const receiving = !typed && fresh && details && await matchesGuardianRescue(details, local);
     const eligible = async observed => {
       if (!other || (details && !receiving) || !observed.deployed || observed.validator !== ZeroAddress ||
           observed.rotation < (details?.newRotation ?? 2n)) return false;
@@ -112,7 +119,7 @@ export function guardianRescueScreens({
       const key = await local.guardianOpening('owner', 0n, observed.rotation);
       return ownerCommitment(5757n, observed.rotation, key.salt, key.publicKey) === observed.commitment;
     };
-    if (await eligible(target.state)) {
+    if (!typed && await eligible(target.state)) {
       rows.push(row('Current guardian', target.state.guardian.singleGuardian === ZeroAddress ? 'None' : target.state.guardian.singleGuardian));
       actions.push(action('Open recovered account', async () => {
         if (!await eligible(await base.readAccount(address))) throw Error('Recovery changed.');
@@ -136,36 +143,109 @@ export function guardianRescueScreens({
         clock.proposal !== summary.proposal)) return home();
     const g = state.guardian;
     const dual = g.approvalCommitment !== ZeroHash;
-    if (!installed || g.recovery !== summary.recovery || (details && epoch !== details.epoch))
+    if (!installed || !progress || g.recovery !== summary.recovery || (details && epoch !== details.epoch))
       throw Error('This recovery card is no longer active.');
 
     async function request(kind, role, id = 'primary', origin = original) {
       live();
-      const single = kind === 'consent' || kind === 'approve';
+      const single = kind === 'approve';
       const spending = single || kind === 'retire';
       const sender = !spending ? await open(account.info, undefined, account.approver)
         : kind === 'retire' ? target : await open(origin, selected, id);
       const permission = spending
         ? await sender.recovery.prepare(kind, details, role)
-        : await sender.recoveryPermission(kind, { account: address }, details);
+        : await sender.recoveryPermission(kind, { account: address }, kind === 'freeze' ? undefined : details);
       if (permission.summary.recoveryModule !== summary.recovery ||
-          permission.summary.proposal !== summary.proposal) throw Error('Review the current proposal.');
+          (kind !== 'freeze' && permission.summary.proposal !== summary.proposal)) throw Error('Review the current proposal.');
       if (approve && !single) return approve(sender, permission);
+      if (typed && !single && await sender.resumeGrant())
+        return present('An owner signature is already saved. Return to Guardian and choose Continue approval.');
       const prepared = await sender.prepare({}, permission);
+      if (typed) checkGuardianHandoff(card, await base.readAccount(address), kind);
       live();
       return review(prepared, refresh);
     }
+    async function holds(role, id = 'primary') {
+      const owner = role === 'owner';
+      const rotation = owner ? state.rotation : g.approvalRotation;
+      const key = await accounts.get(id).guardianOpening(role, 0n, rotation);
+      return ownerCommitment(5757n, rotation, key.salt, key.publicKey) === (owner ? state.commitment : g.approvalCommitment);
+    }
+    const labels = {
+      retire: details ? 'Reject and remove guardian' : 'Remove guardian and unfreeze',
+      freeze: 'Freeze account', vote: 'Start recovery', approve: 'Approve and recover', execute: 'Complete recovery',
+    };
+    const chooseApproval = () => choose('Approval account', 'primary',
+      async id => await holds('approver', id) ? request('approve', 'approver', id) :
+        present('Choose the enrolled approval account or continue on its device.', typed ? 'Switch accounts' : undefined), refresh);
+    // A typed scan must never become a general account card or offer a different action.
+    if (typed) {
+      const { kind } = card.handoff;
+      checkGuardianHandoff(card, state);
+      if (kind === 'approve') {
+        if (await holds('owner')) return request(kind, 'owner');
+        if (dual && await holds('approver')) return request(kind, 'approver');
+        if (dual) actions.push(action('Choose approval account', chooseApproval));
+      } else if (kind === 'retire') {
+        if (info.address === address && await holds('owner')) return request(kind);
+      } else if (guardian) return request(kind);
+      rows.push(row('Action', labels[kind]));
+      offer(kind);
+      return present(kind === 'approve' && dual
+        ? 'Choose the enrolled approval account or continue on a device with either spending key.'
+        : 'Select the ' + (kind === 'retire' || kind === 'approve' ? 'owner' : 'guardian') +
+          ' account and scan again, or continue on its device.', 'Switch accounts');
+    }
+    async function withBirth(next) {
+      if (original.initialOwner) return next(original);
+      const confirm = ({ info: birth }) => {
+        if (birth.address !== address || birth.initCodeHash !== original.initCodeHash)
+          throw Error('Check the paired account.');
+        return next(birth);
+      };
+      let found;
+      try { found = await findCard(address); }
+      catch {
+        live();
+        return show('Verify owner account', {
+          back: refresh, rows: [row('Account', address)],
+          notice: 'Scan the public account card or the proposal card. Pali needs it because the first transaction is unavailable.',
+          actions: [action('Scan recovery card', () => scan('Scan recovery card',
+            'Use the public card for this account. Pali will check the current request on zkSYS.',
+            reader, confirm, refresh, address), 'primary'), action('Refresh', refresh)],
+        });
+      }
+      return confirm(found);
+    }
+    function offer(kind) {
+      const label = labels[kind];
+      const detail = kind === 'retire' ? (dual ? 'Owner first, then the approval key' : 'Owner key') :
+        kind === 'approve' ? (dual ? 'Either spending key' : 'Owner key') : 'Guardian account';
+      const send = () => withBirth(async info => {
+        if (typed) checkGuardianHandoff(card, await base.readAccount(address), kind);
+        live();
+        const codes = encodeGuardianHandoff(base, { info, config, details: kind === 'freeze' ? undefined : details }, kind, state);
+        display('Continue on another device', codes, refresh,
+          label + ' · ' + detail + ' · ' + address + '. On the other device, open Recovery → Recover or freeze an account → Scan recovery card. Review before signing.');
+      });
+      transfers.push({ ...action(label, send, 'menu'), detail });
+    }
     rows.push(row('Spending', g.frozen ? 'Frozen' : 'Active'));
-    if (progress && localTarget) {
-      const label = details ? 'Reject and remove guardian' : 'Remove guardian and unfreeze';
-      if (progress.retirementOpen) actions.push(action(approve ? 'Review owner request' : label,
+    if (g.frozen) rows.push(row('Frozen until', when(g.freezeUntil), true));
+    if (localTarget && progress.retirementOpen) {
+      actions.push(action(approve ? 'Review owner request' : labels.retire,
         () => request('retire'), approve ? 'primary' : 'danger'));
-      else rows.push(row('Can remove guardian from', when(clock.retireAt), true));
       rows.push(row('To remove guardian', dual ? 'Both spending keys' : 'Owner key'));
+    }
+    if (progress.retirementOpen && (approve || !localTarget) && clock.proposal === (summary.proposal ?? ZeroHash))
+      offer('retire');
+    if (dual && !g.freezeUntil) {
+      if (guardian) actions.push(action('Review freeze', () => request('freeze')));
+      else offer('freeze');
     }
     if (!localTarget && !approve && !details && (await session.read('rescue/' + address))?.details?.epoch === epoch)
       actions.push(action('Open saved proposal', () => reopen(address)));
-    if (!localTarget && !details && clock?.details)
+    if (!localTarget && clock.details && clock.proposal !== summary.proposal)
       actions.push(action('Review current request', async () =>
         preview(await checked({ info: original, config, details: clock.details })), 'primary'));
     if (guardian && !approve) {
@@ -184,21 +264,21 @@ export function guardianRescueScreens({
       actions.push(action('Show account card', () => display('Recovery account', frames({ info: original, config }),
         refresh, 'Scan on the receiving wallet. This card shares no proposal or signing key.')));
     }
+    const pending = clock.details && !progress.expired;
     if (!details) {
-      if (localTarget) return present(progress ?
-        'No recovery request is pending. Removing the guardian restores spending.' :
-        'No recovery request is pending. Your guardian must start recovery before a key can approve it.');
-      if (guardian && !g.frozen) actions.push(action('Review freeze', () => request('freeze')));
-      if (fresh && !(progress && clock.details && !progress.expired)) actions.push(action('Prepare replacement keys', async () => {
+      if (localTarget) return present('No recovery request is pending. Spending resumes when the freeze ends or you remove the guardian.');
+      if (fresh && !pending) actions.push(action('Prepare replacement keys', async () => {
         const details = await prepareGuardianRescue(target.recovery, local);
         return preview(await checked({ ...card, details }));
       }, 'primary'));
-      if (clock?.details) return present('This account is frozen. Review the request on zkSYS.');
-      return present(guardian ? 'A freeze stops spending and clears any queued request.'
+      if (pending) return present('Review the current request on zkSYS. Its deadline is separate from any freeze.');
+      return present(guardian ? !dual ? 'Regular accounts cannot freeze spending. You need a proposal from the new account to start recovery.'
+        : g.frozen ? 'This freeze cannot be extended.' : g.freezeUntil ? 'This freeze has been used. Both spending keys must rearm it.'
+        : 'Freezing pauses spending for 7 days and clears the queue. It does not start recovery.'
         : fresh ? 'Use this account only if it is your chosen new wallet. Recovery keeps the same address.'
         : 'Open the chosen new Pali account and scan this account card there.');
     }
-    rows.push(row('Proposal', summary.proposal, true), row('New owner', details.nextCommitment));
+    rows.push(row('Proposal', summary.proposal, true), row('New owner key', details.nextCommitment));
     if (dual) rows.push(row('New approval key', details.nextApproval));
     async function saveProposal(confirmed) {
       // The shortcut and this account can each hold a different proposal.
@@ -208,16 +288,6 @@ export function guardianRescueScreens({
         if (!stored?.details) continue;
         const old = (await checked(stored)).summary;
         if (old.proposal === summary.proposal) continue;
-        if (id === address && old.recovery === summary.recovery && old.epoch === epoch &&
-            (confirmed || old.proposal === g.recoveryConsent)) {
-          const previous = await target.recovery.inspect(stored.details);
-          if (previous.state.guardian.recoveryConsent === old.proposal && previous.readyAt &&
-              previous.state.timestamp < previous.readyAt + config.window)
-            return show('Approved proposal saved', {
-              back: refresh, notice: 'Keep the approved proposal until it expires or recovery completes.',
-              actions: [action('Open saved proposal', () => reopen(address))],
-            });
-        }
         prior.push(old);
       }
       const replacing = prior.map(x => x.proposal).join('/');
@@ -231,67 +301,39 @@ export function guardianRescueScreens({
       if (!receiving) return start();
       display('Recovery proposal', frames(card), refresh, 'Keep a copy of this proposal card to reopen the account later. Compare it on each device before approving.');
     }
+    if (pending && clock.proposal !== summary.proposal)
+      return present('This card differs from the pending request. Review the current request before continuing.');
     if (!approve && !localTarget) actions.push(action(receiving ? 'Save and share proposal' : 'Save proposal', () => saveProposal()));
-    if (progress && clock.details && clock.proposal !== summary.proposal && !progress.expired)
-      return present('This card does not match the pending request. Check the current request before continuing.');
     if (!votes) {
       if (guardian) actions.push(action('Review recovery request', () => request('vote'), 'primary'));
-      return present('Compare the new keys with the receiving wallet. Starting recovery freezes spending and starts the delay.');
+      else offer('vote');
+      return present('Compare the new keys with the receiving wallet. Starting recovery leaves spending and queued payments unchanged.');
     }
-    if (votes !== 1n || !readyAt || !g.frozen) throw Error('Invalid recovery state.');
-    const expires = readyAt + config.window;
-    if (progress && clock.proposal !== summary.proposal)
-      return present('This request is no longer current.');
-    const accepted = g.recoveryConsent === summary.proposal;
-    if (progress) {
-      if (state.timestamp < clock.approveAt) rows.push(row('Early approval from', when(clock.approveAt)));
-      if (!accepted) rows.push(row('Guardian can finish alone', when(clock.fallbackAt), true));
-    } else rows.push(row('Available from', when(readyAt)));
-    rows.push(row('Expires', when(expires)));
-    if (state.timestamp >= expires) return present('This request expired. Spending stays frozen until you resolve recovery.');
-    const canApprove = progress ? progress.approvalOpen : !accepted;
-    if (canApprove) {
-      const kind = progress ? 'approve' : 'consent';
-      if (!progress && g.recoveryConsent !== ZeroHash) {
-        // The latest request may differ from the one that holds live consent.
-        try {
-          await target.client.readAccount(address, state.blockHash, false, undefined,
-            { kind: 'approveRecovery', proposal: summary.proposal });
-        } catch {
-          rows.push(row('Earlier approval', g.recoveryConsent, true));
-          return present('An earlier request received approval. Check its proposal card or refresh after it expires.');
-        }
-      }
+    if (clock.proposal !== summary.proposal) return present('This request is no longer current.');
+    if (votes !== 1n || readyAt !== clock.readyAt) throw Error('Invalid recovery state.');
+    rows.push(row('Available from', when(readyAt)), row('Expires', when(clock.expiresAt)));
+    if (progress.expired) return present('This request expired. Start a new request to recover the account.');
+    if (progress.approvalOpen) {
+      if (dual || !localTarget) offer('approve');
       if (approve && localTarget && dual) {
-        const key = await local.guardianOpening('approver', 0n, g.approvalRotation);
-        if (ownerCommitment(summary.chainId, g.approvalRotation, key.salt, key.publicKey) !== g.approvalCommitment)
-          return present('Open the wallet with the current approval key.');
-        actions.push(action('Use approval key', async () => {
-          let birth;
-          try { birth = (await findCard(address)).info; }
-          catch { return present('Open Recovery on your approval account and scan the proposal card.'); }
-          if (birth.initCodeHash !== original.initCodeHash) throw Error('Check the paired account.');
-          return request(kind, 'approver', 'primary', birth);
-        }));
+        if (!await holds('approver')) return present('This account lacks the current approval key. Choose Continue on another device, then Approve and recover with either spending key.');
+        actions.push(action('Use approval key', () => withBirth(birth => request('approve', 'approver', 'primary', birth))));
       } else if (!approve && !guardian && !receiving) {
-        const key = await local.guardianOpening('owner', 0n, state.rotation);
-        if (ownerCommitment(summary.chainId, state.rotation, key.salt, key.publicKey) === state.commitment)
-          actions.push(action(progress ? 'Review early approval' : 'Review owner consent', () => request(kind, 'owner')));
+        if (await holds('owner')) actions.push(action('Review and recover', () => request('approve', 'owner')));
+        else if (!dual && localTarget) offer('approve');
         if (dual && (!localTarget || target.approver !== 'paired'))
-          actions.push(action('Use approval key', () => choose('Approval account', 'primary',
-            id => request(kind, 'approver', id), refresh)));
+          actions.push(action('Use approval key', chooseApproval));
       }
-      return present(progress ? 'One spending key can allow recovery now. Otherwise the guardian can finish after the wait. Check the new keys before approving.' :
-        'One surviving spending key must consent to this exact proposal.');
+      return present((dual ? 'Either spending key' : 'The owner key') +
+        ' can complete recovery now. Approval immediately hands control to the new keys.');
     }
-    if (progress ? !progress.completionOpen : state.timestamp < readyAt)
-      return present(progress ? 'The spending delay is still running. Recovery can proceed without approval after the time shown.' :
-        'The recovery delay is still running.');
-    // Any sender can submit the exact eligible request. Pali uses the guardian account.
+    if (!progress.completionOpen) return present(g.requireSpendingKey
+      ? 'Wait until the time shown. A spending key must then approve before the request expires.'
+      : 'After the wait, the guardian can complete recovery without a spending key.');
     if (guardian) actions.push(action('Review completion', () => request('execute'), 'primary'));
-    return present(progress && localTarget
-      ? 'Recovery can complete now. Rejection only works if it confirms first.'
-      : 'The guardian can now complete recovery before the expiry time.');
+    else offer('execute');
+    return present(localTarget ? 'The guardian can finish now. Rejection only works if it confirms first.' :
+      'The guardian can complete recovery now, before the expiry time.');
   }
   return { start, active, scan: scanCard, reopen };
 }

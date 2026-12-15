@@ -416,6 +416,8 @@ test('an app cannot select fee, nonce, deployment, rotation, or policy actions',
     'frame',
     'verifier',
     'rotation',
+    'recovery',
+    'approver',
     'input',
   ]) {
     assert.throws(
@@ -435,6 +437,9 @@ test('an app cannot select fee, nonce, deployment, rotation, or policy actions',
     () => normalizeNativeFrameCall({ ...request, data: '0x0' }, sender),
     /hex bytes/
   );
+  for (const payload of [[request], { ...request, calls: [request] }]) {
+    assert.throws(() => normalizeNativeFrameCall(payload, sender), /single application call/);
+  }
   for (const value of ['0x00', '-1', 1, '0x1' + '0'.repeat(64)]) {
     assert.throws(
       () => normalizeNativeFrameCall({ ...request, value }, sender),

@@ -33,7 +33,6 @@ export function packGuardianPlan({ kind, value, summary }) {
         number(a.approvalRotation),
         number(a.delay),
         number(a.maxSingleFee),
-        key(a.approver),
       ];
       break;
     case 'decideRecovery':
@@ -50,13 +49,11 @@ export function packGuardianPlan({ kind, value, summary }) {
   }
   const display = id(
     JSON.stringify([
-      value,
+      summary.signingHash,
       summary.asset,
       summary.amount,
       summary.recipient,
       guardianRecoveryTerms(summary),
-      // The proposal clock can change independently of the original freeze.
-      ...(a.kind === 'decideRecovery' ? [summary.approveAt, summary.fallbackAt, summary.expiresAt] : []),
     ])
   );
   return encodeRlp([
@@ -65,8 +62,8 @@ export function packGuardianPlan({ kind, value, summary }) {
     key(p.initialOwner),
     key(p.owner),
     key(p.approver),
-    key(p.nextOwner),
-    key(p.nextApprover),
+    summary.ownerSuccessor,
+    summary.approvalSuccessor,
     number(p.signatureBytes),
     number(p.approvalSignatureBytes),
     number(p.fees.maxFee),
@@ -100,6 +97,7 @@ export function unpackGuardianPlan(bytes, expectedSigningHash, queued, client, r
   if (
     !Array.isArray(record) ||
     record.length !== 13 ||
+    !isHexString(nextOwner, 32) || !isHexString(nextApprover, 32) ||
     !Array.isArray(caps) ||
     caps.length !== budgets.length ||
     !Array.isArray(call)
@@ -133,7 +131,7 @@ export function unpackGuardianPlan(bytes, expectedSigningHash, queued, client, r
     case 3:
       action = { kind: 'execute', target: call[0], value: uint(call[1]), data: call[2] };
       break;
-    case 7:
+    case 6:
       action = {
         kind: 'setGuardianPolicy',
         recovery: call[0],
@@ -142,7 +140,6 @@ export function unpackGuardianPlan(bytes, expectedSigningHash, queued, client, r
         approvalRotation: uint(call[3]),
         delay: uint(call[4]),
         maxSingleFee: uint(call[5]),
-        approver: opening(call[6]),
       };
       break;
     case 5:
@@ -166,8 +163,8 @@ export function unpackGuardianPlan(bytes, expectedSigningHash, queued, client, r
     initialOwner: opening(first),
     owner: opening(owner),
     approver: opening(approver),
-    nextOwner: opening(nextOwner),
-    nextApprover: opening(nextApprover),
+    nextOwner,
+    nextApprover,
     signatureBytes: Number(uint(size)),
     approvalSignatureBytes: Number(uint(approvalSize)),
     limits,

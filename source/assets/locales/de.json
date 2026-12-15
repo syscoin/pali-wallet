@@ -81,6 +81,8 @@
   "guardian": {
     "title": "Guardian",
     "description": "Prüfe Schutz und Wiederherstellung für dieses zkSYS-Konto mit deinem Pali-Passwort.",
+    "send": "Mit Guardian senden",
+    "sendDescription": "Gib dein Pali-Passwort ein, um eine Zahlung von deinem zkSYS-Frame-Konto zu prüfen. Es wird noch nichts gesendet.",
     "open": "Guardian öffnen",
     "unavailable": "Öffne Guardian in Pali mit einem unterstützten zkSYS-Konto.",
     "notReady": "Guardian ist verfügbar, sobald Pali die zkSYS-Bereitstellung überprüfen kann.",

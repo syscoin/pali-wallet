@@ -449,6 +449,24 @@ describe('EthProvider public RPC admission and errors', () => {
     }
   );
 
+  it.each([5757, 57057])(
+    'rejects relay on %s even if the network changed before dispatch',
+    async (chainId) => {
+      const provider = EthProvider(HOST, readContext());
+      vault.activeNetwork.chainId = chainId;
+      await expect(
+        provider.restrictedRPCMethods('eth_sendRawTransaction', ['0xab'])
+      ).rejects.toMatchObject({ code: 4200 });
+      await expect(
+        provider.send(['eth_sendRawTransaction', '0xab'])
+      ).rejects.toMatchObject({ code: 4200 });
+      await expect(
+        provider.sendTransaction({ ...transaction, data: '0x' })
+      ).rejects.toMatchObject({ code: 4200 });
+      expectNoRpcOrPopup();
+    }
+  );
+
   it.each([
     new Error('Network unavailable'),
     {

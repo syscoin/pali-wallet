@@ -11,6 +11,12 @@ import { getWalletNavigationScope } from 'utils/navigationState';
 import { GuardianPanel } from './GuardianPanel';
 
 type Connection = Parameters<typeof useGuardianPanel>[0];
+export type GuardianPayment = {
+  amount?: string;
+  asset: 'SYS' | 'zkSYS';
+  recipient?: string;
+};
+type Props = { onExit?: () => void; payment?: GuardianPayment };
 
 function GuardianSession({
   connection,
@@ -23,7 +29,7 @@ function GuardianSession({
   return <GuardianPanel view={view} />;
 }
 
-function GuardianUnlock() {
+function GuardianUnlock({ payment, onExit }: Props) {
   const { t } = useTranslation();
   const active = useRef<ReturnType<typeof openGuardianPort>>();
   const [connection, setConnection] = useState<Connection>();
@@ -71,7 +77,13 @@ function GuardianUnlock() {
     try {
       port = openGuardianPort(fail);
       active.current = port;
-      const initial = await port.send({ kind: 'unlock', password });
+      let initial = await port.send({ kind: 'unlock', password });
+      if (payment && active.current === port)
+        initial = await port.send({
+          ...payment,
+          op: 'compose',
+          rev: initial.rev,
+        });
       if (active.current === port) setConnection({ initial, ...port });
     } catch {
       fail();
@@ -79,7 +91,7 @@ function GuardianUnlock() {
   }
 
   if (connection)
-    return <GuardianSession connection={connection} onExit={reset} />;
+    return <GuardianSession connection={connection} onExit={onExit ?? reset} />;
 
   return (
     <form
@@ -87,7 +99,9 @@ function GuardianUnlock() {
       aria-busy={busy}
       className="mx-auto flex w-full max-w-md flex-col gap-4 text-left text-sm text-content-primary"
     >
-      <p className="text-content-muted">{t('guardian.description')}</p>
+      <p className="text-content-muted">
+        {t(payment ? 'guardian.sendDescription' : 'guardian.description')}
+      </p>
       <label className="flex flex-col gap-1.5 font-medium">
         {t('localPasskey.password')}
         <input
@@ -114,18 +128,23 @@ function GuardianUnlock() {
       >
         {t('guardian.open')}
       </Button>
+      {onExit && (
+        <Button type="button" variant="ghost" onClick={onExit}>
+          {t('buttons.cancel')}
+        </Button>
+      )}
     </form>
   );
 }
 
-export default function GuardianSettings() {
+export default function GuardianSettings(props: Props) {
   const { t } = useTranslation();
   const available = useSelector(canOpenGuardian);
   const scope = useSelector(() => getWalletNavigationScope());
   if (available && !guardianNetwork())
     return <p role="status">{t('guardian.notReady')}</p>;
   return available ? (
-    <GuardianUnlock key={scope.account + scope.network} />
+    <GuardianUnlock key={scope.account + scope.network} {...props} />
   ) : (
     <p role="status">{t('guardian.unavailable')}</p>
   );

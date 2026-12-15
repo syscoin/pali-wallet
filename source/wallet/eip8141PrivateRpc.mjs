@@ -195,10 +195,10 @@ export function pairPrivateGuardianFrameRpc(request, pins) {
 }
 
 async function readGuardian(request, at, sender, deployed, pins, action, readRetiredEpoch) {
-  const call = async (to, signature, arg = '') =>
+  const call = async (to, signature) =>
     word(
       await request('eth_call', [
-        { to, data: id(signature).slice(0, 10) + arg },
+        { to, data: id(signature).slice(0, 10) },
         at,
       ]),
       signature
@@ -222,10 +222,8 @@ async function readGuardian(request, at, sender, deployed, pins, action, readRet
       : next?.kind === 'setRecoveryModule'
       ? getAddress(next.module)
       : ZeroAddress;
-  if (
-    (installing !== ZeroAddress && installing !== pins.recovery) ||
-    (next?.kind === 'approveRecovery' && recovery !== pins.recovery)
-  ) throw new Error('Unexpected recovery module');
+  if (installing !== ZeroAddress && installing !== pins.recovery)
+    throw new Error('Unexpected recovery module');
   // The selected replacement may differ from the installed module. Validate
   // both against the original account, even when local metadata was lost.
   const [installed, candidate] = await Promise.all([
@@ -253,7 +251,7 @@ async function readGuardian(request, at, sender, deployed, pins, action, readRet
     frozen: false,
     queuedHash: ZeroHash,
     readyAt: 0n,
-    recoveryConsent: ZeroHash,
+    freezeUntil: 0n,
   };
   if (approvalCommitment !== ZeroHash) {
     [state.approvalRotation, state.delay, state.maxSingleFee] = (
@@ -274,32 +272,16 @@ async function readGuardian(request, at, sender, deployed, pins, action, readRet
     state.singleGuardian = installed.guardian;
     state.recoveryDelay = installed.delay;
     state.recoveryWindow = installed.window;
-    [state.requireSpendingKey, state.frozen, state.recoveryEpoch, state.replacementAt] = await Promise.all([
+  }
+  // A successful decline or single-key recovery removes the module. Confirm
+  // the epoch and cleared policy at the receipt block even in that case.
+  if (installed || (deployed && readRetiredEpoch)) {
+    [state.requireSpendingKey, state.frozen, state.recoveryEpoch, state.freezeUntil] = await Promise.all([
       flag(get('requiresSpendingKey')),
       flag(get('frozen')),
       get('recoveryEpoch').then(BigInt),
-      get('guardianReplacementAt').then(BigInt),
+      get('freezeUntil').then(BigInt),
     ]);
-    if (state.replacementAt >> 96n ||
-        (state.replacementAt && (!state.frozen || approvalCommitment === ZeroHash)))
-      throw new Error('Invalid Guardian replacement state');
-    if (state.frozen) {
-      state.recoveryConsent = await get('recoveryConsent');
-      if (state.requireSpendingKey && action?.kind === 'approveRecovery') {
-        const proposal = word(action.proposal, 'recovery proposal');
-        const ready = (hash) =>
-          flag(call(recovery, 'readyForConsent(bytes32)', hash.slice(2)));
-        if (
-          !(await ready(proposal)) ||
-          (state.recoveryConsent !== ZeroHash &&
-            (await ready(state.recoveryConsent)))
-        )
-          throw new Error('Recovery proposal is not available for consent');
-        state.consentProposal = proposal;
-      }
-    }
-  } else if (deployed && readRetiredEpoch) {
-    state.recoveryEpoch = BigInt(await get('recoveryEpoch'));
   }
   return guardianSnapshot(state);
 }
@@ -404,7 +386,10 @@ function pairFrameRpc(
       includeNativeBalance && readFrameTankCredit(request, gasTank, sender, at),
     ]);
     const timestamp = guardian && ethQuantity(header.timestamp);
-    const recoveryState = guardian?.frozen &&
+    if (guardian && (guardian.frozen !== (timestamp < guardian.freezeUntil) ||
+        guardian.freezeUntil > timestamp + 604800n))
+      throw new Error('Invalid Guardian freeze state');
+    const recoveryState = guardian && guardian.recovery !== ZeroAddress &&
       await readRecoveryState(request, at, sender, guardian, timestamp);
     const snapshot = {
       paidAsset,
@@ -440,7 +425,7 @@ function pairFrameRpc(
   }
 
   function readReceiptAccount(review, receipt, asset = undefined) {
-    const retired = receipt.status === '0x1' && review.action.kind === 'decideRecovery' && !review.action.approve;
+    const retired = receipt.status === '0x1' && review.action.kind === 'decideRecovery';
     return readAccount(review.sender, receipt.blockHash, false, asset, undefined, retired);
   }
 
@@ -470,7 +455,7 @@ function pairFrameRpc(
     return intent;
   }
 
-  async function lookup(review, signed) {
+  async function lookup(review, signed, transaction = undefined) {
     const receipt = await request('eth_getTransactionReceipt', [signed.id]);
     if (receipt === null) return null;
     if (
@@ -537,23 +522,24 @@ function pairFrameRpc(
     );
     // Display comes from the canonical signed envelope, not from persisted or
     // dapp-supplied labels. Older nodes may not retain raw receipt history.
-    const raw =
-      signed.raw ??
-      (await request('eth_getRawTransactionByHash', [signed.id]).catch(
-        () => null
-      ));
-    let transaction;
-    try {
-      if (typeof raw === 'string') {
-        const decoded = decodeFrameTransaction(raw);
-        if (
-          frameTransactionId(decoded) === signed.id &&
-          frameSigningHash(decoded) === review.signingHash
-        )
-          transaction = decoded;
+    if (!transaction) {
+      const raw =
+        signed.raw ??
+        (await request('eth_getRawTransactionByHash', [signed.id]).catch(
+          () => null
+        ));
+      try {
+        if (typeof raw === 'string') {
+          const decoded = decodeFrameTransaction(raw);
+          if (
+            frameTransactionId(decoded) === signed.id &&
+            frameSigningHash(decoded) === review.signingHash
+          )
+            transaction = decoded;
+        }
+      } catch {
+        // Receipt verification above is independent of historical display.
       }
-    } catch {
-      // Receipt verification above is independent of historical display.
     }
     const intent = project(transaction, review, receipt);
     return {
@@ -625,16 +611,19 @@ function pairFrameRpc(
         'The node reports a different spend at this nonce. Review again.'
       );
     },
-    async lookupSaved(ref, review = undefined) {
+    async lookupSaved(ref, review = undefined, raw = undefined) {
       if (ref.genesis !== genesis || !ref.frame)
         throw new Error('Receipt belongs to a different private frame profile');
       const f = ref.frame;
       if (guardianPins) {
         requireGuardianReview(f, review);
+        // A sealed Guardian journal already has the exact signed envelope.
+        // Recheck its ID and review before relying on it for historical intent.
+        const tx = raw === undefined ? undefined : recoverSignedFrame(ref, raw, genesis, chainId);
         return lookup(review, {
           id: word(ref.id, 'transaction ID'),
           digest: f.signingHash,
-        });
+        }, tx);
       }
       // Saved authorizations contain only the fields needed to verify inclusion
       // and the resulting ownership change. No signing operation is necessary.
@@ -673,7 +662,7 @@ function pairFrameRpc(
               app.target !== tx.sender || app.value !== 0n ||
               app.data !== guardianCall(review.action, tx.sender).data ||
               review.action.epoch !== original.recoveryEpoch ||
-              review.action.deadline !== original.replacementAt)
+              review.action.deadline !== original.freezeUntil)
             throw new Error('Saved Guardian replacement differs from the frozen account');
         }
         if (cancel) {
