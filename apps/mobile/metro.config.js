@@ -22,6 +22,10 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     if (moduleName === 'lodash' && isMemoizeOnly(context.originModulePath)) {
       return { type: 'sourceFile', filePath: path.join(sharedSourceRoot, 'config/sdkMemoize.js') };
     }
+    // Match SyscoinJS's React Native require export without changing other Axios callers.
+    if (moduleName === 'axios' && context.originModulePath === path.join(sharedSourceRoot, 'utils/security/blacklistService.ts')) {
+      moduleName = 'axios/dist/browser/axios.cjs';
+    }
     if (moduleName === 'crypto' || moduleName === 'node:crypto') moduleName = 'react-native-quick-crypto';
     if (moduleName === 'buffer' || moduleName === 'node:buffer') moduleName = '@craftzdog/react-native-buffer';
     if (moduleName === 'stream' || moduleName === 'node:stream') moduleName = 'readable-stream';

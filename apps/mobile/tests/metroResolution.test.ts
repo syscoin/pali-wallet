@@ -57,6 +57,14 @@ test('nested non-renderer dependencies keep their own hierarchy, while shared mo
   assert.equal(dispatch(shared, './child', 'android').origin, shared);
   assert.equal(dispatch(nested, 'crypto', 'android').request, 'react-native-quick-crypto');
   assert.equal(dispatch(nested, 'crypto', 'web').request, 'crypto');
+  const feed = path.join(repository, 'source/utils/security/blacklistService.ts');
+  for (const platform of ['android', 'ios']) {
+    const { origin, request } = dispatch(feed, 'axios', platform);
+    assert.equal(origin, path.join(mobileRoot, 'package.json'));
+    assert.equal(createRequire(origin).resolve(request), appRequire.resolve('axios/dist/browser/axios.cjs'));
+    assert.equal(dispatch(shared, 'axios', platform).request, 'axios');
+  }
+  assert.equal(dispatch(feed, 'axios', 'web').request, 'axios');
 });
 
 test('Settings resolves the watch-only Guardian fallback on web and the HD screen on native', () => {
