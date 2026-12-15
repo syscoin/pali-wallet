@@ -14,6 +14,10 @@ Você mantém seu endereço na zkSYS e seu saldo. A proteção de pagamentos e a
 
 No modo **Normal**, basta a chave do titular para pagar. No modo **Protegido**, os pagamentos sempre exigem as duas chaves, mesmo sem espera. Se definir um prazo de espera, coloque o pagamento na fila. Ao fim da espera, você terá 7 dias para aprová-lo com as duas chaves.
 
+**Perdeu o celular que usava para aprovar pagamentos?** No modo Protegido, se você exige uma chave para recuperar a conta, seu guardião propõe duas chaves novas. Após a espera, a chave do titular em outro dispositivo permite concluir a recuperação no mesmo endereço. Sozinha, ela não permite pagar.
+
+[Compare as quatro opções sem conectar a carteira (em inglês)](https://docs.syscoin.org/tools/guardian.html)
+
 - **Nesta carteira** — Escolha uma chave separada desta conta ou outra conta local da Pali. Elas compartilham sua frase de recuperação.
 - **Com outra pessoa** — Mostre o QR code de pareamento. Na carteira Pali dela, a pessoa escolhe **Aprovar para outra conta** e lê o código. Em seguida, leia o cartão de aprovação que ela mostrar. Comparem o endereço e a chave nas duas telas. Depois, mostre o QR code de configuração e leia a confirmação da outra pessoa. Você precisará da ajuda dela para cada pagamento protegido.
 
@@ -23,12 +27,15 @@ Nos dois casos, a Pali exige uma nova assinatura SHRINCS sem estado com a chave 
 
 Escolha outra conta Pali de confiança ou leia o QR code do guardião. O guardião inicia a recuperação propondo novas chaves.
 
-| Modo | Quem pode concluir na Pali após a espera | Quem pode recusar de imediato |
+<div className="guardian-matrix">
+
+| Ação | Normal | Protegido |
 | --- | --- | --- |
-| Normal · Chave obrigatória | Titular | Titular |
-| Normal · Apenas o guardião | Guardião | Titular |
-| Protegido · Chave obrigatória | Qualquer uma das chaves de pagamento | As duas chaves |
-| Protegido · Apenas o guardião | Guardião | As duas chaves |
+| Concluir com chave obrigatória | Titular | Uma das duas chaves |
+| Concluir sem chave de pagamento | Guardião | Guardião |
+| Rejeitar | Titular | As duas chaves |
+
+</div>
 
 Com **Chave obrigatória**, perder todas as chaves de pagamento impede a recuperação. Com **Apenas o guardião**, o guardião pode assumir o controle sem sua aprovação. Depois da espera, qualquer pessoa pode enviar a mesma solicitação sem alterações antes do vencimento.
 
@@ -38,11 +45,15 @@ A solicitação permite continuar pagando e mantém os pagamentos na fila. No mo
 
 Primeiro passa o prazo de espera para pagamentos, se houver, e depois o de recuperação. Duas esperas de 48 horas somam 4 dias. Compare as chaves propostas com as da carteira de destino. Após a espera, conclua a recuperação antes do vencimento do prazo. As novas chaves serão instaladas e a fila será limpa. Se for preciso usar uma chave, **Aprovar e recuperar** faz as duas coisas em uma única transação. Depois da recuperação, a conta protegida mantém o guardião. Em uma conta normal, configure a recuperação novamente.
 
-Recusar a solicitação remove o guardião e encerra qualquer bloqueio. A recusa precisa entrar em vigor antes da conclusão da recuperação.
-
 No modo **Protegido**, o guardião pode bloquear os pagamentos em uma ação separada, uma única vez, por 7 dias. O bloqueio limpa a fila. Com as duas chaves, você pode substituir ou remover o guardião durante o bloqueio. O bloqueio não pode ser prorrogado. Para disponibilizá-lo novamente, autorize **Reativar bloqueio** com as duas chaves. A reativação cancela qualquer pedido de recuperação pendente.
 
+Se as duas ações começarem no dia 0 com os prazos padrão do modo Protegido, você pode concluir a recuperação do dia 4 até o início do dia 11. O bloqueio termina no dia 7. Se a recuperação começar três dias após o bloqueio, os períodos não se sobrepõem.
+
 O bloqueio de 7 dias e o pedido de recuperação têm prazos independentes. Ao fim do bloqueio, voltam a valer as regras de pagamento habituais. Se o pedido expirar, o guardião terá de fazer outro. Em ambos os casos, suas chaves permanecem as mesmas e o bloqueio não volta a ficar disponível automaticamente.
+
+Para trocar de guardião no modo Protegido, use as duas chaves e respeite a espera habitual. Com ambas, você pode recusar uma recuperação imediatamente. No modo Normal basta a chave do titular. Cancelar um pagamento não cancela a recuperação.
+
+Recusar a solicitação remove o guardião e encerra qualquer bloqueio. A recusa precisa entrar em vigor antes da conclusão da recuperação.
 
 ## Alertas do Guardian
 

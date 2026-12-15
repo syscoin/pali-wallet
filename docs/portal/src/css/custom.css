@@ -44,6 +44,36 @@
   white-space: nowrap;
 }
 
+.footer__link-item {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* Keep each recovery policy and its two permissions visible together. */
+.guardian-matrix table {
+  display: table;
+  table-layout: fixed;
+}
+
+.guardian-matrix table th:first-child {
+  width: 39%;
+}
+
+.guardian-matrix table th,
+.guardian-matrix table td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
+
+@media (max-width: 600px) {
+  .guardian-matrix table th,
+  .guardian-matrix table td {
+    font-size: 0.9rem;
+    padding: 0.6rem 0.38rem;
+  }
+}
+
 .pali-callout {
   border: 1px solid var(--ifm-color-emphasis-200);
   border-radius: 14px;
