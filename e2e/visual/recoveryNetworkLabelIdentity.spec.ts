@@ -291,7 +291,11 @@ const publicScope = (page: Page) =>
       ready:
         !state.vaultGlobal.isPostNetworkSwitchLoading &&
         !state.vaultGlobal.isSwitchingAccount &&
-        !state.vaultGlobal.loadingStates?.isLoadingBalances,
+        !state.vaultGlobal.loadingStates?.isLoadingBalances &&
+        // Leaving Ethereum cancels its background history scan. Wait for the
+        // final chain-ID check even when the balance read deliberately failed.
+        (state.vault.activeNetwork.chainId !== 1 ||
+          state.vaultGlobal.transactionHistoryStatus?.state === 'ready'),
       active: state.vault.activeAccount,
       savedActive: disk[key]?.activeAccount,
       slip44: state.vaultGlobal.activeSlip44,
@@ -807,7 +811,7 @@ for (const scenario of [
         // Switching networks can cancel a stale body after the offline RPC replied.
         const routedRpc = new WeakMap<
           Request,
-          { rpcMethods: string[]; responseStatus?: number }
+          { responseStatus?: number; rpcMethods: string[] }
         >();
         wallet.context.on('response', (response) => {
           const rpc = routedRpc.get(response.request());
@@ -1123,6 +1127,7 @@ for (const scenario of [
         await step(
           'healthy pointer switch proves first registered endpoint before failure',
           async () => {
+            await waitNetwork(stable.network);
             const { menu, matches } = await chooseHeader(scenario.labels[0]);
             await (scenario.labels[0] === scenario.labels[1]
               ? matches.nth(0)
