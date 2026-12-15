@@ -59,17 +59,25 @@ const object = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : invalid();
 
+const hasValue = (value: unknown) => value !== null && value !== undefined;
+
 /** Optional receipt display fields; present values must fit the native unit domain. */
 export function readEvmReceiptFeeUnits(
   value: unknown,
   chainId: string
 ): string | null {
   const receipt = object(value);
-  if (receipt.gasUsed === undefined || receipt.effectiveGasPrice === undefined)
+  // Frame prices can round down and prepaid fees use zkSYS. Some RPCs
+  // omit the receipt type but retain the Frame-specific fields.
+  if (
+    receipt.gasUsed === undefined ||
+    receipt.effectiveGasPrice === undefined ||
+    hasValue(receipt.frameFeePaid) ||
+    hasValue(receipt.frameFeeAsset) ||
+    hasValue(receipt.frameReceipts)
+  )
     return null;
   const type = receipt.type === undefined ? null : quantity(receipt.type);
-  // A Frame can pay from its zkSYS tank, and its effective price is
-  // rounded. Generic activity lacks the trusted deployment/asset context.
   if (type === BigInt(6)) return null;
   let fee = quantity(receipt.gasUsed) * quantity(receipt.effectiveGasPrice);
   const blobReceipt = type === BigInt(3);
@@ -151,7 +159,7 @@ export function readHistoricalEvmReceiptRoot(value: unknown, chainId: string) {
     normalizedQuantity(receipt.blockNumber) >= BigInt(4370000) ||
     (receipt.type !== undefined &&
       normalizedQuantity(receipt.type) !== BigInt(0)) ||
-    receipt.status != null
+    hasValue(receipt.status)
   )
     invalid();
   return hash(receipt.root);

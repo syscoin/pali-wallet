@@ -181,7 +181,9 @@ test('EIP-7708 preserves the outer transaction and separates native and token ev
     const mixed = await read(id, [{ ...native, address: `0x${emitter.slice(2).toUpperCase()}` }, log({ logIndex: '0x4' })]);
     assert.deepEqual(mixed?.events.map((event) => [event.contractAddress, event.logIndex, event.amountUnits]),
       [[null, '3', '100'], [TOKEN, '4', '43981']]);
-    assert.deepEqual((await read(id, [native], '0x6', true))?.events, direct?.events);
+    const untyped = await read(id, [native], '0x6', true);
+    assert.deepEqual(untyped?.events, direct?.events);
+    assert.equal(untyped?.feeUnits, null);
     assert.equal((await read(id, [native], '0x2'))?.events[0]?.contractAddress?.toLowerCase(), emitter);
     await assert.rejects(read(id, [native, log()]), { code: 'INVALID_RESPONSE' });
     await assert.rejects(read(id, [{ ...native, data: '0x01' }]), { code: 'INVALID_RESPONSE' });
@@ -596,6 +598,41 @@ test('Base details and retained observations include verified L1 fee without ext
     const observed = await f.reader.observe({ chainId: network.chainId, from: OWNER, to: OTHER, hash: HASH, nonce: '1' }, signal(), () => {}, network, 'owner');
     assert.equal(observed.status, 'mined');
     if (observed.status === 'mined') assert.equal(observed.feeUnits, total ?? undefined);
+  }
+});
+
+test('a known Frame cannot inherit a gas product from an incomplete or conflicting receipt', async () => {
+  const network = getNativeNetwork('zksys');
+  for (const [txType, receiptType, expected] of [
+    ['0x6', '0x2', null], [6, undefined, null], ['6', undefined, null],
+    ['0x2', undefined, '8'], [undefined, undefined, '8'],
+  ] as const) {
+    const f = fixture(call => call.method === 'eth_getTransactionByHash' ? tx({ type: txType }) :
+      call.method === 'eth_getTransactionReceipt' ? receipt({ type: receiptType, gasUsed: '0x4',
+        effectiveGasPrice: '0x2', frameFeePaid: null, frameFeeAsset: null }) : undefined, undefined, network);
+    const detail = await f.reader.read(HASH, OWNER, signal(), () => undefined, network);
+    assert.equal(detail?.status, 'confirmed');
+    assert.equal(detail?.feeUnits, expected);
+    assert.equal(f.calls.filter(call => call.method === 'eth_getTransactionReceipt').length, 1);
+  }
+});
+
+test('Frame fee metadata without a receipt type never falls back to a native gas product', async () => {
+  const network = getNativeNetwork('zksys');
+  for (const fields of [
+    { frameFeePaid: '0x9' },
+    { frameFeeAsset: { kind: 'prepaidZkSys', tank: TOKEN } },
+    { frameReceipts: [] },
+  ]) {
+    const f = fixture(call => call.method === 'eth_getTransactionReceipt'
+      ? receipt({ gasUsed: '0x4', effectiveGasPrice: '0x2', ...fields }) : undefined, undefined, network);
+    const detail = await f.reader.read(HASH, OWNER, signal(), () => undefined, network);
+    assert.equal(detail?.status, 'confirmed');
+    assert.equal(detail?.feeUnits, null);
+    const observed = await f.reader.observe({ chainId: network.chainId, from: OWNER,
+      to: OTHER, hash: HASH, nonce: '1' }, signal(), () => undefined, network, 'owner');
+    assert.equal(observed.status, 'mined');
+    if (observed.status === 'mined') assert.equal(observed.feeUnits, undefined);
   }
 });
 

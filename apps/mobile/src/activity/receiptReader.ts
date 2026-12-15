@@ -218,7 +218,10 @@ function readReceipt(
   if (status !== null && status !== 0n && status !== 1n) return fail('INVALID_RESPONSE');
   if (!Array.isArray(raw.logs) || raw.logs.length > MAX_LOGS)
     return fail('INVALID_RESPONSE');
-  const frame = isZkSysHistoryFrame({ chainId: Number(chainId), type: raw.type ?? transactionType });
+  const transactionFrame = isZkSysHistoryFrame({ chainId: Number(chainId), type: transactionType });
+  const frame = raw.type === undefined || raw.type === null
+    ? transactionFrame
+    : isZkSysHistoryFrame({ chainId: Number(chainId), type: raw.type });
   const events: ActivityTransferEvent[] = [];
   const indices = new Map<string, string>();
   for (const value of raw.logs) {
@@ -273,7 +276,7 @@ function readReceipt(
     BigInt(left.logIndex) < BigInt(right.logIndex) ? -1 : 1
   );
   let feeUnits: string | null = null;
-  try { feeUnits = readEvmReceiptFeeUnits(raw, chainId); }
+  try { feeUnits = transactionFrame ? null : readEvmReceiptFeeUnits(raw, chainId); }
   catch { return fail('INVALID_RESPONSE'); }
   const from = address(raw.from),
     to = raw.to === null ? null : address(raw.to);
