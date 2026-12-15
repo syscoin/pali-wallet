@@ -1,5 +1,6 @@
 import { ZeroAddress, ZeroHash, formatEther, getAddress, parseEther } from 'ethers';
-import { GuardianTokenShortfall, guardianErc20, guardianToken } from './guardianToken.mjs';
+import { guardianErc20, guardianToken } from './guardianToken.mjs';
+import { GuardianFundingShortfall } from './nativeFrameFunding.mjs';
 import { frozenQueue, guardianSession, guardianFee } from './guardianSession.mjs';
 import { guardianPending, guardianReleaseEnd } from './guardianFrame.mjs';
 import { guardianRescueScreens } from './guardianRescueScreens.mjs';
@@ -268,13 +269,13 @@ export async function createGuardianFlow(access, storage, transport) {
       }
     } catch (err) {
       check();
-      if (err instanceof InputError || (err instanceof GuardianTokenShortfall && screen.fields)) {
+      if (err instanceof InputError || (err instanceof GuardianFundingShortfall && screen.fields)) {
         const fields = screen.fields?.map(f => ({
           ...f, value: typeof c.values?.[f.id] === 'string' ? c.values[f.id].slice(0,128) : f.value,
         }));
         show(screen.title, { ...screen, fields, error: err.message });
-      } else if (err instanceof GuardianTokenShortfall) {
-        show('Check your zkSYS balance', { notice: err.message, back: backHome });
+      } else if (err instanceof GuardianFundingShortfall) {
+        show('Check your balance', { notice: err.message, back: backHome });
       } else if (err?.message === 'Choose a guardian with a spending delay shorter than the recovery window.') {
         show('Check the recovery window', { notice: err.message, back: backHome });
       } else if (err?.message === 'This recovery handoff is no longer available.' || err?.message === 'Recovery changed. Request a new code.') {
@@ -514,7 +515,7 @@ export async function createGuardianFlow(access, storage, transport) {
     let request, shortfall;
     try { request = await account.pending(); } catch (err) {
       check();
-      if (err instanceof GuardianTokenShortfall) shortfall = err.message;
+      if (err instanceof GuardianFundingShortfall) shortfall = err.message;
     }
     if (request?.summary) return request.summary.signingHash === g.queuedHash ? review(request) : home();
     if (request?.status === 'none' || request?.status === 'frozen') return home();

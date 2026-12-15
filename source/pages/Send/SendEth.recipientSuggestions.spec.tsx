@@ -25,6 +25,7 @@ import zh from 'assets/locales/zh.json';
 import { SendEth } from 'pages/Send/SendEth';
 import vaultReducer, {
   createAccount,
+  setAccountBalances,
   setAccountLabel,
   setAccountTransactions,
   setActiveNetwork,
@@ -628,12 +629,18 @@ it.each(locales)(
   }
 );
 
-it.each([SECOND, 'pay.eth'])('Guardian recipient %s', async (input) => {
-  const payment = {
-    asset: 'SYS',
-    recipient: SECOND,
-    amount: '0.123456789012345678',
-  };
+it.each([
+  [SECOND, '0.123456789012345678', 'typed'],
+  ['pay.eth', '0.123456789012345678', 'typed'],
+  [SECOND, '1', 'typed'],
+  [SECOND, '0.999999999999999999', 'edit'],
+  ['pay.eth', '1.000000000000000001', 'clear'],
+])('Guardian recipient %s at %s (%s)', async (input, amount, source) => {
+  mockState.vault = vaultReducer(
+    mockState.vault,
+    setAccountBalances({ ethereum: 1, syscoin: 0 })
+  );
+  const payment = { asset: 'SYS', recipient: SECOND, amount };
   const setup = (url: string) => {
     mockState.vault = {
       ...mockState.vault,
@@ -661,9 +668,16 @@ it.each([SECOND, 'pay.eth'])('Guardian recipient %s', async (input) => {
     await act(async () => {
       fireEvent.change(receiver(), { target: { value: input } });
     });
-    fireEvent.change(screen.getByPlaceholderText(en.send.amount), {
-      target: { value: payment.amount },
-    });
+    const field = screen.getByPlaceholderText(en.send.amount);
+    if (source !== 'typed') {
+      fireEvent.click(screen.getByRole('button', { name: en.send.max }));
+      expect(screen.queryByText(en.guardian.send)).toBeNull();
+      if (source === 'clear') {
+        fireEvent.change(field, { target: { value: '' } });
+        expect(screen.getByText(en.guardian.send)).toBeInTheDocument();
+      }
+    }
+    fireEvent.change(field, { target: { value: amount } });
     expect(mockGuardian).not.toHaveBeenCalled();
     const choice = screen.getByRole('button', { name: en.guardian.send });
     await waitFor(() => expect(choice).toBeEnabled());

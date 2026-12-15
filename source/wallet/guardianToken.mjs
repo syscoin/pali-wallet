@@ -17,5 +17,3 @@ export function decodeGuardianTransfer(data) {
     throw Error('Guardian requires an exact token transfer');
   return args;
 }
-
-export class GuardianTokenShortfall extends Error {}

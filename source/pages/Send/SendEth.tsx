@@ -319,7 +319,6 @@ const SendEthForm = ({
     initialDraft.formValues?.nftTokenId ??
     initialDraft.selectedNftTokenId ??
     null;
-  const initialIsMaxSend = initialDraft.isMaxSend === true;
 
   const [selectedAsset, setSelectedAsset] = useState<ITokenEthProps | null>(
     initialSelectedAsset
@@ -330,7 +329,12 @@ const SendEthForm = ({
   const [cachedFeeData, setCachedFeeData] = useState<any>(null);
   const [feeReadFailed, setFeeReadFailed] = useState(false);
   const [feeRetry, setFeeRetry] = useState(0);
-  const [isMaxSend, setIsMaxSend] = useState(initialIsMaxSend);
+  // Manual amounts near the EVM balance still classify as MAX for ordinary
+  // Send. Only the MAX button fills an amount specific to that account.
+  const [maxSource, setMaxSource] = useState<'button' | 'typed' | null>(
+    initialDraft.isMaxSend === true ? 'button' : null
+  );
+  const isMaxSend = maxSource !== null;
 
   // NFT-related state
   const [nftTokenIds, setNftTokenIds] = useState<
@@ -761,7 +765,7 @@ const SendEthForm = ({
       if (value === '-1') {
         setSelectedAsset(null);
         // Don't clear cached fee data - gas prices don't change based on asset
-        setIsMaxSend(false);
+        setMaxSource(null);
         return;
       }
 
@@ -778,7 +782,7 @@ const SendEthForm = ({
       if (getAsset) {
         setSelectedAsset(getAsset.isNft ? getAsset : { ...getAsset });
         // Don't clear cached fee data - gas prices don't change based on asset
-        setIsMaxSend(false);
+        setMaxSource(null);
 
         // If it's an NFT, handle based on token standard
         if (getAsset.isNft) {
@@ -1160,7 +1164,7 @@ const SendEthForm = ({
     }
 
     form.setFieldValue('amount', fullBalance);
-    setIsMaxSend(true);
+    setMaxSource('button');
 
     // Update the form values ref immediately
     formValuesRef.current = { ...formValuesRef.current, amount: fullBalance };
@@ -1473,6 +1477,7 @@ const SendEthForm = ({
       } as any);
   }, []);
 
+  const guardianSend = maxSource === 'button' ? undefined : onGuardian;
   const guardianAsset = !selectedAsset
     ? 'SYS'
     : !selectedAsset.isNft &&
@@ -1486,7 +1491,7 @@ const SendEthForm = ({
     ? 'zkSYS'
     : undefined;
   const openGuardian = async () => {
-    if (!onGuardian || !guardianAsset || isMaxSend || !isCurrentForm()) return;
+    if (!guardianSend || !guardianAsset || !isCurrentForm()) return;
     const revision = assetSelectionRevision.current;
     const { receiver, amount } = form.getFieldsValue();
     // The recipient checks still apply. MAX and affordability belong to the selected EVM account.
@@ -1506,7 +1511,7 @@ const SendEthForm = ({
       return;
     const recipient = receiver ? validatedRecipient(receiver) : '';
     if (recipient === null) return;
-    onGuardian({
+    guardianSend({
       asset: guardianAsset,
       recipient,
       amount: amount ?? '',
@@ -2155,19 +2160,17 @@ const SendEthForm = ({
                         : t('send.amount')
                     }
                     onChange={(e) => {
-                      const inputValue = e.target.value;
-
-                      if (!selectedAsset && inputValue) {
-                        // Check if the entered value equals the full balance
-                        const balanceEth = String(
-                          activeAccount?.balances?.ethereum || 0
-                        );
-
-                        setIsMaxSend(isNativeMaxAmount(inputValue, balanceEth));
-                      } else {
-                        // For tokens or empty input, clear MAX flag
-                        setIsMaxSend(false);
-                      }
+                      const value = e.target.value;
+                      const balance = String(
+                        activeAccount?.balances?.ethereum || 0
+                      );
+                      setMaxSource(
+                        !selectedAsset &&
+                          value &&
+                          isNativeMaxAmount(value, balance)
+                          ? 'typed'
+                          : null
+                      );
                     }}
                     onBlur={() => {
                       // Keep invalid input visible for correction, rather than
@@ -2379,7 +2382,7 @@ const SendEthForm = ({
             </div>
           )}
 
-        {onGuardian && guardianAsset && !isMaxSend && !isHardwareAccount && (
+        {guardianSend && guardianAsset && !isHardwareAccount && (
           <Button
             type="button"
             variant="secondary"

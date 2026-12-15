@@ -52,6 +52,9 @@ the pending digest or release the exact call once ready. The request expires
 exactly seven days after readiness. L2 inclusion timestamps govern. The
 current policy also applies to weakening protection.
 
+For delayed payments, open **Review queued request** on the owner device.
+If the waiting screen is open when the delay ends, choose **Check again**.
+
 For local payments choose **Sign as owner → Review as approver → Sign and send**.
 After a lock, reopen Guardian and choose **Continue approval**. The enrolled
 account supplies its own approval key. No QR scan is needed.

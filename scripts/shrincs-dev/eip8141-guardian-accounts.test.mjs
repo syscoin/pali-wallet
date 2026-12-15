@@ -407,6 +407,42 @@ for (const compact of [false, true]) {
   });
 }
 
+for (const delay of [0n, 60n]) {
+  test('Guardian keeps the SYS draft on a funding shortfall, delay=' + delay, async t => {
+    const local = await session(t);
+    const phrase = Mnemonic.fromEntropy(bytes(0, 16)).phrase;
+    const access = await guardianHdAccess({
+      phrase, index: 0, crypto, run: local.host.run, current() {},
+      accounts: [{ index: 0, address: HDNodeWallet.fromPhrase(phrase).address }],
+    });
+    const { request, s } = await onChain(access, delay ? access.accounts.get('primary') : undefined, delay);
+    s.balance = '0x0';
+    const flow = await createGuardianFlow(access, local.journal, { request, genesis });
+    t.after(flow.close);
+    const payment = { recipient: bytes(8, 20), amount: formatEther(42n) };
+    const draft = await flow.act({ op: 'compose', rev: flow.view().rev, asset: 'SYS', recipient: bytes(7, 20), amount: '1' });
+    const index = draft.actions.findIndex(a => a.label === 'Review payment');
+    const review = values => flow.act({ op: 'action', rev: flow.view().rev, index, values });
+    const records = new Map(local.records);
+    async function reject(message) {
+      const short = await review(payment);
+      assert.match(short.error, message);
+      assert.equal(short.title, 'Send SYS');
+      assert.equal(short.subtitle, 'From zkSYS Frame ' + access.primary.address);
+      assert.deepEqual(short.fields.map(f => f.value), Object.values(payment));
+      assert.deepEqual(local.records, records);
+    }
+    if (!delay) await reject(/SYS for this amount/);
+    s.balance = toQuantity(42n);
+    await reject(/SYS.*maximum fee/);
+    s.balance = toQuantity(8_000_000_000n + 41n);
+    const corrected = await review({ ...payment, amount: formatEther(41n) });
+    assert.equal(corrected.title, delay ? 'Queue · Send' : 'Send');
+    assert.equal(corrected.rows.find(r => r.label === 'Amount').value, formatEther(41n) + ' SYS');
+    assert.deepEqual([local.signatures(), s.sends, s.tokenReads], [0, 0, 0]);
+  });
+}
+
 test('Guardian checks spendable zkSYS when queueing, releasing and approving', async t => {
   const local = await session(t);
   const phrase = Mnemonic.fromEntropy(bytes(0, 16)).phrase;
@@ -444,11 +480,14 @@ test('Guardian checks spendable zkSYS when queueing, releasing and approving', a
   assert.match(short.notice, /spendable zkSYS/);
   assert.deepEqual(short.actions.map(a => a.label), ['Check again', 'Cancel request']);
   s.liquid = 42n;
+  s.balance = '0x0';
+  assert.match((await click('Check again')).notice, /SYS.*maximum fee/);
+  s.balance = toQuantity(8_000_000_000n);
   const release = await click('Check again');
   assert.equal(release.rows.find(r => r.label === 'Transaction digest').value, s.queuedHash);
   s.liquid = 41n;
   assert.match((await click('Sign as owner')).notice, /spendable zkSYS/);
-  assert.deepEqual([local.signatures(), s.sends, s.tokenReads], [1, 1, 6]);
+  assert.deepEqual([local.signatures(), s.sends, s.tokenReads], [1, 1, 7]);
 });
 
 for (const separate of [false, true]) {

@@ -1,11 +1,12 @@
 import { Interface, getAddress, hexlify, keccak256 } from 'ethers';
 
 import {
-  GuardianTokenShortfall,
   decodeGuardianTransfer,
   guardianErc20,
   guardianToken,
 } from './guardianToken.mjs';
+
+export class GuardianFundingShortfall extends Error {}
 
 const tankInterface = new Interface([
   'function creditOf(address) view returns (uint256)',
@@ -73,7 +74,7 @@ export async function checkFrameTokenBalance(request, payer, action, at) {
     at,
   ]);
   if (BigInt(hashWord(raw, 'zkSYS balance')) < amount)
-    throw new GuardianTokenShortfall(
+    throw new GuardianFundingShortfall(
       'Not enough spendable zkSYS. Prepaid credit covers fees only.'
     );
 }
@@ -117,15 +118,15 @@ export function quoteFrameFunding(
   maxGas
 ) {
   if (balance < nativeValue)
-    throw new Error('Native SYS balance does not cover the call value');
+    throw new GuardianFundingShortfall('Not enough SYS for this amount.');
   if (
     balance - nativeValue < maxFee &&
     (tankCredit === null || tankCredit < maxFee)
   )
-    throw new Error(
+    throw new GuardianFundingShortfall(
       tankCredit === null
-        ? 'Native SYS balance does not cover the call value and total fee cap'
-        : 'Neither the zkSYS gas tank nor the SYS balance covers the full fee cap'
+        ? 'Not enough SYS for the maximum fee.'
+        : 'Neither your available SYS nor prepaid zkSYS credit covers the maximum fee.'
     );
   if (tankCredit === null) return { expectedFeeAsset: 'SYS' };
   if (

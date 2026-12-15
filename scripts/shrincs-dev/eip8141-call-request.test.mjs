@@ -22,6 +22,7 @@ import {
   privateReceiptJournal,
 } from '../../source/wallet/privateReceiptJournal.ts';
 import { normalizeNativeFrameCall } from '../../source/wallet/nativeFrameCallRequest.mjs';
+import { GuardianFundingShortfall } from '../../source/wallet/nativeFrameFunding.mjs';
 
 import {
   decodeFrameTransaction,
@@ -386,11 +387,10 @@ test('wrong permissions, stale funding and expired requests never reserve a sign
 
   const approved = await review();
   state.balance = '0x15';
-  await assert.rejects(
-    approved.prepared.authorize(() => true),
-    /does not cover/
-  );
-  await assert.rejects(review(), /does not cover/);
+  const feeShortfall = (err) =>
+    err instanceof GuardianFundingShortfall && /maximum fee/.test(err.message);
+  await assert.rejects(approved.prepared.authorize(() => true), feeShortfall);
+  await assert.rejects(review(), feeShortfall);
   state.balance = '0x00';
   await assert.rejects(review(), /fee or balance quantity/);
   state.balance = '0x16';

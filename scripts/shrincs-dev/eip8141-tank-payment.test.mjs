@@ -329,7 +329,7 @@ test('tank affordability never spends native value or silently replaces the revi
   const { client, review, state } = await fixture();
   await assert.rejects(
     client.prepare({ ...review, action: { ...review.action, value: 1n } }),
-    /does not cover the call value/
+    /Not enough SYS for this amount/
   );
   state.credit = reviewedFeeCap - 1n;
   await assert.rejects(client.prepare(review), /Neither/);

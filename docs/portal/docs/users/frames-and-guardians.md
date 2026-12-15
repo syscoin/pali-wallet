@@ -21,12 +21,16 @@ Confirming the settings with the approval key costs no network fee. If you enter
 
 ### Approve in the same wallet
 
+If the payment has a delay, first open **Review queued request** on the owner account. Choose **Check again** if the waiting screen is still open when the delay ends.
+
 Choose **Sign as owner → Review as approver**. Check the amount, recipient and fee again, then choose **Sign and send**. Pali uses the second key you selected during setup. There is no QR scan. If you lock Pali between signatures, reopen Guardian and choose **Continue approval**.
+
+If you paired by QR but the enrolled key is also in this wallet, choose **Spending protection → Choose approval key** and select the matching local account. This changes where you approve. Your enrolled key stays the same.
 
 ### Pay from a computer and approve on a phone
 
 1. On your computer, choose **Send → Send from Guardian** for SYS or zkSYS. Check the sending account, recipient, amount and fee. If a delay applies, choose **Sign and queue** and wait. Queuing does not pay the recipient.
-2. When ready, choose **Sign as owner → Show request QR**.
+2. For a queued payment, open **Review queued request** on your computer. If the waiting screen is still open, choose **Check again**. Once ready, choose **Sign as owner → Show request QR**.
 3. On your phone, open **Approve for another account → Continue with saved owner**. Choose **Scan request** for both immediate and queued payments. Keep the animated QR in view until the review opens. Check the details and choose **Sign and send**. You can tap the paired accounts to see both full addresses. The phone submits the payment. Check **Recent transaction** on the computer. There is no return scan.
 
 ## Recovery options

@@ -22,7 +22,7 @@ import {
 import { createBalanceReader } from '../src/platformRpc.ts';
 import { ActivityExplorerReader } from '../src/activity/explorerReader.ts';
 import { createActivityScope } from '../src/activity/types.ts';
-import { isCustomUtxoNetworkId } from '../src/core/utxoNetworks.ts';
+import { getUtxoNetwork, hasUtxoEndpointOverride } from '../src/core/utxoNetworks.ts';
 import { bindRegtestShrincsPublicKey } from '../../../source/wallet/p2mrPaymentSigner.ts';
 import { createOwnedUtxoBlockbookRead } from '../../../source/wallet/utxoBlockbookReads.ts';
 import { p2mrPaymentNetwork } from '../../../source/utils/syscoinPsbtReview.ts';
@@ -475,11 +475,12 @@ test('native factory explicitly wires one owned transport to all network consume
       },
     },
     '../core/utxoBalanceReader.ts': {
-      createUtxoBalanceReader() {
-        assert.fail('unexpected UTXO balance read');
+      createUtxoBalanceReader({ fetch }: { fetch: WalletHttpFetch }) {
+        assert.equal(fetch, fetcher);
+        return { readAccount: async (...args: unknown[]) => args };
       },
     },
-    '../core/utxoNetworks.ts': { isCustomUtxoNetworkId },
+    '../core/utxoNetworks.ts': { hasUtxoEndpointOverride },
     '../../../../source/wallet/p2mrPaymentSigner.ts': { bindRegtestShrincsPublicKey },
     '../../../../source/wallet/utxoBlockbookReads.ts': { createOwnedUtxoBlockbookRead },
     '../../../../source/utils/syscoinPsbtReview.ts': { p2mrPaymentNetwork },
@@ -510,7 +511,8 @@ test('native factory explicitly wires one owned transport to all network consume
   assert.equal(captures.connections![0][0].preparePlatform, prepareWalletConnectRuntime);
   assert.equal(bundle.balanceReader.readBalance, balance.readBalance);
   assert.equal(typeof bundle.balanceReader.readUtxoBalance, 'function');
-  assert.equal(typeof captures.factory![0].readUtxoAccount, 'function');
+  const accountRead = [getUtxoNetwork('syscoin'), 'fixture-xpub', new AbortController().signal, () => {}] as const;
+  assert.deepEqual(await captures.factory![0].readUtxoAccount(...accountRead), accountRead);
   assert.equal(typeof captures.factory![0].compactPaymentStore?.update, 'function');
   assert.equal(captures.factory![0].guardianSlotStore, undefined);
   assert(fillSlhRandom);
