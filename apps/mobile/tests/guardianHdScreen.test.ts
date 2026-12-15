@@ -55,6 +55,20 @@ function fixture(ready = true, payment?: { asset: 'SYS' | 'zkSYS'; recipient: st
   };
 }
 
+test('the web Guardian fallback only passes Back to the native-only notice', () => {
+  const f = screenFixture(new URL('../src/screens/NativeGuardianHd.web.tsx', import.meta.url), 'NativeGuardianHd', {
+    './NativeWallet.web': { NativeWalletScreen: 'NativeWalletScreen' },
+  });
+  try {
+    let exits = 0;
+    const notice = f.render({ open: assert.fail, onBack() { exits++; } });
+    assert.equal(notice.type, 'NativeWalletScreen');
+    assert.equal(notice.props.open, undefined);
+    notice.props.onExit();
+    assert.equal(exits, 1);
+  } finally { f.close(); }
+});
+
 test('an unpinned deployment offers Back without an authentication prompt', () => {
   const { f, props, counts } = fixture(false);
   try {

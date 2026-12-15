@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, URL as NodeURL } from 'node:url';
@@ -56,6 +56,23 @@ test('nested non-renderer dependencies keep their own hierarchy, while shared mo
   assert.equal(dispatch(shared, './child', 'android').origin, shared);
   assert.equal(dispatch(nested, 'crypto', 'android').request, 'react-native-quick-crypto');
   assert.equal(dispatch(nested, 'crypto', 'web').request, 'crypto');
+});
+
+test('Settings resolves the watch-only Guardian fallback on web and the HD screen on native', () => {
+  const { resolve: metroResolve } = appRequire('@expo/metro/metro-resolver');
+  const { sourceExts, resolveRequest } = appRequire('./metro.config.js').resolver;
+  const screens = path.join(mobileRoot, 'src/screens');
+  for (const platform of ['web', 'ios', 'android']) {
+    const target = metroResolve({
+      originModulePath: path.join(screens, 'RealSettings.tsx'),
+      resolveRequest, sourceExts, preferNativePlatform: platform !== 'web',
+      getPackageForModule: () => null,
+      fileSystemLookup: (file: string) => statSync(file, { throwIfNoEntry: false })?.isFile()
+        ? { exists: true, type: 'f', realPath: file } : { exists: false },
+    }, './NativeGuardianHd', platform);
+    const entry = platform === 'web' ? 'NativeGuardianHd.web.tsx' : 'NativeGuardianHd.tsx';
+    assert.equal(target.filePath, path.join(screens, entry), platform);
+  }
 });
 
 test('web preview keeps P2MR reads without shipping the native custody worker', () => {
