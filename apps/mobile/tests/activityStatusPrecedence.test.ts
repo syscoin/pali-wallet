@@ -6,7 +6,7 @@ import { formatBaseUnits } from '../src/core/amounts.ts';
 import * as evmHistory from '../../../source/shared/evmHistory.ts';
 import { formatTokenUnits } from '../../../source/shared/erc20.ts';
 import { compactActivityAmountLabel } from '../src/activity/activityAmountLabel.ts';
-import { activityRowDirection, singleNativeTransfer } from '../src/activity/activityFiltering.ts';
+import { activityRowDirection, frameTokenSide, singleNativeTransfer } from '../src/activity/activityFiltering.ts';
 import { activityRowTimestamp } from '../src/activity/nativeActivity.ts';
 
 function presentationFixture() {
@@ -31,7 +31,7 @@ function presentationFixture() {
       './ActivityListRow': {
         activityDate: () => ({ label: 'Today', time: '' }),
       },
-      '../activity/activityFiltering': { activityRowDirection, singleNativeTransfer },
+      '../activity/activityFiltering': { activityRowDirection, frameTokenSide, singleNativeTransfer },
       '../activity/nativeActivity': { activityRowTimestamp },
       './TransactionDetailLayout': {},
       'expo-clipboard': {},

@@ -15,7 +15,7 @@ import { ActivityExplorerReader } from '../src/activity/explorerReader.ts';
 import { activityAssetIcon } from '../src/activity/assetIcon.ts';
 import { getEvmTransactionDisplayInfo, type EvmDisplayTokenMetadata } from '../../../source/shared/evmTransactionDisplay.ts';
 import * as evmHistory from '../../../source/shared/evmHistory.ts';
-import { activityRowDirection, matchesActivityView, singleNativeTransfer, zeroOnlyActivity } from '../src/activity/activityFiltering.ts';
+import { activityRowDirection, frameTokenSide, matchesActivityView, singleNativeTransfer, zeroOnlyActivity } from '../src/activity/activityFiltering.ts';
 import { observeEvmTransaction } from '../../../source/shared/evmTransactionObservation.ts';
 
 type Element = { type: any; props: Record<string, any>; children: unknown[] };
@@ -154,7 +154,7 @@ function fixture(initialHash?: string, held = false, props: Record<string, unkno
     '../../../../source/shared/erc20': { formatTokenUnits: () => '0' },
     '../../../../source/shared/evmHistory': evmHistory,
     '../activity/activityFiltering': {
-      activityRowDirection, matchesActivityView, singleNativeTransfer, zeroOnlyActivity,
+      activityRowDirection, frameTokenSide, matchesActivityView, singleNativeTransfer, zeroOnlyActivity,
     },
   };
   const module = {
@@ -303,6 +303,40 @@ test('native-to-token swaps retain the displayed ETH debit and Received filterin
     } finally { f.dispose(); }
   }
 });
+test('a mixed Frame appears once under both filters before opening, with the native sign intact', async () => {
+  const owner = '0x' + '22'.repeat(20), peer = '0x' + '33'.repeat(20);
+  for (const sent of [false, true]) {
+    const [from, to] = sent ? [owner, peer] : [peer, owner];
+    const body = { hash, from: '0x' + '44'.repeat(20), to: '', value: '0', type: '6',
+      blockHash: '0x' + 'aa'.repeat(32), blockNumber: '4', nonce: '0', timeStamp: '1700000004',
+      txreceipt_status: '1', isError: '0', nativeTransfers: [{ from, to, value: '1250000000000000000', logIndex: '19' }] };
+    const token = { ...body, type: undefined, nativeTransfers: undefined, from: to, to: from,
+      contractAddress: '0x' + '55'.repeat(20), tokenSymbol: 'TKN', tokenDecimal: '3', value: '1234' };
+    const { controller, requests } = await indexedHistory(body, token, [], 'zksys');
+    const f = fixture(undefined, false, { controller, externallyConnected: true });
+    try {
+      const row = controller.getSnapshot().rows[0]!;
+      const title = sent ? 'Sent SYS · Received Token' : 'Received SYS · Sent Token';
+      for (const filter of ['sent', 'received', 'all'] as const) {
+        await controller.setView({ filter });
+        const list = all(f.render()).find(node => node.type === 'FlatList')!;
+        assert.equal(list.props.data.length, 1);
+        const preview = list.props.renderItem({ item: row, index: 0 }).props;
+        assert.equal(preview.amount, sent ? '-1.25 SYS' : '+1.25 SYS');
+        assert.equal(preview.title, title);
+        assert(preview.label.startsWith(title));
+      }
+      assert.equal(requests.length, 3);
+      const view = { ...DEFAULT_ACTIVITY_VIEW, filter: sent ? 'received' as const : 'sent' as const };
+      assert(matchesActivityView(row, owner, view, 'exclude'));
+      for (const other of [{ ...token, from, to }, { ...token, blockHash: hash }, { ...token, value: '0' }]) {
+        const alternate = await indexedHistory(body, other, [], 'zksys');
+        assert(!matchesActivityView(alternate.controller.getSnapshot().rows[0]!, owner, view, 'include'));
+      }
+    } finally { f.dispose(); }
+  }
+});
+
 test('an already loaded indexed transaction opens without waiting for saved inventory', async () => {
   const owner = '0x' + '22'.repeat(20);
   const scope = createActivityScope('a'.repeat(64), 'hd:60:0', owner, 'ethereum');

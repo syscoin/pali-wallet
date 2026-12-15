@@ -92,6 +92,7 @@ export type IndexedActivityTransaction = EvmDisplayTransaction &
     to: string | null;
     type?: number;
     tokenRecipient?: string;
+    tokenSender?: string;
     timestamp: number;
     confirmations: number;
     blockNumber?: number;

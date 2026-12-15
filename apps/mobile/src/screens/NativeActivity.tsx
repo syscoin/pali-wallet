@@ -25,7 +25,7 @@ import { formatBaseUnits } from '../core/amounts';
 import { formatTokenUnits } from '../../../../source/shared/erc20';
 import { EVM_TRANSACTION_HISTORY_SOURCE, isZkSysHistoryFrame } from '../../../../source/shared/evmHistory';
 import type { SmartAccountCancellationRequest } from '../../../../source/wallet/smartAccountCancellation';
-import { activityRowDirection as direction, matchesActivityView, singleNativeTransfer, zeroOnlyActivity as zeroOnly } from '../activity/activityFiltering';
+import { activityRowDirection as direction, frameTokenSide, matchesActivityView, singleNativeTransfer, zeroOnlyActivity as zeroOnly } from '../activity/activityFiltering';
 import { compactActivityAmountLabel } from '../activity/activityAmountLabel';
 import { ActivityListRow, activityDate } from './ActivityListRow';
 import { activityAssetIcon } from '../activity/assetIcon';
@@ -208,7 +208,10 @@ export function nativeActivityRowPresentation(row: ActivityRow, context: {
   const tag = statusTag(row);
   const numeric = !!rowMonetaryAmount(row), state = statusLabels[tag]();
   const date = rowDate(row);
-  const movement = movementLabel(row, flow);
+  const tokenSide = frameTokenSide(row, context.accountAddress, flow);
+  const movement = tokenSide
+    ? `${movementLabel(row, flow)} ${context.nativeSymbol} · ${tokenSide === 'sent' ? t('send.sent') : t('send.received')} ${t('tokens.genericToken')}`
+    : movementLabel(row, flow);
   const title = !numeric ? fullAmount : movement;
   const statusSummary = `${state}${!row.authorizationOnly && row.unavailable && tag !== 'unavailable' ? ` · ${t('mobile.activityViews.nativeActivity.detailsUnavailable')}` : ''}`;
   return {
