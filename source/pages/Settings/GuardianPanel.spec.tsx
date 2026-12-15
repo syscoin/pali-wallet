@@ -104,7 +104,7 @@ test('keeps the review visible and groups only secondary verification data', () 
   const values = ['1.000000000000000001 SYS', recipient, commitment];
   const rows = [
     { label: 'Amount', value: values[0], emphasis: true },
-    { label: 'Recipient', value: recipient, emphasis: true },
+    { label: 'Recipient', value: recipient, emphasis: true, technical: true },
     { label: 'Confirm this key', value: commitment },
     { label: 'Digest', value: '0x' + 'b1'.repeat(32), technical: true },
     { label: 'Proof ID', value: '0x' + 'ab'.repeat(32), technical: true },

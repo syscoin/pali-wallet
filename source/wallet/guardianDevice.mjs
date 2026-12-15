@@ -1,5 +1,4 @@
 import {
-  Interface,
   ZeroHash,
   concat,
   formatUnits,
@@ -8,6 +7,7 @@ import {
   isHexString,
   randomBytes,
 } from 'ethers';
+import { decodeGuardianTransfer } from './guardianToken.mjs';
 import { guardianProfileFor } from './eip8141PrivateRpc.mjs';
 import { enrollmentChallenge, verifyEnrollmentProof } from './guardianEnrollmentProof.mjs';
 import { guardianProposal, recoveryFor } from './guardianRecovery.mjs';
@@ -20,7 +20,6 @@ export function guardianScopeFor(client, scope, signing = false) {
   return auth?.client === client && (!signing || auth.signing);
 }
 
-const transfer = new Interface(['function transfer(address,uint256)']);
 const json = (value) =>
   JSON.stringify(value, (_, item) => (typeof item === 'bigint' ? item.toString() : item));
 const freeze = (value) => {
@@ -162,9 +161,7 @@ function describe(review, details, token, recovery) {
       !token.symbol
     )
       throw Error('Guardian requires a recognized transfer');
-    const [recipient, amount] = transfer.decodeFunctionData('transfer', a.data);
-    if (transfer.encodeFunctionData('transfer', [recipient, amount]) !== a.data)
-      throw Error('Guardian requires an exact token transfer');
+    const [recipient, amount] = decodeGuardianTransfer(a.data);
     return {
       ...terms,
       recipient,

@@ -1,8 +1,9 @@
-import { ZeroAddress, ZeroHash, getAddress, id } from 'ethers';
+import { ZeroAddress, ZeroHash, dataSlice, getAddress, id, isHexString, keccak256, toBeHex, toQuantity } from 'ethers';
 import { ownerCommitment } from '../../scripts/shrincs-dev/payment-frame.mjs';
 import { pairPrivateGuardianFrameRpc, recoverSignedFrame } from './eip8141PrivateRpc.mjs';
 import { guardianToken } from './guardianToken.mjs';
 import { guardianDeployment } from './guardianDeployment.mjs';
+import { guardianRecoveryProfile } from './guardianModule.mjs';
 import {
   acceptanceDigest, acceptancePacket, contactKey, contactState, guardianInvite, inviteGuardian, verifyAcceptance,
 } from './guardianAcceptance.mjs';
@@ -15,6 +16,53 @@ import { pairGuardianRecovery, recoveryFor } from './guardianRecovery.mjs';
 import { packGuardian, unpackGuardian } from './guardianCustody.mjs';
 
 export { guardianToken };
+
+const activity = 'GuardianActivity(uint8,bytes32,uint256)';
+const matching = (receipt, address, event, key) => receipt.logs?.filter(log =>
+  !log.removed && log.transactionHash === receipt.transactionHash && log.blockHash === receipt.blockHash &&
+  getAddress(log.address) === address && Array.isArray(log.topics) && log.topics.length === 3 &&
+  log.topics[0] === id(event) && log.topics[1] === toBeHex(key, 32)) ?? [];
+
+// freeze(epoch) clears the queue at inclusion. The reviewed queue can change in flight.
+export function frozenQueue(receipt, account) {
+  const logs = matching(receipt, account, activity, 5);
+  if (logs.length !== 1) return;
+  const { topics, data } = logs[0];
+  if (isHexString(topics[2], 32) && isHexString(data, 32) && BigInt(data) > 0n) return topics[2];
+}
+
+async function handoffEffect(request, { review, summary }, { receipt, intent, guardian }) {
+  const { sender, action, signingHash } = review;
+  const call = intent.actions[0];
+  if (call?.authorization !== 'dual' || call.to !== action.target ||
+      call.data !== action.data || BigInt(call.value) !== action.value) return false;
+  if (receipt.status === '0x0') return true;
+  // The approval event is emitted before the application frame. Require the
+  // successful action as well, including the actual token transfer if relevant.
+  const emitted = (address, event, a, b, data) => matching(receipt, address, event, a).some(log =>
+    log.topics[2] === b && (data === undefined ? BigInt(log.data) > 0n : log.data === data));
+  const cancel = action.kind === 'cancelProtected', retire = action.kind === 'decideRecovery';
+  if (guardian.queuedHash !== ZeroHash || guardian.readyAt ||
+      !emitted(sender, activity, cancel ? 4 : retire ? 9 : 3,
+        cancel ? action.queuedHash : retire ? action.proposal : signingHash,
+        retire ? toBeHex(action.epoch, 32) : ZeroHash)) return false;
+  if (action.kind === 'setGuardianPolicy')
+    return ['recovery', 'requireSpendingKey', 'delay', 'maxSingleFee'].every(k => action[k] === guardian[k]);
+  const { recoveryAction: op, recoveryAccount: account, proposal } = summary;
+  if (op === 'freeze') return frozenQueue(receipt, account) !== undefined;
+  if (op === 'vote') return emitted(account, activity, 6, proposal);
+  if (op === 'execute') return emitted(account, activity, 8, proposal, ZeroHash);
+  if (op === 'deploy' || op === 'deployReplacement') {
+    const { recovery, recoveryHash } = guardianRecoveryProfile({
+      account, guardian: summary.recoveryGuardian, delay: BigInt(summary.recoveryDelay), window: BigInt(summary.recoveryWindow),
+    });
+    return recovery === summary.recoveryModule && keccak256(await request('eth_getCode', [
+      recovery, { blockHash: receipt.blockHash, requireCanonical: true },
+    ])) === recoveryHash;
+  }
+  return action.target !== guardianToken.address || action.data === '0x' ||
+    emitted(action.target, 'Transfer(address,address,uint256)', sender, dataSlice(action.data, 4, 36), dataSlice(action.data, 36));
+}
 
 const chainId = guardianDeployment.chainId;
 const guardianActions = ['deployReplacement', 'freeze', 'vote', 'execute'];
@@ -119,11 +167,23 @@ export async function guardianSession(host, expectedGenesisHash, current) {
     const roles = state.guardian.approvalCommitment === ZeroHash ? ['owner'] : ['owner', 'approver'];
     const proofs = [];
     let step;
-    function makeStep(name) {
+    function makeStep(name, selected) {
       const job = { address: guardian, genesis, state, index: null, invite, key: contactKey(state, name) };
-      const local = name === 'owner' ? holder : people.find(p => p.id === localApprover);
+      const local = name === 'owner' ? holder : selected ?? people.find(p => p.id === localApprover);
       const current = Object.freeze({
-        guardian, role: name, local: local?.label,
+        guardian, role: name, local: local?.label, approvalAccount: selected?.address,
+        // Another HD account has its own vault. Check the chosen key without changing either account.
+        choices: !local && holder && name === 'approver' ? people.map(person => ({
+          label: person.label, address: person.address,
+          async select() {
+            const opening = await accounts.get(person.id).guardianOpening(name, job.key.generation, job.key.rotation);
+            check();
+            if (step !== current) throw Error('Check the guardian invitation and account again.');
+            try { acceptanceDigest(job, opening); } catch { return false; }
+            step = makeStep(name, person);
+            return true;
+          },
+        })) : undefined,
         share: () => encodeGuardianQr(context, 'invite', invite),
         scan: done => createGuardianQrReader(context, 'accept', done),
         async confirm(response) {
@@ -290,6 +350,13 @@ export async function guardianSession(host, expectedGenesisHash, current) {
       return { device, accept(summary) { approved = summary; } };
     }
     const entry = (tag, nonce) => tag + '/' + address + '/' + nonce;
+    const reference = (id, review) => ({
+      genesis, id, frame: {
+        signingHash: review.signingHash, sender: address, nonce: review.nonce, rotation: review.rotation,
+        currentOwner: review.currentOwner, successor: review.nextOwner,
+        maxFee: review.maxFee, deployment: review.factory !== null,
+      },
+    });
     async function review(plan, name, permission, { supplied, prior, imported, actor = client, approverAddress } = {}) {
       const selected = signer(name, actor);
       const { device } = selected;
@@ -318,9 +385,8 @@ export async function guardianSession(host, expectedGenesisHash, current) {
       const context = { client: actor, current: active, device, prepared, recoveryAction: permission };
       const delayed = approval.guardian.queuedHash === signingHash;
       const kind = delayed ? 'request' : 'plan';
-      const share = () => encodeGuardianQr(context, kind,
-        delayed ? guardianReleaseRecord(prepared) : prepared.plan);
-      const scanGrant = (done) => createGuardianQrReader(context, 'grant', done);
+      const share = grant => encodeGuardianQr(context, kind,
+        delayed ? guardianReleaseRecord(prepared) : prepared.plan, grant);
 
       const acceptance = !prior && name === 'owner' && !summary.release &&
         ['enable', 'replace'].includes(summary.recoveryAction) &&
@@ -342,14 +408,9 @@ export async function guardianSession(host, expectedGenesisHash, current) {
           return partial(saved);
         }
         const tx = await prepared.broadcast(signed, async record => {
-          const frame = {
-            signingHash, sender: address, nonce, rotation: approval.rotation,
-            currentOwner: approval.currentOwner, successor: approval.nextOwner,
-            maxFee: approval.maxFee, deployment: approval.factory !== null,
-          };
           // The first role can belong to another device. Each device durably
           // consumes its own leaf before signing. This record cannot reissue it.
-          const ref = { genesis, id: record.id, frame };
+          const ref = reference(record.id, approval);
           recoverSignedFrame(ref, record.raw, genesis, chainId);
           await save(entry('signed', ref.id), {
             ref, raw: record.raw, review: approval, summary,
@@ -368,8 +429,13 @@ export async function guardianSession(host, expectedGenesisHash, current) {
       function partial(saved) {
         const { grant } = saved;
         return {
-          share, kind, summary,
-          showGrant: () => encodeGuardianQr(context, 'grant', grant),
+          // A guardian acting for another account uses its own approval device.
+          kind, summary, paired: approver === 'paired',
+          async share() {
+            // Only the second device can know the final transaction ID.
+            await save('receipt/' + address, { review: approval, summary, ownerProof: keccak256(grant.signature) });
+            return share(grant);
+          },
           async second() {
             const next = await review(prepared.plan, 'approver', permission, { prior: saved, actor });
             return { ...next, grant };
@@ -392,7 +458,7 @@ export async function guardianSession(host, expectedGenesisHash, current) {
           },
         };
       }
-      return { summary, status: prepared.status, authorize, share, scanGrant, kind, enrollment,
+      return { summary, status: prepared.status, authorize, share: () => share(), kind, enrollment,
         get acceptance() { return acceptance?.step; } };
     }
     async function prepare(input, permission) {
@@ -420,7 +486,7 @@ export async function guardianSession(host, expectedGenesisHash, current) {
     // A later attempt must not destroy the preceding authorization.
     async function receipt(submittedId) {
       const id = submittedId ?? await read(entry('attempt', state.nonce)) ?? await read('receipt/' + address);
-      if (!id) return;
+      if (typeof id !== 'string') return;
       const saved = await read(entry('signed', id));
       const { ref, raw, review, summary } = saved;
       if (typeof raw !== 'string' || !raw || ref.id !== id || review.sender !== getAddress(address) ||
@@ -428,9 +494,51 @@ export async function guardianSession(host, expectedGenesisHash, current) {
         throw Error('Saved Guardian transaction does not match this account.');
       return saved;
     }
-    async function lookup(submittedId) {
+    // Reuse only the state verified for this open account's overview.
+    let overview;
+    async function handoffReceipt(fromHome = false) {
+      const saved = await read('receipt/' + address);
+      if (!saved?.ownerProof) return;
+      const { ownerProof, review, summary } = saved;
+      if (review.sender !== getAddress(address) || review.initCodeHash !== info.initCodeHash ||
+          summary.signingHash !== review.signingHash || summary.authorization !== 'dual')
+        throw Error('Saved Guardian transaction does not match this account.');
+      const waiting = { handoff: true, summary };
+      try {
+        // The sender index can point to a pending or replacement transaction.
+        // Recheck the signed bytes, receipt and canonical state on every reopen.
+        const found = await request('eth_getTransactionBySenderAndNonce', [address, toQuantity(review.nonce)]);
+        if (!found?.blockHash) return waiting;
+        const raw = found.raw ?? await request('eth_getRawTransactionByHash', [found.hash]);
+        const ref = reference(found.hash, review);
+        const tx = recoverSignedFrame(ref, raw, genesis, chainId);
+        if (keccak256(dataSlice(tx.frames[0].data, 112)) !== ownerProof) return waiting;
+        if (fromHome && overview?.id === ref.id && overview.block === found.blockHash &&
+            overview.marker === packGuardian(saved)) {
+          const result = unpackGuardian(overview.verified);
+          const { blockHash, blockNumber, transactionIndex } = result.receipt;
+          const [network, first, current, header] = await Promise.all([
+            request('eth_chainId', []), request('eth_getBlockByNumber', ['0x0', false]),
+            request('eth_getTransactionReceipt', [ref.id]),
+            request('eth_getBlockByNumber', [blockNumber, false]),
+          ]);
+          if (network !== toQuantity(chainId) || first?.hash !== genesis || !current ||
+              header?.hash !== blockHash || header.number !== blockNumber || !Array.isArray(header.transactions) ||
+              header.transactions[Number(transactionIndex)] !== ref.id) return waiting;
+          if (packGuardian(current) === packGuardian(result.receipt))
+            return { ...waiting, id: ref.id, result };
+        }
+        const result = await client.lookupSaved(ref, review, raw);
+        if (result?.receipt.blockHash !== found.blockHash || !await handoffEffect(request, saved, result)) return waiting;
+        overview = { id: ref.id, block: found.blockHash, marker: packGuardian(saved), verified: packGuardian(result) };
+        return { ...waiting, id: ref.id, result };
+      } catch {
+        return waiting;
+      } finally { check(); }
+    }
+    async function lookup(submittedId, fromHome = false) {
       const saved = await receipt(submittedId);
-      if (!saved) return;
+      if (!saved) return submittedId ? undefined : handoffReceipt(fromHome);
       const { ref, raw, review, summary } = saved;
       const result = await client.lookupSaved(ref, review, raw);
       check();
@@ -506,7 +614,25 @@ export async function guardianSession(host, expectedGenesisHash, current) {
       throw Error('Choose a Guardian transfer.');
     }
     return { info, client, state, recovery, stored, approver, prepare, recoveryPermission, rememberRecovery, showCard,
-      scanContact, scanGuardianInvite, acceptGuardianInvite, scanPair, rememberPair, scanEnrollment, confirmKey, pending, submitted, lookup, retry, scanTransfer, importTransfer, resumeGrant };
+      scanContact, scanGuardianInvite, acceptGuardianInvite, scanPair, rememberPair, scanEnrollment, confirmKey, pending, submitted, lookup, retry, scanTransfer, importTransfer, resumeGrant, handoffReceipt };
+  }
+  async function confirmRescue({ info, details }, state) {
+    async function recheck() {
+      const fresh = await base.readAccount(info.address);
+      check();
+      if (fresh.nonce !== state.nonce || fresh.commitment !== state.commitment ||
+          fresh.recoveryState?.proposal !== state.recoveryState?.proposal ||
+          Object.keys(state.guardian).some(key => fresh.guardian?.[key] !== state.guardian[key]))
+        throw Error('Recovery changed. Review the new keys again.');
+    }
+    await recheck();
+    for (const name of details.nextApproval === ZeroHash ? ['owner'] : ['owner', 'approver']) {
+      const device = accounts.get('primary').guardianDevice(base, {
+        ...role(info, name), generation: 0n, current: active, verify, approve: value => value === details,
+      });
+      await device.confirmReplacement(details, state.guardian);
+    }
+    await recheck();
   }
   async function lookupRecovery(address) {
     check();
@@ -514,5 +640,5 @@ export async function guardianSession(host, expectedGenesisHash, current) {
     check();
     return result;
   }
-  return { primary, accounts, genesis, base, read, save, open, lookupRecovery, contact, scanInvitation };
+  return { primary, accounts, genesis, base, read, save, open, lookupRecovery, confirmRescue, contact, scanInvitation };
 }

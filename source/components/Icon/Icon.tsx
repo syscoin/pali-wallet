@@ -14,7 +14,7 @@ import {
   RiShareForward2Line,
   RiUserReceivedLine,
 } from 'react-icons/ri';
-import { TbFileImport } from 'react-icons/tb';
+import { TbDeviceMobileCheck, TbFileImport } from 'react-icons/tb';
 
 // ---------------------------------------------------------------------------
 // ICON POLICY
@@ -60,6 +60,10 @@ const icons = {
   link: AntIcons.LinkOutlined,
   question: AntIcons.QuestionCircleOutlined,
   'qr-code': AntIcons.QrcodeOutlined,
+  scan: AntIcons.ScanOutlined,
+  'device-approval': TbDeviceMobileCheck,
+  settings: AntIcons.SettingOutlined,
+  team: AntIcons.TeamOutlined,
   reload: AntIcons.ReloadOutlined,
   select: AntIcons.SelectOutlined,
   'select-up': AntIcons.CaretUpOutlined,
@@ -109,6 +113,7 @@ export {
   RiOrderPlayLine,
   RiShareForward2Line,
   RiUserReceivedLine,
+  TbDeviceMobileCheck,
   TbFileImport,
 };
 export const LoadingOutlined = AntIcons.LoadingOutlined;

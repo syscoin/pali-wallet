@@ -79,6 +79,12 @@ async function fixture(tag = 182) {
       if (mock.state.tankCodeUnavailable) throw Error('Historic code unavailable');
       return mock.state.tankRuntime;
     }
+    if (method === 'eth_getBalance') mock.state.sender = params[0];
+    if (method === 'eth_call' && params[0].to === token) {
+      assert.deepEqual(params[1], at);
+      assert.equal(params[0].data, '0x70a08231' + toBeHex(mock.state.sender, 32).slice(2));
+      return mock.state.liquid ?? toBeHex(entireLiquidBalance, 32);
+    }
     if (method === 'eth_call' && params[0].to === tank) {
       assert.deepEqual(params[1], at);
       const request = tankAbi.parseTransaction(params[0]);
@@ -142,6 +148,19 @@ test('zero SYS plus tank credit covers a full zkSYS token Send without reducing 
   assert.equal(state.sent, 1);
   // Submission is mocked. This proves wallet review/signing preserves the
   // transfer and allows the funded tank; it is not a node settlement test.
+});
+
+test('prepaid credit cannot fund a token transfer or replace an exact balance word', async () => {
+  const { client, review, state } = await fixture();
+  for (const liquid of ['0x', '0x4d', toBeHex(entireLiquidBalance, 33)]) {
+    state.liquid = liquid;
+    await assert.rejects(client.prepare(review), /zkSYS balance/);
+  }
+  state.liquid = toBeHex(entireLiquidBalance, 32);
+  const prepared = await client.prepare(review);
+  state.liquid = toBeHex(entireLiquidBalance - 1n, 32);
+  await assert.rejects(prepared.authorize({ approve: () => true, sign: assert.fail }), /spendable zkSYS/);
+  assert.equal(state.sent, undefined);
 });
 
 test('5757 defaults reproduce both signed payments at 100 native per gas', async () => {

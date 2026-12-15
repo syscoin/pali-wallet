@@ -1,4 +1,11 @@
-import { Interface, getAddress, keccak256 } from 'ethers';
+import { Interface, getAddress, hexlify, keccak256 } from 'ethers';
+
+import {
+  GuardianTokenShortfall,
+  decodeGuardianTransfer,
+  guardianErc20,
+  guardianToken,
+} from './guardianToken.mjs';
 
 const tankInterface = new Interface([
   'function creditOf(address) view returns (uint256)',
@@ -44,6 +51,31 @@ export async function readFrameTankCredit(request, pin, payer, at) {
   if (available > wordAmount(total))
     throw new Error('Invalid Frame gas tank credit');
   return available;
+}
+
+// A queue reserves no tokens. Check its proposed transfer now and again
+// when the owner and approver independently review the actual release.
+export async function checkFrameTokenBalance(request, payer, action, at) {
+  const call =
+    action.kind === 'queueProtected' ? action.release?.action : action;
+  if (
+    call?.kind !== 'execute' ||
+    call.value !== 0n ||
+    getAddress(call.target) !== guardianToken.address
+  )
+    return;
+  const input = hexlify(call.data);
+  if (!input.startsWith(guardianErc20.getFunction('transfer').selector)) return;
+  const [, amount] = decodeGuardianTransfer(input);
+  const data = guardianErc20.encodeFunctionData('balanceOf', [payer]);
+  const raw = await request('eth_call', [
+    { to: guardianToken.address, data },
+    at,
+  ]);
+  if (BigInt(hashWord(raw, 'zkSYS balance')) < amount)
+    throw new GuardianTokenShortfall(
+      'Not enough spendable zkSYS. Prepaid credit covers fees only.'
+    );
 }
 
 async function hasPinnedTankRuntime(request, pin, at) {

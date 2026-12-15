@@ -34,7 +34,7 @@ UTXO Activity requests at most 20 rows per page and keeps a 100-row navigation w
 
 ### Guardian on zkSYS
 
-**Public Frame signing is off pending 5757 deployment verification.** For a Pali HD account on built-in zkSYS, **Settings → Guardian** uses a separate Frame address. Manage Guardian and spending keys only inside Pali. Dapps cannot request changes. Ordinary Send and WalletConnect do not sign Frames. Pali can read supported receipts. Legacy Smart Account setup and module installation remain retired.
+**Public Frame signing is off pending 5757 deployment verification.** For a Pali HD account on built-in zkSYS, **Settings → Guardian** uses a separate Frame address. Manage Guardian and spending keys only inside Pali. Dapps cannot request changes. For a Frame payment, choose **Send from Guardian**. Ordinary transfers and WalletConnect use separate flows. Pali can read supported receipts. Legacy Smart Account setup and module installation remain retired.
 
 For qualification, choose a local approval key in **Protect spending** or pair another device by QR. Local HD accounts share a phrase. **Recovery** is optional. Check the [timing and consent rules](../../docs/v33-frame-custody-release.md#recovery) and keep the recovery proposal card. Android and fresh restores sign statelessly. Eligible iOS vaults can reserve compact signatures locally. [Guardian alerts](../../docs/portal/docs/users/frames-and-guardians.md) cannot sign or cancel recovery.
 

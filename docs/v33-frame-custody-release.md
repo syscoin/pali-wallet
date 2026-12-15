@@ -52,9 +52,19 @@ the pending digest or release the exact call once ready. The request expires
 exactly seven days after readiness. L2 inclusion timestamps govern. The
 current policy also applies to weakening protection.
 
-For two-device payments, the owner reviews and signs first. On the approval
-device, scan the request, check the amount, recipient and fee, then scan
-the owner's signature. The approval device adds its signature and submits.
+For local payments choose **Sign as owner → Review as approver → Sign and send**.
+After a lock, reopen Guardian and choose **Continue approval**. The enrolled
+account supplies its own approval key. No QR scan is needed.
+
+For two-device payments, the owner reviews, signs and chooses **Show request QR**.
+On the approval device, choose **Approve for another account**, **Continue
+with saved owner**, then **Scan request** for both immediate and queued
+payments. Keep the changing codes in view until the review opens. Check the amount, recipient
+and fee before choosing **Sign and send**. The approval device submits.
+On the owner device, check **Recent transaction** for the result. No scan
+back is needed for a payment. **Account settings** groups changes to this
+account. **Help someone else** groups actions this account takes as a guardian. Protection setup and guardian invitations
+still require a separate confirmation.
 Closing a screen does not restore a used signing slot. Request and pairing
 codes carry commitments for the next keys. They still contain public account
 data and the current openings. Share them only with the intended device.
@@ -96,12 +106,18 @@ and timing. Before signing the change, Pali checks the module and reads
 both accounts at the same block. A queued change needs confirmation at
 release. Deployment alone gives the new Guardian no authority.
 
-For a local Guardian, review **Confirm guardian role**. On another device,
+For a local Guardian, review **Confirm guardian role**. If it uses two keys,
+select the account with its approval key and confirm that role separately.
+For a Guardian on another device,
 choose **Show guardian invite** on the initiating wallet. The Guardian scans
 it under **Recovery → Confirm guardian role**, checks the account and rules,
 and shows a signed confirmation for the initiator to scan. If the Guardian
-uses two keys, its approver confirms the same invitation too. The initiator
-can now review the policy and sign under the current spending rules.
+uses two keys, its approver confirms the same invitation too. With both keys
+in the guardian wallet, choose **Review with approval key** after the initiator
+scans the first confirmation. Review again and let the initiator scan the
+second confirmation. A separate approval device can still confirm through
+**Approve for another account → Continue with saved owner → Help someone else → Confirm guardian role**.
+The initiator can now review and sign under the current spending rules.
 
 These setup confirmations are stateless and only prove control to Pali.
 The contract checks the current signing authority. Another client can omit
@@ -109,19 +125,25 @@ Pali's confirmation step. Keep the old setup until the change succeeds.
 
 ### Recover or reject
 
-1. Prepare new keys on the receiving account. Save the proposal card and
-   compare the account and replacement keys with the Guardian. The Guardian
-   requests exactly those keys. Spending continues unless separately frozen.
+1. Prepare new keys on the receiving account. Before sharing the proposal,
+   Pali checks the new owner key and, for Protected, the new approval key
+   on this device. These stateless confirmations cost no fee or compact
+   slot. They stay local. The Guardian and the contract do not verify them.
+   Save the card and compare the account and each new key with the Guardian.
+   The Guardian requests those keys. Spending continues unless separately frozen.
 2. Open **Review recovery** in Pali. The wait includes the account's spending
    delay plus its recovery delay. Check the on-chain opening and expiry times.
    To reject, use the owner key on Regular or both keys on Protected.
-   Rejection removes the Guardian and ends any freeze. Act before recovery
-   becomes available to avoid competing transactions.
+   Rejection removes the Guardian and ends any freeze. **Recovery opens**
+   and **Recovery expires** apply to the key change. You can reject immediately.
+   Act before the window opens to avoid competing transactions.
 3. Once the wait ends, confirm the exact replacement before the window closes.
    If a spending key is required, the surviving key finishes recovery in one
    transaction. On a paired approval device use **Approve for another account →
    Continue with saved owner → Review recovery**. No owner signature is needed
-   when the approval key is the survivor. Otherwise the Guardian can finish alone.
+   when the approval key is the survivor. If no spending key is required,
+   Pali lets the Guardian submit the final transaction. Anyone can relay the
+   same approved proposal on-chain, but cannot change the replacement keys.
    Expiry requires a fresh proposal. No deadline moves funds automatically.
 
 Recovery keeps the same address. Protected keeps its two-key spending rules

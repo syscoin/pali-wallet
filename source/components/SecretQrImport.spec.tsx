@@ -274,6 +274,42 @@ test('Guardian display pages through only while the account is current', () => {
   expect(view.container.childElementCount).toBe(0);
 });
 
+test.each(['plan', 'request'])(
+  'Guardian cycles a signed %s until manual paging',
+  (kind) => {
+    jest.useFakeTimers();
+    try {
+      const frames = ['one', 'two'].map((part) => 'PG1:' + kind + ':' + part);
+      const props = {
+        frames,
+        label: 'Guardian',
+        previous: 'Back',
+        next: 'Next',
+      };
+      const view = render(
+        <GuardianQrDisplay {...props} isCurrent={() => true} />
+      );
+      expect(screen.getByText(frames[0])).toBeDefined();
+      act(() => {
+        jest.advanceTimersByTime(750);
+      });
+      expect(screen.getByText(frames[1])).toBeDefined();
+      act(() => {
+        jest.advanceTimersByTime(750);
+      });
+      fireEvent.click(screen.getByText('Next'));
+      act(() => {
+        jest.advanceTimersByTime(750);
+      });
+      expect(screen.getByText(frames[1])).toBeDefined();
+      view.rerender(<GuardianQrDisplay {...props} isCurrent={() => false} />);
+      expect(view.container.childElementCount).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  }
+);
+
 test('locked screenshot handoff is explicit, short-lived, scoped and read once', async () => {
   jest.useFakeTimers();
   const image = { width: 512, height: 512, close: jest.fn() };

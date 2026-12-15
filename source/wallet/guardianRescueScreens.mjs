@@ -222,6 +222,7 @@ export function guardianRescueScreens({
       const detail = kind === 'retire' ? (dual ? 'Owner first, then the approval key' : 'Owner key') :
         kind === 'approve' ? (dual ? 'Either spending key' : 'Owner key') : 'Guardian account';
       const send = () => withBirth(async info => {
+        if (receiving && kind === 'vote') await session.confirmRescue(card, state);
         if (typed) checkGuardianHandoff(card, await base.readAccount(address), kind);
         live();
         const codes = encodeGuardianHandoff(base, { info, config, details: kind === 'freeze' ? undefined : details }, kind, state);
@@ -297,6 +298,7 @@ export function guardianRescueScreens({
         notice: 'Keep a copy of the previous proposal card. This changes the saved recovery on this device only.',
         actions: [action('Replace saved proposal', () => saveProposal(replacing), 'danger')],
       });
+      if (receiving && !votes) await session.confirmRescue(card, state);
       await save(card);
       if (!receiving) return start();
       display('Recovery proposal', frames(card), refresh, 'Keep a copy of this proposal card to reopen the account later. Compare it on each device before approving.');
@@ -307,11 +309,17 @@ export function guardianRescueScreens({
     if (!votes) {
       if (guardian) actions.push(action('Review recovery request', () => request('vote'), 'primary'));
       else offer('vote');
+      if (receiving) {
+        rows.push(row('Which key is needed after the wait?', !g.requireSpendingKey ? 'No spending key' :
+          dual ? 'Either current spending key' : 'Current owner'));
+        return present('Before sharing, Pali checks a local signature from ' + (dual ? 'each new key' : 'your new key') +
+          '. This costs no fee and does not start recovery.');
+      }
       return present('Compare the new keys with the receiving wallet. Starting recovery leaves spending and queued payments unchanged.');
     }
     if (clock.proposal !== summary.proposal) return present('This request is no longer current.');
     if (votes !== 1n || readyAt !== clock.readyAt) throw Error('Invalid recovery state.');
-    rows.push(row('Available from', when(readyAt)), row('Expires', when(clock.expiresAt)));
+    rows.push(row('Recovery opens', when(readyAt)), row('Recovery expires', when(clock.expiresAt)));
     if (progress.expired) return present('This request expired. Start a new request to recover the account.');
     if (progress.approvalOpen) {
       if (dual || !localTarget) offer('approve');

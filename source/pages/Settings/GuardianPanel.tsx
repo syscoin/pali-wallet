@@ -13,6 +13,16 @@ import type { GuardianView } from '../../shared/guardianPanel';
 const focus =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-content-accent';
 
+const icons = {
+  'device-approval': 'device-approval',
+  link: 'link',
+  scan: 'scan',
+  qr: 'qr-code',
+  clock: 'clock',
+  settings: 'settings',
+  help: 'team',
+} as const;
+
 function addressText(value: string) {
   if (!/^0x[0-9a-f]{40}$/i.test(value)) return value;
   return (
@@ -65,7 +75,9 @@ export function GuardianPanel<T>({ view }: { view: GuardianView<T> }) {
   const { t } = useTranslation();
   const prefix = useId();
   const { actions, busy, back, rows } = view;
-  const technical = rows?.filter((row) => row.technical);
+  const technical = rows?.filter(
+    (row) => row.technical && /^0x[0-9a-f]{64}$/i.test(row.value)
+  );
   return (
     <section
       aria-labelledby={prefix}
@@ -76,16 +88,16 @@ export function GuardianPanel<T>({ view }: { view: GuardianView<T> }) {
         {back && (
           <button
             type="button"
-            className={`-ml-1 grid h-11 w-11 shrink-0 place-items-center rounded-full bg-surface-raised text-brand-blue100 hover:bg-surface-elevated disabled:opacity-50 ${focus}`}
+            className={`grid h-11 w-11 shrink-0 place-items-center rounded-full bg-surface-raised text-brand-blue100 hover:bg-surface-elevated disabled:opacity-50 ${focus}`}
             disabled={busy}
             aria-label={t('buttons.back')}
             onClick={() => back()}
           >
-            <Icon name="arrow-left" size={18} />
+            <Icon wrapperClassname="flex" name="arrow-left" size={18} />
           </button>
         )}
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1">
             <h2
               id={prefix}
               className="text-xl font-semibold leading-7 tracking-tight"
@@ -102,6 +114,16 @@ export function GuardianPanel<T>({ view }: { view: GuardianView<T> }) {
             <p className="mt-1 text-content-muted">{view.subtitle}</p>
           )}
         </div>
+        {view.exit && !busy && (
+          <button
+            type="button"
+            aria-label={t('guardianControls.exit')}
+            onClick={view.exit}
+            className={`grid h-11 w-11 shrink-0 place-items-center rounded-full text-content-muted hover:bg-surface-elevated ${focus}`}
+          >
+            <Icon wrapperClassname="flex" name="close" size={18} />
+          </button>
+        )}
         {busy && (
           <Icon
             name="loading"
@@ -128,7 +150,7 @@ export function GuardianPanel<T>({ view }: { view: GuardianView<T> }) {
         </p>
       )}
 
-      <ReviewRows rows={rows?.filter((row) => !row.technical)} />
+      <ReviewRows rows={rows?.filter((row) => !technical?.includes(row))} />
       {!!technical?.length && (
         <details key={view.rev ?? view.title} className="group">
           <summary
@@ -220,7 +242,7 @@ export function GuardianPanel<T>({ view }: { view: GuardianView<T> }) {
       {!!actions.length && (
         <div className="flex flex-wrap">
           {actions.map(
-            ({ detail, label, run, style = 'primary', disabled }, i) => {
+            ({ detail, label, run, style = 'primary', disabled, icon }, i) => {
               if (style === 'menu') {
                 const description = prefix + '-menu-' + i;
                 return (
@@ -241,6 +263,13 @@ export function GuardianPanel<T>({ view }: { view: GuardianView<T> }) {
                     disabled={disabled || busy}
                     onClick={() => run()}
                   >
+                    {icon && (
+                      <Icon
+                        name={icons[icon]}
+                        wrapperClassname="flex shrink-0 items-center text-brand-blue100"
+                        size={19}
+                      />
+                    )}
                     <span className="min-w-0 flex-1">
                       <span className="block font-semibold">{label}</span>
                       {detail && (
@@ -278,6 +307,13 @@ export function GuardianPanel<T>({ view }: { view: GuardianView<T> }) {
                     style === 'link' ? 'min-w-32 flex-1 text-brand-blue100' : ''
                   } ${focus}`}
                 >
+                  {icon && (
+                    <Icon
+                      name={icons[icon]}
+                      size={19}
+                      wrapperClassname="flex shrink-0 items-center"
+                    />
+                  )}
                   <span className="min-w-0 whitespace-normal leading-5">
                     {label}
                   </span>

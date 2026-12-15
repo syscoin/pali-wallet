@@ -32,8 +32,8 @@ function assertSharedPlan(frames, source, received, rotation) {
   assert.equal(received.value, request ? JSON.stringify({ ...request, plan: encoded }) : encoded);
 }
 
-async function roundtrip(from, to, kind, value) {
-  const frames = await encodeGuardianQr(from, kind, value);
+async function roundtrip(from, to, kind, value, grant) {
+  const frames = await encodeGuardianQr(from, kind, value, grant);
   assert.ok(frames.every((frame) => frame.length <= 920));
   const seen = [];
   const reader = createGuardianQrReader(to, kind, (review) => seen.push(review));
@@ -49,6 +49,7 @@ async function roundtrip(from, to, kind, value) {
   if (kind === 'plan' || kind === 'request')
     assertSharedPlan(frames, value, seen[0], kind === 'request' ? 2n : 1n);
   else assert.deepEqual(seen[0].value, value);
+  assert.deepEqual(seen[0].grant, grant);
   assert.equal(seen[0].authorize, undefined);
   if (kind === 'signed') assert.equal(seen[0].summary.reviewOnly, true);
   return frames;
@@ -61,6 +62,8 @@ for (const compact of [true, false]) {
     const { first, second, grant, approval, signed } = await pair(compact);
     const plan = await roundtrip(first, second, 'plan', first.prepared.plan);
     const owner = await roundtrip(first, second, 'grant', grant);
+    const combined = await roundtrip(first, second, 'plan', first.prepared.plan, grant);
+    assert.ok(combined.length <= plan.length + owner.length);
     const companion = await roundtrip(second, first, 'approval', approval);
     const envelope = await roundtrip(second, first, 'signed', signed);
     assert.equal(plan.length, 1);
@@ -71,6 +74,7 @@ for (const compact of [true, false]) {
         parts: {
           plan: plan.length,
           owner: owner.length,
+          combined: combined.length,
           companion: companion.length,
           envelope: envelope.length,
         },
@@ -130,6 +134,8 @@ test('wrong roles, genesis, local plans and private fields cannot be sent or acc
   await assert.rejects(encodeGuardianQr(second, 'grant', grant));
   await assert.rejects(encodeGuardianQr(first, 'signed', signed));
   await assert.rejects(encodeGuardianQr(first, 'grant', { ...grant, seed: bytes(4) }));
+  for (const change of [{ seed: bytes(4) }, { signature: bytes(4, 548) }, { signingHash: bytes(4) }, { genesis: bytes(4) }])
+    await assert.rejects(encodeGuardianQr(first, 'plan', first.prepared.plan, { ...grant, ...change }));
   await assert.rejects(
     encodeGuardianQr(
       first,

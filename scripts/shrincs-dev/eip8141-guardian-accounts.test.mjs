@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createCipheriv, scryptSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { HDNodeWallet, Mnemonic, ZeroAddress, ZeroHash, concat, dataSlice, decodeRlp, getBytes, sha256, toBeHex, toQuantity } from 'ethers';
+import { formatEther, HDNodeWallet, Mnemonic, ZeroAddress, ZeroHash, concat, dataSlice, decodeRlp, getBytes, sha256, toBeHex, toQuantity } from 'ethers';
 import { createGuardianFlow } from '../../source/wallet/guardianFlow.mjs';
 import { guardianProposal, guardianProposalTypes } from '../../source/wallet/guardianRecoveryState.mjs';
 import { guardianAccount } from '../../source/wallet/guardianFrame.mjs';
@@ -11,7 +11,7 @@ import { guardianHdAccess } from '../../source/wallet/guardianHd.mjs';
 import { guardianHdSlots, rememberGuardianCreation, takeGuardianCreation } from '../../source/wallet/guardianOrigin.ts';
 import { encodeGuardianRescue, prepareGuardianRescue } from '../../source/wallet/guardianRescue.mjs';
 import { guardianRescueScreens } from '../../source/wallet/guardianRescueScreens.mjs';
-import { guardianSession } from '../../source/wallet/guardianSession.mjs';
+import { guardianSession, guardianToken } from '../../source/wallet/guardianSession.mjs';
 import { guardianHostFor } from '../../source/wallet/guardianHost.ts';
 import { localPaymentLock, privateReceiptJournal } from '../../source/wallet/privateReceiptJournal.ts';
 import { prepareGuardianRequest, matchGuardianRequest } from '../../source/wallet/guardianRequest.mjs';
@@ -22,7 +22,7 @@ import { prepareGuardianDevice } from '../../source/wallet/guardianDevice.mjs';
 import { pairPrivateGuardianFrameRpc } from '../../source/wallet/eip8141PrivateRpc.mjs';
 import { unlockPrivateProfile } from '../../source/wallet/privateZksysProfile.ts';
 import { PRIVATE_SHRINCS_VERIFIER, prepareNativeAccountDeployment } from '../../source/wallet/eip8141NativeAccount.mjs';
-import { decodeFrameTransaction, encodeFrameTransaction, frameSigningHash, frameTransactionId } from '../../source/wallet/eip8141Frame.mjs';
+import { maxFrameGas, decodeFrameTransaction, encodeFrameTransaction, frameSigningHash, frameTransactionId } from '../../source/wallet/eip8141Frame.mjs';
 import { createFixtureSigner } from './development-signer.mjs';
 import { block, genesis, header } from './eip8141-rpc-fixture.mjs';
 import { abi, bytes, call, commit, config, contact, details as rescueDetails, fees, fixture, limits, pins, user } from './eip8141-guardian-recovery-fixture.mjs';
@@ -80,7 +80,11 @@ async function session(t, master = 1, records = new Map()) {
   return {
     accounts, controller, primary, connected, journal, records, connect, host,
     signatures: () => signatures,
-    ignoreWrites() { save = () => {}; },
+    ignoreWrites() {
+      const resume = save;
+      save = () => {};
+      return () => { save = resume; };
+    },
   };
 }
 
@@ -243,7 +247,7 @@ async function onChain(local, approving, delay = 0n, settings = config, guardian
   const other = approving && await approving.guardianOpening('approver', 0n, 0n);
   const { s, transport, pair } = fixture({
     installed: false, commitment: commit(primary.initialOwner), approval: other ? commit(other) : ZeroHash,
-    delay, approvalRotation: 0n, queuedHash: ZeroHash, readyAt: 0n, sends: 0,
+    delay, approvalRotation: 0n, queuedHash: ZeroHash, readyAt: 0n, sends: 0, tokenReads: 0,
   }, { ...settings, account: primary.address });
   async function request(method, params) {
     const target = method === 'eth_call' ? params[0].to : params[0];
@@ -252,6 +256,12 @@ async function onChain(local, approving, delay = 0n, settings = config, guardian
     const remote = s.remote;
     if (remote && [remote.account, remote.pair.recovery, remote.s.previous?.pair.recovery].includes(target))
       return remote.transport(method, params);
+    if (method === 'eth_call' && target === guardianToken.address) {
+      assert.deepEqual(params[1], { blockHash: block, requireCanonical: true });
+      assert.equal(params[0].data, call('balanceOf(address)') + toBeHex(primary.address, 32).slice(2));
+      ++s.tokenReads;
+      return toBeHex(s.liquid ?? 10n ** 18n, 32);
+    }
     if (method === 'eth_call' && target === primary.address) {
       if (params[0].data === '0x91ee7961') return s.commitment;
       for (const key of ['approvalRotation', 'readyAt', 'queuedHash'])
@@ -291,6 +301,8 @@ async function onChain(local, approving, delay = 0n, settings = config, guardian
         Object.assign(s, { installed: false, epoch: s.epoch + 1n, freezeUntil: 0n,
           current: null, ready: 0n, requireKey: false });
       }
+    } else if (s.token && tx.frames.at(-1).target?.toLowerCase() === s.token) {
+      assert.equal(dataSlice(data, 0, 4), call('transfer(address,uint256)'));
     } else {
       assert.equal(dataSlice(data, 0, 4), call('queueProtected(bytes32)'));
       s.queuedHash = dataSlice(data, 4);
@@ -311,6 +323,133 @@ async function onChain(local, approving, delay = 0n, settings = config, guardian
     guardianSession({ ...connected, request }, genesis, () => true);
   return { panel, s, request, pair };
 }
+
+for (const compact of [false, true]) {
+  test('Guardian Send from compose pays fees in prepaid zkSYS with zero SYS, compact=' + compact, async t => {
+    const local = await session(t);
+    const phrase = Mnemonic.fromEntropy(bytes(0, 16)).phrase;
+    const access = await guardianHdAccess({
+      phrase, index: 0, crypto, run: local.host.run, current() {},
+      slotsFor: compact ? await enrollHd(phrase, new Map()) : undefined,
+      accounts: [{ index: 0, address: HDNodeWallet.fromPhrase(phrase).address }],
+    });
+    const { request, s } = await onChain(access);
+    s.balance = '0x0';
+    const token = '0x6ebb170f69d886916d9ee9e585ce39e626cbc35d';
+    const cap = 8_000_000_000n;
+    s.token = token;
+    const rpc = async (method, params) => {
+      if (method === 'eth_call' && params[0].to.toLowerCase() === pins.gasTank.address) {
+        assert.deepEqual(params[1], { blockHash: block, requireCanonical: true });
+        const { data } = params[0];
+        if (data !== call('totalCredits()'))
+          assert.equal(data, call('creditOf(address)') + abi.encode(['address'], [access.primary.address]).slice(2));
+        return toBeHex(cap, 32);
+      }
+      return request(method, params);
+    };
+    const flow = await createGuardianFlow(access, local.journal, { request: rpc, genesis });
+    t.after(flow.close);
+    const counts = () => [local.signatures(), s.sends];
+    const row = name => flow.view().rows.find(r => r.label === name)?.value;
+    async function click(label, values) {
+      const { rev, actions } = flow.view();
+      const index = actions.findIndex(a => a.label === label);
+      assert.notEqual(index, -1, flow.view().title + ' missing ' + label);
+      const page = await flow.act({ rev, op: 'action', index, values });
+      assert.equal(page.error, undefined);
+      return page.title;
+    }
+    const payment = { recipient: bytes(8, 20), amount: '0.000000000000000077' };
+    assert.equal(row('Prepaid fee credit'), '0.000000008 zkSYS');
+    const draft = await flow.act({ op: 'compose', rev: flow.view().rev, asset: 'zkSYS', ...payment });
+    assert.equal(row('Prepaid fee credit'), '0.000000008 zkSYS');
+    assert.equal(row('Native balance'), '0.0 SYS');
+    assert.deepEqual(draft.fields.map(f => f.value), Object.values(payment));
+    assert.equal(s.tokenReads, 0);
+    s.liquid = 76n;
+    const index = draft.actions.findIndex(a => a.label === 'Review payment');
+    const short = await flow.act({ op: 'action', rev: draft.rev, index, values: payment });
+    assert.match(short.error, /spendable zkSYS/);
+    assert.deepEqual(short.fields, draft.fields);
+    assert.deepEqual(counts(), [0, 0]);
+    s.liquid = 77n;
+    assert.equal(await click('Review payment', payment), 'Send');
+    assert.equal(s.tokenReads, 2);
+    assert.equal(row('Recipient'), payment.recipient);
+    assert.equal(row('Amount'), payment.amount + ' zkSYS');
+    assert.equal(row('Estimated fee source'), 'zkSYS');
+    const reserve = row('Estimated fee reserve');
+    assert.equal(row('Maximum fee'), '0.000000008 SYS or zkSYS');
+    assert.equal(row('Fee paid'), undefined);
+    assert.deepEqual(counts(), [0, 0]);
+    assert.equal(await click('Sign and send'), 'Transaction submitted');
+    assert.deepEqual(counts(), [1, 1]);
+    assert.ok(s.raw.startsWith('0x06'));
+    const tx = decodeFrameTransaction(s.raw);
+    assert.equal(tx.chainId, 5757n);
+    assert.equal(tx.maxFee, cap);
+    assert.equal(reserve, formatEther(1000n * maxFrameGas(tx)) + ' zkSYS');
+    assert.equal(getBytes(tx.frames[0].data).length - 112, compact ? 548 : 5777);
+    const transfer = tx.frames.at(-1);
+    assert.equal(transfer.target.toLowerCase(), token);
+    assert.equal(transfer.value, 0n);
+    assert.equal(transfer.data, call('transfer(address,uint256)') + abi.encode(['address','uint256'], [payment.recipient,77n]).slice(2));
+    Object.assign(s.receipt, {
+      gasUsed: '0x4', effectiveGasPrice: '0x2', frameFeePaid: '0x9',
+      frameFeeAsset: { kind: 'prepaidZkSys', tank: pins.gasTank.address },
+    });
+    assert.equal(await click('Check receipt'), 'Transaction confirmed');
+    assert.equal(s.tokenReads, 3);
+    assert.equal(row('Fee paid'), '0.000000000000000009 zkSYS');
+    assert.equal(row('Estimated fee reserve'), undefined);
+    assert.deepEqual(counts(), [1, 1]);
+  });
+}
+
+test('Guardian checks spendable zkSYS when queueing, releasing and approving', async t => {
+  const local = await session(t);
+  const phrase = Mnemonic.fromEntropy(bytes(0, 16)).phrase;
+  const access = await guardianHdAccess({
+    phrase, index: 0, crypto, run: local.host.run, current() {},
+    accounts: [{ index: 0, address: HDNodeWallet.fromPhrase(phrase).address }],
+  });
+  const { s, request } = await onChain(access, access.accounts.get('primary'), 60n);
+  const flow = await createGuardianFlow(access, local.journal, { request, genesis });
+  t.after(flow.close);
+  async function click(label, values) {
+    const { rev, actions } = flow.view();
+    const index = actions.findIndex(a => a.label === label);
+    assert.notEqual(index, -1, label);
+    return flow.act({ op: 'action', rev, index, values });
+  }
+  const payment = { recipient: bytes(8, 20), amount: '0.000000000000000042' };
+  await click('Send');
+  const native = await click('Review payment', payment);
+  assert.equal(native.title, 'Queue · Send');
+  assert.equal(s.tokenReads, 0);
+  await flow.act({ op: 'back', rev: native.rev });
+  await click('Send zkSYS instead', payment);
+  s.liquid = 41n;
+  assert.match((await click('Review payment', payment)).error, /spendable zkSYS/);
+  s.liquid = 42n;
+  assert.equal((await click('Review payment', payment)).title, 'Queue · Send');
+  await click('Sign and queue');
+  await click('Return to Guardian');
+  assert.equal((await click('Review queued request')).title, 'Waiting for the delay');
+  assert.equal(s.tokenReads, 3);
+  s.now = s.readyAt;
+  s.liquid = 0n;
+  const short = await click('Check again');
+  assert.match(short.notice, /spendable zkSYS/);
+  assert.deepEqual(short.actions.map(a => a.label), ['Check again', 'Cancel request']);
+  s.liquid = 42n;
+  const release = await click('Check again');
+  assert.equal(release.rows.find(r => r.label === 'Transaction digest').value, s.queuedHash);
+  s.liquid = 41n;
+  assert.match((await click('Sign as owner')).notice, /spendable zkSYS/);
+  assert.deepEqual([local.signatures(), s.sends, s.tokenReads], [1, 1, 6]);
+});
 
 for (const separate of [false, true]) {
   test('Guardian flow: protect, ' + (separate ? 'cancel and release with another HD account' : 'send with one HD account') + ', reopen and retry', async t => {
@@ -348,13 +487,18 @@ for (const separate of [false, true]) {
     const payment = { recipient: bytes(8, 20), amount: '0.123456789012345678' };
     const asset = separate ? 'SYS' : 'zkSYS';
     const compose = () => flow.act({ rev: flow.view().rev, op: 'compose', asset, ...payment });
+    assert.equal(row('Prepaid fee credit'), '0.0 zkSYS');
     const form = await compose();
+    assert.equal(row('Prepaid fee credit'), '0.0 zkSYS');
     assert.equal(form.title, 'Send ' + asset);
     assert.ok(form.subtitle.includes(access.primary.address));
     assert.deepEqual(form.fields.map(f => f.value), [payment.recipient, payment.amount]);
     await click('Review payment', payment);
     assert.equal(row('Recipient'), payment.recipient);
     assert.equal(row('Amount'), payment.amount + ' ' + asset);
+    assert.equal(row('Estimated fee source'), 'SYS');
+    assert.match(row('Estimated fee reserve'), /^0\.\d+ SYS$/);
+    assert.equal(row('Fee paid'), undefined);
     if (!separate) assert.equal(row('Token contract').toLowerCase(), '0x6ebb170f69d886916d9ee9e585ce39e626cbc35d');
     const edited = await flow.act({ rev: flow.view().rev, op: 'back' });
     assert.deepEqual(edited.fields, form.fields);
@@ -480,8 +624,12 @@ for (const separate of [false, true]) {
     await reopen();
     const waiting = flow.view();
     assert.deepEqual(await compose(), waiting);
-    await click('Continue approval');
+    const resumed = await click('Continue approval');
+    assert.deepEqual(resumed.actions.map(a => a.label), ['Review as approver']);
+    assert.ok(!resumed.scan && !resumed.display);
+    assert.equal(row('Approval key'), separate ? 'Account 2' : 'Separate key in this account');
     await click('Review as approver');
+    assert.match(row('Maximum fee'), / SYS or zkSYS$/);
     assert.equal(row('Signing as'), 'Approver');
     assert.equal(row('Transaction digest'), digest);
     s.dropReply = true;
@@ -567,10 +715,10 @@ test('the encrypted request survives panel close until a separate two-key releas
   assert.equal(local.signatures(), 3);
 });
 
-test('two account controllers exchange invitation, role, plan and grant without signing on scan', async t => {
+for (const asset of ['SYS', 'zkSYS']) test('two account controllers exchange a grant and confirm ' + asset + ' without a return scan', async t => {
   const a = await session(t);
   const b = await session(t, 2);
-  const { panel, s } = await onChain(a, b.accounts.get());
+  const { panel, s, request } = await onChain(a, b.accounts.get());
   const first = await panel();
   const second = await panel(b.connected);
   async function scan(reader, codes) {
@@ -608,31 +756,129 @@ test('two account controllers exchange invitation, role, plan and grant without 
   assert.equal(fields[12][2], pair.value.nextCommitment);
   const change = await scan(done => peer.scanTransfer('plan', done), policyCodes);
   assert.equal('approver' in JSON.parse(change.value).action, false);
-  const owner = await sender.prepare(transfer);
-  const plan = await owner.share();
-  assert.deepEqual(qrFields(plan, nextOwner, nextApprover).slice(5, 7), commitments);
-  const record = await scan(done => peer.scanTransfer('plan', done), plan);
-  const approver = await peer.importTransfer(record);
+  const token = asset === 'zkSYS';
+  const owner = await sender.prepare(!token ? transfer : {
+    action: { kind: 'execute', target: guardianToken.address, value: 0n,
+      data: concat(['0xa9059cbb', toBeHex(transfer.action.target, 32), toBeHex(42, 32)]) },
+  });
   assert.equal(s.sends, 0);
   assert.deepEqual([a.signatures(), b.signatures()], [0, 0]);
   const partial = await owner.authorize();
-  const original = await partial.showGrant();
+  const resume = a.ignoreWrites();
+  await assert.rejects(partial.share(), /record was not saved/);
+  resume();
+  const original = await partial.share();
   a.accounts.close();
   const fresh = a.connect(a.primary);
   t.after(() => fresh.accounts.close());
   const reopened = await panel(fresh);
   const restored = await (await reopened.open(reopened.primary, undefined, 'paired')).resumeGrant();
-  const codes = await restored.showGrant();
+  const codes = await restored.share();
   assert.deepEqual(codes, original);
-  const grant = await scan(approver.scanGrant, codes);
+  assert.deepEqual(qrFields(codes, nextOwner, nextApprover).slice(5, 7), commitments);
+  const record = await scan(done => peer.scanTransfer('plan', done), codes);
+  const approver = await peer.importTransfer(record);
   assert.deepEqual([a.signatures(), b.signatures()], [1, 0]);
   assert.equal(s.sends, 0);
   assert.equal(b.records.size, 0);
-  await approver.authorize(grant.value);
+  await approver.authorize(record.grant);
   assert.deepEqual([a.signatures(), b.signatures()], [1, 1]);
   assert.equal(s.sends, 1);
   assert.deepEqual([s.commitment, s.approval], commitments);
   assert.equal((await peer.lookup()).id, s.accepted);
+
+  // The owner never received the companion's transaction ID.
+  fresh.accounts.close();
+  const next = a.connect(a.primary);
+  t.after(() => next.accounts.close());
+  let index;
+  const view = await (await guardianSession({ ...next, async request(method, params) {
+    if (method === 'eth_getTransactionBySenderAndNonce') {
+      assert.deepEqual(params, [first.primary.address, '0x1']);
+      return index;
+    }
+    return request(method, params);
+  } }, genesis, () => true)).open();
+  const waiting = async () => assert.deepEqual(await view.handoffReceipt(), { handoff: true, summary: partial.summary });
+  await waiting();
+  index = { hash: s.accepted, blockHash: block };
+  const log = (address, topics, data) => ({ address, topics, data, blockHash: block, transactionHash: s.accepted });
+  s.receipt.logs = [log(first.primary.address, [
+    '0x23ee1e819117f96581d1919c1e508bd1ad5df4e8cc728a68aef5b5b9133d72d2', toBeHex(3, 32), partial.summary.signingHash,
+  ], ZeroHash)];
+  if (token) {
+    await waiting();
+    s.receipt.logs.push(log(guardianToken.address, [
+      '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef',
+      toBeHex(first.primary.address, 32), toBeHex(transfer.action.target, 32),
+    ], toBeHex(42, 32)));
+  }
+  const seen = await view.handoffReceipt();
+  assert.equal(seen.id, s.accepted);
+  assert.equal(seen.result.action, '0x1');
+  index.raw = s.raw;
+  s.canonical = { ...header, transactions: s.transactions };
+  const recent = () => view.lookup(undefined, true);
+  s.requests.length = 0;
+  assert.equal((await recent()).id, seen.id);
+  assert.deepEqual(s.requests.sort(), [
+    'eth_chainId', 'eth_getBlockByNumber', 'eth_getBlockByNumber', 'eth_getTransactionReceipt',
+  ]);
+  for (const [object, key, value] of [
+    [index, 'hash', bytes(77)], [index, 'blockHash', bytes(78)], [index, 'raw', '0x'],
+    [s, 'receipt', null], [s.receipt.logs[0], 'removed', true], [s, 'genesis', bytes(88)], [s, 'chain', '0x1'],
+    [s.canonical, 'hash', bytes(91)], [s.canonical, 'transactions', [bytes(77)]],
+    [s.canonical, 'transactions', { 0: s.accepted }],
+  ]) {
+    const previous = object[key];
+    object[key] = value;
+    assert.deepEqual(await recent(), { handoff: true, summary: partial.summary }, key);
+    object[key] = previous;
+  }
+  const saved = [...a.records];
+  a.records.clear();
+  assert.equal(await recent(), undefined);
+  for (const [key, value] of saved) a.records.set(key, value);
+  delete index.raw;
+  s.requests.length = 0;
+  assert.equal((await view.lookup()).id, seen.id);
+  assert.ok(s.requests.includes('eth_getRawTransactionByHash') && s.requests.includes('eth_getCode'));
+  await assert.rejects(view.retry(seen.id), /Review the saved/);
+  for (const [object, field, value] of [
+    [s, 'approval', bytes(85)], [s, 'commitment', bytes(79)], [s, 'raw', null],
+    [s.receipt.logs[0], 'removed', true], [s.receipt.logs[0].topics, 2, bytes(67)],
+    [s.receipt.logs.at(-1), 'data', toBeHex(45, 32)],
+    [s.receipt, 'transactionIndex', '0x1'],
+    [s.receipt.frameReceipts[1], 'status', '0x0'],
+  ]) {
+    const prior = object[field];
+    object[field] = value;
+    await waiting();
+    object[field] = prior;
+  }
+  assert.equal((await view.lookup()).id, seen.id);
+  s.canonical = { ...header, hash: bytes(91) };
+  await waiting();
+  s.canonical = header;
+  s.receipt.status = s.receipt.frameReceipts.at(-1).status = '0x0';
+  assert.equal((await view.lookup()).result.action, '0x0');
+  s.receipt.status = s.receipt.frameReceipts.at(-1).status = '0x1';
+  const raw = s.raw;
+  for (const position of [0, 4]) {
+    const tx = decodeFrameTransaction(raw);
+    const frames = tx.frames.map((frame, i) => i !== position ? frame : position
+      ? { ...frame, value: frame.value + 1n }
+      : { ...frame, data: frame.data.slice(0, -2) + (frame.data.endsWith('00') ? '01' : '00') });
+    s.raw = encodeFrameTransaction({ ...tx, frames });
+    index.hash = s.accepted = frameTransactionId({ ...tx, frames });
+    s.transactions = [s.accepted];
+    s.receipt.transactionHash = s.accepted;
+    for (const item of s.receipt.logs) item.transactionHash = s.accepted;
+    s.requests.length = 0;
+    await waiting();
+    assert.ok(!s.requests.includes('eth_getTransactionReceipt'));
+  }
+  assert.deepEqual([a.signatures(), b.signatures(), s.sends], [1, 1, 1]);
 });
 
 for (const role of ['owner', 'approver']) {
@@ -905,6 +1151,90 @@ async function withContact(t, local, approving, delay, dual = false) {
   return { ...chain, route, accept };
 }
 
+test('a protected guardian can confirm one invitation with both local keys and two explicit reviews', async t => {
+  const owner = await session(t), guardian = await session(t, 3);
+  const phrase = Mnemonic.fromEntropy(bytes(3, 16)).phrase;
+  const access = await guardianHdAccess({
+    phrase, index: 0, crypto, current() {}, run: guardian.host.run,
+    accounts: [{ index: 0, address: HDNodeWallet.fromPhrase(phrase).address }],
+  });
+  const contact = await onChain(access, access.accounts.get());
+  contact.s.nonce = '0x6';
+  const route = { ...config, guardian: access.primary.address };
+  const { request, panel, s } = await onChain(owner, undefined, 0n, route, contact);
+  const app = await panel(), sender = await app.open(app.primary, route);
+  const plan = await sender.prepare({}, await sender.recovery.prepare('enable'));
+  const flow = await createGuardianFlow(access, guardian.journal, { request, genesis });
+  t.after(flow.close);
+  const click = label => flow.act({ rev: flow.view().rev, op: 'action',
+    index: flow.view().actions.findIndex(a => a.label === label) });
+  await click('Recovery');
+  await click('Confirm guardian role');
+  for (const part of await plan.acceptance.share())
+    await flow.act({ rev: flow.view().rev, op: 'scan', part });
+  let first;
+  for (const role of ['owner', 'approver']) {
+    if (first) {
+      await assert.rejects(plan.acceptance.confirm(first), /invitation/);
+      await click('Review with approval key');
+    }
+    assert.equal(guardian.signatures(), first ? 1 : 0);
+    assert.equal(plan.acceptance.role, role);
+    assert.equal(flow.view().rows.find(r => r.label === 'Confirm with').value,
+      first ? 'Guardian approval key' : 'Guardian owner key');
+    const reply = await click('Accept guardian role');
+    let proof;
+    const reader = plan.acceptance.scan(record => { proof = record.value; });
+    for (const code of reply.display.frames) await reader.push(code);
+    await plan.acceptance.confirm(proof);
+    first ??= proof;
+  }
+  assert.equal(plan.acceptance, undefined);
+  assert.deepEqual([guardian.signatures(), owner.signatures(), contact.s.sends, s.sends], [2, 0, 0, 0]);
+});
+
+test('a protected local guardian uses its own selected approval key without pairing', async t => {
+  const local = await session(t);
+  const phrase = Mnemonic.fromEntropy(bytes(6, 16)).phrase;
+  const access = await guardianHdAccess({
+    phrase, index: 0, crypto, current() {}, run: local.host.run,
+    accounts: [0, 1].map(index => ({
+      index, address: HDNodeWallet.fromPhrase(phrase, '', "m/44'/60'/0'/0/" + index).address,
+    })),
+  });
+  const b = await access.accounts.describe('hd-1');
+  const guardian = await onChain({ accounts: { list: () => [b] } }, access.accounts.get(b.id));
+  guardian.s.nonce = '0x6';
+  const route = { ...config, guardian: b.address, delay: 7200n, window: 10800n };
+  const { request, s, pair } = await onChain(access, undefined, 0n, route, guardian);
+  const flow = await createGuardianFlow(access, local.journal, { request, genesis });
+  t.after(flow.close);
+  const click = (label, values, op = 'action') => {
+    const page = flow.view();
+    const index = page[op + 's']?.findIndex(item => item.label === label) ?? -1;
+    assert.ok(index >= 0, page.title + ' missing ' + label);
+    return flow.act({ rev: page.rev, op, index, values });
+  };
+  await click('Recovery');
+  await click('Set up recovery');
+  await click(b.label, undefined, 'choice');
+  await click('Check setup', { delay: '2', window: '3' });
+  await click('Review protection');
+  const key = await click('Confirm guardian role');
+  assert.ok(key.actions.some(a => a.label === 'Scan guardian confirmation'));
+  assert.ok(!key.actions.some(a => a.label === 'Sign and send'));
+  assert.match((await click(access.primary.label, undefined, 'choice')).error, /approval key/);
+  const selected = await click(b.label, undefined, 'choice');
+  assert.ok(selected.rows.some(r => r.label === 'Approval account' && r.value === b.address));
+  assert.deepEqual([local.signatures(), s.sends], [1, 0]);
+  await click('Confirm guardian role');
+  assert.deepEqual([local.signatures(), s.sends], [2, 0]);
+  await click('Sign and send');
+  assert.deepEqual([local.signatures(), s.sends, guardian.s.sends], [3, 1, 0]);
+  assert.equal(guardianAccount.decodeFunctionData('setGuardianPolicy',
+    decodeFrameTransaction(s.raw).frames.at(-1).data).recovery, pair.recovery);
+});
+
 test('a locally known undeployed guardian must explicitly confirm its own account before installation', async t => {
   const local = await session(t, 4);
   const phrase = Mnemonic.fromEntropy(bytes(4, 16)).phrase;
@@ -978,7 +1308,7 @@ for (const kind of ['deploy', 'enable']) {
       if (kind === 'enable') await accept(owner);
       else assert.equal(owner.acceptance, undefined);
       const partial = await owner.authorize();
-      const qr = await partial.showGrant();
+      const qr = await partial.share();
       const { app, signatures } = await reopen();
       const fresh = await app.open();
       const contact = s.contact;
@@ -999,7 +1329,7 @@ for (const kind of ['deploy', 'enable']) {
         await app.save(name, saved);
       }
       const resumed = await fresh.resumeGrant();
-      assert.deepEqual(await resumed.showGrant(), qr);
+      assert.deepEqual(await resumed.share(), qr);
       const second = await resumed.second();
       assert.equal(second.acceptance, undefined);
       assert.equal(second.summary.recoveryAction, kind);
@@ -1018,12 +1348,12 @@ for (const kind of ['deploy', 'enable']) {
     const { app } = await reopen();
     const cancel = await (await app.open()).prepare({ action: { kind: 'cancelProtected' } });
     const partial = await cancel.authorize();
-    const qr = await partial.showGrant();
+    const qr = await partial.share();
     s.contact = '0x';
     const next = await reopen();
     const view = await next.app.open();
     const resumed = await view.resumeGrant();
-    assert.deepEqual(await resumed.showGrant(), qr);
+    assert.deepEqual(await resumed.share(), qr);
     const second = await resumed.second();
     assert.equal(second.summary.queuedHash, original);
     let scanned;
@@ -1154,7 +1484,7 @@ test('replacement reopens against the old guardian, preserves both reviews and r
   assert.equal(owner.summary.previousModule, previous.pair.recovery);
   await accept(owner);
   const saved = await owner.authorize();
-  const codes = await saved.showGrant();
+  const codes = await saved.share();
   assert.equal(s.sends, 0);
   const before = { ...s };
   local.accounts.close();
@@ -1168,7 +1498,7 @@ test('replacement reopens against the old guardian, preserves both reviews and r
   await assert.rejects(restart.resumeGrant(), /configuration/);
   s.epoch--;
   const resumed = await restart.resumeGrant();
-  assert.deepEqual(await resumed.showGrant(), codes);
+  assert.deepEqual(await resumed.share(), codes);
   const approve = await resumed.second();
   assert.equal(next.signatures(), 0);
   const { id } = await approve.authorize(approve.grant);
@@ -1287,10 +1617,9 @@ test('two devices independently pair the replacement before sharing a resumed ow
   const card = await scan(done => remote.scanTransfer('plan', done, permit), codes);
   const second = await remote.importTransfer(card, permit);
   assert.equal(second.acceptance, undefined);
-  const grant = await scan(second.scanGrant, await restored.showGrant());
   assert.equal(approver.signatures(), 0);
   assert.equal(s.sends, 0);
-  await second.authorize(grant.value);
+  await second.authorize(card.grant);
   assert.equal(s.sends, 1);
   assert.equal(approver.signatures(), 1);
   assert.equal(owner.signatures(), 1);
@@ -1515,6 +1844,7 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
   assert.equal(row('Account'), original.address);
   assert.equal(row('Fee paid'), '0.000000000000000011 zkSYS');
   assert.equal(row('Estimated fee source'), undefined);
+  assert.equal(row('Estimated fee reserve'), undefined);
 
   // A different latest entry cannot redirect the open receipt.
   const attempt = 'attempt/' + original.address + '/' + before.nonce;
@@ -1594,7 +1924,7 @@ for (const [survivor, required] of [
     assert.equal(vote.summary.recoveryAction, 'vote');
     assert.equal(vote.summary.nextCommitment, details.nextCommitment);
     assert.deepEqual(writes, []);
-    assert.deepEqual([owner.signatures(), guardian.signatures(), fresh.signatures()], [0, 0, 0]);
+    assert.deepEqual([owner.signatures(), guardian.signatures(), fresh.signatures()], [0, 0, dual ? 2 : 1]);
     await vote.authorize();
     assert.equal(s.ready, s.now + config.delay);
     assert.equal(s.freezeUntil, 0n);
@@ -1606,7 +1936,8 @@ for (const [survivor, required] of [
     const hidden = () => assert.ok(!reviewer.page().actions.some(x => x.label === label));
     hidden();
     const deadline = s.ready + config.window;
-    assert.ok(reviewer.page().rows.some(x => x.label === 'Expires' && x.value === String(deadline)));
+    assert.ok(reviewer.page().rows.some(x => x.label === 'Recovery opens' && x.value === String(s.ready)));
+    assert.ok(reviewer.page().rows.some(x => x.label === 'Recovery expires' && x.value === String(deadline)));
     s.now = deadline;
     await reviewer.click('Refresh');
     hidden();
@@ -1695,7 +2026,7 @@ for (const [survivor, required] of [
     flow.close();
     await assert.rejects(flow.act({ rev: previous.rev, op: 'action', index: 0 }), /Unlock Guardian again/);
     assert.equal(restored.signatures(), 0);
-    assert.equal(fresh.signatures(), 0);
+    assert.equal(fresh.signatures(), dual ? 2 : 1);
   });
 }
 
@@ -1723,6 +2054,8 @@ for (const delay of [0n, 3600n]) {
       remote.set(side.access.primary.address, (await onChain(side.access)).request);
     const sender = a.access.primary.address, local = b.access.primary.address;
     const rpc = (method, params) =>
+      method === 'eth_getTransactionBySenderAndNonce'
+        ? Promise.resolve(s.receipt && { hash: s.accepted, raw: s.raw, blockHash: block }) :
       (remote.get(method === 'eth_call' ? params[0].to : params[0]) ?? request)(method, params);
     async function open(side, previous) {
       previous?.close();
@@ -1781,6 +2114,7 @@ for (const delay of [0n, 3600n]) {
         assert.equal(row(page, 'Confirm with'), label);
         assert.equal(row(page, 'Transaction digest'), digest);
         assert.ok(!page.actions.some(action => action.label === 'Sign as owner'));
+        if (flow !== guardian) await click(flow, 'Help someone else');
         await click(flow, 'Confirm guardian role');
         const checked = await scan(flow, await click(owner, 'Show guardian invite'));
         assert.equal(checked.title, 'Confirm guardian role');
@@ -1818,7 +2152,14 @@ for (const delay of [0n, 3600n]) {
     await click(approver, 'Approve for another account');
     await click(approver, 'Scan owner invitation');
     assert.equal(row(await scan(approver, invite), 'Owner'), sender);
-    await click(approver, 'Use this account');
+    const start = await click(approver, 'Use this account');
+    assert.equal(start.title, 'Set up approval');
+    assert.deepEqual(start.actions.filter(a => a.style === 'primary').map(a => a.label), ['Show approval card']);
+    assert.ok(!start.actions.some(a => a.label === 'Scan request'));
+    const details = await click(approver, start.actions[0].label);
+    assert.equal(row(details, 'Owner account'), sender);
+    assert.equal(row(details, 'This device'), local);
+    assert.equal((await back(approver)).title, start.title);
     assert.equal((await back(owner)).fields[0].value, typed ?? '');
     const initial = await exchangeCard();
     const terms = { delay: String(delay / 3600n), fee: '0.000000024' };
@@ -1864,6 +2205,7 @@ for (const delay of [0n, 3600n]) {
         const target = fixture({
           now: s.now, ready: kind === 'execute' ? s.now : 0n, requireKey: false,
           current: kind === 'execute' ? proposed : null,
+          ...(kind === 'freeze' && { delay: 60n, readyAt: s.now + 60n, queuedHash: bytes(45) }),
           ...(replacement && { module: '0x', previous: fixture({}, settings), freezeUntil: s.now + 86400n }),
         }, route);
         s.remote = { account: user.address, ...target };
@@ -1873,6 +2215,7 @@ for (const delay of [0n, 3600n]) {
         assert.deepEqual(counts(), [start[0] + ownerSigns, start[1] + approvals, start[2] + sends]);
       }
       async function configure(flow, mismatch = false) {
+        if (flow !== owner) await click(flow, guardian ? 'Help someone else' : 'Account settings');
         if (guardian) {
           if (flow === owner) await click(flow, 'Recovery');
           if (replacement) {
@@ -1902,7 +2245,7 @@ for (const delay of [0n, 3600n]) {
         if (mismatch) {
           const warning = await click(flow, 'Allow guardian-only recovery', terms);
           assert.match(warning.notice, /take control without a spending key/);
-          assert.equal(row(warning, 'Who can finish after the wait?'), 'Guardian alone');
+          assert.equal(row(warning, 'Which key is needed after the wait?'), 'No spending key');
           assert.equal(row(warning, 'Who can stop recovery?'), 'Both spending keys together');
         }
         return click(flow, 'Review protection', terms);
@@ -1943,11 +2286,11 @@ for (const delay of [0n, 3600n]) {
           const choices = await click(owner, 'Compare recovery options', edits);
           assert.equal(choices.title, 'Recovery options');
           assert.equal(choices.badge, 'Protected');
-          assert.equal(row(choices, 'Who can finish after the wait?'), 'Either spending key');
+          assert.equal(row(choices, 'Which key is needed after the wait?'), 'Either spending key');
           assert.equal(row(choices, 'Who can stop recovery?'), 'Both spending keys together');
           assert.match(choices.notice, /lose both/);
-          const alternate = await click(owner, 'Preview guardian alone');
-          assert.equal(row(alternate, 'Who can finish after the wait?'), 'Guardian alone');
+          const alternate = await click(owner, 'Preview without a spending key');
+          assert.equal(row(alternate, 'Which key is needed after the wait?'), 'No spending key');
           assert.equal(row(alternate, 'Who can stop recovery?'), 'Both spending keys together');
           const restored = await back(owner);
           assert.deepEqual(restored.fields.map(f => f.value), [edits.delay, edits.fee]);
@@ -1959,7 +2302,7 @@ for (const delay of [0n, 3600n]) {
         assert.equal(row(review, 'Recovery delay'), '2 hours');
         assert.equal(row(review, 'Recovery window'), '3 hours');
         if (!deploying && !guardian) {
-          assert.equal(row(review, 'Who can finish after the wait?'),
+          assert.equal(row(review, 'Which key is needed after the wait?'),
             disable ? 'Your owner key' : 'Either spending key');
           assert.equal(row(review, 'Who can stop recovery?'), disable ? 'Your owner key' : 'Both spending keys together');
           assert.equal(review.rows.some(item => item.label === 'One 7-day freeze'), !disable);
@@ -1979,12 +2322,32 @@ for (const delay of [0n, 3600n]) {
       }
       const pending = { ...s };
       await click(owner, 'Sign as owner');
-      const first = await click(owner, 'Show signature QR');
+      const first = await click(owner, 'Show request QR');
       owner = await open(a, owner);
-      await click(owner, 'Continue approval');
+      const resumed = await click(owner, 'Continue approval');
+      assert.deepEqual(resumed.actions.map(a => a.label), ['Show request QR']);
       const plan = await click(owner, 'Show request QR');
       await resumeCompanion();
-      await click(approver, delay ? 'Scan queued request' : 'Scan request');
+      const labels = approver.view().actions;
+      assert.equal(labels.find(a => a.label === 'Scan request').icon, 'device-approval');
+      assert.equal(labels.find(a => a.label === 'Show approval card').icon, 'qr');
+      assert.deepEqual(labels.filter(a => a.style === 'primary').map(a => a.label), ['Scan request']);
+      assert.deepEqual(labels.slice(2).map(a => a.label), [
+        'Show approval card', 'Recent transaction', 'Account settings', 'Help someone else',
+      ]);
+      await click(approver, 'Scan request');
+      if (payment) {
+        const [first, second] = plan.display.frames;
+        assert.match(first, delay ? /^PG1:request:/ : /^PG1:plan:/);
+        const push = part => approver.act({ rev: approver.view().rev, op: 'scan', part });
+        if (delay) {
+          assert.ok(second);
+          assert.equal((await push(first.replace('PG1:request:', 'PG1:plan:'))).received, 1);
+          assert.match((await push(second)).error, /does not match/);
+        } else {
+          assert.match((await push(first.replace('PG1:plan:', 'PG1:request:'))).error, /does not match/);
+        }
+      }
       if (!payment) {
         await scan(approver, plan, true);
         await back(approver);
@@ -1998,24 +2361,33 @@ for (const delay of [0n, 3600n]) {
       const checked = await scan(approver, plan);
       const details = page => page.rows.filter(r => r.label !== 'Signing as');
       assert.deepEqual(details(checked), details(review));
-      await back(owner);
-      const grant = await click(owner, 'Show signature QR');
-      assert.deepEqual(grant.display.frames, first.display.frames);
-      await click(approver, 'Scan owner signature');
-      assert.equal(row(await scan(approver, grant), 'Signing as'), 'Approver');
+      assert.deepEqual(plan.display.frames, first.display.frames);
+      assert.equal(row(checked, 'Signing as'), 'Approver');
       expectCounts(delay ? 2 : 1, 0, delay ? 1 : 0);
       await click(approver, 'Sign and send');
       expectCounts(delay ? 2 : 1, 1, delay ? 2 : 1);
       const tx = decodeFrameTransaction(s.raw);
       assert.equal(frameSigningHash(tx), row(review, 'Transaction digest'));
       const app = tx.frames.at(-1);
+      const activity = (address, type, digest, data = 0n) => ({ address, transactionHash: s.accepted, blockHash: block,
+        data: toBeHex(data, 32), topics: ['0x23ee1e819117f96581d1919c1e508bd1ad5df4e8cc728a68aef5b5b9133d72d2',
+          toBeHex(type, 32), digest] });
+      s.receipt.logs = [activity(sender, 3, frameSigningHash(tx))];
       if (payment) assert.equal(app.value, 42n);
       else if (guardian) {
         const { action, summary } = await s.remote.pair.prepare(kind, proposed);
         assert.equal(app.target, action.target.toLowerCase());
         assert.equal(app.data, action.data);
         if (proposed) assert.equal(row(review, 'Proposal'), summary.proposal);
-        delete s.remote;
+        owner = await open(a, owner);
+        assert.equal(row(owner.view(), 'Paired request'), 'Receipt pending', kind);
+        if (replacement) s.remote.s.module = fixture({}, route).s.module;
+        else if (kind === 'freeze') {
+          assert.equal(row(review, 'Queued at review'), bytes(45));
+          s.receipt.logs.push(activity(user.address, 5, delay ? ZeroHash : bytes(46), s.now + 604800n));
+        }
+        else if (kind === 'vote') s.receipt.logs.push(activity(user.address, 6, summary.proposal, s.now + settings.delay));
+        else s.receipt.logs.push(activity(user.address, 8, summary.proposal));
       } else if (deploying) {
         assert.equal(app.data, (await pair.prepare('deploy')).action.data);
         Object.assign(s, { module: code, previous: undefined });
@@ -2027,12 +2399,37 @@ for (const delay of [0n, 3600n]) {
         assert.equal(policy.approvalCommitment === ZeroHash, disable);
         Object.assign(s, { installed: true, queuedHash: ZeroHash, readyAt: 0n });
       }
-      assert.equal((await click(approver, 'Check receipt')).title, 'Transaction confirmed');
+      const submitted = await click(approver, 'Check receipt');
+      assert.equal(submitted.title, 'Transaction confirmed');
+      owner = await open(a, owner);
+      assert.equal(row(owner.view(), 'Paired request'), 'Confirmed', kind);
+      if (kind === 'freeze') {
+        s.canonical = { ...header, transactions: s.transactions };
+        for (const page of [submitted, await click(owner, 'Recent transaction')]) {
+          assert.equal(page.title, 'Transaction confirmed');
+          assert.equal(page.rows.find(r => r.label === 'Cancelled queued request')?.value, delay ? undefined : bytes(46));
+          assert.ok(!page.rows.some(r => r.value === bytes(45)));
+        }
+        delete s.canonical;
+      }
+      delete s.remote;
       if (payment) {
         const { accepted, raw, sends } = s;
+        s.canonical = { ...header, transactions: s.transactions };
+        s.requests.length = 0;
+        const receipt = await click(owner, 'Recent transaction');
+        assert.equal(receipt.title, 'Transaction confirmed');
+        assert.equal(row(receipt, 'Hash'), accepted);
+        assert.ok(!s.requests.includes('eth_getCode'));
+        assert.equal((await click(owner, 'Check again')).title, 'Transaction confirmed');
+        assert.ok(s.requests.includes('eth_getCode'));
+        delete s.canonical;
         assert.equal(row(await back(approver), 'Account'), local);
         assert.equal((await click(approver, 'Recent transaction')).title, 'No saved transaction');
         Object.assign(s, pending, { accepted, raw: undefined, sends, receipt: null, transactions: [] });
+        const rewound = await click(owner, 'Check again');
+        assert.equal(rewound.title, 'No receipt yet');
+        assert.ok(!rewound.actions.some(item => item.label === 'Resend signed transaction'));
         await resumeCompanion();
         assert.equal((await click(approver, 'Recent transaction')).title, 'No receipt yet');
         await click(approver, 'Resend signed transaction');
@@ -2093,17 +2490,20 @@ for (const paired of [false, true]) {
       ['Recovery', 'Recover or freeze an account', 'Open saved recovery', 'Open recovered account', 'Recovery'];
     for (const label of path) await click(label);
     const setup = paired ? 'Review recovery setup' : 'Change guardian';
+    if (paired) await click('Account settings');
     await click(setup);
     assert.match((await click('Choose Pali account', original.address)).error, /different account/);
     const timing = await click('Choose Pali account', access.primary.address.toLowerCase());
     assert.equal(timing.rows[0].value, access.primary.address);
     await flow.act({ rev: timing.rev, op: 'back' });
+    if (paired) await click('Account settings');
     await click(setup);
     const { scan: scanner } = await click('Scan guardian QR');
     assert.match((await scan(original)).error, /does not match/);
     assert.deepEqual((await scan(access.primary)).rows, timing.rows);
     assert.equal(scanner.scope.split('/')[2], original.address);
     await flow.act({ rev: flow.view().rev, op: 'back' });
+    if (paired) await click('Account settings');
     await click(setup);
     const typed = await click('Scan guardian QR', contact.address.toLowerCase());
     assert.notEqual(typed.scan.scope, scanner.scope);
@@ -2421,15 +2821,15 @@ test('retirement resumes the exact owner grant and requires a separately reviewe
   assert.equal(first.summary.authorization, 'dual');
   assert.equal(first.summary.approve, false);
   assert.equal(first.summary.module, local.state.guardian.recovery);
-  const originalGrant = await (await first.authorize()).showGrant();
+  const originalGrant = await (await first.authorize()).share();
   const reopened = await panel((await session(t, 1, owner.records)).connected);
   const same = await reopened.open(reopened.primary, undefined, 'paired');
   s.ready--;
   await assert.rejects(same.resumeGrant());
   s.ready++;
   const saved = await same.resumeGrant();
-  assert.deepEqual(await saved.showGrant(), originalGrant);
   const codes = await saved.share();
+  assert.deepEqual(codes, originalGrant);
   const read = permission => scan(done => remote.scanTransfer('plan', done, permission), codes);
   await assert.rejects(read(), /permission/);
   await assert.rejects(remote.recovery.prepare('approve', s.current, 'approver'));
@@ -2444,10 +2844,9 @@ test('retirement resumes the exact owner grant and requires a separately reviewe
   const second = await remote.importTransfer(card, permission);
   for (const key of ['signingHash', 'module', 'epoch', 'proposal', 'opensAt', 'approve', 'nextCommitment', 'nextApproval'])
     assert.equal(second.summary[key], first.summary[key]);
-  const grant = await scan(second.scanGrant, await saved.showGrant());
   assert.equal(approver.signatures(), 0);
   assert.equal(s.sends, 0);
-  const { id, lookup } = await second.authorize(grant.value);
+  const { id, lookup } = await second.authorize(card.grant);
   assert.equal(s.installed, false);
   assert.equal((await lookup(id)).result.intent.actions[0].approve, false);
   assert.equal(s.sends, 1);
@@ -2496,6 +2895,60 @@ test('emergency freeze is separate, cancels the queue once and stays spent at ex
   }
   assert.equal(owner.signatures(), 0);
   assert.equal(guardian.signatures(), 1);
+});
+
+test('a receiving wallet checks both replacement keys locally before saving or sharing', async t => {
+  const { owner, fresh, s, screen, original, writes } = await recoverViews(t, 'owner');
+  const sender = await screen(owner);
+  await sender.start();
+  await sender.click('Show account card');
+  const phrase = Mnemonic.fromEntropy(bytes(17, 16)).phrase;
+  const slots = new Map();
+  const access = await guardianHdAccess({
+    phrase, index: 0, crypto, run: fresh.host.run, current() {}, slotsFor: await enrollHd(phrase, slots),
+    accounts: [{ index: 0, address: HDNodeWallet.fromPhrase(phrase).address }],
+  });
+  t.after(access.close);
+  const before = new Map(slots);
+  const proofs = [];
+  const recipient = await screen({ ...fresh, connected: {
+    ...access, current: () => true, vault: access.vault(fresh.journal),
+    async verify(digest, witness) {
+      assert.equal(getBytes(witness).length, 48 + 5777);
+      assert.equal(dataSlice(witness, 48, 49), '0xff');
+      assert.equal(await access.verify(digest, witness), true);
+      proofs.push({ digest, witness });
+      return proofs.length !== 2;
+    },
+  } });
+  await recipient.read(sender.page().codes);
+  await recipient.click('Prepare replacement keys');
+  assert.equal(fresh.signatures(), 0);
+  await assert.rejects(recipient.click('Save and share proposal'), /replacement key/i);
+  assert.equal(await recipient.app.read('rescue/' + original.address), undefined);
+  assert.equal(recipient.page().codes, undefined);
+  assert.notEqual(proofs[0].digest, proofs[1].digest);
+  assert.notEqual(dataSlice(proofs[0].witness, 0, 48), dataSlice(proofs[1].witness, 0, 48));
+  s.epoch++;
+  await assert.rejects(recipient.click('Save and share proposal'), /changed/);
+  assert.equal(proofs.length, 2);
+  s.epoch--;
+  s.requireKey = false;
+  await assert.rejects(recipient.click('Save and share proposal'), /changed/);
+  assert.equal(proofs.length, 2);
+  s.requireKey = true;
+  await recipient.click('Save and share proposal');
+  assert.notEqual(proofs[2].digest, proofs[0].digest);
+  const { codes } = recipient.page();
+  assert.equal(codes.length, 1);
+  const saved = await recipient.app.read('rescue/' + original.address);
+  assert.deepEqual(codes, encodeGuardianRescue(recipient.app.base, saved.info, saved.config, saved.details));
+  const ownerKey = await access.accounts.get().guardianOpening('owner', 0n, saved.details.newRotation);
+  const approvalKey = await access.accounts.get().guardianOpening('approver', 0n, saved.details.approvalRotation);
+  qrFields(codes, ownerKey, approvalKey);
+  assert.deepEqual([ownerKey.nextSignatureBytes, approvalKey.nextSignatureBytes], [548, 548]);
+  assert.deepEqual(slots, before);
+  assert.deepEqual(writes, []);
 });
 
 test('guardian saves a verified account card and reopens it without the owner or a proposal', async t => {
@@ -2561,7 +3014,7 @@ test('guardian saves a verified account card and reopens it without the owner or
   s.freezeUntil = 0n;
   s.installed = false;
   await assert.rejects(restored.reopen(), /no longer active/);
-  assert.deepEqual([owner, guardian, again, fresh, surviving].map(x => x.signatures()), [0, 0, 0, 0, 0]);
+  assert.deepEqual([owner, guardian, again, fresh, surviving].map(x => x.signatures()), [0, 0, 0, 2, 0]);
   assert.deepEqual(writes, []);
 });
 
@@ -2610,7 +3063,7 @@ test('a second local proposal needs confirmation and cannot replace an active on
   await b.click('Save proposal');
   await b.click('Replace saved proposal');
   assert.deepEqual(await b.app.read(key), await c.app.read(key));
-  assert.deepEqual([guardian.signatures(), fresh.signatures(), writes.length], [0, 0, 0]);
+  assert.deepEqual([guardian.signatures(), fresh.signatures(), writes.length], [0, 6, 0]);
 });
 
 test('changing the recovery shortcut preserves proposals by address', async t => {
@@ -2869,7 +3322,7 @@ for (const required of [true, false]) {
     assert.equal(reviewed.summary.proposal, hash);
     assert.equal(reviewed.summary.nextCommitment, details.nextCommitment);
     assert.equal(reviewed.summary.nextApproval, details.nextApproval);
-    assert.deepEqual(counts(), [0, 0, 0, 0, 0]);
+    assert.deepEqual(counts(), [0, 0, 4, 0, 0]);
     if (!required) {
       const reject = await handoff('Reject and remove guardian');
       await forward(b, reject, 'Reject and remove guardian');
@@ -2878,14 +3331,14 @@ for (const required of [true, false]) {
       assert.equal(plan.summary.recoveryAction, 'retire');
       assert.equal(plan.summary.authorization, 'dual');
       assert.equal(plan.summary.proposal, hash);
-      assert.deepEqual(counts(), [0, 0, 0, 0, 0]);
-      const saved = await (await plan.authorize()).showGrant();
+      assert.deepEqual(counts(), [0, 0, 4, 0, 0]);
+      const saved = await (await plan.authorize()).share();
       const reopened = await screen(await session(t, 11, owner.records));
       await reopened.read(reject);
       assert.equal(reopened.prepared(), undefined);
       assert.match(reopened.page().notice, /Continue approval/);
       const pending = await (await reopened.app.open()).resumeGrant();
-      assert.deepEqual(await pending.showGrant(), saved);
+      assert.deepEqual(await pending.share(), saved);
       assert.deepEqual([owner.signatures(), writes.length], [1, 0]);
     }
     const before = counts();
@@ -2998,12 +3451,12 @@ for (const protectedMode of [false, true]) for (const required of [false, true])
     const home = page();
     assert.deepEqual(await flow.act({ rev: home.rev, op: 'compose', asset: 'SYS' }), home);
     assert.ok(button('Send') >= 0);
-    assert.equal(Date.parse(row('Available from')), Number(s.ready) * 1000);
-    assert.equal(Date.parse(row('Expires')), Number(s.ready + config.window) * 1000);
+    assert.equal(Date.parse(row('Recovery opens')), Number(s.ready) * 1000);
+    assert.equal(Date.parse(row('Recovery expires')), Number(s.ready + config.window) * 1000);
     await click('Recovery');
     assert.equal(page().badge, protectedMode ? 'Protected' : 'Regular');
     assert.equal(row('Who starts recovery?'), 'Your guardian');
-    assert.equal(row('Who can finish after the wait?'), !required ? 'Guardian alone' :
+    assert.equal(row('Which key is needed after the wait?'), !required ? 'No spending key' :
       protectedMode ? 'Either spending key' : 'Your owner key');
     assert.equal(row('Who can stop recovery?'), protectedMode ? 'Both spending keys together' : 'Your owner key');
     await back();
@@ -3017,6 +3470,8 @@ for (const protectedMode of [false, true]) for (const required of [false, true])
     const decline = await click(stop);
     assert.equal(decline.title, 'Remove guardian');
     assert.equal(row('Proposal'), proposal);
+    assert.equal(Date.parse(row('Recovery opens')), Number(s.ready) * 1000);
+    assert.equal(Date.parse(row('Recovery expires')), Number(s.ready + config.window) * 1000);
     assert.ok(button(protectedMode ? 'Sign as owner' : 'Sign and send') >= 0);
     await back();
     s.now = s.ready;

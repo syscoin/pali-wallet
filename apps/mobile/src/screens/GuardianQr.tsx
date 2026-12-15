@@ -16,8 +16,16 @@ import { QrScanner } from './QrScanner';
 
 export function GuardianQrDisplay(props: GuardianQrDisplayProps) {
   const page = useGuardianQrDisplay(props);
-  const { width } = useWindowDimensions();
+  const { width, scale } = useWindowDimensions();
   if (!page || AppState.currentState !== 'active') return null;
+  // Full parts normally use v21-L (101 modules). At 1×, reserve four modules
+  // per side and center whole pixels. SVG includes the quiet zone in its viewBox.
+  const size = Math.max(120, Math.min(327, width - 48));
+  const body = 101 * Math.floor(size / (101 + 8));
+  const margin = (size - body) / 2;
+  const quietZone = scale === 1 && body >= 202 && Number.isInteger(margin) && page.frame.length >= 900
+    ? margin * size / body
+    : 18;
   return (
     <View style={{ alignItems: 'center', gap: 12 }}>
       <View
@@ -31,8 +39,8 @@ export function GuardianQrDisplay(props: GuardianQrDisplayProps) {
         >
           <QRCode
             value={page.frame}
-            size={Math.max(120, Math.min(327, width - 48))}
-            quietZone={18}
+            size={size}
+            quietZone={quietZone}
             ecl="L"
           />
         </View>
@@ -98,7 +106,7 @@ export function GuardianQrInput<T>(props: GuardianQrInputProps<T>) {
   return (
     <View style={{ gap: 10 }}>
       <Text>{input.instructions}</Text>
-      <Button title={copy.camera} disabled={input.busy} onPress={input.scan} />
+      <Button title={copy.camera} icon="scan" disabled={input.busy} onPress={input.scan} />
       {props.handoff && input.resume && (
         <Button
           title={props.handoff.resume}

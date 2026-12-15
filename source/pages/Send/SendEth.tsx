@@ -76,7 +76,10 @@ import {
 import type { GuardianPayment } from '../Settings/GuardianSettings';
 
 const GuardianSettings = React.lazy(
-  () => import('../Settings/GuardianSettings')
+  () =>
+    import(
+      /* webpackChunkName: "guardian-settings" */ '../Settings/GuardianSettings'
+    )
 );
 
 const ASSET_OPTION_CLASS_SUFFIX =
@@ -851,6 +854,31 @@ const SendEthForm = ({
     return selectedAsset?.tokenSymbol;
   }, [selectedAsset, selectedNftTokenId]);
 
+  // Reuse only the resolution admitted by this validation, never a later cache entry.
+  const validatedRecipient = useCallback(
+    (receiver: string) => {
+      const input = receiver.toLowerCase();
+      const resolved = resolvedEnsRecipient.current;
+      const destination = !input.endsWith('.eth')
+        ? receiver
+        : resolved?.input === input &&
+          resolved.editRevision === receiverEditRevision.current &&
+          resolved.lookupRevision === ensLookupRevision.current &&
+          Date.now() < resolved.expiresAt
+        ? resolved.address
+        : null;
+      const issue = destination
+        ? getRecipientIssue(destination)
+        : 'send.unableToResolveEns';
+      if (issue) {
+        alert.error(t(issue));
+        return null;
+      }
+      return destination;
+    },
+    [alert, getRecipientIssue, t]
+  );
+
   const handleSubmit = useCallback(
     async (values: any) => {
       if (!isCurrentForm()) return;
@@ -895,28 +923,8 @@ const SendEthForm = ({
           }
           erc20Review = { decimals, units };
         }
-        const receiver = String(values.receiver || '');
-        // Only submit the result this validation admitted. A concurrent cache
-        // publication must not substitute an unchecked destination at onFinish.
-        const destination = receiver.toLowerCase().endsWith('.eth')
-          ? resolvedEnsRecipient.current?.input === receiver.toLowerCase() &&
-            resolvedEnsRecipient.current.editRevision ===
-              receiverEditRevision.current &&
-            resolvedEnsRecipient.current.lookupRevision ===
-              ensLookupRevision.current &&
-            Date.now() < resolvedEnsRecipient.current.expiresAt
-            ? resolvedEnsRecipient.current.address
-            : null
-          : receiver;
-        if (!destination) {
-          alert.error(t('send.unableToResolveEns'));
-          return;
-        }
-        const recipientIssue = getRecipientIssue(destination);
-        if (recipientIssue) {
-          alert.error(t(recipientIssue));
-          return;
-        }
+        const destination = validatedRecipient(String(values.receiver || ''));
+        if (!destination) return;
         values = { ...values, receiver: destination };
         // Determine transaction type based on selected asset
         let transactionType: TransactionType;
@@ -1053,7 +1061,7 @@ const SendEthForm = ({
       nftOwnershipKey,
       location.state?.returnContext,
       isCurrentForm,
-      getRecipientIssue,
+      validatedRecipient,
       verifiedERC20Balance,
     ]
   );
@@ -1496,9 +1504,11 @@ const SendEthForm = ({
       amount !== form.getFieldValue('amount')
     )
       return;
+    const recipient = receiver ? validatedRecipient(receiver) : '';
+    if (recipient === null) return;
     onGuardian({
       asset: guardianAsset,
-      recipient: receiver ?? '',
+      recipient,
       amount: amount ?? '',
     });
   };

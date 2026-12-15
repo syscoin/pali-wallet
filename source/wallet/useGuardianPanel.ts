@@ -205,15 +205,13 @@ export function useGuardianPanel(
     back: view.back ? () => run('back') : undefined,
     fields,
     choices,
-    actions: [
-      ...view.actions.map((action, index) => ({
-        ...action,
-        run: () => {
-          if (!action.disabled) run('action', index);
-        },
-      })),
-      { label: t('guardianControls.exit'), style: 'link', run: exit },
-    ],
+    exit,
+    actions: view.actions.map((action, index) => ({
+      ...action,
+      run: () => {
+        if (!action.disabled) run('action', index);
+      },
+    })),
     display: display && {
       ...display,
       previous: t('guardianControls.previous'),

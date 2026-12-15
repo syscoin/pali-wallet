@@ -12,7 +12,7 @@ type ReviewRow = NonNullable<GuardianView['rows']>[number];
 const isDetail = (row: ReviewRow) => row.technical && /^0x[0-9a-f]{64}$/i.test(row.value);
 
 function reviewRow({ label, value, emphasis }: ReviewRow, i: number) {
-  const format = /^0x[0-9a-f]+$/i.test(value) ? s.code
+  const format = /^0x[0-9a-f]+$/i.test(value) ? [s.code, /^0x[0-9a-f]{40}$/i.test(value) && s.address]
     : /^\d+(?:\.\d+)?(?: (?:SYS|zkSYS|SYS or zkSYS))?$/.test(value)
       ? [s.number, emphasis && s.amount, emphasis && value.length > 20 && s.precise]
       : emphasis && s.important;
@@ -25,16 +25,17 @@ function reviewRow({ label, value, emphasis }: ReviewRow, i: number) {
 function controls(actions: GuardianView['actions'], busy: boolean) {
   const items: React.ReactNode[] = [];
   let menu: React.ReactNode[] = [];
-  actions.forEach(({ label, detail, style, run, disabled }, i) => {
+  actions.forEach(({ label, detail, style, run, disabled, icon }, i) => {
     const locked = busy || !!disabled;
     if (style !== 'menu') {
-      items.push(<Button key={i} title={label} onPress={() => run()} disabled={locked} variant={style === 'link' ? 'quiet' : style} />);
+      items.push(<Button key={i} title={label} icon={icon} onPress={() => run()} disabled={locked} variant={style === 'link' ? 'quiet' : style} />);
       return;
     }
     const last = actions[i + 1]?.style !== 'menu';
     menu.push(<IdlePressable key={i} accessibilityRole="button" accessibilityLabel={detail ? label + '. ' + detail : label}
       accessibilityState={{ disabled: locked }} disabled={locked} onPress={() => run()}
-      style={({ pressed }) => [styles.row, !last && styles.rowBorder, pressed && s.pressed, locked && s.dim]}>
+      style={({ pressed }) => [styles.row, !detail && s.compact, !last && styles.rowBorder, pressed && s.pressed, locked && s.dim]}>
+      {icon && <Icon name={icon} size={21} color={colors.blue} />}
       <View style={s.copy}>
         <Text style={s.label}>{label}</Text>
         {!!detail && <Text style={s.muted}>{detail}</Text>}
@@ -66,6 +67,7 @@ export function GuardianPanel<T>({ view }: { view: GuardianView<T> }) {
         </View>
         {view.subtitle && <Text style={s.subtitle}>{view.subtitle}</Text>}
       </View>
+      {view.exit && !busy && <IconButton label={t('guardianControls.exit')} icon="close" onPress={view.exit} />}
       {busy && <ActivityIndicator size="small" color={colors.blue} accessibilityLabel={t('buttons.loading')} />}
     </View>
     {view.notice && <Notice title={view.notice} announce />}
@@ -93,7 +95,7 @@ export function GuardianPanel<T>({ view }: { view: GuardianView<T> }) {
           style={({ pressed }) => [s.choice, selected && s.selected, (pressed || busy) && s.dim]}>
           <View style={s.copy}>
             <Text style={s.label}>{label}</Text>
-            <Text style={s.muted}>{detail}</Text>
+            <Text style={/^0x[0-9a-f]{40}$/i.test(detail) ? [s.muted, s.code, s.address] : s.muted}>{detail}</Text>
           </View>
           {selected && <Icon name="check" color={colors.blue} size={22} />}
         </IdlePressable>)}
@@ -108,7 +110,7 @@ const s = StyleSheet.create({
   panel: { width: '100%', maxWidth: 640, alignSelf: 'center', gap: 20 },
   heading: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   copy: { minWidth: 0, flex: 1, gap: 4 },
-  titleGroup: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
+  titleGroup: { minHeight: 48, alignContent: 'center', flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
   title: { fontSize: 28, lineHeight: 35, fontWeight: '700', letterSpacing: -0.6, minWidth: 0, maxWidth: '100%' },
   stepTitle: { fontSize: 24, lineHeight: 31 },
   badge: { color: colors.blue, backgroundColor: colors.raised, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 16, fontSize: 13, lineHeight: 18, fontWeight: '600', overflow: 'hidden', maxWidth: '100%' },
@@ -117,6 +119,7 @@ const s = StyleSheet.create({
   label: { fontSize: 16, lineHeight: 22, fontWeight: '600' },
   important: { fontSize: 17, lineHeight: 24, fontWeight: '600' },
   code: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 14, lineHeight: 21, writingDirection: 'ltr' },
+  address: { maxWidth: 194 },
   number: { fontVariant: ['tabular-nums'], writingDirection: 'ltr' },
   amount: { fontSize: 22, lineHeight: 29, fontWeight: '700' },
   precise: { fontSize: 18, lineHeight: 25 },
@@ -127,6 +130,7 @@ const s = StyleSheet.create({
   group: { gap: 12 },
   choice: { flexDirection: 'row', alignItems: 'center', minHeight: 72, gap: 12, padding: 16, borderRadius: 16, borderWidth: 1, borderColor: colors.controlBorder, backgroundColor: colors.surface },
   selected: { borderColor: colors.blue, backgroundColor: colors.raised },
+  compact: { minHeight: 56 },
   pressed: { backgroundColor: colors.raised },
   dim: { opacity: 0.6 },
 });

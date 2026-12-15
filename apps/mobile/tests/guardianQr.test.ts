@@ -2,6 +2,36 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { screenElements, screenFixture } from './screenFixture.ts';
 
+test('Guardian keeps dense QR modules aligned on 1× displays without resizing on the final part', () => {
+  const dimensions = { width: 320, scale: 1 };
+  const screen = screenFixture(
+    new URL('../src/screens/GuardianQr.tsx', import.meta.url), 'GuardianQrDisplay', {
+      'react-native': { AppState: { currentState: 'active' }, View: 'View', useWindowDimensions: () => dimensions },
+      'react-native-qrcode-svg': 'QRCode', 'expo-camera': {}, 'expo-file-system': {},
+      '../../../../source/shared/useGuardianQr': { useGuardianQrDisplay: ({ frame }: { frame: string }) => ({ frame }) },
+      '../ui': {}, '../ui/WalletModal': {}, './QrScanner': {},
+    }
+  );
+  const draw = (length: number) => screenElements(screen.render({ frame: 'a'.repeat(length), frames: [] }))
+    .find(item => item.type === 'QRCode')!.props;
+  for (const width of [320, 360, 390]) {
+    dimensions.width = width;
+    const { size, quietZone } = draw(912);
+    const active = size * size / (size + 2 * quietZone);
+    assert.ok(Math.abs(active - (width === 390 ? 303 : 202)) < 1e-6);
+    assert.ok((size - active) / 2 >= 4 * active / 101 - 1e-6);
+    assert.equal((size - Math.round(active)) % 2, 0);
+    assert.equal(draw(340).size, size);
+    assert.equal(draw(340).quietZone, 18);
+  }
+  dimensions.width = 367;
+  assert.equal(draw(912).quietZone, 18);
+  dimensions.width = 320;
+  dimensions.scale = 2;
+  assert.equal(draw(912).quietZone, 18);
+  screen.close();
+});
+
 test('only user-selected local screenshots enter the Guardian reader, one QR per file', async () => {
   const app = { currentState: 'active' };
   const received: string[] = [];

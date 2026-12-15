@@ -129,7 +129,7 @@ test('sends local strings on the selected choice and action only, and goes back 
     fireEvent.click(screen.getByLabelText('buttons.back'));
   });
   expect(c.send).toHaveBeenLastCalledWith({ rev: 3, op: 'back' });
-  fireEvent.click(screen.getByText('guardianControls.exit'));
+  fireEvent.click(screen.getByLabelText('guardianControls.exit'));
   expect(exit).toHaveBeenCalledTimes(1);
   expect(c.send).toHaveBeenCalledTimes(3);
 });
@@ -223,7 +223,7 @@ test('prevents duplicate actions, and retired callbacks and replies cannot affec
   await act(async () => {
     finish(review);
     stale.actions[1].run();
-    stale.actions[2].run();
+    stale.exit!();
   });
   expect(first.send).toHaveBeenCalledTimes(1);
   expect(h.result.current.title).toBe(home.title);

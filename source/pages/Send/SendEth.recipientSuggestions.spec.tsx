@@ -628,7 +628,7 @@ it.each(locales)(
   }
 );
 
-it('only a qualified local zkSYS wallet opens Guardian with the entered payment', async () => {
+it.each([SECOND, 'pay.eth'])('Guardian recipient %s', async (input) => {
   const payment = {
     asset: 'SYS',
     recipient: SECOND,
@@ -658,19 +658,26 @@ it('only a qualified local zkSYS wallet opens Guardian with the entered payment'
     expect(screen.queryByText(en.guardian.send)).toBeNull();
     setup('https://rpc-zk.syscoin.org');
     view.rerender(route());
-    fireEvent.change(receiver(), { target: { value: payment.recipient } });
+    await act(async () => {
+      fireEvent.change(receiver(), { target: { value: input } });
+    });
     fireEvent.change(screen.getByPlaceholderText(en.send.amount), {
       target: { value: payment.amount },
     });
     expect(mockGuardian).not.toHaveBeenCalled();
     const choice = screen.getByRole('button', { name: en.guardian.send });
     await waitFor(() => expect(choice).toBeEnabled());
+    const resolve = jest.fn().mockResolvedValue(SECOND);
+    mockEmitter.mockImplementation(async (path) =>
+      path[1] === 'resolveEns' ? resolve() : undefined
+    );
     fireEvent.click(choice);
     await waitFor(() =>
       expect(mockGuardian).toHaveBeenCalledWith(
         expect.objectContaining({ payment })
       )
     );
+    expect(resolve).toHaveBeenCalledTimes(input === SECOND ? 0 : 1);
     expect(mockNavigateWithContext).not.toHaveBeenCalled();
   } finally {
     pinned.mockRestore();

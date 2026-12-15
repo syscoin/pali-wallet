@@ -36,16 +36,34 @@ export function useGuardianQrDisplay({
   isCurrent,
 }: GuardianQrDisplayProps) {
   const [index, setIndex] = useState(0);
-  useEffect(() => setIndex(0), [frames]);
+  const [manual, setManual] = useState(false);
+  const cycling =
+    frames.length > 1 &&
+    !manual &&
+    /^PG1:(plan|request):/.test(frames[0] ?? '');
+  useEffect(() => {
+    setIndex(0);
+    setManual(false);
+  }, [frames]);
+  useEffect(() => {
+    if (!cycling || !isCurrent()) return;
+    const timer = setInterval(() => {
+      if (!isCurrent()) return clearInterval(timer);
+      setIndex((i) => (i + 1) % frames.length);
+    }, 750);
+    return () => clearInterval(timer);
+  }, [cycling, frames, isCurrent]);
   const frame = frames[index];
   if (!isCurrent() || !frame?.startsWith('PG1:') || frame.length > 920) return;
   return {
     frame,
     index,
+    cycling,
     progress: `${index + 1}/${frames.length}`,
     move: (step: number) => {
-      if (isCurrent())
-        setIndex((i) => Math.min(frames.length - 1, Math.max(0, i + step)));
+      if (!isCurrent()) return;
+      setManual(true);
+      setIndex((i) => Math.min(frames.length - 1, Math.max(0, i + step)));
     },
   };
 }

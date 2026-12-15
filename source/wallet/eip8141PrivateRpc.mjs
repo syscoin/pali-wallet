@@ -31,6 +31,7 @@ import { readGuardianModule } from './guardianModule.mjs';
 import { readRecoveryState } from './guardianRecoveryState.mjs';
 import { projectNativeFrameIntent } from './nativeFrameIntent.mjs';
 import {
+  checkFrameTokenBalance,
   frameGasTankPins,
   quoteFrameFunding,
   readFramePaidAsset,
@@ -305,7 +306,8 @@ function pairFrameRpc(
     includeNativeBalance = false,
     receiptFeeAsset = undefined,
     action = undefined,
-    readRetiredEpoch = false
+    readRetiredEpoch = false,
+    checkTransfer = false
   ) {
     const sender = getAddress(senderAddress);
     const [chain, first] = await Promise.all([
@@ -384,6 +386,11 @@ function pairFrameRpc(
       guardianPins &&
         readGuardian(request, at, sender, deployed, guardianPins, action, readRetiredEpoch),
       includeNativeBalance && readFrameTankCredit(request, gasTank, sender, at),
+      // Setup and signer state checks also read the action. Quote its
+      // spendable tokens only on the funding read and its fresh observation.
+      guardianPins &&
+        checkTransfer &&
+        checkFrameTokenBalance(request, sender, action, at),
     ]);
     const timestamp = guardian && ethQuantity(header.timestamp);
     if (guardian && (guardian.frozen !== (timestamp < guardian.freezeUntil) ||
@@ -731,7 +738,9 @@ function pairFrameRpc(
           undefined,
           true,
           undefined,
-          reviewedAction
+          reviewedAction,
+          false,
+          true
         );
         if (state.validator !== ZeroAddress)
           throw new Error('Account uses an installed custom validator');

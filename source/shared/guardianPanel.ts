@@ -8,6 +8,14 @@ export type GuardianView<T = unknown> = {
     disabled?: boolean;
     label: string;
     run(): void;
+    icon?:
+      | 'device-approval'
+      | 'link'
+      | 'scan'
+      | 'qr'
+      | 'clock'
+      | 'settings'
+      | 'help';
     detail?: string;
     style?: 'primary' | 'secondary' | 'danger' | 'link' | 'menu';
   }>;
@@ -22,6 +30,7 @@ export type GuardianView<T = unknown> = {
   }>;
   display?: GuardianQrDisplayProps;
   error?: string;
+  exit?(): void;
   fields?: ReadonlyArray<{
     change(value: string): void;
     hint?: string;

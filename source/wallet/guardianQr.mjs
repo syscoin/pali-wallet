@@ -69,7 +69,7 @@ function session({ client, device, prepared, current, recoveryAction, enrollment
   };
 }
 
-async function validate(s, bytes, digest) {
+async function validate(s, bytes, digest, grant) {
   const { kind, client, device } = s;
   if ((kind === 'contact' || kind === 'pair') && bytes.length > 512) invalid();
   if (kind === 'contact') return readContact(device, bytes, digest);
@@ -92,10 +92,13 @@ async function validate(s, bytes, digest) {
     return { kind, summary: { signingHash }, value: hexlify(bytes) };
   }
   const transfer = kind === 'plan' || kind === 'request';
+  const received = transfer && digest
+    ? unpackGuardianPlan(bytes, digest, kind === 'request', client, s.recoveryAction)
+    : undefined;
   const input = !transfer
     ? s.plan
-    : digest
-    ? unpackGuardianPlan(bytes, digest, kind === 'request', client, s.recoveryAction)
+    : received
+    ? received
     : kind === 'request'
     ? JSON.parse(bytes).plan
     : bytes;
@@ -116,12 +119,18 @@ async function validate(s, bytes, digest) {
   if (transfer) {
     const value = kind === 'request' ? guardianReleaseRecord(local) : plan;
     const result = { kind, summary, value };
+    const signature = received?.ownerSignature ?? grant?.signature;
+    if (signature !== undefined) {
+      if (digest && device.role !== 'approver') invalid();
+      await witness(false, signature);
+      result.grant = { genesis: device.genesis, signingHash, signature };
+    }
     if (digest ? packGuardianPlan(result) !== hexlify(bytes) : value !== bytes) invalid();
     return result;
   }
 
-  const keys = JSON.parse(plan);
   async function witness(approval, signature, publicKey) {
+    const keys = JSON.parse(plan);
     const key = approval ? keys.approver.publicKey : keys.owner.publicKey;
     const size = approval ? review.approvalSignatureBytes : review.signatureBytes;
     if (
@@ -154,7 +163,12 @@ async function validate(s, bytes, digest) {
   };
 }
 
-export async function encodeGuardianQr(context, kind, value) {
+function matches(value, expected) {
+  return value && expected && Object.keys(value).length === Object.keys(expected).length &&
+    Object.keys(expected).every(key => value[key] === expected[key]);
+}
+
+export async function encodeGuardianQr(context, kind, value, grant) {
   const s = session(context, kind, true);
   const text = kind === 'plan' || kind === 'request';
   if (kind === 'contact' && value !== undefined) invalid();
@@ -169,7 +183,8 @@ export async function encodeGuardianQr(context, kind, value) {
       ? value?.raw
       : value?.signature;
   if (typeof input !== 'string' || input.length > width * maxParts * 2) invalid();
-  const checked = await validate(s, text ? input : getBytes(input));
+  const checked = await validate(s, text ? input : getBytes(input), undefined, grant);
+  if (grant !== undefined && !matches(grant, checked.grant)) invalid();
   const bytes = text ? getBytes(packGuardianPlan(checked)) : getBytes(input);
   if (bytes.length + 32 > (width * maxParts * 3) / 4) invalid();
   s.check();
@@ -177,8 +192,7 @@ export async function encodeGuardianQr(context, kind, value) {
     !text && !s.invite &&
     kind !== 'pair' &&
     kind !== 'contact' && kind !== 'enroll' && kind !== 'confirm' &&
-    (Object.keys(value).length !== Object.keys(checked.value).length ||
-      Object.keys(checked.value).some((key) => value[key] !== checked.value[key]))
+    !matches(value, checked.value)
   )
     invalid();
   const packet = concat([checked.summary.signingHash, bytes]);

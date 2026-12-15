@@ -140,6 +140,7 @@ const iconPaths: Record<string, string[]> = {
   ],
   info: ['M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0', 'M12 11v6', 'M12 7h.01'],
   qr: ['M3 3h7v7H3z', 'M14 3h7v7h-7z', 'M3 14h7v7H3z', 'M14 14h3v3h4v4h-4', 'M14 20v1'],
+  'device-approval': ['M12 22H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v8', 'M10 5h3', 'M11.5 18.5h.01', 'm14 18 2.5 2.5L22 15'],
   scan: ['M8 3H3v5', 'M16 3h5v5', 'M21 16v5h-5', 'M3 16v5h5', 'M7 8h10v8H7z'],
   help: [
     'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',

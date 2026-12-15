@@ -1,4 +1,4 @@
-import { ZeroAddress, concat, getAddress, hexlify } from 'ethers';
+import { ZeroAddress, ZeroHash, concat, getAddress, hexlify, id, isHexString, keccak256, randomBytes } from 'ethers';
 
 import { ownerCommitment } from '../../scripts/shrincs-dev/payment-frame.mjs';
 import { prepareNativeAccountAction } from './eip8141NativeAccount.mjs';
@@ -6,7 +6,8 @@ import { enrollmentOwnerDigest, readEnrollmentChallenge, verifyEnrollmentProof }
 import { acceptanceDigest, verifyAcceptance } from './guardianAcceptance.mjs';
 import { guardianProfileFor } from './eip8141PrivateRpc.mjs';
 import { guardianScopeFor } from './guardianDevice.mjs';
-import { recheckGuardian } from './guardianFrame.mjs';
+import { guardianProposal, guardianRecoveryDetails } from './guardianRecoveryState.mjs';
+import { guardianCall, recheckGuardian } from './guardianFrame.mjs';
 import { guardianRolePath } from './guardianRole.mjs';
 import { quoteFrameFunding } from './nativeFrameFunding.mjs';
 import { frameSlotSize, guardianPosition } from './privateFrameSlots.ts';
@@ -37,6 +38,23 @@ export const unpackGuardian = (input) =>
 export async function checkedGuardianJob(job, opening) {
   const { key, state, plan, profile, index, digest } = job;
   guardianPosition(key);
+  if (job.replacement) {
+    const details = guardianRecoveryDetails(job.replacement);
+    const { guardian: g, address, genesis, challenge } = job;
+    const owner = key.role === 'owner';
+    const { publicKey, salt } = await opening(key);
+    if (index !== null || key.generation !== 0n || (!owner && key.role !== 'approver') ||
+        !isHexString(genesis, 32) || !isHexString(challenge, 32) || g.recovery === ZeroAddress ||
+        g.recoveryEpoch !== details.epoch || (g.approvalCommitment === ZeroHash) !== (details.nextApproval === ZeroHash) ||
+        key.rotation !== (owner ? details.newRotation : details.approvalRotation) ||
+        ownerCommitment(chainId, key.rotation, salt, publicKey) !== (owner ? details.nextCommitment : details.nextApproval))
+      throw Error('Check the replacement key and recovery policy again.');
+    const proposal = guardianProposal(chainId, g.recovery, address, details);
+    const policy = guardianCall({ ...g, kind: 'setGuardianPolicy' }, address);
+    return { publicKey, signingHash: keccak256(concat([
+      id('Pali/zkSYS/Guardian/receiving-key/v1'), genesis, challenge, proposal, keccak256(policy.data), id(key.role),
+    ])) };
+  }
   if (job.invite) return { signingHash: acceptanceDigest(job, await opening(key)) };
   if (job.enrollment) {
     const owner = key.role === 'owner';
@@ -100,6 +118,21 @@ export function guardianCustody({ opening, sign, backup, slots, active }) {
     };
     return Object.freeze({
       role, address, chainId, genesis, initCodeHash, verify, token,
+      async confirmReplacement(replacement, guardian) {
+        if (used || !await permitted(replacement)) throw Error('Review the replacement keys first.');
+        used = true;
+        const rotation = role === 'owner' ? replacement.newRotation : replacement.approvalRotation;
+        const job = { replacement, guardian, address, genesis, challenge: hexlify(randomBytes(32)),
+          key: { role, generation, rotation }, index: null };
+        const { publicKey, signingHash } = await checkedGuardianJob(job, opening);
+        if (await approve(replacement) !== true || !await permitted(replacement))
+          throw Error('Review the replacement keys first.');
+        // Check possession locally. Neither the proof nor the opening belongs on a public card.
+        const signature = await sign(job);
+        if (!isHexString(signature, frameSlotSize(null)) || !signature.startsWith('0xff') ||
+            await verify(signingHash, concat([publicKey, signature])) !== true || !await permitted(replacement))
+          throw Error('Could not confirm the replacement key.');
+      },
       async acceptGuardian(job, summary) {
         if (used || job.address !== address || job.genesis !== genesis || !job.invite ||
             job.key.role !== role || job.key.generation !== generation || !await permitted(summary))

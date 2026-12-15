@@ -1,4 +1,4 @@
-import { decodeRlp, encodeRlp, id, isHexString, keccak256, toBeHex } from 'ethers';
+import { dataLength, decodeRlp, encodeRlp, id, isHexString, keccak256, toBeHex } from 'ethers';
 import { guardianAccount } from './guardianFrame.mjs';
 import { recoveryActionFor } from './guardianRecovery.mjs';
 import { guardianRecoveryTerms } from './guardianRequest.mjs';
@@ -15,7 +15,7 @@ function retirement(a) {
 
 // Keep only typed public inputs. Rebuilding and comparing the whole record
 // also binds the displayed amount, fee and any locally identified token.
-export function packGuardianPlan({ kind, value, summary }) {
+export function packGuardianPlan({ kind, value, summary, grant }) {
   const p = JSON.parse(kind === 'request' ? JSON.parse(value).plan : value);
   const a = p.action;
   let call;
@@ -73,11 +73,13 @@ export function packGuardianPlan({ kind, value, summary }) {
       return cap ? [number(cap.execution), number(cap.state)] : [];
     }),
     call,
+    ...(grant ? [grant.signature] : []),
   ]);
 }
 
 export function unpackGuardianPlan(bytes, expectedSigningHash, queued, client, recoveryAction) {
-  if (bytes.length > 2048) throw Error('Oversize Guardian plan');
+  // A signed handoff adds at most a stateless owner signature and its RLP prefix.
+  if (bytes.length > 2048 + 5777 + 3) throw Error('Oversize Guardian plan');
   const record = decodeRlp(bytes);
   const [
     ,
@@ -93,10 +95,13 @@ export function unpackGuardianPlan(bytes, expectedSigningHash, queued, client, r
     tip,
     caps,
     call,
+    ownerSignature,
   ] = record;
   if (
     !Array.isArray(record) ||
-    record.length !== 13 ||
+    (record.length === 13 ? bytes.length > 2048 :
+      record.length !== 14 || !isHexString(ownerSignature) ||
+      dataLength(encodeRlp(record.slice(0, 13))) > 2048) ||
     !isHexString(nextOwner, 32) || !isHexString(nextApprover, 32) ||
     !Array.isArray(caps) ||
     caps.length !== budgets.length ||
@@ -159,6 +164,7 @@ export function unpackGuardianPlan(bytes, expectedSigningHash, queued, client, r
       throw Error('Unsupported Guardian operation');
   }
   return {
+    ownerSignature,
     userSalt,
     initialOwner: opening(first),
     owner: opening(owner),

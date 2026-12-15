@@ -35,7 +35,9 @@ export function GuardianQrDisplay(props: GuardianQrDisplayProps) {
           >
             {props.previous}
           </button>
-          <span role="status">{page.progress}</span>
+          <span role={page.cycling ? undefined : 'status'}>
+            {page.progress}
+          </span>
           <button
             type="button"
             className="min-h-[44px] min-w-0 flex-1 rounded-full bg-surface-elevated px-3 text-brand-blue100 disabled:opacity-50"
