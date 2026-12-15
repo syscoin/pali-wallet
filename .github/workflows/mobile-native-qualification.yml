@@ -301,6 +301,15 @@ jobs:
           node-version-file: '.nvmrc'
           cache: npm
           cache-dependency-path: apps/mobile/package-lock.json
+      # Share immutable dependencies across the two PR jobs. Capture tracked inputs
+      # before qualification rewrites the app config with the current commit.
+      - name: Restore Android dependency cache
+        if: github.event_name == 'pull_request'
+        id: android-modules
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: android-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile/package*.json', 'apps/mobile/app.json', 'apps/mobile/app.config.cjs', 'apps/mobile/plugins/**', 'apps/mobile/modules/**/build.gradle*', 'apps/mobile/scripts/configure-native-qualification.cjs', 'apps/mobile/qualification/gradle-wrapper-download.cjs', '.github/workflows/mobile-native-qualification.yml') }}
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -421,10 +430,22 @@ jobs:
             android/app/build/generated/assets/react/release/index.android.bundle \
             android/app/build/generated/sourcemaps/react/release/index.android.bundle.map \
             "$RUNNER_TEMP/pali-native-android"
-          # The emulator only needs the completed APK, platform tools and build tools.
-          # Discard build-only files on this fresh hosted runner before installing the image.
           test -s android/app/build/outputs/apk/release/app-release.apk
-          rm -rf -- android/app/build/intermediates android/app/.cxx "$HOME/.gradle/caches"
+          rm -rf -- android/app/build/intermediates android/app/.cxx
+          # Gradle's dependency metadata is portable. Its locks and GC state are local.
+          modules="$HOME/.gradle/caches/modules-2"
+          if [[ -d "$modules" ]]; then
+            find "$modules" -type f \( -name '*.lock' -o -name gc.properties \) -delete
+          fi
+      - name: Save Android dependencies before freeing emulator space
+        if: github.event_name == 'pull_request' && steps.android-modules.outputs.cache-primary-key != '' && steps.android-modules.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: ${{ steps.android-modules.outputs.cache-primary-key }}
+      - name: Free build space for the emulator
+        run: |
+          rm -rf -- "$HOME/.gradle/caches"
           sdkmanager --uninstall 'ndk;27.1.12297006'
       - name: Start isolated API 35 emulator
         timeout-minutes: 15
