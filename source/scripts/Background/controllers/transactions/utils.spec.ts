@@ -2,14 +2,18 @@ jest.mock('state/store', () => ({
   __esModule: true,
   default: {
     dispatch: jest.fn(),
-    getState: () => ({ vault: {} }),
+    getState: jest.fn(() => ({ vault: {} })),
   },
 }));
 
 import {
   mapEvmExplorerTokenTransfer,
+  mergeEvmExplorerTransactions,
+  mapEvmAccountTransaction,
+  markEvmHistoryOrphaned,
   mapEvmExplorerTransaction,
 } from '../../../../shared/evmHistory';
+import store from 'state/store';
 import reducer, {
   setAccountTransactions,
   setSingleTransactionToState,
@@ -17,7 +21,11 @@ import reducer, {
 import { TransactionsType } from 'state/vault/types';
 import { KeyringAccountType } from 'types/network';
 
-import { treatAndSortTransactions } from './utils';
+import {
+  treatAndSortTransactions,
+  validateAndManageUserTransactions,
+  didRetireAllExplorerRows,
+} from './utils';
 
 const FROM = '0x7777777777777777777777777777777777777777';
 const TX_HASH = `0x${'ab'.repeat(32)}`;
@@ -265,4 +273,145 @@ describe('explorer token-event representative identity', () => {
     );
     expect(treatAndSortTransactions([pending, mined])).toEqual([mined]);
   });
+});
+
+describe('activity visible only via a Frame receipt', () => {
+  it.each([5757, 57057])(
+    'retires only the explicitly displaced receipt on %i',
+    (chainId) => {
+      const type = KeyringAccountType.HDAccount;
+      const owner = baseTx.to;
+      const fresh = {
+        ...baseTx,
+        to: '',
+        type: 6,
+        blockNumber: 5,
+        blockHash: BLOCK_HASH_OLD,
+        confirmations: 8,
+        isError: '0',
+        nativeTransfers: [
+          { from: FROM, to: owner, logIndex: '0', value: '10000' },
+        ],
+      };
+      const parse = (fields: any) =>
+        mapEvmAccountTransaction({ ...fresh, ...fields }, chainId, owner);
+      const old = parse({});
+      const previous = [old];
+      const vault = {
+        activeAccount: { type, id: 0 },
+        activeNetwork: { chainId },
+        accounts: { [type]: [{ address: owner }] },
+        accountTransactions: {
+          [type]: [{ ethereum: { [chainId]: previous } }],
+        },
+      };
+      const merge = (rows: any[]) => {
+        jest.mocked(store.getState).mockReturnValueOnce({ vault } as any);
+        return validateAndManageUserTransactions(rows, new Set());
+      };
+      for (const row of [
+        parse({
+          blockHash: BLOCK_HASH_NEW,
+          confirmations: 1,
+          nativeTransfers: [],
+        }),
+        parse({ nativeTransfers: [] }),
+        parse({ isError: '1' }),
+        markEvmHistoryOrphaned(old),
+      ]) {
+        const result = merge([row]);
+        expect(result).toEqual([]);
+        expect(didRetireAllExplorerRows(result, previous)).toBe(true);
+        expect(
+          didRetireAllExplorerRows(result, [
+            parse({ blockHash: BLOCK_HASH_NEW }),
+          ])
+        ).toBe(false);
+      }
+      for (const rows of [
+        [],
+        [parse({ nativeTransfers: undefined })],
+        [parse({ nativeTransfers: [{ value: 'bad' }] })],
+        [parse({ blockHash: '', nativeTransfers: [] })],
+        [parse({ hash: BLOCK_HASH_NEW, nativeTransfers: [] })],
+      ]) {
+        const result = merge(rows);
+        expect(result).toEqual(rows.length ? [old] : []);
+        expect(didRetireAllExplorerRows(result, previous)).toBe(false);
+      }
+      Object.assign(old, {
+        tokenSender: owner,
+        tokenRecipient: FROM,
+        tokenTransfer: { chainId, recipient: FROM, value: '42' },
+      });
+      expect(
+        didRetireAllExplorerRows(
+          merge([parse({ blockHash: BLOCK_HASH_NEW, nativeTransfers: [] })]),
+          previous
+        )
+      ).toBe(true);
+      const token = mapEvmExplorerTokenTransfer(
+        {
+          ...fresh,
+          blockHash: BLOCK_HASH_NEW,
+          from: owner,
+          to: FROM,
+          value: '12',
+          contractAddress: '0x' + 'ab'.repeat(20),
+          type: undefined,
+        },
+        chainId
+      );
+      const changed = merge([token]);
+      expect(changed).toMatchObject([
+        { blockHash: BLOCK_HASH_NEW, tokenTransfer: { value: '12' } },
+      ]);
+      const incomplete = merge([{ ...token, blockHash: undefined }]);
+      expect(incomplete).toMatchObject([old]);
+      // The chosen leg changes without a new block. Its direction must
+      // describe the same transfer as the new amount, even for the payer.
+      for (const incoming of [true, false]) {
+        const sender = incoming ? FROM : owner;
+        const recipient = incoming ? owner : FROM;
+        const event = {
+          ...fresh,
+          type: undefined,
+          from: recipient,
+          to: sender,
+          contractAddress: '0x' + 'ab'.repeat(20),
+          tokenDecimal: '2',
+          tokenSymbol: 'ABC',
+          value: '1234',
+        };
+        const observed = (logs: unknown[]) =>
+          mergeEvmExplorerTransactions(
+            [parse({ from: owner, nativeTransfers: logs })],
+            [event],
+            chainId
+          );
+        previous.length = 0;
+        const mixed = merge(
+          observed([
+            { from: sender, to: recipient, logIndex: '1', value: '50' },
+          ])
+        );
+        expect(mixed).toMatchObject([
+          { direction: incoming ? 'received' : 'sent' },
+        ]);
+        previous.push(...mixed);
+        expect(merge(observed([]))).toMatchObject([
+          {
+            direction: incoming ? 'sent' : 'received',
+            tokenTransfer: { value: '1234' },
+            nativeTransfers: [],
+          },
+        ]);
+      }
+      previous.splice(0, previous.length, old);
+      const moved = parse({ blockHash: BLOCK_HASH_NEW, confirmations: 1 });
+      expect(merge([moved])).toMatchObject([
+        { blockHash: BLOCK_HASH_NEW, nativeTransfers: old.nativeTransfers },
+      ]);
+    }
+  );
 });

@@ -1,3 +1,5 @@
+import { CHAIN_IDS, EVM_NETWORK_DEFINITIONS } from './evmNetworks.ts';
+
 /** Pure Etherscan-compatible URL construction shared by native and extension hosts. */
 export function buildAccountHistoryUrl(
   apiUrl: string,
@@ -12,6 +14,17 @@ export function buildAccountHistoryUrl(
   url.searchParams.set('module', 'account');
   url.searchParams.set('action', action);
   url.searchParams.set('address', address);
+  // Ask the zkSYS index for log-only participants in the same paginated read.
+  if (
+    action === 'txlist' &&
+    EVM_NETWORK_DEFINITIONS.some(
+      ({ network }) =>
+        (network.chainId === CHAIN_IDS.ZKSYS_MAINNET ||
+          network.chainId === CHAIN_IDS.ZKSYS_TANENBAUM_TESTNET) &&
+        network.apiUrl === apiUrl
+    )
+  )
+    url.searchParams.set('frame_transfers', '1');
   if (action !== 'pendingtxlist') url.searchParams.set('sort', 'desc');
   if (page !== undefined) {
     url.searchParams.set('page', String(page));

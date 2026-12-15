@@ -21,6 +21,7 @@ import type { ActivityHistorySnapshot } from './historyStore.ts';
 import {
   EVM_ACTIVITY_CURSOR_STALE,
   EVM_TRANSACTION_HISTORY_SOURCE,
+  isZkSysHistoryFrame,
   parseEvmInteger,
   selectEvmHistoryRepresentatives,
   mergeEvmExplorerTransactions,
@@ -186,6 +187,8 @@ type RetainedObservationWork = {
   workers: number;
   retry?: ReturnType<typeof setTimeout>;
 };
+const isIndexedFramePayment = (row?: IndexedActivityTransaction) =>
+  isZkSysHistoryFrame(row) && Boolean(row?.nativeTransfers?.length || row?.tokenTransfer);
 const RECENT_SUBMISSION_MS = 5 * 60_000;
 const recentlySubmitted = (local: LocalActivityRecord, now = Date.now()) =>
   local.createdAt <= now && local.createdAt + RECENT_SUBMISSION_MS > now;
@@ -840,19 +843,27 @@ export class NativeActivity {
     );
     const observeRow = (row: ActivityRow, includeIndex = true): ActivityRow => {
       const previous = includeIndex ? this.refreshingRows?.get(row.hash) : undefined;
+      const checking = this.checking.has(row.hash);
       // Presentation only: a healthy same-scope refresh need not erase its last
       // display while hash-only cache hints load. Fresh facts always replace it.
-      if (previous && !this.freshCandidates.has(row.hash) && !this.observations.has(row.hash) &&
+      if (previous && !isIndexedFramePayment(previous.indexed) && !this.freshCandidates.has(row.hash) && !this.observations.has(row.hash) &&
           !this.retainedObservations.has(row.hash) && !this.orphanedPlacements.has(row.hash) && !this.unavailable.has(row.hash) &&
           JSON.stringify(row.local) === JSON.stringify(previous.local))
-        return { ...previous, ...(previous.smartAuthorizations ? { smartAuthorizations: undefined } : {}), checking: this.checking.has(row.hash) };
+        return { ...previous, ...(previous.smartAuthorizations ? { smartAuthorizations: undefined } : {}), checking };
       // An indexer describes the outer payer transaction; this row represents its verified inner operation.
       if (row.local?.smartAccount || this.pagedLocals.has(row.hash)) includeIndex = false;
-      const indexed = includeIndex ? this.indexed.get(row.hash) : undefined;
-      const display = includeIndex ? this.displays.get(row.hash) : undefined;
+      const observation = row.local?.smartAccount ? undefined : this.observations.get(row.hash);
+      const unavailable = this.unavailable.has(row.hash);
+      const hint = includeIndex ? this.indexed.get(row.hash) : undefined;
+      // A retry clears the last receipt before the next read. Do not revive an
+      // explorer payment while the new receipt is queued, loading or unavailable.
+      const verifying = !row.local && isIndexedFramePayment(hint) &&
+        (observation || unavailable || checking || this.hydration.some(request => request.hash === row.hash));
+      const indexed = verifying ? undefined : hint;
+      const display = indexed ? this.displays.get(row.hash) : undefined;
       return {
         ...row,
-        observation: row.local?.smartAccount ? undefined : this.observations.get(row.hash),
+        observation,
         indexed,
         display,
         indexedStatus: indexed
@@ -865,8 +876,8 @@ export class NativeActivity {
           /^0(?:\.0*)?$/.test(String(display.displayValue)),
         retainedObservation: this.retainedObservations.get(row.hash),
         ...(this.orphanedPlacements.has(row.hash) ? { orphanedPlacement: true as const } : {}),
-        checking: this.checking.has(row.hash),
-        unavailable: this.unavailable.has(row.hash),
+        checking,
+        unavailable,
       };
     };
     const observedRows = [...records.values()].map((row) => observeRow(row));

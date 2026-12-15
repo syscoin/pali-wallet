@@ -190,6 +190,14 @@ const rowMonetaryAmount = (row: ActivityRow) => {
   if (row.display) return !row.display.amountUnavailable && !row.display.hasUnknownDecimals;
   return !row.indexed && (!!row.local || !!row.observation && (row.observation.events.length === 0 || !!singleNativeTransfer(row)));
 };
+function movementLabel(row: ActivityRow, flow: ReturnType<typeof direction>): string {
+  if (flow === 'sent') return t('send.sent');
+  if (flow === 'received') return t('send.received');
+  // Mixed transfers belong to both filters. Neither leg has to be a self-transfer.
+  const mixed = !row.local && !row.indexed && row.observation && row.observation.events.length > 1 &&
+    row.observation.events.some(event => event.from !== event.to);
+  return flow === 'self' && !mixed ? t('mobile.activityViews.nativeActivity.selfTransfer') : t('buttons.activity');
+}
 const rowDate = (row: ActivityRow) => activityDate(activityRowTimestamp(row) || undefined);
 /** Shared list presentation for concrete-network and account-wide Activity. */
 export function nativeActivityRowPresentation(row: ActivityRow, context: {
@@ -200,7 +208,7 @@ export function nativeActivityRowPresentation(row: ActivityRow, context: {
   const tag = statusTag(row);
   const numeric = !!rowMonetaryAmount(row), state = statusLabels[tag]();
   const date = rowDate(row);
-  const movement = flow === 'sent' ? t('send.sent') : flow === 'received' ? t('send.received') : flow === 'self' ? t('mobile.activityViews.nativeActivity.selfTransfer') : t('buttons.activity');
+  const movement = movementLabel(row, flow);
   const title = !numeric ? fullAmount : movement;
   const statusSummary = `${state}${!row.authorizationOnly && row.unavailable && tag !== 'unavailable' ? ` · ${t('mobile.activityViews.nativeActivity.detailsUnavailable')}` : ''}`;
   return {
@@ -228,6 +236,7 @@ function fee(row: ActivityRow, symbol: string): string {
 }
 
 function sender(row: ActivityRow, owner: string): string | null {
+  if (!row.local && row.indexed?.nativeTransfers?.length) return row.display?.actualSender ?? null;
   return (
     singleNativeTransfer(row)?.from ?? row.local?.collectibleTransfer?.from ?? row.indexed?.from ?? row.observation?.from ?? (row.local ? owner : null)
   );
@@ -800,7 +809,7 @@ function NativeActivityContent({
           <TransactionDetailLayout
             asset={activityAssetIcon(chosen, snapshot.chainId, snapshot.registrationHash)} registrationHash={snapshot.registrationHash ?? undefined} assetSymbol={chosen.display?.displaySymbol ?? chosen.local?.token?.symbol}
             amount={`${rowMonetaryAmount(chosen) ? direction(chosen, owner) === 'sent' ? '-' : direction(chosen, owner) === 'received' ? '+' : '' : ''}${amount(chosen, snapshot.nativeSymbol ?? 'ETH')}`}
-            direction={direction(chosen, owner) === 'sent' ? t('send.sent') : direction(chosen, owner) === 'received' ? t('send.received') : direction(chosen, owner) === 'self' ? t('mobile.activityViews.nativeActivity.selfTransfer') : t('buttons.activity')}
+            direction={movementLabel(chosen, direction(chosen, owner))}
             status={status(chosen)}
             tone={(() => { const tag = statusTag(chosen); return tag === 'confirmed' ? 'confirmed' : tag === 'reverted' ? 'failed' : tag === 'pending' || tag === 'replacementPending' ? 'pending' : 'unknown'; })()}
             rows={[

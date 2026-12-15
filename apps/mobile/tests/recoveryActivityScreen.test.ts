@@ -10,7 +10,7 @@ import { AbiCoder, id } from 'ethers';
 import { formatBaseUnits } from '../src/core/amounts.ts';
 import { compactActivityAmountLabel } from '../src/activity/activityAmountLabel.ts';
 import { createActivityScope, DEFAULT_ACTIVITY_VIEW } from '../src/activity/types.ts';
-import { activityRowKey, activityRowTimestamp, findActivityRow, NativeActivity, type NativeActivityRuntime } from '../src/activity/nativeActivity.ts';
+import { activityRowKey, activityRowTimestamp, findActivityRow, NativeActivity, type ActivityReceiptPort, type NativeActivityRuntime } from '../src/activity/nativeActivity.ts';
 import { ActivityExplorerReader } from '../src/activity/explorerReader.ts';
 import { activityAssetIcon } from '../src/activity/assetIcon.ts';
 import { getEvmTransactionDisplayInfo, type EvmDisplayTokenMetadata } from '../../../source/shared/evmTransactionDisplay.ts';
@@ -240,19 +240,21 @@ function all(value: unknown): Element[] {
   return [node, ...node.children.flat(Infinity).flatMap(all)];
 }
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
-async function indexedHistory(body: Record<string, unknown> | null, event?: Record<string, unknown>, assets: readonly EvmDisplayTokenMetadata[] = []) {
-  const scope = createActivityScope('a'.repeat(64), 'hd:60:0', '0x' + '22'.repeat(20), 'ethereum');
+async function indexedHistory(body: Record<string, unknown> | null, event?: Record<string, unknown>, assets: readonly EvmDisplayTokenMetadata[] = [],
+  network = 'ethereum', receipts: ActivityReceiptPort = { async read() { throw Error('No detail RPC expected'); } }) {
+  const scope = createActivityScope('a'.repeat(64), 'hd:60:0', '0x' + '22'.repeat(20), network);
   const requests: string[] = [];
   const explorer = new ActivityExplorerReader(async (url, init) => {
     assert.equal(init.body, undefined, 'list history never starts RPC'); requests.push(url);
-    return Response.json({ status: '1', message: 'OK', result: new URL(url).searchParams.get('action') === 'tokentx' ? event ? [event] : [] : body ? [body] : [] });
+    const action = new URL(url).searchParams.get('action');
+    return Response.json({ status: '1', message: 'OK', result: action === 'tokentx' && event ? [event] : action === 'txlist' && body ? [body] : [] });
   });
   const runtime: NativeActivityRuntime = {
     async load(check) { check(); return { scope, locals: [], assets, saved: { archived: [], candidates: [], view: DEFAULT_ACTIVITY_VIEW, truncated: false } }; },
     async saveCache(_scope, _rows, check) { check(); }, async saveView(_scope, _view, check) { check(); },
   };
   const controller = new NativeActivity({ getSnapshot: () => ({ phase: 'ready', revision: 1 }), subscribe: () => () => {} }, () => runtime,
-    explorer, { async read() { throw Error('No detail RPC expected'); } });
+    explorer, receipts);
   await controller.refresh();
   return { controller, requests };
 }
@@ -443,6 +445,98 @@ test('Activity waits for a ready scope and drops a late result after unmount', a
   assert.equal(f.replays(), 0);
 });
 
+
+test('recipient-only Frame list uses explorer hints until the actual receipt replaces them', async () => {
+  const to = '0x' + '22'.repeat(20), caller = '0x' + '33'.repeat(20), from = '0x' + '44'.repeat(20);
+  const hint = { from: '0x' + '55'.repeat(20), to, value: '1000000000000000001', logIndex: '13' };
+  const blockHash = '0x' + 'ab'.repeat(32);
+  const body = { hash, blockHash, from: caller, to: '', type: '6', value: '0', blockNumber: '3', confirmations: '4',
+    timeStamp: '1700000000', isError: '0', txreceipt_status: '1', nativeTransfers: [hint] };
+  let reads = 0, release!: () => void, finish!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const retryGate = new Promise<void>(resolve => { finish = resolve; });
+  const { controller, requests } = await indexedHistory(body, undefined, [], 'zksys', {
+    async read() {
+      reads++;
+      await gate;
+      if (reads > 1) { await retryGate; return null; }
+      return { hash, from: caller, to: null, status: 'confirmed', valueUnits: '0', block: { number: '3', hash: blockHash },
+        timestamp: 1700000000000, nonce: '0', feeUnits: '21000', events: [
+          { id: hash + ':13', logIndex: '13', contractAddress: null, from, to, amountUnits: '1250000000000000000' },
+        ] };
+    },
+  });
+  const f = fixture(undefined, false, { controller, externallyConnected: true });
+  try {
+    const tree = () => all(f.render());
+    const detail = () => tree().find(node => node.type === 'TransactionDetailLayout')!.props;
+    const row = controller.getSnapshot().rows[0];
+    assert.ok(row);
+    const preview = tree().find(node => node.type === 'FlatList')!.props.renderItem({ item: row, index: 0 }).props;
+    assert.equal(preview.title, 'Received');
+    assert.match(preview.label, /1\.000000000000000001 SYS/);
+    assert.equal(reads, 0);
+    const pages = requests.length;
+    assert.deepEqual(requests.map(url => new URL(url).searchParams)
+      .filter(query => query.get('frame_transfers') === '1').map(query => query.get('action')), ['txlist']);
+    preview.onPress(); await settle();
+    assert.equal(controller.getSnapshot().rows[0]?.indexedStatus, undefined);
+    release(); await settle();
+    const result = detail();
+    assert.equal(result.amount, '+1.25 SYS');
+    assert(result.rows.some((r: { value: string }) => r.value === from));
+    assert(!result.rows.some((r: { value: string }) => r.value === hint.from));
+    assert.equal(reads, 1);
+    controller.inspect(hash);
+    await settle();
+    const loading = controller.getSnapshot().rows[0];
+    assert.equal(loading?.checking, true);
+    assert.equal(loading?.indexedStatus, undefined);
+    assert.equal(loading?.display, undefined);
+    finish(); await settle();
+    const retry = controller.getSnapshot().rows[0];
+    assert.equal(retry?.unavailable, true);
+    assert.equal(retry?.indexedStatus, undefined);
+    assert.equal(retry?.display, undefined);
+    assert.equal(reads, 2);
+    assert.equal(requests.length, pages);
+  } finally { release(); finish(); f.dispose(); }
+});
+
+test('a moved Frame receipt replaces an indexed token debit and labels mixed directions neutrally', async () => {
+  const owner = '0x' + '22'.repeat(20), payer = '0x' + '33'.repeat(20), from = '0x' + '44'.repeat(20);
+  const indexed = { hash, blockHash: '0x' + 'ab'.repeat(32), from: owner, to: '', type: '6', value:'0',
+    blockNumber:'3', confirmations:'4', timeStamp:'1700000000', isError:'0', nativeTransfers: [] };
+  const token = { ...indexed, contractAddress: '0x' + '55'.repeat(20), from: owner, to: payer, value:'1234', tokenSymbol:'ABC', tokenDecimal:'2' };
+  const credit = { id: hash + ':3', logIndex:'3', from, to:owner, amountUnits:'1250000000000000000', contractAddress:null };
+  const debit = { id: hash + ':4', logIndex:'4', from:owner, to:payer, amountUnits:'4500', contractAddress:token.contractAddress };
+  for (const body of [null, indexed]) {
+    let mixed = false;
+    const { controller } = await indexedHistory(body, token, [], 'zksys', {
+      async read() {
+        return { hash, from:owner, to:null, status:'confirmed', valueUnits:'0', block:{ number:'4',hash:'0x' + 'cd'.repeat(32) },
+          timestamp:1700000000000, nonce:'0', feeUnits:null, events:mixed ? [credit,debit] : [credit] };
+      },
+    });
+    const f = fixture(undefined, false, { controller, externallyConnected: true });
+    try {
+      const detail = () => all(f.render()).find(node => node.type === 'TransactionDetailLayout')!.props;
+      const row = controller.getSnapshot().rows[0]!;
+      const sources = evmHistory.EVM_TRANSACTION_HISTORY_SOURCE;
+      assert.equal(row.indexed?.historySource, body ? sources.ExplorerTransaction : sources.ExplorerTokenTransfer);
+      const preview = all(f.render()).find(node => node.type === 'FlatList')!.props.renderItem({ item: row, index: 0 }).props;
+      assert.equal(preview.amount, '-12.34 ABC');
+      preview.onPress(); await settle();
+      assert.equal(detail().amount, '+1.25 SYS');
+      assert.equal(detail().direction, 'Received');
+      mixed=true;
+      controller.inspect(hash); await settle();
+      assert.equal(detail().direction,'Activity');
+      assert.doesNotMatch(detail().amount,/12\.34/);
+      assert.equal(controller.getSnapshot().rows[0]?.observation?.events.length,2);
+    } finally { f.dispose(); }
+  }
+});
 
 test('Activity shows a native Frame payment once with its own endpoints, symbol and direction', async () => {
   const to = '0x' + '22'.repeat(20), from = '0x' + '44'.repeat(20), caller = '0x' + '33'.repeat(20);

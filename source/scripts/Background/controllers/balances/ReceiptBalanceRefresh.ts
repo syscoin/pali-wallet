@@ -1,5 +1,6 @@
 import { formatErc20Balance } from '../../../../shared/erc20';
 import {
+  EVM_TRANSFER_TOPIC,
   NATIVE_TRANSFER_EMITTER,
   isZkSysHistoryFrame,
 } from '../../../../shared/evmHistory';
@@ -144,8 +145,6 @@ const address = (value: unknown): string =>
   typeof value === 'string' && /^0x[0-9a-f]{40}$/i.test(value)
     ? value.toLowerCase()
     : '';
-const TRANSFER =
-  '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const TRANSFER_SINGLE = id(
   'TransferSingle(address,address,address,uint256,uint256)'
 );
@@ -202,9 +201,12 @@ export const receiptBalanceTargets = (
     const topics = list(log.topics);
     const signature =
       typeof topics[0] === 'string' ? topics[0].toLowerCase() : '';
-    if (system && (signature !== TRANSFER || topics.length !== 3)) continue;
-    if ([TRANSFER, TRANSFER_SINGLE, TRANSFER_BATCH].includes(signature)) {
-      const offset = signature === TRANSFER ? 1 : 2;
+    if (system && (signature !== EVM_TRANSFER_TOPIC || topics.length !== 3))
+      continue;
+    if (
+      [EVM_TRANSFER_TOPIC, TRANSFER_SINGLE, TRANSFER_BATCH].includes(signature)
+    ) {
+      const offset = signature === EVM_TRANSFER_TOPIC ? 1 : 2;
       for (const topic of topics.slice(offset, offset + 2)) {
         if (typeof topic === 'string' && /^0x0{24}[0-9a-f]{40}$/i.test(topic))
           add(system ? native : owners, `0x${topic.slice(-40)}`);

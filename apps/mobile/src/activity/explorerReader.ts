@@ -7,6 +7,7 @@ import {
   belongsToEvmHistoryAccount,
   EVM_TRANSACTION_HISTORY_SOURCE,
   isEmptyEvmHistoryResponse,
+  mapEvmAccountTransaction,
   mapEvmExplorerTokenTransfer,
   mapEvmExplorerTransaction,
 } from '../../../../source/shared/evmHistory.ts';
@@ -73,7 +74,7 @@ export function decodeActivityPage(
       const transaction =
         feed === 'tokentx'
           ? mapEvmExplorerTokenTransfer(item, chainId)
-          : mapEvmExplorerTransaction(item, chainId);
+          : mapEvmAccountTransaction(item, chainId, owner);
       if (!belongsToEvmHistoryAccount(transaction, owner))
         throw new ActivityError('INVALID');
       const blockNumber = integer(item.blockNumber);

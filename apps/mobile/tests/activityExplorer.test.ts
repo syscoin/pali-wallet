@@ -35,6 +35,22 @@ test('no unique destination on zkSYS does not turn a Frame into a deployment', (
   assert.ok(!isZkSysHistoryFrame({ ...candidate.indexed, chainId: 1 }));
 });
 
+test('recipient-only Frame history accepts blank or null targets only on confirmed transaction pages', () => {
+  const move = { from: OTHER, to: OWNER, value: '1000000000000000001', logIndex: '13' };
+  for (const to of ['', null]) {
+    const tx = row({ to, blockHash: hash(3), type: '6', isError: '0', txreceipt_status: '1', value: '0', nativeTransfers: [move] });
+    for (const chain of [5757, 57057]) {
+      const [item] = decodeActivityPage(envelope([tx]), 'txlist', OWNER, chain);
+      assert.equal(item?.indexed.to, to);
+      assert.equal(item?.indexed.value, '0');
+      assert.deepEqual(item?.indexed.nativeTransfers, [{ ...move, logIndex: 13 }]);
+      assert.throws(() => decodeActivityPage(envelope([tx]), 'tokentx', OWNER, chain));
+      assert.throws(() => decodeActivityPage(envelope([{ ...tx, type: '2' }]), 'txlist', OWNER, chain));
+    }
+    assert.throws(() => decodeActivityPage(envelope([tx]), 'txlist', OWNER, 1));
+  }
+});
+
 test('candidate codec preserves full shared-mapped indexed facts in memory and the exact cache identity', () => {
   const [candidate] = decodeActivityPage(envelope([row({ hash: hash(10).toUpperCase().replace('0X', '0x'), value: '999',
     isError: '0', confirmations: '999999', tokenSymbol: 'FAKE', input: '0xabcdef' })]), 'tokentx', OWNER, 1);

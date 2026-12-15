@@ -99,6 +99,7 @@ export const markEvmHistoryOrphaned = <
   transaction: T
 ) => ({
   ...transaction,
+  nativeTransfers: undefined,
   blockNumber: null,
   blockHash: null,
   confirmations: 0,
@@ -222,6 +223,257 @@ export const mapEvmExplorerTransaction = (
   } as any;
 };
 
+export const EVM_TRANSFER_TOPIC =
+  '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+
+export type EvmNativeTransfer = Readonly<{
+  from: string;
+  logIndex: number;
+  to: string;
+  value: string;
+}>;
+
+const word = /^0x[0-9a-f]{64}$/i;
+const addressWord = /^0x0{24}[0-9a-f]{40}$/i;
+const evmAddress = /^0x[0-9a-f]{40}$/i;
+
+type NativePlacement = {
+  blockHash?: unknown;
+  blockNumber?: unknown;
+  chainId?: unknown;
+  hash?: unknown;
+  isError?: unknown;
+  // eslint-disable-next-line camelcase
+  txreceipt_status?: unknown;
+  type?: unknown;
+};
+
+function isMinedPlacement<T extends NativePlacement>(
+  tx: T
+): tx is T & { blockHash: string; hash: string } {
+  return (
+    typeof tx.hash === 'string' &&
+    word.test(tx.hash) &&
+    typeof tx.blockHash === 'string' &&
+    word.test(tx.blockHash) &&
+    Number.isSafeInteger(Number(tx.blockNumber)) &&
+    Number(tx.blockNumber) > 0
+  );
+}
+
+export function isSuccessfulFramePayment<T extends NativePlacement>(
+  tx: T
+): tx is T & { blockHash: string; hash: string } {
+  return (
+    isZkSysHistoryFrame(tx) &&
+    isMinedPlacement(tx) &&
+    mapExplorerReceiptStatus(tx).isError === '0'
+  );
+}
+
+/** Only a contradictory placement can retire a payment. Absence from a
+ * page, omitted hints and temporary read failures are inconclusive. */
+export function displacedNativePayment(
+  previous: any,
+  fresh: any,
+  owner: string
+) {
+  if (
+    !previous.nativeTransfers?.length ||
+    previous.historySource !==
+      EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTransaction ||
+    !isSuccessfulFramePayment(previous) ||
+    previous.chainId !== fresh.chainId ||
+    previous.hash.toLowerCase() !== fresh.hash?.toLowerCase?.() ||
+    belongsToEvmHistoryAccount(
+      {
+        from: previous.from,
+        to: previous.to,
+        smartAccountExecutionFrom: previous.smartAccountExecutionFrom,
+      },
+      owner
+    )
+  )
+    return false;
+  // An independently mined token transfer can be the only observation of
+  // a new inclusion. Never borrow this identity from a pending token hint.
+  if (
+    fresh.historySource === EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTokenTransfer
+  ) {
+    return (
+      isMinedPlacement(fresh) &&
+      belongsToEvmHistoryAccount(fresh, owner) &&
+      previous.blockHash.toLowerCase() !== fresh.blockHash.toLowerCase()
+    );
+  }
+  if (belongsToEvmHistoryAccount(fresh, owner)) return false;
+  const old = fresh[orphanedPlacement];
+  if (old)
+    return (
+      old.blockHash === previous.blockHash &&
+      old.blockNumber === previous.blockNumber
+    );
+  if (
+    !isZkSysHistoryFrame(fresh) ||
+    !isMinedPlacement(fresh) ||
+    fresh.historySource !== EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTransaction
+  )
+    return false;
+  const status = mapExplorerReceiptStatus(fresh).isError;
+  return (
+    status === '1' ||
+    (status === '0' &&
+      (fresh.blockHash.toLowerCase() !== previous.blockHash.toLowerCase() ||
+        (Array.isArray(fresh.nativeTransfers) &&
+          fresh.nativeTransfers.length === 0)))
+  );
+}
+
+export type EvmReceiptTokenTransfer = EvmNativeTransfer &
+  Readonly<{ contractAddress: string }>;
+type FrameTransfer = EvmNativeTransfer & Readonly<{ contractAddress?: string }>;
+
+/** An empty provider receipt supersedes all indexed hints. Distinct positions
+ * can represent equal payments. The outer fee payer may not be a participant. */
+function readFrameTransfers(
+  tx: NativePlacement & { nativeTransfers?: unknown },
+  owner: string,
+  logs?: readonly unknown[]
+): readonly FrameTransfer[] {
+  const input = logs === undefined ? tx.nativeTransfers : logs;
+  if (
+    !Array.isArray(input) ||
+    !input.length ||
+    input.length > 512 ||
+    !isSuccessfulFramePayment(tx) ||
+    !evmAddress.test(owner)
+  )
+    return [];
+  const target = owner.toLowerCase();
+  const kept = new Map<number, FrameTransfer>();
+  for (const row of input) {
+    if (!row || typeof row !== 'object') continue;
+    let { from, to, value, logIndex } = row;
+    let contractAddress: string | undefined;
+    if (logs !== undefined) {
+      const { topics, data } = row;
+      if (
+        typeof row.address !== 'string' ||
+        !evmAddress.test(row.address) ||
+        !Array.isArray(topics) ||
+        topics.length !== 3 ||
+        typeof topics[0] !== 'string' ||
+        topics[0].toLowerCase() !== EVM_TRANSFER_TOPIC ||
+        typeof topics[1] !== 'string' ||
+        typeof topics[2] !== 'string' ||
+        !addressWord.test(topics[1]) ||
+        !addressWord.test(topics[2]) ||
+        typeof data !== 'string' ||
+        !word.test(data)
+      )
+        continue;
+      if (
+        row.removed ||
+        typeof row.transactionHash !== 'string' ||
+        row.transactionHash.toLowerCase() !== tx.hash.toLowerCase() ||
+        typeof row.blockHash !== 'string' ||
+        row.blockHash.toLowerCase() !== tx.blockHash.toLowerCase() ||
+        Number(row.blockNumber) !== Number(tx.blockNumber)
+      )
+        return [];
+      const emitter = row.address.toLowerCase();
+      if (emitter !== NATIVE_TRANSFER_EMITTER) contractAddress = emitter;
+      from = '0x' + topics[1].slice(-40);
+      to = '0x' + topics[2].slice(-40);
+      value = BigInt(data).toString();
+      logIndex = row.index ?? logIndex;
+    }
+    if (
+      typeof from !== 'string' ||
+      typeof to !== 'string' ||
+      !evmAddress.test(from) ||
+      !evmAddress.test(to) ||
+      typeof value !== 'string' ||
+      !/^(?:0|[1-9][0-9]{0,77})$/.test(value) ||
+      BigInt(value) >= BigInt(1) << BigInt(256) ||
+      !(
+        typeof logIndex === 'number' ||
+        (typeof logIndex === 'string' &&
+          /^(0|[1-9][0-9]{0,15}|0x[0-9a-f]{1,14})$/i.test(logIndex))
+      )
+    )
+      continue;
+    logIndex = Number(logIndex);
+    from = from.toLowerCase();
+    to = to.toLowerCase();
+    if (
+      !Number.isSafeInteger(logIndex) ||
+      logIndex < 0 ||
+      (!contractAddress && (from === to || value === '0')) ||
+      (from !== target && to !== target)
+    )
+      continue;
+    const previous = kept.get(logIndex);
+    if (
+      previous &&
+      (previous.contractAddress !== contractAddress ||
+        previous.from !== from ||
+        previous.to !== to ||
+        previous.value !== value)
+    )
+      return [];
+    const movement = { from, to, value, logIndex };
+    kept.set(
+      logIndex,
+      Object.freeze(
+        contractAddress ? { ...movement, contractAddress } : movement
+      )
+    );
+  }
+  return Object.freeze(
+    [...kept.values()].sort((a, b) => a.logIndex - b.logIndex)
+  );
+}
+
+export function getEvmFrameTransfers(
+  tx: NativePlacement & { nativeTransfers?: unknown },
+  owner: string,
+  logs?: readonly unknown[]
+) {
+  const nativeTransfers: EvmNativeTransfer[] = [];
+  const tokenTransfers: EvmReceiptTokenTransfer[] = [];
+  for (const row of readFrameTransfers(tx, owner, logs)) {
+    if ('contractAddress' in row && row.contractAddress) {
+      tokenTransfers.push({ ...row, contractAddress: row.contractAddress });
+    } else nativeTransfers.push(row);
+  }
+  return {
+    nativeTransfers: Object.freeze(nativeTransfers),
+    tokenTransfers: Object.freeze(tokenTransfers),
+  };
+}
+
+/** Only confirmed account history may contribute address-scoped explorer hints. */
+export function mapEvmAccountTransaction(
+  item: any,
+  chainId: number,
+  owner: string
+) {
+  const tx = mapEvmExplorerTransaction(item, chainId);
+  if (item.nativeTransfers && isZkSysHistoryFrame(tx)) {
+    const nativeTransfers = readFrameTransfers(
+      { ...tx, nativeTransfers: item.nativeTransfers },
+      owner
+    );
+    if (
+      nativeTransfers.length ||
+      (Array.isArray(item.nativeTransfers) && item.nativeTransfers.length === 0)
+    )
+      tx.nativeTransfers = nativeTransfers;
+  }
+  return tx;
+}
+
 export const mapEvmExplorerTokenTransfer = (event: any, chainId: number) => ({
   ...mapEvmExplorerTransaction(
     event,
@@ -336,7 +588,32 @@ export function mergeEvmExplorerTransactions<
   }
   const merged = baseRows.map((tx) => {
     const event = byHash.get(String(tx.hash || '').toLowerCase());
-    return annotateBase && event ? { ...tx, tokenRecipient: event.to } : tx;
+    if (!event) return tx;
+    // A Frame may pay SYS and move a token in opposite directions. Preserve
+    // the outer fee payer and attach only events from the same inclusion.
+    const frame = tx as T & NativePlacement;
+    if (isZkSysHistoryFrame(frame)) {
+      if (
+        !isSuccessfulFramePayment(frame) ||
+        Number(event.blockNumber) !== Number(frame.blockNumber) ||
+        (event.blockHash &&
+          String(event.blockHash).toLowerCase() !==
+            frame.blockHash.toLowerCase()) ||
+        !evmAddress.test(event.from) ||
+        !evmAddress.test(event.to) ||
+        !evmAddress.test(event.contractAddress) ||
+        event.contractAddress.toLowerCase() === NATIVE_TRANSFER_EMITTER
+      )
+        return tx;
+      return {
+        ...tx,
+        tokenRecipient: event.to,
+        tokenSender: event.from,
+        tokenTransfer: mapEvmExplorerTokenTransfer(event, chainId)
+          .tokenTransfer,
+      };
+    }
+    return annotateBase ? { ...tx, tokenRecipient: event.to } : tx;
   });
   const seen = new Set(baseRows.map((tx) => String(tx.hash).toLowerCase()));
   for (const [hash, event] of byHash) {
@@ -349,11 +626,13 @@ export function mergeEvmExplorerTransactions<
 
 export type EvmHistoryDirection = 'sent' | 'received' | 'self' | 'unknown';
 export function getEvmHistoryDirection(
-  tx: {
+  tx: NativePlacement & {
     from?: string | null;
     historySource?: unknown;
+    nativeTransfers?: readonly EvmNativeTransfer[];
     to?: string | null;
     tokenRecipient?: string | null;
+    tokenSender?: string;
     tokenTransfer?: unknown;
     value?: unknown;
   },
@@ -361,6 +640,18 @@ export function getEvmHistoryDirection(
   transfers: readonly { from: string; to: string }[] = []
 ): EvmHistoryDirection {
   const address = owner.toLowerCase();
+  const native = tx.nativeTransfers;
+  if (native?.length && isSuccessfulFramePayment(tx)) {
+    const out = native.some((e) => e.from === address);
+    const into = native.some((e) => e.to === address);
+    if (out || into) return out && into ? 'self' : out ? 'sent' : 'received';
+  }
+  if (tx.tokenSender && tx.tokenTransfer && isSuccessfulFramePayment(tx)) {
+    const sent = tx.tokenSender.toLowerCase() === address;
+    const received = tx.tokenRecipient?.toLowerCase() === address;
+    if (sent || received)
+      return sent && received ? 'self' : sent ? 'sent' : 'received';
+  }
   // A return in another asset cannot turn the rendered native debit into self.
   // Token-event placeholders carry token units in value, not a native payment.
   const value = String(tx.value ?? '0');
@@ -389,6 +680,7 @@ export function getEvmHistoryDirection(
 export function belongsToEvmHistoryAccount(
   tx: {
     from?: string | null;
+    nativeTransfers?: readonly EvmNativeTransfer[];
     smartAccountExecutionFrom?: string;
     to?: string | null;
     tokenRecipient?: string | null;
@@ -496,6 +788,14 @@ export const selectEvmHistoryRepresentatives = <
 
       // Timestamps belong to a hash, not the nonce shared by its replacements.
       if (existing && sameTransaction) {
+        if (
+          existing.nativeTransfers?.length &&
+          tx.nativeTransfers === undefined &&
+          existing.blockHash === tx.blockHash &&
+          isSuccessfulFramePayment(tx)
+        ) {
+          mergedTx.nativeTransfers = existing.nativeTransfers;
+        }
         const TSTAMP_PROP = 'timestamp' as string;
         const BLOCKTIME_PROP = 'blockTime' as string;
 
@@ -526,6 +826,33 @@ export const selectEvmHistoryRepresentatives = <
 
       let updated = false;
       const mergedTx = { ...existing };
+
+      // A corrected receipt may arrive with unchanged confirmation depth.
+      // Never keep payment effects from a failed inclusion.
+      if (
+        sameTransaction &&
+        isZkSysHistoryFrame(tx) &&
+        isMinedPlacement(tx) &&
+        existing.blockHash === tx.blockHash &&
+        Number(existing.blockNumber) === Number(tx.blockNumber)
+      ) {
+        const result = mapExplorerReceiptStatus(tx);
+        if (result.isError !== null) {
+          const failed = result.isError === '1';
+          Object.assign(mergedTx, result);
+          if (mergedTx.success !== undefined) mergedTx.success = !failed;
+          if (mergedTx.status !== undefined)
+            mergedTx.status = failed ? 'failed' : 'success';
+          if (failed || tx.nativeTransfers !== undefined)
+            mergedTx.nativeTransfers = failed ? undefined : tx.nativeTransfers;
+          if (failed || tx.tokenTransfer) {
+            mergedTx.tokenSender = failed ? undefined : tx.tokenSender;
+            mergedTx.tokenRecipient = failed ? undefined : tx.tokenRecipient;
+            mergedTx.tokenTransfer = failed ? undefined : tx.tokenTransfer;
+          }
+          updated = true;
+        }
+      }
 
       for (const metadataProperty of ['historySource', 'type', 'r', 's', 'v']) {
         if (

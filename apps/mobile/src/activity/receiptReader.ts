@@ -1,13 +1,11 @@
 import { JsonRpcReadClient, RpcReadCapabilities } from '@sidhujag/sysweb3-keyring/cjs/rpc-read-client.js';
 import { getAddress } from 'ethers/address';
-import { NATIVE_TRANSFER_EMITTER, isZkSysHistoryFrame } from '../../../../source/shared/evmHistory.ts';
+import { EVM_TRANSFER_TOPIC, NATIVE_TRANSFER_EMITTER, isZkSysHistoryFrame } from '../../../../source/shared/evmHistory.ts';
 import { observeEvmTransaction, readEvmReceiptFeeUnits, readHistoricalEvmReceiptRoot, type EvmObservationRequest, type EvmTransactionObservation } from '../../../../source/shared/evmTransactionObservation.ts';
 import { boundedResponseText, cancelResponseBody, parseRpcQuantity, utf8ByteLength } from '../platformRpc.ts';
 import { createBoundedRpcFetch } from '../custody/boundedRpcFetch.ts';
 import { snapshotNativeNetwork, type NativeNetworkRegistration } from '../custody/networkContext.ts';
 
-const TRANSFER_TOPIC =
-  '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const MAX_RECEIPT_BYTES = 256 * 1024;
 const MAX_TRANSACTION_BYTES = 256 * 1024;
 const MAX_BLOCK_BYTES = 512 * 1024;
@@ -253,7 +251,7 @@ function readReceipt(
     }
     indices.set(logIndex, identity);
     // ERC721's Transfer uses four topics. It is not an ERC20 amount event.
-    if (topics[0] !== TRANSFER_TOPIC || topics.length !== 3) continue;
+    if (topics[0] !== EVM_TRANSFER_TOPIC || topics.length !== 3) continue;
     if (data.length !== 66) return fail('INVALID_RESPONSE');
     const from = topicAddress(topics[1]!);
     const to = topicAddress(topics[2]!);

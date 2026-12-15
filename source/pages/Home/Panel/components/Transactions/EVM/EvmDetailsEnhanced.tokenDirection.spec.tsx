@@ -172,7 +172,16 @@ jest.mock('components/TransactionDetails', () => ({
       ))}
     </section>
   ),
-  TransactionEventLogs: () => null,
+  TransactionEventLogs: (props: any) => {
+    const Events = jest.requireActual(
+      'components/TransactionDetails/TransactionEventLogs'
+    ).TransactionEventLogs;
+    return (
+      <section data-testid="receipt-events">
+        <Events {...props} />
+      </section>
+    );
+  },
   DecodedTransactionParams: () => null,
 }));
 jest.mock('pages/Home/Panel/components/AssetDetails', () => ({
@@ -629,4 +638,480 @@ it('shows unknown retained token precision safely in real Details and invalidate
     )
   );
   expect(globalThis.fetch).not.toHaveBeenCalled();
+});
+
+it.each([5757, 57057])(
+  'shows a paged Frame token credit even when the recipient paid the fee on %i',
+  async (chainId) => {
+    const apiUrl =
+      chainId === 5757
+        ? 'https://explorer-zk.syscoin.org/api'
+        : 'https://explorer-zk.tanenbaum.io/api';
+    Object.assign(mockState.vault.activeNetwork, {
+      chainId,
+      currency: chainId === 5757 ? 'sys' : 'tsys',
+      apiUrl,
+    });
+    const body = {
+      hash: id('paged-token'),
+      from: OWNER,
+      to: '',
+      type: '6',
+      value: '0',
+      nonce: '5',
+      blockNumber: '42',
+      blockHash: BLOCK_HASH,
+      confirmations: '4',
+      timeStamp: '1700000000',
+      isError: '0',
+      nativeTransfers: [],
+    };
+    const credit = {
+      ...body,
+      from: OTHER,
+      to: OWNER,
+      value: '12340000',
+      contractAddress: TOKEN,
+      tokenDecimal: '6',
+      tokenSymbol: 'ABC',
+    };
+    mockState.vault.accountAssets.HDAccount[0].ethereum.push({
+      chainId,
+      contractAddress: TOKEN,
+      tokenSymbol: 'ABC',
+      decimals: 6,
+      isNft: false,
+    });
+    jest.mocked(retryableFetch).mockImplementation(async (endpoint) => {
+      const isBody =
+        new URL(String(endpoint)).searchParams.get('action') === 'txlist';
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          status: '1',
+          message: 'OK',
+          result: [isBody ? body : credit],
+        }),
+      } as Response;
+    });
+    const page = await EvmTransactionsController().fetchTransactionsPageFromAPI(
+      OWNER,
+      chainId,
+      apiUrl,
+      2
+    );
+    expect(page.error).toBeUndefined();
+    mockRows = page.transactions!;
+    expect(mockRows).toHaveLength(1);
+    show();
+    const amount = await screen.findByText('12.34 ABC');
+    expect(amount.parentElement?.textContent).toContain('+12.34 ABC');
+    expect(screen.getByText('Received')).toBeTruthy();
+    expect(retryableFetch).toHaveBeenCalledTimes(2);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  }
+);
+
+it.each([
+  'incoming',
+  'outgoing',
+  'mixed',
+  'combined',
+  'token-only',
+  'unknown',
+  'empty',
+  'missing',
+  'reorg',
+  'pending',
+  'failed',
+  'unavailable',
+])(
+  'Frame native payment via %s keeps one original envelope',
+  async (source) => {
+    const paged = [
+      'outgoing',
+      'mixed',
+      'unknown',
+      'pending',
+      'failed',
+    ].includes(source);
+    const chainId = paged ? 57057 : 5757;
+    const apiUrl = paged
+      ? 'https://explorer-zk.tanenbaum.io/api'
+      : 'https://explorer-zk.syscoin.org/api';
+    const symbol = paged ? 'TSYS' : 'SYS';
+    Object.assign(mockState.vault.activeNetwork, {
+      chainId,
+      currency: symbol.toLowerCase(),
+      apiUrl,
+    });
+    const tokenOnly = source === 'token-only';
+    const token = tokenOnly || source === 'combined' || source === 'unknown';
+    const hash = id(source);
+    const incoming = {
+      from: OTHER,
+      to: OWNER,
+      value: '1000000000000000001',
+      logIndex: '13',
+    };
+    const outgoing = {
+      from: OWNER,
+      to: OTHER,
+      value: '2000000000000000000',
+      logIndex: '15',
+    };
+    const debit = { ...outgoing, value: '12340000', logIndex: '16' };
+    const mined = {
+      hash,
+      type: '6',
+      nonce: '17',
+      blockNumber: '42',
+      blockHash: BLOCK_HASH,
+      confirmations: '4',
+      timeStamp: '1700000000',
+      isError: '0',
+      // eslint-disable-next-line camelcase -- Explorer wire field.
+      txreceipt_status: '1',
+    };
+    const outer = {
+      ...mined,
+      from: SPENDER,
+      to: '',
+      value: '0',
+      input: '0xdeadbeef',
+    };
+    const wire = {
+      ...outer,
+      nativeTransfers: source === 'mixed' ? [incoming, outgoing] : [incoming],
+    };
+    const event = {
+      ...mined,
+      ...debit,
+      contractAddress: TOKEN,
+      tokenDecimal: '6',
+      tokenSymbol: 'ABC',
+    };
+    if (token && source !== 'unknown')
+      mockState.vault.accountAssets.HDAccount[0].ethereum.push({
+        chainId,
+        contractAddress: TOKEN,
+        tokenSymbol: 'ABC',
+        decimals: 6,
+        isNft: false,
+      });
+    jest.mocked(retryableFetch).mockImplementation(async (endpoint) => {
+      const url = new URL(String(endpoint));
+      const base = url.searchParams.get('action') === 'txlist';
+      expect(url.origin + url.pathname).toBe(apiUrl);
+      expect(url.searchParams.get('frame_transfers')).toBe(base ? '1' : null);
+      const result = base ? (tokenOnly ? [] : [wire]) : token ? [event] : [];
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ status: '1', message: 'OK', result }),
+      } as Response;
+    });
+    const controller = EvmTransactionsController();
+    const page = paged
+      ? await controller.fetchTransactionsPageFromAPI(OWNER, chainId, apiUrl, 2)
+      : await controller.fetchTransactionsFromAPI(OWNER, chainId, apiUrl);
+    expect(page.error).toBeUndefined();
+    mockRows = validateAndManageUserTransactions(page.transactions!) as any[];
+    expect(mockRows).toHaveLength(1);
+    if (!tokenOnly)
+      expect(mockRows[0]).toMatchObject({
+        from: SPENDER,
+        to: '',
+        nonce: 17,
+        value: '0',
+        nativeTransfers: expect.arrayContaining([
+          { ...incoming, logIndex: 13 },
+        ]),
+      });
+    mockState.vault.accountTransactions.HDAccount[0].ethereum[chainId] =
+      mockRows;
+    const original = JSON.stringify(mockRows);
+    const abi = new Interface([
+      'event Transfer(address indexed from,address indexed to,uint256 value)',
+    ]);
+    const log = (
+      { from, to, value, logIndex }: typeof incoming,
+      address = '0xfffffffffffffffffffffffffffffffffffffffe'
+    ) => ({
+      ...abi.encodeEventLog(abi.getEvent('Transfer'), [from, to, value]),
+      address,
+      transactionHash: hash,
+      blockHash: BLOCK_HASH,
+      blockNumber: 42,
+      index: Number(logIndex),
+      transactionIndex: 0,
+    });
+    const logs =
+      source === 'empty'
+        ? []
+        : source === 'missing'
+        ? undefined
+        : source === 'outgoing'
+        ? [log(outgoing)]
+        : source === 'mixed'
+        ? [log(incoming), log(outgoing)]
+        : token
+        ? [log(incoming), log(debit, TOKEN), log(debit, TOKEN)]
+        : [log(incoming)];
+    const detail = {
+      ...outer,
+      chainId,
+      to: null,
+      confirmations: 1,
+      gasUsed: '41000',
+      logs,
+    };
+    const read = jest.fn(async () => {
+      switch (source) {
+        case 'unavailable':
+          return null;
+        case 'pending':
+          return {
+            ...detail,
+            logs: [],
+            confirmations: 0,
+            blockHash: null,
+            blockNumber: null,
+            status: 'pending',
+            isError: null,
+            // eslint-disable-next-line camelcase -- Provider wire field.
+            txreceipt_status: null,
+          };
+        case 'failed':
+          return {
+            ...detail,
+            status: 'failed',
+            success: false,
+            isError: '1',
+            // eslint-disable-next-line camelcase -- Provider wire field.
+            txreceipt_status: '0',
+          };
+        case 'reorg':
+          return { ...detail, blockHash: id('reorged') };
+        default:
+          return detail;
+      }
+    });
+    mockReads.mockImplementation(async ([, method]: string[]) => {
+      if (method === 'getEvmTransactionFromProvider') return read();
+      if (method === 'decodeEvmTransactionData') return null;
+      throw Error('Unexpected read ' + method);
+    });
+    show();
+    const amount = '1.000000000000000001 ' + symbol;
+    const list = await screen.findByText(
+      tokenOnly ? '12.34 ABC' : source === 'mixed' ? '? ' + symbol : amount
+    );
+    if (source !== 'mixed') {
+      expect(screen.getByText(tokenOnly ? 'Sent' : 'Received')).toBeTruthy();
+      expect(list.parentElement?.textContent).toContain(
+        tokenOnly ? '-12.34 ABC' : '+' + amount
+      );
+    }
+    expect(read).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText('View details'));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    const header = within(screen.getByTestId('details-header'));
+    if (
+      source === 'pending' ||
+      source === 'failed' ||
+      source === 'unavailable'
+    ) {
+      await header.findByText(
+        source === 'unavailable'
+          ? 'notifications.activityUnknown'
+          : 'send.' + source
+      );
+      expect(header.queryByText('Confirmed')).toBeNull();
+      expect(header.queryByText(amount)).toBeNull();
+    } else {
+      await waitFor(() =>
+        expect(screen.getByTestId('Gas Used').textContent).toBe('41,000')
+      );
+      if (['empty', 'missing', 'reorg', 'mixed'].includes(source)) {
+        if (source === 'mixed') await header.findByText('? ' + symbol);
+        expect(header.queryByText(amount)).toBeNull();
+        expect(header.queryByText('Received')).toBeNull();
+      } else {
+        await header.findByText(source === 'outgoing' ? '2 TSYS' : amount);
+        expect(
+          header.getByText(source === 'outgoing' ? 'Sent' : 'Received')
+        ).toBeTruthy();
+        expect(screen.getByTestId('transactions.recipient').textContent).toBe(
+          source === 'outgoing' ? OTHER : OWNER
+        );
+      }
+      expect(screen.getByTestId('From').textContent).toBe(SPENDER);
+      expect(screen.getByTestId('Nonce').textContent).toBe('17');
+      expect(screen.queryByTestId('To')).toBeNull();
+    }
+    if (token) {
+      const events = within(screen.getByTestId('receipt-events'));
+      expect(
+        events.getByText(
+          source === 'unknown'
+            ? 'assetTransfer.rawUnits · 12340000'
+            : '12.34 ABC'
+        )
+      ).toBeTruthy();
+      expect(events.getByText('assetTransfer.contract: ' + TOKEN)).toBeTruthy();
+      expect(events.getByText('send.from: ' + OWNER)).toBeTruthy();
+      expect(events.getByText('send.to: ' + OTHER)).toBeTruthy();
+      expect(header.queryByText('Sent')).toBeNull();
+    }
+    expect(JSON.stringify(mockRows)).toBe(original);
+    expect(
+      mockReads.mock.calls.some(
+        ([[, method]]) => method === 'getEvmTransactionFromAPI'
+      )
+    ).toBe(false);
+    expect(retryableFetch).toHaveBeenCalledTimes(2);
+    if (source === 'incoming') {
+      mockRows = [
+        {
+          ...mockRows[0],
+          nativeTransfers: [
+            { ...incoming, logIndex: 13, value: '3000000000000000000' },
+          ],
+        },
+      ];
+      mockState.vault.accountTransactions.HDAccount[0].ethereum[chainId] =
+        mockRows;
+      cleanup();
+      show();
+      await screen.findByText('3 SYS');
+    }
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  }
+);
+
+it('never commits the last payment while resolving a new list or detail placement', async () => {
+  const chainId = 5757;
+  Object.assign(mockState.vault.activeNetwork, { chainId, currency: 'sys' });
+  const hash = id('new-live-placement');
+  const event = {
+    from: OTHER,
+    to: OWNER,
+    value: '1000000000000000001',
+    logIndex: 13,
+  };
+  const original = {
+    hash,
+    chainId,
+    type: 6,
+    from: SPENDER,
+    to: '',
+    value: '0',
+    input: '0x',
+    nonce: 7,
+    blockHash: BLOCK_HASH,
+    blockNumber: 42,
+    confirmations: 4,
+    timestamp: 1700000000,
+    isError: '0',
+    nativeTransfers: [event],
+  };
+  const abi = new Interface([
+    'event Transfer(address indexed from,address indexed to,uint256 value)',
+  ]);
+  const detail = {
+    ...original,
+    logs: [
+      {
+        ...abi.encodeEventLog(abi.getEvent('Transfer'), [
+          OTHER,
+          OWNER,
+          event.value,
+        ]),
+        address: '0xfffffffffffffffffffffffffffffffffffffffe',
+        transactionHash: hash,
+        blockHash: BLOCK_HASH,
+        blockNumber: 42,
+        index: 13,
+      },
+    ],
+  };
+  const read = jest.fn(async () => detail);
+  mockReads.mockImplementation(async ([, method]: string[]) =>
+    method === 'getEvmTransactionFromProvider' ? read() : null
+  );
+  const commits: string[] = [];
+  const paint = (tx: any) => {
+    mockRows = [tx];
+    mockState.vault.accountTransactions.HDAccount[0].ethereum[chainId] =
+      mockRows;
+    return (
+      <MemoryRouter>
+        <React.Profiler
+          id="placement"
+          onRender={() => {
+            commits.push(document.body.textContent || '');
+          }}
+        >
+          <EvmTransactionsList userTransactions={mockRows} />
+          <EvmTransactionDetailsEnhanced hash={hash} tx={tx} />
+        </React.Profiler>
+      </MemoryRouter>
+    );
+  };
+  const view = render(paint(original));
+  const previous = '1.000000000000000001 SYS';
+  await waitFor(() => expect(screen.getAllByText(previous)).toHaveLength(2));
+  commits.length = 0;
+  view.rerender(
+    paint({
+      ...original,
+      blockHash: id('new-block'),
+      nativeTransfers: [{ ...event, value: '3000000000000000000' }],
+    })
+  );
+  await screen.findAllByText('3 SYS');
+  expect(commits.length).toBeGreaterThan(0);
+  expect(commits.every((text) => !text.includes(previous))).toBe(true);
+  expect(read).toHaveBeenCalledTimes(1);
+  const pending = {
+    ...original,
+    blockHash: null,
+    blockNumber: null,
+    confirmations: 0,
+    nativeTransfers: undefined,
+    isError: null,
+    status: 'pending',
+  };
+  view.rerender(paint(pending));
+  const header = within(screen.getByTestId('details-header'));
+  await header.findByText('send.pending');
+  expect(header.queryByText(previous)).toBeNull();
+  expect(read).toHaveBeenCalledTimes(1);
+  view.unmount();
+  const moved = {
+    ...original,
+    blockHash: id('new-block'),
+    nativeTransfers: [{ ...event, value: '3000000000000000000' }],
+  };
+  read.mockResolvedValue({
+    ...moved,
+    logs: [
+      {
+        ...detail.logs[0],
+        blockHash: moved.blockHash,
+        data:
+          '0x' +
+          BigInt(moved.nativeTransfers[0].value).toString(16).padStart(64, '0'),
+      },
+    ],
+  });
+  const reopened = render(paint(moved));
+  await waitFor(() => expect(screen.getAllByText('3 SYS')).toHaveLength(2));
+  expect(read).toHaveBeenCalledTimes(2);
+  reopened.unmount();
+  render(paint({ ...moved, confirmations: 7 }));
+  await waitFor(() => expect(screen.getAllByText('3 SYS')).toHaveLength(2));
+  expect(read).toHaveBeenCalledTimes(2);
 });

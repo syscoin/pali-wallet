@@ -3,6 +3,7 @@ import { INetworkType, retryableFetch } from '@sidhujag/sysweb3-network';
 
 import { buildAccountHistoryUrl as accountApiUrl } from '../../../../shared/evmExplorer';
 import {
+  mapEvmAccountTransaction,
   mapEvmExplorerTransaction as mapApiTx,
   mapEvmExplorerTokenTransfer as mapTokenTransfer,
   mergeEvmExplorerTransactions,
@@ -405,7 +406,7 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
         // For mempool transactions, use pendingtxlist action
         baseTxCount = data.result.length;
         const transactions = data.result.map((tx: any) =>
-          mapApiTx(tx, chainId)
+          mapEvmAccountTransaction(tx, chainId, address)
         );
 
         allTransactions = transactions;
@@ -574,7 +575,7 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
       if (baseError || tokenError)
         return { transactions: null, error: baseError || tokenError };
       const baseTxs: IEvmTransactionResponse[] = baseRows.map((tx: any) =>
-        mapApiTx(tx, chainId)
+        mapEvmAccountTransaction(tx, chainId, address)
       );
 
       const annotated = mergeEvmExplorerTransactions(

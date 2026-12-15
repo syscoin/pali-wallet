@@ -607,7 +607,7 @@ import {
   ITransactionsManager,
   type UtxoActivityDetailsReply,
 } from './transactions/types';
-import { didExpireAllExplorerPending } from './transactions/utils';
+import { didRetireAllExplorerRows } from './transactions/utils';
 import { getHistoryTransaction } from './transactions/utils';
 import { createUtxoActivityParticipantProjection } from './transactions/utxoActivityParticipants';
 import { clearFetchBackendAccountCache } from './utils/fetchBackendAccountWrapper';
@@ -1955,9 +1955,9 @@ class MainController {
         signing,
         signing.context.account.type === KeyringAccountType.Trezor
           ? {
-              signPSBT: ({ psbt }, read) =>
+              signPSBT: ({ psbt: replacement }, read) =>
                 signTrezorReplacementPsbt({
-                  psbt,
+                  psbt: replacement,
                   scope: review.signedScope,
                   trezor: signing.keyring.trezorSigner,
                   assertCurrent: read.assertCurrent,
@@ -4195,8 +4195,10 @@ class MainController {
           p2mrPaymentParameters(selected).genesisHash
         );
       }
-      const address = await owner.keyring.updateReceivingAddress(read);
-      return { address, pages: hd ? read.paymentWatchPages() : [] };
+      return {
+        address: await owner.keyring.updateReceivingAddress(read),
+        pages: hd ? read.paymentWatchPages() : [],
+      };
     });
     owner.assertWalletReviewCurrent();
     if (hd) {
@@ -9231,13 +9233,13 @@ class MainController {
               ]?.[isBitcoinBased ? 'syscoin' : 'ethereum']?.[
                 activeNetwork.chainId
               ] || [];
-            // Only an explicitly verified pending snapshot can retire an empty
-            // EVM bucket. Generic empty results keep the previous history.
+            // Only an explicit pending snapshot or checked displacement of the
+            // last indexed Frame payment can retire an empty EVM bucket.
             if (
               Array.isArray(txs) &&
               (isBitcoinBased ||
                 txs.length > 0 ||
-                didExpireAllExplorerPending(txs, previousTxs))
+                didRetireAllExplorerRows(txs, previousTxs))
             ) {
               const account = accounts[activeAccount.type]?.[activeAccount.id];
 
@@ -15459,11 +15461,11 @@ class MainController {
         ? {
             ...host,
             sdk: {
-              async signPSBT(input, signingRead) {
+              async signPSBT(input, context) {
                 await read.assertReviewedInputsAvailable(
                   utxoInputOutpoints(verified.psbt.txInputs)
                 );
-                return sdk.signPSBT(input, signingRead);
+                return sdk.signPSBT(input, context);
               },
             } satisfies PsbtSigningPorts['sdk'],
           }
@@ -16305,8 +16307,14 @@ class MainController {
         tx.blockNumber !== undefined
       )
         throw new Error('Mined transaction receipt unavailable');
-      // Pending transactions have zero confirmations without a head lookup.
-      const latestBlock = receipt ? await provider.getBlockNumber() : 0;
+      // Both depend on the receipt, so let the provider batch the two reads.
+      // Keep the canonical header check even if the head lags on a replica.
+      const [latestBlock, block] = receipt
+        ? await Promise.all([
+            provider.getBlockNumber(),
+            provider.getBlock(receipt.blockNumber),
+          ])
+        : [0, null];
       check();
       const blockNumber = receipt
         ? this.convertHexValue(receipt.blockNumber, 'number')
@@ -16319,8 +16327,6 @@ class MainController {
       let timestamp = Math.floor(Date.now() / 1000);
       if (receipt) {
         try {
-          const block = await provider.getBlock(receipt.blockNumber);
-          check();
           const identity = {
             hash,
             from: tx.from,
@@ -16328,9 +16334,9 @@ class MainController {
             blockHash: tx.blockHash,
             blockNumber: tx.blockNumber,
           };
-          if (reportUnavailable === true && receipt.status == null) {
+          if (reportUnavailable === true && isNil(receipt.status)) {
             readHistoricalEvmReceiptRoot(receipt, String(chainId));
-            if (tx.type !== 0 || tx.blockHash == null || tx.blockNumber == null)
+            if (tx.type !== 0 || isNil(tx.blockHash) || isNil(tx.blockNumber))
               throw new Error('Historical transaction placement unavailable');
             assertEvmReceiptPlacement(identity, receipt, block);
           } else {
@@ -16348,7 +16354,7 @@ class MainController {
 
       // Convert status from hex to boolean for proper comparison
       const isSuccess =
-        receipt && receipt.status != null
+        receipt && !isNil(receipt.status)
           ? this.convertHexValue(receipt.status, 'number') === 1
           : null;
 

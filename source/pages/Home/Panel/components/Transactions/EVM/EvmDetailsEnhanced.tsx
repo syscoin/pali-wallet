@@ -2,7 +2,14 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { shallowEqual, useSelector } from 'react-redux';
 
-import { getEvmTransactionDisplayInfo } from '../../../../../../shared/evmTransactionDisplay';
+import {
+  getEvmFrameTransfers,
+  isZkSysHistoryFrame,
+} from '../../../../../../shared/evmHistory';
+import {
+  type EvmTransactionDisplayInfo,
+  getEvmTransactionDisplayInfo,
+} from '../../../../../../shared/evmTransactionDisplay';
 import {
   filterSmartAccountNativeRecipientOperations,
   projectSmartAccountNativePayment,
@@ -78,6 +85,7 @@ import {
 type LiveObservation = { summary?: string; token: object };
 type DetailsRead = {
   data: any;
+  fromProvider: boolean;
   observationAtRead: object;
   summaryAtRead?: string;
 };
@@ -122,7 +130,8 @@ const settlementSnapshot = (
 const mergeTransactionDetails = (
   summary: any,
   enhanced: any,
-  preferSummaryStatus: boolean
+  preferSummaryStatus: boolean,
+  fromProvider: boolean
 ) => {
   const merged = { ...summary, ...enhanced };
   const freshReorg =
@@ -142,6 +151,18 @@ const mergeTransactionDetails = (
   ]) {
     if (summary?.[field] !== undefined) merged[field] = summary[field];
     else delete merged[field];
+  }
+  // A scoped Frame lookup can return to pending or fail at fewer
+  // confirmations. Only a later live placement or outcome supersedes it.
+  if (
+    fromProvider &&
+    enhanced &&
+    isZkSysHistoryFrame(merged) &&
+    !preferSummaryStatus
+  ) {
+    for (const field of [...BLOCK_FIELDS, ...STATUS_FIELDS, 'logs'])
+      if (enhanced[field] === undefined) delete merged[field];
+    return merged;
   }
   if (
     summary &&
@@ -267,6 +288,7 @@ export const EvmTransactionDetailsEnhanced = ({
     tx?.hash?.toLowerCase() === normalizedHash && matchesChain(tx)
       ? tx
       : undefined;
+  const frameLookup = isZkSysHistoryFrame(matchingTx);
   const matchesHash = (data: any) =>
     typeof data?.hash === 'string' &&
     data.hash.toLowerCase() === normalizedHash &&
@@ -283,7 +305,12 @@ export const EvmTransactionDetailsEnhanced = ({
   const history = activeAccountTransactions?.ethereum?.[chainId] || [];
   const liveSummary =
     matchingTx && history.includes(matchingTx)
-      ? settlementSnapshot(matchingTx)
+      ? settlementSnapshot(
+          matchingTx,
+          frameLookup
+            ? ['blockNumber', 'blockHash', ...STATUS_FIELDS]
+            : undefined
+        )
       : undefined;
   const cachedRead = txDetailsCache.get(scope);
   const freshCache =
@@ -372,17 +399,6 @@ export const EvmTransactionDetailsEnhanced = ({
   const [lookupFailed, setLookupFailed] = useContextualState(scope, false);
   const [lookupRetry, setLookupRetry] = useContextualState(scope, 0);
 
-  // State for transaction display info - moved up to be available for useEffect dependencies
-  const [transactionDisplayInfo, setTransactionDisplayInfo] =
-    useContextualState<{
-      actualRecipient: string;
-      displaySymbol: string;
-      displayValue: number | string;
-      isErc20Transfer: boolean;
-      isNft: boolean;
-      tokenId?: string;
-    } | null>(scope, null);
-
   let isTxSent: boolean;
   const mergedTransaction = useMemo(
     () =>
@@ -400,7 +416,8 @@ export const EvmTransactionDetailsEnhanced = ({
                     (detailsRead?.summaryAtRead !== undefined ||
                       isTransactionInBlock(matchingTx) ||
                       !isTransactionInBlock(enhancedDetails))))
-            )
+            ),
+            detailsRead?.fromProvider === true
           )
         : undefined,
     [
@@ -419,6 +436,40 @@ export const EvmTransactionDetailsEnhanced = ({
     const input = String(
       mergedTransaction.input || mergedTransaction.data || ''
     );
+    if (isZkSysHistoryFrame(mergedTransaction)) {
+      // An indexed hint is enough for the list. Never reinstate it over
+      // a missing or contradicted receipt on the review screen.
+      const placed =
+        detailsRead?.fromProvider &&
+        enhancedDetails?.blockHash &&
+        String(enhancedDetails.blockHash).toLowerCase() ===
+          String(mergedTransaction.blockHash).toLowerCase() &&
+        Number(enhancedDetails.blockNumber) ===
+          Number(mergedTransaction.blockNumber);
+      const account = currentAccount?.address?.toLowerCase() || '';
+      const { nativeTransfers, tokenTransfers } = getEvmFrameTransfers(
+        mergedTransaction,
+        account,
+        placed ? enhancedDetails.logs ?? [] : []
+      );
+      const indexed =
+        mergedTransaction.nativeTransfers?.length ||
+        Boolean(mergedTransaction.tokenTransfer) ||
+        mergedTransaction.historySource ===
+          EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTokenTransfer;
+      return {
+        transaction:
+          indexed && !nativeTransfers.length
+            ? undefined
+            : { ...mergedTransaction, nativeTransfers },
+        isOperation: false,
+        frame: true,
+        frameTokens:
+          (nativeTransfers.length || indexed) && tokenTransfers.length
+            ? { account, chainId, tokenTransfers }
+            : undefined,
+      };
+    }
     if (!hasHandleOpsInput(mergedTransaction)) {
       return { transaction: mergedTransaction, isOperation: false };
     }
@@ -518,6 +569,7 @@ export const EvmTransactionDetailsEnhanced = ({
     };
   }, [
     mergedTransaction,
+    detailsRead?.fromProvider,
     matchingTx,
     enhancedDetails,
     currentAccount?.address,
@@ -526,6 +578,19 @@ export const EvmTransactionDetailsEnhanced = ({
     normalizedHash,
   ]);
   const displayTransaction = displayContext.transaction;
+  const displayScope = JSON.stringify([
+    scope,
+    settlementSnapshot(mergedTransaction, [
+      'blockNumber',
+      'blockHash',
+      ...STATUS_FIELDS,
+    ]),
+    displayTransaction?.nativeTransfers?.length === 1
+      ? displayTransaction.nativeTransfers[0]
+      : displayTransaction?.nativeTransfers?.length,
+  ]);
+  const [transactionDisplayInfo, setTransactionDisplayInfo] =
+    useContextualState<EvmTransactionDisplayInfo | null>(displayScope, null);
   let transactionTx: IEvmTransactionResponse | undefined = mergedTransaction;
   const decodeInput = transactionTx?.data || transactionTx?.input;
   const localSignedToken =
@@ -655,8 +720,9 @@ export const EvmTransactionDetailsEnhanced = ({
       const cached = txDetailsCache.get(scope);
       if (
         cached &&
+        (!frameLookup || cached.fromProvider) &&
         Date.now() - cached.timestamp < CACHE_TTL &&
-        (liveSummary !== undefined ||
+        ((!frameLookup && liveSummary !== undefined) ||
           cached.observationAtRead === observation.token)
       ) {
         setDetailsRead(cached);
@@ -668,11 +734,13 @@ export const EvmTransactionDetailsEnhanced = ({
       setLookupFailed(false);
       try {
         let enhancedData = null;
+        let fromProvider = false;
         // EntryPoint operation outcomes require the scoped RPC receipt.
         // Blockscout gettxinfo logs omit the transaction and block identity.
         // Routescan's Etherscan API has no Blockscout gettxinfo action.
         if (
           apiUrl &&
+          !frameLookup &&
           !isRoutescanApiUrl(apiUrl, chainId) &&
           !isEntryPointBundle(matchingTx, entryPoint)
         ) {
@@ -689,29 +757,31 @@ export const EvmTransactionDetailsEnhanced = ({
         if (!isCurrent()) return;
         if (
           !usableLookup(enhancedData) ||
+          isZkSysHistoryFrame({ chainId, type: enhancedData?.type }) ||
           isEntryPointBundle(enhancedData, entryPoint)
         ) {
           enhancedData = await controllerEmitter(
             ['wallet', 'getEvmTransactionFromProvider'],
             [hash, true]
           );
+          fromProvider = true;
         }
         if (!isCurrent()) return;
         if (usableLookup(enhancedData)) {
-          txDetailsCache.set(scope, {
+          const read = {
             data: enhancedData,
             summaryAtRead,
             observationAtRead,
+            fromProvider,
+          };
+          txDetailsCache.set(scope, {
+            ...read,
             observation: observationRef.current.value,
             timestamp: Date.now(),
           });
           if (txDetailsCache.size > 100)
             txDetailsCache.delete(txDetailsCache.keys().next().value);
-          setDetailsRead({
-            data: enhancedData,
-            summaryAtRead,
-            observationAtRead,
-          });
+          setDetailsRead(read);
         } else {
           setLookupFailed(enhancedData !== null);
           setDetailsRead(null);
@@ -730,7 +800,7 @@ export const EvmTransactionDetailsEnhanced = ({
     return () => {
       cancelled = true;
     };
-  }, [hash, scope, refreshSupersededRead, lookupRetry]);
+  }, [hash, scope, frameLookup, refreshSupersededRead, lookupRetry]);
 
   // Effect to decode transaction data when we have transaction data
   useEffect(() => {
@@ -854,7 +924,8 @@ export const EvmTransactionDetailsEnhanced = ({
         return;
       }
       try {
-        const displayInfo = await (displayContext.outerPayerOnly
+        const displayInfo = await (displayContext.frame ||
+        displayContext.outerPayerOnly
           ? getEvmTransactionDisplayInfo(baseTx, currency)
           : getTransactionDisplayInfo(baseTx, currency));
         if (isCurrent()) setTransactionDisplayInfo(displayInfo);
@@ -873,7 +944,9 @@ export const EvmTransactionDetailsEnhanced = ({
     hash,
     scope,
     displayTransaction,
+    displayScope,
     displayContext.outerPayerOnly,
+    displayContext.frame,
     currency,
   ]);
 
@@ -887,11 +960,12 @@ export const EvmTransactionDetailsEnhanced = ({
     transactionTx = txLocal as any;
 
     const directionFrom =
-      !displayContext.isOperation &&
+      transactionDisplayInfo?.actualSender ??
+      (!displayContext.isOperation &&
       (usableSummary as any)?.historySource ===
         EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTokenTransfer
         ? usableSummary.from
-        : displayTransaction?.from;
+        : displayTransaction?.from);
     isTxSent =
       typeof directionFrom === 'string' &&
       directionFrom.toLowerCase() === currentAccount?.address?.toLowerCase();
@@ -921,6 +995,7 @@ export const EvmTransactionDetailsEnhanced = ({
     }
 
     for (const [key, value] of Object.entries(mergedTx)) {
+      if (key === 'to' && !value && displayContext.frame) continue;
       const formattedKey = camelCaseToText(key);
       const formattedBoolean = Boolean(value) ? t('send.yes') : t('send.no');
 
@@ -1048,6 +1123,25 @@ export const EvmTransactionDetailsEnhanced = ({
       (a, b) => labelsToUse.indexOf(a.label) - labelsToUse.indexOf(b.label)
     );
 
+  if (transactionDisplayInfo?.actualSender) {
+    if (
+      transactionDisplayInfo.actualSender.toLowerCase() !==
+      transactionTx?.from?.toLowerCase()
+    )
+      formattedTransactionDetails.push({
+        label: t('transactions.methodNames.transferFrom'),
+        value: transactionDisplayInfo.actualSender,
+      });
+    if (
+      transactionDisplayInfo.actualRecipient.toLowerCase() !==
+      transactionTx?.to?.toLowerCase()
+    )
+      formattedTransactionDetails.push({
+        label: t('transactions.recipient'),
+        value: transactionDisplayInfo.actualRecipient,
+      });
+  }
+
   const collectible = localTransaction?.collectibleTransfer;
   if (collectible?.chainId === String(chainId)) {
     formattedTransactionDetails.push(
@@ -1153,11 +1247,13 @@ export const EvmTransactionDetailsEnhanced = ({
   const accountAddress = currentAccount?.address?.toLowerCase();
   const hasAccountDirection =
     displayTransaction &&
-    (matchingTx ||
+    !(displayTransaction.nativeTransfers?.length > 1) &&
+    ((!displayContext.frame && matchingTx) ||
       (accountAddress &&
         [
           displayTransaction?.from,
           displayTransaction?.to,
+          transactionDisplayInfo?.actualSender,
           transactionDisplayInfo?.actualRecipient,
         ].some(
           (address) =>
@@ -1188,7 +1284,8 @@ export const EvmTransactionDetailsEnhanced = ({
   );
   const unknownExecution =
     !displayContext.isOperation &&
-    mergedTransaction?.status === 'unknown' &&
+    (mergedTransaction?.status === 'unknown' ||
+      (displayContext.frame && !detailsRead?.fromProvider)) &&
     isTransactionInBlock(mergedTransaction);
   const isCancellation =
     savedSmartAccountCancellation ||
@@ -1243,6 +1340,7 @@ export const EvmTransactionDetailsEnhanced = ({
 
       {/* Display event logs */}
       <TransactionEventLogs
+        frame={displayContext.frameTokens}
         logs={
           Array.isArray(mergedTransaction?.logs) ? mergedTransaction.logs : []
         }

@@ -135,9 +135,9 @@ test('a Frame recipient can receive SYS without being the outer sender or target
   for (const id of ['zksys', 'zksys-testnet'] as const) {
     const network = getNativeNetwork(id);
     const outer = { from: OTHER, to: TOKEN, value: '0x0' };
-    const read = (logs: unknown[], owner = OWNER) => {
-      const f = fixture(call => call.method === 'eth_getTransactionByHash' ? tx({ ...outer, type: '0x6' }) :
-        call.method === 'eth_getTransactionReceipt' ? receipt({ ...outer, logs }) : undefined, undefined, network);
+    const read = (logs: unknown[], owner = OWNER, to: string | null = TOKEN) => {
+      const f = fixture(call => call.method === 'eth_getTransactionByHash' ? tx({ ...outer, to, type: '0x6' }) :
+        call.method === 'eth_getTransactionReceipt' ? receipt({ ...outer, to, logs }) : undefined, undefined, network);
       return { result: f.reader.read(HASH, owner, signal(), () => undefined, network), calls: f.calls };
     };
     const { result, calls } = read([transfer, transfer]);
@@ -150,6 +150,10 @@ test('a Frame recipient can receive SYS without being the outer sender or target
       from: TOKEN, to: OWNER, amountUnits: '43981' }]);
     assert.deepEqual(calls.map(call => call.method), ['eth_chainId', 'eth_getTransactionByHash',
       'eth_getTransactionReceipt', 'eth_getBlockByNumber', 'eth_chainId']);
+    const targetless = await read([transfer], OWNER, null).result;
+    assert.equal(targetless?.to, null);
+    assert.deepEqual(targetless?.events, received?.events);
+    await assert.rejects(read([transfer], OWNER, '').result, { code: 'INVALID_RESPONSE' });
     const mixed = await read([{ ...transfer, logIndex: '0x8' }, log({ logIndex: '0x4' }), transfer]).result;
     assert.deepEqual(mixed?.events.map(event => [event.logIndex, event.contractAddress]),
       [['3', null], ['4', TOKEN], ['8', null]]);
