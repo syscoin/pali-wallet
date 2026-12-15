@@ -26,7 +26,8 @@ const MV2_OPTIONS = {
     'declarativeNetRequestWithHostAccess',
     'http://localhost:8545/',
   ],
-  content_security_policy: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
+  content_security_policy:
+    "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
   author: 'Syscoin',
   minimum_chrome_version: '49',
   browser_action: {
@@ -41,7 +42,7 @@ const MV2_OPTIONS = {
     chrome_style: false,
   },
   background: {
-    scripts: ['js/background.bundle.js'],
+    scripts: ['js/wallet-core.bundle.js', 'js/background.bundle.js'],
     persistent: true,
   },
   content_scripts: [

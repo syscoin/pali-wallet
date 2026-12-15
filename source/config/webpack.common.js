@@ -117,6 +117,12 @@ module.exports = {
         },
       },
       {
+        test: /[\\/]@sidhujag[\\/]sysweb3-network[\\/]cjs[\\/]rpc\.js$/,
+        resolve: {
+          alias: { 'eth-chains$': join(__dirname, 'ethChainLookup.js') },
+        },
+      },
+      {
         // This one SDK module only uses memoize. Other Lodash callers keep their
         // normal resolution, including any future imports of the full API.
         test: /[\\/]@metamask[\\/]utils[\\/]dist[\\/]hex\.cjs$/,
@@ -252,6 +258,26 @@ module.exports = {
   },
   plugins: [
     ...createIdenticalDependencyDedupPlugins(),
+    function synchronousWorkerStartup(compiler) {
+      // Classic MV3 must register listeners and warm imports during evaluation.
+      // Webpack otherwise defers the entry to a promise even after importScripts.
+      compiler.hooks.thisCompilation.tap('PaliWorkerStartup', (compilation) => {
+        compilation.hooks.runtimeModule.tap(
+          'PaliWorkerStartup',
+          (mod, chunk) => {
+            if (
+              chunk.name === 'background' &&
+              chunk.getEntryOptions()?.chunkLoading === 'import-scripts' &&
+              mod.name === 'startup chunk dependencies'
+            ) {
+              if (typeof mod.asyncChunkLoading !== 'boolean')
+                throw new Error('Unsupported Webpack worker startup');
+              mod.asyncChunkLoading = false;
+            }
+          }
+        );
+      });
+    },
     new ForkTsCheckerWebpackPlugin({
       typescript: {
         memoryLimit: 4096,
@@ -447,6 +473,18 @@ module.exports = {
           minSize: 8000,
           priority: -5,
           reuseExistingChunk: true,
+        },
+        // Only factories already initial in both isolated runtimes. Keep the
+        // page-only vendor group above this one in the split priority order.
+        walletCore: {
+          test: /[\\/]node_modules[\\/].+\.(?:[cm]?js|json)$/,
+          chunks: (chunk) =>
+            chunk.name === 'background' || chunk.name === 'ledgerHost',
+          name: 'wallet-core',
+          priority: 10,
+          usedExports: true,
+          minChunks: 2,
+          enforce: true,
         },
         // The wallet pages and the Ledger host already load these same modules.
         // Share their packaged bytes while each page keeps its own runtime.
@@ -688,7 +726,7 @@ module.exports = {
         },
       },
       chunks(chunk) {
-        // Only split chunks for app and external, NOT background, contentScript, inpage, pali, or handleWindowProperties
+        // Other initial entries must opt in through a scoped cache group.
         return (
           chunk.name === 'app' ||
           chunk.name === 'vendor' ||

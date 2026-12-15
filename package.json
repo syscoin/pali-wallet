@@ -89,6 +89,7 @@
     "dotenv": "^16.4.7",
     "eslint-config-prettier": "^8.10.0",
     "eslint-plugin-import": "^2.23.3",
+    "eth-chains": "^1.0.0",
     "ethers": "^6.17.0",
     "fast-safe-stringify": "^2.1.1",
     "framer-motion": "^6.5.1",

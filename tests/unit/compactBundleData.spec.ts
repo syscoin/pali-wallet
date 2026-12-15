@@ -57,6 +57,11 @@ it('counts both SHRINCS loaders and rejects missing or mismatched programs', () 
       'js/contentScript.bundle.js',
     ])
       fs.writeFileSync(resolve(dir, file), '');
+    const ledger = resolve(dir, 'ledger.html');
+    const preload = '<script src="js/wallet-core.bundle.js"></script>';
+    const host = '<script src="js/ledgerHost.bundle.js"></script>';
+    fs.writeFileSync(ledger, preload + host);
+    fs.writeFileSync(resolve(dir, 'js/ledgerHost.bundle.js'), 'host');
     const files = {
       addDependency: jest.fn(),
       emitFile: (name: string, data: Buffer) =>
@@ -71,13 +76,23 @@ it('counts both SHRINCS loaders and rejects missing or mismatched programs', () 
       fs.readFileSync(resourcePath, 'utf8')
     );
     fs.writeFileSync(resolve(dir, 'js/background.bundle.js'), background);
+    fs.writeFileSync(resolve(dir, 'js/wallet-core.bundle.js'), 'core');
     expect(check().status).toBe(1);
     fs.writeFileSync(guard, chunk);
     const result = check();
     expect(result.status).toBe(0);
     expect(JSON.parse(result.stdout).background.bytes).toBe(
-      Buffer.byteLength(chunk) + Buffer.byteLength(background)
+      Buffer.byteLength(chunk) + Buffer.byteLength(background) + 4
     );
+    expect(JSON.parse(result.stdout).ledgerHost.bytes).toBe(8);
+    for (const scripts of [host, host + preload, preload + preload + host]) {
+      fs.writeFileSync(ledger, scripts);
+      expect(check().status).toBe(1);
+    }
+    fs.writeFileSync(ledger, preload + host);
+    fs.unlinkSync(resolve(dir, 'js/wallet-core.bundle.js'));
+    expect(check().status).toBe(1);
+    fs.writeFileSync(resolve(dir, 'js/wallet-core.bundle.js'), 'core');
     const lazy = resolve(dir, 'js/1.bundle.js');
     fs.writeFileSync(lazy, background.replace(/'[0-9a-f]{64}'/, "'invalid'"));
     expect(check().status).toBe(1);

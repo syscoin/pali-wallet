@@ -16,8 +16,8 @@ const budget = {
   contentScript: 16000,
   // The isolated device page loads only when a Ledger operation is requested.
   ledgerHost: 3100000,
-  // Measured production package is 11.16 MB after removing private pools.
-  package: 11250000,
+  // The background and Ledger window share code but keep separate runtimes.
+  package: 9500000,
 };
 const allFiles = (root) =>
   fs.readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
@@ -51,10 +51,12 @@ for (const asset of ['shrincs.wasm', 'sentry-shrincs.wasm']) {
   )
     throw new Error(`Invalid or mismatched program: ${asset}`);
 }
+const shared = path.join(directory, 'js/wallet-core.bundle.js');
 const scripts = {
   app: pageScripts('app'),
   external: pageScripts('external'),
   background: [
+    shared,
     background,
     guardian,
     // This packaged recovery chunk is preloaded when the worker evaluates.
@@ -73,9 +75,17 @@ const scripts = {
       .filter((file) => fs.existsSync(file)),
   ],
   contentScript: [path.join(directory, 'js/contentScript.bundle.js')],
+  ledgerHost: pageScripts('ledger'),
 };
-if (fs.existsSync(path.join(directory, 'ledger.html')))
-  scripts.ledgerHost = pageScripts('ledger');
+const ledger = scripts.ledgerHost;
+if (
+  ledger.filter((file) => file === shared).length !== 1 ||
+  ledger.indexOf(shared) >=
+    ledger.indexOf(path.join(directory, 'js/ledgerHost.bundle.js')) ||
+  scripts.app.includes(shared) ||
+  scripts.external.includes(shared)
+)
+  throw new Error('Unexpected wallet-core load order');
 const report = Object.fromEntries(
   Object.entries(scripts).map(([name, files]) => [
     name,
