@@ -366,7 +366,18 @@ jobs:
             if ! check_slh; then
               grep -Fxq "Build file '$PWD/node_modules/@react-native/gradle-plugin/build.gradle.kts' line: 8" "$slh_log"
               grep -Fxq "Plugin [id: 'org.jetbrains.kotlin.jvm', version: '2.2.0', apply: false] was not found in any of the following sources:" "$slh_log"
+              grep -Fq "could not resolve plugin artifact 'org.jetbrains.kotlin.jvm:org.jetbrains.kotlin.jvm.gradle.plugin:2.2.0'" "$slh_log"
               mv "$slh_log" "$slh_log.kotlin"
+              # The marker POM points to this same Kotlin implementation in Maven Central.
+              tmp=$(mktemp "$settings.XXXXXXXX")
+              sed '/^pluginManagement {$/r /dev/stdin' "$settings" > "$tmp" <<'KTS'
+            resolutionStrategy.eachPlugin {
+              if (requested.id.id == "org.jetbrains.kotlin.jvm" && requested.version == "2.2.0") {
+                useModule("org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.0")
+              }
+            }
+          KTS
+              mv "$tmp" "$settings"
               sleep 10
               check_slh
             fi
