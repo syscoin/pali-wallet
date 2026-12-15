@@ -423,6 +423,22 @@ test('real child partial diagnostics are bounded, source-bound and never pass ev
     assert.equal(httpDiagnosticCase({ ...failed, failedCase: 'untrusted arbitrary text' }, { ...expected, token: launch.token }), undefined);
   } finally { await companion.close(); }
 });
+test('the fixture keeps partial relay counters when pairing has no app report', async () => {
+  const WebSocket = require('ws');
+  const companion = await startHttpCompanion({ platform: 'ios', sourceRevision: build.sourceRevision,
+    walletConnectIdentity: 'fixture', run() { throw Error('No device commands'); } });
+  let ws;
+  try {
+    const suffix = new URLSearchParams(await companion.begin('create', 'import'));
+    const launch = httpLaunch(suffix.get('httpPort'), suffix.get('httpToken'));
+    ws = new WebSocket(`ws://127.0.0.1:${launch.port}/${launch.token}/wc-open`);
+    await once(ws, 'open');
+    const { http } = await companion.diagnostics();
+    assert.equal(http.diagnosticOnly, true);
+    assert.deepEqual(http.walletConnect, { opened: 1, closed: 0, pending: 0, pendingClosed: 0, frames: 0, invalid: 0 });
+    assert.throws(() => companion.assertComplete(['import:create']));
+  } finally { ws?.terminate(); await companion.close(); }
+});
 test('one owned inspection distinguishes unavailable counters from confirmed zero requests', async () => {
   const child = childControl();
   const send = child.send;
@@ -431,17 +447,20 @@ test('one owned inspection distinguishes unavailable counters from confirmed zer
     if (message.kind !== 'inspectAll') { send(message, callback); return; }
     inspectCalls++;
     callback();
-    const value = { get: { ...audit(), token: message.token, counts: Object.fromEntries(ROUTES.map((route) => [route, 0])) },
+    const value = { walletConnect: { opened: 1, closed: 0, pending: 0, pendingClosed: 0, frames: 'PRIVATE', invalid: 0 },
+      get: { ...audit(), token: message.token, counts: Object.fromEntries(ROUTES.map((route) => [route, 0])) },
       post: { ...postAudit(message.token), counts: Object.fromEntries(POST_ROUTES.map((route) => [route, { started: 0, completed: 0 }])),
         closed: { declared: false, stream: false, abort: false }, lostResponses: 0, requests: [] } };
     queueMicrotask(() => child.emit('message', { id: message.id, ok: !failInspect, value }));
   };
-  const companion = await startHttpCompanion({ platform: 'ios', sourceRevision: build.sourceRevision,
+  const companion = await startHttpCompanion({ platform: 'ios', sourceRevision: build.sourceRevision, walletConnectIdentity: 'fixture',
     run() { throw Error('No device commands'); }, spawn: () => child });
   try {
     await companion.begin('create', 'import');
     const zero = await companion.diagnostics();
     assert.equal(inspectCalls, 1);
+    assert.equal(zero.http.walletConnect, null);
+    assert(!JSON.stringify(zero).includes('PRIVATE'));
     assert.equal(zero.http.serverStatus, 'available'); assert.equal(zero.http.server.counts.exact, 0);
     assert.equal(zero.post.serverStatus, 'available'); assert.equal(zero.post.server.counts[POST_ROUTES[0]].started, 0);
     failInspect = true;

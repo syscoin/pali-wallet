@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
+const { setImmediate } = require('node:timers');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -309,7 +310,7 @@ test('WalletConnect diagnostics use closed fields and redact arbitrary error tex
   assert.equal(isWalletConnectQualificationDiagnostic({ ...initialized, substage: 'pair' }), false);
 });
 
-function failingQualification(stage, targetError = Object.assign(Error('PRIVATE_PAIRING_URI'), { code: 'CONNECTION_UNAVAILABLE' }), { actualTransport = false } = {}) {
+function failingQualification(stage, targetError = Object.assign(Error('PRIVATE_PAIRING_URI'), { code: 'CONNECTION_UNAVAILABLE' }), { actualTransport = false, platform = 'android', pairMs = 0 } = {}) {
   const failures = new Set(Array.isArray(stage) ? stage : [stage]);
   const source = fs.readFileSync(path.join(__dirname, 'walletconnect-native.ts'), 'utf8');
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -360,7 +361,10 @@ function failingQualification(stage, targetError = Object.assign(Error('PRIVATE_
       return {
         pair() {
           if (failures.has('pair')) return Promise.reject(targetError);
-          if (!pending) { counts.opened++; counts.frames++; return Promise.resolve({}); }
+          if (!pending) {
+            counts.opened++; counts.frames++;
+            return pairMs ? new Promise((resolve) => setTimeout(resolve, pairMs)) : Promise.resolve({});
+          }
           counts.pending++;
           return new Promise((resolve, reject) => options.signal.addEventListener('abort', () => failures.has('abort-accepted') ? resolve({}) : reject(targetError), { once: true }));
         },
@@ -376,7 +380,7 @@ function failingQualification(stage, targetError = Object.assign(Error('PRIVATE_
   };
   vm.runInNewContext(compiled, { module, exports: module.exports, require: load, AbortController, setTimeout, clearTimeout });
   return { run: () => module.exports.qualifyNativeWalletConnect({
-    launch: { port: 12345, token: 'ab'.repeat(16) }, build: {}, candidateIdentity: 'candidate', platform: 'android', phase: 'create', scenario: 'import', sessionId: 'session',
+    launch: { port: 12345, token: 'ab'.repeat(16) }, build: {}, candidateIdentity: 'candidate', platform, phase: 'create', scenario: 'import', sessionId: 'session',
     async walletFetch() {
       if (failures.has('request') && ++statusReads === 2) throw targetError;
       return { ok: !failures.has('status-http'), json: async () => ({ ...counts }) };
@@ -439,6 +443,36 @@ for (const [failure, stage, code] of [
       assert(!JSON.stringify(error.diagnostic).includes('PRIVATE'));
       return true;
     });
+  });
+}
+
+test('iOS allows one slow initial subscription and still audits the cancelled handshake', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const fixture = failingQualification([], undefined, { platform: 'ios', pairMs: 9000 });
+  const result = fixture.run().catch((error) => error.diagnostic);
+  await new Promise(setImmediate);
+  t.mock.timers.tick(9000);
+  await new Promise(setImmediate);
+  t.mock.timers.tick(6000);
+  const report = await result;
+  assert.equal(report.status, 'passed', report.errorCode);
+  assertWalletConnectAudit(fixture.counts);
+});
+
+for (const [platform, limit] of [['ios', 15000], ['android', 8000]]) {
+  test(`${platform} still rejects a stalled first pair and closes the transport`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const fixture = failingQualification([], undefined, { platform, pairMs: limit + 1 });
+    const result = assert.rejects(fixture.run(), (error) => {
+      assert.equal(error.diagnostic.substage, 'pair');
+      assert.equal(error.diagnostic.errorCode, 'WALLETCONNECT_NATIVE_TIMEOUT');
+      return true;
+    });
+    await new Promise(setImmediate);
+    t.mock.timers.tick(limit);
+    await result;
+    assert.equal(fixture.counts.closed, 1);
+    assert.equal(fixture.counts.pending, 0);
   });
 }
 

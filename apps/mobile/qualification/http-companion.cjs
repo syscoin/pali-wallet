@@ -10,6 +10,8 @@ const { assertWalletConnectAudit, assertWalletConnectReport } = require('./walle
 const { assertPostAudit, partialPostAudit } = require('./post-server.cjs');
 const { isAmbiguousCommandFailure } = require('./command-runner.cjs');
 const { ROUTES, HELD_ROUTES } = require('./http-server.cjs');
+const { emptyWalletConnectAudit } = require('./walletconnect-server.cjs');
+const relayKeys = Object.keys(emptyWalletConnectAudit());
 const closedKeys = [...HELD_ROUTES].sort().join(',');
 
 function assertAudit(value, token, port) {
@@ -193,6 +195,7 @@ async function startHttpCompanion({ platform, sourceRevision, run, spawn = fork,
           if (validCase) { failedPostCase = validCase; failureDetail = { ...value.failureDetail }; }
         }
       } catch { /* Missing sidecar remains unavailable. */ }
+      let walletConnect = null;
       let get = partialAudit(finalAudit, scope.token, port);
       let post = partialPostAudit(finalPostAudit, scope.token, port);
       let unavailable = childExited() ? 'exited' : 'invalid';
@@ -201,6 +204,10 @@ async function startHttpCompanion({ platform, sourceRevision, run, spawn = fork,
           const snapshot = await rpc('inspectAll', scope.token, 1000);
           get ??= partialAudit(snapshot?.get, scope.token, port);
           post ??= partialPostAudit(snapshot?.post, scope.token, port);
+          const relay = snapshot?.walletConnect;
+          if (walletConnectIdentity && relay && Object.keys(relay).length === relayKeys.length &&
+              relayKeys.every((key) => Number.isSafeInteger(relay[key]) && relay[key] >= 0 && relay[key] <= 100000))
+            walletConnect = Object.fromEntries(relayKeys.map((key) => [key, relay[key]]));
         } catch (error) {
           if (childExited() || error?.message === 'HTTP_FIXTURE_EXITED') unavailable = 'exited';
           else if (error?.message === 'HTTP_FIXTURE_COMMAND_TIMEOUT') unavailable = 'timeout';
@@ -211,6 +218,7 @@ async function startHttpCompanion({ platform, sourceRevision, run, spawn = fork,
       const diagnostic = { version: 1, status: 'failed', diagnosticOnly: true, ...scope };
       return {
         http: { ...diagnostic, kind: 'native-http-diagnostic', failedCase: failedGetCase,
+          ...(walletConnectIdentity ? { walletConnect } : {}),
           failureDetail: null, serverStatus: get ? 'available' : unavailable, server: get },
         post: { ...diagnostic, kind: 'native-post-diagnostic', failedCase: failedPostCase, failureDetail,
           serverStatus: post ? 'available' : unavailable, server: post },

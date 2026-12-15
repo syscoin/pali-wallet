@@ -73,7 +73,11 @@ test('the simulator runner restores the exact executable and rejects a changed a
     fs.mkdirSync(path.join(products, app), { recursive: true });
     fs.mkdirSync(path.join(build, 'pali-native-ios'));
     fs.mkdirSync(runtime);
-    fs.writeFileSync(path.join(products, app, 'worker'), 'compiled worker', { mode: 0o755 });
+    const worker = path.join(products, app, 'worker');
+    fs.writeFileSync(worker, 'compiled worker', { mode: 0o755 });
+    // A private build umask can create a 0700 worker. Preserve its exact permissions.
+    const permissions = fs.statSync(worker).mode & 0o777;
+    assert.equal(permissions & 0o700, 0o700);
     fs.symlinkSync('worker', path.join(products, app, 'link'));
     const bundled = spawnSync('bash', ['-c', archive.run], { env: { ...process.env, RUNNER_TEMP: build, GITHUB_OUTPUT: output } });
     assert.equal(bundled.status, 0, bundled.stderr.toString());
@@ -83,7 +87,7 @@ test('the simulator runner restores the exact executable and rejects a changed a
     assert(!fs.existsSync(path.join(runtime, app)));
     assert.equal(extract(digest).status, 0);
     assert.equal(fs.readFileSync(path.join(runtime, app, 'worker'), 'utf8'), 'compiled worker');
-    assert.equal(fs.statSync(path.join(runtime, app, 'worker')).mode & 0o777, 0o755);
+    assert.equal(fs.statSync(path.join(runtime, app, 'worker')).mode & 0o777, permissions);
     assert.equal(fs.readlinkSync(path.join(runtime, app, 'link')), 'worker');
     fs.appendFileSync(path.join(build, 'ios-qualification.tar'), 'changed');
     assert.notEqual(extract(digest).status, 0);
