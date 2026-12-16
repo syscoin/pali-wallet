@@ -170,6 +170,10 @@ module.exports = {
         },
       },
       {
+        test: /[\\/]node_modules[\\/](?:bip32|bitcoinjs-lib|ecpair)[\\/]src[\\/]cjs[\\/].+\.cjs$/,
+        use: join(__dirname, 'loaders/directValibot.js'),
+      },
+      {
         test: isMemoizeOnly,
         resolve: { alias: { lodash$: join(__dirname, 'sdkMemoize.js') } },
       },
