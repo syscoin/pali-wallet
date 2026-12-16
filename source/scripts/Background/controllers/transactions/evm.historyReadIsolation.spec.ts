@@ -8,6 +8,14 @@ import {
 
 import EvmTransactionsController from './evm';
 
+const originalFetch = global.fetch;
+beforeEach(() => {
+  global.fetch = jest.mocked(retryableFetch) as unknown as typeof fetch;
+});
+afterAll(() => {
+  global.fetch = originalFetch;
+});
+
 const OWNER = `0x${'11'.repeat(20)}`;
 const OTHER_OWNER = `0x${'22'.repeat(20)}`;
 const RECIPIENT = `0x${'33'.repeat(20)}`;

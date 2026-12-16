@@ -1,6 +1,11 @@
 import { CustomJsonRpcProvider } from '@sidhujag/sysweb3-keyring';
 import { INetworkType, retryableFetch } from '@sidhujag/sysweb3-network';
 
+import {
+  abortable,
+  boundedStreamResponseText,
+  cancelResponseBody,
+} from '../../../../shared/boundedHttp';
 import { buildAccountHistoryUrl as accountApiUrl } from '../../../../shared/evmExplorer';
 import {
   mapEvmAccountTransaction,
@@ -41,6 +46,70 @@ const fetchExplorerApi = (
   new URL(url).origin === 'https://api.routescan.io'
     ? fetchRoutescan(url, options, assertCurrent)
     : retryableFetch(url, options);
+
+// A page is 30 rows. The limit is on decoded bytes, including chunked replies
+// and explorers that ignore offset, before JSON allocates rows or the UI trims.
+const MAX_ACTIVITY_FEED_BYTES = 16 * 1024 * 1024;
+const ACTIVITY_READ_TIMEOUT_MS = 30_000;
+
+const readActivityFeed = async (response: Response, signal: AbortSignal) => {
+  // Browser fetch always supplies Headers. Older controller fixtures provide
+  // only json(), so keep that test seam without weakening real HTTP reads.
+  if (!response.headers?.get) return abortable(response.json(), signal);
+  const text = await boundedStreamResponseText(
+    response,
+    signal,
+    MAX_ACTIVITY_FEED_BYTES
+  );
+  return JSON.parse(text);
+};
+
+const fetchActivityFeed = (
+  endpoint: string,
+  signal: AbortSignal,
+  assertCurrent?: () => void
+) => {
+  const routescan = new URL(endpoint).origin === 'https://api.routescan.io';
+  const fetchOnce = async () => {
+    assertCurrent?.();
+    const response = await abortable(
+      (routescan
+        ? fetchRoutescan(endpoint, { signal }, assertCurrent)
+        : fetch(endpoint, { signal })
+      ).then((received) => {
+        if (signal.aborted) cancelResponseBody(received);
+        return received;
+      }),
+      signal
+    );
+    try {
+      assertCurrent?.();
+    } catch (error) {
+      cancelResponseBody(response);
+      throw error;
+    }
+    if (!response.ok) cancelResponseBody(response);
+    return response;
+  };
+  if (routescan) return fetchOnce();
+  // Keep the existing 429/503 schedule, while leaving every error body unread.
+  const retry = async () => {
+    for (let attempt = 0; attempt <= 3; attempt += 1) {
+      const response = await fetchOnce();
+      if (response.ok) return response;
+      if (response.status !== 429 && response.status !== 503) return response;
+      if (attempt === 3) return response;
+      await abortable(
+        new Promise<void>((resolve) =>
+          setTimeout(resolve, 1000 * 2 ** attempt)
+        ),
+        signal
+      );
+    }
+    throw new Error('Explorer API request failed');
+  };
+  return retry();
+};
 
 const EvmTransactionsController = (): IEvmTransactionsController => {
   const getUserTransactionByDefaultProvider = async (
@@ -184,7 +253,7 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
     const abort = () => owner.abort(signal?.reason);
     if (signal?.aborted) abort();
     else signal?.addEventListener('abort', abort, { once: true });
-    const timer = setTimeout(() => owner.abort(), 30_000);
+    const timer = setTimeout(() => owner.abort(), ACTIVITY_READ_TIMEOUT_MS);
     const readSignal = owner.signal;
     try {
       const check = () => {
@@ -193,7 +262,7 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
       };
       const fetchFeed = async (endpoint: string) => {
         check();
-        return fetchExplorerApi(endpoint, { signal: readSignal }, check);
+        return fetchActivityFeed(endpoint, readSignal, check);
       };
       check();
       // Routescan does not implement Blockscout's pendingtxlist action.
@@ -260,7 +329,10 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
         // Graceful degradation: if tokentx succeeded, return token transfers only
         try {
           if (token20Response && token20Response.ok) {
-            const token20Data = await token20Response.json();
+            const token20Data = await readActivityFeed(
+              token20Response,
+              readSignal
+            );
             check();
             if (
               Array.isArray(token20Data?.result) &&
@@ -285,17 +357,21 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
       }
 
       // Parse all responses in parallel (gate optional ones by ok)
-      const parsePromises: Promise<any>[] = [response.json()];
+      const parsePromises: Promise<any>[] = [
+        readActivityFeed(response, readSignal),
+      ];
       if (pendingResponse)
         // Unsupported pending endpoints can return HTML instead of JSON. Their
         // optional failure must not reject healthy confirmed/token history.
         parsePromises.push(
           pendingResponse.ok
-            ? pendingResponse.json().catch(() => null)
+            ? readActivityFeed(pendingResponse, readSignal).catch(() => null)
             : Promise.resolve(null)
         );
       if (token20Response && token20Response.ok)
-        parsePromises.push(token20Response.json().catch(() => null));
+        parsePromises.push(
+          readActivityFeed(token20Response, readSignal).catch(() => null)
+        );
 
       const parsed = await Promise.all(parsePromises);
       check();
@@ -406,6 +482,10 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
           baseTxCount >= HISTORY_PAGE_SIZE ||
           tokenEventResults.length >= HISTORY_PAGE_SIZE,
       };
+    } catch (error) {
+      // Stop any optional body read if the required feed fails first.
+      owner.abort();
+      throw error;
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
@@ -423,6 +503,8 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
     hasMore?: boolean;
     transactions: IEvmTransactionResponse[] | null;
   }> => {
+    const owner = new AbortController();
+    const timer = setTimeout(() => owner.abort(), ACTIVITY_READ_TIMEOUT_MS);
     try {
       // Explicit Load More also applies to accounts with only received tokens.
       const url = accountApiUrl(apiUrl, address, 'txlist', page, offset);
@@ -436,13 +518,17 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
       );
 
       const [response, token20Resp] = await Promise.all([
-        fetchExplorerApi(url.toString()),
-        fetchExplorerApi(token20Url.toString()),
+        fetchActivityFeed(url.toString(), owner.signal),
+        fetchActivityFeed(token20Url.toString(), owner.signal),
       ]);
 
       const [data, token20Data] = await Promise.all([
-        response.ok ? response.json() : Promise.resolve(null),
-        token20Resp.ok ? token20Resp.json() : Promise.resolve(null),
+        response.ok
+          ? readActivityFeed(response, owner.signal)
+          : Promise.resolve(null),
+        token20Resp.ok
+          ? readActivityFeed(token20Resp, owner.signal)
+          : Promise.resolve(null),
       ]);
 
       const baseError = explorerApiError(data, response.status, 'txlist');
@@ -472,7 +558,10 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
       const hasMore = baseRows.length >= offset || tokenRows.length >= offset;
       return { transactions: annotated, hasMore };
     } catch (err: any) {
+      owner.abort();
       return { transactions: null, error: String(err?.message || err) };
+    } finally {
+      clearTimeout(timer);
     }
   };
 
