@@ -346,7 +346,7 @@ jobs:
           node scripts/build-native-sentry-crypto.cjs
       - run: node --import ./scripts/register-shared-test-dependencies.mjs --test qualification/*.test.cjs
       - name: Install pinned native toolchain
-        run: sdkmanager 'ndk;27.1.12297006' 'platforms;android-37.0' 'build-tools;37.0.0'
+        run: bash qualification/install-android-sdk.sh toolchain 'ndk;27.1.12297006' 'platforms;android-37.0' 'build-tools;37.0.0'
       - run: node scripts/configure-native-qualification.cjs
       - run: npx --no-install expo prebuild --platform android --no-install
       - name: Configure Gradle distribution download timeout
@@ -473,14 +473,7 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           trap 'status=$?; if [ -f "$RUNNER_TEMP/pali-emulator.log" ]; then cp "$RUNNER_TEMP/pali-emulator.log" "$RUNNER_TEMP/pali-native-android/emulator.log"; if [ "$status" -ne 0 ]; then tail -100 "$RUNNER_TEMP/pali-emulator.log"; fi; fi; exit "$status"' EXIT
           sudo chmod a+rw /dev/kvm
-          for attempt in 1 2 3; do
-            log="$RUNNER_TEMP/pali-native-android/sdk-$attempt.log"
-            if sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64' 2>&1 | tee "$log"; then
-              break
-            fi
-            if (( attempt == 3 )) || ! grep -Fq 'Error reading Zip content from a SeekableByteChannel' "$log"; then exit 1; fi
-            sleep "$((attempt * 5))"
-          done
+          bash qualification/install-android-sdk.sh sdk 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
           echo no | avdmanager create avd --name PaliQualification --path "$ANDROID_AVD_HOME/PaliQualification.avd" --package 'system-images;android-35;google_apis;x86_64' --force 2>&1 | tee "$RUNNER_TEMP/pali-native-android/avd-create.log"
           {
             printf 'ANDROID_AVD_HOME=%s\n' "$ANDROID_AVD_HOME"
