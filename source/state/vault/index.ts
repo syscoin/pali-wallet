@@ -20,7 +20,11 @@ import {
   initialActiveHdAccountState,
 } from 'types/network';
 import { SYSCOIN_UTXO_MAINNET_NETWORK } from 'utils/constants';
-import { EVM_ACTIVITY_LIMIT, evmVaultPage } from 'utils/evmActivityPage';
+import {
+  EVM_ACTIVITY_LIMIT,
+  evmVaultPage,
+  isExplorerOnlyPending,
+} from 'utils/evmActivityPage';
 import {
   buildEvmMinedNonceIndex,
   buildEvmMinedSenderNonceIndex,
@@ -617,6 +621,7 @@ const VaultState = createSlice({
         accountType?: KeyringAccountType;
         chainId: number;
         localAcknowledgedInputs?: ISysTransaction['localAcknowledgedInputs'];
+        localEvmAcknowledged?: boolean;
         networkType: TransactionsType;
         transaction: IEvmTransaction | ISysTransaction;
       }>
@@ -797,7 +802,12 @@ const VaultState = createSlice({
               } as any;
             } else if (
               hasMoreConfirmations ||
-              (transactionInBlock && !existingInBlock)
+              (transactionInBlock && !existingInBlock) ||
+              // A pending explorer echo can race the local send response.
+              // Only the send path may promote it, never a provider update.
+              (networkType === TransactionsType.Ethereum &&
+                action.payload.localEvmAcknowledged &&
+                isExplorerOnlyPending(existingTx))
             ) {
               currentUserTransactions[existingTxIndex] = transaction as any;
             }

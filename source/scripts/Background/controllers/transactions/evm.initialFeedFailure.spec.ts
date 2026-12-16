@@ -849,6 +849,93 @@ function pendingSnapshot() {
   return { insert, feeds, pending, refresh };
 }
 
+it.each(['local first', 'pending first', 'mined first', 'provider only'])(
+  'retains only a locally acknowledged pending echo (%s)',
+  async (order) => {
+    const { pending, feeds, refresh } = pendingSnapshot();
+    const spare = pending.pop()!;
+    const echo = {
+      ...spare,
+      hash: OLD_HASH,
+      from: OWNER,
+      to: TOKEN,
+      nonce: '0',
+      input: '0x1234',
+    };
+    const indexed = {
+      ...oldRow,
+      to: TOKEN,
+      input: echo.input,
+      timeStamp: '1700000100',
+    };
+    const local = {
+      ...oldRow,
+      to: TOKEN,
+      input: echo.input,
+      data: echo.input,
+      gasLimit: '21000',
+      balanceRefreshTokenAddresses: [TOKEN],
+      blockHash: null,
+      blockNumber: null,
+      confirmations: 0,
+    };
+    const acknowledge = async () => {
+      reads.length = 0;
+      await mockWallet.sendAndSaveTransaction(
+        local,
+        order === 'local first' ? undefined : { id: 0, type: 'HDAccount' },
+        { clearNavigation: false, persist: false, skipRapidPolling: true }
+      );
+      expect(reads).toHaveLength(0);
+    };
+    const matching = () => rows().filter((row: any) => row.hash === OLD_HASH);
+    if (order === 'mined first') {
+      feeds.txlist = [indexed];
+      await refresh();
+      const mined = matching();
+      expect(mined[0]).toMatchObject({ blockNumber: 40, confirmations: 60 });
+      await acknowledge();
+      expect(matching()).toEqual(mined);
+      return;
+    }
+    pending.unshift(echo);
+    if (order === 'local first') await acknowledge();
+    await refresh();
+    if (order === 'provider only') {
+      await mockWallet.updateTrackedEvmTransactionCopies(
+        OLD_HASH,
+        network.chainId,
+        local
+      );
+      pending.shift();
+      pending.push(spare);
+      await refresh();
+      expect(matching()).toEqual([]);
+      return;
+    }
+    if (order === 'pending first') await acknowledge();
+    const saved = matching();
+    pending.shift();
+    await refresh();
+    for (const page of [saved, matching()]) {
+      expect(page).toHaveLength(1);
+      expect(page[0]).toMatchObject({
+        data: echo.input,
+        gasLimit: local.gasLimit,
+        balanceRefreshTokenAddresses: [TOKEN],
+      });
+    }
+    feeds.txlist = [indexed];
+    await refresh();
+    expect(mockWallet.refreshBalancesAfterHistory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        hash: OLD_HASH,
+        balanceRefreshTokenAddresses: [TOKEN],
+      })
+    );
+  }
+);
+
 it.each([true, false])(
   'keeps an older local send through a full pending snapshot until its nonce is mined (tagged=%s)',
   async (tagged) => {
@@ -910,10 +997,12 @@ it.each([
   'other winner',
   'mixed credit',
   'all confirmed',
+  'original beats cancel',
+  'original beats speed-up',
 ])(
   'settles a local replacement behind a full pending snapshot (%s)',
   async (scenario) => {
-    const cancel = scenario === 'cancel';
+    const cancel = scenario.endsWith('cancel');
     const other = scenario === 'other winner';
     const { insert, feeds, refresh } = pendingSnapshot();
     const root = {
@@ -935,12 +1024,79 @@ it.each([
       to: cancel ? OWNER : OTHER,
       value: cancel ? '0' : '1',
       isCancel: cancel,
-      isSpeedUp: true,
+      isSpeedUp: !cancel,
       replacesHash: root.hash,
       replacementRootHash: root.hash,
     };
     insert(root);
     insert(child);
+    if (scenario.startsWith('original')) {
+      const direct = {
+        ...oldRow,
+        nonce: root.nonce,
+        blockNumber: 41,
+        confirmations: 1,
+        isError: '0',
+        status: 'success',
+      };
+      mockWallet.activeRapidPolls = new Map();
+      mockWallet.getEvmTransactionFromProvider = jest
+        .fn()
+        .mockResolvedValue(direct);
+      mockWallet.refreshBalancesAfterReceipt = jest.fn();
+      jest.useFakeTimers();
+      try {
+        mockWallet.startRapidTransactionPolling(
+          root.hash,
+          network.chainId,
+          false
+        );
+        await jest.advanceTimersByTimeAsync(4000);
+      } finally {
+        jest.useRealTimers();
+      }
+      expect(mockWallet.activeRapidPolls.size).toBe(0);
+      const receipt = {
+        hash: root.hash,
+        blockNumber: 41,
+        blockHash: direct.blockHash,
+        status: 'success',
+      };
+      expect(rows().find((row: any) => row.hash === root.hash)).toMatchObject(
+        receipt
+      );
+      await refresh();
+      expect(rows().some((row: any) => row.hash === child.hash)).toBe(false);
+      expect(rows().find((row: any) => row.hash === root.hash)).toMatchObject({
+        ...receipt,
+        isReplaced: false,
+      });
+      // Once reconciled, this is an ordinary indexed send behind the 30 pending rows.
+      feeds.txlist = [{ ...direct, timeStamp: '1700000100' }];
+      await refresh(true);
+      expect(rows().some((row: any) => row.from === OWNER)).toBe(false);
+      mockWallet.evmTransactionsController = EvmTransactionsController();
+      reads.length = 0;
+      const more = await mockWallet.getEvmTransactionsPage(
+        OWNER,
+        network.chainId,
+        network.apiUrl,
+        1
+      );
+      expect(reads).toEqual(['txlist:1:30', 'tokentx:1:30']);
+      expect(more.transactions).toMatchObject([
+        {
+          hash: root.hash,
+          blockNumber: 41,
+          blockHash: direct.blockHash,
+        },
+      ]);
+      feeds.txlist = [];
+      await refresh();
+      expect(rows().some((row: any) => row.from === OWNER)).toBe(false);
+      expect(mockWallet.getEvmTransactionFromProvider).toHaveBeenCalledTimes(1);
+      return;
+    }
     const winner = {
       ...oldRow,
       hash: other ? '0x' + 'fe'.repeat(32) : child.hash,
@@ -1000,7 +1156,7 @@ it.each([
         expect(page.some((row: any) => row.hash === child.hash)).toBe(false);
       else
         expect(observed).toMatchObject({
-          isSpeedUp: true,
+          ...(cancel ? { isCancel: true } : { isSpeedUp: true }),
           replacesHash: root.hash,
         });
       expect(page.filter((row: any) => row.from === OWNER)).toHaveLength(2);

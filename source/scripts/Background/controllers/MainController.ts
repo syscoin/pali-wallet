@@ -9592,30 +9592,26 @@ class MainController {
       ),
     } as IEvmTransactionResponse & ISysTransaction;
 
+    const pending = {
+      chainId: activeNetwork.chainId,
+      networkType: isBitcoinBased
+        ? TransactionsType.Syscoin
+        : TransactionsType.Ethereum,
+      ...(!isBitcoinBased && { localEvmAcknowledged: true }),
+      transaction: txWithTimestamp,
+    };
     if (transactionOwners.length) {
       transactionOwners.forEach((owner) => {
         store.dispatch(
           setSingleTransactionToState({
+            ...pending,
             accountId: owner.id,
             accountType: owner.type,
-            chainId: activeNetwork.chainId,
-            networkType: isBitcoinBased
-              ? TransactionsType.Syscoin
-              : TransactionsType.Ethereum,
-            transaction: txWithTimestamp,
           })
         );
       });
     } else {
-      store.dispatch(
-        setSingleTransactionToState({
-          chainId: activeNetwork.chainId,
-          networkType: isBitcoinBased
-            ? TransactionsType.Syscoin
-            : TransactionsType.Ethereum,
-          transaction: txWithTimestamp,
-        })
-      );
+      store.dispatch(setSingleTransactionToState(pending));
     }
 
     // Notify about new pending transaction

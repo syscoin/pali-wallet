@@ -657,6 +657,18 @@ const observeFaucetContractRecovery = async ({
       expect(ownerHit).toBe(true);
       await page.mouse.move(wheelPoint.x, wheelPoint.y);
       await page.mouse.wheel(0, -96);
+      // Wheel dispatch may return before the upward gesture settles. Let it
+      // finish before measuring the first wheel in the opposite direction.
+      let previousTop: number | undefined;
+      let steadySamples = 0;
+      await expect
+        .poll(async () => {
+          const top = await owner.evaluate((node) => node.scrollTop);
+          steadySamples = top === previousTop ? steadySamples + 1 : 0;
+          previousTop = top;
+          return steadySamples >= 2;
+        })
+        .toBe(true);
       await frame(page);
       record.verticalWheel = { deltaY: -96, point: wheelPoint, ownerHit };
       await reveal();

@@ -573,8 +573,11 @@ export const validateAndManageUserTransactions = (
   const page = evmActivityPage(sorted, (tx) => {
     const hash = evmHash(tx);
     if (!isTransactionInBlock(tx)) return retained.has(hash);
-    if (!refreshed.has(hash)) return false;
     const prior = retained.get(hash);
+    // A rapid receipt can settle the original before the indexer sees it.
+    // Let the vault clear its replacement marker and retire the losing send.
+    if (!refreshed.has(hash))
+      return Boolean(prior?.isReplaced && !prior.replacesHash);
     return (
       (prior && isTrackedEvmAttempt(prior)) ||
       tracked.some((attempt) =>
