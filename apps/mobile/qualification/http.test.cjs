@@ -77,12 +77,37 @@ test('a delayed close acknowledgment still proves every HTTP case and the stalle
       walletFetch: async (url, init) => {
         const response = await fetch(url, { ...init, headers: paliHttpHeaders(init.headers), credentials: 'omit', redirect: 'error' });
         // iOS may deliver the independent close response after the quote's own deadline has passed.
-        if (url.includes('/quote-stalled-closed?')) await new Promise(resolve => setTimeout(resolve, 4000));
+        if (url.includes('/quote-stalled-closed?')) await new Promise(resolve => setTimeout(resolve, 9000));
         return response;
       }, cookieFetch: cookieControl(),
       phase: 'create', scenario: 'import', platform: 'ios', sessionId: report().sessionId, networkCalls: () => 0 });
     assertHttpReport(value, expected);
     assertAudit(fixture.snapshot(expected.token), expected.token, fixture.port);
+  } finally { await fixture.close(); }
+});
+test('a bad acknowledgement after the quote closes is reported separately and cannot pass', async () => {
+  const fixture = await createHttpFixture(); fixture.begin(expected.token);
+  try {
+    const walletFetch = async (url, init) => {
+      const response = await fetch(url, { ...init, headers: paliHttpHeaders(init.headers), credentials: 'omit', redirect: 'error' });
+      if (url.includes('/quote-stalled-closed?')) {
+        assert.equal(await response.text(), '{"ok":true}');
+        throw Error('private transport detail');
+      }
+      return response;
+    };
+    await assert.rejects(qualifyNativeHttp({ launch: { port: fixture.port, token: expected.token }, build,
+      walletFetch, cookieFetch: cookieControl(), phase: 'create', scenario: 'import', platform: 'ios',
+      sessionId: report().sessionId, networkCalls: () => 0 }), error => {
+      assert.equal(error.failedCase, 'quote-stalled-closed');
+      assert.equal(error.failureDetail, 'fetch');
+      assert(!JSON.stringify(error).includes('private transport detail'));
+      return true;
+    });
+    const evidence = fixture.snapshot(expected.token);
+    assert.equal(evidence.closed['quote-stalled'], true);
+    assert.equal(evidence.counts['quote-stalled-closed'], 1);
+    assert.equal(evidence.counts.healthy, 0);
   } finally { await fixture.close(); }
 });
 test('early quote close evidence remains available across asynchronous native cancellation', async () => {
@@ -496,6 +521,12 @@ test('real child partial diagnostics are bounded, source-bound and never pass ev
     const observed = await companion.diagnostics(() => JSON.stringify(first));
     assert.equal(observed.http.failedCase, 'exact-get-url');
     assert.equal(observed.http.failureDetail, 'read');
+    const closed = { ...failed, failedCase: 'quote-stalled-closed', failureDetail: 'timeout' };
+    const late = await companion.diagnostics(() => JSON.stringify(closed));
+    assert.equal(late.http.failedCase, 'quote-stalled-closed');
+    assert.equal(late.http.failureDetail, 'timeout');
+    assert.throws(() => assertHttpReport(closed, expected));
+    assert.equal((await companion.diagnostics(() => JSON.stringify({ ...closed, failureDetail: 'private text' }))).http.failureDetail, null);
     assert.throws(() => assertHttpReport(first, expected));
     for (const invalid of [{ ...first, failureDetail: 'untrusted text' }, { ...first, failureDetail: { step: 'read' } },
       { ...first, token: '0'.repeat(32) }, { ...first, failedCase: 'abort-stream' }]) {
