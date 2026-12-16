@@ -39,8 +39,12 @@ const CHECKPOINT = `CREATE TABLE payment_history_checkpoints (wallet TEXT NOT NU
 const META = `CREATE TABLE wallet_metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= 1024))`;
 const SIGNED = `CREATE TABLE evm_signed_records (profile_id TEXT PRIMARY KEY NOT NULL CHECK(typeof(profile_id) = 'text' AND length(profile_id) = 66), wallet_binding TEXT NOT NULL CHECK(typeof(wallet_binding) = 'text' AND length(wallet_binding) = 64), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${EVM_SIGNED_RECORD_LIMITS.bytes}))`;
 const SENTRY_NODES_V1 = `CREATE TABLE sentry_node_records (key TEXT PRIMARY KEY NOT NULL CHECK(typeof(key) = 'text' AND key IN ('${SENTRY_NODE_SLOTS.mainnet}', '${SENTRY_NODE_SLOTS.testnet}')), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${SENTRY_NODE_LIMITS.valueBytes}))`;
-const SENTRY_V1 = `CREATE TABLE sentry_key_records (key TEXT PRIMARY KEY NOT NULL CHECK(typeof(key) = 'text' AND key IN ('${SENTRY_SLOT_KEYS.mainnet}', '${SENTRY_SLOT_KEYS.testnet}')), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${SENTRY_SLOT_LIMITS.valueBytes}))`;
-const SENTRY = SENTRY_V1.replace("'" + SENTRY_SLOT_KEYS.testnet + "')", "'" + SENTRY_SLOT_KEYS.testnet + "', '" + SENTRY_SLOT_KEYS.regtest + "')");
+const sentryKeysTable = (slots: readonly string[], limit: number) =>
+  `CREATE TABLE sentry_key_records (key TEXT PRIMARY KEY NOT NULL CHECK(typeof(key) = 'text' AND key IN ('${slots.join("', '")}')), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${limit}))`;
+const publicSlots = [SENTRY_SLOT_KEYS.mainnet, SENTRY_SLOT_KEYS.testnet];
+// SQLite retains the literal cap. Both limits existed before regtest was added.
+const LEGACY_SENTRY_KEYS = [sentryKeysTable(publicSlots, 132 * 1024), sentryKeysTable(publicSlots, 136 * 1024)];
+const SENTRY = sentryKeysTable([...publicSlots, SENTRY_SLOT_KEYS.regtest], SENTRY_SLOT_LIMITS.valueBytes);
 const SENTRY_NODES = SENTRY_NODES_V1.replace("'" + SENTRY_NODE_SLOTS.testnet + "')", "'" + SENTRY_NODE_SLOTS.testnet + "', '" + SENTRY_NODE_SLOTS.regtest + "')");
 
 const boundedValueColumns = (selected = 'value') =>
@@ -352,7 +356,7 @@ export class SqliteWalletStorage implements OpenWalletStorage {
         "SELECT CASE WHEN length(name) <= 64 THEN name ELSE NULL END AS name, CASE WHEN length(CAST(sql AS BLOB)) <= 1024 THEN sql ELSE NULL END AS sql FROM sqlite_master WHERE type IN ('table', 'view', 'trigger', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY name LIMIT 7"
       );
       const sentryTable = tables.find(({ name }) => name === 'sentry_key_records');
-      if (sentryTable && sentryTable.sql !== SENTRY && sentryTable.sql !== SENTRY_V1) throw failure();
+      if (sentryTable && sentryTable.sql !== SENTRY && !LEGACY_SENTRY_KEYS.includes(sentryTable.sql)) throw failure();
       const nodeTable = tables.find(({ name }) => name === 'sentry_node_records');
       if (nodeTable && nodeTable.sql !== SENTRY_NODES && nodeTable.sql !== SENTRY_NODES_V1) throw failure();
       const checkpointTable = tables.find(({ name }) => name === 'payment_history_checkpoints');
@@ -379,15 +383,15 @@ export class SqliteWalletStorage implements OpenWalletStorage {
         "SELECT CASE WHEN typeof(value) = 'text' AND length(CAST(value AS BLOB)) = 32 THEN value ELSE NULL END AS value FROM wallet_metadata WHERE key = 'installation'"
       );
       if (installation?.value !== installationId) throw failure();
-      for (const [name, observed, oldSql, newSql] of [
-        ['sentry_key_records', sentryTable?.sql, SENTRY_V1, SENTRY],
-        ['sentry_node_records', nodeTable?.sql, SENTRY_NODES_V1, SENTRY_NODES],
+      for (const [name, observed, newSql] of [
+        ['sentry_key_records', sentryTable?.sql, SENTRY],
+        ['sentry_node_records', nodeTable?.sql, SENTRY_NODES],
       ] as const) {
-        if (observed !== oldSql) continue;
+        if (observed === undefined || observed === newSql) continue;
         await storage.transaction(async () => {
           const current = await db.getFirstAsync<{sql: string}>('SELECT sql FROM sqlite_master WHERE type = ? AND name = ?', ['table', name]);
           if (current?.sql === newSql) return;
-          if (current?.sql !== oldSql) throw failure();
+          if (current?.sql !== observed) throw failure();
           await db.execAsync(`ALTER TABLE ${name} RENAME TO ${name}_old`);
           await db.execAsync(newSql);
           await db.execAsync(`INSERT INTO ${name} (key,value) SELECT key,value FROM ${name}_old`);

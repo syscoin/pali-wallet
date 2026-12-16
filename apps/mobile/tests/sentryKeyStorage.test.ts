@@ -175,6 +175,7 @@ async function fixture(hooks?: { before?: SqlHook; after?: SqlHook }) {
   return {
     bind,
     root,
+    file,
     get storage() {
       return storage;
     },
@@ -234,6 +235,76 @@ async function fixture(hooks?: { before?: SqlHook; after?: SqlHook }) {
     },
   };
 }
+
+// These exact two-network definitions predate regtest. Reusing today's limits
+// here would turn the upgrade check into a fresh-install test.
+const historicalKeys = (limit: number) =>
+  `CREATE TABLE sentry_key_records (key TEXT PRIMARY KEY NOT NULL CHECK(typeof(key) = 'text' AND key IN ('sentry-authority-mainnet', 'sentry-authority-testnet')), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${limit}))`;
+
+for (const limit of [135168, 139264]) {
+  test(`upgrades the ${limit}-byte Sentry key table without rewriting encrypted records`, async () => {
+    const f = await fixture();
+    try {
+      const schema = () => f.db.prepare("SELECT sql FROM sqlite_master WHERE name = 'sentry_key_records'").get()?.sql;
+      const currentSchema = schema();
+      const { vault, args } = await f.bind('testnet');
+      const [saved] = await vault.saveSentryKeys({ ...args, entries: [{ label: 'Stored', key: key(7) }] });
+      const original = f.raw('testnet');
+      assert.ok(original);
+      f.db.exec(`ALTER TABLE sentry_key_records RENAME TO original;
+        ${historicalKeys(limit)};
+        INSERT INTO sentry_key_records SELECT * FROM original;
+        DROP TABLE original;`);
+      await f.reopen();
+      assert.equal(schema(), currentSchema);
+      assert.equal(f.raw('testnet'), original);
+      await f.reopen();
+      assert.equal(f.raw('testnet'), original);
+      const next = await f.bind('testnet');
+      assert.deepEqual(await next.vault.loadSentryKey({ ...next.args, id: saved!.id }), key(7));
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+test('an interrupted Sentry upgrade rolls back and an unknown limit stays rejected', async () => {
+  const f = await fixture();
+  try {
+    f.db.exec(`DROP TABLE sentry_key_records; ${historicalKeys(135168)}`);
+    const { vault, args } = await f.bind('mainnet');
+    await vault.saveSentryKeys({ ...args, entries: [{ label: 'Stored', key: key(8) }] });
+    const original = f.raw('mainnet');
+    assert.ok(original);
+    await f.storage.close();
+    let interrupted = false;
+    const { database, connection } = nodeConnection(f.file, {
+      before(kind, sql) {
+        if (kind === 'exec' && sql === 'DROP TABLE sentry_key_records_old') {
+          interrupted = true;
+          throw new Error('migration interrupted');
+        }
+      },
+    });
+    try {
+      const open = () => SqliteWalletStorage.open(connection, digest, INSTALLATION, false);
+      await assert.rejects(open());
+      assert.equal(interrupted, true);
+      const schema = () => database.prepare("SELECT sql FROM sqlite_master WHERE name = 'sentry_key_records'").get()?.sql;
+      assert.equal(schema(), historicalKeys(135168));
+      assert.equal(database.prepare('SELECT value FROM sentry_key_records').get()?.value, original);
+      interrupted = false;
+      database.exec(`DROP TABLE sentry_key_records; ${historicalKeys(135169)}`);
+      await assert.rejects(open(), { code: 'STORAGE_CORRUPT' });
+      assert.equal(interrupted, false);
+      assert.equal(schema(), historicalKeys(135169));
+    } finally {
+      await connection.closeAsync();
+    }
+  } finally {
+    await f.close();
+  }
+});
 
 test('a SHRINCS owner path upgrades one encrypted record and survives a SQLite reopen', async () => {
   const f = await fixture();
