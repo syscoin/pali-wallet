@@ -400,17 +400,9 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
         transactions: allTransactions,
         error: tokenError,
         ...(pendingHashes !== undefined && { pendingHashes }),
-        // Either feed can have another page independently. The wallet also
-        // trims the combined first page to 30, even if both feeds fit.
         hasMore:
           baseTxCount >= HISTORY_PAGE_SIZE ||
-          tokenEventResults.length >= HISTORY_PAGE_SIZE ||
-          (allTransactions.length > HISTORY_PAGE_SIZE &&
-            allTransactions.filter(
-              (tx) =>
-                tx.historySource !==
-                EVM_TRANSACTION_HISTORY_SOURCE.ExplorerPending
-            ).length > HISTORY_PAGE_SIZE),
+          tokenEventResults.length >= HISTORY_PAGE_SIZE,
       };
     } finally {
       clearTimeout(timer);
@@ -829,6 +821,25 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
       [...rawTransactions, ...placementUpdates],
       incompleteHistory ? undefined : pendingHashes
     ) as IEvmTransactionResponse[];
+    // A pending or cached row can displace a credit even when both feeds end
+    // on page one. Check the retained hashes after nonce and hash deduplication.
+    if (
+      explorerHasMore === false &&
+      processedTransactions.length === HISTORY_PAGE_SIZE
+    ) {
+      const visible = new Set(
+        processedTransactions.map((tx) => String(tx.hash).toLowerCase())
+      );
+      explorerHasMore = rawTransactions.some(
+        (tx) =>
+          (tx.historySource ===
+            EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTransaction ||
+            tx.historySource ===
+              EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTokenTransfer) &&
+          !visible.has(String(tx.hash).toLowerCase()) &&
+          belongsToEvmHistoryAccount(tx, currentAccount.address.toLowerCase())
+      );
+    }
     if (explorerHasMore !== undefined)
       markEvmExplorerHasMore(processedTransactions, explorerHasMore);
     return incompleteHistory

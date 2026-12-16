@@ -3,6 +3,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import {
   EVM_TRANSACTION_HISTORY_SOURCE,
   isEvmHistoryIncomplete,
+  mergeEvmExplorerTransactions,
 } from '../../../../shared/evmHistory';
 import MainController from 'scripts/Background/controllers/MainController';
 import { CancellablePromises } from 'scripts/Background/controllers/promises/cancellablesPromises';
@@ -522,6 +523,148 @@ it('retains healthy token history when only the optional pending feed fails', as
   expect(result.transactions?.map((row) => row.hash)).toEqual([TOKEN_HASH]);
   expect(reads).toEqual(['txlist', 'pendingtxlist', 'tokentx']);
 });
+
+it.each([
+  ['older token', true],
+  ['older native', true],
+  ['cached pending', true],
+  ['duplicate pending', false],
+  ['same nonce already mined', false],
+  ['exactly full', false],
+  ['mixed confirmed', true],
+] as const)(
+  'keeps a displaced first-window credit reachable after polling (%s)',
+  async (scenario, overflow) => {
+    const native = {
+      ...oldRow,
+      from: OTHER,
+      to: OWNER,
+      timeStamp: '1700000000',
+    };
+    const recent = Array.from({ length: 29 }, (_, index) => ({
+      ...native,
+      hash: '0x' + (index + 1000).toString(16).padStart(64, '0'),
+      nonce: index + 2,
+      blockHash: '0x' + (100 - index).toString(16).padStart(64, '0'),
+      blockNumber: 100 - index,
+      confirmations: index + 1,
+      timeStamp: String(1700000200 - index),
+    }));
+    const duplicate = scenario === 'duplicate pending';
+    const cached = scenario === 'cached pending';
+    const mixed = scenario === 'mixed confirmed';
+    const pending = {
+      ...recent[0],
+      hash: duplicate
+        ? '0x' + recent[0].hash.slice(2).toUpperCase()
+        : `0x${'bc'.repeat(32)}`,
+      nonce:
+        duplicate || scenario === 'same nonce already mined'
+          ? recent[0].nonce
+          : 31,
+      blockNumber: null,
+      blockHash: null,
+      confirmations: 0,
+    };
+    const olderNative = scenario === 'older native';
+    const credit = olderNative ? OLD_HASH : TOKEN_HASH;
+    const feeds: Record<string, unknown[]> = {
+      txlist: olderNative ? [native] : recent,
+      tokentx: olderNative
+        ? recent.map((tx) => ({ ...tokenRow, ...tx }))
+        : mixed
+        ? [{ ...tokenRow, hash: pending.hash, confirmations: 30 }, tokenRow]
+        : [tokenRow],
+      pendingtxlist:
+        cached || mixed || scenario === 'exactly full' ? [] : [pending],
+    };
+    if (cached)
+      mockStore.dispatch({
+        type: 'vault/setAccountTransactions',
+        payload: {
+          chainId: network.chainId,
+          networkType: 'ethereum',
+          transactions: [
+            {
+              ...pending,
+              from: OWNER,
+              to: OTHER,
+              chainId: network.chainId,
+              data: '0x',
+            },
+          ],
+        },
+      });
+    globalThis.fetch = jest.fn(async (endpoint) => {
+      const q = new URL(String(endpoint)).searchParams;
+      const action = q.get('action')!;
+      expect(q.get('address')).toBe(OWNER);
+      reads.push([action, q.get('page'), q.get('offset')].join(':'));
+      return response(200, q.get('page') === '2' ? [] : feeds[action]);
+    });
+    await mockWallet.updateUserTransactionsState({
+      isBitcoinBased: false,
+      activeNetwork: network,
+      isPolling: true,
+    });
+    expect(reads).toEqual(['txlist:1:30', 'pendingtxlist::', 'tokentx:1:30']);
+    expect(provider.readMany).not.toHaveBeenCalled();
+    expect(provider.getTransactionCount).not.toHaveBeenCalled();
+    expect(provider.getBlockNumber).not.toHaveBeenCalled();
+    expect(rows()).toHaveLength(30);
+    expect(rows().some((tx: any) => tx.hash === credit)).toBe(!overflow);
+    if (overflow && !mixed)
+      expect(rows()[0]).toMatchObject({ hash: pending.hash, confirmations: 0 });
+    if (duplicate)
+      expect(rows()[0]).toMatchObject({
+        hash: recent[0].hash,
+        confirmations: 1,
+      });
+    expect(
+      mockStore.getState().vaultGlobal.transactionHistoryStatus
+    ).toMatchObject({
+      state: 'ready',
+      explorerHasMore: overflow,
+    });
+    if (!overflow) return;
+
+    // The first Load More restores both complete first windows before page 2.
+    mockWallet.evmTransactionsController = EvmTransactionsController();
+    const [first, second] = await Promise.all(
+      [1, 2].map((page) =>
+        mockWallet.getEvmTransactionsPage(
+          OWNER,
+          network.chainId,
+          network.apiUrl,
+          page
+        )
+      )
+    );
+    expect(reads.slice(3)).toEqual([
+      'txlist:1:30',
+      'tokentx:1:30',
+      'txlist:2:30',
+      'tokentx:2:30',
+    ]);
+    expect(second).toEqual({ transactions: [], hasMore: false });
+    const merged = mergeEvmExplorerTransactions(
+      rows(),
+      [],
+      network.chainId,
+      false,
+      [...first.transactions, ...second.transactions]
+    );
+    expect(merged).toHaveLength(31);
+    expect(merged.find((tx) => tx.hash === credit)).toMatchObject(
+      olderNative
+        ? { to: OWNER, value: '1' }
+        : {
+            tokenRecipient: OWNER,
+            tokenTransfer: { contractAddress: TOKEN, value: '17' },
+          }
+    );
+  }
+);
 
 it('caches validated empty history without repeating the public reads', async () => {
   expect(await update()).toEqual([]);
