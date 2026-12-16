@@ -10,8 +10,10 @@ PaliはアカウントベースのEVMネットワークとUTXOベースのネッ
 
 例:
 
-- RolluxおよびSyscoin NEVM dapps
+- Ethereum メインネットと Syscoin NEVM の dapp
 - ERC-20、ERC-721、ERC-1155の操作
+
+zkSYS とそのテストネット（zkTanenbaum）では、残高や取引のレシートを確認できます。現在、どちらのネットワークでも、Pali は Earn を含むウェブサイトからのメッセージ署名やトランザクション送信のリクエストをブロックします。
 
 ## UTXOモード
 

@@ -10,8 +10,10 @@ Connect a site, switch networks and read balances or receipts through `window.et
 
 Examples:
 
-- Rollux and Syscoin NEVM dapps
+- dapps on Ethereum mainnet and Syscoin NEVM
 - ERC-20, ERC-721, and ERC-1155 interactions
+
+You can check balances and receipts on zkSYS and its testnet (zkTanenbaum). On both networks, Pali currently blocks website requests to sign messages or submit transactions, including requests from Earn.
 
 ## UTXO mode
 

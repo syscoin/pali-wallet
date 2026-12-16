@@ -10,8 +10,10 @@ Conecta un sitio, cambia de red y consulta saldos o recibos con `window.ethereum
 
 Ejemplos:
 
-- dapps de Rollux y Syscoin NEVM
+- dapps en la red principal de Ethereum y en Syscoin NEVM
 - interacciones ERC-20, ERC-721 y ERC-1155
+
+Puedes consultar saldos y recibos en zkSYS y en su red de pruebas (zkTanenbaum). En ambas redes, Pali bloquea por ahora las solicitudes de sitios web para firmar mensajes o enviar transacciones, incluidas las de Earn.
 
 ## Modo UTXO
 

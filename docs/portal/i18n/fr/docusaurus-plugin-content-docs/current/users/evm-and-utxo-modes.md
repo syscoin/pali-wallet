@@ -10,8 +10,10 @@ Connectez un site, changez de réseau et consultez vos soldes ou reçus avec `wi
 
 Exemples :
 
-- dapps Rollux et Syscoin NEVM
+- dapps sur le réseau principal d’Ethereum et sur Syscoin NEVM
 - interactions ERC-20, ERC-721 et ERC-1155
+
+Vous pouvez consulter vos soldes et vos reçus sur zkSYS et sur son réseau de test (zkTanenbaum). Sur ces deux réseaux, Pali bloque actuellement les demandes des sites web pour signer des messages ou envoyer des transactions, y compris celles d’Earn.
 
 ## Mode UTXO
 
