@@ -36,6 +36,8 @@ Frame 将授权、手续费支付和交易执行分开处理。Pali 可在支持
   <img src="/img/screens/protected-sent.png" width="410" height="149" alt="" loading="lazy" />
 </figure>
 
+打开**验证详情**，将 <span lang="en">Queue · Send</span> 页面上的 <span lang="en">Release digest</span> 与等待期间的 <span lang="en">Queued digest</span> 和 <span lang="en">Send</span> 页面上的 <span lang="en">Transaction digest</span> 逐位核对。如果三者不一致，请勿批准付款。<span lang="en">Queue · Send</span> 页面上的 <span lang="en">Transaction digest</span> 对应的是将付款加入队列的请求。
+
 </details>
 
 **丢了用于批准付款的手机？** 如果你在保护模式下要求恢复账户时使用付款密钥，守护人可以提出两把新密钥。等待期结束后，你可以用另一台设备上的所有者密钥完成恢复，账户地址不变。单凭这把密钥无法付款。

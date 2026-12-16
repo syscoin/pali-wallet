@@ -37,6 +37,8 @@ Check the action on the receipt. These screens show one test payment in Pali.
   <img src="/img/screens/protected-sent.png" width="410" height="149" alt="" loading="lazy" />
 </figure>
 
+Open **Verification details**. On <span lang="en">Queue · Send</span>, use <span lang="en">Release digest</span>. The other value identifies the queue request. Check that every character matches <span lang="en">Queued digest</span> during the wait and <span lang="en">Transaction digest</span> on <span lang="en">Send</span>. If they differ, stop before approving.
+
 </details>
 
 **Lost your approval phone?** With Protected mode and a spending key required for recovery, your guardian proposes two new keys. After the wait, the owner key on your other device can finish recovery at the same address. That key alone cannot send a payment.

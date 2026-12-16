@@ -36,6 +36,8 @@ Prüfe die Aktion auf dem Beleg. Diese englischen Pali-Ansichten zeigen eine Tes
   <img src="/img/screens/protected-sent.png" width="410" height="149" alt="" loading="lazy" />
 </figure>
 
+Vergleiche unter **Prüfdetails** den vollständigen Wert von <span lang="en">Release digest</span> bei <span lang="en">Queue · Send</span> mit <span lang="en">Queued digest</span> während der Wartezeit und <span lang="en">Transaction digest</span> bei <span lang="en">Send</span>. Wenn die Werte voneinander abweichen, gib die Zahlung nicht frei. <span lang="en">Transaction digest</span> bei <span lang="en">Queue · Send</span> gehört zum Auftrag, die Zahlung vorzumerken.
+
 </details>
 
 **Das Smartphone für die Zahlungsfreigabe ist weg?** Im Modus „Geschützt“ kann dein Wächter zwei neue Schlüssel vorschlagen. Wenn die Wiederherstellung einen Schlüssel erfordert, kannst du sie nach der Wartezeit mit dem Inhaberschlüssel auf deinem anderen Gerät abschließen. Die Adresse bleibt gleich. Zum Bezahlen reicht dieser Schlüssel allein nicht aus.

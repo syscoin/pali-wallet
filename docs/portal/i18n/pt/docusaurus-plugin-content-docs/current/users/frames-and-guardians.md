@@ -36,6 +36,8 @@ Confira a ação no recibo. Estas telas do Pali em inglês mostram um pagamento 
   <img src="/img/screens/protected-sent.png" width="410" height="149" alt="" loading="lazy" />
 </figure>
 
+Em **Detalhes da verificação**, compare o valor completo de <span lang="en">Release digest</span> em <span lang="en">Queue · Send</span> com <span lang="en">Queued digest</span> durante a espera e com <span lang="en">Transaction digest</span> em <span lang="en">Send</span>. Se os valores forem diferentes, não aprove o pagamento. O <span lang="en">Transaction digest</span> de <span lang="en">Queue · Send</span> identifica a solicitação de inclusão na fila.
+
 </details>
 
 **Perdeu o celular que usava para aprovar pagamentos?** No modo Protegido, se você exige uma chave para recuperar a conta, seu guardião propõe duas chaves novas. Após a espera, a chave do titular em outro dispositivo permite concluir a recuperação no mesmo endereço. Sozinha, ela não permite pagar.

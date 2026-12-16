@@ -36,6 +36,8 @@ zkSYS 주소와 잔액은 그대로 유지됩니다. 결제 보호와 계정 복
   <img src="/img/screens/protected-sent.png" width="410" height="149" alt="" loading="lazy" />
 </figure>
 
+**검증 세부 정보**에서 <span lang="en">Queue · Send</span> 화면의 <span lang="en">Release digest</span> 값을 대기 중의 <span lang="en">Queued digest</span> 및 <span lang="en">Send</span> 화면의 <span lang="en">Transaction digest</span> 값과 처음부터 끝까지 비교하세요. 세 값이 일치하지 않으면 결제를 승인하지 마세요. <span lang="en">Queue · Send</span> 화면의 <span lang="en">Transaction digest</span>는 결제를 대기열에 등록하는 요청에 해당합니다.
+
 </details>
 
 **결제 승인용 휴대폰을 잃어버렸나요?** 보호 모드에서 복구 시 결제 키를 요구하도록 설정했다면 가디언이 새 키 두 개를 제안합니다. 대기 시간이 지나면 다른 기기에 있는 소유자 키로 같은 주소에서 복구를 마칠 수 있습니다. 이 키만으로는 결제할 수 없습니다.

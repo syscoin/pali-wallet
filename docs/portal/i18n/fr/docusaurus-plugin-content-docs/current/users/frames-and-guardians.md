@@ -36,6 +36,8 @@ Vérifiez l’action sur le reçu. Ces écrans de Pali en anglais montrent un pa
   <img src="/img/screens/protected-sent.png" width="410" height="149" alt="" loading="lazy" />
 </figure>
 
+Dans **Détails de vérification**, comparez la valeur complète de <span lang="en">Release digest</span> sur <span lang="en">Queue · Send</span> avec <span lang="en">Queued digest</span> pendant le délai et <span lang="en">Transaction digest</span> sur <span lang="en">Send</span>. Si les valeurs diffèrent, n’approuvez pas le paiement. Le champ <span lang="en">Transaction digest</span> de <span lang="en">Queue · Send</span> identifie la demande de mise en attente.
+
 </details>
 
 **Vous avez perdu le téléphone qui sert à approuver les paiements ?** En mode Protégé, si la récupération exige une clé, votre gardien propose deux nouvelles clés. Après le délai, la clé du titulaire sur votre autre appareil suffit pour terminer la récupération à la même adresse. À elle seule, cette clé ne permet pas de payer.

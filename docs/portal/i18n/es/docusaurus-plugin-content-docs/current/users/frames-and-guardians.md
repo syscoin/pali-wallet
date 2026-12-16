@@ -36,6 +36,8 @@ Comprueba la acción en el recibo. Estas pantallas de Pali muestran un pago de p
   <img src="/img/screens/protected-sent.png" width="410" height="149" alt="" loading="lazy" />
 </figure>
 
+En **Detalles de la verificación**, compara el valor completo de <span lang="en">Release digest</span> en <span lang="en">Queue · Send</span> con <span lang="en">Queued digest</span> durante la espera y con <span lang="en">Transaction digest</span> en <span lang="en">Send</span>. Si no coinciden, no apruebes el pago. El <span lang="en">Transaction digest</span> de <span lang="en">Queue · Send</span> corresponde a la solicitud de puesta en cola.
+
 </details>
 
 **¿Perdiste el teléfono con el que apruebas los pagos?** En modo Protegido, si exiges una clave para recuperar la cuenta, tu guardián propone dos claves nuevas. Tras la espera, puedes completar la recuperación con la clave del titular en otro dispositivo y conservar tu dirección. Esa clave por sí sola no permite pagar.

@@ -36,6 +36,8 @@ zkSYS のアドレスと残高はそのままです。支払いの保護とア�
   <img src="/img/screens/protected-sent.png" width="410" height="149" alt="" loading="lazy" />
 </figure>
 
+**検証の詳細**で、<span lang="en">Queue · Send</span> の <span lang="en">Release digest</span> と、待機中の <span lang="en">Queued digest</span>、<span lang="en">Send</span> の <span lang="en">Transaction digest</span> を先頭から末尾まで照合してください。一致しない場合は支払いを承認しないでください。<span lang="en">Queue · Send</span> の <span lang="en">Transaction digest</span> は、支払いをキューに登録するリクエストの値です。
+
 </details>
 
 **支払いを承認するスマートフォンを紛失したら？** 保護モードで復旧に鍵が必要な設定なら、ガーディアンが新しい鍵を 2 つ提案し、待機時間が過ぎたら別の端末の所有者の鍵で復旧を完了できます。アドレスは変わりません。この鍵だけでは支払いはできません。
