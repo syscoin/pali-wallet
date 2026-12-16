@@ -17,7 +17,6 @@ import {
 } from '../../../../shared/evmHistory';
 import { assertEvmReceiptCoherence } from '../../../../shared/evmTransactionObservation';
 import store from 'state/store';
-import { setActiveAccountProperty } from 'state/vault';
 import { hasPositiveBalance } from 'utils/balance';
 import { EVM_TRANSACTION_HISTORY_SOURCE } from 'utils/evmNonce';
 import { fetchRoutescan, isRoutescanApiUrl } from 'utils/tokenDiscovery';
@@ -29,6 +28,8 @@ import {
   getAnchoredHistoryBlocks,
   validateAndManageUserTransactions,
 } from './utils';
+
+const HISTORY_PAGE_SIZE = 30;
 
 const fetchExplorerApi = (
   url: string,
@@ -169,7 +170,6 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
     chainId: number,
     apiUrl?: string,
     includePending = false,
-    web3Provider?: CustomJsonRpcProvider,
     isCurrentRead?: () => boolean,
     signal?: AbortSignal
   ): Promise<{
@@ -199,91 +199,15 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
         includePending && !isRoutescanApiUrl(apiUrl, chainId);
       if (!apiUrl) return { transactions: null, error: 'No API URL provided' };
 
-      const { accounts, activeAccount } = store.getState().vault;
-      let hintOwner = accounts[activeAccount.type]?.[activeAccount.id] as any;
-      const persistCountHint = (count: number) => {
-        const current = store.getState().vault;
-        // The count is only a pagination hint. Discard it if another account or
-        // a replaced/updated account record now owns this slot during the read.
-        if (
-          !hintOwner ||
-          hintOwner.address?.toLowerCase() !== address.toLowerCase() ||
-          current.activeAccount.type !== activeAccount.type ||
-          current.activeAccount.id !== activeAccount.id ||
-          readSignal.aborted ||
-          (isCurrentRead && !isCurrentRead()) ||
-          current.accounts[activeAccount.type]?.[activeAccount.id] !== hintOwner
-        )
-          return;
-        store.dispatch(
-          setActiveAccountProperty({
-            property: 'evmTxCountByChainId',
-            value: {
-              ...(hintOwner.evmTxCountByChainId || {}),
-              [chainId]: count,
-            },
-          })
-        );
-        hintOwner =
-          store.getState().vault.accounts[activeAccount.type]?.[
-            activeAccount.id
-          ];
-      };
-
-      // Most block explorers (Etherscan, Polygonscan, Blockscout, etc.) use this same API format
-      // Reference: https://docs.blockscout.com/devs/apis/rpc/account
-      const url = accountApiUrl(apiUrl, address, 'txlist');
-
-      // Decide whether to include paging using persisted or probed tx count
-      let evmTxCount: number | undefined;
-      let nativeBalanceHint = 0;
-      try {
-        const acc =
-          hintOwner?.address?.toLowerCase() === address.toLowerCase()
-            ? hintOwner
-            : undefined;
-        if (acc) {
-          // Chain-specific hint takes precedence
-          const byChain = acc.evmTxCountByChainId || {};
-          if (typeof byChain[chainId] === 'number')
-            evmTxCount = byChain[chainId];
-        }
-        // Use native balance as a secondary hint: if > 0, txlist almost certainly non-empty
-        nativeBalanceHint = Number(acc?.balances?.ethereum || 0);
-      } catch {}
-
-      if ((evmTxCount === undefined || evmTxCount === 0) && web3Provider) {
-        try {
-          let count: unknown;
-          if (typeof web3Provider.readMany === 'function') {
-            const [result] = await web3Provider.readMany(
-              [
-                {
-                  method: 'eth_getTransactionCount',
-                  params: [address, 'latest'],
-                },
-              ],
-              { signal: readSignal }
-            );
-            if (result.status === 'rejected') throw result.reason;
-            count = result.value;
-          } else count = await web3Provider.getTransactionCount(address);
-          check();
-          evmTxCount = Number(count || 0);
-          persistCountHint(evmTxCount);
-        } catch (e) {
-          check();
-          evmTxCount = 0; // safe default
-        }
-      }
-
-      const shouldIncludeOffset =
-        (evmTxCount || 0) > 0 || nativeBalanceHint > 0;
-
-      if (shouldIncludeOffset) {
-        url.searchParams.set('page', '1');
-        url.searchParams.set('offset', '30');
-      }
+      // Incoming transfers need neither a nonce nor a native balance. Bound
+      // both feeds exactly like Load More without probing the sending nonce.
+      const url = accountApiUrl(
+        apiUrl,
+        address,
+        'txlist',
+        1,
+        HISTORY_PAGE_SIZE
+      );
 
       // Prepare fetch promises for parallel execution
       const fetchPromises: Promise<Response>[] = [fetchFeed(url.toString())];
@@ -300,7 +224,8 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
         apiUrl,
         address,
         'tokentx',
-        shouldIncludeOffset ? 1 : undefined
+        1,
+        HISTORY_PAGE_SIZE
       );
 
       fetchPromises.push(fetchFeed(token20Url.toString()));
@@ -340,9 +265,9 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
               !explorerApiError(token20Data, token20Response.status, 'tokentx')
             ) {
               return {
-                transactions: token20Data.result.map((ev: any) =>
-                  mapTokenTransfer(ev, chainId)
-                ),
+                transactions: token20Data.result
+                  .slice(0, HISTORY_PAGE_SIZE)
+                  .map((ev: any) => mapTokenTransfer(ev, chainId)),
                 error: 'Explorer transaction history unavailable',
                 hasMore: false,
               };
@@ -390,27 +315,12 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
           ? 'Explorer token history unavailable'
           : explorerApiError(token20Data, token20Response.status, 'tokentx');
 
-      let allTransactions: IEvmTransactionResponse[] = [];
-      let baseTxCount = 0; // Number of txs returned by txlist (exclude tokentx)
-
-      // Both Etherscan and Blockscout use the same response format
-      // Handle both status "1" (success) and status "0" with valid empty results
-      if (
-        (data.status === '1' ||
-          (data.status === '0' && Array.isArray(data.result))) &&
-        data.result &&
-        Array.isArray(data.result)
-      ) {
-        // Note: txlist returns transactions that are in blocks (including those with 0 confirmations)
-        // It does NOT return transactions that are only in the mempool (truly pending)
-        // For mempool transactions, use pendingtxlist action
-        baseTxCount = data.result.length;
-        const transactions = data.result.map((tx: any) =>
-          mapEvmAccountTransaction(tx, chainId, address)
-        );
-
-        allTransactions = transactions;
-      }
+      // The validated result is an array, including explicit empty-history
+      // replies. Cap each feed independently if an explorer ignores offset.
+      const baseTxCount = data.result.length;
+      let allTransactions: IEvmTransactionResponse[] = data.result
+        .slice(0, HISTORY_PAGE_SIZE)
+        .map((tx: any) => mapEvmAccountTransaction(tx, chainId, address));
 
       let pendingHashes: ReadonlySet<string> | undefined;
       // Process pending transactions if they were fetched
@@ -476,11 +386,9 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
       }
 
       // Normalize token transfer events to transaction-like entries (tokentx only)
-      const tokenEventResults: any[] = [];
-      try {
-        if (!tokenError && token20Data && Array.isArray(token20Data.result))
-          tokenEventResults.push(...token20Data.result);
-      } catch {}
+      const tokenEventResults = tokenError
+        ? []
+        : token20Data.result.slice(0, HISTORY_PAGE_SIZE);
 
       allTransactions = mergeEvmExplorerTransactions(
         allTransactions,
@@ -488,38 +396,21 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
         chainId
       );
 
-      // Cache whether this address has transactions (only if not already cached or cache expired)
-      // Persist updated hint on account (0 or >=1)
-      try {
-        const hasTransactionsInTxList = baseTxCount > 0;
-        const newCount = hasTransactionsInTxList
-          ? Math.max(1, evmTxCount || 0)
-          : 0;
-        // Maintain only per-chain counts going forward
-        persistCountHint(newCount);
-      } catch {}
-
-      // If we didn't use offset, limit to 30 for consistency
-      // This applies to first-time requests and addresses with no transactions
-      const finalTransactions = shouldIncludeOffset
-        ? allTransactions
-        : allTransactions.slice(0, 30);
-
       return {
-        transactions: finalTransactions, // Return the array (even if empty) - empty array is valid
+        transactions: allTransactions,
         error: tokenError,
         ...(pendingHashes !== undefined && { pendingHashes }),
         // Either feed can have another page independently. The wallet also
         // trims the combined first page to 30, even if both feeds fit.
         hasMore:
-          baseTxCount >= 30 ||
-          tokenEventResults.length >= 30 ||
-          (allTransactions.length > 30 &&
+          baseTxCount >= HISTORY_PAGE_SIZE ||
+          tokenEventResults.length >= HISTORY_PAGE_SIZE ||
+          (allTransactions.length > HISTORY_PAGE_SIZE &&
             allTransactions.filter(
               (tx) =>
                 tx.historySource !==
                 EVM_TRANSACTION_HISTORY_SOURCE.ExplorerPending
-            ).length > 30),
+            ).length > HISTORY_PAGE_SIZE),
       };
     } finally {
       clearTimeout(timer);
@@ -532,7 +423,7 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
     chainId: number,
     apiUrl: string,
     page: number,
-    offset = 30
+    offset = HISTORY_PAGE_SIZE
   ): Promise<{
     error?: string;
     hasMore?: boolean;
@@ -669,7 +560,6 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
         currentNetworkChainId,
         activeNetwork.apiUrl,
         true,
-        web3Provider,
         isCurrentRead,
         signal
       );

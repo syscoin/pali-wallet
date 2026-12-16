@@ -311,6 +311,54 @@ it.each([5757, 57057])(
   }
 );
 
+it('binds a paged token to the successful Frame on the same chain and block', () => {
+  const body = mapEvmAccountTransaction(
+    { ...frame, nativeTransfers: [] },
+    5757,
+    owner
+  );
+  const token = {
+    ...frame,
+    ...transfer,
+    contractAddress: outer,
+    type: undefined,
+  };
+  const placeholder = (event = token, chainId = 5757) =>
+    mergeEvmExplorerTransactions([], [event], chainId, true)[0] as any;
+  const join = (initial: any, next: any) =>
+    mergeEvmExplorerTransactions([initial], [], 5757, false, [next])[0];
+  const credit = placeholder();
+  const joined = join(body, credit);
+  expect(joined).toMatchObject({
+    ...body,
+    tokenSender: from,
+    tokenRecipient: owner,
+    tokenTransfer: credit.tokenTransfer,
+  });
+  expect(getEvmHistoryDirection(joined, owner)).toBe('received');
+  expect(join(credit, body)).toEqual(joined);
+  expect(join(body, { ...joined, confirmations: 99 })).toEqual(joined);
+  expect(join(body, { ...joined, tokenSender: undefined })).toBe(body);
+  expect(join(body, { ...joined, blockHash: frame.hash })).toBe(body);
+  expect(body.tokenTransfer).toBeUndefined();
+  expect(join(joined, placeholder({ ...token, value: '9' }))).toBe(joined);
+  for (const stale of [
+    placeholder({ ...token, blockHash: frame.hash }),
+    placeholder({ ...token, blockNumber: '4' }),
+    placeholder({ ...token, contractAddress: NATIVE_TRANSFER_EMITTER }),
+    placeholder(token, 57057),
+  ]) {
+    expect(join(body, stale)).toBe(body);
+    expect(join(stale, body)).toBe(body);
+  }
+  const failed = mapEvmAccountTransaction(
+    { ...frame, isError: '1' },
+    5757,
+    owner
+  );
+  expect(join(failed, credit)).toBe(failed);
+});
+
 it.each([5757, 57057])(
   'updates mixed Frame effects for the outer payer without a new block on %i',
   async (chainId) => {

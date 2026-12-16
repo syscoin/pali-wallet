@@ -49,7 +49,7 @@ async function open(assertCurrent: () => void): Promise<NativeUtxoSend> {
     return view;
   };
   const send: NativeUtxoSend = {
-    feeRecommendations: async () => '7',
+    feeRecommendations: async () => 7e-8,
     availableReplacements: async () => [],
     isReviewCurrent: view => !expired && view === currentReview && prepared.get(view) === revision,
     async prepareReplacement() { throw Error('No replaceable transactions in this fixture'); },

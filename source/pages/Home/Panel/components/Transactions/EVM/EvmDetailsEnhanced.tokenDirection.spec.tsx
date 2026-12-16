@@ -640,9 +640,16 @@ it('shows unknown retained token precision safely in real Details and invalidate
   expect(globalThis.fetch).not.toHaveBeenCalled();
 });
 
-it.each([5757, 57057])(
-  'shows a paged Frame token credit even when the recipient paid the fee on %i',
-  async (chainId) => {
+it.each(
+  [5757, 57057].flatMap((chainId) =>
+    ['same', 'txlist', 'tokentx', 'refreshed'].map((first) => ({
+      chainId,
+      first,
+    }))
+  )
+)(
+  'keeps a Frame credit to the fee payer on $chainId ($first first page)',
+  async ({ chainId, first }) => {
     const apiUrl =
       chainId === 5757
         ? 'https://explorer-zk.syscoin.org/api'
@@ -682,33 +689,59 @@ it.each([5757, 57057])(
       decimals: 6,
       isNft: false,
     });
+    let refreshed = false;
     jest.mocked(retryableFetch).mockImplementation(async (endpoint) => {
-      const isBody =
-        new URL(String(endpoint)).searchParams.get('action') === 'txlist';
+      const params = new URL(String(endpoint)).searchParams;
+      const action = params.get('action');
+      const pageOne = params.get('page') === '1';
+      const onPage =
+        first === 'refreshed'
+          ? pageOne && (action === 'txlist' || refreshed)
+          : first === 'same' || (action === first) === pageOne;
       return {
         ok: true,
         status: 200,
         json: async () => ({
           status: '1',
           message: 'OK',
-          result: [isBody ? body : credit],
+          result: onPage ? [action === 'txlist' ? body : credit] : [],
         }),
       } as Response;
     });
-    const page = await EvmTransactionsController().fetchTransactionsPageFromAPI(
+    const controller = EvmTransactionsController();
+    const page = await controller.fetchTransactionsPageFromAPI(
       OWNER,
       chainId,
       apiUrl,
-      2
+      1
     );
     expect(page.error).toBeUndefined();
     mockRows = page.transactions!;
     expect(mockRows).toHaveLength(1);
     show();
+    if (first !== 'same') {
+      refreshed = true;
+      mockReads.mockImplementation(
+        (
+          [, method],
+          args: Parameters<typeof controller.fetchTransactionsPageFromAPI>
+        ) => {
+          expect(method).toBe('getEvmTransactionsPage');
+          return controller.fetchTransactionsPageFromAPI(...args);
+        }
+      );
+      fireEvent.click(screen.getByText('buttons.loadMore'));
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('button', { name: /buttons\.(loading|loadMore)/ })
+        ).toBeNull()
+      );
+      expect(mockReads).toHaveBeenCalledTimes(2);
+    }
     const amount = await screen.findByText('12.34 ABC');
     expect(amount.parentElement?.textContent).toContain('+12.34 ABC');
     expect(screen.getByText('Received')).toBeTruthy();
-    expect(retryableFetch).toHaveBeenCalledTimes(2);
+    expect(retryableFetch).toHaveBeenCalledTimes(first === 'same' ? 2 : 6);
     expect(globalThis.fetch).not.toHaveBeenCalled();
   }
 );

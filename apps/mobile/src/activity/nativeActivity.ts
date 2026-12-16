@@ -959,7 +959,12 @@ export class NativeActivity {
     // Pending explorer rows are presentation only. Keep them out of the
     // block frontier, persisted candidates and nonce/replacement projections.
     for (const row of this.pendingRows) {
-      if (records.has(row.hash) || this.indexed.has(row.hash) || byHash.has(row.hash)) continue;
+      // A cached hash locates a transaction but cannot attest to its placement.
+      // Keep stronger observations and rows filtered by nonce selection intact.
+      const current = byHash.get(row.hash);
+      const cachedOnly = current?.candidate && !current.indexed && !current.local &&
+        !current.observation && !current.retainedObservation && !current.orphanedPlacement;
+      if (this.indexed.has(row.hash) || (!cachedOnly && (records.has(row.hash) || current))) continue;
       byHash.set(row.hash, {
         ...row,
         observation: this.observations.get(row.hash),

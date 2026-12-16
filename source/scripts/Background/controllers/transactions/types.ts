@@ -140,7 +140,6 @@ export interface IEvmTransactionsController {
     chainId: number,
     apiUrl?: string,
     includePending?: boolean,
-    web3Provider?: CustomJsonRpcProvider,
     isCurrentRead?: () => boolean,
     signal?: AbortSignal
   ) => Promise<{

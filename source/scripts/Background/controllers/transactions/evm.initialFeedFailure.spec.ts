@@ -6,7 +6,7 @@ import {
 } from '../../../../shared/evmHistory';
 import MainController from 'scripts/Background/controllers/MainController';
 import { CancellablePromises } from 'scripts/Background/controllers/promises/cancellablesPromises';
-import vaultReducer from 'state/vault';
+import vaultReducer, { setActiveAccountProperty } from 'state/vault';
 import vaultGlobalReducer from 'state/vaultGlobal';
 import { ROLLUX_DEFAULT_NETWORK } from 'utils/constants';
 
@@ -146,6 +146,7 @@ beforeEach(() => {
             0: {
               id: 0,
               label: 'Synthetic public account',
+              isSmartAccount: false,
               address: OWNER,
               balances: { ethereum: '1' },
               evmTxCountByChainId: { [network.chainId]: 1 },
@@ -305,7 +306,9 @@ afterEach(() => {
 });
 
 it('retries incomplete Smart discovery instead of caching empty history', async () => {
-  mockStore.getState().vault.accounts.HDAccount[0].isSmartAccount = true;
+  mockStore.dispatch(
+    setActiveAccountProperty({ property: 'isSmartAccount', value: true })
+  );
   let fail = true;
   const original = provider.readMany.getMockImplementation();
   provider.readMany.mockImplementation(
@@ -336,7 +339,9 @@ it('retries incomplete Smart discovery instead of caching empty history', async 
 it.each(['rejected', 'null', 'genesis', 'healthy'])(
   'requires a fulfilled valid Smart history head before caching (%s)',
   async (head) => {
-    mockStore.getState().vault.accounts.HDAccount[0].isSmartAccount = true;
+    mockStore.dispatch(
+      setActiveAccountProperty({ property: 'isSmartAccount', value: true })
+    );
     const original = provider.readMany.getMockImplementation();
     let recover = false;
     provider.readMany.mockImplementation(
@@ -387,7 +392,7 @@ it.each(['rejected', 'null', 'genesis', 'healthy'])(
   }
 );
 
-it('retires a held pagination hint before starting explorer requests through MainController', async () => {
+it('retires in-flight explorer reads through MainController before accepting any history', async () => {
   let release!: () => void;
   let entered!: () => void;
   const started = new Promise<void>((resolve) => {
@@ -396,18 +401,17 @@ it('retires a held pagination hint before starting explorer requests through Mai
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  provider.readMany.mockImplementationOnce(
-    async (requests: any[], options: any) => {
-      expect(requests).toEqual([
-        { method: 'eth_getTransactionCount', params: [OWNER, 'latest'] },
-      ]);
-      expect(options.signal.aborted).toBe(false);
-      entered();
-      await held;
-      expect(options.signal.aborted).toBe(true);
-      return [{ status: 'fulfilled', value: '0x1' }];
-    }
-  );
+  mode = 'tokens';
+  const fetch = jest.mocked(globalThis.fetch);
+  const original = fetch.getMockImplementation()!;
+  const signals: AbortSignal[] = [];
+  fetch.mockImplementation(async (input, options) => {
+    const reply = await original(input, options);
+    signals.push(options!.signal!);
+    if (signals.length === 3) entered();
+    await held;
+    return reply;
+  });
   mockStore.dispatch({
     type: 'vault/setActiveAccountProperty',
     payload: {
@@ -423,11 +427,15 @@ it('retires a held pagination hint before starting explorer requests through Mai
     })
   );
   await started;
+  expect(signals.every((signal) => !signal.aborted)).toBe(true);
   mockWallet.cancellablePromises.transactionPromise.cancel();
   expect((await result).status).toBe('rejected');
   release();
   await new Promise((resolve) => setImmediate(resolve));
-  expect(reads).toEqual([]);
+  expect(signals.every((signal) => signal.aborted)).toBe(true);
+  expect(reads).toEqual(['txlist', 'pendingtxlist', 'tokentx']);
+  expect(rows()).toEqual([]);
+  expect(provider.readMany).not.toHaveBeenCalled();
   expect(provider.signal.aborted).toBe(false);
 });
 

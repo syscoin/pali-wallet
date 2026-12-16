@@ -1,7 +1,10 @@
 /* eslint-disable camelcase -- Ethereum RPC fixture fields. */
 import { retryableFetch } from '@sidhujag/sysweb3-network';
 
-import { isEvmHistoryIncomplete } from '../../../../shared/evmHistory';
+import {
+  getEvmExplorerHasMore,
+  isEvmHistoryIncomplete,
+} from '../../../../shared/evmHistory';
 
 import EvmTransactionsController from './evm';
 
@@ -149,7 +152,7 @@ it('keeps native, token and pending history when all feeds are healthy', async (
     hash('c'),
   ]);
   expect(mockVault.accounts.HDAccount[0].evmTxCountByChainId[CHAIN]).toBe(7);
-  expect(mockActions).toHaveLength(1);
+  expect(mockActions).toHaveLength(0);
   expect(isEvmHistoryIncomplete(result)).toBe(false);
 });
 
@@ -269,32 +272,25 @@ it('does not write the old owner history hint onto the newly selected owner', as
   expect(mockVault.accounts.HDAccount[1].evmTxCountByChainId[CHAIN]).toBe(17);
 });
 
-it('does not write the old owner nonce probe onto the newly selected owner', async () => {
-  const count = deferred<number>();
-  mockVault.accounts.HDAccount[0].evmTxCountByChainId[CHAIN] = 0;
-  routeReplies(async () => response([]));
-  const getTransactionCount = jest.fn(() => count.promise);
-  const result = poll({ getTransactionCount });
-  expect(getTransactionCount).toHaveBeenCalledWith(OWNER);
+it('drops results when the owner changes during the explorer read', async () => {
+  const gate = deferred<void>();
+  routeReplies(
+    async () => response([]),
+    () => gate.promise
+  );
+  const result = poll({}, () => mockVault.activeAccount.id === 0);
   mockVault.activeAccount = { id: 1, type: 'HDAccount' };
-  count.resolve(9);
-  await result;
-  expect(mockVault.accounts.HDAccount[1].evmTxCountByChainId[CHAIN]).toBe(17);
+  gate.resolve(undefined);
+  await expect(result).rejects.toThrow('History context changed');
+  expect(mockActions).toHaveLength(0);
 });
 
-it('starts no explorer requests after its held pagination hint is retired', async () => {
-  const count = deferred<number>();
+it('starts no explorer requests after the history owner is retired', async () => {
   const owner = new AbortController();
-  mockVault.accounts.HDAccount[0].evmTxCountByChainId[CHAIN] = 0;
-  routeReplies(async () => response([]));
-  const result = poll(
-    { getTransactionCount: jest.fn(() => count.promise) },
-    () => !owner.signal.aborted,
-    owner.signal
-  );
   owner.abort();
-  count.resolve(9);
-  await expect(result).rejects.toThrow('History context changed');
+  await expect(poll({}, () => true, owner.signal)).rejects.toThrow(
+    'History context changed'
+  );
   expect(retryableFetch).not.toHaveBeenCalled();
   expect(mockActions).toHaveLength(0);
 });
@@ -303,11 +299,7 @@ it('binds all healthy explorer requests to their history owner', async () => {
   const owner = new AbortController();
   mockVault.accounts.HDAccount[0].evmTxCountByChainId[CHAIN] = 0;
   routeReplies(async () => response([]));
-  await poll(
-    { getTransactionCount: jest.fn(async () => 9) },
-    () => true,
-    owner.signal
-  );
+  await poll({}, () => true, owner.signal);
   expect(retryableFetch).toHaveBeenCalledTimes(3);
   const signal = jest.mocked(retryableFetch).mock.calls[0][1]?.signal;
   expect(signal?.aborted).toBe(false);
@@ -373,7 +365,68 @@ it('keeps probing and using pending transactions after a malformed optional repl
   expect(retryableFetch).toHaveBeenCalledTimes(6);
 });
 
-it('does not borrow the active account count or balance for another requested address', async () => {
+it('bounds both first pages for a receive-only token account with no native balance or nonce', async () => {
+  const account = mockVault.accounts.HDAccount[0];
+  account.balances.ethereum = '0';
+  account.evmTxCountByChainId[CHAIN] = 0;
+  const readMany = jest.fn(async () => [{ status: 'fulfilled', value: '0x0' }]);
+  const credit = transaction('a', {
+    from: OTHER_OWNER,
+    to: OWNER,
+    contractAddress: TOKEN,
+  });
+  jest.mocked(retryableFetch).mockImplementation(async (endpoint) => {
+    const action = new URL(String(endpoint)).searchParams.get('action');
+    return response(action === 'tokentx' ? [credit] : []);
+  });
+  for (let pass = 0; pass < 2; pass++)
+    expect((await poll({ readMany })).map((tx) => tx.hash)).toEqual([
+      credit.hash,
+    ]);
+  const calls = jest
+    .mocked(retryableFetch)
+    .mock.calls.map(([endpoint]) => new URL(String(endpoint)).searchParams);
+  expect(calls.map((params) => params.get('action')).sort()).toEqual([
+    'pendingtxlist',
+    'pendingtxlist',
+    'tokentx',
+    'tokentx',
+    'txlist',
+    'txlist',
+  ]);
+  for (const params of calls) {
+    if (params.get('action') === 'pendingtxlist') continue;
+    expect(params.get('page')).toBe('1');
+    expect(params.get('offset')).toBe('30');
+  }
+  expect(readMany).not.toHaveBeenCalled();
+  expect(mockActions).toHaveLength(0);
+});
+
+it('bounds a token-only explorer that ignores offset and leaves Load More available', async () => {
+  const tokens = Array.from({ length: 31 }, (_, index) =>
+    transaction('a', {
+      hash: '0x' + index.toString(16).padStart(64, '0'),
+      from: OTHER_OWNER,
+      to: OWNER,
+      contractAddress: TOKEN,
+    })
+  );
+  jest
+    .mocked(retryableFetch)
+    .mockImplementation(async (endpoint) =>
+      response(
+        new URL(String(endpoint)).searchParams.get('action') === 'tokentx'
+          ? tokens
+          : []
+      )
+    );
+  const rows = await poll();
+  expect(rows).toHaveLength(30);
+  expect(getEvmExplorerHasMore(rows)).toBe(true);
+});
+
+it('pages the requested address independently of the active account', async () => {
   routeReplies(async () => response([]));
   await EvmTransactionsController().fetchTransactionsFromAPI(
     OTHER_OWNER,
@@ -384,7 +437,8 @@ it('does not borrow the active account count or balance for another requested ad
   for (const [endpoint] of jest.mocked(retryableFetch).mock.calls) {
     const url = new URL(String(endpoint));
     expect(url.searchParams.get('address')).toBe(OTHER_OWNER);
-    expect(url.searchParams.has('offset')).toBe(false);
+    expect(url.searchParams.get('page')).toBe('1');
+    expect(url.searchParams.get('offset')).toBe('30');
   }
 });
 
@@ -405,18 +459,20 @@ it('does not write an old hint into a replaced record at the same account slot a
   expect(mockActions).toHaveLength(0);
 });
 
-it('updates healthy matching-account probe hints without dropping another chain count', async () => {
+it('leaves legacy pagination hints untouched across chains', async () => {
   mockVault.accounts.HDAccount[0].evmTxCountByChainId = {
     [CHAIN]: 0,
     57: 41,
   };
   routeReplies(async () => response([]));
-  await poll({ getTransactionCount: jest.fn().mockResolvedValue(9) });
+  const getTransactionCount = jest.fn();
+  await poll({ getTransactionCount });
+  expect(getTransactionCount).not.toHaveBeenCalled();
   expect(mockVault.accounts.HDAccount[0].evmTxCountByChainId).toEqual({
-    [CHAIN]: 9,
+    [CHAIN]: 0,
     57: 41,
   });
-  expect(mockActions).toHaveLength(2);
+  expect(mockActions).toHaveLength(0);
 });
 
 it.each(['txlist'])(

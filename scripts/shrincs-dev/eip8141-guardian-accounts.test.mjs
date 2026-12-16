@@ -2077,13 +2077,14 @@ for (const [survivor, required] of [
 for (const delay of [0n, 3600n]) {
   test('Guardian QR: protect, send, deploy and enable recovery with delay ' + delay, async t => {
     async function device(seed) {
-      const { host, journal, signatures } = await session(t, seed);
+      const { host, journal, signatures, records } = await session(t, seed);
       const phrase = Mnemonic.fromEntropy(bytes(seed, 16)).phrase;
+      let active = true;
       const unlock = () => guardianHdAccess({
-        phrase, index: 0, crypto, current() {}, run: host.run,
+        phrase, index: 0, crypto, current() { if (!active) throw Error('Account changed'); }, run: host.run,
         accounts: [{ index: 0, address: HDNodeWallet.fromPhrase(phrase).address }],
       });
-      return { access: await unlock(), unlock, journal, signatures };
+      return { access: await unlock(), unlock, journal, signatures, records, select(on) { active = on; } };
     }
     const a = await device(1), b = await device(2), c = await device(3);
     const d = delay ? await device(4) : undefined;
@@ -2311,6 +2312,8 @@ for (const delay of [0n, 3600n]) {
         }
         await resumeCompanion();
         await exchangeCard();
+        // The remote deployment is no longer available in this fixture.
+        if (deploying) assert.equal(row(owner.view(), 'Paired request'), 'Receipt pending');
         if (guardian) {
           review = await configure(owner);
           assert.equal(row(review, 'Account'), sender);
@@ -2458,6 +2461,48 @@ for (const delay of [0n, 3600n]) {
       }
       delete s.remote;
       if (payment) {
+        assert.equal(row(await back(approver), 'Account'), local);
+        assert.equal((await click(approver, 'Recent transaction')).title, 'No saved transaction');
+
+        // The first payment rotated both keys. Only a live, uninterrupted
+        // reconnect on the same account may restore the second payment.
+        const draft = { recipient: bytes(9, 20), amount: formatEther(43n) };
+        const asset = delay ? 'zkSYS' : 'SYS';
+        async function reconnect() {
+          assert.deepEqual((await click(owner, 'Send')).fields.map(f => f.value), ['', '']);
+          if (delay) await click(owner, 'Send zkSYS instead', draft);
+          assert.equal((await click(owner, 'Review payment', draft)).title, 'Scan a fresh approval card');
+          await click(owner, 'Choose approval key');
+        }
+        const records = new Map(a.records);
+        await reconnect();
+        assert.equal((await back(owner)).title, 'Guardian');
+        await reconnect();
+        await resumeCompanion();
+        await click(owner, 'Scan approval card');
+        const interrupted = await scan(owner, await click(approver, 'Show approval card'));
+        const index = interrupted.actions.findIndex(a => a.label === 'Use this key');
+        assert.notEqual(index, -1);
+        a.select(false);
+        await assert.rejects(owner.act({ rev: interrupted.rev, op: 'action', index }), /Unlock Guardian again/);
+        assert.deepEqual(a.records, records);
+        a.select(true);
+        owner = await open(a, owner);
+        await reconnect();
+        await back(approver);
+        await exchangeCard();
+        const resumed = owner.view();
+        assert.equal(resumed.title, 'Send ' + asset);
+        assert.equal(resumed.subtitle, 'From zkSYS Frame ' + sender);
+        assert.deepEqual(resumed.fields.map(f => f.value), Object.values(draft));
+        assert.ok(!resumed.actions.some(a => a.label.startsWith('Sign')));
+        const fresh = await click(owner, 'Review payment', { ...draft, amount: formatEther(44n) });
+        assert.equal(row(fresh, 'Amount'), formatEther(44n) + ' ' + asset);
+        assert.equal(row(fresh, 'Recipient'), draft.recipient);
+        expectCounts(delay ? 2 : 1, 1, delay ? 2 : 1);
+        await back(owner);
+        await back(owner);
+
         const { accepted, raw, sends } = s;
         s.canonical = { ...header, transactions: s.transactions };
         s.requests.length = 0;
@@ -2468,8 +2513,6 @@ for (const delay of [0n, 3600n]) {
         assert.equal((await click(owner, 'Check again')).title, 'Transaction confirmed');
         assert.ok(s.requests.includes('eth_getCode'));
         delete s.canonical;
-        assert.equal(row(await back(approver), 'Account'), local);
-        assert.equal((await click(approver, 'Recent transaction')).title, 'No saved transaction');
         Object.assign(s, pending, { accepted, raw: undefined, sends, receipt: null, transactions: [] });
         const rewound = await click(owner, 'Check again');
         assert.equal(rewound.title, 'No receipt yet');

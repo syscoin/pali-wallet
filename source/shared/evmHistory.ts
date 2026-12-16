@@ -494,6 +494,17 @@ export function mapEvmAccountTransaction(
   return tx;
 }
 
+const explorerTokenFields = (event: any, chainId: number) => ({
+  chainId,
+  contractAddress: event.contractAddress,
+  recipient: event.to,
+  value: event.tokenValue ?? event.value,
+  decimals: event.tokenDecimal,
+  symbol: event.tokenSymbol,
+  tokenId: event.tokenID ?? event.tokenId,
+  tokenStandard: event.tokenType ?? event.tokenStandard,
+});
+
 export const mapEvmExplorerTokenTransfer = (event: any, chainId: number) => ({
   ...mapEvmExplorerTransaction(
     event,
@@ -502,16 +513,7 @@ export const mapEvmExplorerTokenTransfer = (event: any, chainId: number) => ({
     EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTokenTransfer
   ),
   tokenRecipient: event.to,
-  tokenTransfer: {
-    chainId,
-    contractAddress: event.contractAddress,
-    recipient: event.to,
-    value: event.tokenValue ?? event.value,
-    decimals: event.tokenDecimal,
-    symbol: event.tokenSymbol,
-    tokenId: event.tokenID ?? event.tokenId,
-    tokenStandard: event.tokenType ?? event.tokenStandard,
-  },
+  tokenTransfer: explorerTokenFields(event, chainId),
 });
 
 /** Recognize explicit empty account-history envelopes without hiding API errors. */
@@ -559,13 +561,50 @@ const evmHistorySourcePriority = (tx: any): number => {
   return 2;
 };
 
+// A Frame may pay SYS and move a token in opposite directions. Preserve
+// the outer fee payer and attach only events from the same inclusion.
+function withFrameToken<T extends NativePlacement>(
+  frame: T,
+  event: NativePlacement & { from?: string },
+  transfer: ReturnType<typeof explorerTokenFields> | undefined,
+  chainId: number,
+  sender = event.from
+): T {
+  if (
+    !isSuccessfulFramePayment(frame) ||
+    frame.chainId !== chainId ||
+    transfer?.chainId !== chainId ||
+    Number(event.blockNumber) !== Number(frame.blockNumber) ||
+    (event.blockHash &&
+      String(event.blockHash).toLowerCase() !==
+        frame.blockHash.toLowerCase()) ||
+    !evmAddress.test(sender || '') ||
+    !evmAddress.test(transfer.recipient) ||
+    !evmAddress.test(transfer.contractAddress) ||
+    transfer.contractAddress.toLowerCase() === NATIVE_TRANSFER_EMITTER
+  )
+    return frame;
+  return {
+    ...frame,
+    tokenRecipient: transfer.recipient,
+    tokenSender: sender,
+    tokenTransfer: transfer,
+  };
+}
+
 /** Merge normalized display rows; never use source priority for signing authority. */
 function mergeNormalizedEvmHistory<
-  T extends { hash: string; timestamp?: number }
->(base: readonly T[], additional: readonly T[]): T[] {
+  T extends NativePlacement & {
+    from?: string;
+    hash: string;
+    historySource?: unknown;
+    tokenSender?: string;
+    tokenTransfer?: ReturnType<typeof explorerTokenFields>;
+    txid?: string;
+  }
+>(base: readonly T[], additional: readonly T[], chainId: number): T[] {
   const byHash = new Map<string, T>();
-  const key = (tx: T) =>
-    String(tx.hash || (tx as any).txid || '').toLowerCase();
+  const key = (tx: T) => String(tx.hash || tx.txid || '').toLowerCase();
 
   for (const tx of base) {
     const hash = key(tx);
@@ -577,11 +616,38 @@ function mergeNormalizedEvmHistory<
     const existing = byHash.get(hash);
     // Real explorer bodies replace local summaries and token placeholders.
     // Equal-priority rows retain the established initial-page precedence.
-    if (
-      !existing ||
-      evmHistorySourcePriority(tx) > evmHistorySourcePriority(existing)
-    )
+    if (!existing) {
       byHash.set(hash, tx);
+      continue;
+    }
+    const replace =
+      evmHistorySourcePriority(tx) > evmHistorySourcePriority(existing);
+    const body = replace ? tx : existing;
+    const token = replace ? existing : tx;
+    // A re-read can already carry a joined event. Its outer payer isn't
+    // necessarily the token sender, so never infer one from the other.
+    const sender =
+      token.historySource ===
+      EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTokenTransfer
+        ? token.from
+        : token.historySource ===
+            EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTransaction &&
+          token.tokenSender &&
+          isSuccessfulFramePayment(token)
+        ? token.tokenSender
+        : undefined;
+    if (
+      sender &&
+      token.chainId === chainId &&
+      body.historySource ===
+        EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTransaction &&
+      !body.tokenTransfer
+    )
+      byHash.set(
+        hash,
+        withFrameToken(body, token, token.tokenTransfer, chainId, sender)
+      );
+    else if (replace) byHash.set(hash, tx);
   }
   return Array.from(byHash.values());
 }
@@ -597,7 +663,7 @@ export function mergeEvmExplorerTransactions<
   additionalBase?: readonly T[]
 ): T[] {
   const baseRows = additionalBase
-    ? mergeNormalizedEvmHistory(base, additionalBase)
+    ? mergeNormalizedEvmHistory(base, additionalBase, chainId)
     : base;
   const byHash = new Map<string, any>();
   for (const event of tokenEvents) {
@@ -609,30 +675,13 @@ export function mergeEvmExplorerTransactions<
   const merged = baseRows.map((tx) => {
     const event = byHash.get(String(tx.hash || '').toLowerCase());
     if (!event) return tx;
-    // A Frame may pay SYS and move a token in opposite directions. Preserve
-    // the outer fee payer and attach only events from the same inclusion.
-    const frame = tx as T & NativePlacement;
-    if (isZkSysHistoryFrame(frame)) {
-      if (
-        !isSuccessfulFramePayment(frame) ||
-        Number(event.blockNumber) !== Number(frame.blockNumber) ||
-        (event.blockHash &&
-          String(event.blockHash).toLowerCase() !==
-            frame.blockHash.toLowerCase()) ||
-        !evmAddress.test(event.from) ||
-        !evmAddress.test(event.to) ||
-        !evmAddress.test(event.contractAddress) ||
-        event.contractAddress.toLowerCase() === NATIVE_TRANSFER_EMITTER
-      )
-        return tx;
-      return {
-        ...tx,
-        tokenRecipient: event.to,
-        tokenSender: event.from,
-        tokenTransfer: mapEvmExplorerTokenTransfer(event, chainId)
-          .tokenTransfer,
-      };
-    }
+    if (isZkSysHistoryFrame(tx as NativePlacement))
+      return withFrameToken(
+        tx,
+        event,
+        explorerTokenFields(event, chainId),
+        chainId
+      );
     return annotateBase ? { ...tx, tokenRecipient: event.to } : tx;
   });
   const seen = new Set(baseRows.map((tx) => String(tx.hash).toLowerCase()));

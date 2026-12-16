@@ -333,7 +333,7 @@ export function createNativeUtxoSend(
         }
       });
     },
-    async feeRecommendations(external?: AbortSignal): Promise<string> {
+    async feeRecommendations(external?: AbortSignal): Promise<number> {
       return run(async () => {
         const current = revision, expires = now() + REVIEW_MS;
         const check = () => { capture(current, expires)(); if (external?.aborted) throw new CustodyRuntimeError('CANCELLED'); };
@@ -344,7 +344,9 @@ export function createNativeUtxoSend(
           const read = await ownedRead(check);
           const rate = await readPublicSyscoinFee(scope.network.url, read);
           check();
-          return String(utxoFeeRateUnits(rate));
+          // Validate the quote but keep coins/vB fractional until the user selects a preset.
+          utxoFeeRateUnits(rate);
+          return rate;
         } finally { external?.removeEventListener('abort', abort); }
       });
     },

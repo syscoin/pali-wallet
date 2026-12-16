@@ -196,7 +196,7 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
     let identityFunding = false;
     let retryFunding: InstanceType<typeof bitcoin.Transaction> | undefined;
     let quoteReplacementFunding = false;
-    let feeEstimate = '0.00001024';
+    let feeEstimate = '0.00001000';
     let fundingSpentElsewhere = false;
     let reportedConfirmations = 1;
     let reportBlockHash = true;
@@ -423,8 +423,18 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
     if (network.id === 'bitcoin') {
       const core = ring.syscoinTransaction as unknown as { createUnsignedPSBT(input: { feeRateBN: { toString(): string } }): Promise<unknown> };
       const builder = t.mock.method(core, 'createUnsignedPSBT');
+      const previousEstimate = feeEstimate;
+      try {
+        feeEstimate = '0.00001126';
+        const quote = await send.feeRecommendations();
+        assert(quote > 1e-8 && quote < 1.2e-8);
+        for (const kind of ['low', 'high'] as const) {
+          await send.prepare({ amount: '0.0004', recipient, feeChoice: { kind } });
+          assert.equal(builder.mock.calls.at(-1)!.arguments[0].feeRateBN.toString(), kind === 'low' ? '1' : '2');
+        }
+      } finally { feeEstimate = previousEstimate; }
       await send.prepare({ amount: '0.0004', recipient, feeChoice: { kind: 'custom', satPerVbyte: '7' } });
-      assert.equal(builder.mock.calls[0]!.arguments[0].feeRateBN.toString(), '7');
+      assert.equal(builder.mock.calls.at(-1)!.arguments[0].feeRateBN.toString(), '7');
       builder.mock.restore();
       const low = await send.prepare({ amount: '0.0004', recipient, max: true, feeChoice: { kind: 'custom', satPerVbyte: '7' } });
       const high = await send.prepare({ amount: '0.0004', recipient, max: true, feeChoice: { kind: 'custom', satPerVbyte: '14' } });
@@ -824,7 +834,7 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
         assert.deepEqual(await send.availableReplacements(originalId, assertCurrent), ['speed-up', 'cancel']);
         const speedUp = { txid: originalId, mode: 'speed-up' as const };
         feeEstimate = '0';
-        replacementTest.after(() => { feeEstimate = '0.00001024'; });
+        replacementTest.after(() => { feeEstimate = '0.00001000'; });
         for (const mode of ['speed-up', 'cancel'] as const)
           await cancelThrottledReview(1, progress => send.prepareReplacement({ txid: originalId, mode }, fee, progress));
         const initialReview = await send.prepareReplacement(speedUp, fee);
@@ -980,7 +990,7 @@ test('native custody combines shared-default WIF and BIP84 accounts on supported
       return reply(url, { address: lookup, balance: '100000', unconfirmedBalance: '0', unconfirmedTxs: 0 });
     if (lookup !== address && path === `/api/v2/xpub/${lookup}?tokens=used&details=tokens`)
       return reply(url, { tokens: [] });
-    if (path === '/api/v2/estimatefee/1') return reply(url, { result: '0.00001024' });
+    if (path === '/api/v2/estimatefee/1') return reply(url, { result: '0.00001000' });
     if (path === `/api/v2/utxo/${lookup}`) return reply(url, [{
       txid: previous.getId(), vout: 0, value: '100000', address: fundingAddress, confirmations: 10,
       ...(lookup !== address && { path: `m/84'/${network.slip44}'/7'/0/4` }),
@@ -1499,7 +1509,7 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
         p2mr: { genesisHash: network.genesisHash, nextBlockHeight: 124, preparationActive: active, shrincsPaymentActive: active, paymentSignatureSuite: 'shrincs-sha256-v1' } } };
     } else if (path === '/api/v2/block-index/0') body = { blockHash: network.genesisHash };
     else if (path === '/api/v2/block-index/123') body = { blockHash: '2'.repeat(64) };
-    else if (path === '/api/v2/estimatefee/1') body = { result: '0.00001024' };
+    else if (path === '/api/v2/estimatefee/1') body = { result: '0.00001000' };
     else if (path === '/api/v2/utxo/' + address && previous)
       body = [{ txid: previous.getId(), vout: 0, value: '100000', address, confirmations: 10 }];
     else if (previous && path === '/api/v2/tx/' + previous.getId()) body = { hex: previous.toHex() };

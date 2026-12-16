@@ -107,7 +107,7 @@ for (const journey of ['HDAccount', 'Ledger', 'Sentry Ledger'] as const) test(jo
       if (path === '/api/v2/' && dropStatus) { dropStatus = false; throw new TypeError('Synthetic connection reset'); }
       if (path === '/api/v2/') return reply(url, metadata(network));
       if (path === '/api/v2/block-index/0') return reply(url, { blockHash: wrongGenesis ? 'ab'.repeat(32) : network.genesisHash });
-      if (path === '/api/v2/estimatefee/1') return reply(url, { result: '0.00001024' });
+      if (path === '/api/v2/estimatefee/1') return reply(url, { result: '0.00001000' });
       if (path === `/api/v2/xpub/${account.xpub}?tokens=used&details=tokens`) return reply(url, { tokens: [] });
       if (path === `/api/v2/utxo/${account.xpub}`) return reply(url, [{ txid: previous.getId(), vout: 0,
         value: '100000', address: account.address, confirmations: 10, path: derivation }]);

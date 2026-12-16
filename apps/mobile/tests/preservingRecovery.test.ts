@@ -1774,7 +1774,7 @@ test('nonprimary UTXO HD accounts keep unresolved saved transfers reachable unti
       return reply(path === '/api/v2/'
         ? utxoMetadata(network.id) : { blockHash: network.genesisHash });
     }
-    if (path === '/api/v2/estimatefee/1') return reply({ result: '0.00001024' });
+    if (path === '/api/v2/estimatefee/1') return reply({ result: '0.00001000' });
     if (path === `/api/v2/xpub/${account.xpub}?tokens=used&details=tokens`) return reply({ tokens: [] });
     if (path === `/api/v2/utxo/${account.xpub}`) return reply([{
       txid: previous.getId(), vout: 0, value: '100000', address: account.address,
