@@ -409,6 +409,7 @@ it.each([
       },
     ],
     expected: 'spt-recipient, spt-change',
+    preview: 'spt-recipient, spt-change',
   },
   {
     name: 'native output destinations with a leading protocol output',
@@ -419,6 +420,7 @@ it.each([
       { addresses: ['native-change'], value: '2000' },
     ],
     expected: 'native-recipient, native-change',
+    preview: 'native…ipient, native-change',
   },
   {
     name: 'native to SPT conversion uses the asset credit not burned SYS',
@@ -522,7 +524,7 @@ it.each([
   },
 ])(
   'shows proven receiving outputs for $name',
-  async ({ version, tokenType, vout, expected }) => {
+  async ({ version, tokenType, vout, expected, preview }) => {
     const transaction = rawTransaction({
       version,
       tokenType,
@@ -533,9 +535,11 @@ it.each([
 
     const canCopy =
       expected !== 'settings.unavailable' && expected.length >= 20;
-    const displayed = canCopy
-      ? jest.requireActual('utils/format').ellipsis(expected, 2, 4)
-      : expected;
+    const displayed =
+      preview ??
+      (canCopy
+        ? jest.requireActual('utils/format').ellipsis(expected, 2, 4)
+        : expected);
     const row = () => screen.getByText('To').parentElement!;
     await waitFor(() => expect(row().textContent).toBe(`To${displayed}`));
     expect(row().querySelector('button') !== null).toBe(canCopy);

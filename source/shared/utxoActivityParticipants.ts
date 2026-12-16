@@ -7,6 +7,26 @@ export type UtxoActivityParticipants = Readonly<{
 
 export const UTXO_ACTIVITY_PARTICIPANTS_MAX = 2048;
 
+// Shortening a joined list would pair one address's prefix with another's suffix.
+export function formatUtxoParticipants(
+  addresses: readonly string[],
+  separator: string
+) {
+  const value = addresses.join(separator);
+  if (addresses.length < 2) return { value };
+
+  const pair = addresses
+    .slice(0, 2)
+    .map((address) =>
+      address.length > 13
+        ? `${address.slice(0, 6)}…${address.slice(-6)}`
+        : address
+    )
+    .join(separator);
+  const more = addresses.length - 2;
+  return { value, displayValue: more ? `${pair} +${more}` : pair };
+}
+
 const isAddressCandidate = (value: unknown): value is string =>
   typeof value === 'string' &&
   value.length <= 128 &&
