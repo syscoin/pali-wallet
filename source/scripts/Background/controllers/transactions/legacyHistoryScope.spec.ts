@@ -37,10 +37,12 @@ function fixture(
   chainId: string | null | undefined,
   v: string,
   typeFour?: 'owner' | 'unrelated',
-  network = 1
+  network = 1,
+  url = 'https://legacy.invalid'
 ) {
   const methods: string[] = [];
   const transport: string[][] = [];
+  const hashes: string[] = [];
   const raw: any = {
     hash: HASH,
     from: FROM,
@@ -94,7 +96,7 @@ function fixture(
   };
   const provider = new CustomJsonRpcProvider(
     new AbortController().signal,
-    'https://legacy.invalid',
+    url,
     network,
     {
       fetch: async (_url, init) => {
@@ -106,7 +108,10 @@ function fixture(
           if (row.method === 'eth_chainId') result = remoteChain;
           else if (row.method === 'eth_blockNumber') result = '0x2a';
           else if (row.method === 'eth_getBlockByNumber')
-            result = { ...header, transactions: row.params[1] ? [raw] : [] };
+            result = {
+              ...header,
+              transactions: row.params[1] ? [raw] : hashes,
+            };
           else if (row.method === 'eth_getTransactionByHash') result = raw;
           else if (row.method === 'eth_getTransactionReceipt')
             result = {
@@ -137,7 +142,7 @@ function fixture(
   mockState = {
     vault: {
       isBitcoinBased: false,
-      activeNetwork: { chainId: network, url: 'https://legacy.invalid' },
+      activeNetwork: { chainId: network, url },
       activeAccount: { type: 'HDAccount', id: 0 },
       accounts: { HDAccount: { 0: { address: FROM } } },
     },
@@ -153,6 +158,7 @@ function fixture(
     raw,
     wallet,
     methods,
+    hashes,
     transport,
     setReceipt: (fields: Record<string, unknown>) => {
       receiptFields = fields;
@@ -268,8 +274,12 @@ test.each(['owner', 'unrelated'] as const)(
   }
 );
 
-function frameFixture(chain = 5757) {
-  const f = fixture(undefined, '0x1b', undefined, chain);
+function frameFixture(
+  chain = 5757,
+  url?: string,
+  receipt: Record<string, unknown> = {}
+) {
+  const f = fixture(undefined, '0x1b', undefined, chain, url);
   for (const field of ['r', 's', 'v']) delete f.raw[field];
   Object.assign(f.raw, {
     type: '0x6',
@@ -298,9 +308,84 @@ function frameFixture(chain = 5757) {
         removed: false,
       },
     ],
+    ...receipt,
   });
   return f;
 }
+
+test.each([true, false])(
+  'a partial Frame requires a matching canonical slot (%s)',
+  async (included) => {
+    const log = {
+      address: FROM,
+      topics: [],
+      data: '0x',
+      logIndex: '0x0',
+      transactionIndex: '0x0',
+      transactionHash: HASH,
+      blockHash: BLOCK,
+      blockNumber: '0x2a',
+      removed: false,
+    };
+    const f = frameFixture(5757, 'https://rpc-zk.syscoin.org', {
+      status: '0x0',
+      logs: [log],
+      frameReceipts: [
+        { status: '0x1', logs: [log] },
+        { status: '0x0', logs: [] },
+      ],
+    });
+    try {
+      f.raw.frames.push({ mode: '0x3', data: '0x' });
+      f.hashes.push(included ? HASH : BLOCK);
+      const result = await f.wallet.getEvmTransactionFromProvider(HASH, true);
+      expect(result.status).toBe('failed');
+      expect(!!result.partialFrame).toBe(included);
+      expect(
+        f.methods.filter((m) => m === 'eth_getTransactionReceipt')
+      ).toHaveLength(1);
+    } finally {
+      f.provider.destroy();
+    }
+  }
+);
+
+test.each([
+  ['https://rpc-zk.syscoin.org', HASH, true],
+  ['https://rpc-zk.syscoin.org', BLOCK, false],
+  ['https://legacy.invalid', HASH, false],
+] as const)(
+  'reports a Frame fee only for the registered endpoint and canonical index (%s, %s)',
+  async (url, canonicalHash, expected) => {
+    const f = frameFixture(5757, url, {
+      gasUsed: '0x4',
+      effectiveGasPrice: '0x2',
+      payer: FROM,
+      frameFeePaid: '0x9',
+      frameFeeAsset: {
+        kind: 'prepaidZkSys',
+        tank: '0xb49943ea232624dd4aa63e18186076c6c99a68ef',
+      },
+    });
+    try {
+      f.hashes.push(canonicalHash);
+      const result = await f.wallet.getEvmTransactionFromProvider(HASH, true);
+      expect(result.reportedFrameFee).toEqual(
+        expected ? { units: '9', asset: 'zkSYS', payer: FROM } : undefined
+      );
+      expect(result.logs[0].index).toBe(13);
+      expect(f.methods).toEqual([
+        'eth_chainId',
+        'eth_getTransactionByHash',
+        'eth_getTransactionReceipt',
+        'eth_blockNumber',
+        'eth_getBlockByNumber',
+      ]);
+    } finally {
+      f.provider.destroy();
+    }
+  }
+);
 
 test.each([5757, 57057])(
   'Frame detail and block history on %i do not require ECDSA fields',

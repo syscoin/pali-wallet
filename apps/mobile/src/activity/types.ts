@@ -91,6 +91,7 @@ export type IndexedActivityTransaction = EvmDisplayTransaction &
     from: string;
     to: string | null;
     type?: number;
+    frameCandidateFor?: string;
     tokenRecipient?: string;
     tokenSender?: string;
     timestamp: number;

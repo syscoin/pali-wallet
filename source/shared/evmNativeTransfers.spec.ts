@@ -56,6 +56,9 @@ it.each([
     const api = 'https://explorer-zk.' + domain + '/api';
     const url = buildAccountHistoryUrl(api, owner, 'txlist', 2);
     expect(url.searchParams.get('frame_transfers')).toBe('1');
+    expect(url.searchParams.get('frame_candidates')).toBe(
+      chain === 5757 ? '1' : null
+    );
     expect(url.searchParams.get('page')).toBe('2');
     for (const action of ['tokentx', 'pendingtxlist'])
       expect(
@@ -351,3 +354,37 @@ it.each([5757, 57057])(
     }
   }
 );
+
+it('keeps an indexed failed Frame as a scoped lookup without crediting a payment', () => {
+  const row = {
+    ...frame,
+    isError: '1',
+    nativeTransfers: [],
+    nativeTransferCandidates: [transfer],
+  };
+  const tx = mapEvmAccountTransaction(row, 5757, owner);
+  expect(tx.frameCandidateFor).toBe(owner);
+  expect(tx.nativeTransferCandidates).toBeUndefined();
+  expect(tx.nativeTransfers).toEqual([]);
+  expect(getEvmHistoryDirection(tx, owner)).toBe('unknown');
+  expect(belongsToEvmHistoryAccount(tx, owner)).toBe(true);
+  expect(belongsToEvmHistoryAccount(tx, from)).toBe(false);
+  expect(belongsToEvmHistoryAccount(markEvmHistoryOrphaned(tx), owner)).toBe(
+    false
+  );
+  expect(
+    mapEvmAccountTransaction(row, 57057, owner).frameCandidateFor
+  ).toBeUndefined();
+  for (const overrides of [
+    { type: '2' },
+    { isError: '0' },
+    { blockHash: null },
+    { nativeTransferCandidates: [], frameCandidateFor: owner },
+    { nativeTransferCandidates: [{ ...transfer, to: outer }] },
+  ]) {
+    expect(
+      mapEvmAccountTransaction({ ...row, ...overrides }, 5757, owner)
+        .frameCandidateFor
+    ).toBeUndefined();
+  }
+});

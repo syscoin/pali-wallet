@@ -6,15 +6,15 @@ import { formatTokenUnits, parseErc20Text } from '../../shared/erc20';
 import { selectActiveAccountAssets } from 'state/vault/selectors';
 import { ellipsis } from 'utils/index';
 
-import type { EvmReceiptTokenTransfer } from '../../shared/evmHistory';
+import type { FrameTransfer } from '../../shared/evmHistory';
 
-type FrameTokens = {
+type FrameEvents = {
   account: string;
   chainId: number;
-  tokenTransfers: readonly EvmReceiptTokenTransfer[];
+  transfers: readonly FrameTransfer[];
 };
 
-const FrameTokenLogs = ({ account, chainId, tokenTransfers }: FrameTokens) => {
+const FrameTransferLogs = ({ account, chainId, transfers }: FrameEvents) => {
   const { t } = useTranslation();
   const assets = useSelector(selectActiveAccountAssets)?.ethereum || [];
   const tokens = new Map<string, (typeof assets)[number] | undefined>();
@@ -26,10 +26,13 @@ const FrameTokenLogs = ({ account, chainId, tokenTransfers }: FrameTokens) => {
   }
   return (
     <>
-      {tokenTransfers.map(({ contractAddress, from, logIndex, to, value }) => {
-        const asset = tokens.get(contractAddress);
+      {transfers.map(({ contractAddress, from, logIndex, to, value }) => {
+        const asset = contractAddress && tokens.get(contractAddress);
         let amount = t('assetTransfer.rawUnits') + ' · ' + value;
-        if (
+        if (!contractAddress) {
+          amount =
+            formatTokenUnits(value, 18) + (chainId === 5757 ? ' SYS' : ' TSYS');
+        } else if (
           asset &&
           !asset.isNft &&
           (!asset.tokenStandard || asset.tokenStandard === 'ERC-20')
@@ -62,9 +65,11 @@ const FrameTokenLogs = ({ account, chainId, tokenTransfers }: FrameTokens) => {
             <p className="font-semibold">
               {direction} · <bdi>{amount}</bdi>
             </p>
-            <p>
-              {t('assetTransfer.contract')}: {contractAddress}
-            </p>
+            {contractAddress && (
+              <p>
+                {t('assetTransfer.contract')}: {contractAddress}
+              </p>
+            )}
             <p>
               {t('send.from')}: {from}
             </p>
@@ -80,7 +85,7 @@ const FrameTokenLogs = ({ account, chainId, tokenTransfers }: FrameTokens) => {
 
 interface ITransactionEventLogsProps {
   className?: string;
-  frame?: FrameTokens;
+  frame?: FrameEvents;
   logs: any[];
 }
 
@@ -101,7 +106,7 @@ export const TransactionEventLogs: React.FC<ITransactionEventLogsProps> = ({
     : [];
 
   const presented =
-    frame && new Set(frame.tokenTransfers.map((event) => event.logIndex));
+    frame && new Set(frame.transfers.map((event) => event.logIndex));
   if (validLogs.length === 0) {
     return null;
   }
@@ -112,7 +117,7 @@ export const TransactionEventLogs: React.FC<ITransactionEventLogsProps> = ({
         {t('transactions.eventLogs')} ({validLogs.length})
       </p>
       <div className="max-h-40 overflow-y-auto">
-        {frame && <FrameTokenLogs {...frame} />}
+        {frame && <FrameTransferLogs {...frame} />}
         {validLogs.map((log: any, index: number) =>
           presented?.has(Number(log.index ?? log.logIndex)) ? null : (
             <div key={index} className="mb-2 p-2 bg-bkg-2 rounded text-xs">

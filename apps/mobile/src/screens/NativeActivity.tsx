@@ -73,7 +73,7 @@ const currentObservation = (row: ActivityRow) =>
     row.observation?.status === 'pending')
     ? row.observation
     : undefined;
-const statusTag = (row: ActivityRow) => {
+const statusTag = (row: ActivityRow): keyof typeof statusLabels => {
   if (row.authorizationOnly) {
     if (row.checking) return 'checking';
     if (row.unavailable) return 'authorizationUnavailable';
@@ -152,7 +152,15 @@ const statusLabels = {
   authorizationUnavailable: () => t('transactions.smartAuthorizations.statusUnavailable'),
   noTransactionRecorded: () => t('transactions.smartAuthorizations.noTransactionRecorded'),
 };
-const status = (row: ActivityRow) => statusLabels[statusTag(row)]();
+const status = (row: ActivityRow, tag = statusTag(row)) =>
+  tag === 'reverted' && currentObservation(row)?.partialFrame
+    ? t('send.partiallyReverted')
+    : statusLabels[tag]();
+// The outer value and explorer hints cannot identify which calls survived.
+function displayRow(row: ActivityRow): ActivityRow {
+  if (!row.observation?.partialFrame) return row;
+  return { ...row, observation: currentObservation(row), indexed: undefined, indexedStatus: undefined, display: undefined };
+}
 function amount(row: ActivityRow, symbol: string): string {
   if (row.authorizationOnly) return t('transactions.smartAuthorizations.signedOperation');
   if (row.local?.collectibleTransfer) return t('mobile.activityViews.nativeActivity.collectibleTransfer');
@@ -183,12 +191,14 @@ function amount(row: ActivityRow, symbol: string): string {
       tokens > 0 && t('mobile.activityViews.nativeActivity.tokenTransferEvents', { count: tokens }),
     ].filter(Boolean).join(' + ');
   }
+  if (row.observation.partialFrame) return t('mobile.activityViews.nativeActivity.networkActivity');
   return `${formatBaseUnits(row.observation.valueUnits, 18)} ${symbol}`;
 }
 const rowMonetaryAmount = (row: ActivityRow) => {
   if (row.local?.collectibleTransfer || row.local?.contractInteraction && row.local.amountUnits === '0') return false;
   if (row.display) return !row.display.amountUnavailable && !row.display.hasUnknownDecimals;
-  return !row.indexed && (!!row.local || !!row.observation && (row.observation.events.length === 0 || !!singleNativeTransfer(row)));
+  return !row.indexed && (!!row.local || !!row.observation &&
+    ((!row.observation.partialFrame && row.observation.events.length === 0) || !!singleNativeTransfer(row)));
 };
 function movementLabel(row: ActivityRow, flow: ReturnType<typeof direction>): string {
   if (flow === 'sent') return t('send.sent');
@@ -200,13 +210,14 @@ function movementLabel(row: ActivityRow, flow: ReturnType<typeof direction>): st
 }
 const rowDate = (row: ActivityRow) => activityDate(activityRowTimestamp(row) || undefined);
 /** Shared list presentation for concrete-network and account-wide Activity. */
-export function nativeActivityRowPresentation(row: ActivityRow, context: {
+export function nativeActivityRowPresentation(sourceRow: ActivityRow, context: {
   accountAddress: string; nativeSymbol: string; networkName: string; hideBalances: boolean;
 }) {
+  const row = displayRow(sourceRow);
   const flow = direction(row, context.accountAddress);
   const fullAmount = amount(row, context.nativeSymbol);
   const tag = statusTag(row);
-  const numeric = !!rowMonetaryAmount(row), state = statusLabels[tag]();
+  const numeric = !!rowMonetaryAmount(row), state = status(row, tag);
   const date = rowDate(row);
   const tokenSide = frameTokenSide(row, context.accountAddress, flow);
   const movement = tokenSide
@@ -223,19 +234,24 @@ export function nativeActivityRowPresentation(row: ActivityRow, context: {
       `${movement}. ${t('mobile.activityViews.nativeActivity.transactionLabel', { amount: context.hideBalances && numeric ? t('mobile.activityViews.nativeActivity.amountHidden') : fullAmount, status: state, date: date.label, time: date.time })}`,
   };
 }
-function fee(row: ActivityRow, symbol: string): string {
+function fee(row: ActivityRow, symbol: string): { amount: string; payer?: string } {
   try {
+    const observed = currentObservation(row);
+    if (observed?.block && observed.frameFee) {
+      const { units, asset, payer } = observed.frameFee;
+      return { amount: `${formatBaseUnits(units, 18)} ${asset}`, payer };
+    }
     const units = row.unavailable ? undefined : row.observation
       ? row.observation.block
         ? row.observation.feeUnits : undefined
       : row.retainedObservation?.status === 'mined'
         ? row.retainedObservation.feeUnits : undefined;
     if (units !== null && units !== undefined)
-      return `${formatBaseUnits(units, 18)} ${symbol}`;
+      return { amount: `${formatBaseUnits(units, 18)} ${symbol}` };
   } catch {
     // A malformed observation must not prevent navigation or hide other details.
   }
-  return t('mobile.activityViews.nativeActivity.actualFeeNotVerified');
+  return { amount: t('mobile.activityViews.nativeActivity.actualFeeNotVerified') };
 }
 
 function sender(row: ActivityRow, owner: string): string | null {
@@ -419,7 +435,8 @@ function NativeActivityContent({
   // Keep unclassified rows visible in this single-network fallback view.
   const rows = snapshot.rows.filter(row => matchesActivityView(row, owner, snapshot.view, 'include'));
   const findRow = (predicate: (row: ActivityRow) => boolean) => snapshot.rows.find(predicate);
-  const chosen = selected ? findActivityRow(snapshot.rows, selected) : undefined;
+  const selectedRow = selected ? findActivityRow(snapshot.rows, selected) : undefined;
+  const chosen = selectedRow && displayRow(selectedRow);
   const chosenKey = chosen && activityRowKey(chosen);
   const authorizationView = useRef({ key: chosenKey, abort: new AbortController() });
   const operation = chosen?.local?.smartAccount?.operations.length === 1
@@ -451,6 +468,8 @@ function NativeActivityContent({
   const collectible = chosen?.local?.collectibleTransfer;
   const indexedCollectible = !collectible && chosen?.display?.isNft ? chosen.display : undefined;
   const chosenObservation = chosen ? currentObservation(chosen) : undefined;
+  const chosenFee = chosen && fee(chosen, snapshot.nativeSymbol ?? 'ETH');
+  const feePayer = chosenFee?.payer ?? chosen?.local?.smartAccount?.payer;
   const replacement = findRow((row) => row.local?.originalHash === chosen?.hash &&
     (row.local?.operation === 'cancel' || row.local?.operation === 'speed-up'));
   const original = chosen?.local?.originalHash && findRow((row) => !row.authorizationOnly && row.hash === chosen.local!.originalHash);
@@ -807,7 +826,7 @@ function NativeActivityContent({
             )}
         </ScrollView>
       )}
-      {chosen && !chosen.authorizationOnly && (
+      {chosen && chosenFee && !chosen.authorizationOnly && (
         <ScrollView key={chosen.hash} contentContainerStyle={[s.content, s.detailContent]}>
           <TransactionDetailLayout
             asset={activityAssetIcon(chosen, snapshot.chainId, snapshot.registrationHash)} registrationHash={snapshot.registrationHash ?? undefined} assetSymbol={chosen.display?.displaySymbol ?? chosen.local?.token?.symbol}
@@ -826,13 +845,13 @@ function NativeActivityContent({
                 ...(sender(chosen, owner) ? { onPress: () => setCopyAddress(sender(chosen, owner)) } : {}) },
               { label: t('send.to'), value: recipientLabel,
                 actionLabel: t('mobile.activityViews.nativeActivity.copyRecipientAddress'), ...(chosenRecipient ? { onPress: () => setCopyAddress(chosenRecipient) } : {}) },
-              { label: t('send.networkFee'), value: fee(chosen, snapshot.nativeSymbol ?? 'ETH') },
+              { label: t('send.networkFee'), value: chosenFee.amount },
               ...(chosen.display?.nftTransfers?.map(item => ({
                 label: `${chosen.display!.displaySymbol} #${item.tokenId}`,
                 value: hideBalances ? HIDDEN_BALANCE : item.quantity,
               })) ?? []),
-              ...(chosen.local?.smartAccount ? [{ label: t('transactions.feePayer'), value: chosen.local.smartAccount.payer,
-                actionLabel: t('transactions.copyAddress'), onPress: () => setCopyAddress(chosen.local!.smartAccount!.payer) }] : []),
+              ...(feePayer ? [{ label: t('transactions.feePayer'), value: feePayer,
+                actionLabel: t('transactions.copyAddress'), onPress: () => setCopyAddress(feePayer) }] : []),
               { label: t('send.transactionId'), value: chosen.hash },
             ]}
             {...(snapshot.explorerUrl ? { onExplorer: () => { void Linking.openURL(`${snapshot.explorerUrl!.replace(/\/$/, '')}/tx/${chosen.hash}`).catch(() => setFeedback({ message: t('mobile.activityViews.nativeActivity.couldNotOpenTheExplorer'), failed: true })); } } : {})}
@@ -871,7 +890,11 @@ function NativeActivityContent({
               </>
             )}
             <Text style={s.label}>{t('send.networkFee')}</Text>
-            <Text>{fee(chosen, snapshot.nativeSymbol ?? 'ETH')}</Text>
+            <Text>{chosenFee.amount}</Text>
+            {chosenFee.payer && <>
+              <Text style={s.label}>{t('transactions.feePayer')}</Text>
+              <Text selectable style={s.full}>{chosenFee.payer}</Text>
+            </>}
             {chosenBlock !== undefined && (
               <>
                 <Text style={s.label}>{t('send.block')}</Text>

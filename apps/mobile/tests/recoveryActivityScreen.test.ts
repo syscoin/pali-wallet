@@ -12,6 +12,7 @@ import { compactActivityAmountLabel } from '../src/activity/activityAmountLabel.
 import { createActivityScope, DEFAULT_ACTIVITY_VIEW } from '../src/activity/types.ts';
 import { activityRowKey, activityRowTimestamp, findActivityRow, NativeActivity, type ActivityReceiptPort, type NativeActivityRuntime } from '../src/activity/nativeActivity.ts';
 import { ActivityExplorerReader } from '../src/activity/explorerReader.ts';
+import type { ActivityTransactionObservation } from '../src/activity/receiptReader.ts';
 import { activityAssetIcon } from '../src/activity/assetIcon.ts';
 import { getEvmTransactionDisplayInfo, type EvmDisplayTokenMetadata } from '../../../source/shared/evmTransactionDisplay.ts';
 import * as evmHistory from '../../../source/shared/evmHistory.ts';
@@ -480,7 +481,8 @@ test('Activity waits for a ready scope and drops a late result after unmount', a
 });
 
 
-test('recipient-only Frame list uses explorer hints until the actual receipt replaces them', async () => {
+for (const partial of [false, true])
+test(`recipient-only Frame list replaces explorer hints and clears stale receipt effects (partial: ${partial})`, async () => {
   const to = '0x' + '22'.repeat(20), caller = '0x' + '33'.repeat(20), from = '0x' + '44'.repeat(20);
   const hint = { from: '0x' + '55'.repeat(20), to, value: '1000000000000000001', logIndex: '13' };
   const blockHash = '0x' + 'ab'.repeat(32);
@@ -494,8 +496,10 @@ test('recipient-only Frame list uses explorer hints until the actual receipt rep
       reads++;
       await gate;
       if (reads > 1) { await retryGate; return null; }
-      return { hash, from: caller, to: null, status: 'confirmed', valueUnits: '0', block: { number: '3', hash: blockHash },
-        timestamp: 1700000000000, nonce: '0', feeUnits: '21000', events: [
+      return { hash, from: caller, to: null, status: partial ? 'reverted' : 'confirmed', valueUnits: '0', block: { number: '3', hash: blockHash },
+        timestamp: 1700000000000, nonce: '0', feeUnits: null,
+        ...(partial && { partialFrame: true, frameFee: { payer: caller, asset: 'zkSYS' as const, units: '9' } }),
+        events: [
           { id: hash + ':13', logIndex: '13', contractAddress: null, from, to, amountUnits: '1250000000000000000' },
         ] };
     },
@@ -518,6 +522,14 @@ test('recipient-only Frame list uses explorer hints until the actual receipt rep
     release(); await settle();
     const result = detail();
     assert.equal(result.amount, '+1.25 SYS');
+    assert.equal(result.status, englishI18n.t(partial ? 'send.partiallyReverted' : 'send.confirmed'));
+    assert.equal(result.tone, partial ? 'failed' : 'confirmed');
+    if (partial) {
+      assert(result.rows.some((r: { value: string }) => r.value === '0.000000000000000009 zkSYS'));
+      assert(result.rows.some((r: { value: string }) => r.value === caller));
+      const item = tree().find(n => n.type === 'FlatList')!.props.renderItem({ item: controller.getSnapshot().rows[0], index: 0 });
+      assert(item.props.label.includes(englishI18n.t('send.partiallyReverted')));
+    }
     assert(result.rows.some((r: { value: string }) => r.value === from));
     assert(!result.rows.some((r: { value: string }) => r.value === hint.from));
     assert.equal(reads, 1);
@@ -532,9 +544,90 @@ test('recipient-only Frame list uses explorer hints until the actual receipt rep
     assert.equal(retry?.unavailable, true);
     assert.equal(retry?.indexedStatus, undefined);
     assert.equal(retry?.display, undefined);
+    assert.notEqual(detail().amount, '+1.25 SYS');
+    assert.notEqual(detail().status, englishI18n.t('send.partiallyReverted'));
+    assert(!detail().rows.some((r: { value: string }) => r.value === '0.000000000000000009 zkSYS'));
     assert.equal(reads, 2);
     assert.equal(requests.length, pages);
   } finally { release(); finish(); f.dispose(); }
+});
+
+test('failed Frame hints are inspectable without payment claims until this exact placement verifies', async () => {
+  const owner = '0x' + '22'.repeat(20), payer = '0x' + '33'.repeat(20), from = '0x' + '44'.repeat(20);
+  const blockHash = '0x' + 'ab'.repeat(32);
+  const body = { hash, blockHash, from: payer, to: '', type: '6', value: '0', blockNumber: '3', confirmations: '4',
+    timeStamp: '1700000000', isError: '1', txreceipt_status: '0',
+    nativeTransferCandidates: [{ from: owner, to: payer, value: '9000000000000000000', logIndex: '13' }] };
+  const credit = { id: hash + ':2', logIndex: '2', from, to: owner, amountUnits: '1250000000000000000', contractAddress: null };
+  const receipt: ActivityTransactionObservation = { hash, from: payer, to: null, status: 'reverted', partialFrame: true,
+    transactionIndex: 0, block: { number: '3', hash: blockHash }, timestamp: 1700000000000, nonce: '0', valueUnits: '0',
+    feeUnits: null, frameFee: { payer, asset: 'zkSYS', units: '9' }, events: [credit] };
+  let reads = 0, result: ActivityTransactionObservation | null = receipt;
+  const { controller, requests } = await indexedHistory(body, undefined, [], 'zksys', {
+    async read() { reads++; return result; },
+  });
+  const f = fixture(undefined, false, { controller, externallyConnected: true });
+  try {
+    const row = () => controller.getSnapshot().rows[0]!;
+    const tree = () => all(f.render());
+    const preview = () => tree().find(node => node.type === 'FlatList')!.props.renderItem({ item: row(), index: 0 }).props;
+    const detail = () => tree().find(node => node.type === 'TransactionDetailLayout')!.props;
+    assert.equal(row().hash, hash);
+    assert.equal(row().display, undefined);
+    assert.equal(activityRowDirection(row(), owner), 'unknown');
+    assert.equal(preview().amount, '');
+    assert.doesNotMatch(preview().label, /Sent|Received|9 SYS/);
+    assert.equal(reads, 0);
+    assert.deepEqual(requests.map(url => new URL(url).searchParams)
+      .filter(q => q.get('frame_candidates') === '1' && q.get('frame_transfers') === '1')
+      .map(q => q.get('action')), ['txlist']);
+    preview().onPress(); await settle();
+    assert.equal(reads, 1);
+    assert.equal(detail().amount, '+1.25 SYS');
+    assert.equal(detail().direction, 'Received');
+    assert.equal(detail().status, englishI18n.t('send.partiallyReverted'));
+    assert(detail().rows.some((r: { value: string }) => r.value === payer));
+    for (result of [null, { ...receipt, block: { number: '3', hash: '0x' + 'cd'.repeat(32) } },
+      { ...receipt, block: { number: '4', hash: blockHash } }, { ...receipt, transactionIndex: undefined },
+      { ...receipt, partialFrame: false }, { ...receipt, events: [{ ...credit, to: payer }] }]) {
+      controller.inspect(hash); await settle();
+      assert.equal(row().unavailable, true);
+      assert.equal(preview().amount, '');
+      assert.equal(activityRowDirection(row(), owner), 'unknown');
+      assert.doesNotMatch(detail().amount, /SYS/);
+      assert(!detail().rows.some((r: { value: string }) => r.value === payer));
+    }
+  } finally { f.dispose(); }
+});
+
+test('a checked partial receipt supersedes a token-only hint through a failed retry', async () => {
+  const owner = '0x' + '22'.repeat(20), payer = '0x' + '33'.repeat(20), contractAddress = '0x' + '55'.repeat(20);
+  const blockHash = '0x' + 'ab'.repeat(32);
+  const token = { hash, blockHash, from: owner, to: payer, blockNumber: '3', timeStamp: '1700000000',
+    value: '1234', tokenSymbol: 'ABC', tokenDecimal: '2', contractAddress };
+  let reads = 0;
+  const { controller } = await indexedHistory(null, token, [], 'zksys', {
+    async read() {
+      if (++reads > 1) return null;
+      return { hash, from: payer, to: null, status: 'reverted', partialFrame: true, transactionIndex: 0,
+        block: { number: '3', hash: blockHash }, timestamp: 1700000000000, nonce: '0', valueUnits: '0', feeUnits: null,
+        events: [{ id: hash + ':1', logIndex: '1', from: payer, to: owner, amountUnits: '77', contractAddress }] };
+    },
+  });
+  const f = fixture(undefined, false, { controller, externallyConnected: true });
+  try {
+    const row = () => controller.getSnapshot().rows[0]!;
+    const preview = () => all(f.render()).find(n => n.type === 'FlatList')!.props.renderItem({ item: row(), index: 0 }).props;
+    assert.equal(preview().amount, '-12.34 ABC');
+    assert.equal(reads, 0);
+    preview().onPress(); await settle();
+    assert.equal(activityRowDirection(row(), owner), 'received');
+    assert(preview().label.includes(englishI18n.t('send.partiallyReverted')));
+    assert.doesNotMatch(preview().label, /12\.34/);
+    controller.inspect(hash); await settle();
+    assert.equal(preview().amount, '');
+    assert.equal(activityRowDirection(row(), owner), 'unknown');
+  } finally { f.dispose(); }
 });
 
 test('a moved Frame receipt replaces an indexed token debit and labels mixed directions neutrally', async () => {
@@ -598,6 +691,38 @@ test('Activity shows a native Frame payment once with its own endpoints, symbol 
       tree.find(node => node.type === 'Button' && node.props.title === 'Details')!.props.onPress();
       const expanded = all(f.render()).flatMap(node => node.children).filter(c => typeof c === 'string');
       assert(!expanded.some(c => /ERC20|Raw token|Log 3/.test(c)));
+    } finally { f.dispose(); }
+  }
+});
+
+test('Frame details separate the actual payer and fee asset from an incoming transfer', async () => {
+  const to = '0x' + '22'.repeat(20), from = '0x' + '44'.repeat(20), payer = '0x' + '33'.repeat(20);
+  const event = { id: hash + ':0', logIndex: '0', contractAddress: null, from, to, amountUnits: '1250000000000000000' };
+  for (const asset of ['zkSYS', 'SYS']) {
+    const f = fixture();
+    const row = { hash, checking: false, unavailable: false, observation: { status: 'confirmed', timestamp: 1700000000000,
+      from: payer, to: null, valueUnits: '0', block: { hash, number: '2' }, transactionIndex: 0, nonce: '1',
+      feeUnits: null, frameFee: { units: '425544000', asset, payer }, events: [event] } };
+    try {
+      f.state({ nativeSymbol: 'SYS', chainId: '5757', rows: [row] });
+      f.privacy(true);
+      const item = all(f.render()).find(n => n.type === 'FlatList')!.props.renderItem({ item: row, index: 0 }).props;
+      assert.equal(item.amount, '••••');
+      assert.doesNotMatch(item.label, /425544|1\.25/);
+      item.onPress(); await settle();
+      const tree = all(f.render());
+      const detail = tree.find(n => n.type === 'TransactionDetailLayout')!.props;
+      const amount = '0.000000000425544 ' + asset;
+      assert.equal(detail.amount, '+1.25 SYS');
+      assert.equal(detail.rows.find((r: { label: string }) => r.label === englishI18n.t('send.networkFee')).value, amount);
+      assert.equal(detail.rows.find((r: { label: string }) => r.label === englishI18n.t('transactions.feePayer')).value, payer);
+      tree.find(n => n.type === 'Button' && n.props.title === 'Details')!.props.onPress();
+      const expanded = all(f.render()).flatMap(n => n.children);
+      assert(expanded.includes(amount) && expanded.includes(payer));
+      f.rows([{ ...row, unavailable: true }]);
+      const stale = all(f.render()).find(n => n.type === 'TransactionDetailLayout')!.props;
+      assert(stale.rows.some((r: { value: string }) => r.value === englishI18n.t('mobile.activityViews.nativeActivity.actualFeeNotVerified')));
+      assert(!stale.rows.some((r: { label: string }) => r.label === englishI18n.t('transactions.feePayer')));
     } finally { f.dispose(); }
   }
 });

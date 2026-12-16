@@ -81,6 +81,7 @@ import {
   replacementHash,
   ReplacementWinner,
 } from './replacementWinner';
+import type { ReportedFrameFee } from '../../../../../../shared/evmTransactionObservation';
 
 type LiveObservation = { summary?: string; token: object };
 type DetailsRead = {
@@ -447,27 +448,47 @@ export const EvmTransactionDetailsEnhanced = ({
         Number(enhancedDetails.blockNumber) ===
           Number(mergedTransaction.blockNumber);
       const account = currentAccount?.address?.toLowerCase() || '';
+      const current =
+        placed && detailsRead?.observationAtRead === observation.token;
+      const partialFrame =
+        current &&
+        enhancedDetails.partialFrame === true &&
+        enhancedDetails.success === false;
       const { nativeTransfers, tokenTransfers } = getEvmFrameTransfers(
         mergedTransaction,
         account,
-        placed ? enhancedDetails.logs ?? [] : []
+        placed ? enhancedDetails.logs ?? [] : [],
+        partialFrame
       );
       const indexed =
         mergedTransaction.nativeTransfers?.length ||
+        mergedTransaction.frameCandidateFor === account ||
         Boolean(mergedTransaction.tokenTransfer) ||
         mergedTransaction.historySource ===
           EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTokenTransfer;
+      // An earlier frame can complete even when the whole transaction failed.
+      // Show its individual movements without attributing an outer amount.
+      const transfers = partialFrame
+        ? [...nativeTransfers, ...tokenTransfers].sort(
+            (a, b) => a.logIndex - b.logIndex
+          )
+        : nativeTransfers.length || indexed
+        ? tokenTransfers
+        : [];
       return {
+        partialFrame,
         transaction:
-          indexed && !nativeTransfers.length
+          partialFrame || (indexed && !nativeTransfers.length)
             ? undefined
             : { ...mergedTransaction, nativeTransfers },
         isOperation: false,
         frame: true,
-        frameTokens:
-          (nativeTransfers.length || indexed) && tokenTransfers.length
-            ? { account, chainId, tokenTransfers }
-            : undefined,
+        reportedFrameFee: current
+          ? enhancedDetails.reportedFrameFee
+          : undefined,
+        frameEvents: transfers.length
+          ? { account, chainId, transfers }
+          : undefined,
       };
     }
     if (!hasHandleOpsInput(mergedTransaction)) {
@@ -570,6 +591,8 @@ export const EvmTransactionDetailsEnhanced = ({
   }, [
     mergedTransaction,
     detailsRead?.fromProvider,
+    detailsRead?.observationAtRead,
+    observation.token,
     matchingTx,
     enhancedDetails,
     currentAccount?.address,
@@ -1123,6 +1146,21 @@ export const EvmTransactionDetailsEnhanced = ({
       (a, b) => labelsToUse.indexOf(a.label) - labelsToUse.indexOf(b.label)
     );
 
+  const fee: ReportedFrameFee | undefined = displayContext.reportedFrameFee;
+  if (fee)
+    formattedTransactionDetails.push(
+      {
+        label: 'Fees',
+        value: `${formatUnits(fee.units, 18)} ${fee.asset}`,
+        showFullValue: true,
+      },
+      {
+        label: t('transactions.feePayer'),
+        value: fee.payer,
+        showFullValue: true,
+      }
+    );
+
   if (transactionDisplayInfo?.actualSender) {
     if (
       transactionDisplayInfo.actualSender.toLowerCase() !==
@@ -1313,6 +1351,8 @@ export const EvmTransactionDetailsEnhanced = ({
             {t(
               unknownExecution
                 ? 'notifications.activityUnknown'
+                : displayContext.partialFrame && settlement === 'failed'
+                ? 'send.partiallyReverted'
                 : settlement === 'pending' &&
                   !enhancedDetails &&
                   (transactionTx as any)?.historySource ===
@@ -1340,7 +1380,7 @@ export const EvmTransactionDetailsEnhanced = ({
 
       {/* Display event logs */}
       <TransactionEventLogs
-        frame={displayContext.frameTokens}
+        frame={displayContext.frameEvents}
         logs={
           Array.isArray(mergedTransaction?.logs) ? mergedTransaction.logs : []
         }

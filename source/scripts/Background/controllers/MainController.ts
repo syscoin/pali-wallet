@@ -37,6 +37,7 @@ import {
   getErc55Abi,
   isValidSYSAddress,
 } from '@sidhujag/sysweb3-utils';
+import { Network } from 'ethers/providers';
 import { Transaction } from 'ethers/transaction';
 import isEmpty from 'lodash/isEmpty';
 import isEqual from 'lodash/isEqual';
@@ -105,6 +106,7 @@ import {
   markEvmSmartOutcome,
   needsVisibleEvmPlacementCheck,
 } from '../../../shared/evmHistory';
+import { findRegisteredEvmNetwork } from '../../../shared/evmNetworks';
 import {
   readFreshEvmState,
   verifyEvmCanonicalBlock,
@@ -117,6 +119,8 @@ import {
   observeEvmTransaction,
   readEvmRpcHash,
   readEvmRpcQuantity,
+  hasSurvivingFrameLogs,
+  readReportedFrameFee,
 } from '../../../shared/evmTransactionObservation';
 import { getEvmTransferCost } from '../../../shared/evmTransferCost';
 import {
@@ -16290,8 +16294,37 @@ class MainController {
       }
 
       let receipt = null;
+      let rawFrameReceipt;
       try {
-        receipt = await provider.getTransactionReceipt(hash);
+        if (
+          reportUnavailable === true &&
+          tx.type === 6 &&
+          provider._getConnection().url === url &&
+          findRegisteredEvmNetwork({
+            id: Number(chainId) === 5757 ? 'zksys' : 'zksys-testnet',
+            chainId: String(chainId),
+            rpcUrl: url,
+          })
+        ) {
+          // Ethers drops Frame settlement fields. Normalize the same response
+          // so status and log indices retain their usual provider semantics.
+          rawFrameReceipt = await provider.send('eth_getTransactionReceipt', [
+            hash,
+          ]);
+          if (rawFrameReceipt)
+            receipt = provider._wrapTransactionReceipt(
+              {
+                ...rawFrameReceipt,
+                effectiveGasPrice:
+                  rawFrameReceipt.effectiveGasPrice ??
+                  rawFrameReceipt.gasPrice ??
+                  tx.gasPrice?.toString(),
+              },
+              Network.from(chainId)
+            );
+        } else {
+          receipt = await provider.getTransactionReceipt(hash);
+        }
       } catch (error) {
         if (reportUnavailable === true) throw error;
         console.log(
@@ -16365,6 +16398,15 @@ class MainController {
           tx.signature.legacyChainId !== BigInt(chainId))
       )
         throw new Error('History transaction network changed');
+      const placedFrame =
+        rawFrameReceipt &&
+        receipt?.index === tx.index &&
+        block?.transactions?.[tx.index]?.toLowerCase() === hash.toLowerCase();
+      const reportedFrameFee =
+        placedFrame &&
+        readReportedFrameFee(rawFrameReceipt, tx, String(chainId), url);
+      const partialFrame =
+        placedFrame && hasSurvivingFrameLogs(rawFrameReceipt);
       // Return transaction in the same format as API (normalize for Enhanced component)
       return {
         hash: tx.hash,
@@ -16387,6 +16429,8 @@ class MainController {
         gasLimit: this.convertHexValue(tx.gasLimit), // Enhanced component expects gasLimit
         nonce: this.convertHexValue(tx.nonce, 'number'),
         gasUsed: receipt ? this.convertHexValue(receipt.gasUsed) : null,
+        ...(reportedFrameFee && { reportedFrameFee }),
+        ...(partialFrame && { partialFrame }),
         // Use effectiveGasPrice from receipt if available (more accurate for EIP-1559)
         effectiveGasPrice: receipt
           ? this.convertHexValue(receipt.effectiveGasPrice ?? receipt.gasPrice)

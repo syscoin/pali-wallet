@@ -1,0 +1,106 @@
+import { guardianDeployment } from '../wallet/guardianDeployment.mjs';
+
+import {
+  hasSurvivingFrameLogs,
+  readEvmReceiptFeeUnits,
+  readReportedFrameFee,
+} from './evmTransactionObservation';
+
+const from = '0x' + '11'.repeat(20);
+const hash = '0x' + 'aa'.repeat(32);
+const tx = { from, hash, index: 0, maxTotalFee: '9' };
+const url = 'https://rpc-zk.syscoin.org';
+const raw = {
+  transactionHash: hash,
+  transactionIndex: '0x0',
+  type: '0x6',
+  payer: from,
+  from,
+  frameFeeAsset: {
+    kind: 'prepaidZkSys',
+    tank: guardianDeployment.gasTank.address,
+  },
+  frameFeePaid: '0x9',
+  gasUsed: '0x4',
+  effectiveGasPrice: '0x2',
+};
+const fee = (changes: Record<string, unknown>) =>
+  readReportedFrameFee({ ...raw, ...changes }, tx, '5757', url);
+
+it('keeps the receipt amount despite integer rounding and separates native and prepaid assets', () => {
+  expect(fee({})).toEqual({ units: '9', asset: 'zkSYS', payer: from });
+  expect(
+    fee({ type: undefined, frameFeeAsset: { kind: 'nativeSys' } })
+  ).toEqual({ units: '9', asset: 'SYS', payer: from });
+  expect(readEvmReceiptFeeUnits(raw, '5757')).toBeNull();
+});
+it('reports no fee for a different endpoint, network, position or charge', () => {
+  expect(
+    readReportedFrameFee(raw, tx, '5757', 'https://rpc.invalid')
+  ).toBeUndefined();
+  expect(readReportedFrameFee(raw, tx, '57057', url)).toBeUndefined();
+  expect(
+    readReportedFrameFee(raw, { ...tx, index: NaN }, '5757', url)
+  ).toBeUndefined();
+  for (const value of [
+    { type: '0x2' },
+    { from: '0x' + '55'.repeat(20) },
+    { payer: undefined },
+    { transactionHash: '0x' + '12'.repeat(32) },
+    { transactionIndex: '0x1' },
+    { frameFeePaid: undefined },
+    { frameFeePaid: '0xa' },
+    { frameFeePaid: '0x09' },
+    { effectiveGasPrice: '0x3' },
+    { gasUsed: '0x0' },
+    { frameFeeAsset: null },
+    { frameFeeAsset: { kind: 'nativeSys', tank: from } },
+    { frameFeeAsset: { kind: 'prepaidZkSys', tank: from } },
+  ])
+    expect(fee(value)).toBeUndefined();
+});
+
+it('requires the exact ordered logs of successful frames within a failed transaction', () => {
+  const where = {
+    transactionHash: hash,
+    transactionIndex: '0x0',
+    blockNumber: '0x2',
+    blockHash: hash,
+  };
+  const log = {
+    ...where,
+    address: from,
+    topics: [hash],
+    data: '0x',
+    logIndex: '0x1',
+  };
+  const second = { ...log, logIndex: '0x2' };
+  const ok = { status: '0x1', logs: [log, second] };
+  const failed = { status: '0x0', logs: [] };
+  const skipped = { status: '0x2', logs: [] };
+  const mixed = {
+    ...where,
+    type: '0x6',
+    status: '0x0',
+    logs: [log, second],
+    frameReceipts: [ok, failed, skipped],
+  };
+  expect(hasSurvivingFrameLogs(mixed)).toBe(true);
+  expect(hasSurvivingFrameLogs({ ...mixed, type: undefined })).toBe(true);
+  for (const changes of [
+    { status: '0x1' },
+    { type: '0x2' },
+    { frameReceipts: [ok] },
+    { frameReceipts: undefined },
+    { frameReceipts: [failed, { ...ok, status: '0x0' }] },
+    { frameReceipts: [{ ...ok, status: '0x2' }] },
+    { logs: [second, log] },
+    { logs: [log] },
+    { logs: [log, second, log] },
+    { logs: [log, { ...second, data: '0x12' }] },
+    { logs: [log, { ...second, topics: [] }] },
+    { logs: [{ ...log, removed: true }, second] },
+    { transactionIndex: '0x1' },
+  ])
+    expect(hasSurvivingFrameLogs({ ...mixed, ...changes })).toBe(false);
+});

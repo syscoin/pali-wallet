@@ -1,5 +1,7 @@
 import { getAddress } from 'ethers/address';
 
+import { findRegisteredEvmNetwork } from './evmNetworks.ts';
+
 export type EvmObservationRequest = Readonly<{
   chainId: string;
   from: string;
@@ -60,6 +62,129 @@ const object = (value: unknown): Record<string, unknown> =>
     : invalid();
 
 const hasValue = (value: unknown) => value !== null && value !== undefined;
+
+// A failed Frame envelope can retain logs from successful frames. Accept only
+// their ordered projection, after the caller has identified a zkSYS Frame.
+export function hasSurvivingFrameLogs(value: unknown): boolean {
+  try {
+    const receipt = object(value);
+    const { logs, frameReceipts } = receipt;
+    if (
+      receipt.status !== '0x0' ||
+      (hasValue(receipt.type) && receipt.type !== '0x6') ||
+      !Array.isArray(logs) ||
+      !logs.length ||
+      logs.length > 512 ||
+      !Array.isArray(frameReceipts) ||
+      frameReceipts.length > 64
+    )
+      return false;
+    let cursor = 0;
+    let failed = false;
+    for (const entry of frameReceipts) {
+      const frame = object(entry);
+      if (!Array.isArray(frame.logs)) return false;
+      if (frame.status !== '0x1') {
+        if (
+          (frame.status !== '0x0' && frame.status !== '0x2') ||
+          frame.logs.length
+        )
+          return false;
+        failed = true;
+        continue;
+      }
+      for (const item of frame.logs) {
+        const nested = object(item);
+        const flat = object(logs[cursor++]);
+        if (
+          flat.removed ||
+          nested.removed ||
+          flat.transactionHash !== receipt.transactionHash ||
+          flat.transactionIndex !== receipt.transactionIndex ||
+          flat.blockHash !== receipt.blockHash ||
+          flat.blockNumber !== receipt.blockNumber ||
+          ![
+            'transactionHash',
+            'transactionIndex',
+            'blockHash',
+            'blockNumber',
+            'logIndex',
+            'address',
+            'data',
+          ].every(
+            (key) => flat[key] !== undefined && flat[key] === nested[key]
+          ) ||
+          !Array.isArray(flat.topics) ||
+          flat.topics.length > 4 ||
+          !Array.isArray(nested.topics) ||
+          flat.topics.length !== nested.topics.length ||
+          !flat.topics.every(
+            (topic, i) => topic === (nested.topics as unknown[])[i]
+          )
+        )
+          return false;
+      }
+    }
+    return failed && cursor === logs.length;
+  } catch {
+    return false;
+  }
+}
+
+export type ReportedFrameFee = Readonly<{
+  asset: 'SYS' | 'zkSYS';
+  payer: string;
+  units: string;
+}>;
+
+// Display only, after the caller matches a type-6 body to its canonical block.
+// The receipt reports the payer and asset. Guardian separately verifies code.
+export function readReportedFrameFee(
+  value: unknown,
+  tx: { from: string; hash: string; index: number; maxTotalFee: string },
+  chainId: string,
+  rpcUrl: string
+): ReportedFrameFee | undefined {
+  if (
+    !Number.isSafeInteger(tx.index) ||
+    tx.index < 0 ||
+    !findRegisteredEvmNetwork({ id: 'zksys', chainId, rpcUrl })
+  )
+    return;
+  try {
+    const receipt = object(value);
+    const payer = getAddress(receipt.payer as string);
+    const paid = quantity(receipt.frameFeePaid);
+    const gas = quantity(receipt.gasUsed);
+    if (
+      (hasValue(receipt.type) && quantity(receipt.type) !== BigInt(6)) ||
+      hash(receipt.transactionHash) !== hash(tx.hash) ||
+      quantity(receipt.transactionIndex) !== BigInt(tx.index) ||
+      payer !== getAddress(tx.from) ||
+      payer !== getAddress(receipt.from as string) ||
+      !/^(0|[1-9][0-9]{0,77})$/.test(tx.maxTotalFee) ||
+      paid > BigInt(tx.maxTotalFee) ||
+      gas === BigInt(0) ||
+      paid / gas !== quantity(receipt.effectiveGasPrice)
+    )
+      return;
+    const asset = object(receipt.frameFeeAsset);
+    const fields = Object.keys(asset).length;
+    const units = paid.toString();
+    if (asset.kind === 'nativeSys' && fields === 1)
+      return { units, asset: 'SYS', payer };
+    if (
+      asset.kind === 'prepaidZkSys' &&
+      fields === 2 &&
+      getAddress(asset.tank as string).toLowerCase() ===
+        '0xb49943ea232624dd4aa63e18186076c6c99a68ef'
+    )
+      return { units, asset: 'zkSYS', payer };
+  } catch {
+    // Historical or incomplete metadata must not hide the payment itself.
+    return;
+  }
+}
 
 /** Optional receipt display fields; present values must fit the native unit domain. */
 export function readEvmReceiptFeeUnits(

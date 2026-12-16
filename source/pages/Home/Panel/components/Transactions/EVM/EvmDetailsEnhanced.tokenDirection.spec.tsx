@@ -718,6 +718,8 @@ it.each([
   'outgoing',
   'mixed',
   'combined',
+  'partial',
+  'candidate',
   'token-only',
   'unknown',
   'empty',
@@ -747,7 +749,11 @@ it.each([
       apiUrl,
     });
     const tokenOnly = source === 'token-only';
-    const token = tokenOnly || source === 'combined' || source === 'unknown';
+    const token =
+      tokenOnly ||
+      source === 'combined' ||
+      source === 'partial' ||
+      source === 'unknown';
     const hash = id(source);
     const incoming = {
       from: OTHER,
@@ -781,10 +787,21 @@ it.each([
       value: '0',
       input: '0xdeadbeef',
     };
-    const wire = {
-      ...outer,
-      nativeTransfers: source === 'mixed' ? [incoming, outgoing] : [incoming],
-    };
+    const candidate = source === 'candidate';
+    const wire = candidate
+      ? {
+          ...outer,
+          isError: '1',
+          // eslint-disable-next-line camelcase -- Explorer wire field.
+          txreceipt_status: '0',
+          nativeTransfers: [],
+          nativeTransferCandidates: [{ ...incoming, value: '27' }],
+        }
+      : {
+          ...outer,
+          nativeTransfers:
+            source === 'mixed' ? [incoming, outgoing] : [incoming],
+        };
     const event = {
       ...mined,
       ...debit,
@@ -819,7 +836,12 @@ it.each([
     expect(page.error).toBeUndefined();
     mockRows = validateAndManageUserTransactions(page.transactions!) as any[];
     expect(mockRows).toHaveLength(1);
-    if (!tokenOnly)
+    if (candidate)
+      expect(mockRows[0]).toMatchObject({
+        nativeTransfers: [],
+        frameCandidateFor: OWNER.toLowerCase(),
+      });
+    else if (!tokenOnly)
       expect(mockRows[0]).toMatchObject({
         from: SPENDER,
         to: '',
@@ -883,9 +905,12 @@ it.each([
             // eslint-disable-next-line camelcase -- Provider wire field.
             txreceipt_status: null,
           };
+        case 'candidate':
+        case 'partial':
         case 'failed':
           return {
             ...detail,
+            partialFrame: source === 'partial' || candidate,
             status: 'failed',
             success: false,
             isError: '1',
@@ -905,14 +930,21 @@ it.each([
     });
     show();
     const amount = '1.000000000000000001 ' + symbol;
-    const list = await screen.findByText(
-      tokenOnly ? '12.34 ABC' : source === 'mixed' ? '? ' + symbol : amount
-    );
-    if (source !== 'mixed') {
-      expect(screen.getByText(tokenOnly ? 'Sent' : 'Received')).toBeTruthy();
-      expect(list.parentElement?.textContent).toContain(
-        tokenOnly ? '-12.34 ABC' : '+' + amount
+    if (candidate) {
+      await screen.findByText('transactions.seeDetails');
+      expect(screen.queryByText('Received')).toBeNull();
+      expect(screen.queryByText('Sent')).toBeNull();
+      expect(screen.queryByText(/ SYS$/)).toBeNull();
+    } else {
+      const list = await screen.findByText(
+        tokenOnly ? '12.34 ABC' : source === 'mixed' ? '? ' + symbol : amount
       );
+      if (source !== 'mixed') {
+        expect(screen.getByText(tokenOnly ? 'Sent' : 'Received')).toBeTruthy();
+        expect(list.parentElement?.textContent).toContain(
+          tokenOnly ? '-12.34 ABC' : '+' + amount
+        );
+      }
     }
     expect(read).not.toHaveBeenCalled();
     fireEvent.click(screen.getByLabelText('View details'));
@@ -934,7 +966,13 @@ it.each([
       await waitFor(() =>
         expect(screen.getByTestId('Gas Used').textContent).toBe('41,000')
       );
-      if (['empty', 'missing', 'reorg', 'mixed'].includes(source)) {
+      if (source === 'partial' || candidate) {
+        await header.findByText('send.partiallyReverted');
+        expect(header.queryByText('Confirmed')).toBeNull();
+        expect(header.queryByText(amount)).toBeNull();
+        const events = within(screen.getByTestId('receipt-events'));
+        expect(events.getAllByText(amount)).toHaveLength(1);
+      } else if (['empty', 'missing', 'reorg', 'mixed'].includes(source)) {
         if (source === 'mixed') await header.findByText('? ' + symbol);
         expect(header.queryByText(amount)).toBeNull();
         expect(header.queryByText('Received')).toBeNull();

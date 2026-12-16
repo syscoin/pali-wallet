@@ -143,6 +143,7 @@ const EvmTransactionItem = React.memo(
     t: any;
     tokenMeta?: any;
     tx: ITransactionInfoEvm & {
+      frameCandidateFor?: string;
       isCancel?: boolean;
       isReplaced?: boolean;
       isSpeedUp?: boolean;
@@ -539,26 +540,45 @@ const EvmTransactionItem = React.memo(
     }
 
     if (isFailed) {
+      const candidate =
+        currentAddress &&
+        tx.frameCandidateFor === currentAddress &&
+        isZkSysHistoryFrame(tx);
       return (
         <div
           data-transaction-hash={tx.hash}
           className="flex justify-between py-2 w-full border-b border-dashed border-bkg-deepBlue"
         >
           <div className="flex items-center">
-            {statusIcon}
+            {!candidate && statusIcon}
             <div className="flex min-w-0 flex-col items-start">
-              <div className="text-brand-gray200 text-xs font-normal line-through">
-                {transactionLabel}
-              </div>
-              <div className="text-warning-error text-xs">
-                {t('send.failed')}
-              </div>
+              {candidate ? (
+                <>
+                  <div className="text-white text-xs">
+                    {t('transactions.eventLogs')}
+                  </div>
+                  <div className="text-brand-gray200 text-xs">
+                    {t('transactions.seeDetails')}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="text-brand-gray200 text-xs font-normal line-through">
+                    {transactionLabel}
+                  </div>
+                  <div className="text-warning-error text-xs">
+                    {t('send.failed')}
+                  </div>
+                </>
+              )}
             </div>
           </div>
           <div className="flex max-w-[50%] min-w-0 shrink-0 items-center gap-4">
-            <div className="line-through min-w-0 max-w-full">
-              {renderValueDisplay()}
-            </div>
+            {!candidate && (
+              <div className="line-through min-w-0 max-w-full">
+                {renderValueDisplay()}
+              </div>
+            )}
             <div className="m-auto">
               {cancellationRetry ||
               (canCancelSmart && !isCancel && !tx.cancellationUnavailable) ? (
