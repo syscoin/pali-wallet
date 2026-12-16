@@ -5,6 +5,8 @@ const isMemoizeOnly = require('../../source/config/isMemoizeOnly');
 const config = getDefaultConfig(__dirname);
 const mobileRoot = __dirname;
 const sharedSourceRoot = path.resolve(__dirname, '../../source') + path.sep;
+const walletConnectUtils = path.join(mobileRoot, 'node_modules/@walletconnect/utils/dist/index.cjs');
+const walletConnectOx = path.join(mobileRoot, 'src/platform/walletConnectOx.native.js');
 // These three Ledger loaders use only the ABI exports. Keep their own ethers
 // version while leaving its provider, wallet and contract code out of native bundles.
 const ledgerAbiLoaders = new Set([
@@ -12,6 +14,15 @@ const ledgerAbiLoaders = new Set([
   'uniswap/domain/UniswapContextLoader.js',
   'uniswap/data/EthersAbiDecoderDataSource.js',
 ].map(file => path.join(mobileRoot, 'node_modules/@ledgerhq/context-module/lib/esm/src/modules/ethereum', file)));
+// These three ESM callers share the signer kit's own ethers instance. Resolving
+// the adapter from the app would silently switch Ledger to a different version.
+const signerKit = path.join(mobileRoot, 'node_modules/@ledgerhq/device-signer-kit-ethereum');
+const signerImports = new Set([
+  'transaction/service/mapper/EthersTransactionMapperService.js',
+  'app-binder/task/SendSignTransactionTask.js',
+  'app-binder/task/SignTypedDataLegacyTask.js',
+].map(file => path.join(signerKit, 'lib/esm/internal', file)));
+const signerAdapter = path.join(mobileRoot, 'src/platform/ledgerEthers.native.js');
 config.watchFolders = [path.resolve(__dirname, '../..')];
 config.resolver.nodeModulesPaths = [path.resolve(__dirname, 'node_modules')];
 config.resolver.resolveRequest = (context, moduleName, platform) => {
@@ -26,6 +37,12 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     return { type: 'sourceFile', filePath: path.join(mobileRoot, 'src/platform/unsupportedSentryCustody.web.js') };
   }
   if (platform === 'ios' || platform === 'android') {
+    if (context.isESMImport && moduleName === 'ethers' && signerImports.has(context.originModulePath)) {
+      return { type: 'sourceFile', filePath: signerAdapter };
+    }
+    if (context.originModulePath === signerAdapter && moduleName.startsWith('ethers/')) {
+      return context.resolveRequest({ ...context, originModulePath: path.join(signerKit, 'package.json') }, moduleName, platform);
+    }
     if (moduleName === 'ethers' && ledgerAbiLoaders.has(context.originModulePath)) moduleName = 'ethers/abi';
     if (moduleName === 'lodash' && isMemoizeOnly(context.originModulePath)) {
       return { type: 'sourceFile', filePath: path.join(sharedSourceRoot, 'config/sdkMemoize.js') };
@@ -33,6 +50,13 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     // Match SyscoinJS's React Native require export without changing other Axios callers.
     if (moduleName === 'axios' && context.originModulePath === path.join(sharedSourceRoot, 'utils/security/blacklistService.ts')) {
       moduleName = 'axios/dist/browser/axios.cjs';
+    }
+    // WalletConnect needs only two ox namespaces. Resolve them from its original CommonJS caller.
+    if (moduleName === 'ox' && context.originModulePath === walletConnectUtils && context.isESMImport === false) {
+      return { type: 'sourceFile', filePath: walletConnectOx };
+    }
+    if (context.originModulePath === walletConnectOx && moduleName.startsWith('ox/')) {
+      return context.resolveRequest({ ...context, originModulePath: walletConnectUtils }, moduleName, platform);
     }
     if (moduleName === 'crypto' || moduleName === 'node:crypto') moduleName = 'react-native-quick-crypto';
     if (moduleName === 'buffer' || moduleName === 'node:buffer') moduleName = '@craftzdog/react-native-buffer';

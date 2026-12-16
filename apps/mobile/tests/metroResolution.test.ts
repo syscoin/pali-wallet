@@ -43,6 +43,34 @@ for (const platform of ['android', 'ios', 'web']) test(`${label} ${platform} hoi
   }
 });
 
+test('only native WalletConnect utils CommonJS narrows ox to its two original namespaces', () => {
+  const caller = appRequire.resolve('@walletconnect/utils');
+  const adapter = path.join(mobileRoot, 'src/platform/walletConnectOx.native.js');
+  const fromCaller = createRequire(caller);
+  assert.equal(JSON.parse(readFileSync(path.resolve(caller, '../../package.json'), 'utf8')).version, '2.26.0');
+  assert.equal(JSON.parse(readFileSync(path.resolve(fromCaller.resolve('ox'), '../../package.json'), 'utf8')).version, '0.9.3');
+  const source = readFileSync(caller, 'utf8');
+  const alias = source.match(/(\w+)=require\("ox"\)/)?.[1];
+  assert.ok(alias);
+  assert.deepEqual(source.match(new RegExp(`\\b${alias}\\b(?:\\.\\w+)?`, 'g')),
+    [alias, `${alias}.Signature`, `${alias}.Secp256k1`]);
+  const dispatch = (originModulePath: string, name: string, platform: string, isESMImport = false) =>
+    resolve({ originModulePath, isESMImport,
+      resolveRequest: (context: { originModulePath: string }, request: string) =>
+        createRequire(context.originModulePath).resolve(request),
+    }, name, platform);
+  for (const platform of ['ios', 'android']) {
+    assert.equal(dispatch(caller, 'ox', platform).filePath, adapter);
+    assert.equal(dispatch(caller, 'ox', platform, true), fromCaller.resolve('ox'));
+    assert.equal(dispatch(adapter, 'ox', platform), appRequire.resolve('ox'));
+    for (const key of ['Signature', 'Secp256k1']) {
+      assert.equal(dispatch(adapter, `ox/${key}`, platform), fromCaller.resolve(`ox/${key}`));
+      assert.equal(appRequire(adapter)[key], fromCaller('ox')[key]);
+    }
+  }
+  assert.equal(dispatch(caller, 'ox', 'web'), fromCaller.resolve('ox'));
+});
+
 test('nested non-renderer dependencies keep their own hierarchy, while shared modules use mobile dependencies', () => {
   const nested = path.join(repository, 'node_modules/nested-library/index.js');
   const shared = path.join(repository, 'source/utils/shared.ts');
@@ -80,6 +108,42 @@ test('nested non-renderer dependencies keep their own hierarchy, while shared mo
     assert.equal(dispatch(shared, 'axios', platform).request, 'axios');
   }
   assert.equal(dispatch(feed, 'axios', 'web').request, 'axios');
+});
+
+test('only the Ledger signer kit ESM call sites narrow ethers, using their own package resolution', () => {
+  const kit = path.join(mobileRoot, 'node_modules/@ledgerhq/device-signer-kit-ethereum');
+  const adapter = path.join(mobileRoot, 'src/platform/ledgerEthers.native.js');
+  const kitPackage = path.join(kit, 'package.json');
+  assert.equal(JSON.parse(readFileSync(kitPackage, 'utf8')).version, '1.18.2');
+  assert.equal(createRequire(kitPackage)('ethers').version, '6.14.1');
+  const dispatch = (originModulePath: string, name: string, platform: string, isESMImport = true) =>
+    resolve({ originModulePath, isESMImport,
+      resolveRequest: (context: { originModulePath: string }, request: string) =>
+        createRequire(context.originModulePath).resolve(request),
+    }, name, platform);
+  for (const [relative, imports] of [
+    ['transaction/service/mapper/EthersTransactionMapperService.js', ['ethers', 'getBytes']],
+    ['app-binder/task/SendSignTransactionTask.js', ['decodeRlp', 'encodeRlp']],
+    ['app-binder/task/SignTypedDataLegacyTask.js', ['TypedDataEncoder']],
+  ] as const) {
+    const file = path.join(kit, 'lib/esm/internal', relative);
+    const source = readFileSync(file, 'utf8');
+    const match = source.match(/import\s*\{([^}]+)\}\s*from\s*['"]ethers['"]/);
+    assert.deepEqual(match?.[1]?.split(',').map(item => item.trim().split(/\s+as\s+/)[0]), imports);
+    if (imports[0] === 'ethers') {
+      const alias = match![1]!.split(',')[0]!.trim().split(/\s+as\s+/).pop();
+      assert.deepEqual(source.match(new RegExp(`\\b${alias}\\.\\w+`, 'g')), [`${alias}.Transaction`]);
+    }
+    const nested = createRequire(file);
+    for (const platform of ['ios', 'android']) {
+      assert.equal(dispatch(file, 'ethers', platform).filePath, adapter);
+      assert.equal(dispatch(file, 'ethers', platform, false), nested.resolve('ethers'));
+      assert.equal(dispatch(path.join(kit, 'other.js'), 'ethers', platform), nested.resolve('ethers'));
+      for (const entry of ['ethers/transaction', 'ethers/hash', 'ethers/utils'])
+        assert.equal(dispatch(adapter, entry, platform), nested.resolve(entry));
+    }
+    assert.equal(dispatch(file, 'ethers', 'web'), nested.resolve('ethers'));
+  }
 });
 
 test('Settings resolves the watch-only Guardian fallback on web and the HD screen on native', () => {
