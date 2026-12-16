@@ -115,9 +115,14 @@ it('shares the matching base codecs without replacing the older version', async 
   expect(result).toEqual({ shared: true, separate: true, encoded: '19p' });
 });
 
-it('shares Ledger version checks only when their internal files match', async () => {
+it('resolves one Ledger semver without aliasing a different implementation', async () => {
   const management = installed('semver', '@ledgerhq/device-management-kit');
   const contacts = installed('semver', '@ledgerhq/device-contacts-kit');
+  expect(contacts).toBe(management);
+  expect(installed('semver', '@ledgerhq/device-signer-kit-ethereum')).toBe(
+    management
+  );
+  expect(installed('semver', '@ledgerhq/signer-utils')).toBe(management);
   const copy = path.join(
     directory,
     'node_modules/@ledgerhq/device-contacts-kit/node_modules/semver'
@@ -144,14 +149,11 @@ it('shares Ledger version checks only when their internal files match', async ()
   const baseline = await compile(source, false);
   const bundled = await compile(source);
   expect(baseline.result).toEqual({
-    shared: false,
+    shared: true,
     checks: [false, true, '1.11.0', null],
   });
-  expect(bundled.result).toEqual({
-    shared: true,
-    checks: baseline.result.checks,
-  });
-  expect(bundled.resources).not.toContain(contacts);
+  expect(bundled.result).toEqual(baseline.result);
+  expect(bundled.resources).toContain(path.join(copy, 'index.js'));
   expect(bundled.resources).toContain(management);
 });
 

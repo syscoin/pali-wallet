@@ -28,17 +28,6 @@ const dependencies = [
     ],
   },
   {
-    name: 'semver',
-    version: '7.7.2',
-    anchor: '@ledgerhq/device-management-kit',
-    file: 'index.js',
-    match:
-      /[\\/]@ledgerhq[\\/]device-(?:contacts|management)-kit[\\/]node_modules[\\/]semver[\\/]index\.js$/,
-    // This version imports only relative files. Webpack provides the same
-    // process shim to both kits, so no external resolutions need matching.
-    compareDependencies: [],
-  },
-  {
     name: 'bn.js',
     version: '4.12.4',
     anchor: 'asn1.js',
