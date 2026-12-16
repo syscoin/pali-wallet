@@ -38,8 +38,19 @@ const CHECKPOINT_BYTES = 1024 * 1024;
 const CHECKPOINT = `CREATE TABLE payment_history_checkpoints (wallet TEXT NOT NULL CHECK(length(wallet) = 64), scope TEXT NOT NULL CHECK(length(scope) = 64), checkpoint TEXT NOT NULL CHECK(typeof(checkpoint) = 'text' AND length(CAST(checkpoint AS BLOB)) <= ${CHECKPOINT_BYTES}), PRIMARY KEY(wallet, scope))`;
 const META = `CREATE TABLE wallet_metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= 1024))`;
 const SIGNED = `CREATE TABLE evm_signed_records (profile_id TEXT PRIMARY KEY NOT NULL CHECK(typeof(profile_id) = 'text' AND length(profile_id) = 66), wallet_binding TEXT NOT NULL CHECK(typeof(wallet_binding) = 'text' AND length(wallet_binding) = 64), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${EVM_SIGNED_RECORD_LIMITS.bytes}))`;
-const SENTRY = `CREATE TABLE sentry_key_records (key TEXT PRIMARY KEY NOT NULL CHECK(typeof(key) = 'text' AND key IN ('${SENTRY_SLOT_KEYS.mainnet}', '${SENTRY_SLOT_KEYS.testnet}', '${SENTRY_SLOT_KEYS.regtest}')), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${SENTRY_SLOT_LIMITS.valueBytes}))`;
-const SENTRY_NODES = `CREATE TABLE sentry_node_records (key TEXT PRIMARY KEY NOT NULL CHECK(typeof(key) = 'text' AND key IN ('${SENTRY_NODE_SLOTS.mainnet}', '${SENTRY_NODE_SLOTS.testnet}', '${SENTRY_NODE_SLOTS.regtest}')), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${SENTRY_NODE_LIMITS.valueBytes}))`;
+const sentryTable = (
+  name: 'sentry_key_records' | 'sentry_node_records',
+  slots: typeof SENTRY_SLOT_KEYS | typeof SENTRY_NODE_SLOTS,
+  limit: number
+) => [
+  name,
+  `CREATE TABLE ${name} (key TEXT PRIMARY KEY NOT NULL CHECK(typeof(key) = 'text' AND key IN ('${slots.mainnet}', '${slots.testnet}', '${slots.regtest}')), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${limit}))`,
+] as const;
+const OPTIONAL_TABLES = [
+  sentryTable('sentry_key_records', SENTRY_SLOT_KEYS, SENTRY_SLOT_LIMITS.valueBytes),
+  sentryTable('sentry_node_records', SENTRY_NODE_SLOTS, SENTRY_NODE_LIMITS.valueBytes),
+  ['payment_history_checkpoints', CHECKPOINT],
+] as const;
 
 const boundedValueColumns = (selected = 'value') =>
   `CASE WHEN typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ? THEN ${selected} ELSE NULL END AS value, typeof(value) AS storage_type, length(CAST(value AS BLOB)) AS storage_bytes`;
@@ -349,13 +360,12 @@ export class SqliteWalletStorage implements OpenWalletStorage {
       const tables = await db.getAllAsync<{ name: string; sql: string }>(
         "SELECT CASE WHEN length(name) <= 64 THEN name ELSE NULL END AS name, CASE WHEN length(CAST(sql AS BLOB)) <= 1024 THEN sql ELSE NULL END AS sql FROM sqlite_master WHERE type IN ('table', 'view', 'trigger', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY name LIMIT 7"
       );
-      const sentryTable = tables.find(({ name }) => name === 'sentry_key_records');
-      if (sentryTable && sentryTable.sql !== SENTRY) throw failure();
-      const nodeTable = tables.find(({ name }) => name === 'sentry_node_records');
-      if (nodeTable && nodeTable.sql !== SENTRY_NODES) throw failure();
-      const checkpointTable = tables.find(({ name }) => name === 'payment_history_checkpoints');
-      if (checkpointTable && checkpointTable.sql !== CHECKPOINT) throw failure();
-      const walletTables = tables.filter(({ name }) => !['sentry_key_records', 'sentry_node_records', 'payment_history_checkpoints'].includes(name));
+      const missing = OPTIONAL_TABLES.filter(([name, sql]) => {
+        const table = tables.find(row => row.name === name);
+        if (table && table.sql !== sql) throw failure();
+        return !table;
+      });
+      const walletTables = tables.filter(({ name }) => !OPTIONAL_TABLES.some(([table]) => table === name));
       const version = await db.getFirstAsync<{ user_version: number }>(
         'PRAGMA user_version'
       );
@@ -377,7 +387,6 @@ export class SqliteWalletStorage implements OpenWalletStorage {
         "SELECT CASE WHEN typeof(value) = 'text' AND length(CAST(value AS BLOB)) = 32 THEN value ELSE NULL END AS value FROM wallet_metadata WHERE key = 'installation'"
       );
       if (installation?.value !== installationId) throw failure();
-
       const metadata = await db.getFirstAsync<{ count: number }>(
         `SELECT COUNT(*) AS count FROM wallet_metadata WHERE key NOT IN ('installation', 'backup', 'auth', 'identity', '${CREDENTIAL_KEY}', '${REMOVED_CREDENTIAL_KEY}')`
       );
@@ -394,26 +403,19 @@ export class SqliteWalletStorage implements OpenWalletStorage {
         'PRAGMA quick_check(1)'
       );
       if (health?.quick_check !== 'ok') throw failure();
-      // Add this feature's one canonical domain without changing existing wallet tables.
-      if (!sentryTable) {
+      if (missing.length) {
         await storage.transaction(async () => {
-          await db.execAsync(SENTRY.replace('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS '));
-          const table = await db.getFirstAsync<{ sql: string }>(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sentry_key_records'"
-          );
-          if (table?.sql !== SENTRY) throw failure();
+          for (const [name, sql] of missing) {
+            await db.execAsync(sql.replace('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS '));
+            // Another opener may have created the table while this connection waited.
+            const table = await db.getFirstAsync<{ sql: string }>(
+              "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+              [name]
+            );
+            if (table?.sql !== sql) throw failure();
+          }
         });
       }
-      if (!nodeTable) await storage.transaction(async () => {
-        await db.execAsync(SENTRY_NODES.replace('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS '));
-        const table = await db.getFirstAsync<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sentry_node_records'");
-        if (table?.sql !== SENTRY_NODES) throw failure();
-      });
-      if (!checkpointTable) await storage.transaction(async () => {
-        await db.execAsync(CHECKPOINT.replace('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS '));
-        const table = await db.getFirstAsync<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'payment_history_checkpoints'");
-        if (table?.sql !== CHECKPOINT) throw failure();
-      });
       await storage.readState();
       const signed = await storage.readSignedRows();
       if (signed.length) {

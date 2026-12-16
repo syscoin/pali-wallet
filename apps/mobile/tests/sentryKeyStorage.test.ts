@@ -175,6 +175,7 @@ async function fixture(hooks?: { before?: SqlHook; after?: SqlHook }) {
   return {
     bind,
     root,
+    file,
     get storage() {
       return storage;
     },
@@ -203,8 +204,7 @@ async function fixture(hooks?: { before?: SqlHook; after?: SqlHook }) {
         owned.database.prepare('SELECT COUNT(*) AS total FROM sentry_key_records').get()?.total,
         0
       );
-      // This is the current wallet schema, before the new typed domain exists.
-      owned.database.exec('DROP TABLE sentry_key_records');
+      owned.database.exec('DROP TABLE sentry_key_records; DROP TABLE sentry_node_records;');
       storage = await SqliteWalletStorage.open(
         owned.connection,
         digest,
@@ -213,6 +213,10 @@ async function fixture(hooks?: { before?: SqlHook; after?: SqlHook }) {
       );
       assert.equal(schema(), originalSchema);
       assert.deepEqual(records(), originalRecords);
+      assert.equal(
+        owned.database.prepare('SELECT COUNT(*) AS total FROM sentry_node_records').get()?.total,
+        0
+      );
       assert.equal(
         owned.database.prepare('SELECT COUNT(*) AS total FROM sentry_key_records').get()?.total,
         0
@@ -233,6 +237,56 @@ async function fixture(hooks?: { before?: SqlHook; after?: SqlHook }) {
       await rm(dir, { recursive: true, force: true });
     },
   };
+}
+
+test('an interrupted first open rolls back both Sentry tables and retries on the same wallet', async () => {
+  let interrupt = true;
+  const { database, connection } = nodeConnection(':memory:', {
+    after(kind, sql) {
+      if (interrupt && kind === 'exec' && sql.startsWith('CREATE TABLE IF NOT EXISTS sentry_node_records')) {
+        interrupt = false;
+        throw new Error('interrupted after node table creation');
+      }
+    },
+  });
+  const tables = () =>
+    database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('sentry_key_records', 'sentry_node_records')").all();
+  try {
+    await assert.rejects(SqliteWalletStorage.open(connection, digest, INSTALLATION, true), {
+      code: 'STORAGE_UNAVAILABLE',
+    });
+    assert.equal(interrupt, false);
+    assert.equal(tables().length, 0);
+    await SqliteWalletStorage.open(connection, digest, INSTALLATION, false);
+    assert.equal(tables().length, 2);
+  } finally {
+    await connection.closeAsync();
+  }
+});
+
+for (const name of ['sentry_key_records', 'sentry_node_records']) {
+  test(`refuses an unexpected ${name} schema without rewriting it`, async () => {
+    const f = await fixture();
+    try {
+      const schema = () =>
+        String(f.db.prepare('SELECT sql FROM sqlite_master WHERE name = ?').get(name)?.sql);
+      const unsupported = schema().replace(/, '[^']+regtest'/, '');
+      assert.notEqual(unsupported, schema());
+      f.db.exec(`DROP TABLE ${name}; ${unsupported}`);
+      const { connection } = nodeConnection(f.file);
+      try {
+        await assert.rejects(
+          SqliteWalletStorage.open(connection, digest, INSTALLATION, false),
+          { code: 'STORAGE_CORRUPT' }
+        );
+        assert.equal(schema(), unsupported);
+      } finally {
+        await connection.closeAsync();
+      }
+    } finally {
+      await f.close();
+    }
+  });
 }
 
 test('a SHRINCS owner path upgrades one encrypted record and survives a SQLite reopen', async () => {
