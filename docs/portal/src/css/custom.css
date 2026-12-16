@@ -250,6 +250,34 @@
   text-align: center;
 }
 
+/* Keep each receipt beside the action it confirms on wide screens. */
+.theme-doc-markdown .payment-receipts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  align-items: center;
+  gap: 0.8rem 1.5rem;
+  margin: 1.2rem 0 0;
+}
+
+.theme-doc-markdown .payment-receipts figcaption {
+  margin: 0;
+  text-align: start;
+  font-size: 1rem;
+  color: inherit;
+}
+
+.payment-receipts strong {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+
+.theme-doc-markdown .payment-receipts img {
+  height: auto;
+  max-width: 410px;
+  border-radius: 0.65rem;
+  box-shadow: none;
+}
+
 .theme-doc-markdown .pali-video-card {
   background:
     radial-gradient(circle at 88% 8%, rgba(47, 107, 255, 0.2), transparent 18rem),

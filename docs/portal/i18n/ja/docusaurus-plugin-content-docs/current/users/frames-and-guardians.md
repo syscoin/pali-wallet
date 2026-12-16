@@ -14,6 +14,30 @@ zkSYS のアドレスと残高はそのままです。支払いの保護とア�
 
 **通常モード**では、所有者の鍵だけで支払えます。**保護モード**では、待機時間がゼロでも、支払いのたびに 2 つの支払い用の鍵が必要です。待機時間を設定した場合は、まず支払いをキューに入れます。待機時間が終わってから 7 日以内に両方の鍵で承認してください。
 
+**アリスに 1 SYS** を送る支払いをキューに入れると、承認できるのはその支払いだけです。宛先や金額を変更するには、両方の鍵で取り消すか、期限が切れるのを待ちます。新しい支払いをキューに入れると、待機時間は最初から始まります。
+
+<details>
+<summary>「Transaction confirmed」と出たら送金は完了していますか？</summary>
+
+取引の詳細で「Action」を確認してください。以下は Pali の英語画面でのテスト送金の例です。
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Queue · Send</strong> 所有者が支払いをキューに入れました。アリスにはまだ届いていません。</figcaption>
+  <img src="/img/screens/protected-queued.png" width="410" height="221" alt="" loading="lazy" />
+</figure>
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Available → Release by</strong> この期間内に両方の鍵で支払いを承認します。待機時間が終わっても自動では送金されません。</figcaption>
+  <img src="/img/screens/protected-window.png" width="410" height="253" alt="" loading="lazy" />
+</figure>
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Send</strong> 送金が完了しました。この取引の宛先と金額を確認してください。</figcaption>
+  <img src="/img/screens/protected-sent.png" width="410" height="149" alt="" loading="lazy" />
+</figure>
+
+</details>
+
 **支払いを承認するスマートフォンを紛失したら？** 保護モードで復旧に鍵が必要な設定なら、ガーディアンが新しい鍵を 2 つ提案し、待機時間が過ぎたら別の端末の所有者の鍵で復旧を完了できます。アドレスは変わりません。この鍵だけでは支払いはできません。
 
 [ウォレットを接続せずに 4 通りの設定を比較する（英語）](https://docs.syscoin.org/tools/guardian.html)

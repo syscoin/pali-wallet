@@ -14,6 +14,30 @@ Vous conservez votre adresse zkSYS et votre solde. Vous pouvez configurer sépar
 
 En mode **Standard**, la clé du titulaire suffit pour payer. En mode **Protégé**, il faut toujours les deux clés de paiement, même sans délai. Si vous fixez un délai, mettez d’abord le paiement en attente. Une fois le délai écoulé, vous avez 7 jours pour le valider avec les deux clés.
 
+Si vous mettez en attente **1 SYS pour Alice**, seul ce paiement peut être approuvé. Pour modifier le montant ou le destinataire, annulez la demande avec les deux clés ou laissez-la expirer. Une nouvelle demande relance le délai.
+
+<details>
+<summary>« Transaction confirmed » signifie-t-il que j’ai payé ?</summary>
+
+Vérifiez l’action sur le reçu. Ces écrans de Pali en anglais montrent un paiement de test.
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Queue · Send</strong> Le titulaire a mis la demande en attente. Alice n’a encore rien reçu.</figcaption>
+  <img src="/img/screens/protected-queued.png" width="410" height="221" alt="" loading="lazy" />
+</figure>
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Available → Release by</strong> Validez le paiement avec les deux clés pendant cette période. L’envoi ne se fait jamais automatiquement.</figcaption>
+  <img src="/img/screens/protected-window.png" width="410" height="253" alt="" loading="lazy" />
+</figure>
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Send</strong> Le paiement a été effectué. Vérifiez le destinataire et le montant sur ce reçu.</figcaption>
+  <img src="/img/screens/protected-sent.png" width="410" height="149" alt="" loading="lazy" />
+</figure>
+
+</details>
+
 **Vous avez perdu le téléphone qui sert à approuver les paiements ?** En mode Protégé, si la récupération exige une clé, votre gardien propose deux nouvelles clés. Après le délai, la clé du titulaire sur votre autre appareil suffit pour terminer la récupération à la même adresse. À elle seule, cette clé ne permet pas de payer.
 
 [Comparer les quatre options sans connecter de portefeuille (en anglais)](https://docs.syscoin.org/tools/guardian.html)

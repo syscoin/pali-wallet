@@ -14,6 +14,30 @@ zkSYS 주소와 잔액은 그대로 유지됩니다. 결제 보호와 계정 복
 
 **일반 모드**에서는 소유자 키만으로 결제할 수 있습니다. **보호 모드**에서는 대기 시간이 0이어도 결제할 때마다 두 결제 키가 모두 필요합니다. 대기 시간을 설정했다면 결제를 먼저 대기열에 추가하세요. 대기 시간이 끝난 후 7일 이내에 두 키로 승인해야 합니다.
 
+**앨리스에게 1 SYS**를 보내는 결제를 대기열에 넣으면 해당 결제만 승인할 수 있습니다. 수취인이나 금액을 바꾸려면 두 키로 요청을 취소하거나 만료될 때까지 기다리세요. 새 결제를 대기열에 넣으면 대기 시간이 처음부터 다시 시작됩니다.
+
+<details>
+<summary>“Transaction confirmed”라고 표시되면 송금이 끝난 건가요?</summary>
+
+거래 영수증에서 작업 항목을 확인하세요. 아래는 Pali 영어 화면에서 진행한 테스트 결제입니다.
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Queue · Send</strong> 소유자가 요청을 대기열에 넣었습니다. 앨리스는 아직 돈을 받지 못했습니다.</figcaption>
+  <img src="/img/screens/protected-queued.png" width="410" height="221" alt="" loading="lazy" />
+</figure>
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Available → Release by</strong> 이 기간 안에 두 키로 결제를 승인해야 합니다. 대기 시간이 끝나도 자동으로 송금되지 않습니다.</figcaption>
+  <img src="/img/screens/protected-window.png" width="410" height="253" alt="" loading="lazy" />
+</figure>
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Send</strong> 송금이 완료되었습니다. 이 영수증에서 수취인과 금액을 확인하세요.</figcaption>
+  <img src="/img/screens/protected-sent.png" width="410" height="149" alt="" loading="lazy" />
+</figure>
+
+</details>
+
 **결제 승인용 휴대폰을 잃어버렸나요?** 보호 모드에서 복구 시 결제 키를 요구하도록 설정했다면 가디언이 새 키 두 개를 제안합니다. 대기 시간이 지나면 다른 기기에 있는 소유자 키로 같은 주소에서 복구를 마칠 수 있습니다. 이 키만으로는 결제할 수 없습니다.
 
 [지갑을 연결하지 않고 네 가지 설정 비교하기(영어)](https://docs.syscoin.org/tools/guardian.html)

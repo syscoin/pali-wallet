@@ -14,6 +14,30 @@ Conservas tu dirección de zkSYS y tu saldo. Puedes configurar la protección de
 
 En el modo **Normal** basta la clave del titular para pagar. El modo **Protegido** siempre exige las dos claves de pago, incluso sin espera. Si fijas un plazo de espera, primero pon el pago en cola. Al terminar la espera, dispones de 7 días para aprobarlo con ambas claves.
 
+Si pones en cola **1 SYS para Alicia**, solo puedes aprobar ese pago. Para cambiar el importe o el destinatario, cancela la solicitud con ambas claves o deja que caduque. Al poner en cola el nuevo pago, el plazo de espera vuelve a empezar.
+
+<details>
+<summary>¿«Transaction confirmed» significa que ya pagué?</summary>
+
+Comprueba la acción en el recibo. Estas pantallas de Pali muestran un pago de prueba en inglés.
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Queue · Send</strong> El titular puso la solicitud en cola. Alicia aún no ha recibido nada.</figcaption>
+  <img src="/img/screens/protected-queued.png" width="410" height="221" alt="" loading="lazy" />
+</figure>
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Available → Release by</strong> Debes aprobar el pago con ambas claves dentro de este plazo. El dinero no se envía automáticamente.</figcaption>
+  <img src="/img/screens/protected-window.png" width="410" height="253" alt="" loading="lazy" />
+</figure>
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Send</strong> El pago se ha realizado. Comprueba el destinatario y el importe en este recibo.</figcaption>
+  <img src="/img/screens/protected-sent.png" width="410" height="149" alt="" loading="lazy" />
+</figure>
+
+</details>
+
 **¿Perdiste el teléfono con el que apruebas los pagos?** En modo Protegido, si exiges una clave para recuperar la cuenta, tu guardián propone dos claves nuevas. Tras la espera, puedes completar la recuperación con la clave del titular en otro dispositivo y conservar tu dirección. Esa clave por sí sola no permite pagar.
 
 [Compara las cuatro opciones sin conectar tu billetera (en inglés)](https://docs.syscoin.org/tools/guardian.html)

@@ -14,6 +14,30 @@ Você mantém seu endereço na zkSYS e seu saldo. A proteção de pagamentos e a
 
 No modo **Normal**, basta a chave do titular para pagar. No modo **Protegido**, os pagamentos sempre exigem as duas chaves, mesmo sem espera. Se definir um prazo de espera, coloque o pagamento na fila. Ao fim da espera, você terá 7 dias para aprová-lo com as duas chaves.
 
+Se você colocar **1 SYS para Alice** na fila, só poderá aprovar esse pagamento. Para mudar o valor ou o destinatário, cancele o pedido com as duas chaves ou aguarde o vencimento. Ao colocar o novo pagamento na fila, a espera recomeça.
+
+<details>
+<summary>“Transaction confirmed” quer dizer que o pagamento foi feito?</summary>
+
+Confira a ação no recibo. Estas telas do Pali em inglês mostram um pagamento de teste.
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Queue · Send</strong> O titular colocou o pedido na fila. Alice ainda não recebeu nada.</figcaption>
+  <img src="/img/screens/protected-queued.png" width="410" height="221" alt="" loading="lazy" />
+</figure>
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Available → Release by</strong> Aprove o pagamento com as duas chaves dentro desse prazo. O dinheiro não sai automaticamente.</figcaption>
+  <img src="/img/screens/protected-window.png" width="410" height="253" alt="" loading="lazy" />
+</figure>
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Send</strong> O pagamento foi feito. Confira o destinatário e o valor neste recibo.</figcaption>
+  <img src="/img/screens/protected-sent.png" width="410" height="149" alt="" loading="lazy" />
+</figure>
+
+</details>
+
 **Perdeu o celular que usava para aprovar pagamentos?** No modo Protegido, se você exige uma chave para recuperar a conta, seu guardião propõe duas chaves novas. Após a espera, a chave do titular em outro dispositivo permite concluir a recuperação no mesmo endereço. Sozinha, ela não permite pagar.
 
 [Compare as quatro opções sem conectar a carteira (em inglês)](https://docs.syscoin.org/tools/guardian.html)

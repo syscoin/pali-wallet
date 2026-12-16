@@ -14,6 +14,30 @@ Frame 将授权、手续费支付和交易执行分开处理。Pali 可在支持
 
 **普通模式**只需所有者密钥即可付款。**保护模式**下，每笔付款都需要两把付款密钥批准，即使等待时间为零也一样。如果设置了等待期，先将付款加入队列。等待期结束后，须在 7 天内用两把密钥批准付款。
 
+将<strong>向 Alice 支付 1 SYS</strong> 的请求加入队列后，只能批准这笔付款。若要更改收款人或金额，请用两把密钥取消请求，或等它过期。新请求加入队列后，等待期从头开始。
+
+<details>
+<summary>看到“Transaction confirmed”就表示已经付款了吗？</summary>
+
+请查看交易回执中的操作类型。下面是 Pali 英文界面的一笔测试付款。
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Queue · Send</strong> 账户所有者已将请求加入队列。Alice 还没有收到款项。</figcaption>
+  <img src="/img/screens/protected-queued.png" width="410" height="221" alt="" loading="lazy" />
+</figure>
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Available → Release by</strong> 请在该时段内用两把密钥批准付款。等待期结束后不会自动转账。</figcaption>
+  <img src="/img/screens/protected-window.png" width="410" height="253" alt="" loading="lazy" />
+</figure>
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Send</strong> 付款已完成。请在这张回执中核对收款人和金额。</figcaption>
+  <img src="/img/screens/protected-sent.png" width="410" height="149" alt="" loading="lazy" />
+</figure>
+
+</details>
+
 **丢了用于批准付款的手机？** 如果你在保护模式下要求恢复账户时使用付款密钥，守护人可以提出两把新密钥。等待期结束后，你可以用另一台设备上的所有者密钥完成恢复，账户地址不变。单凭这把密钥无法付款。
 
 [无需连接钱包，比较四种设置（英文）](https://docs.syscoin.org/tools/guardian.html)

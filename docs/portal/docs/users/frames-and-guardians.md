@@ -15,6 +15,30 @@ Your spending rule controls who can pay. Your recovery rule controls who can rep
 
 **Regular** payments use the owner key. **Protected** payments always need both spending keys, even with zero delay. With a delay, the owner can queue the payment alone. Once the wait ends, use both keys to approve it within 7 days.
 
+Queue **1 SYS to Alice** and only that payment can go through. To change the recipient or amount, cancel with both keys or let the request expire. Queue the new payment to start a fresh wait.
+
+<details>
+<summary>“Transaction confirmed” — did I pay?</summary>
+
+Check the action on the receipt. These screens show one test payment in Pali.
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Queue · Send</strong> The owner queued the request. Alice has received nothing yet.</figcaption>
+  <img src="/img/screens/protected-queued.png" width="410" height="221" alt="" loading="lazy" />
+</figure>
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Available → Release by</strong> Both keys must approve the payment between these times. Waiting alone never sends funds.</figcaption>
+  <img src="/img/screens/protected-window.png" width="410" height="253" alt="" loading="lazy" />
+</figure>
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Send</strong> The payment went through. Check the recipient and amount on this receipt.</figcaption>
+  <img src="/img/screens/protected-sent.png" width="410" height="149" alt="" loading="lazy" />
+</figure>
+
+</details>
+
 **Lost your approval phone?** With Protected mode and a spending key required for recovery, your guardian proposes two new keys. After the wait, the owner key on your other device can finish recovery at the same address. That key alone cannot send a payment.
 
 [Compare all four settings without connecting a wallet](https://docs.syscoin.org/tools/guardian.html)

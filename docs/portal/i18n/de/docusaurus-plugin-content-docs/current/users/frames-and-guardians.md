@@ -14,6 +14,30 @@ Deine zkSYS-Adresse und dein Guthaben bleiben erhalten. Zahlungsschutz und Wiede
 
 Im Modus **Standard** genügt der Inhaberschlüssel für Zahlungen. Im Modus **Geschützt** brauchst du immer beide Zahlungsschlüssel, auch ohne Wartezeit. Wenn du eine Wartezeit einstellst, setzt du die Zahlung zunächst in die Warteschlange. Danach hast du ab Ende der Wartezeit 7 Tage, um die Zahlung mit beiden Schlüsseln freizugeben.
 
+Wenn du **1 SYS für Alice** vormerkst, kannst du nur diese Zahlung freigeben. Um Betrag oder Empfänger zu ändern, storniere den Auftrag mit beiden Schlüsseln oder lass ihn ablaufen. Beim neuen Auftrag beginnt die Wartezeit von vorn.
+
+<details>
+<summary>Bedeutet „Transaction confirmed“, dass ich bezahlt habe?</summary>
+
+Prüfe die Aktion auf dem Beleg. Diese englischen Pali-Ansichten zeigen eine Testzahlung.
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Queue · Send</strong> Der Inhaber hat den Auftrag vorgemerkt. Alice hat noch nichts erhalten.</figcaption>
+  <img src="/img/screens/protected-queued.png" width="410" height="221" alt="" loading="lazy" />
+</figure>
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Available → Release by</strong> Gib die Zahlung in diesem Zeitraum mit beiden Schlüsseln frei. Das Geld wird nicht automatisch überwiesen.</figcaption>
+  <img src="/img/screens/protected-window.png" width="410" height="253" alt="" loading="lazy" />
+</figure>
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Send</strong> Die Zahlung wurde ausgeführt. Prüfe Empfänger und Betrag auf diesem Beleg.</figcaption>
+  <img src="/img/screens/protected-sent.png" width="410" height="149" alt="" loading="lazy" />
+</figure>
+
+</details>
+
 **Das Smartphone für die Zahlungsfreigabe ist weg?** Im Modus „Geschützt“ kann dein Wächter zwei neue Schlüssel vorschlagen. Wenn die Wiederherstellung einen Schlüssel erfordert, kannst du sie nach der Wartezeit mit dem Inhaberschlüssel auf deinem anderen Gerät abschließen. Die Adresse bleibt gleich. Zum Bezahlen reicht dieser Schlüssel allein nicht aus.
 
 [Vier Einstellungen ohne Wallet-Verbindung vergleichen (auf Englisch)](https://docs.syscoin.org/tools/guardian.html)
