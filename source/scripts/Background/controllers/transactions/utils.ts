@@ -574,10 +574,9 @@ export const validateAndManageUserTransactions = (
     const hash = evmHash(tx);
     if (!isTransactionInBlock(tx)) return retained.has(hash);
     const prior = retained.get(hash);
-    // A rapid receipt can settle the original before the indexer sees it.
-    // Let the vault clear its replacement marker and retire the losing send.
-    if (!refreshed.has(hash))
-      return Boolean(prior?.isReplaced && !prior.replacesHash);
+    // A rapid receipt can settle any superseded attempt before indexing.
+    // Keep it until the vault clears its marker and retires the losing sends.
+    if (!refreshed.has(hash)) return Boolean(prior?.isReplaced);
     return (
       (prior && isTrackedEvmAttempt(prior)) ||
       tracked.some((attempt) =>

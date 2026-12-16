@@ -999,6 +999,8 @@ it.each([
   'all confirmed',
   'original beats cancel',
   'original beats speed-up',
+  'intermediate cancel',
+  'intermediate speed-up',
 ])(
   'settles a local replacement behind a full pending snapshot (%s)',
   async (scenario) => {
@@ -1030,10 +1032,33 @@ it.each([
     };
     insert(root);
     insert(child);
-    if (scenario.startsWith('original')) {
+    const intermediate = scenario.startsWith('intermediate');
+    if (intermediate || scenario.startsWith('original')) {
+      let latest = child;
+      if (intermediate) {
+        // Refresh each pending attempt before replacing it, so its indexed
+        // marker is already set when the earlier receipt arrives.
+        for (const byte of cancel ? ['fe'] : ['fe', 'ff']) {
+          await refresh();
+          const tracked = rows().find((row: any) => row.hash === latest.hash);
+          expect(tracked).toMatchObject({ replacementIndexed: true });
+          insert({ ...tracked, isReplaced: true, status: 'replaced' });
+          latest = {
+            ...child,
+            hash: '0x' + byte.repeat(32),
+            isSpeedUp: true,
+            replacesHash: latest.hash,
+          };
+          insert(latest);
+        }
+      }
+      const mined = intermediate ? child : root;
       const direct = {
         ...oldRow,
-        nonce: root.nonce,
+        hash: mined.hash,
+        nonce: mined.nonce,
+        to: mined.to,
+        value: mined.value,
         blockNumber: 41,
         confirmations: 1,
         isError: '0',
@@ -1047,7 +1072,7 @@ it.each([
       jest.useFakeTimers();
       try {
         mockWallet.startRapidTransactionPolling(
-          root.hash,
+          mined.hash,
           network.chainId,
           false
         );
@@ -1057,20 +1082,35 @@ it.each([
       }
       expect(mockWallet.activeRapidPolls.size).toBe(0);
       const receipt = {
-        hash: root.hash,
+        hash: mined.hash,
         blockNumber: 41,
         blockHash: direct.blockHash,
         status: 'success',
       };
-      expect(rows().find((row: any) => row.hash === root.hash)).toMatchObject(
+      expect(rows().find((row: any) => row.hash === mined.hash)).toMatchObject(
         receipt
       );
       await refresh();
-      expect(rows().some((row: any) => row.hash === child.hash)).toBe(false);
-      expect(rows().find((row: any) => row.hash === root.hash)).toMatchObject({
-        ...receipt,
-        isReplaced: false,
-      });
+      expect(rows().some((row: any) => row.hash === latest.hash)).toBe(false);
+      const local = rows().filter((row: any) => row.from === OWNER);
+      const winner = local.find((row: any) => row.hash === mined.hash);
+      expect(winner).toMatchObject({ ...receipt, isReplaced: false });
+      expect(local).toHaveLength(intermediate ? 2 : 1);
+      if (intermediate) {
+        expect(winner).toMatchObject({
+          replacesHash: root.hash,
+          ...(cancel ? { isCancel: true } : { isSpeedUp: true }),
+        });
+        expect(local.find((row: any) => row.hash === root.hash)).toMatchObject({
+          isReplaced: true,
+        });
+        expect(rows()).toContainEqual(
+          expect.objectContaining({ from: OTHER, nonce: mined.nonce })
+        );
+        // An additional poll before indexing must not revive any losing send.
+        await refresh();
+        expect(rows().some((row: any) => row.from === OWNER)).toBe(false);
+      }
       // Once reconciled, this is an ordinary indexed send behind the 30 pending rows.
       feeds.txlist = [{ ...direct, timeStamp: '1700000100' }];
       await refresh(true);
@@ -1086,7 +1126,7 @@ it.each([
       expect(reads).toEqual(['txlist:1:30', 'tokentx:1:30']);
       expect(more.transactions).toMatchObject([
         {
-          hash: root.hash,
+          hash: mined.hash,
           blockNumber: 41,
           blockHash: direct.blockHash,
         },
