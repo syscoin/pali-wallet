@@ -573,22 +573,41 @@ export const validateAndManageUserTransactions = (
       .filter((tx) => !isExplorerOnlyPending(tx))
       .map((tx) => [evmHash(tx), (tx as IEvmTransactionResponse).historySource])
   );
-  const result = treatAndSortTransactions([...kept, ...filteredTxs], 30).map(
-    (tx) => {
-      const evm = tx as IEvmTransactionResponse;
-      // An updated Frame can switch from a native credit to a token debit
-      // within the same inclusion. Derive the sign from the selected effects.
-      const row = refreshed.has(evmHash(evm))
-        ? { ...evm, direction: getEvmHistoryDirection(evm, userAddress) }
-        : tx;
-      if (
-        evm.historySource === EVM_TRANSACTION_HISTORY_SOURCE.ExplorerPending &&
-        retainedSources.has(evmHash(evm))
-      )
-        return { ...row, historySource: retainedSources.get(evmHash(evm)) };
-      return row;
-    }
+  const limit = 30;
+  const rows = [...kept, ...filteredTxs];
+  const sorted = treatAndSortTransactions(
+    rows,
+    retainedSources.size ? rows.length : limit
   );
+  let page = sorted.length > limit ? sorted.slice(0, limit) : sorted;
+  // A fresh snapshot can displace a local send. Reserve its slot only
+  // after hash and nonce resolution, so a mined winner still replaces it.
+  if (sorted[limit]?.confirmations === 0) {
+    const local = sorted.filter(
+      (tx) =>
+        tx.confirmations === 0 &&
+        retainedSources.has(evmHash(tx)) &&
+        !isTransactionInBlock(tx)
+    );
+    if (local.length)
+      page = local
+        .concat(page.filter((tx) => !local.includes(tx)))
+        .slice(0, limit);
+  }
+  const result = page.map((tx) => {
+    const evm = tx as IEvmTransactionResponse;
+    // An updated Frame can switch from a native credit to a token debit
+    // within the same inclusion. Derive the sign from the selected effects.
+    const row = refreshed.has(evmHash(evm))
+      ? { ...evm, direction: getEvmHistoryDirection(evm, userAddress) }
+      : tx;
+    if (
+      evm.historySource === EVM_TRANSACTION_HISTORY_SOURCE.ExplorerPending &&
+      retainedSources.has(evmHash(evm))
+    )
+      return { ...row, historySource: retainedSources.get(evmHash(evm)) };
+    return row;
+  });
   if (expired.size) retiredExplorerRows.set(result, expired);
   return result;
 };

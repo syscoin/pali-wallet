@@ -798,3 +798,77 @@ it.each([false, true])(
     expect(reads).toEqual(['txlist', 'pendingtxlist', 'tokentx']);
   }
 );
+
+it.each([true, false])(
+  'keeps an older local send through a full pending snapshot until its nonce is mined (tagged=%s)',
+  async (tagged) => {
+    const send = {
+      ...oldRow,
+      data: '0x',
+      gasLimit: '21000',
+      blockHash: null,
+      blockNumber: null,
+      confirmations: 0,
+      ...(tagged
+        ? { historySource: EVM_TRANSACTION_HISTORY_SOURCE.LocalSigned }
+        : {}),
+    };
+    mockStore.dispatch({
+      type: 'vault/setSingleTransactionToState',
+      payload: {
+        chainId: network.chainId,
+        networkType: 'ethereum',
+        transaction: send,
+      },
+    });
+    const pending = Array.from({ length: 30 }, (_, i) => ({
+      from: OTHER,
+      to: OWNER,
+      hash: '0x' + (i + 1).toString(16).padStart(64, '0'),
+      nonce: String(i + 1),
+      input: '0x',
+      value: '1',
+      gas: '21000',
+      gasPrice: '1',
+    }));
+    const feeds: Record<string, unknown[]> = {
+      txlist: [],
+      tokentx: [],
+      pendingtxlist: pending,
+    };
+    globalThis.fetch = jest.fn(async (input) => {
+      const q = new URL(String(input)).searchParams;
+      reads.push([q.get('action'), q.get('page'), q.get('offset')].join(':'));
+      return response(200, feeds[q.get('action')!]);
+    });
+    const refresh = async () => {
+      reads.length = 0;
+      await mockWallet.updateUserTransactionsState({
+        isBitcoinBased: false,
+        activeNetwork: network,
+        isPolling: true,
+        bypassCompletedCache: true,
+      });
+      expect(reads).toEqual(['txlist:1:30', 'pendingtxlist::', 'tokentx:1:30']);
+      expect(provider.readMany).not.toHaveBeenCalled();
+      expect(provider.getTransactionCount).not.toHaveBeenCalled();
+      expect(rows()).toHaveLength(30);
+      expect(
+        mockStore.getState().vaultGlobal.transactionHistoryStatus
+          .explorerHasMore
+      ).toBe(false);
+    };
+    await refresh();
+    expect(rows().find((row: any) => row.hash === send.hash)).toMatchObject(
+      send
+    );
+    pending.shift();
+    await refresh();
+    // All pending sends now fit. Keep the existing newest-first order.
+    expect(rows()[29]).toMatchObject(send);
+    feeds.txlist = [{ ...oldRow, hash: TOKEN_HASH, timeStamp: '1700000010' }];
+    await refresh();
+    expect(rows().some((row: any) => row.hash === send.hash)).toBe(false);
+    expect(rows().some((row: any) => row.hash === TOKEN_HASH)).toBe(true);
+  }
+);
