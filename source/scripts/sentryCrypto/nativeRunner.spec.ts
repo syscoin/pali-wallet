@@ -415,7 +415,11 @@ it('a retired listener cannot classify a successor SDK job', async () => {
 
 it('retains disposal timeout evidence while poisoning its isolated admission', async () => {
   let isolated!: typeof import('../../../apps/mobile/modules/pali-sentry-crypto/runner');
+  let timing!: typeof readNativeExecutionTiming;
   jest.isolateModules(() => {
+    timing = jest.requireActual(
+      './nativeExecutionDiagnostic'
+    ).readNativeExecutionTiming;
     isolated = jest.requireActual(
       '../../../apps/mobile/modules/pali-sentry-crypto/runner'
     );
@@ -429,10 +433,22 @@ it('retains disposal timeout evidence while poisoning its isolated admission', a
   const outcome = isolated
     .runSentryJob(host.native, { type: 'validateVote', request: {} }, options())
     .catch((error) => error);
+  host.context.addListener.mock.calls[0][1](
+    JSON.stringify({
+      version: 1,
+      kind: 'sentry',
+      id: host.context.runSentry.mock.calls[0][0],
+      type: 'sdk-start',
+    })
+  );
   host.pending.resolve('malformed private native error');
   const error = await outcome;
   expect(error.message).toBe('SENTRY_EXECUTION_UNAVAILABLE');
   expect(readNativeExecutionCode(error)).toBe('disposal-timeout');
+  expect(timing(error)).toEqual({
+    elapsedMs: expect.any(Number),
+    sdkStartedAfterMs: expect.any(Number),
+  });
   await expect(
     isolated.runSentryJob(
       host.native,

@@ -405,7 +405,14 @@ final class PaliSentryHost: SharedObject {
         self.finish(clean: false)
       }
       deadline = timeout
-      DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: timeout)
+      #if targetEnvironment(simulator)
+      // Simulator WebKit can stall on blank-page navigation after the worker has stopped.
+      // Never extend active cancellation or renew this deadline on later callbacks.
+      let disposalSeconds = workerRetired ? 15 : 3
+      #else
+      let disposalSeconds = 3
+      #endif
+      DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(disposalSeconds), execute: timeout)
     }
     if contentProcessTerminated { document?.retire(contentProcessTerminated: true) }
     else if !submitted || workerRetired { document?.retire() }

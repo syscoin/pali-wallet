@@ -47,6 +47,13 @@ test('the original window and scene fence new work and results while disposal ca
   assert.match(receive, /guard document\?\.ownsForegroundWindow == true else/);
 });
 
+test('only a stopped simulator worker gets additional document retirement time', () => {
+  const retire = section('private func requestRetirement(', 'fileprivate func finish(clean:');
+  assert.match(retire, /if !retirementRequested \{[\s\S]*?#if targetEnvironment\(simulator\)[\s\S]*?let disposalSeconds = workerRetired \? 15 : 3\s*#else\s*let disposalSeconds = 3\s*#endif/);
+  assert.equal(retire.match(/asyncAfter/g)?.length, 1);
+  assert.match(retire, /self\.executionFailure = \.disposalTimeout\s*self\.finish\(clean: false\)/);
+});
+
 test('window removal remains behind document retirement and outstanding resource-read drainage', () => {
   assert.equal((source.match(/removeFromSuperview\(\)/g) ?? []).length, 1);
   const retire = section('func retire(contentProcessTerminated:', 'func detach()');
@@ -62,7 +69,7 @@ test('attachment preserves the isolated origin, pins, deadlines and poisoning bo
   assert.match(source, /pali-sentry-crypto:\/\/\\\(id\)\/index\.html/);
   assert.match(source, /hash == pin\.sha256/);
   assert.match(source, /worker-src/);
-  assert.match(source, /\.now\(\) \+ 3/);
+  assert.match(source, /\.now\(\) \+ \.seconds\(disposalSeconds\), execute: timeout/);
   assert.match(source, /poisoned = poisoned \|\| !clean/);
   assert.match(source, /message\.frameInfo\.isMainFrame/);
 });
