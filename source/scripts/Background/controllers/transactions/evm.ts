@@ -18,6 +18,10 @@ import {
 import { assertEvmReceiptCoherence } from '../../../../shared/evmTransactionObservation';
 import store from 'state/store';
 import { hasPositiveBalance } from 'utils/balance';
+import {
+  projectEvmPage,
+  EVM_ACTIVITY_LIMIT as HISTORY_PAGE_SIZE,
+} from 'utils/evmActivityPage';
 import { EVM_TRANSACTION_HISTORY_SOURCE } from 'utils/evmNonce';
 import { fetchRoutescan, isRoutescanApiUrl } from 'utils/tokenDiscovery';
 
@@ -28,8 +32,6 @@ import {
   getAnchoredHistoryBlocks,
   validateAndManageUserTransactions,
 } from './utils';
-
-const HISTORY_PAGE_SIZE = 30;
 
 const fetchExplorerApi = (
   url: string,
@@ -821,27 +823,18 @@ const EvmTransactionsController = (): IEvmTransactionsController => {
       [...rawTransactions, ...placementUpdates],
       incompleteHistory ? undefined : pendingHashes
     ) as IEvmTransactionResponse[];
-    // A pending or cached row can displace a credit even when both feeds end
-    // on page one. Check the retained hashes after nonce and hash deduplication.
-    if (
-      explorerHasMore === false &&
-      processedTransactions.length === HISTORY_PAGE_SIZE
-    ) {
-      const visible = new Set(
-        processedTransactions.map((tx) => String(tx.hash).toLowerCase())
+    const page = projectEvmPage(
+      explorerHasMore === undefined ? undefined : { hasMore: explorerHasMore },
+      rawTransactions,
+      processedTransactions,
+      currentAccount.address
+    );
+    if (page)
+      markEvmExplorerHasMore(
+        processedTransactions,
+        page.hasMore,
+        page.displaced
       );
-      explorerHasMore = rawTransactions.some(
-        (tx) =>
-          (tx.historySource ===
-            EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTransaction ||
-            tx.historySource ===
-              EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTokenTransfer) &&
-          !visible.has(String(tx.hash).toLowerCase()) &&
-          belongsToEvmHistoryAccount(tx, currentAccount.address.toLowerCase())
-      );
-    }
-    if (explorerHasMore !== undefined)
-      markEvmExplorerHasMore(processedTransactions, explorerHasMore);
     return incompleteHistory
       ? markEvmHistoryIncomplete(processedTransactions)
       : processedTransactions;

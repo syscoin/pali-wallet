@@ -799,6 +799,56 @@ it.each([false, true])(
   }
 );
 
+function pendingSnapshot() {
+  const insert = (transaction: unknown) =>
+    mockStore.dispatch({
+      type: 'vault/setSingleTransactionToState',
+      payload: {
+        chainId: network.chainId,
+        networkType: 'ethereum',
+        transaction,
+      },
+    });
+  const pending = Array.from({ length: 30 }, (_, i) => ({
+    from: OTHER,
+    to: OWNER,
+    hash: '0x' + (i + 1).toString(16).padStart(64, '0'),
+    nonce: String(i + 1),
+    input: '0x',
+    value: '1',
+    gas: '21000',
+    gasPrice: '1',
+  }));
+  const feeds: Record<string, unknown[]> = {
+    txlist: [],
+    tokentx: [],
+    pendingtxlist: pending,
+  };
+  globalThis.fetch = jest.fn(async (input) => {
+    const q = new URL(String(input)).searchParams;
+    reads.push([q.get('action'), q.get('page'), q.get('offset')].join(':'));
+    return response(200, q.get('page') === '2' ? [] : feeds[q.get('action')!]);
+  });
+  const refresh = async (more = false) => {
+    reads.length = 0;
+    await mockWallet.updateUserTransactionsState({
+      isBitcoinBased: false,
+      activeNetwork: network,
+      isPolling: true,
+      bypassCompletedCache: true,
+    });
+    expect(reads).toEqual(['txlist:1:30', 'pendingtxlist::', 'tokentx:1:30']);
+    expect(provider.readMany).not.toHaveBeenCalled();
+    expect(provider.getTransactionCount).not.toHaveBeenCalled();
+    expect(rows()).toHaveLength(30);
+    expect(new Set(rows().map((row: any) => row.hash)).size).toBe(30);
+    expect(
+      mockStore.getState().vaultGlobal.transactionHistoryStatus.explorerHasMore
+    ).toBe(more);
+  };
+  return { insert, feeds, pending, refresh };
+}
+
 it.each([true, false])(
   'keeps an older local send through a full pending snapshot until its nonce is mined (tagged=%s)',
   async (tagged) => {
@@ -813,51 +863,8 @@ it.each([true, false])(
         ? { historySource: EVM_TRANSACTION_HISTORY_SOURCE.LocalSigned }
         : {}),
     };
-    mockStore.dispatch({
-      type: 'vault/setSingleTransactionToState',
-      payload: {
-        chainId: network.chainId,
-        networkType: 'ethereum',
-        transaction: send,
-      },
-    });
-    const pending = Array.from({ length: 30 }, (_, i) => ({
-      from: OTHER,
-      to: OWNER,
-      hash: '0x' + (i + 1).toString(16).padStart(64, '0'),
-      nonce: String(i + 1),
-      input: '0x',
-      value: '1',
-      gas: '21000',
-      gasPrice: '1',
-    }));
-    const feeds: Record<string, unknown[]> = {
-      txlist: [],
-      tokentx: [],
-      pendingtxlist: pending,
-    };
-    globalThis.fetch = jest.fn(async (input) => {
-      const q = new URL(String(input)).searchParams;
-      reads.push([q.get('action'), q.get('page'), q.get('offset')].join(':'));
-      return response(200, feeds[q.get('action')!]);
-    });
-    const refresh = async () => {
-      reads.length = 0;
-      await mockWallet.updateUserTransactionsState({
-        isBitcoinBased: false,
-        activeNetwork: network,
-        isPolling: true,
-        bypassCompletedCache: true,
-      });
-      expect(reads).toEqual(['txlist:1:30', 'pendingtxlist::', 'tokentx:1:30']);
-      expect(provider.readMany).not.toHaveBeenCalled();
-      expect(provider.getTransactionCount).not.toHaveBeenCalled();
-      expect(rows()).toHaveLength(30);
-      expect(
-        mockStore.getState().vaultGlobal.transactionHistoryStatus
-          .explorerHasMore
-      ).toBe(false);
-    };
+    const { insert, feeds, pending, refresh } = pendingSnapshot();
+    insert(send);
     await refresh();
     expect(rows().find((row: any) => row.hash === send.hash)).toMatchObject(
       send
@@ -866,9 +873,137 @@ it.each([true, false])(
     await refresh();
     // All pending sends now fit. Keep the existing newest-first order.
     expect(rows()[29]).toMatchObject(send);
+    const second = {
+      ...send,
+      hash: '0x' + '99'.repeat(32),
+      nonce: 1,
+      timestamp: send.timestamp + 1,
+    };
+    reads.length = 0;
+    insert(second);
+    expect(reads).toHaveLength(0);
+    const inserted = rows();
+    await refresh();
+    for (const page of [inserted, rows()]) {
+      expect(page).toHaveLength(30);
+      expect(page).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining(send),
+          expect.objectContaining(second),
+        ])
+      );
+    }
+    pending.shift();
     feeds.txlist = [{ ...oldRow, hash: TOKEN_HASH, timeStamp: '1700000010' }];
     await refresh();
     expect(rows().some((row: any) => row.hash === send.hash)).toBe(false);
     expect(rows().some((row: any) => row.hash === TOKEN_HASH)).toBe(true);
+    expect(rows().find((row: any) => row.hash === second.hash)).toMatchObject(
+      second
+    );
+  }
+);
+
+it.each([
+  'cancel',
+  'speed-up',
+  'other winner',
+  'mixed credit',
+  'all confirmed',
+])(
+  'settles a local replacement behind a full pending snapshot (%s)',
+  async (scenario) => {
+    const cancel = scenario === 'cancel';
+    const other = scenario === 'other winner';
+    const { insert, feeds, refresh } = pendingSnapshot();
+    const root = {
+      ...oldRow,
+      type: 2,
+      nonce: 8,
+      blockNumber: null,
+      blockHash: null,
+      confirmations: 0,
+      historySource: EVM_TRANSACTION_HISTORY_SOURCE.LocalSigned,
+      isReplaced: true,
+      status: 'replaced',
+    };
+    const child = {
+      ...root,
+      hash: TOKEN_HASH,
+      isReplaced: false,
+      status: 'pending',
+      to: cancel ? OWNER : OTHER,
+      value: cancel ? '0' : '1',
+      isCancel: cancel,
+      isSpeedUp: true,
+      replacesHash: root.hash,
+      replacementRootHash: root.hash,
+    };
+    insert(root);
+    insert(child);
+    const winner = {
+      ...oldRow,
+      hash: other ? '0x' + 'fe'.repeat(32) : child.hash,
+      from: OWNER,
+      to: child.to,
+      value: child.value,
+      ...(other ? { type: '2' } : {}),
+      nonce: '8',
+      timeStamp: '1700000100',
+      confirmations: '1',
+      blockNumber: '41',
+      isError: '0',
+    };
+    const full = scenario === 'all confirmed';
+    const mixed = scenario === 'mixed credit';
+    const credit = { ...tokenRow, hash: '0x' + 'cdab'.repeat(16) };
+    feeds.txlist = [winner];
+    if (mixed || full) {
+      feeds.tokentx = [credit];
+      const otherRows = feeds.pendingtxlist.slice(0, 28);
+      feeds.pendingtxlist = mixed ? otherRows : [];
+      if (full)
+        feeds.txlist.push(
+          ...otherRows.map((row: any) => ({
+            ...oldRow,
+            ...row,
+            confirmations: '2',
+            timeStamp: '1700000001',
+          }))
+        );
+    }
+    for (let i = 0; i < 2; i++) {
+      await refresh(full);
+      const page = rows();
+      if (mixed)
+        expect(page.some((r: any) => r.hash === credit.hash)).toBe(true);
+      if (full) {
+        mockWallet.evmTransactionsController = EvmTransactionsController();
+        const more = await mockWallet.getEvmTransactionsPage(
+          OWNER,
+          network.chainId,
+          network.apiUrl,
+          1
+        );
+        const loaded = mergeEvmExplorerTransactions(
+          page,
+          [],
+          network.chainId,
+          false,
+          more.transactions
+        );
+        expect(loaded.some((r: any) => r.hash === credit.hash)).toBe(true);
+      }
+      const observed = page.find((row: any) => row.hash === winner.hash);
+      expect(observed).toMatchObject({ blockNumber: 41, confirmations: 1 });
+      if (other)
+        expect(page.some((row: any) => row.hash === child.hash)).toBe(false);
+      else
+        expect(observed).toMatchObject({
+          isSpeedUp: true,
+          replacesHash: root.hash,
+        });
+      expect(page.filter((row: any) => row.from === OWNER)).toHaveLength(2);
+    }
   }
 );

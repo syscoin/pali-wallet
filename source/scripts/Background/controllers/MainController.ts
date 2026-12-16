@@ -102,6 +102,7 @@ import { assertSynchronousEvmFeeGuard } from '../../../shared/evmFeeGuard';
 import {
   EVM_TRANSACTION_HISTORY_SOURCE,
   getEvmExplorerHasMore,
+  getEvmExplorerPage,
   isEvmHistoryIncomplete,
   markEvmSmartOutcome,
   needsVisibleEvmPlacementCheck,
@@ -421,9 +422,12 @@ import {
   getAddress,
   id as hashIdentity,
   isAddress,
+  keccak256,
   parseUnits,
+  toUtf8Bytes,
 } from 'utils/ethersV6Compat';
 import { decodeTransactionData } from 'utils/ethUtil';
+import { projectEvmPage } from 'utils/evmActivityPage';
 import { getBlacklistTargetsForEvmCallWithContractType } from 'utils/evmCallBlacklist';
 import { getEoaNonceFromHistoryTransaction } from 'utils/evmNonce';
 import {
@@ -9139,7 +9143,8 @@ class MainController {
       accountTransactions[activeAccount.type]?.[activeAccount.id];
     const setHistoryStatus = (
       state: 'pending' | 'ready' | 'error',
-      explorerHasMore?: boolean
+      explorerHasMore?: boolean,
+      displaced?: readonly string[]
     ) => {
       if (!isBitcoinBased && !activeNetwork.apiUrl) return;
       const status = store.getState().vaultGlobal.transactionHistoryStatus;
@@ -9163,6 +9168,14 @@ class MainController {
             requestId,
             ...(hasMore !== undefined && { explorerHasMore: hasMore }),
             ...(!isBitcoinBased && {
+              // Keep exhausted pages through polling noise. Only a different
+              // set of hidden confirmed transfers needs a fresh first window.
+              displacedEvmWindow:
+                state !== 'ready' && sameScope
+                  ? status.displacedEvmWindow
+                  : displaced?.length
+                  ? keccak256(toUtf8Bytes([...displaced].sort().join(',')))
+                  : undefined,
               checkedAt:
                 state === 'pending'
                   ? sameScope
@@ -9331,11 +9344,26 @@ class MainController {
                 })
               );
               this.transactionUpdateCommitId = requestId;
+              const committed = isBitcoinBased
+                ? []
+                : store.getState().vault.accountTransactions[
+                    activeAccount.type
+                  ]?.[activeAccount.id]?.ethereum?.[activeNetwork.chainId] ||
+                  [];
+              const page = isBitcoinBased
+                ? undefined
+                : projectEvmPage(
+                    getEvmExplorerPage(txs),
+                    txs,
+                    committed,
+                    currentAccount.address
+                  );
               setHistoryStatus(
                 isEvmHistoryIncomplete(txs) ? 'error' : 'ready',
                 isBitcoinBased
                   ? getBlockbookHistoryHasMore(txs)
-                  : getEvmExplorerHasMore(txs)
+                  : page?.hasMore,
+                page?.displaced
               );
 
               const historySave = this.postSwitchHistorySave;
@@ -9343,11 +9371,6 @@ class MainController {
                 if (!historySave()) {
                   this.postSwitchHistorySave = undefined;
                 } else {
-                  const committed =
-                    store.getState().vault.accountTransactions[
-                      activeAccount.type
-                    ]?.[activeAccount.id]?.ethereum?.[activeNetwork.chainId] ||
-                    [];
                   if (!isEqual(previousTxs, committed))
                     this.schedulePostSwitchHistorySave(historySave);
                 }

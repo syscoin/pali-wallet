@@ -252,6 +252,25 @@ export function observedHistoryCancellation(
 
 const ETH_EXPLORER =
   'https://api.routescan.io/v2/network/mainnet/evm/1/etherscan/api';
+// Independent wire expectations for the first explorer poll. Only confirmed
+// feeds are paginated. Routescan does not serve Blockscout's pending feed.
+export function initialAccountReads(endpoint: string, owner: string) {
+  const actions = ['tokenlist', 'txlist', 'tokentx'];
+  if (endpoint !== ETH_EXPLORER) actions.push('pendingtxlist');
+  return actions.map((action) => {
+    const url = new URL(endpoint);
+    url.searchParams.set('module', 'account');
+    url.searchParams.set('action', action);
+    url.searchParams.set('address', owner);
+    if (action === 'txlist' || action === 'tokentx') {
+      url.searchParams.set('sort', 'desc');
+      url.searchParams.set('page', '1');
+      url.searchParams.set('offset', '30');
+    }
+    return { action, url };
+  });
+}
+
 export const networkRequestKey = (url: URL) => {
   const query = new URLSearchParams(url.search);
   const address = query.get('address');

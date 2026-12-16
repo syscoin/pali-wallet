@@ -230,7 +230,6 @@ async function runFaucetScope(
             result = '0x3b9aca00';
             break;
           case 'eth_getBalance':
-          case 'eth_getTransactionCount':
             if (
               !fixture.evmAddresses.some(
                 (address) =>
@@ -304,13 +303,9 @@ async function runFaucetScope(
           owner.toLowerCase() === url.searchParams.get('address')?.toLowerCase()
       );
       const pending = action === 'pendingtxlist';
-      const paged =
-        url.searchParams.has('page') || url.searchParams.has('offset');
       const expectedKeys = pending
         ? ['action', 'address', 'module']
-        : paged
-        ? ['action', 'address', 'module', 'offset', 'page', 'sort']
-        : ['action', 'address', 'module', 'sort'];
+        : ['action', 'address', 'module', 'offset', 'page', 'sort'];
       if (
         route.request().method() !== 'GET' ||
         url.origin !== MAINNET_EXPLORER ||
@@ -321,7 +316,7 @@ async function runFaucetScope(
         [...url.searchParams.keys()].sort().join(',') !==
           expectedKeys.join(',') ||
         (!pending && url.searchParams.get('sort') !== 'desc') ||
-        (paged &&
+        (!pending &&
           (url.searchParams.get('page') !== '1' ||
             url.searchParams.get('offset') !== '30'))
       ) {
@@ -486,11 +481,7 @@ async function runFaucetScope(
         await expect
           .poll(() => mainnetReads)
           .toEqual(
-            expect.arrayContaining([
-              'eth_getBalance',
-              'eth_getTransactionCount',
-              'eth_getBlockByNumber',
-            ])
+            expect.arrayContaining(['eth_getBalance', 'eth_getBlockByNumber'])
           );
         expect(mainnetHeadReads).toContainEqual({
           params: ['latest', false],
@@ -1034,14 +1025,10 @@ async function runFaucetScope(
         expect(routes!.deniedWrites).toEqual([]);
         // The configured static provider need not request eth_chainId. The
         // selected chain/address and both exact claim targets are asserted
-        // above. Balance/nonce reads and the first healthy empty-history RPC
+        // above. Balance reads and the first healthy empty-history RPC
         // scan are observed above; block scanning is not a per-claim promise.
         expect(mainnetReads).toEqual(
-          expect.arrayContaining([
-            'eth_getBalance',
-            'eth_getTransactionCount',
-            'eth_getBlockByNumber',
-          ])
+          expect.arrayContaining(['eth_getBalance', 'eth_getBlockByNumber'])
         );
         expect(mainnetExplorerReads).toEqual(
           expect.arrayContaining(

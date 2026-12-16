@@ -11,6 +11,7 @@ import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
+  initialAccountReads,
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
@@ -410,18 +411,7 @@ for (const scenario of [
       'https://explorer.syscoin.org/api',
       ETH_EXPLORER,
     ])
-      for (const action of [
-        'tokenlist',
-        'txlist',
-        'pendingtxlist',
-        'tokentx',
-      ]) {
-        const url = new URL(api);
-        url.searchParams.set('module', 'account');
-        url.searchParams.set('action', action);
-        url.searchParams.set('address', owner);
-        if (action === 'txlist' || action === 'tokentx')
-          url.searchParams.set('sort', 'desc');
+      for (const { action, url } of initialAccountReads(api, owner)) {
         addRead(url.href, {
           status: action === 'tokenlist' ? '1' : '0',
           message: action === 'tokenlist' ? 'OK' : 'No transactions found',

@@ -820,7 +820,9 @@ export const EvmTransactionsList = ({
   pendingSmartCancellationTargets,
   smartSignedOperations,
   explorerHasMore,
+  displacedWindow,
 }: {
+  displacedWindow?: string;
   explorerHasMore?: boolean;
   olderRows?: EvmActivityOlderRows;
   pendingSmartCancellationTargets?: ReadonlyMap<string, string>;
@@ -855,10 +857,13 @@ export const EvmTransactionsList = ({
     activeNetwork
   );
   const clearedAt = currentAccount?.evmActivityClearedAtByChainId?.[chainId];
-  const paginationContext =
+  const activityContext =
     clearedAt === undefined
       ? browsingContext
       : `${browsingContext}:${clearedAt}`;
+  const paginationContext = displacedWindow
+    ? `${activityContext}:${displacedWindow}`
+    : activityContext;
   const beginPageRequest = useRequestScope(paginationContext);
 
   const fetchPageResponse = useCallback(
@@ -950,7 +955,7 @@ export const EvmTransactionsList = ({
   const [isOpenModal, setIsOpenModal] = useState<boolean>(false);
 
   useTransactionConfirmationToast(
-    paginationContext,
+    activityContext,
     currentAccountTransactions?.ethereum?.[chainId],
     'hash',
     (tx) => hasEvmExecutionSucceeded(tx, chainId)
@@ -1132,7 +1137,10 @@ export const EvmTransactionsList = ({
   const canLoadIndexedRows =
     apiUrl && (hasMoreServer ?? explorerHasMore !== false);
   const canLoadMore = canRevealRows || olderRows?.hasMore || canLoadIndexedRows;
-  const loadingMore = isLoadingMore || isRestoringPages || olderRows?.loading;
+  const loadingMore =
+    (isLoadingMore && pagePending.current?.()) ||
+    isRestoringPages ||
+    olderRows?.loading;
   const loadMore = async () => {
     if (loadingMore || pagePending.current?.()) return;
     const isCurrentRequest = beginPageRequest();

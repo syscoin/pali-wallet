@@ -89,6 +89,7 @@ export interface IGlobalState {
 
   transactionHistoryStatus?: {
     checkedAt?: number;
+    displacedEvmWindow?: string;
     explorerHasMore?: boolean;
     requestId: number;
     scope: IWalletNavigationScope;

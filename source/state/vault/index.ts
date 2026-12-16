@@ -1,5 +1,4 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
-import take from 'lodash/take';
 
 import {
   createAccountRecord,
@@ -21,6 +20,7 @@ import {
   initialActiveHdAccountState,
 } from 'types/network';
 import { SYSCOIN_UTXO_MAINNET_NETWORK } from 'utils/constants';
+import { EVM_ACTIVITY_LIMIT, evmVaultPage } from 'utils/evmActivityPage';
 import {
   buildEvmMinedNonceIndex,
   buildEvmMinedSenderNonceIndex,
@@ -805,17 +805,10 @@ const VaultState = createSlice({
             // New transaction, add it
             if (currentUserTransactions.length >= 30) {
               const transactions = [transaction, ...currentUserTransactions];
-              const updatedTransactions = take(transactions, 30);
-              if (networkType === TransactionsType.Ethereum)
-                // Match setAccountTransactions: the Smart-account log cursor
-                // already passed these rows. Retain their observed inner
-                // outcomes instead of replacing them with saved summaries
-                // without receipt data when the history page is opened later.
-                updatedTransactions.push(
-                  ...transactions
-                    .slice(30)
-                    .filter((tx: any) => tx.smartAccountExecutionFrom)
-                );
+              const updatedTransactions =
+                networkType === TransactionsType.Ethereum
+                  ? evmVaultPage(transactions, transaction)
+                  : transactions.slice(0, 30);
 
               currentAccountTransactions[networkType][chainId] =
                 updatedTransactions as IEvmTransaction[] & ISysTransaction[];
@@ -1218,10 +1211,17 @@ const VaultState = createSlice({
               : transaction.status,
           } as any;
         });
-      const mergedTransactions = [
+      const merged = [
         ...preservedLocalPendingTransactions,
         ...refreshedTransactions,
       ];
+
+      const mergedTransactions =
+        networkType === TransactionsType.Ethereum &&
+        preservedLocalPendingTransactions.length &&
+        merged.length > EVM_ACTIVITY_LIMIT
+          ? evmVaultPage(merged)
+          : merged;
 
       // Set refreshed transactions while preserving local pending txs that
       // explorer APIs may not index immediately after broadcast.

@@ -7,7 +7,10 @@ import path from 'path';
 
 import en from '../../source/assets/locales/en.json';
 import { E2E_CONFIG } from '../harness/config';
-import { isolatedVaultEvmResult } from '../harness/isolatedVaultFixture';
+import {
+  isolatedVaultEvmResult,
+  initialAccountReads,
+} from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
 import { extensionEvidence } from '../harness/testDappConformance';
@@ -590,13 +593,10 @@ for (const viewport of [
       decimals: '0',
       balance: '1',
     };
-    for (const action of ['tokenlist', 'txlist', 'pendingtxlist', 'tokentx']) {
-      const url = new URL('https://explorer.tanenbaum.io/api');
-      url.searchParams.set('module', 'account');
-      url.searchParams.set('action', action);
-      url.searchParams.set('address', owner);
-      if (action === 'txlist' || action === 'tokentx')
-        url.searchParams.set('sort', 'desc');
+    for (const { action, url } of initialAccountReads(
+      'https://explorer.tanenbaum.io/api',
+      owner
+    )) {
       addGet(url.href, {
         status: action === 'tokenlist' ? '1' : '0',
         message: action === 'tokenlist' ? 'OK' : 'No transactions found',

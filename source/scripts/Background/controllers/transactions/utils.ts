@@ -22,6 +22,13 @@ import { readEvmRpcQuantity } from '../../../../shared/evmTransactionObservation
 import { isTransactionInBlock } from '../../../../shared/transactionBlockStatus';
 import store from 'state/store';
 import { TransactionsType } from 'state/vault/types';
+import {
+  EVM_ACTIVITY_LIMIT,
+  evmActivityPage,
+  isExplorerOnlyPending,
+  isTrackedEvmAttempt,
+} from 'utils/evmActivityPage';
+import { isEvmNonceReplacement } from 'utils/evmReplacement';
 
 import { ISysTransaction, IEvmTransactionResponse } from './types';
 
@@ -455,22 +462,6 @@ const retiredExplorerRows = new WeakMap<
   ReadonlySet<string>
 >();
 
-// Old merges could attach explorer provenance to a locally submitted row.
-const isExplorerOnlyPending = (tx: any): boolean =>
-  tx.historySource === EVM_TRANSACTION_HISTORY_SOURCE.ExplorerPending &&
-  !isTransactionInBlock(tx) &&
-  !tx.blockHash &&
-  !(Number(tx.confirmations) > 0) &&
-  tx.data === undefined &&
-  tx.gasLimit === undefined &&
-  !tx.smartAccountExecutionFrom &&
-  !tx.balanceRefreshTokenAddresses &&
-  !tx.balanceRefreshNativeAddresses &&
-  !tx.isSpeedUp &&
-  !tx.isCancel &&
-  !tx.isReplaced &&
-  !tx.replacesHash;
-
 const evmHash = (tx: any): string => String(tx.hash || '').toLowerCase();
 
 const rowKey = (tx: any) =>
@@ -568,32 +559,29 @@ export const validateAndManageUserTransactions = (
   });
 
   if (!expired.size && isEmpty(providerTxs)) return [];
-  const retainedSources = new Map(
+  const retained = new Map(
     kept
       .filter((tx) => !isExplorerOnlyPending(tx))
-      .map((tx) => [evmHash(tx), (tx as IEvmTransactionResponse).historySource])
+      .map((tx) => [evmHash(tx), tx as IEvmTransactionResponse])
   );
-  const limit = 30;
+  const tracked = [...retained.values()].filter(isTrackedEvmAttempt);
   const rows = [...kept, ...filteredTxs];
   const sorted = treatAndSortTransactions(
     rows,
-    retainedSources.size ? rows.length : limit
+    tracked.length ? rows.length : EVM_ACTIVITY_LIMIT
   );
-  let page = sorted.length > limit ? sorted.slice(0, limit) : sorted;
-  // A fresh snapshot can displace a local send. Reserve its slot only
-  // after hash and nonce resolution, so a mined winner still replaces it.
-  if (sorted[limit]?.confirmations === 0) {
-    const local = sorted.filter(
-      (tx) =>
-        tx.confirmations === 0 &&
-        retainedSources.has(evmHash(tx)) &&
-        !isTransactionInBlock(tx)
+  const page = evmActivityPage(sorted, (tx) => {
+    const hash = evmHash(tx);
+    if (!isTransactionInBlock(tx)) return retained.has(hash);
+    if (!refreshed.has(hash)) return false;
+    const prior = retained.get(hash);
+    return (
+      (prior && isTrackedEvmAttempt(prior)) ||
+      tracked.some((attempt) =>
+        isEvmNonceReplacement(attempt, tx, activeNetwork.chainId)
+      )
     );
-    if (local.length)
-      page = local
-        .concat(page.filter((tx) => !local.includes(tx)))
-        .slice(0, limit);
-  }
+  });
   const result = page.map((tx) => {
     const evm = tx as IEvmTransactionResponse;
     // An updated Frame can switch from a native credit to a token debit
@@ -603,9 +591,12 @@ export const validateAndManageUserTransactions = (
       : tx;
     if (
       evm.historySource === EVM_TRANSACTION_HISTORY_SOURCE.ExplorerPending &&
-      retainedSources.has(evmHash(evm))
+      retained.has(evmHash(evm))
     )
-      return { ...row, historySource: retainedSources.get(evmHash(evm)) };
+      return {
+        ...row,
+        historySource: retained.get(evmHash(evm))?.historySource,
+      };
     return row;
   });
   if (expired.size) retiredExplorerRows.set(result, expired);

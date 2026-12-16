@@ -496,6 +496,7 @@ export const TransactionsPanel = () => {
                 />
               ) : (
                 <EvmTransactionsList
+                  displacedWindow={currentHistory?.displacedEvmWindow}
                   explorerHasMore={currentHistory?.explorerHasMore === true}
                   userTransactions={activity.transactions}
                   olderRows={activity.olderRows}

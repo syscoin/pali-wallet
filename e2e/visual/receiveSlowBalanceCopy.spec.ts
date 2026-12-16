@@ -13,6 +13,7 @@ import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
+  initialAccountReads,
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
@@ -287,13 +288,10 @@ for (const viewport of [
         syscoin: { usd: 1, usd_24h_change: 0 },
       }
     );
-    for (const action of ['tokenlist', 'txlist', 'pendingtxlist', 'tokentx']) {
-      const url = new URL('https://explorer.tanenbaum.io/api');
-      url.searchParams.set('module', 'account');
-      url.searchParams.set('action', action);
-      url.searchParams.set('address', owner);
-      if (action === 'txlist' || action === 'tokentx')
-        url.searchParams.set('sort', 'desc');
+    for (const { action, url } of initialAccountReads(
+      'https://explorer.tanenbaum.io/api',
+      owner
+    )) {
       addRead(url.href, {
         status: action === 'tokenlist' ? '1' : '0',
         message: action === 'tokenlist' ? 'OK' : 'No transactions found',

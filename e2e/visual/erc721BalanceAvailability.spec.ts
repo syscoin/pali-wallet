@@ -11,6 +11,7 @@ import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
+  initialAccountReads,
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
@@ -217,13 +218,10 @@ for (const { mode, width } of availabilityCases) {
     );
     // The zero-native-balance fixture requests the initial, unpaged history
     // endpoints. Discovery is independent of the custom contract under test.
-    for (const action of ['tokenlist', 'txlist', 'pendingtxlist', 'tokentx']) {
-      const url = new URL('https://explorer.tanenbaum.io/api');
-      url.searchParams.set('module', 'account');
-      url.searchParams.set('action', action);
-      url.searchParams.set('address', owner);
-      if (action === 'txlist' || action === 'tokentx')
-        url.searchParams.set('sort', 'desc');
+    for (const { action, url } of initialAccountReads(
+      'https://explorer.tanenbaum.io/api',
+      owner
+    )) {
       auxiliaryReplies.set(requestKey(url), {
         family: `evm-account-${action}`,
         body: {

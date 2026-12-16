@@ -13,6 +13,7 @@ import {
   networkRequestKey,
   observedHistoryCancellation,
   installIsolatedVaultRoutes,
+  initialAccountReads,
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet, REGISTERED_RPC } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
@@ -440,18 +441,12 @@ for (const scenario of [
       { syscoin: { usd: 1, ['usd_24h_change']: 0 } }
     );
     const owner = fixture.evmAddresses[0];
-    for (const action of ['tokenlist', 'txlist', 'pendingtxlist', 'tokentx']) {
-      for (const endpoint of [
-        'https://explorer.tanenbaum.io/api',
-        'https://explorer.syscoin.org/api',
-        'https://api.routescan.io/v2/network/mainnet/evm/1/etherscan/api',
-      ]) {
-        const url = new URL(endpoint);
-        url.searchParams.set('module', 'account');
-        url.searchParams.set('action', action);
-        url.searchParams.set('address', owner);
-        if (action === 'txlist' || action === 'tokentx')
-          url.searchParams.set('sort', 'desc');
+    for (const endpoint of [
+      'https://explorer.tanenbaum.io/api',
+      'https://explorer.syscoin.org/api',
+      'https://api.routescan.io/v2/network/mainnet/evm/1/etherscan/api',
+    ]) {
+      for (const { action, url } of initialAccountReads(endpoint, owner)) {
         addRead(url.href, {
           status: action === 'tokenlist' ? '1' : '0',
           message: action === 'tokenlist' ? 'OK' : 'No transactions found',

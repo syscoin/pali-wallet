@@ -782,12 +782,15 @@ for (const viewport of [
             ['txlist', 'tokentx', 'pendingtxlist'].includes(action) &&
             url.searchParams.get('module') === 'account' &&
             url.searchParams.get('address')?.toLowerCase() === owner &&
-            (pending || url.searchParams.get('sort') === 'desc') &&
+            (pending ||
+              (url.searchParams.get('sort') === 'desc' &&
+                url.searchParams.get('page') === '1' &&
+                url.searchParams.get('offset') === '30')) &&
             exactKeys([
               'module',
               'action',
               'address',
-              ...(pending ? [] : ['sort']),
+              ...(pending ? [] : ['sort', 'page', 'offset']),
             ])
           )
             body = {

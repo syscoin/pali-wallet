@@ -34,22 +34,33 @@ export function needsVisibleEvmPlacementCheck(
 
 const orphanedPlacement = Symbol('orphanedPlacement');
 const incompleteHistory = Symbol('incompleteHistory');
-const explorerHasMore = Symbol('explorerHasMore');
+const explorerPage = Symbol('explorerPage');
+export type EvmExplorerPage = {
+  displaced?: readonly string[];
+  hasMore: boolean;
+};
 
 export const markEvmExplorerHasMore = <T>(
   transactions: T[],
-  hasMore: boolean
+  hasMore: boolean,
+  displaced?: readonly string[]
 ): T[] =>
-  Object.defineProperty(transactions, explorerHasMore, { value: hasMore });
+  Object.defineProperty(transactions, explorerPage, {
+    value: { hasMore, displaced },
+  });
+
+export const getEvmExplorerPage = (
+  transactions: unknown
+): EvmExplorerPage | undefined =>
+  Array.isArray(transactions)
+    ? (transactions as unknown[] & { [explorerPage]?: EvmExplorerPage })[
+        explorerPage
+      ]
+    : undefined;
 
 export const getEvmExplorerHasMore = (
   transactions: unknown
-): boolean | undefined =>
-  Array.isArray(transactions)
-    ? (transactions as unknown[] & { [explorerHasMore]?: boolean })[
-        explorerHasMore
-      ]
-    : undefined;
+): boolean | undefined => getEvmExplorerPage(transactions)?.hasMore;
 
 export const markEvmHistoryIncomplete = <T>(transactions: T[]): T[] =>
   Object.defineProperty(transactions, incompleteHistory, { value: true });

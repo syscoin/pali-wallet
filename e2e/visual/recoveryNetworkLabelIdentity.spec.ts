@@ -19,6 +19,7 @@ import {
   createIsolatedVaultFixture,
   networkRequestKey,
   observedHistoryCancellation,
+  initialAccountReads,
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet, REGISTERED_RPC } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
@@ -707,23 +708,12 @@ for (const scenario of [
           'https://api.coingecko.com/api/v3/simple/price?ids=syscoin&vs_currencies=usd&include_24hr_change=true',
           { syscoin: { usd: 1, ['usd_24h_change']: 0 } }
         );
-        for (const action of [
-          'tokenlist',
-          'txlist',
-          'pendingtxlist',
-          'tokentx',
+        for (const endpoint of [
+          'https://explorer.tanenbaum.io/api',
+          'https://explorer.syscoin.org/api',
+          'https://api.routescan.io/v2/network/mainnet/evm/1/etherscan/api',
         ]) {
-          for (const endpoint of [
-            'https://explorer.tanenbaum.io/api',
-            'https://explorer.syscoin.org/api',
-            'https://api.routescan.io/v2/network/mainnet/evm/1/etherscan/api',
-          ]) {
-            const url = new URL(endpoint);
-            url.searchParams.set('module', 'account');
-            url.searchParams.set('action', action);
-            url.searchParams.set('address', owner);
-            if (action === 'txlist' || action === 'tokentx')
-              url.searchParams.set('sort', 'desc');
+          for (const { action, url } of initialAccountReads(endpoint, owner)) {
             add(url.href, {
               status: action === 'tokenlist' ? '1' : '0',
               message: action === 'tokenlist' ? 'OK' : 'No transactions found',
