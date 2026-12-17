@@ -148,6 +148,7 @@ const GuardianSettings = lazy(
     )
 );
 const SentryKeys = lazy(() => import('pages/Settings/SentryKeys'));
+const NevmFrame = lazy(() => import('pages/Transactions/NevmFrame'));
 const SentryOperation = lazy(
   () => import('pages/Transactions/SentryOperation')
 );
@@ -343,6 +344,7 @@ export const Router = () => {
               <Route path="login" element={<Start isExternal={true} />} />
               <Route path="connect-wallet" element={<ConnectWallet />} />
               <Route path="change-account" element={<ChangeAccount />} />
+              <Route path="nevm-frame" element={<NevmFrame />} />
               <Route path="sentry-operation" element={<SentryOperation />} />
               <Route path="sentry-link" element={<SentryLink />} />
               <Route path="sentry-vote" element={<SentryVote />} />

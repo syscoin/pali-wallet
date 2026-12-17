@@ -497,6 +497,7 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
     './NativeTrezor': {NativeTrezor: 'NativeTrezor', NativeTrezorResumeNotice: 'NativeTrezorResumeNotice'},
     './NativeInfrastructure': {NativeInfrastructure: 'NativeInfrastructure'},
     './NativeConnections': { NativeConnections: 'NativeConnections' },
+    './NativeNevmFrameReview': { NativeNevmFrameReviewScreen: 'NativeNevmFrameReviewScreen' },
     './NativeEncryptionReview': { NativeEncryptionReviewScreen: 'NativeEncryptionReviewScreen' },
     './NativeMessageReview': {
       NativeMessageReviewScreen: 'NativeMessageReviewScreen',
@@ -796,6 +797,7 @@ for (const expired of [false, true])
 for (const [kind, screen] of [
   ['message', 'NativeMessageReviewScreen'],
   ['encryption', 'NativeEncryptionReviewScreen'],
+  ['nevm-frame', 'NativeNevmFrameReviewScreen'],
   ['transaction', 'NativeTransactionReviewScreen'],
 ] as const)
   test(`an incoming pairing never replaces an already active ${kind} approval`, async () => {

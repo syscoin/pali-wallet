@@ -12,6 +12,10 @@ import {
 import { projectDappPermissions } from '../../../../shared/dappPermissions.ts';
 import { projectWalletAccount } from '../../../../shared/dappWalletReads';
 import {
+  isNevmFrameMethod,
+  nevmFrameNetwork,
+} from '../../../../shared/nevmFrameNetwork';
+import {
   assertSupportedSyscoinNetwork,
   assertZksysDappPolicy,
   canReviewEvmDappRequest,
@@ -1435,7 +1439,10 @@ export const blacklistCheckingMiddleware: Middleware = async (
     }
   };
 
-  if (originalRequest.method === 'eth_sendTransaction') {
+  if (
+    originalRequest.method === 'eth_sendTransaction' ||
+    originalRequest.method === 'pali_sendFrameTransaction'
+  ) {
     const txParams = originalRequest.params?.[0];
     if (txParams) {
       const controller = getController().wallet;
@@ -1446,7 +1453,7 @@ export const blacklistCheckingMiddleware: Middleware = async (
           to: txParams.to,
           web3Provider: controller.ethereumTransaction.web3Provider,
         }),
-        'eth_sendTransaction'
+        originalRequest.method
       );
     }
   }
@@ -1500,6 +1507,31 @@ export const frameLaunchSigningMiddleware: Middleware = async (
   return next();
 };
 
+const frameBridgePolicyMiddleware: Middleware = (context, next) => {
+  const { method, host, params = [] } = context.originalRequest;
+  if (isNevmFrameMethod(method)) {
+    if (!nevmFrameNetwork(store.getState().vault.activeNetwork, host))
+      throw cleanErrorStack(
+        ethErrors.provider.unsupportedMethod(
+          'NEVM Frames are unavailable for this site or chain.'
+        )
+      );
+    if (
+      !Array.isArray(params) ||
+      (method === 'pali_getFrameAccount'
+        ? params.length !== 0
+        : params.length !== 1 ||
+          !/^0x[0-9a-fA-F]{40}$/.test(params[0]?.to) ||
+          typeof params[0]?.data !== 'string' ||
+          params[0].data.length > 262146)
+    )
+      throw cleanErrorStack(
+        ethErrors.rpc.invalidParams('Invalid Frame request.')
+      );
+  }
+  return next();
+};
+
 // Batch signing stays disabled before any network, connection or account prompts.
 const batchSigningPolicyMiddleware: Middleware = (context, next) =>
   context.originalRequest.method === 'wallet_sendCalls'
@@ -1512,6 +1544,7 @@ export function createDefaultPipeline(): RequestPipeline {
     .use(networkStatusMiddleware) // Check network status first
     .use(spamFilterMiddleware) // Check spam filter early to block spam requests
     .use(batchSigningPolicyMiddleware)
+    .use(frameBridgePolicyMiddleware)
     .use(hardwareWalletMiddleware)
     .use(networkCompatibilityMiddleware)
     .use(utxoEvmSwitchMiddleware) // Handle network switching

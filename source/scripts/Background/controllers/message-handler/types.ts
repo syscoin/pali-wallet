@@ -38,6 +38,7 @@ export enum MethodRoute {
   EncryptKey = 'tx/encryptKey',
   EthSign = 'tx/ethSign',
   Login = 'login',
+  NevmFrame = 'nevm-frame',
   SendCalls = 'tx/send/calls',
   SendEthTx = 'tx/send/ethTx',
   SentryLink = 'sentry-link',

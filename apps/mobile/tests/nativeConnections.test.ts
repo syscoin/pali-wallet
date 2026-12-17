@@ -1,3 +1,4 @@
+import { allowsPrivateAuthenticationInterruption } from '../src/screens/privateAuthenticationLifecycle.ts';
 import * as privateAuthentication from '../src/custody/privateAuthentication.ts';
 import { bindTestRequestAuthentication } from './fixtures/privateAuthentication.ts';
 import { SMART_ACCOUNT_MODULE_REQUEST_METHODS, type SmartAccountModuleRequest } from '../../../source/shared/smartAccountModuleRequest.ts';
@@ -64,6 +65,7 @@ const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 function fixture(
   options: {
     requestAuthentication?: boolean;
+    nevmFrame?: NativeConnectionHost['nevmFrame'];
     registered?: string;
     persistedRows?: ReadonlyMap<string, unknown>;
     walletReads?: boolean;
@@ -261,6 +263,7 @@ function fixture(
     });
   };
   const host: Omit<NativeConnectionHost, 'repository' | 'calls'> = {
+    nevmFrame: options.nevmFrame,
     ...(options.actualWalletReads ? { walletReads: options.actualWalletReads } : options.walletReads ? { walletReads: { async read(method: string, account: { id: string; address: string }, signal: AbortSignal, check: () => void) {
       check(); walletReadRequests.push({ method, accountId: account.id, address: account.address });
       await readWait; check(); if (signal.aborted) throw Error('CANCELLED');
@@ -562,6 +565,7 @@ function fixture(
         accounts: [options.utxo ? `${dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' })}:${UTXO_ADDRESSES.syscoin}` : `${evmChain}:${ADDRESS}`],
         chains: [options.utxo ? dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' }) : evmChain],
         methods: [
+          ...(options.nevmFrame ? ['pali_getFrameAccount', 'pali_sendFrameTransaction'] : []),
           ...(options.capabilities ? ['wallet_getCapabilities'] : []),
           ...(options.moduleInventory ? ['wallet_getSmartAccountModules'] : []),
           ...(options.moduleChanges ? SMART_ACCOUNT_MODULE_REQUEST_METHODS : []),
@@ -599,6 +603,7 @@ function fixture(
       [options.utxo ? 'bip122' : 'eip155']: {
         chains: [options.utxo ? dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' }) : evmChain],
         methods: [
+          ...(options.nevmFrame ? ['pali_getFrameAccount', 'pali_sendFrameTransaction'] : []),
           ...(options.capabilities ? ['wallet_getCapabilities'] : []),
           ...(options.moduleInventory ? ['wallet_getSmartAccountModules'] : []),
           ...(options.moduleChanges ? SMART_ACCOUNT_MODULE_REQUEST_METHODS : []),
@@ -1931,6 +1936,7 @@ for (const retirement of [
 async function connectedFixture(
   options: {
     requestAuthentication?: boolean;
+    nevmFrame?: NativeConnectionHost['nevmFrame'];
     registered?: string;
     walletReads?: boolean;
     actualWalletReads?: NativeConnectionHost['walletReads'];
@@ -2041,6 +2047,178 @@ async function messageRequest(
   await settle();
   return f.view.getSnapshot().signingReview;
 }
+const frameTarget = '0x' + '45'.repeat(20);
+const verifiedBridge = { validation: 'VALID', isScam: false } as const;
+function frameFixture() {
+  const opened: string[] = [], confirmed: string[] = [], closed: string[] = [];
+  const hash = '0x' + 'AB'.repeat(32);
+  const account = { chainId: '0x39', sender: '0x' + 'ab'.repeat(20) };
+  const nevmFrame: NonNullable<NativeConnectionHost['nevmFrame']> = {
+    available: origin => origin === ORIGIN,
+    async prepare({ request, approval, authentication, accountId, networkId, origin, checkDocument, onBroadcast }) {
+      privateAuthentication.assertNativePrivateAuthentication(authentication);
+      approval.assertCurrent();
+      await checkDocument();
+      assert.equal(accountId, 'hd:60:0');
+      assert.equal(networkId, 'syscoin-nevm');
+      assert.equal(origin, ORIGIN);
+      const send = request.method === 'pali_sendFrameTransaction';
+      opened.push(request.method);
+      return {
+        view: { title: 'NEVM Frame', description: 'Review', rows: [{ label: 'Sender', value: account.sender }], button: send ? 'Pay fee and authorize' : 'Share Frame address' },
+        async confirm() {
+          approval.assertCurrent();
+          await checkDocument();
+          confirmed.push(request.method);
+          if (send) onBroadcast(hash);
+          return send ? hash : account;
+        },
+        close() { closed.push(request.method); },
+      };
+    },
+  };
+  return { nevmFrame, opened, confirmed, closed, hash, account };
+}
+
+test('the Bridge Frame-only proposal grants just its two methods on the active HD account', async () => {
+  const f = fixture({ ...frameFixture(), registered: 'syscoin-nevm', secondAccount: true });
+  const methods = ['pali_getFrameAccount', 'pali_sendFrameTransaction'];
+  try {
+    await settle();
+    await f.view.pair('wc:fixture');
+    f.event({ type: 'proposal', proposal: { ...f.proposal, verification: verifiedBridge,
+      requiredNamespaces: { eip155: { chains: ['eip155:57'], methods, events: ['chainChanged', 'accountsChanged'] } },
+      optionalNamespaces: {} } });
+    const view = f.view.getSnapshot();
+    assert.deepEqual(view.proposals[0]?.methodsByAccount, [
+      { accountId: 'hd:60:0', methods, canApprove: true },
+      { accountId: 'hd:60:1', methods: [], canApprove: false },
+    ]);
+    await assert.rejects(f.view.approve(3, 'hd:60:1', 'syscoin-nevm', view.revision));
+    assert.equal(f.signatures.length, 0);
+  } finally { await f.controller.dispose(); }
+});
+
+for (const method of ['pali_getFrameAccount', 'pali_sendFrameTransaction']) test(method + ' requires a separate verified Frame preview and approval', async () => {
+  const frame = frameFixture();
+  const f = await connectedFixture({ ...frame, registered: 'syscoin-nevm', verification: verifiedBridge });
+  try {
+    assert(f.session.namespaces.eip155!.methods.includes(method));
+    const params = method === 'pali_getFrameAccount' ? [] : [{ action: 'authorize', from: frame.account.sender, to: frameTarget }];
+    const first = await messageRequest(f, method, params, 41, verifiedBridge);
+    assert(first?.kind === 'nevm-frame');
+    assert.equal(first.frame, null);
+    assert.deepEqual(frame.opened, []);
+    await f.view.approveRequest(first.id, first.revision, false);
+    const review = f.view.getSnapshot().signingReview;
+    assert(review?.kind === 'nevm-frame' && review.frame);
+    assert.equal(review.frame.rows[0]?.value, frame.account.sender);
+    assert.deepEqual(frame.opened, [method]);
+    assert.deepEqual(frame.confirmed, []);
+    assert.deepEqual(f.responses, []);
+    await assert.rejects(f.view.approveRequest(first.id, first.revision, false));
+    assert.deepEqual(frame.confirmed, []);
+    await f.view.approveRequest(review.id, f.view.getSnapshot().revision, false);
+    assert.deepEqual(frame.confirmed, [method]);
+    assert.deepEqual(frame.closed, [method]);
+    assert.deepEqual(f.responses, [{ id: 41, result: { result: params.length ? frame.hash : frame.account } }]);
+    assert.equal(f.view.getSnapshot().signingReview, null);
+    assert.equal(f.signatures.length + f.preparedTransactions.length, 0);
+  } finally { await f.controller.dispose(); }
+});
+
+for (const cause of ['paused', 'unknown origin', 'hardware', 'invalid event', 'stale pending', 'locked', 'blocked', 'blocked target', 'wrong account', 'wrong chain', 'expired'] as const)
+  test('Frame requests fail closed on ' + cause, async () => {
+    const frame = frameFixture();
+    const f = await connectedFixture({ nevmFrame: cause === 'paused' ? undefined : frame.nevmFrame,
+      registered: 'syscoin-nevm', verification: cause === 'unknown origin' ? UNKNOWN : verifiedBridge,
+      ...(cause === 'hardware' && { hardware: 'Ledger' as const, accountId: 'ledger:60:0' }) });
+    try {
+      const method = 'pali_sendFrameTransaction';
+      const enabled = !['paused', 'unknown origin', 'hardware'].includes(cause);
+      assert.equal(f.session.namespaces.eip155!.methods.includes(method), enabled);
+      const preview = await messageRequest(f, method, [{ action: 'deposit', to: frameTarget }], 42, cause === 'invalid event' ? UNKNOWN : verifiedBridge);
+      if (enabled && cause !== 'invalid event') {
+        assert(preview?.kind === 'nevm-frame');
+        await f.view.approveRequest(preview.id, preview.revision, false);
+        assert.deepEqual(frame.opened, [method]);
+        if (cause === 'blocked') f.blockSite();
+        if (cause === 'blocked target') f.blockAddress();
+        if (cause === 'wrong account') f.selectDisplayAccount('hd:60:1');
+        if (cause === 'locked') f.lock();
+        if (cause === 'wrong chain') f.selectChain(5700);
+        if (cause === 'stale pending') f.setPendingOverride('method');
+        if (cause === 'expired') f.event({ type: 'request-expired', id: 42 });
+        const current = f.view.getSnapshot().signingReview;
+        if (current) {
+          await f.view.approveRequest(current.id, current.revision, false);
+          assert(f.view.getSnapshot().signingReview?.error);
+        }
+        assert.deepEqual(frame.closed, [method]);
+      } else {
+        assert.equal(preview, null);
+        assert.deepEqual(frame.opened, []);
+      }
+      assert.deepEqual(frame.confirmed, []);
+      assert.equal(f.signatures.length + f.transactions.length + f.preparedTransactions.length, 0);
+    } finally { await f.controller.dispose(); }
+  });
+
+test('Frame mobile review shows the prepared sender and closes on focus loss without consenting', async () => {
+  const frame = frameFixture();
+  const f = await connectedFixture({ ...frame, registered: 'syscoin-nevm', verification: verifiedBridge });
+  const handlers = new Map<string, () => void>();
+  const host = screenFixture(new URL('../src/screens/NativeNevmFrameReview.tsx', import.meta.url), 'NativeNevmFrameReviewScreen', {
+    'react-native': { View: 'View', StyleSheet: { create: (value: unknown) => value },
+      AppState: { currentState: 'active', addEventListener(name: string, fn: () => void) {
+        handlers.set(name, fn); return { remove: () => handlers.delete(name) };
+      } },
+      BackHandler: { addEventListener: () => ({ remove() {} }) } },
+    'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
+    '../ui': { ...Object.fromEntries(['Button', 'Card', 'Header', 'Notice', 'Screen', 'Text'].map(name => [name, name])), colors: {} },
+    './DappSiteStatus': { DappSiteStatus: 'DappSiteStatus' },
+    './privateAuthenticationLifecycle': { allowsPrivateAuthenticationInterruption },
+  });
+  const render = () => screenElements(host.render({ controller: f.view, review: f.view.getSnapshot().signingReview }));
+  try {
+    await messageRequest(f, 'pali_sendFrameTransaction', [{ action: 'authorize', to: frameTarget }], 44, verifiedBridge);
+    const preview = render();
+    assert(!preview.some(entry => entry.props.title === 'Pay fee and authorize'));
+    preview.find(entry => entry.props.title === 'Review transaction')!.props.onPress();
+    await settle();
+    const approving = render();
+    const text = approving.filter(entry => entry.type === 'Text').flatMap(entry => entry.children);
+    assert(text.includes(frame.account.sender) && text.includes(ORIGIN) && text.includes('Sender'));
+    const button = approving.find(entry => entry.props.title === 'Pay fee and authorize');
+    assert(button && !button.props.disabled);
+    handlers.get('blur')!();
+    button.props.onPress();
+    await settle();
+    assert.equal(f.view.getSnapshot().signingReview, null);
+    assert.deepEqual(frame.confirmed, []);
+    assert.deepEqual(frame.closed, ['pali_sendFrameTransaction']);
+  } finally { host.close(); await f.controller.dispose(); }
+});
+
+test('Frame broadcast with lost WalletConnect handoff cannot be replayed or declined as unsent', async () => {
+  const frame = frameFixture();
+  const f = await connectedFixture({ ...frame, registered: 'syscoin-nevm', verification: verifiedBridge });
+  try {
+    const first = await messageRequest(f, 'pali_sendFrameTransaction', [{ action: 'relay', to: frameTarget }], 43, verifiedBridge);
+    assert(first?.kind === 'nevm-frame');
+    await f.view.approveRequest(first.id, first.revision, false);
+    const review = f.view.getSnapshot().signingReview!;
+    f.failBeforeDispatch();
+    await assert.rejects(f.view.approveRequest(review.id, review.revision, false));
+    const result = f.view.getSnapshot().signingReview;
+    assert(result?.kind === 'nevm-frame' && result.broadcastHash === frame.hash && result.error === 'DELIVERY_UNCERTAIN');
+    await assert.rejects(f.view.approveRequest(result.id, result.revision, false));
+    await f.view.rejectRequest(result.id);
+    assert.equal(frame.confirmed.length, 1);
+    assert.deepEqual(f.responses, []);
+  } finally { await f.controller.dispose(); }
+});
+
 async function syscoinRequest(f: ReturnType<typeof fixture>, method: string, params: unknown = [], id = 10) {
   f.event({ type: 'request', request: { freshness: 'fresh', id, session: f.session, method, params, chainId: dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' }), expiresAt: Date.now() + 300000, verification: UNKNOWN } });
   await settle();

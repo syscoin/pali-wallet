@@ -18,6 +18,7 @@ import {
 } from '../../../../shared/dappWalletReads';
 import { assertSupportedSyscoinNetwork } from '../../../../shared/syscoinNetworkPolicy';
 import { hasLiveEoaCallsSequence } from '../../handlers/approvalSubmission';
+import { captureFrameApproval } from '../../handlers/nevmFrameApproval';
 import { getController } from 'scripts/Background';
 import { EthProvider } from 'scripts/Provider/EthProvider';
 import { SysProvider } from 'scripts/Provider/SysProvider';
@@ -41,7 +42,11 @@ import {
   reserveSendCallsBundle,
   resolveCallsStatus,
 } from './sendCallsBundles';
-import { IEnhancedRequestContext, MethodHandlerType } from './types';
+import {
+  IEnhancedRequestContext,
+  MethodHandlerType,
+  MethodRoute,
+} from './types';
 
 export {
   clearProviderCache,
@@ -111,6 +116,27 @@ export class WalletMethodHandler implements IMethodHandler {
     // Validate active account if required
     validateActiveAccount(context, account);
 
+    if (methodConfig.popupRoute === MethodRoute.NevmFrame) {
+      return requestCoordinator.coordinatePopupRequest(
+        context,
+        async () => {
+          const frame = captureFrameApproval(originalRequest);
+          try {
+            return await popupPromise({
+              host,
+              sender: originalRequest.sender,
+              signal: frame.signal,
+              route: MethodRoute.NevmFrame,
+              eventName: method,
+              frame,
+            });
+          } finally {
+            frame.dispose();
+          }
+        },
+        MethodRoute.NevmFrame
+      );
+    }
     // Handle network switching methods
     if (methodName === 'switchEthereumChain') {
       if (!params?.[0]?.chainId) {

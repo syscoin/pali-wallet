@@ -1,3 +1,4 @@
+import { NativeNevmFrameReviewScreen } from './NativeNevmFrameReview';
 import { SecretQrReveal } from './SecretQr';
 import { WalletBackHandler as BackHandler } from '../ui/WalletBackHandler';
 import { NativeAccountChangeReview } from './NativeAccountChangeReview';
@@ -1744,7 +1745,9 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     }} />;
   }
   if ((stage === 'choose' || stage === 'connections') && snapshot.phase === 'ready' && signingReview && connectionView)
-    return signingReview.kind === 'encryption'
+    return signingReview.kind === 'nevm-frame'
+      ? <NativeNevmFrameReviewScreen key={signingReview.id} review={signingReview} controller={connectionView} />
+      : signingReview.kind === 'encryption'
       ? <NativeEncryptionReviewScreen key={signingReview.id} review={signingReview} controller={connectionView} />
       : signingReview.kind === 'smart-transaction'
       ? <NativeSmartTransactionReviewScreen key={signingReview.id} review={signingReview} controller={connectionView} ledgerConnection={ledgerConnection ?? undefined} />

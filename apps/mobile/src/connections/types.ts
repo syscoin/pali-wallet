@@ -1,3 +1,4 @@
+import type { NativeFrameApproval, NevmFrameMethod } from './nevmFrames.ts';
 import type { NativeAccountChangeReview } from './accountChangeRequests.ts';
 import type { AssetTransferCall } from '../../../../source/shared/assetTransfer.ts';
 import type { DappEncryptionMethod } from '../../../../source/shared/dappEncryptionRequest.ts';
@@ -125,7 +126,15 @@ export type NativeEncryptionReview = NativeSigningReviewBase & Readonly<{
   ciphertext: string | null;
 }>;
 
+export type NativeNevmFrameReview = NativeSigningReviewBase & Readonly<{
+  kind: 'nevm-frame';
+  method: NevmFrameMethod;
+  frame: NativeFrameApproval['view'] | null;
+  broadcastHash?: string;
+}>;
+
 export type NativeSigningReview =
+  | NativeNevmFrameReview
   | NativeEncryptionReview
   | NativeMessageReview
   | NativeTransactionReview

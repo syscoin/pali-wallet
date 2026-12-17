@@ -1,3 +1,6 @@
+import { isNevmFrameMethod } from '../../../../source/shared/nevmFrameNetwork.ts';
+import { NEVM_FRAME_METHODS, type NativeFrameApproval, type NevmFrameRequest } from './nevmFrames.ts';
+import { getDappOrigin } from '../../../../source/utils/dappOrigin.ts';
 import { p2mrAddressChain, publishedP2MRAccountResponse, publishedP2MRAddress } from '../../../../source/shared/p2mrPublication.ts';
 import { canReviewEvmDappRequest, isLegacyEvmDappSigningMethod, legacyEvmSigningDisabledReason } from '../../../../source/shared/syscoinNetworkPolicy.ts';
 import { abortable } from '../../../../source/shared/boundedHttp.ts';
@@ -77,6 +80,7 @@ import {
 import type {
   NativeConnectionError,
   NativeMessageReview,
+  NativeNevmFrameReview,
   NativeEncryptionReview,
   NativeSigningReview,
   NativeTransactionReview,
@@ -144,7 +148,10 @@ type CallsRequest = Readonly<{
   bundleId: string;
   reservationId: string;
 }>;
-type SigningRequest = DappMessageRequest | DappEncryptionRequest | TransactionRequest | CallsRequest | SmartAccountModuleRequest;
+type SigningRequest = NevmFrameRequest | DappMessageRequest | DappEncryptionRequest | TransactionRequest | CallsRequest | SmartAccountModuleRequest;
+function isFrameRequest(request: SigningRequest): request is NevmFrameRequest {
+  return isNevmFrameMethod(request.method);
+}
 function isModuleRequest(request: SigningRequest): request is SmartAccountModuleRequest {
   return isSmartAccountModuleRequestMethod(request.method);
 }
@@ -163,6 +170,7 @@ function isTransactionRequest(
   );
 }
 type PrivateSigningReview =
+  | Omit<NativeNevmFrameReview, 'revision' | 'needsAccountSwitch' | 'busy' | 'dispatched'>
   | Omit<NativeEncryptionReview, 'revision' | 'needsAccountSwitch' | 'busy' | 'dispatched'>
   | Omit<
       NativeMessageReview,
@@ -196,6 +204,7 @@ type PendingSigning = {
   approval: MessageApproval | undefined;
   review: PrivateSigningReview;
   encryption?: ReturnType<typeof prepareDappEncryptionApproval>;
+  frame?: NativeFrameApproval;
   prepared?: NativePreparedConnectionTransaction;
   smart?: NativeSmartAccountOperation;
   unsubscribeSmart?: () => void;
@@ -642,10 +651,16 @@ export class NativeConnectionsController {
       ),
     ];
   }
-  private supportedMethods(accountType?: string): readonly string[] {
+  private transportMethods(): readonly string[] {
+    return this.host?.nevmFrame ? [...METHODS, ...NEVM_FRAME_METHODS] : METHODS;
+  }
+  private supportedMethods(accountType?: string, verifiedOrigin?: string | null): readonly string[] {
     const context = this.host && this.options.source.getSnapshot().phase === 'ready' ? this.host.context() : undefined;
     const scope = context && this.chainScope(context);
-    return METHODS.filter((method) => {
+    return this.transportMethods().filter((method) => {
+      if (isNevmFrameMethod(method))
+        return scope?.kind === 'ethereum' && (!accountType || accountType === 'HDAccount') &&
+          !!verifiedOrigin && this.host?.nevmFrame?.available(verifiedOrigin) === true;
       if (isLegacyEvmDappSigningMethod(method))
         return !!context && canReviewEvmDappRequest(method, context.network, accountType);
       if (method === 'wallet_changeAccount') return true;
@@ -698,7 +713,9 @@ export class NativeConnectionsController {
     const scope = this.chainScope(context), chain = dappCaipChain(scope), family = dappNamespace(scope);
     const account = context.accounts.find((value) => value.id === accountId);
     if (accountId && !account) return false;
-    const supported = this.supportedMethods(account?.type);
+    const supported = this.supportedMethods(account?.type,
+      proposal.verification.validation === 'VALID' && (!account || account.id === context.activeAccountId)
+        ? getDappOrigin(proposal.metadata.url) : null);
     return Object.entries(proposal.requiredNamespaces).every(([name, raw]) => {
       const requirement = raw as {
         chains?: string[];
@@ -721,7 +738,9 @@ export class NativeConnectionsController {
       ...Object.entries(proposal.requiredNamespaces),
       ...Object.entries(proposal.optionalNamespaces),
     ].filter(([name]) => name === family || name === chain).map(([, value]) => value) as { methods?: string[]; events?: string[] }[];
-    const supported = this.supportedMethods(account.type);
+    const supported = this.supportedMethods(account.type,
+      proposal.verification.validation === 'VALID' && account.id === context.activeAccountId
+        ? getDappOrigin(proposal.metadata.url) : null);
     return {
       methods: [...new Set(requested.flatMap(value => value.methods ?? []).filter(value => supported.includes(value)))],
       events: [...new Set(requested.flatMap(value => value.events ?? []).filter(value => EVENTS.includes(value)))],
@@ -911,7 +930,7 @@ export class NativeConnectionsController {
           projectId: this.options.projectId,
           metadata: this.options.metadata,
           repository: this.repository,
-          supportedMethods: METHODS,
+          supportedMethods: this.transportMethods(),
           supportedEvents: EVENTS,
           assertOwner: guard,
           preparePlatform: this.options.preparePlatform,
@@ -1613,7 +1632,7 @@ export class NativeConnectionsController {
     if (this.pendingCount() >= DAPP_REQUEST_LIMITS.pendingRequests || this.pendingCount(connection) >= DAPP_REQUEST_LIMITS.requestsPerOrigin) return reject(-32005, 'Too many requests');
     const chain = dappCaipChain(scope), family = dappNamespace(scope);
     const methods = [...new Set(Object.entries(session.namespaces).filter(([name, value]) => (name === family || name === chain) && value.accounts.some(account => account.startsWith(`${chain}:`))).flatMap(([, value]) => value.methods))];
-    const accounts = this.compatibleConnectionAccounts(context).filter(account => methods.every(method => this.supportedMethods(account.type).includes(method)))
+    const accounts = this.compatibleConnectionAccounts(context).filter(account => methods.every(method => this.supportedMethods(account.type, origin).includes(method)))
       .map(account => Object.freeze({ ...account }));
     if (!accounts.length) return reject(4100, 'No compatible accounts');
     const publicIdentity = (account: typeof current) => JSON.stringify([account.id, account.index, account.type, account.address, account.xpub]);
@@ -1933,7 +1952,7 @@ export class NativeConnectionsController {
       finally { await this.retireConnection(grantedConnection); this.notifyRetiredConnection(grantedConnection); }
       return;
     }
-    if (!METHODS.includes(request.method)) {
+    if (!this.transportMethods().includes(request.method)) {
       await this.transport!.respond(request.session.binding, request.id, {
         error: { code: 4200, message: 'Unsupported method' },
       }, () => this.check(), () => {});
@@ -1978,7 +1997,7 @@ export class NativeConnectionsController {
       }, () => this.check(), () => {});
       return;
     }
-    if (request.method === 'eth_sendTransaction' || isDappMessageMethod(request.method) || isDappEncryptionMethod(request.method)) {
+    if (isNevmFrameMethod(request.method) || request.method === 'eth_sendTransaction' || isDappMessageMethod(request.method) || isDappEncryptionMethod(request.method)) {
       await this.queueSigningRequest(request);
       return;
     }
@@ -2256,6 +2275,7 @@ export class NativeConnectionsController {
       !this.disposed &&
       currentPhase &&
       context?.networkId === message.networkId &&
+      (!isFrameRequest(message.request) || context.activeAccountId === message.accountId) &&
       JSON.stringify(context.network) === message.networkFingerprint &&
       account?.address === message.review.address &&
       account.xpub === message.accountXpub &&
@@ -2364,6 +2384,7 @@ export class NativeConnectionsController {
     message.unsubscribeEoa?.();
     message.eoa?.dispose();
     message.encryption?.retire();
+    message.frame?.close();
     message.approval?.dispose();
     clearTimeout(message.timer);
     const respondToRequest = !(
@@ -2444,20 +2465,31 @@ export class NativeConnectionsController {
         )
     );
     if (!permitted) return reject(4100, 'Method or account is not authorized');
-    if (!isDappEncryptionMethod(wire.method) && !canReviewEvmDappRequest(wire.method, context.network, account.type))
+    if (isNevmFrameMethod(wire.method)) {
+      if (wire.freshness !== 'fresh' || wire.verification.validation !== 'VALID' || wire.verification.isScam ||
+          account.type !== 'HDAccount' || account.id !== context.activeAccountId ||
+          !this.host!.nevmFrame?.available(origin) || saved)
+        return reject(4100, 'A fresh verified Frame request for the active HD account is required');
+    } else if (!isDappEncryptionMethod(wire.method) && !canReviewEvmDappRequest(wire.method, context.network, account.type))
       return reject(4200, legacyEvmSigningDisabledReason(context.network));
     let signing: ReturnType<NativeConnectionHost['signingContext']>;
     try { signing = this.host!.signingContext(account.id); } catch { return reject(4200, 'Account signing is unavailable'); }
     if (signing.trezor && wire.freshness !== 'fresh')
       return reject(4200, 'Reissue a fresh signing request with an explicit expiry');
-    if (!this.supportedMethods(account.type).includes(wire.method))
+    if (!this.supportedMethods(account.type, origin).includes(wire.method))
       return reject(4200, 'Unsupported method');
     if (!saved && this.hasPendingWire(wire)) return;
     if (!saved && (this.pendingCount() >= DAPP_REQUEST_LIMITS.pendingRequests || this.pendingCount(connection) >= DAPP_REQUEST_LIMITS.requestsPerOrigin))
       return reject(-32005, 'Too many requests');
     let request: SigningRequest | undefined;
     try {
-      if (wire.method === 'eth_sendTransaction') {
+      if (isNevmFrameMethod(wire.method)) {
+        assertProviderRequestBudget({ method: wire.method, params: wire.params });
+        const params = wire.params === undefined ? [] : wire.params;
+        if (!Array.isArray(params) || params.length !== (wire.method === 'pali_getFrameAccount' ? 0 : 1))
+          throw new Error('Invalid Frame request');
+        request = { method: wire.method, params };
+      } else if (wire.method === 'eth_sendTransaction') {
         if (!Array.isArray(wire.params) || wire.params.length !== 1)
           throw new Error('Invalid transaction parameters');
         const transaction = normalizeDappTransaction(wire.params[0]);
@@ -2508,7 +2540,7 @@ export class NativeConnectionsController {
       ? 'INVALID_MESSAGE'
       : null;
     const order =
-      isOperationRequest(request) || isEncryptionRequest(request) ||
+      isOperationRequest(request) || isEncryptionRequest(request) || isFrameRequest(request) ||
       request.method === 'personal_sign' ||
       request.version === 'V1'
         ? null
@@ -2580,6 +2612,8 @@ export class NativeConnectionsController {
               broadcastHash: null,
               approval: null,
             }
+          : isFrameRequest(request)
+          ? { kind: 'nevm-frame' as const, method: request.method, frame: null }
           : isEncryptionRequest(request)
           ? { kind: 'encryption' as const, method: request.method, ciphertext: request.method === 'eth_decrypt' ? request.ciphertext : null }
           : {
@@ -2640,7 +2674,7 @@ export class NativeConnectionsController {
         this.publish();
         return;
       }
-      if (isEncryptionRequest(request)) {
+      if (isEncryptionRequest(request) || isFrameRequest(request)) {
         message.busy = false;
         this.publish();
         return;
@@ -3198,6 +3232,69 @@ export class NativeConnectionsController {
       throw error;
     }
   }
+  private async approveFrame(message: PendingSigning, request: NevmFrameRequest, approval: MessageApproval) {
+    const frameHost = this.host!.nevmFrame;
+    const transport = this.transport;
+    const origin = message.session.binding.origin;
+    if (!frameHost || !transport || message.review.kind !== 'nevm-frame')
+      return failure('UNSUPPORTED_REQUEST');
+    const check = () => {
+      approval.assertCurrent();
+      if (this.transport !== transport || this.host?.context().activeAccountId !== message.accountId ||
+          !frameHost.available(origin)) failure('CONTEXT_CHANGED');
+    };
+    const checkDocument = async () => {
+      check();
+      const pending = await transport.pending(message.session.binding, message.wire.id, check);
+      check();
+      if (pending !== message.wire) failure('REQUEST_EXPIRED');
+    };
+    check();
+    if ((await this.options.checkSite(origin)).isBlacklisted) return failure('BLOCKED_SITE');
+    await checkDocument();
+    if (!message.frame) {
+      const prepared = await frameHost.prepare({
+        accountId: message.accountId, networkId: message.networkId, request, origin, approval,
+        authentication: this.requestAuthentication(message), checkDocument,
+        onBroadcast: hash => {
+          check();
+          message.broadcastHash = hash;
+          if (message.review.kind === 'nevm-frame')
+            message.review = Object.freeze({ ...message.review, broadcastHash: hash });
+          this.publish();
+          check();
+        },
+      });
+      try {
+        await checkDocument();
+        message.frame = prepared;
+        message.review = Object.freeze({ ...message.review, frame: prepared.view });
+      } catch (cause) {
+        prepared.close();
+        throw cause;
+      }
+      // The credential prompt only opens the exact preview. Signing or disclosing
+      // requires another user action against its newly published revision.
+      message.busy = false;
+      this.publish();
+      return;
+    }
+    if (message.review.frame !== message.frame.view) return failure('REQUEST_EXPIRED');
+    if (request.method === 'pali_sendFrameTransaction') {
+      // Only query the address list after the wallet validated the pinned Bridge target.
+      const target = (request.params[0] as { to: string }).to;
+      const status = await this.options.checkAddress(target);
+      await checkDocument();
+      if (status.isBlacklisted) {
+        message.review = Object.freeze({ ...message.review, advisories:
+          Object.freeze([Object.freeze({ address: target, field: 'to', severity: status.severity })]) });
+        return failure('UNSUPPORTED_REQUEST');
+      }
+    }
+    const result = await message.frame.confirm();
+    await checkDocument();
+    await this.deliverSigningResult(message, result);
+  }
   private encryptionApproval(message: PendingSigning) {
     if (!isEncryptionRequest(message.request) || !message.approval) return failure('UNSUPPORTED_REQUEST');
     if (!message.encryption) {
@@ -3360,6 +3457,10 @@ export class NativeConnectionsController {
         return;
       }
       let result: unknown;
+      if (isFrameRequest(message.request)) {
+        await this.approveFrame(message, message.request, approval);
+        return;
+      }
       if (isEncryptionRequest(message.request)) {
         await this.encryptionApproval(message).approve();
         await this.retireRequest(message, false);
@@ -3431,6 +3532,16 @@ export class NativeConnectionsController {
       }
       await this.deliverSigningResult(message, result);
     } catch (error) {
+      if (isFrameRequest(message.request) && !message.broadcastHash && !message.dispatched &&
+          this.requestConnectionCurrent(message) && approval.isCurrent()) {
+        message.frame?.close();
+        message.frame = undefined;
+        message.busy = false;
+        message.review = Object.freeze({ ...message.review, error:
+          error instanceof ConnectionActionError && error.code === 'BLOCKED_SITE' ? 'BLOCKED_SITE' : 'TRANSACTION_UNAVAILABLE' });
+        this.publish();
+        return;
+      }
       const operation = message.smart?.getSnapshot();
       const feeReviewFailed = operation
         ? operation.error === SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED || operation.payerQuoteUnavailable === true

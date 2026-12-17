@@ -30,6 +30,7 @@ import {
 } from './guardianFrame.mjs';
 import { guardianProposal, guardianRecoveryDetails } from './guardianRecoveryState.mjs';
 import { projectNativeFrameIntent } from './nativeFrameIntent.mjs';
+import { isNevmProfile } from './nevmFrameProfile.mjs';
 import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
 
 export const NATIVE_ACCOUNT_FACTORY =
@@ -80,7 +81,11 @@ export function prepareNativeAccountDeployment(
   chainId = PRIVATE_FRAME_CHAIN_ID
 ) {
   // Network selection is local. RPC-supplied account profiles cannot choose a signing domain.
-  if (chainId !== PRIVATE_FRAME_CHAIN_ID && chainId !== 5757n)
+  if (
+    chainId !== PRIVATE_FRAME_CHAIN_ID &&
+    chainId !== 5757n &&
+    !isNevmProfile(profile, chainId)
+  )
     throw new Error('Unsupported native account chain');
   const creationCode = hexlify(profile.creationCode);
   if (
@@ -500,7 +505,7 @@ function prepare(options, chainId, preview) {
         creationCode: profile.creationCode,
       },
     }),
-    ...(tankProfile && { maxGas: maxFrameGas(tx) }),
+    ...((tankProfile || isNevmProfile(profile, chainId)) && { maxGas: maxFrameGas(tx) }),
     maxFee: tx.maxFee,
     tip: tx.tip,
     gasBudgets: Object.freeze(
