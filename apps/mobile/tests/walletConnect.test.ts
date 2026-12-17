@@ -9,8 +9,9 @@ import {
   type WalletConnectRequest,
 } from '../src/connections/walletConnect.ts';
 import type { NativeConnectionRepository } from '../src/connections/storage.ts';
-import { CONNECTION_RECORD_LIMITS } from '../src/storage/connectionRecordKey.ts';
+import { DAPP_REQUEST_LIMITS } from '../../../source/utils/requestPayloadBudget.ts';
 
+const SEEN_ID_LIMIT = 100_000;
 const TOPIC = 'a1'.repeat(32),
   PEER = 'b2'.repeat(32),
   PAIRING = 'c3'.repeat(32);
@@ -963,6 +964,27 @@ test('local close drains already-admitted protocol writes before a following sna
   assert.equal(f.protocolValues.has('after-close'), false);
 });
 
+test('delayed SDK writes have a finite queue and retire the transport on overflow', { timeout: 3000 }, async () => {
+  const f = fixture(), transport = await openWalletConnectTransport(f.options);
+  const held = deferred();
+  f.setBeforeStorageWrite(() => held.promise);
+  const writes = Array.from({ length: DAPP_REQUEST_LIMITS.pendingRequests }, (_, i) =>
+    f.core.storage.setItem('key-' + i, true));
+  const results = Promise.allSettled(writes);
+  let rejected = false;
+  const overflow = f.core.storage.setItem('overflow', true).catch(() => { rejected = true; });
+  try {
+    await settle();
+    assert(rejected);
+    assert.equal(f.events.filter(e => e.type === 'unavailable').length, 1);
+  } finally {
+    held.release();
+    await Promise.all([overflow, results, transport.close()]);
+  }
+  assert.equal(f.protocolValues.size, DAPP_REQUEST_LIMITS.pendingRequests);
+  assert.equal(f.protocolValues.has('overflow'), false);
+});
+
 test('another peer claiming the same metadata origin cannot respond to the session', async () => {
   const f = fixture(),
     transport = await openWalletConnectTransport(f.options);
@@ -1264,6 +1286,121 @@ test('a malformed correlated peer request is rejected without closing healthy se
   ]);
   assert.equal((await transport.sessions()).length, 1);
   await transport.close();
+});
+
+for (const expired of [false, true]) test(`response owns its slot through final storage (expired=${expired})`, { timeout: 3000 }, async () => {
+  const f = fixture(), transport = await openWalletConnectTransport(f.options);
+  const reply = deferred(), storage = deferred();
+  const first = await request(f);
+  for (let id = 2; id <= DAPP_REQUEST_LIMITS.requestsPerOrigin; id++) f.request(id);
+  await settle();
+  f.setBeforeRespond(async () => {
+    f.setBeforeRespond(async () => {});
+    await reply.promise;
+    f.setBarrier(storage.promise);
+  });
+  const response = transport.respond(first.session.binding, first.id, { result: 'approved' }, () => {}, () => {});
+  try {
+    await settle();
+    if (expired) f.emit('session_request_expire', { id: first.id });
+    await settle();
+    reply.release();
+    await settle();
+    f.request(5);
+    await settle();
+    assert.equal(f.events.some(e => e.type === 'request' && e.request.id === 5), false);
+    storage.release();
+    await response;
+    f.request(6);
+    await settle();
+    assert(f.events.some(e => e.type === 'request' && e.request.id === 6));
+    assert.equal(f.responders.length, 2);
+  } finally {
+    reply.release();
+    storage.release();
+    await response;
+    await transport.close();
+  }
+});
+
+test('reply byte admission covers the first storage wait and releases on completion', { timeout: 5000 }, async () => {
+  const f = fixture(), transport = await openWalletConnectTransport(f.options);
+  const held = deferred();
+  const otherTopic = 'd4'.repeat(32);
+  f.sessions.set(otherTopic, { ...rawSession, topic: otherTopic });
+  for (let id = 1; id <= 4; id++) f.request(id);
+  const params = { chainId: 'eip155:1', request: { method: 'eth_chainId' } };
+  f.setPending(5, { id: 5, topic: otherTopic, params });
+  f.emit('session_request', { id: 5, topic: otherTopic, params });
+  await settle();
+  const requests = f.events.filter(e => e.type === 'request').map(e => e.request);
+  assert.equal(requests.length, 5);
+  const response = { result: 'x'.repeat(DAPP_REQUEST_LIMITS.bytes - 128) };
+  const reply = (wire: WalletConnectRequest) => transport.respond(
+    wire.session.binding, wire.id, response, () => {}, () => {});
+  f.setBarrier(held.promise);
+  f.setBeforeRespond(() => held.promise);
+  const initial = Promise.all(requests.slice(0, 4).map(reply));
+  let refused = false;
+  const overflow = reply(requests[4]!).catch(() => { refused = true; });
+  try {
+    await settle();
+    assert(refused);
+    assert.equal(f.responders.length, 3);
+    held.release();
+    await initial;
+    await reply(requests[4]!);
+    assert.equal(f.responders.length, 5);
+  } finally {
+    held.release();
+    await Promise.all([initial, overflow, transport.close()]);
+  }
+});
+
+test('delayed peer errors cannot exceed event admission or race an owned response', { timeout: 3000 }, async () => {
+  const f = fixture(), transport = await openWalletConnectTransport(f.options);
+  const held = deferred();
+  try {
+    const first = await request(f);
+    f.setBeforeRespond(() => held.promise);
+    const malformed = (id: number) => {
+      f.setPending(id, { id, topic: TOPIC });
+      f.emit('session_request', { id, topic: TOPIC, params: () => undefined });
+    };
+    f.emit('session_request', { id: first.id, topic: TOPIC, params: () => undefined });
+    for (let id = 2; id <= DAPP_REQUEST_LIMITS.pendingRequests + 8; id++) malformed(id);
+    await settle();
+    assert.equal(f.responders.length, DAPP_REQUEST_LIMITS.requestsPerOrigin);
+    assert(!f.responders.some(value => (value as { response: { id: number } }).response.id === first.id));
+    const topic = 'd4'.repeat(32);
+    f.sessions.set(topic, { ...rawSession, topic });
+    const params = { chainId: 'eip155:1', request: { method: 'eth_chainId' } };
+    f.setPending(93, { id: 93, topic, params });
+    f.emit('session_request', { id: 93, topic, params });
+    await settle();
+    assert(f.events.some(e => e.type === 'request' && e.request.id === 93));
+    held.release();
+    await settle();
+    await transport.respond(first.session.binding, first.id, { result: 'approved' }, () => {}, () => {});
+    f.request(100);
+    await settle();
+    assert(f.events.some(e => e.type === 'request' && e.request.id === 100));
+  } finally { held.release(); await transport.close(); }
+});
+
+test('a full event queue never starts independent overflow replies', { timeout: 3000 }, async () => {
+  const f = fixture(), transport = await openWalletConnectTransport(f.options);
+  const held = deferred();
+  try {
+    f.setBarrier(held.promise);
+    for (let id = 1; id <= DAPP_REQUEST_LIMITS.pendingRequests + 3; id++) f.request(id);
+    await settle();
+    assert.equal(f.responders.length, 0);
+    held.release();
+    await settle();
+    assert.equal(f.events.filter(e => e.type === 'request').length, DAPP_REQUEST_LIMITS.requestsPerOrigin);
+    assert.equal(f.responders.length, DAPP_REQUEST_LIMITS.pendingRequests - DAPP_REQUEST_LIMITS.requestsPerOrigin);
+  } finally { held.release(); await transport.close(); }
 });
 
 test('per-peer pending requests remain bounded while another peer can still submit', async () => {
@@ -1657,7 +1794,7 @@ test('global numeric ids remain negative after response and across topics withou
 for (const corruption of ['malformed', 'overflow', 'retention'] as const) test(`uncertain ${corruption} startup evidence gates hardware without closing the transport`, async () => {
   const f = fixture();
   if (corruption === 'malformed') f.history.push({ id: 'untrusted' });
-  else if (corruption === 'overflow') for (let id = 0; id <= CONNECTION_RECORD_LIMITS.nodes; id++) f.history.push({ id });
+  else if (corruption === 'overflow') for (let id = 0; id <= SEEN_ID_LIMIT; id++) f.history.push({ id });
   else Object.defineProperty(await f.options.loadSdk(), 'requestExpirySeconds', { value: { min: 300, max: 30 * 24 * 60 * 60 } });
   const transport = await openWalletConnectTransport(f.options);
   try {
@@ -1671,11 +1808,11 @@ for (const corruption of ['malformed', 'overflow', 'retention'] as const) test(`
 
 test('seen id resource exhaustion stays negative without eviction or renewed admission authority', async () => {
   const f = fixture();
-  for (let id = 0; id < CONNECTION_RECORD_LIMITS.nodes; id++) f.history.push({ id });
+  for (let id = 0; id < SEEN_ID_LIMIT; id++) f.history.push({ id });
   const transport = await openWalletConnectTransport(f.options);
   try {
     const params = { chainId: 'eip155:1', request: { method: 'personal_sign', params: ['fresh'], expiryTimestamp: Math.floor(Date.now() / 1000) + 300 } };
-    f.emit('session_request', { id: CONNECTION_RECORD_LIMITS.nodes, topic: TOPIC, params }); await settle();
+    f.emit('session_request', { id: SEEN_ID_LIMIT, topic: TOPIC, params }); await settle();
     const event = f.events.find(value => value.type === 'request'); assert(event?.type === 'request');
     assert.equal(event.request.freshness, 'unproven');
     f.emit('session_request', { id: 0, topic: TOPIC, params }); await settle();

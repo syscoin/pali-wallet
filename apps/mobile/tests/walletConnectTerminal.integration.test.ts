@@ -5,7 +5,9 @@ import {
   type WalletConnectSdk,
   type WalletConnectTransportEvent,
 } from '../src/connections/walletConnect.ts';
-import type { NativeConnectionRepository } from '../src/connections/storage.ts';
+import { openNativeConnectionRepository, type NativeConnectionRepository } from '../src/connections/storage.ts';
+import { SqliteWalletStorage } from '../src/storage/sqlite.ts';
+import { digest, INSTALLATION, nodeConnection, validPair } from './storageHelpers.ts';
 
 function deferred() {
   let resolve!: () => void;
@@ -91,7 +93,7 @@ async function fixture(holdKeychain = false, initializeSession = false) {
         await client.session.set(topic, {
           topic, pairingTopic: pairing, relay: { protocol: 'irn' }, expiry: Math.floor(Date.now() / 1000) + 3600,
           acknowledged: true, controller: peer, requiredNamespaces: {}, optionalNamespaces: {},
-          namespaces: { eip155: { accounts: ['eip155:1:0x' + '11'.repeat(20)], methods: ['personal_sign'], events: [] } },
+          namespaces: { eip155: { accounts: ['eip155:1:0x' + '11'.repeat(20)], methods: ['personal_sign', 'eth_feeHistory'], events: [] } },
           self: { publicKey: 'd4'.repeat(32), metadata: { name: 'Pali', description: '', url: 'https://paliwallet.com', icons: [] } },
           peer: { publicKey: peer, metadata: { name: 'Dapp', description: '', url: 'https://example.com', icons: [] } },
         });
@@ -112,7 +114,7 @@ async function fixture(holdKeychain = false, initializeSession = false) {
       icons: [],
     },
     repository,
-    supportedMethods: ['personal_sign'],
+    supportedMethods: ['personal_sign', 'eth_feeHistory'],
     supportedEvents: ['accountsChanged'],
     signal: owner.signal,
     assertOwner() {
@@ -273,8 +275,10 @@ test('actual SDK account update requires its encrypted peer ACK and retains the 
   } finally { await transport.close(); }
 });
 
-async function encryptedRequests(cacheInbound = false) {
-  const f = await fixture(false, true), transport = await openWalletConnectTransport(f.options);
+async function encryptedRequests(cacheInbound = false, repository?: NativeConnectionRepository) {
+  const f = await fixture(false, true), transport = await openWalletConnectTransport({
+    ...f.options, repository: repository ?? f.options.repository,
+  });
   const published: unknown[] = [];
   // Only network boundaries are replaced. Receive, decrypt, history, validation,
   // pending storage, sendError and response serialization use the installed SDK.
@@ -284,8 +288,9 @@ async function encryptedRequests(cacheInbound = false) {
     published.push(await f.core.crypto.decode(topic, message));
   };
   await f.core.crypto.setSymKey('e5'.repeat(32), f.topic);
-  const receive = async (id: number, chainId = 'eip155:1') => {
-    const params = { chainId, request: { method: 'personal_sign', params: ['fresh'], expiryTimestamp: Math.floor(Date.now() / 1000) + 300 } };
+  const receive = async (id: number, chainId = 'eip155:1',
+    request: { method: string; params: unknown[] } = { method: 'personal_sign', params: ['fresh'] }) => {
+    const params = { chainId, request: { ...request, expiryTimestamp: Math.floor(Date.now() / 1000) + 300 } };
     const message = await f.core.crypto.encode(f.topic, { id, jsonrpc: '2.0', method: 'wc_sessionRequest', params });
     if (cacheInbound) {
       const { MESSAGE_DIRECTION } = await import('@walletconnect/core');
@@ -336,6 +341,40 @@ test('actual SDK fresh encrypted request still permits one response and no repea
     await assert.rejects(f.transport.respond(wire.session.binding, 82, { result: 'repeat' }, () => {}, () => { dispatched++; }));
     assert.equal(dispatched, 1); assert.equal(f.published.length, 1);
   } finally { await f.transport.close(); }
+});
+
+test('full structured fee history survives SDK response, native storage and reopen', { timeout: 15_000 }, async () => {
+  const db = await SqliteWalletStorage.open(nodeConnection(':memory:').connection, digest, INSTALLATION, true);
+  const options = { storage: db.keyringStorage, walletBindingId: 'b3'.repeat(32), assertOwner() {} };
+  try {
+    await db.keyringStorage.createManyIfAbsent(validPair());
+    const repository = await openNativeConnectionRepository(options);
+    const f = await encryptedRequests(true, repository);
+    const result = {
+      oldestBlock: '0x1', baseFeePerGas: Array(1025).fill('0x1'), gasUsedRatio: Array(1024).fill(0.5),
+      reward: Array.from({ length: 1024 }, () => Array(100).fill('0x1')),
+    };
+    try {
+      await f.receive(92, 'eip155:1', {
+        method: 'eth_feeHistory', params: ['0x400', 'latest', Array.from({ length: 100 }, (_, i) => i)],
+      });
+      const event = f.events.find(value => value.type === 'request');
+      assert(event?.type === 'request');
+      await f.transport.respond(event.request.session.binding, 92, { result }, () => {}, () => {});
+      assert.deepEqual(f.published, [{ id: 92, jsonrpc: '2.0', result }]);
+      repository.assertHealthy();
+    } finally {
+      await f.transport.close();
+      await repository.dispose();
+    }
+    const reopened = await openNativeConnectionRepository(options);
+    try {
+      const key = (await reopened.transport.getKeys()).find(value => value.endsWith('//history'));
+      assert(key);
+      const history = await reopened.transport.getItem<{ id: number; response?: unknown }[]>(key);
+      assert.deepEqual(history?.find(row => row.id === 92)?.response, { result });
+    } finally { await reopened.dispose(); }
+  } finally { await db.close(); }
 });
 
 test('actual SDK binds session request history to its topic', async () => {
