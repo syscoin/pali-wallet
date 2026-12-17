@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 
 import { needsVisibleEvmPlacementCheck } from '../../../shared/evmHistory';
+import { canOpenNevmWallet } from '../../../shared/nevmWalletPort';
 import { ExternalLinkSvg } from 'components/Icon/Icon';
 import SkeletonLoader from 'components/Loader/SkeletonLoader';
 import { useRequestScope } from 'hooks/useRequestScope';
@@ -28,6 +29,10 @@ import { useEvmActivityHistory } from './components/Transactions/EVM/useEvmActiv
 import { useUnconfirmedUtxoActivity } from './components/Transactions/UTXO/useUnconfirmedUtxoActivity';
 import { UtxoTransactionsList } from './components/Transactions/UTXO/UtxoList';
 
+const NevmFrameHistory = React.lazy(
+  () => import('../../Send/NevmFrameHistory')
+);
+
 export const TransactionsPanel = () => {
   // ✅ OPTIMIZED: Use compound selectors to reduce re-renders
   const { account: activeAccount, transactions: accountTransactions } =
@@ -47,6 +52,9 @@ export const TransactionsPanel = () => {
     (state: RootState) => state.vaultGlobal.transactionHistoryStatus
   );
   const scope = useSelector(getWalletNavigationScope);
+  const frameAvailable = useSelector(canOpenNevmWallet) && !isSwitchingAccount;
+  const [frameScope, setFrameScope] = useState<typeof scope>();
+  const viewingFrames = frameAvailable && frameScope === scope;
   const unconfirmedUtxo = useUnconfirmedUtxoActivity(
     isBitcoinBased && Boolean(activeAccount?.xpub) && !isSwitchingAccount,
     scope,
@@ -85,6 +93,7 @@ export const TransactionsPanel = () => {
   const paymentPending =
     isBitcoinBased && activeAccount?.paymentProfile === 'shrincs-pending';
   const needsInitialRead =
+    !viewingFrames &&
     hasHistoryStatus &&
     !paymentPending &&
     !historyState &&
@@ -131,7 +140,8 @@ export const TransactionsPanel = () => {
   const refreshSavedPlacementRef = useRef(activity.refreshSavedPlacement);
   refreshSavedPlacementRef.current = activity.refreshSavedPlacement;
   useEffect(() => {
-    if (!refreshVisibleHistory && !refreshSavedPlacement) return;
+    if (viewingFrames || (!refreshVisibleHistory && !refreshSavedPlacement))
+      return;
     const refresh = () => {
       if (document.visibilityState !== 'visible') return;
       if (refreshSavedPlacement) void refreshSavedPlacementRef.current();
@@ -159,6 +169,7 @@ export const TransactionsPanel = () => {
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [
+    viewingFrames,
     refreshVisibleHistory,
     refreshRpcRows,
     refreshSavedPlacement,
@@ -469,8 +480,26 @@ export const TransactionsPanel = () => {
     explorerLink ||
     showHistoryRetry;
 
+  if (viewingFrames)
+    return (
+      <div className="mt-8 w-full">
+        <NevmFrameHistory
+          chainId={Number(activeNetwork.chainId) === 5700 ? 5700 : 57}
+          onExit={() => setFrameScope(undefined)}
+        />
+      </div>
+    );
   return (
     <>
+      {frameAvailable && (
+        <button
+          type="button"
+          className="mt-8 min-h-[44px] text-sm underline"
+          onClick={() => setFrameScope(scope)}
+        >
+          Recent Frame payments
+        </button>
+      )}
       {isLoading && !hasTransactions && !isRetrying && TransactionSkeleton}
       {(hasTransactions || !isLoading || showHistoryRetry) && (
         <div

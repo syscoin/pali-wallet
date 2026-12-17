@@ -213,7 +213,8 @@ export class SqliteWalletStorage implements OpenWalletStorage {
     digest: StorageDigest,
     now: () => number,
     monotonicMilliseconds: () => number,
-    installationId: string
+    installationId: string,
+    clearRemovedWalletHistory?: () => Promise<void>
   ) {
     this.db = db;
     this.digest = digest;
@@ -262,7 +263,7 @@ export class SqliteWalletStorage implements OpenWalletStorage {
     this.credential = Object.freeze({
       installationId,
       read: () => this.queued(() => this.readCredentialReference()),
-      settleCredentialRemoval: (remove: (record: NativeCredentialReference) => Promise<void>) => this.settleCredential(remove),
+      settleCredentialRemoval: (remove: (record: NativeCredentialReference) => Promise<void>) => this.settleCredential(remove, clearRemovedWalletHistory),
     });
     this.authGuard = Object.freeze({
       checkAllowed: () => this.checkAllowed(),
@@ -271,7 +272,7 @@ export class SqliteWalletStorage implements OpenWalletStorage {
     });
     this.removal = Object.freeze({
       commit: (snapshot, assertCurrent) => this.commitRemoval(snapshot, assertCurrent),
-      settleCredential: (remove) => this.settleCredential(remove),
+      settleCredential: (remove) => this.settleCredential(remove, clearRemovedWalletHistory),
     });
     this.recovery = Object.freeze({
       readIdentity: () => this.readIdentity(),
@@ -351,11 +352,12 @@ export class SqliteWalletStorage implements OpenWalletStorage {
     installationId: string,
     initialize: boolean,
     now: () => number = Date.now,
-    monotonicMilliseconds: () => number = () => performance.now()
+    monotonicMilliseconds: () => number = () => performance.now(),
+    clearRemovedWalletHistory?: () => Promise<void>
   ): Promise<SqliteWalletStorage> {
     if (!/^[0-9a-f]{32}$/.test(installationId) || typeof digest !== 'function')
       throw failure();
-    const storage = new SqliteWalletStorage(db, digest, now, monotonicMilliseconds, installationId);
+    const storage = new SqliteWalletStorage(db, digest, now, monotonicMilliseconds, installationId, clearRemovedWalletHistory);
     try {
       const tables = await db.getAllAsync<{ name: string; sql: string }>(
         "SELECT CASE WHEN length(name) <= 64 THEN name ELSE NULL END AS name, CASE WHEN length(CAST(sql AS BLOB)) <= 1024 THEN sql ELSE NULL END AS sql FROM sqlite_master WHERE type IN ('table', 'view', 'trigger', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY name LIMIT 7"
@@ -1253,7 +1255,7 @@ export class SqliteWalletStorage implements OpenWalletStorage {
         snapshot.records.length || snapshot.signedRecords.length) throw failure();
   }
 
-  private settleCredential(remove: (record: NativeCredentialReference) => Promise<void>): Promise<void> {
+  private settleCredential(remove: (record: NativeCredentialReference) => Promise<void>, clearRemovedWalletHistory?: () => Promise<void>): Promise<void> {
     if (typeof remove !== 'function') return Promise.reject(new WalletStorageError('STORAGE_CHANGED'));
     return this.queued(async () => {
       if (!this.pendingCredentialRemoval) return;
@@ -1262,6 +1264,10 @@ export class SqliteWalletStorage implements OpenWalletStorage {
       if (!receipt) throw failure();
       const record = captureNativeCredentialReference(decodeStorageValue(receipt.value));
       const after = { ...before, metadata: before.metadata.filter(row => row.key !== REMOVED_CREDENTIAL_KEY) };
+      // Only an empty wallet may discard payment history. Credential rotation
+      // and matching-phrase recovery use this receipt with a live wallet too.
+      // A cleanup failure keeps the receipt for the next storage owner.
+      if (before.state.presence === 'empty') await clearRemovedWalletHistory?.();
       await remove(record);
       await this.transaction(async () => {
         if (!sameRecoverySnapshot(await this.captureSnapshot(), before)) throw new WalletStorageError('STORAGE_CHANGED');

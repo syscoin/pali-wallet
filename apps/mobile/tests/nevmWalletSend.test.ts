@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { toQuantity } from 'ethers';
 
+import { localPaymentLock } from '../../../source/wallet/privateReceiptJournal.ts';
+import type { NevmHistoryJournal } from '../../../source/wallet/nevmFrameService.ts';
 import { guardianDeployment } from '../../../source/wallet/guardianDeployment.mjs';
 import { NATIVE_ACCOUNT_FACTORY } from '../../../source/wallet/eip8141NativeAccount.mjs';
 import { createSentryCryptoExecutor } from '../src/crypto/sentryCryptoExecutor.ts';
@@ -48,7 +53,8 @@ for (const { chainId, genesisHash } of pins) test('wallet-only NEVM SYS Send bin
   const network = chainId === 57 ? 'syscoin-nevm' : 'syscoin-nevm-testnet';
   const symbol = chainId === 57 ? 'SYS' : 'tSYS';
   const funded = 10n ** 21n;
-  let balance = funded, pending = false;
+  let balance = funded, pending = false, offline = false;
+  let sender: string | undefined;
   const endpoint = chainId === 57 ? 'https://rpc.syscoin.org' : 'https://rpc.tanenbaum.io';
   function respond({ id, method, params }: { id: number; method: string; params: any[] }) {
     let result;
@@ -60,21 +66,46 @@ for (const { chainId, genesisHash } of pins) test('wallet-only NEVM SYS Send bin
     else if (method === 'eth_getCode') result = code.get(params[0].toLowerCase()) ?? '0x';
     else if (method === 'eth_getTransactionCount') result = pending && params[1] === 'pending' ? '0x1' : '0x0';
     else if (method === 'eth_getBalance') result = toQuantity(balance);
-    else if (method === 'eth_sendRawTransaction') { assert.equal(hashes.length, 1); sent.push(params[0]); result = hashes[0]; }
+    else if (method === 'eth_getTransactionReceipt') result = null;
+    else if (method === 'eth_getTransactionByHash') result = { hash: hashes[0], raw: sent[0], type: '0x6',
+      blockHash: null, blockNumber: null, transactionIndex: null, from: sender, sender, chainId: chain };
+    else if (method === 'eth_sendRawTransaction') {
+      assert.equal(hashes.length, 1);
+      sent.push(params[0]);
+      if (chainId === 5700) throw Error('Lost reply');
+      result = hashes[0];
+    }
     else assert.fail(method);
     return { jsonrpc: '2.0', id, result };
   }
   const credentialPort = createTestCredentialPort();
   const sdk = await loadNativeKeyringSdk();
-  const connection = nodeConnection(':memory:').connection;
+  const directory = await mkdtemp(join(tmpdir(), 'pali-nevm-history-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const slot = (key: string) => {
+    assert.match(key, /^pali\.nevm\.v1\.0x[0-9a-f]{64}$/);
+    return join(directory, key);
+  };
+  const nevmHistory: Omit<NevmHistoryJournal, 'crypto'> = {
+    lock: localPaymentLock(),
+    read: async key => (await readdir(directory)).includes(key) ? readFile(slot(key), 'utf8') : null,
+    write: (key, value) => writeFile(slot(key), value),
+  };
+  let initialized = false;
   let runtime!: KeyringRuntime;
   const factory = createKeyringRuntimeFactory({
     credentialPort, isAuthenticationActive: () => false, slhExecution: null, readEvmRetirement: null,
     ensureCryptoReady: async () => undefined,
-    openStorage: () => SqliteWalletStorage.open(connection, digest, INSTALLATION, true),
+    nevmHistory,
+    async openStorage() {
+      const store = await SqliteWalletStorage.open(nodeConnection(join(directory, 'wallet.sqlite')).connection, digest, INSTALLATION, !initialized);
+      initialized = true;
+      return store;
+    },
     loadSdk: async () => sdk,
     connectionFetch: async (url, init) => {
       assert.equal(new URL(url).origin, endpoint);
+      if (offline) throw Error('Offline');
       const calls = JSON.parse(String(init.body));
       return Response.json(Array.isArray(calls) ? calls.map(respond) : respond(calls));
     },
@@ -82,10 +113,11 @@ for (const { chainId, genesisHash } of pins) test('wallet-only NEVM SYS Send bin
       check(); jobs.push(job.type); return execute(job);
     }),
   });
-  const owner = new NativeCustodyAuthority({ async open() {
+  const newOwner = () => new NativeCustodyAuthority({ async open() {
     runtime = await factory.open() as KeyringRuntime;
     return runtime;
   } });
+  let owner = newOwner();
   try {
     await owner.initialize();
     await owner.importPhrase('abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about');
@@ -95,7 +127,7 @@ for (const { chainId, genesisHash } of pins) test('wallet-only NEVM SYS Send bin
       await owner.selectNetwork(network, owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => undefined);
     const host = await runtime.openConnectionHost();
     assert.equal(host.nevmFrame, undefined);
-    assert(!('openNevmWallet' in host));
+    assert(!('openNevmWallet' in host) && !('readNevmWalletHistory' in host));
     const { networkId, accountId } = owner.getCatalogue()!.active;
     const address = owner.getSnapshot().account!.address;
     const payment = { recipient: '0x' + '33'.repeat(20), amount: '0.100000000000000001' };
@@ -103,7 +135,10 @@ for (const { chainId, genesisHash } of pins) test('wallet-only NEVM SYS Send bin
     const current = () => undefined;
     const open = (input: NativeNevmWalletDraft, signal = new AbortController().signal) =>
       runtime.openNevmWallet!(input, signal, current, createTestPrivateAuthentication(current), hash => hashes.push(hash));
+    const history = (account = { networkId, accountId, address }, signal = new AbortController().signal) =>
+      runtime.readNevmWalletHistory!(account, signal, current, createTestPrivateAuthentication(current));
     const before = credentialPort.secretReads;
+    await assert.rejects(history({ ...draft, accountId: 'wrong' }));
     for (const invalid of [{ ...draft, accountId: 'wrong' }, { ...draft, networkId: 'zksys' }, { ...draft, address: payment.recipient },
       ...[{ amount: '0' }, { amount: '1e3' }, { amount: '0.0000000000000000001' }, { recipient: '0x' + '00'.repeat(20) },
         { data: '0x1234' }, { token: payment.recipient }].map(fields => ({ ...draft, payment: { ...payment, ...fields } }))])
@@ -145,13 +180,34 @@ for (const { chainId, genesisHash } of pins) test('wallet-only NEVM SYS Send bin
     assert.equal(credentialPort.secretReads, before + 5);
     assert.equal(jobs.includes('signRegtestShrincsPayment'), false);
     assert.equal(sent.length, 0);
-    assert.equal(await review.confirm(), hashes[0]);
+    sender = row('Frame account');
+    if (chainId === 5700) await assert.rejects(review.confirm());
+    else assert.equal(await review.confirm(), hashes[0]);
     assert.deepEqual(jobs.slice(-2), ['signRegtestShrincsPayment', 'verifyRegtestShrincsPayment']);
     assert(sent[0]!.startsWith('0x06'));
     await assert.rejects(review.confirm());
     const stale = await open(draft);
     await owner.lock();
     await assert.rejects(stale.confirm());
+    await assert.rejects(history());
+    const ciphertext = await readFile(slot((await readdir(directory)).find(name => name.startsWith('pali.nevm.'))!), 'utf8');
+    for (const plain of [payment.amount, payment.recipient, sender!, hashes[0]!, sent[0]!])
+      assert(!ciphertext.includes(plain));
+    await owner.dispose();
+    owner = newOwner();
+    await owner.initialize();
+    await owner.unlock();
+    const beforeHistory = credentialPort.secretReads, priorJobs = [...jobs];
+    offline = true;
+    const rows = await history();
+    assert.equal(rows.length, 1);
+    assert.deepEqual(rows[0], { ...payment, id: hashes[0], sender, status: 'unknown', symbol, createdAt: rows[0]!.createdAt });
+    assert(rows[0]!.createdAt > 0);
+    offline = false;
+    assert.equal((await history())[0]?.status, 'pending');
+    assert.equal(credentialPort.secretReads, beforeHistory + 2);
+    assert.deepEqual(jobs, priorJobs);
     assert.equal(sent.length, 1);
+    assert.equal(hashes.length, 1);
   } finally { await owner.dispose(); }
 });

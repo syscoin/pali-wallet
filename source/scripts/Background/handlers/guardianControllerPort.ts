@@ -110,19 +110,36 @@ export function installGuardianControllerPorts(
           verifyPopup = false;
         }
         let result;
-        if (!flow && command.kind === 'review-frame') {
+        const history = command.kind === 'frame-history';
+        if (history && flow) return retire();
+        if (!flow && (history || command.kind === 'review-frame')) {
           if (
-            Object.keys(command).length !== 4 ||
             typeof command.password !== 'string' ||
             !command.password ||
-            typeof command.recipient !== 'string' ||
-            typeof command.amount !== 'string'
+            (history
+              ? Object.keys(command).length !== 2
+              : Object.keys(command).length !== 4 ||
+                typeof command.recipient !== 'string' ||
+                typeof command.amount !== 'string')
           )
             return retire();
           const api = await import(
             /* webpackChunkName: "guardian-hd" */ '../controllers/nevmFrame'
           );
           await checkDocument();
+          if (history) {
+            const items = await api.readWalletHistory(
+              host,
+              command.password,
+              current,
+              checkDocument
+            );
+            current();
+            assertJsonWorkBudget(items);
+            // Keep this port single-use. The reader closes it after receiving the reply.
+            port.postMessage({ id, result: items });
+            return;
+          }
           const session = await api.openWalletPayment(
             host,
             command.password,

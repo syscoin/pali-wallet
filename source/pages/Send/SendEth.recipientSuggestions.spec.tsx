@@ -764,6 +764,7 @@ it.each([
   'token',
   'shortfall',
   'reselect',
+  'history',
 ])(
   'native Frame Send isolates the reviewed SYS payment (%s)',
   async (outcome) => {
@@ -835,6 +836,64 @@ it.each([
         return;
       }
       expect(button()).toBeInTheDocument();
+      const openRecent = async () => {
+        fireEvent.click(button()!);
+        fireEvent.click(
+          await screen.findByRole('button', { name: 'Recent Frame payments' })
+        );
+        const field = screen.getByLabelText(en.localPasskey.password);
+        expect(field).toHaveValue('');
+        fireEvent.change(field, { target: { value: 'password' } });
+        await act(async () => {
+          fireEvent.click(
+            screen.getByRole('button', { name: 'View payments' })
+          );
+        });
+      };
+      if (outcome === 'history') {
+        const row = {
+          sender: FIRST,
+          recipient: SECOND,
+          amount: '1.23',
+          symbol: 'SYS',
+          createdAt: 1700000000000,
+        };
+        send
+          .mockReset()
+          .mockResolvedValueOnce([{ ...row, id: hash, status: 'unknown' }])
+          .mockResolvedValueOnce([
+            { ...row, id: hash, status: 'included', fee: '0.001' },
+          ]);
+        await openRecent();
+        expect(await screen.findByText(hash)).toHaveClass('select-text');
+        expect(
+          screen.getByText(/Unknown can mean you are offline/)
+        ).toBeVisible();
+        expect(screen.getByText('Unknown')).toBeVisible();
+        expect(screen.getByText(FIRST, { selector: 'dd' })).toBeVisible();
+        expect(screen.getByText(SECOND, { selector: 'dd' })).toBeVisible();
+        expect(screen.getByText('1.23 SYS')).toBeVisible();
+        expect(
+          screen.getByRole('link', { name: /View transaction/ })
+        ).toHaveAttribute('href', explorer + '/tx/' + hash);
+        expect(close).toHaveBeenCalledTimes(1);
+        view.unmount();
+        render(route());
+        expect(screen.queryByText(hash)).toBeNull();
+        await openRecent();
+        expect(
+          await screen.findByText('Included · finality not checked')
+        ).toBeVisible();
+        expect(screen.getByText('0.001 SYS')).toBeVisible();
+        fireEvent.click(screen.getByRole('button', { name: en.buttons.back }));
+        expect(screen.getByLabelText(en.localPasskey.password)).toHaveValue('');
+        expect(openPort).toHaveBeenCalledTimes(2);
+        expect(close).toHaveBeenCalledTimes(2);
+        const command = { kind: 'frame-history', password: 'password' };
+        expect(send.mock.calls).toEqual([[command], [command]]);
+        expect(mockNavigateWithContext).not.toHaveBeenCalled();
+        return;
+      }
       fireEvent.click(screen.getByRole('button', { name: en.send.max }));
       expect(button()).toBeNull();
       if (outcome === 'reselect') {
@@ -922,6 +981,33 @@ it.each([
       expect(close).toHaveBeenCalled();
       fireEvent.click(screen.getByRole('button', { name: en.buttons.close }));
       expect(mockNavigate).toHaveBeenLastCalledWith('/home', { replace: true });
+      if (uncertain) {
+        view.unmount();
+        send.mockResolvedValueOnce([
+          {
+            id: hash,
+            status: 'pending',
+            amount: '1.000000000000000001',
+            symbol,
+            createdAt: 1700000000000,
+            sender: FIRST,
+            recipient: SECOND,
+          },
+        ]);
+        render(route());
+        await openRecent();
+        expect(screen.getByText('Pending')).toBeVisible();
+        expect(screen.getByText('1.000000000000000001 tSYS')).toBeVisible();
+        expect(screen.getByText(hash)).toBeVisible();
+        expect(
+          screen.getByRole('link', { name: /View transaction/ })
+        ).toHaveAttribute('href', explorer + '/tx/' + hash);
+        expect(send.mock.calls.map(([c]) => c.kind)).toEqual([
+          'review-frame',
+          'confirm-frame',
+          'frame-history',
+        ]);
+      }
       expect(mockNavigateWithContext).not.toHaveBeenCalled();
     } finally {
       mockLocation.state = undefined;

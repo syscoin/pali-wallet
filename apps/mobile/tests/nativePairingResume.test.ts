@@ -233,6 +233,7 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
   const controllers = {
     async openGuardianHd() { throw Error('No automatic open'); },
     async openNevmWallet() { throw Error('No automatic open'); },
+    async readNevmWalletHistory() { throw Error('No automatic read'); },
     subscribePaymentPages(listener: () => void) {
       pageListeners.add(listener);
       return () => { pageListeners.delete(listener); };
@@ -419,7 +420,7 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
     '../../../../source/shared/nevmFrameNetwork': {
       nevmWalletNetwork: (network: networks.NativeNetworkRegistration) => qualifiedNevm && ['57', '5700'].includes(network.chainId) ? {} : undefined,
     },
-    './NativeNevmWalletSend': { NativeNevmWalletSend: 'NativeNevmWalletSend' },
+    './NativeNevmWalletSend': { NativeNevmWalletSend: 'NativeNevmWalletSend', NativeNevmWalletHistory: 'NativeNevmWalletHistory' },
     './NativeGuardianHd': { NativeGuardianHd: 'NativeGuardianHd' },
     './publicSendDraft': publicSendDraft,
     './NativeAccountOverview': { NativePortfolioRoute: 'NativePortfolio' },
@@ -1539,15 +1540,21 @@ test('only a pinned NEVM HD native Send opens wallet Frame review and Back keeps
     };
     const unpinned = send();
     assert.equal(unpinned.onNevmWallet, undefined);
+    assert.equal(unpinned.frameHistory, undefined);
     unpinned.onBack();
     f.qualifyNevm();
     for (const network of ['syscoin-nevm', 'syscoin-nevm-testnet']) {
       f.selectGuardianScope(network);
       const token = send(true);
       assert.equal(token.onNevmWallet, undefined);
+      assert.equal(token.frameHistory, undefined);
       token.onBack();
       const form = send();
       assert.equal(form.onGuardian, undefined);
+      assert.equal(form.frameHistory.type, 'NativeNevmWalletHistory');
+      assert.equal(form.frameHistory.props.account.networkId, network);
+      assert.equal(form.frameHistory.props.open, undefined);
+      form.frameHistory.props.assertOwner();
       form.onNevmWallet(payment);
       const page = f.render();
       assert.equal(page.type, 'NativeNevmWalletSend');
@@ -1571,5 +1578,26 @@ test('only a pinned NEVM HD native Send opens wallet Frame review and Back keeps
     stale.onNevmWallet(payment);
     assert.notEqual(f.render().type, 'NativeNevmWalletSend');
     assert.deepEqual(f.transferRequests(), []);
+  } finally { f.dispose(); }
+});
+
+test('Activity exposes only read-only history for the currently pinned HD Frame network', async () => {
+  const f = await mounted(true, false, false, true, false, true);
+  try {
+    f.showActivity();
+    const entry = () => find(f.render(), node => node.type === 'AllNetworksActivity')!.props.frameHistory;
+    assert.equal(entry(), undefined);
+    f.qualifyNevm();
+    const history = entry();
+    assert.equal(history.networkId, 'syscoin-nevm');
+    const props = history.entry.props;
+    assert.equal(history.entry.type, 'NativeNevmWalletHistory');
+    assert.equal(typeof props.read, 'function');
+    assert.equal(props.open, undefined);
+    assert.equal(props.account.payment, undefined);
+    props.assertOwner();
+    f.selectGuardianScope('zksys');
+    assert.throws(props.assertOwner, /CANCELLED/);
+    assert.equal(entry(), undefined);
   } finally { f.dispose(); }
 });

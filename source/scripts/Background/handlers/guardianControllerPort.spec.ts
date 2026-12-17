@@ -1,11 +1,14 @@
 import { GUARDIAN_PORT, openGuardianPort } from '../../../shared/guardianPort';
 import * as profiles from '../../../shared/nevmFrameNetwork';
 import { guardianWallets } from '../controllers/guardianWallet';
+import { walletPersistenceMutex } from 'utils/asyncMutex';
 
 import { installGuardianControllerPorts } from './guardianControllerPort';
 
 const mockReview = jest.fn();
+const mockHistory = jest.fn();
 jest.mock('../../../wallet/nevmFrameService', () => ({
+  readNevmWalletHistory: (options: unknown) => mockHistory(options),
   openNevmWalletReview: (options: unknown) => mockReview(options),
 }));
 jest.mock('../../../wallet/regtestShrincsPayment', () => ({
@@ -254,6 +257,98 @@ describe('NEVM wallet payment on the authenticated app port', () => {
     return { ...f, key, keyring, confirm, close, enable };
   }
   afterEach(() => jest.restoreAllMocks());
+
+  const history = { kind: 'frame-history', password: payment.password };
+  it('opens a fresh read-only history port using the payment journal, never a signer', async () => {
+    const f = frame(5700);
+    f.enable();
+    const rows = [{ id: hash, status: 'unknown' }];
+    mockHistory.mockResolvedValueOnce(rows);
+    await f.send(1, history);
+    const [owner] = mockHistory.mock.calls[0];
+    expect(owner).toMatchObject({
+      index: 2,
+      address,
+      network: mockState.vault.activeNetwork,
+    });
+    expect(owner).not.toHaveProperty('run');
+    expect(owner).not.toHaveProperty('payment');
+    expect(owner).not.toHaveProperty('onBroadcast');
+    expect(f.host.getSeed).toHaveBeenCalledWith(payment.password);
+    expect(f.port.postMessage).toHaveBeenCalledWith({ id: 1, result: rows });
+    await f.send(2, payment);
+    expect(f.port.disconnect).toHaveBeenCalled();
+    expect(mockReview).not.toHaveBeenCalled();
+    expect(mockFlow).not.toHaveBeenCalled();
+
+    const g = frame(5700);
+    await g.send(1, payment);
+    expect(mockReview.mock.calls[0][0].journal).toBe(owner.journal);
+    expect(owner.journal.crypto).toBe(globalThis.crypto);
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const lock = jest.fn(async (_key, work) => work());
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { locks: { request: lock } },
+    });
+    const { local } = chrome.storage;
+    (local.get as jest.Mock)
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ opaque: 'encrypted' });
+    try {
+      // Forget uses this mutex to snapshot wallet-owned records before erasure.
+      const order: string[] = [];
+      let snapshot!: Promise<void>;
+      await owner.journal.lock('opaque', async () => {
+        expect(await owner.journal.read('opaque')).toBeNull();
+        snapshot = walletPersistenceMutex.runExclusive(() => {
+          order.push('snapshot');
+        });
+        await owner.journal.write('opaque', 'encrypted');
+        expect(await owner.journal.read('opaque')).toBe('encrypted');
+        order.push('write');
+      });
+      await snapshot;
+      expect(order).toEqual(['write', 'snapshot']);
+      expect(lock).toHaveBeenCalledWith('opaque', expect.any(Function));
+      expect(local.set).toHaveBeenCalledWith({ opaque: 'encrypted' });
+    } finally {
+      if (previous) Object.defineProperty(globalThis, 'navigator', previous);
+      else Reflect.deleteProperty(globalThis, 'navigator');
+    }
+  });
+
+  it.each([
+    'off',
+    'locked',
+    'selector',
+    'wrong password',
+    'stale account',
+    'stale document',
+    'disconnected',
+  ])('does not release history on %s', async (reason) => {
+    const f = frame();
+    if (reason !== 'off') f.enable();
+    if (reason === 'locked') f.keyring.isUnlocked.mockReturnValue(false);
+    if (reason === 'wrong password')
+      f.host.getSeed.mockRejectedValueOnce(Error('secret'));
+    mockHistory.mockImplementation(async () => {
+      if (reason === 'stale account') f.key.address = recipient;
+      if (reason === 'stale document')
+        f.runtime.getContexts.mockResolvedValue([]);
+      if (reason === 'disconnected') await f.port.onDisconnect.emit();
+      return [{ id: hash }];
+    });
+    await f.send(1, reason === 'selector' ? { ...history, index: 1 } : history);
+    if (['off', 'locked', 'selector', 'wrong password'].includes(reason))
+      expect(mockHistory).not.toHaveBeenCalled();
+    else expect(mockHistory).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(f.port.postMessage.mock.calls)).not.toContain(hash);
+    expect(JSON.stringify(f.port.postMessage.mock.calls)).not.toContain(
+      'secret'
+    );
+    expect(mockReview).not.toHaveBeenCalled();
+  });
 
   it.each([57, 5700] as const)(
     'requires a separate one-shot confirmation for chain %s',

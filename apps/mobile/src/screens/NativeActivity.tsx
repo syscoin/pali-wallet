@@ -284,6 +284,7 @@ function detailTransfers(row: ActivityRow, owner: string) {
 export type NativeActivityReviewAction = 'speed-up' | 'cancel' | 'cancel-saved';
 
 export function NativeActivityScreen({
+  frameHistory,
   controller,
   accountLabel,
   onBack,
@@ -299,6 +300,7 @@ export function NativeActivityScreen({
   detailOnly = false,
 }: {
   controller: NativeActivity;
+  frameHistory?: React.ReactNode;
   accountLabel: string;
   onBack(): void;
   navigation?: ShellLeafNavigation;
@@ -323,6 +325,7 @@ export function NativeActivityScreen({
   return (
     <NativeActivityContent
       key={snapshot.scopeKey ?? 'locked'}
+      frameHistory={frameHistory}
       controller={controller}
       snapshot={snapshot}
       accountLabel={accountLabel}
@@ -340,6 +343,7 @@ export function NativeActivityScreen({
   );
 }
 function NativeActivityContent({
+  frameHistory,
   controller,
   snapshot,
   accountLabel,
@@ -355,6 +359,7 @@ function NativeActivityContent({
   detailOnly,
 }: {
   controller: NativeActivity;
+  frameHistory?: React.ReactNode;
   snapshot: NativeActivitySnapshot;
   accountLabel: string;
   onBack(): void;
@@ -694,6 +699,7 @@ function NativeActivityContent({
               selected={optionsOpen} onPress={() => setOptionsOpen(true)} />
           </View> : undefined}
         />
+        {!chosen && !detailOnly && !refreshingDetail && frameHistory}
       </View>
       <View ref={listBounds} style={[s.list, (chosen || detailOnly || refreshingDetail) && s.hidden]}>
         <FlatList

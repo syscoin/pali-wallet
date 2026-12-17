@@ -1053,11 +1053,11 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
   const sendTarget = stage === 'send' && sendDraft &&
     sendDraft.origin.context === (sendDraft.origin.publicDraft ? publicSendContext(snapshot, catalogue) : custodyContext(snapshot, catalogue))?.context
     ? sendDraft.target : undefined;
-  const nevmNetwork = sendTarget?.kind === 'native' && sendDraft?.origin.publicDraft && !sendDraft.resume &&
-    controllerOwner?.openNevmWallet && selectedCatalogueAccount?.type === 'HDAccount' && selectedCatalogueAccount.slip44 === 60 &&
+  const nevmEntryNetwork = controllerOwner?.openNevmWallet && selectedCatalogueAccount?.type === 'HDAccount' && selectedCatalogueAccount.slip44 === 60 &&
     selectedCatalogueAccount.address === snapshot.account?.address && catalogue?.active.networkId === snapshot.account.network
     ? catalogue.networks.find(n => n.id === catalogue.active.networkId && findKnownNativeNetwork(n.id)?.registrationHash === n.registrationHash && nevmWalletNetwork(n))
     : undefined;
+  const nevmNetwork = sendTarget?.kind === 'native' && sendDraft?.origin.publicDraft && !sendDraft.resume ? nevmEntryNetwork : undefined;
   const frameAsset: GuardianPayment['asset'] | undefined = guardianHd && sendDraft?.origin.publicDraft && !sendDraft.resume && sendTarget && guardianNetworkConfig()
     ? sendTarget.kind === 'native' ? 'SYS' : sendTarget.kind === 'token' &&
       sendTarget.token.contractAddress.toLowerCase() === guardianToken.address.toLowerCase() &&
@@ -1567,6 +1567,20 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     stage === 'words' ? t("mobile.walletViews.yourRecoveryPhrase") : stage === 'backup-complete' ? t('mobile.security.backupComplete') :
     stage === 'backup-auth' ? t("mobile.portfolioCopy.backupTitle") : stage === 'import-security' ? t("mobile.walletViews.secureYourImportedWallet") : stage === 'create' ? t("mobile.walletViews.protectYourWallet") : t("mobile.walletViews.makeItYours");
   const accountLabel = catalogue?.accounts.find((account) => account.id === catalogue.active.accountId)?.label ?? t("mobile.walletViews.account1");
+  let frameHistory: React.ReactNode;
+  if (nevmEntryNetwork && selectedCatalogueAccount && controllerOwner?.readNevmWalletHistory && guardianContext &&
+      (nevmNetwork || stage === 'choose' && shell.tab === 'activity')) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { NativeNevmWalletHistory } = require('./NativeNevmWalletSend') as typeof import('./NativeNevmWalletSend');
+    const captured = epoch.current, origin = rootOrigin.current;
+    frameHistory = <NativeNevmWalletHistory key={guardianContext} accountLabel={accountLabel} network={nevmEntryNetwork}
+      account={{ accountId: selectedCatalogueAccount.id, address: selectedCatalogueAccount.address, networkId: nevmEntryNetwork.id }}
+      read={controllerOwner.readNevmWalletHistory}
+      assertOwner={() => {
+        if (!mounted.current || controllersRef.current !== controllerOwner || rootOrigin.current !== origin ||
+            epoch.current !== captured || readyContext()?.context !== guardianContext) throw Error('CANCELLED');
+      }} />;
+  }
   const selectWatch = (selection: import('../core/accountDirectory').AccountSelection) => {
     if (selection.kind !== 'watch') return;
     // Revoke credentials, reviews, transfer work and secret presentation before routing.
@@ -1958,6 +1972,7 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
     return <NativeGuardianHd key={guardianHd.scope} open={guardianHd.open} payment={sendDraft.payment} onBack={closeStage} />;
   }
   else if (snapshot.phase === 'ready' && sendTarget && !sendDraft?.payment && !sendDraft?.nevmDraft && sendTarget.kind !== 'spt' && sendTarget.kind !== 'utxo' && sendTarget.kind !== 'utxo-replacement' && (canSign) && transferView && snapshot.account) return <NativeSend availableAmount={sendAvailable} recipientResolver={recipientResolver} key={`${sendDraft?.resumeId ?? ''}:${sendTarget.kind === 'token' ? sendTarget.token.contractAddress : sendTarget.kind}`}
+    frameHistory={frameHistory}
     onNevmWallet={nevmNetwork && selectedCatalogueAccount && sendDraft ? payment => {
       if (rootOrigin.current !== sendDraft.origin || draftContext()?.context !== sendDraft.origin.context) return;
       const nevmDraft = Object.freeze({ accountId: selectedCatalogueAccount.id, address: selectedCatalogueAccount.address,
@@ -2035,11 +2050,12 @@ export function NativeWalletContent({ onExit, accounts, initialAccountId, initia
           onBack={() => shell.finishLeave('wallet')} navigation={shell.navigation} />
       : accountActivity && !utxo
       ? <AllNetworksActivity controller={accountActivity} accountLabel={accountLabel} navigation={shell.navigation}
+          frameHistory={nevmEntryNetwork && frameHistory ? { networkId: nevmEntryNetwork.id, entry: frameHistory } : undefined}
           initialTarget={activityTarget ? { networkId: snapshot.account!.network, hash: activityTarget.hash } : undefined}
           onInitialTargetOpened={consumeActivityTarget}
           onAction={canSign ? openAccountActivityAction : undefined} />
       : activityView && !utxo
-      ? <NativeActivityScreen controller={activityView} accountLabel={accountLabel}
+      ? <NativeActivityScreen controller={activityView} accountLabel={accountLabel} frameHistory={frameHistory}
           initialHash={activityTarget?.hash} onInitialTargetOpened={consumeActivityTarget}
           onCancelPending={canSign ? (hash, reference) => openStage('send', { kind: 'cancel', hash, ...(reference ? { reference } : {}) }) : undefined}
           onCancelSaved={canSign ? (hash) => openStage('send', { kind: 'cancel-saved', hash }) : undefined}

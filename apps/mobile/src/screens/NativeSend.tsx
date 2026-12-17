@@ -231,7 +231,9 @@ export function NativeSend({
   onChangeAsset,
   onGuardian,
   onNevmWallet,
+  frameHistory,
 }: {
+  frameHistory?: React.ReactNode;
   onNevmWallet?(payment: NevmPayment): void;
   onGuardian?(recipient: string, amount: string): void;
   controller: NativeTransferView;
@@ -1018,6 +1020,7 @@ export function NativeSend({
                   if (busy || !lifetime.current.alive) return;
                   closeScanner(); onChangeNetwork(Object.freeze({ kind: 'evm', recipient, amount, nonce, tokenId, max: maximum, advanced, feeChoice: snapshotEvmFeeChoice(feeChoice) }));
                 } : undefined} />}
+              {snapshot.phase === 'idle' && !busy && !token && !draftCollectible && !replacement && frameHistory}
               {nevmDraft && onNevmWallet && <Button title={`${t('mobile.networks.sendFrom')} ${t('settings.pqFrameAccount')}`}
                 icon="shield" variant="secondary" disabled={busy || !isNevmPayment(nevmDraft)}
                 onPress={() => {

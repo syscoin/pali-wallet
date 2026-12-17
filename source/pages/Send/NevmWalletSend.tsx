@@ -8,6 +8,7 @@ import { Button } from 'components/Button/Button';
 import { useUtils } from 'hooks/index';
 import { useController } from 'hooks/useController';
 
+import NevmFrameHistory from './NevmFrameHistory';
 import type { NevmFrameReview } from '../../wallet/nevmFrameService';
 
 const field =
@@ -33,6 +34,7 @@ export default function NevmWalletSend({
   )?.network.explorer;
   const { navigate } = useUtils();
   const { isUnlocked, connectionUnavailable } = useController();
+  const [history, setHistory] = useState(false);
   const [recipient, setRecipient] = useState(draft.recipient);
   const [amount, setAmount] = useState(draft.amount);
   const [password, setPassword] = useState('');
@@ -142,6 +144,10 @@ export default function NevmWalletSend({
     }
   }
 
+  if (history)
+    return (
+      <NevmFrameHistory chainId={chainId} onExit={() => setHistory(false)} />
+    );
   return (
     <section className="mx-auto flex w-full max-w-md flex-col gap-4 text-left text-sm text-content-primary">
       <h2 className="text-lg font-medium">
@@ -251,6 +257,19 @@ export default function NevmWalletSend({
             Review payment
           </Button>
         </form>
+      )}
+      {(!view || hash || view.infoOnly || error) && (
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={disabled}
+          onClick={() => {
+            setPassword('');
+            setHistory(true);
+          }}
+        >
+          Recent Frame payments
+        </Button>
       )}
       {error && (
         <p role="alert" className="text-content-error">

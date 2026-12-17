@@ -2,13 +2,21 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { AppState, Linking, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { EVM_NETWORK_DEFINITIONS } from '../../../../source/shared/evmNetworks';
-import type { NativeNevmWalletApproval, NativeNevmWalletDraft } from '../custody/keyringRuntime';
+import type { NevmHistoryItem } from '../../../../source/wallet/nevmFrameService';
+import type { NativeNevmWalletAccount, NativeNevmWalletApproval, NativeNevmWalletDraft } from '../custody/keyringRuntime';
 import type { NativeNetworkRegistration } from '../custody/networkContext';
 import { createNativePrivateAuthenticationScope, type NativePrivateAuthenticationScope } from '../custody/privateAuthentication';
 import { useNativeTranslation } from '../platform/localization';
 import { Button, Card, colors, Header, Notice, Screen, Text } from '../ui';
+import { WalletModal } from '../ui/WalletModal';
 import { WalletBackHandler } from '../ui/WalletBackHandler';
 import { allowsPrivateAuthenticationInterruption } from './privateAuthenticationLifecycle';
+
+function explorerTransaction(network: NativeNetworkRegistration, hash?: string) {
+  if (!hash || !/^0x[0-9a-f]{64}$/i.test(hash) || !['57', '5700'].includes(network.chainId)) return;
+  const explorer = EVM_NETWORK_DEFINITIONS.find(entry => entry.network.chainId === Number(network.chainId))?.network.explorer;
+  if (explorer) return `${explorer.replace(/\/$/, '')}/tx/${hash}`;
+}
 
 type Props = {
   accountLabel: string;
@@ -127,14 +135,12 @@ export function NativeNevmWalletSend({ draft, network, accountLabel, open, asser
   }
 
   const busy = phase === 'opening' || phase === 'signing';
-  const explorer = (phase === 'sent' || phase === 'unknown') && hash && /^0x[0-9a-f]{64}$/i.test(hash) &&
-    (network.chainId === '57' || network.chainId === '5700') &&
-    EVM_NETWORK_DEFINITIONS.find(entry => entry.network.chainId === Number(network.chainId))?.network.explorer;
+  const explorer = (phase === 'sent' || phase === 'unknown') && explorerTransaction(network, hash);
   async function viewTransaction() {
     if (!explorer || !mounted.current || active.current?.hash !== hash || AppState.currentState !== 'active') return;
     try {
       assertOwner();
-      await Linking.openURL(`${explorer.replace(/\/$/, '')}/tx/${hash}`);
+      await Linking.openURL(explorer);
     } catch { if (mounted.current) setExplorerUnavailable(true); }
   }
   return <SafeAreaView edges={['top', 'bottom']} style={s.container}><Screen scrollResetKey={phase} footer={<>
@@ -179,3 +185,111 @@ const s = StyleSheet.create({
   label: { fontSize: 14, lineHeight: 20, color: colors.muted },
   address: { fontSize: 15, lineHeight: 22 },
 });
+
+type HistoryVisit = {
+  lifetime: AbortController;
+  authentication: NativePrivateAuthenticationScope;
+  timer?: ReturnType<typeof setTimeout>;
+};
+
+type HistoryProps = Pick<Props, 'network' | 'accountLabel' | 'assertOwner'> & {
+  account: NativeNevmWalletAccount;
+  read(account: NativeNevmWalletAccount, signal: AbortSignal, check: () => void,
+    authentication: NativePrivateAuthenticationScope): Promise<readonly NevmHistoryItem[]>;
+};
+
+function retireHistory(visit: HistoryVisit) {
+  clearTimeout(visit.timer);
+  visit.lifetime.abort();
+  visit.authentication.retire();
+}
+
+export function NativeNevmWalletHistory({ account, network, accountLabel, read, assertOwner }: HistoryProps) {
+  const { t } = useNativeTranslation();
+  const mounted = useRef(false);
+  const active = useRef<HistoryVisit | null>(null);
+  const [view, setView] = useState<{ visit: HistoryVisit; rows?: readonly NevmHistoryItem[]; failed?: boolean }>();
+  const [linkError, setLinkError] = useState('');
+  const dismiss = (visit: HistoryVisit) => {
+    if (active.current !== visit) return;
+    active.current = null;
+    retireHistory(visit);
+    setView(undefined);
+    setLinkError('');
+  };
+  useLayoutEffect(() => {
+    mounted.current = true;
+    const interrupted = (state: string) => {
+      const visit = active.current;
+      if (visit && !allowsPrivateAuthenticationInterruption(visit.authentication, state)) dismiss(visit);
+    };
+    const state = AppState.addEventListener('change', next => { if (next !== 'active') interrupted(next); });
+    const blur = AppState.addEventListener('blur', () => interrupted('blur'));
+    return () => {
+      mounted.current = false;
+      if (active.current) retireHistory(active.current);
+      active.current = null;
+      state.remove(); blur.remove();
+    };
+  }, []);
+
+  async function show() {
+    if (!mounted.current || active.current || AppState.currentState !== 'active') return;
+    const visit: HistoryVisit = { lifetime: new AbortController(), authentication: createNativePrivateAuthenticationScope() };
+    active.current = visit;
+    setView({ visit });
+    visit.timer = setTimeout(() => dismiss(visit), 300_000);
+    const check = () => {
+      if (active.current !== visit || visit.lifetime.signal.aborted) throw Error('CANCELLED');
+      assertOwner();
+    };
+    try {
+      check();
+      const rows = await read(account, visit.lifetime.signal, check, visit.authentication);
+      check();
+      if (AppState.currentState !== 'active') { dismiss(visit); return; }
+      setView({ visit, rows });
+    } catch {
+      if (active.current === visit) setView({ visit, failed: true });
+    } finally { visit.authentication.retire(); }
+  }
+
+  async function openTransaction(visit: HistoryVisit, id: string) {
+    const url = explorerTransaction(network, id);
+    if (!url || active.current !== visit || AppState.currentState !== 'active') return;
+    try {
+      assertOwner();
+      await Linking.openURL(url);
+    } catch { if (active.current === visit) setLinkError(id); }
+  }
+
+  const title = 'Recent Frame payments';
+  // Present after authentication so Android's credential window cannot dismiss the result.
+  return <>
+    <Button title={view ? t('mobile.common.checking') : title} variant="secondary" size="compact" disabled={!!view} onPress={show} />
+    {view && (view.rows || view.failed ? <WalletModal onRequestClose={() => dismiss(view.visit)}>
+      <SafeAreaView edges={['top', 'bottom']} style={s.container}><Screen>
+        <Header title={title} subtitle={accountLabel} onBack={() => dismiss(view.visit)} />
+        <Text>{t('mobile.connections.network', { network: network.name, chainId: network.chainId })}</Text>
+        {view.failed && <Notice title={t('mobile.activity.unavailableTitle')} body={t('mobile.activity.unavailable')} />}
+        {view.rows?.length === 0 && <Text>{t('mobile.activityViews.nativeActivity.noActivityToShow')}</Text>}
+        {view.rows?.map(item => <Card key={item.id} style={s.card}>
+          <Text style={s.title}>{item.amount} {item.symbol}</Text>
+          <Text>{new Date(item.createdAt).toLocaleString()}</Text>
+          <Text>{item.status === 'included' ? 'Included · finality not checked' :
+            t(item.status === 'pending' ? 'send.pending' : item.status === 'reverted' ? 'send.reverted' : 'components.unknown')}</Text>
+          {item.status === 'unknown' && <Text>{t('mobile.sendAssetViews.evm.checkTheTransactionStatusBeforeSendingAgain')}</Text>}
+          <Text style={s.label}>{t('send.from')}</Text>
+          <Text selectable style={s.address}>{item.sender}</Text>
+          <Text style={s.label}>{t('assetTransfer.recipient')}</Text>
+          <Text selectable style={s.address}>{item.recipient}</Text>
+          {item.fee !== undefined && <Text>{t('send.networkFee')} · {item.fee} {item.symbol}</Text>}
+          <Text style={s.label}>{t('transactions.replay.hash')}</Text>
+          <Text selectable style={s.address}>{item.id}</Text>
+          {linkError === item.id && <Text accessibilityLiveRegion="polite">{t('mobile.activityViews.nativeActivity.couldNotOpenTheExplorer')}</Text>}
+          <Button title={t('home.viewOnExplorer')} variant="secondary" onPress={() => openTransaction(view.visit, item.id)} />
+        </Card>)}
+      </Screen></SafeAreaView>
+    </WalletModal> : <Button title={t('buttons.cancel')} variant="secondary" size="compact" onPress={() => dismiss(view.visit)} />)}
+  </>;
+}

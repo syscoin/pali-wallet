@@ -128,6 +128,7 @@ import {
   BLOCKBOOK_TICKER_PATH,
   readBlockbookNativeQuote,
 } from '../../../shared/nativeCoinQuotes';
+import { NEVM_HISTORY_PREFIX } from '../../../shared/nevmHistoryKey';
 import { snapshotNftTransferIntent } from '../../../shared/nftTransfer';
 import {
   type ReadPaymentBalanceWindow,
@@ -1133,6 +1134,7 @@ class MainController {
             key.startsWith('sysweb3-vault-') ||
             key.startsWith(EVM_SIGNED_RECORD_PREFIX) ||
             key.startsWith(UTXO_SIGNED_RECORD_PREFIX) ||
+            key.startsWith(NEVM_HISTORY_PREFIX) ||
             key.startsWith(COMPACT_HISTORY_STORAGE_PREFIX) ||
             key.startsWith('pali-slh-dsa-state:') ||
             key.startsWith('sentry-operator-v1:') ||

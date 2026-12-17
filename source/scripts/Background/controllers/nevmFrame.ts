@@ -4,9 +4,12 @@ import { isLegacyEvmWalletKey } from '../../../wallet/legacyEvmWalletKey';
 import {
   openNevmFrameReview,
   openNevmWalletReview,
+  readNevmWalletHistory,
+  type NevmHistoryJournal,
 } from '../../../wallet/nevmFrameService';
 import { runShrincsPaymentJob } from '../../../wallet/regtestShrincsPayment';
 import store from 'state/store';
+import { walletPersistenceMutex } from 'utils/asyncMutex';
 
 import type { GuardianWallet } from './guardianWallet';
 
@@ -16,15 +19,25 @@ export function prepareFrame(
   return openNevmFrameReview({ ...options, run: runShrincsPaymentJob });
 }
 
-export async function openWalletPayment(
+const journal: NevmHistoryJournal = {
+  crypto: globalThis.crypto,
+  read: async (key) => (await chrome.storage.local.get(key))[key] ?? null,
+  write: (key, value) => chrome.storage.local.set({ [key]: value }),
+  // Forget Wallet must snapshot and delete only after any pending write has settled.
+  lock: async (key, task) =>
+    await navigator.locks.request(key, () =>
+      walletPersistenceMutex.runExclusive(task)
+    ),
+};
+
+async function unlockWallet(
   host: GuardianWallet,
   password: string,
-  payment: NevmPayment,
   assertDocument: () => void,
   checkDocument: () => Promise<void>
 ) {
   const initial = store.getState();
-  if (!canUseNevmWallet(initial) || !isNevmPayment(payment)) throw Error();
+  if (!canUseNevmWallet(initial)) throw Error();
   const { activeAccount, activeNetwork } = initial.vault;
   const index = activeAccount.id;
   const { address, xpub } = initial.vault.accounts.HDAccount[index];
@@ -50,19 +63,58 @@ export async function openWalletPayment(
   const phrase = await host.getSeed(password);
   current();
   if (!keyring.isSeedValid(phrase)) throw Error();
-  let attempted: string | undefined;
-  const review = await openNevmWalletReview({
-    onBroadcast(id) {
-      attempted = id;
-    },
+  return {
     phrase,
     index,
     address,
     network: activeNetwork,
-    payment,
-    run: runShrincsPaymentJob,
     current,
     checkDocument,
+    journal,
+  };
+}
+
+export async function readWalletHistory(
+  host: GuardianWallet,
+  password: string,
+  assertDocument: () => void,
+  checkDocument: () => Promise<void>
+) {
+  const owner = await unlockWallet(
+    host,
+    password,
+    assertDocument,
+    checkDocument
+  );
+  const items = await readNevmWalletHistory(owner);
+  await checkDocument();
+  owner.current();
+  return items;
+}
+
+export async function openWalletPayment(
+  host: GuardianWallet,
+  password: string,
+  payment: NevmPayment,
+  assertDocument: () => void,
+  checkDocument: () => Promise<void>
+) {
+  if (!isNevmPayment(payment)) throw Error();
+  const owner = await unlockWallet(
+    host,
+    password,
+    assertDocument,
+    checkDocument
+  );
+  const { current } = owner;
+  let attempted: string | undefined;
+  const review = await openNevmWalletReview({
+    ...owner,
+    onBroadcast(id) {
+      attempted = id;
+    },
+    payment,
+    run: runShrincsPaymentJob,
   });
   let claimed = false;
   return {

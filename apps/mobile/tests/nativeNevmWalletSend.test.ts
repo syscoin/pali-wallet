@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { EVM_NETWORK_DEFINITIONS } from '../../../source/shared/evmNetworks.ts';
 import { nevmWalletNetwork } from '../../../source/shared/nevmFrameNetwork.ts';
-import type { NativeNevmWalletApproval, NativeNevmWalletDraft } from '../src/custody/keyringRuntime.ts';
+import type { NativeNevmWalletAccount, NativeNevmWalletApproval, NativeNevmWalletDraft } from '../src/custody/keyringRuntime.ts';
 import { getNativeNetwork } from '../src/custody/networkContext.ts';
 import * as authentication from '../src/custody/privateAuthentication.ts';
 import { allowsPrivateAuthenticationInterruption } from '../src/screens/privateAuthenticationLifecycle.ts';
@@ -13,14 +13,14 @@ const hash = '0x' + 'aa'.repeat(32);
 const frameAddress = '0x' + '33'.repeat(20);
 const draft = { accountId: 'hd:60:0', networkId: 'syscoin-nevm', address: '0x' + '11'.repeat(20),
   payment: { recipient: '0x' + '22'.repeat(20), amount: '0.25' } };
-function setup(mode: 'success' | 'lost response' | 'info' | 'delayed', testnet = false) {
+function fixture(history = false) {
   const urls: string[] = [];
   const handlers = new Map<string, (...args: any[]) => void>();
   const listen = (name: string, fn: (...args: any[]) => void) => {
     handlers.set(name, fn);
     return { remove: () => handlers.delete(name) };
   };
-  const screen = screenFixture(new URL('../src/screens/NativeNevmWalletSend.tsx', import.meta.url), 'NativeNevmWalletSend', {
+  const screen = screenFixture(new URL('../src/screens/NativeNevmWalletSend.tsx', import.meta.url), history ? 'NativeNevmWalletHistory' : 'NativeNevmWalletSend', {
     '../../../../source/shared/evmNetworks': { EVM_NETWORK_DEFINITIONS },
     'react-native': { Linking: { async openURL(url: string) { urls.push(url); } }, View: 'View', StyleSheet: { create: (value: unknown) => value },
       AppState: { currentState: 'active', addEventListener: listen }, BackHandler: { addEventListener: listen } },
@@ -29,6 +29,10 @@ function setup(mode: 'success' | 'lost response' | 'info' | 'delayed', testnet =
     '../custody/privateAuthentication': authentication,
     './privateAuthenticationLifecycle': { allowsPrivateAuthenticationInterruption },
   }, { AbortController });
+  return { screen, urls, handlers };
+}
+function setup(mode: 'success' | 'lost response' | 'info' | 'delayed', testnet = false) {
+  const { screen, urls, handlers } = fixture();
   const gate = Promise.withResolvers<void>();
   let opened = 0, signed = 0, closed = 0, signal: AbortSignal | undefined;
   const backs: boolean[] = [];
@@ -138,4 +142,57 @@ test('a late Frame preview is retired after Back, and blur invalidates a display
       assert.deepEqual(s.counts(), { opened: 1, signed: 0, closed: 1, aborted: true });
     } finally { s.close(); }
   }
+});
+
+test('recent Frame payments require fresh authentication after Close, offer status and explorer only, and retire on blur', async () => {
+  const { screen, urls, handlers } = fixture(true);
+  const visits: { signal: AbortSignal; auth: authentication.NativePrivateAuthenticationScope }[] = [];
+  const gate = Promise.withResolvers<void>();
+  const { accountId, address, networkId } = draft;
+  const props = {
+    account: { accountId, address, networkId }, accountLabel: 'Account 1', network: getNativeNetwork(networkId),
+    assertOwner() {},
+    async read(input: NativeNevmWalletAccount, signal: AbortSignal, current: () => void, auth: authentication.NativePrivateAuthenticationScope) {
+      current();
+      assert.equal(input, props.account);
+      visits.push({ signal, auth });
+      if (visits.length === 3) await gate.promise;
+      return ['unknown', 'pending', 'included', 'reverted'].map((status, index) => ({
+        id: index ? '0x' + String(index).repeat(64) : hash, sender: frameAddress, recipient: draft.payment.recipient,
+        status, symbol: 'SYS', amount: '0.25', fee: index > 1 ? '0.001' : undefined, createdAt: 1700000000000,
+      }));
+    },
+  };
+  const render = () => screenElements(screen.render(props));
+  const open = () => render().find(node => node.type === 'Button' && node.props.title === 'Recent Frame payments')!.props.onPress();
+  const words = () => render().filter(node => node.type === 'Text').flatMap(node => node.children);
+  try {
+    assert(!words().includes(hash));
+    assert.equal(visits.length, 0);
+    await open();
+    for (const visible of [frameAddress, draft.payment.recipient, '0.25', 'SYS', '0.001', hash, 'Pending',
+      'Included · finality not checked', 'Reverted', 'Unknown', 'Check the transaction status before sending again.'])
+      assert(words().includes(visible), visible);
+    const buttons = render().filter(row => row.type === 'Button' && !row.props.disabled);
+    assert.equal(buttons.length, 4);
+    assert(buttons.every(button => button.props.title === 'View on Explorer'));
+    const see = buttons[0]!.props.onPress;
+    assert.equal(urls.length, 0);
+    await see();
+    assert.deepEqual(urls, ['https://explorer.syscoin.org/tx/' + hash]);
+    render().find(row => row.type === 'Modal')!.props.onRequestClose();
+    assert(visits[0]!.signal.aborted);
+    assert(!words().includes(hash));
+    await open();
+    assert.notEqual(visits[1]!.auth, visits[0]!.auth);
+    await see();
+    assert.equal(urls.length, 1);
+    handlers.get('blur')!();
+    assert(visits[1]!.signal.aborted && !words().includes(hash));
+    const delayed = open();
+    handlers.get('blur')!();
+    gate.resolve();
+    await delayed;
+    assert(visits[2]!.signal.aborted && !words().includes(hash));
+  } finally { screen.close(); }
 });

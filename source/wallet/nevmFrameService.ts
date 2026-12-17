@@ -28,7 +28,18 @@ import {
   pairNevmFrameRpc,
   pairNevmWalletRpc,
 } from './nevmFrame.mjs';
+import {
+  paymentAttempt,
+  paymentHistory,
+  paymentJournal,
+  type NevmHistoryJournal,
+} from './nevmPaymentHistory.ts';
 import type { RunSentryCrypto } from './sentryCryptoJobs.ts';
+
+export type {
+  NevmHistoryJournal,
+  NevmHistoryItem,
+} from './nevmPaymentHistory.ts';
 
 export type NevmFrameReview = Readonly<{
   button: string;
@@ -64,6 +75,7 @@ type Session =
       transaction?: object;
     }
   | {
+      journal: NevmHistoryJournal;
       kind: 'wallet';
       payment: { recipient: string; value: bigint };
       registered: NonNullable<ReturnType<typeof nevmWalletNetwork>>;
@@ -247,7 +259,7 @@ export async function openNevmFrameReview(options: Options) {
 
 /** This entry point belongs to the wallet's authenticated Send screen only. */
 export async function openNevmWalletReview(
-  options: OwnerOptions & { payment: NevmPayment }
+  options: OwnerOptions & { journal: NevmHistoryJournal; payment: NevmPayment }
 ) {
   options.current();
   const registered = nevmWalletNetwork(options.network);
@@ -256,6 +268,7 @@ export async function openNevmWalletReview(
   if (!payment) throw Error('Enter a valid NEVM recipient and SYS amount.');
   const session = await openOwner(options, {
     kind: 'wallet',
+    journal: options.journal,
     registered,
     payment,
   });
@@ -264,6 +277,63 @@ export async function openNevmWalletReview(
     throw Error('Expected a SYS payment.');
   }
   return session;
+}
+
+/** A read never opens a signing session or retries a past dispatch. */
+export async function readNevmWalletHistory(
+  options: Omit<OwnerOptions, 'run' | 'onBroadcast'> & {
+    journal: NevmHistoryJournal;
+  }
+) {
+  const { current, checkDocument, phrase, index, address, journal } = options;
+  current();
+  const registered = nevmWalletNetwork(options.network);
+  if (!registered) throw Error('NEVM Frame payments are unavailable.');
+  const { pins, url } = registered;
+  await checkDocument();
+  current();
+  const root = deriveRoot(
+    phrase,
+    index,
+    address,
+    pins.chainId,
+    pins.genesisHash
+  );
+  const entries = await paymentJournal(journal, root, current).finally(() =>
+    root.fill(0)
+  );
+  current();
+  // The saved IDs must remain usable if the RPC stops responding. Share
+  // one deadline across discovery, receipts and inclusion checks.
+  const budget = new AbortController();
+  const rpc = frameNetworkTransport(pins.genesisHash, url, (endpoint, init) => {
+    current();
+    if (budget.signal.aborted) throw Error('Frame history refresh ended.');
+    return (options.fetch ?? fetch)(endpoint, {
+      ...init,
+      signal: budget.signal,
+    });
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      budget.abort();
+      resolve(null);
+    }, 8000);
+  });
+  try {
+    const items = await paymentHistory(entries, pins, async (name, args) => {
+      current();
+      if (budget.signal.aborted) throw Error('Frame history refresh ended.');
+      return Promise.race([rpc.request(name, args), timeout]);
+    });
+    await checkDocument();
+    current();
+    return items;
+  } finally {
+    clearTimeout(timer);
+    budget.abort();
+  }
 }
 
 /** The host owns the authenticated wallet and document lifetime. Only the
@@ -282,7 +352,7 @@ async function openOwner(options: OwnerOptions, session: Session) {
   );
   let closed = false,
     claimed = false;
-  let dispatch: { id: string; raw: string } | undefined;
+  let dispatch: { id: string; raw: string; sender: string } | undefined;
   let expires = Date.now() + 300_000;
   const close = () => {
     closed = true;
@@ -306,6 +376,16 @@ async function openOwner(options: OwnerOptions, session: Session) {
       if (!sent || args.length !== 1 || sent.raw !== args[0])
         throw Error('Unreviewed Frame.');
       await live();
+      if (session.kind === 'wallet') {
+        const attempt = paymentAttempt(
+          sent,
+          pins,
+          session.payment,
+          sent.sender
+        );
+        await paymentJournal(session.journal, root, check, attempt);
+        await live();
+      }
       onBroadcast?.(sent.id);
       check();
     }
@@ -431,7 +511,7 @@ async function openOwner(options: OwnerOptions, session: Session) {
             verify: guardianVerifier(run, check),
           });
           check();
-          dispatch = { raw: signed.raw, id: signed.id };
+          dispatch = { raw: signed.raw, id: signed.id, sender: account.sender };
           const result = await client.broadcast(signed.raw);
           await live();
           return result;

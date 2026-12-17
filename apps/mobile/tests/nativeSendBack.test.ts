@@ -139,7 +139,7 @@ function setup(token?: { contractAddress: string; decimals: number; symbol: stri
   let account={address:'0x1111111111111111111111111111111111111111',network:'ethereum',revision:1};
   let onNevmWallet: ((payment: NevmPayment) => void) | undefined;
   let onGuardian: ((recipient: string, amount: string) => void) | undefined;
-  const render=()=>{cursor=0;const tree=module.exports.NativeSend({controller,context,onGuardian,onNevmWallet,token,collectible,initialDraft,replacement,ledgerConnection,beforeClose,tokenView,recipientResolver,account,availableAmount,onChangeNetwork,onChangeAsset,assetChoices,onViewTransaction,onBack(){backs++;}}) as Element;effects.splice(0).forEach(run=>run());return tree;};
+  const render=()=>{cursor=0;const tree=module.exports.NativeSend({controller,context,onGuardian,onNevmWallet,frameHistory:onNevmWallet && {type:'FrameHistory',props:{},children:[]},token,collectible,initialDraft,replacement,ledgerConnection,beforeClose,tokenView,recipientResolver,account,availableAmount,onChangeNetwork,onChangeAsset,assetChoices,onViewTransaction,onBack(){backs++;}}) as Element;effects.splice(0).forEach(run=>run());return tree;};
   return {render, privacy(hidden: boolean) { privacyHidden = hidden; }, available(value: string | undefined) { availableAmount = value; }, selectedFees, replacementRequests, seedReplacement(value: NonNullable<typeof replacement>) { replacement = value; }, renderInput: (props: unknown) => module.exports.NativeSendInput(props) as Element,prepared,maximumPrepared,confirmed,credentials,get snapshot(){return snapshot;},setSnapshot(value: any){snapshot=value;},controller,
     tokenConnections,
     enableNevm(open: NonNullable<typeof onNevmWallet>) { onNevmWallet = open; },
@@ -977,4 +977,17 @@ test('Frame Send accepts only a typed native payment, including a manually enter
     } finally { f.dispose(); }
   }
   assert.deepEqual(JSON.parse(JSON.stringify(opened)), [{ recipient, amount }]);
+});
+
+test('Frame history is independent of recipient, amount and transaction review', () => {
+  const f = setup();
+  try {
+    f.snapshot.phase = 'idle';
+    f.enableNevm(() => assert.fail('History must not start a payment'));
+    const tree = f.render();
+    assert(one(tree, 'FrameHistory'));
+    assert(all(tree).find(el => el.props.title === 'Send from PQ Frame account')?.props.disabled);
+    f.setSnapshot({ ...f.snapshot, phase: 'preparing' });
+    assert(!all(f.render()).some(el => el.type === 'FrameHistory'));
+  } finally { f.dispose(); }
 });
