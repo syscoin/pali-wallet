@@ -18,7 +18,10 @@ import {
   maxFrameGas,
 } from '../../source/wallet/eip8141Frame.mjs';
 import { prepareNativeAccountDeployment } from '../../source/wallet/eip8141NativeAccount.mjs';
-import { pairNevmFrameRpc } from '../../source/wallet/nevmFrame.mjs';
+import {
+  pairNevmFrameRpc,
+  pairNevmWalletRpc,
+} from '../../source/wallet/nevmFrame.mjs';
 
 import { nevmFixture } from './nevm-frame-fixture.mjs';
 
@@ -109,6 +112,7 @@ function simulated({ fixture, owners, userSalt, profile }) {
     nonce: '0x3',
     balance: toQuantity(BigInt(fixture.initialBalance)),
     sent: [],
+    pending: undefined,
   };
   const request = async (method, args) => {
     switch (method) {
@@ -124,6 +128,8 @@ function simulated({ fixture, owners, userSalt, profile }) {
         state.sent.push(args[0]);
         return frameTransactionId(decodeFrameTransaction(args[0]));
     }
+    if (method === 'eth_getTransactionCount' && args.at(-1) === 'pending')
+      return state.pending ?? state.nonce;
     assert.deepEqual(args.at(-1), { blockHash, requireCanonical: true });
     const [address] = args;
     switch (method) {
@@ -172,6 +178,88 @@ const vectors = new Map(
 );
 
 for (const [chainId, vector] of vectors) {
+  test(
+    'NEVM ' +
+      chainId +
+      ' wallet Send uses only the native owner and rechecks policy',
+    async () => {
+      const { request, options, pins, views, state, header } =
+        simulated(vector);
+      const { owner, nextOwner, initialOwner, userSalt, signatureBytes } =
+        options;
+      const payment = { recipient: relayAddress, value: 123456789n };
+      const input = {
+        initialOwner,
+        userSalt,
+        owner,
+        nextOwner,
+        signatureBytes,
+        payment,
+      };
+      const client = await pairNevmWalletRpc(request, {
+        enabled: true,
+        chainId,
+        genesisHash: pins.genesisHash,
+      });
+      const { review, authorize } = await client.prepare(input);
+      assert.deepEqual(review.action, {
+        kind: 'payment',
+        target: relayAddress,
+        value: payment.value,
+        data: '0x',
+      });
+      assert.equal(review.sender, vector.fixture.sender);
+      assert.equal(review.tip, 1000000000n);
+      assert.equal(review.maxFee, 3000000000n * review.maxGas);
+      assert.equal(review.rotation, 2n);
+      for (const change of [
+        { fees: options.fees },
+        { signatureBytes: 548 },
+        { transaction: options.transaction },
+        { payment: { ...payment, data: '0xffff' } },
+        { payment: { ...payment, value: 0n } },
+        { payment: { ...payment, recipient: review.sender } },
+      ])
+        await assert.rejects(client.prepare({ ...input, ...change }));
+      await assert.rejects(
+        (await pairNevmFrameRpc(request, pins)).prepare(input)
+      );
+      state.balance = toQuantity(payment.value + review.maxFee - 1n);
+      await assert.rejects(client.prepare(input), /Not enough SYS/);
+      state.balance = toQuantity(payment.value + review.maxFee);
+      state.pending = '0x4';
+      await assert.rejects(client.prepare(input), /pending/);
+      state.pending = state.nonce;
+      const again = await client.prepare(input);
+      const price = header.baseFeePerGas;
+      header.baseFeePerGas = toQuantity(2000000001n);
+      await assert.rejects(
+        again.authorize({
+          approve: () => true,
+          sign: () => assert.fail('unexpected signature'),
+          verify: () => true,
+        }),
+        /fees changed/
+      );
+      header.baseFeePerGas = price;
+      const policy = views.get(review.sender);
+      policy['approvalCommitment()'] = word(10);
+      let signed = false;
+      await assert.rejects(
+        authorize({
+          approve: () => true,
+          sign: () => {
+            signed = true;
+          },
+          verify: () => true,
+        }),
+        /Unsupported NEVM account state/
+      );
+      assert.equal(signed, false);
+      assert.deepEqual(state.sent, []);
+    }
+  );
+
   test(
     'NEVM ' + chainId + ' uses the paired block only for HD key selection',
     async () => {

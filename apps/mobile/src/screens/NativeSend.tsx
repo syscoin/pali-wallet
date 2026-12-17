@@ -1,3 +1,4 @@
+import { isNevmPayment, type NevmPayment } from '../../../../source/shared/nevmPayment';
 import { HIDDEN_BALANCE, useBalancePrivacy } from '../platform/balancePrivacy';
 import { WalletBackHandler as BackHandler } from '../ui/WalletBackHandler';
 import { SubmissionLeavePrompt } from './SubmissionLeavePrompt';
@@ -229,7 +230,9 @@ export function NativeSend({
   assetChoices,
   onChangeAsset,
   onGuardian,
+  onNevmWallet,
 }: {
+  onNevmWallet?(payment: NevmPayment): void;
   onGuardian?(recipient: string, amount: string): void;
   controller: NativeTransferView;
   onChangeNetwork?(draft: Extract<NativeUnsignedSendDraft, { kind: 'evm' }>): void;
@@ -735,8 +738,13 @@ export function NativeSend({
   const availableBalanceLabel = typeof availableBalanceAmount === 'string'
     ? t('mobile.sendAssetViews.utxo.availableAmount', { amount: shownAvailableBalance, symbol: availableBalanceSymbol })
     : `${t(token && (activeTokenSnapshot?.status === 'loading' || selectedToken?.status === 'loading') ? 'mobile.activityViews.nativeSptAssets.loadingBalance' : 'mobile.accountPortfolio.balanceUnavailable')} · ${availableBalanceSymbol}`;
-  const guardianReady = onGuardian && snapshot.phase === 'idle' && !draftCollectible && !recipientDraft.owner &&
+  const frameDraft = snapshot.phase === 'idle' && !draftCollectible && !recipientDraft.owner &&
     !maximum && !nonce && feeChoice.kind === 'automatic';
+  const guardianReady = onGuardian && frameDraft;
+  const nevmDraft = onNevmWallet && frameDraft && !token && !replacement && !ledgerConnection
+    ? Object.freeze({ recipient: recipient.trim(), amount: amount.trim() }) : undefined;
+  const latestNevmDraft = useRef(nevmDraft);
+  useLayoutEffect(() => { latestNevmDraft.current = nevmDraft; }, [nevmDraft]);
   const footer = review ? <>
               <Button
                 title={reviewCancellation ? t('mobile.sendAssetViews.evm.submitCancellation') : review.replacement ? t('mobile.sendAssetViews.evm.submitSpeedUp') : t('mobile.sendAssetViews.evm.confirmAndSend')}
@@ -1010,6 +1018,14 @@ export function NativeSend({
                   if (busy || !lifetime.current.alive) return;
                   closeScanner(); onChangeNetwork(Object.freeze({ kind: 'evm', recipient, amount, nonce, tokenId, max: maximum, advanced, feeChoice: snapshotEvmFeeChoice(feeChoice) }));
                 } : undefined} />}
+              {nevmDraft && onNevmWallet && <Button title={`${t('mobile.networks.sendFrom')} ${t('settings.pqFrameAccount')}`}
+                icon="shield" variant="secondary" disabled={busy || !isNevmPayment(nevmDraft)}
+                onPress={() => {
+                  if (!lifetime.current.alive || busy || controller.getSnapshot() !== snapshot ||
+                      latestNevmDraft.current !== nevmDraft || !isNevmPayment(nevmDraft)) return;
+                  Keyboard.dismiss();
+                  onNevmWallet(nevmDraft);
+                }} />}
               {guardianReady && <Button title={t('guardian.send')} icon="shield" variant="secondary"
                 disabled={busy || amount.length > 128 || !!recipient.trim() && !isPublicAddress(recipient.trim(), account.network)}
                 onPress={() => {

@@ -1,3 +1,4 @@
+import { isNevmPayment, type NevmPayment } from '../../../source/shared/nevmPayment.ts';
 import { isPublicAddress } from '../src/core/addresses.ts';
 import { walletUiFixture } from './walletUiFixture.ts';
 import { screenFixture } from './screenFixture.ts';
@@ -65,6 +66,7 @@ function setup(token?: { contractAddress: string; decimals: number; symbol: stri
     react,'react-native':native,'react-native-safe-area-context':{SafeAreaView:'SafeAreaView'},'../ui':ui,
     './IdleActivityBoundary':{IdlePressable:'IdlePressable',IdleTextInput:'IdleTextInput'},
     '../core/addresses': { isPublicAddress },
+    '../../../../source/shared/nevmPayment': { isNevmPayment },
     '../core/amounts':{formatBaseUnits},
     '../../../../source/shared/decimalInput': { normalizeDecimalInput },
     '../../../../source/shared/erc20':{formatTokenUnits:()=>'',parseErc20Units},
@@ -135,10 +137,12 @@ function setup(token?: { contractAddress: string; decimals: number; symbol: stri
   };
   let context={networkId:'ethereum',name:'Ethereum',symbol:'ETH',chainId:1,rpcUrl:'https://example.invalid',testnet:false,registrationHash:'ethereum-registration'};
   let account={address:'0x1111111111111111111111111111111111111111',network:'ethereum',revision:1};
+  let onNevmWallet: ((payment: NevmPayment) => void) | undefined;
   let onGuardian: ((recipient: string, amount: string) => void) | undefined;
-  const render=()=>{cursor=0;const tree=module.exports.NativeSend({controller,context,onGuardian,token,collectible,initialDraft,replacement,ledgerConnection,beforeClose,tokenView,recipientResolver,account,availableAmount,onChangeNetwork,onChangeAsset,assetChoices,onViewTransaction,onBack(){backs++;}}) as Element;effects.splice(0).forEach(run=>run());return tree;};
+  const render=()=>{cursor=0;const tree=module.exports.NativeSend({controller,context,onGuardian,onNevmWallet,token,collectible,initialDraft,replacement,ledgerConnection,beforeClose,tokenView,recipientResolver,account,availableAmount,onChangeNetwork,onChangeAsset,assetChoices,onViewTransaction,onBack(){backs++;}}) as Element;effects.splice(0).forEach(run=>run());return tree;};
   return {render, privacy(hidden: boolean) { privacyHidden = hidden; }, available(value: string | undefined) { availableAmount = value; }, selectedFees, replacementRequests, seedReplacement(value: NonNullable<typeof replacement>) { replacement = value; }, renderInput: (props: unknown) => module.exports.NativeSendInput(props) as Element,prepared,maximumPrepared,confirmed,credentials,get snapshot(){return snapshot;},setSnapshot(value: any){snapshot=value;},controller,
     tokenConnections,
+    enableNevm(open: NonNullable<typeof onNevmWallet>) { onNevmWallet = open; },
     enableGuardian(open: NonNullable<typeof onGuardian>) { onGuardian = open; },
     clearCachedAssets() { assetChoices = undefined; },
     seedDraft(draft: NativeSendInitialDraft, saved?: SavedCollectible) { initialDraft = draft; collectible = saved; },
@@ -942,4 +946,35 @@ test('Send passes only an ordinary draft to Guardian, excluding MAX and custom n
     } finally { f.dispose(); }
   }
   assert.deepEqual(starts, [[recipient, draft.amount]]);
+});
+
+test('Frame Send accepts only a typed native payment, including a manually entered ordinary balance', () => {
+  const recipient = '0x' + '44'.repeat(20), amount = '2';
+  const draft = { recipient, amount, nonce: '' };
+  const opened: NevmPayment[] = [];
+  for (const form of [draft, { ...draft, max: true }, { ...draft, nonce: '1' }, { ...draft, feeChoice: { kind: 'high' as const } },
+    { ...draft, amount: '0' }, { ...draft, amount: '.1' }, { ...draft, recipient: '0x' + '00'.repeat(20) }]) {
+    const f = setup();
+    try {
+      f.snapshot.phase = 'idle';
+      f.seedDraft(form);
+      const button = () => all(f.render()).find(el => el.props.title === 'Send from PQ Frame account');
+      assert.equal(button(), undefined);
+      f.enableNevm(value => opened.push(value));
+      const offer = button();
+      if (form === draft) {
+        assert(offer && !offer.props.disabled);
+        offer.props.onPress();
+        f.setSnapshot({ ...f.snapshot, phase: 'preparing' });
+        offer.props.onPress();
+      } else if ('max' in form || 'feeChoice' in form || form.nonce) assert.equal(offer, undefined);
+      else {
+        assert(offer?.props.disabled);
+        offer.props.onPress();
+      }
+      assert.deepEqual(f.prepared, []);
+      assert.equal(f.signatures(), 0);
+    } finally { f.dispose(); }
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(opened)), [{ recipient, amount }]);
 });

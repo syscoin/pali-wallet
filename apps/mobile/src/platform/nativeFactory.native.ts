@@ -36,7 +36,7 @@ import { EvmTransferReadRpc } from '../custody/evmTransferReadRpc.ts';
 import { custodyIdle, securityPreferences, publicViewLock } from './security';
 import { CustodyOperationError, NativeCustodyAuthority } from '../custody/authority.ts';
 import { createKeyringRuntimeFactory } from '../custody/keyringRuntime.ts';
-import type { KeyringRuntime } from '../custody/keyringRuntime.ts';
+import type { KeyringRuntime, NativeNevmWalletDraft } from '../custody/keyringRuntime.ts';
 import { SeedBackupFlow } from '../custody/seedBackup.ts';
 import { HdKeyExportFlow, type NativeHdKeyExportRuntime } from '../custody/hdKeyExport.ts';
 import { NativeTransfers } from '../custody/transfers.ts';
@@ -500,6 +500,16 @@ export function createNativeWalletControllers() {
     }
     return { selected, assertCurrent, assertBindingCurrent, observeFailure };
   };
+  async function openNevmWallet(draft: NativeNevmWalletDraft, lifetime: AbortSignal, assertOwner: () => void,
+    authentication: NativePrivateAuthenticationScope, onBroadcast: (hash: string) => void) {
+    const { selected, assertCurrent, assertBindingCurrent, observeFailure } = custodyRoute(assertOwner);
+    const open = selected.openNevmWallet;
+    if (!open || lifetime.aborted) throw new CustodyOperationError('NOT_READY');
+    const binding = bindNativePrivateAuthentication(authentication, { assertCurrent: assertBindingCurrent,
+      isPromptActive: owner => isNativeCredentialPromptActive(owner) });
+    const approval = await observeFailure(() => open(draft, lifetime, assertCurrent, binding, onBroadcast));
+    return Object.freeze({ ...approval, confirm: () => observeFailure(approval.confirm) });
+  }
   async function openGuardianHd(lifetime: AbortSignal, assertOwner: () => void): Promise<GuardianAccess> {
     const { selected, assertCurrent, assertBindingCurrent, observeFailure } = custodyRoute(assertOwner);
     const open = selected.openGuardianHd;
@@ -717,6 +727,6 @@ export function createNativeWalletControllers() {
       networkId: scope.network.id, registrationHash: 'registrationHash' in scope.network ? scope.network.registrationHash : '' }, check);
   };
   const activityReaders = Object.freeze({ explorer: new ActivityExplorerReader(walletFetch), receipts: new ActivityReceiptReader({ fetch: walletFetch }) });
-  return { openGuardianHd, subscribePaymentPages, getNotificationChoices, readPortfolioAssets, getScopedActivityRuntime, activityReaders, authority, saveIdlePreference, sentry, recipientResolver, guardianRecovery, authentication: { isActive: (owner: AbortSignal) => isNativeCredentialPromptActive(owner), isAnyPromptActive: () => isNativeCredentialPromptActive(), cancel: () => nativeCredentialAuthentication.cancel(), run: nativeCredentialAuthentication.run }, ledger, ledgerConnection, trezor, connections: connections.view, disposeConnections, backup, keyExport, imports, accounts, activity, utxoActivity, balanceReader, readGuardianRecovery, openGuardianPolicy, inspectGuardianRemoval, canManageGuardianPolicy: () => runtime?.canManageGuardianPolicy() === true, refreshSmartAccountMetadata, resetActivity, readRecoveryInventory, openUtxoSend, removal, transfers: transfers.view, tokens: tokens.view,
+  return { openGuardianHd, openNevmWallet, subscribePaymentPages, getNotificationChoices, readPortfolioAssets, getScopedActivityRuntime, activityReaders, authority, saveIdlePreference, sentry, recipientResolver, guardianRecovery, authentication: { isActive: (owner: AbortSignal) => isNativeCredentialPromptActive(owner), isAnyPromptActive: () => isNativeCredentialPromptActive(), cancel: () => nativeCredentialAuthentication.cancel(), run: nativeCredentialAuthentication.run }, ledger, ledgerConnection, trezor, connections: connections.view, disposeConnections, backup, keyExport, imports, accounts, activity, utxoActivity, balanceReader, readGuardianRecovery, openGuardianPolicy, inspectGuardianRemoval, canManageGuardianPolicy: () => runtime?.canManageGuardianPolicy() === true, refreshSmartAccountMetadata, resetActivity, readRecoveryInventory, openUtxoSend, removal, transfers: transfers.view, tokens: tokens.view,
     disposeTokens: () => { stopTokenObservation(); tokens.dispose(); }, disposeTransfers: () => transfers.dispose() };
 }

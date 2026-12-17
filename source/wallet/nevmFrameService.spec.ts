@@ -4,6 +4,7 @@ import {
   Interface,
   ZeroAddress,
   ZeroHash,
+  getAddress,
   id,
   keccak256,
   toBeHex,
@@ -18,7 +19,7 @@ import * as networkPolicy from '../shared/nevmFrameNetwork';
 import { decodeFrameTransaction, frameTransactionId } from './eip8141Frame.mjs';
 import { guardianDeployment } from './guardianDeployment.mjs';
 import { parseBridgeRequest } from './nevmFrameBridge.mjs';
-import { openNevmFrameReview } from './nevmFrameService';
+import { openNevmFrameReview, openNevmWalletReview } from './nevmFrameService';
 import { runShrincsPaymentJob } from './regtestShrincsPayment';
 
 const origin = 'https://bridge.invalid';
@@ -59,7 +60,7 @@ const pins = {
   relayCodeHash: keccak256('0x6002'),
 };
 
-function setup() {
+function setup(balance = BigInt('100000000000000000000'), pending = '0x0') {
   const sent: string[] = [];
   let active = true;
   const view = Object.entries({
@@ -113,9 +114,9 @@ function setup() {
           ([signature]) => id(signature).slice(0, 10) === params[0].data
         )?.[1];
       case 'eth_getBalance':
-        return toQuantity(BigInt('100000000000000000000'));
+        return toQuantity(balance);
       case 'eth_getTransactionCount':
-        return '0x0';
+        return params[1] === 'pending' ? pending : '0x0';
       case 'eth_sendRawTransaction':
         sent.push(params[0]);
         return frameTransactionId(decodeFrameTransaction(params[0]));
@@ -184,9 +185,46 @@ function deposit(from: string) {
 
 afterEach(() => jest.restoreAllMocks());
 
+it.each(['0x0', '0x1'])(
+  'only shows funding or pending details with no sign capability (pool nonce %s)',
+  async (pending) => {
+    const { options, sent } = setup(BigInt(0), pending);
+    jest.spyOn(networkPolicy, 'nevmWalletNetwork').mockReturnValue({
+      pins: { chainId: 57, enabled: true, genesisHash },
+      url: network.url,
+    });
+    const session = await openNevmWalletReview({
+      ...options,
+      payment: { recipient: address, amount: '1' },
+    });
+    expect(session.view.infoOnly).toBe(true);
+    expect(session.view.rows).toContainEqual({
+      label: 'Frame balance',
+      value: '0.0 SYS',
+    });
+    expect(session.view.rows).toContainEqual({
+      label: 'Frame account',
+      value: expect.stringMatching(/^0x[0-9a-fA-F]{40}$/),
+    });
+    expect(
+      session.view.rows.some(({ label }) => label === 'Additional SYS needed')
+    ).toBe(pending === '0x0');
+    await expect(session.confirm()).rejects.toThrow('No payment to sign');
+    expect(options.onBroadcast).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(0);
+  }
+);
+
 it('keeps public registration empty and neither method falls back to an EVM signer', async () => {
   const { options } = setup();
   expect(networkPolicy.hasNevmFrameNetwork).toBe(false);
+  expect(networkPolicy.nevmWalletNetwork(network)).toBeUndefined();
+  await expect(
+    openNevmWalletReview({
+      ...options,
+      payment: { recipient: address, amount: '1' },
+    })
+  ).rejects.toThrow(/unavailable/);
   for (const method of [
     'pali_getFrameAccount',
     'pali_sendFrameTransaction',
@@ -198,6 +236,90 @@ it('keeps public registration empty and neither method falls back to an EVM sign
       /unavailable/
     );
   }
+  expect(options.fetch).not.toHaveBeenCalled();
+});
+
+it('signs the reviewed SYS amount from the Bridge Frame without any site or vault dependency', async () => {
+  const { options, sent, retire } = setup();
+  jest.spyOn(networkPolicy, 'nevmWalletNetwork').mockReturnValue({
+    pins: { chainId: 57, enabled: true, genesisHash },
+    url: network.url,
+  });
+  const payment = { recipient: address, amount: '0.500000000000000001' };
+  const review = await openNevmWalletReview({ ...options, payment });
+  expect(review.view.rows).toEqual(
+    expect.arrayContaining([
+      { label: 'Amount', value: '0.500000000000000001 SYS' },
+      { label: 'Recipient', value: address },
+      { label: 'Network', value: 'Syscoin NEVM · 57' },
+      { label: 'Maximum network fee', value: expect.stringContaining(' SYS') },
+    ])
+  );
+  expect(review.view.rows.map(({ label }) => label)).not.toContain(
+    'Requesting site'
+  );
+  expect(sent).toHaveLength(0);
+  payment.recipient = relay;
+  payment.amount = '20';
+  const hash = await review.confirm();
+  expect(sent).toHaveLength(1);
+  const tx = decodeFrameTransaction(sent[0]);
+  expect(tx.frames.at(-1)).toMatchObject({
+    target: address.toLowerCase(),
+    data: '0x',
+    value: BigInt('500000000000000001'),
+  });
+  expect(tx.tip).toEqual(BigInt(1000000000));
+  expect(frameTransactionId(tx)).toBe(hash);
+  expect(options.onBroadcast).toHaveBeenCalledWith(hash);
+  expect(JSON.stringify(options.fetch.mock.calls)).not.toMatch(
+    /eth_getStorageAt|eth_call/
+  );
+  await expect(review.confirm()).rejects.toThrow(/handled/);
+
+  jest
+    .spyOn(networkPolicy, 'nevmFrameNetwork')
+    .mockReturnValue({ pins, url: network.url });
+  const bridge = await openNevmFrameReview(options);
+  expect(await bridge.confirm()).toMatchObject({
+    sender: getAddress(tx.sender),
+  });
+  await expect(
+    openNevmFrameReview({
+      ...options,
+      method: 'pali_sendFrameTransaction',
+      params: [
+        { ...deposit(tx.sender), action: 'payment', data: '0x', to: address },
+      ],
+    })
+  ).rejects.toThrow(/bridge request/);
+  const stale = await openNevmWalletReview({ ...options, payment });
+  retire();
+  await expect(stale.confirm()).rejects.toThrow(/Site changed/);
+  expect(sent).toHaveLength(1);
+});
+
+it('rejects a malformed payment or a contract request before opening a wallet session', async () => {
+  const { options } = setup();
+  jest.spyOn(networkPolicy, 'nevmWalletNetwork').mockReturnValue({
+    pins: { chainId: 57, enabled: true, genesisHash },
+    url: network.url,
+  });
+  for (const payment of [
+    { recipient: ZeroAddress, amount: '1' },
+    ...[4, 0x11, 0x63, 0x67, 0x68, 0x102, 0x81a1, 0x81a3].map((n) => ({
+      recipient: toBeHex(n, 20),
+      amount: '1',
+    })),
+    { recipient: '0xabc', amount: '1' },
+    { recipient: address, amount: '1', data: '0x1234' },
+    ...['0', '-1', '1.0000000000000000001', '1e3', '9'.repeat(60)].map(
+      (amount) => ({ recipient: address, amount })
+    ),
+  ])
+    await expect(
+      openNevmWalletReview({ ...options, payment })
+    ).rejects.toThrow();
   expect(options.fetch).not.toHaveBeenCalled();
 });
 

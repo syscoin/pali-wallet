@@ -22,3 +22,11 @@ This account-creation change does not implement compact successor enrollment or 
 ## NEVM
 
 NEVM (57 / 5700) is distinct from zkSYS (5757). The public PQ account route needs a matched Sysgeth Frames implementation, exact chain/genesis, native account factory, verifier, and canonical successor receipts. Until those are verified, do not publish a new NEVM PQ receive address, accept a PQ send or signing request there, or substitute ECDSA for that route. The zkSYS fixture is not a NEVM capability signal.
+
+### Private single-owner payments
+
+Both the wallet and Bridge deployment lists start empty. In a qualified private build, the extension and mobile Send screens can pay SYS on 57 or tSYS on 5700 from the same phrase-backed Frame account the Bridge uses. Its address and balance differ from the ordinary EVM account. Wallet Send accepts only a native amount and recipient, with empty calldata. Enabling it grants no site permission.
+
+Check the Frame address, balance, recipient, maximum fee and owner rotation before signing. An insufficient balance opens a funding view. If the pending and confirmed nonces differ, wait for the pending payment to settle. Each payment uses a stateless SHRINCS signature. A secondary approval policy requires a separate flow and blocks this signer.
+
+Save the transaction ID before leaving the result screen, especially if the network did not acknowledge submission. Use the explorer link to check the outcome before trying again. The wallet does not yet restore this result in Activity after closing the screen. Durable receipt tracking and NEVM Guardian support remain separate from this private flow.

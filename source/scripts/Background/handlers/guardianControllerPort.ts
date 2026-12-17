@@ -9,9 +9,13 @@ type Runtime = Pick<
   typeof chrome.runtime,
   'getURL' | 'getContexts' | 'id' | 'onConnect'
 >;
-type Flow = Awaited<
-  ReturnType<typeof import('../controllers/guardianHd').openGuardianFlow>
->;
+type Flow =
+  | Awaited<
+      ReturnType<typeof import('../controllers/nevmFrame').openWalletPayment>
+    >
+  | Awaited<
+      ReturnType<typeof import('../controllers/guardianHd').openGuardianFlow>
+    >;
 
 // Chrome's classic worker must discover the packaged chunk during startup.
 const runtimeModule = import(
@@ -65,6 +69,26 @@ export function installGuardianControllerPorts(
     const current = () => {
       if (owners.get(document) !== retire) throw Error();
     };
+    async function checkDocument() {
+      current();
+      if (typeof runtime.getContexts === 'function') {
+        const matches = (
+          await runtime.getContexts({
+            ...(popup ? { tabIds: [-1] } : {}),
+            ...(sender.documentId ? { documentIds: [sender.documentId] } : {}),
+          })
+        ).filter(
+          (c) => c.documentUrl?.split('#', 1)[0] === runtime.getURL('app.html')
+        );
+        current();
+        if (
+          matches.length !== 1 ||
+          matches[0].frameId !== 0 ||
+          (popup && matches[0].contextType !== 'POPUP')
+        )
+          throw Error();
+      }
+    }
     async function receive(raw: any) {
       try {
         current();
@@ -82,28 +106,34 @@ export function installGuardianControllerPorts(
         const { id, command } = raw;
         lastId = id;
         if (verifyPopup) {
-          const matches = (
-            await runtime.getContexts({
-              tabIds: [-1],
-              ...(sender.documentId
-                ? { documentIds: [sender.documentId] }
-                : {}),
-            })
-          ).filter(
-            (c) =>
-              c.documentUrl?.split('#', 1)[0] === runtime.getURL('app.html')
-          );
-          current();
-          if (
-            matches.length !== 1 ||
-            matches[0].contextType !== 'POPUP' ||
-            matches[0].frameId !== 0
-          )
-            return retire();
+          await checkDocument();
           verifyPopup = false;
         }
         let result;
-        if (!flow) {
+        if (!flow && command.kind === 'review-frame') {
+          if (
+            Object.keys(command).length !== 4 ||
+            typeof command.password !== 'string' ||
+            !command.password ||
+            typeof command.recipient !== 'string' ||
+            typeof command.amount !== 'string'
+          )
+            return retire();
+          const api = await import(
+            /* webpackChunkName: "guardian-hd" */ '../controllers/nevmFrame'
+          );
+          await checkDocument();
+          const session = await api.openWalletPayment(
+            host,
+            command.password,
+            { recipient: command.recipient, amount: command.amount },
+            current,
+            checkDocument
+          );
+          if (owners.get(document) !== retire) return session.close();
+          flow = session;
+          result = session.view();
+        } else if (!flow) {
           if (
             command.kind !== 'unlock' ||
             Object.keys(command).length !== 2 ||

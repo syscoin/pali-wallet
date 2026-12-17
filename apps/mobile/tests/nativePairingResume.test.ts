@@ -232,6 +232,7 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
   const catalogueGuards: (() => void)[] = [];
   const controllers = {
     async openGuardianHd() { throw Error('No automatic open'); },
+    async openNevmWallet() { throw Error('No automatic open'); },
     subscribePaymentPages(listener: () => void) {
       pageListeners.add(listener);
       return () => { pageListeners.delete(listener); };
@@ -415,6 +416,10 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
       guardianNetworkConfig: () => qualified ? { genesis: '0x' + '12'.repeat(32), url: 'https://rpc-zk.syscoin.org' } : undefined,
     },
     '../../../../source/wallet/guardianToken.mjs': { guardianToken },
+    '../../../../source/shared/nevmFrameNetwork': {
+      nevmWalletNetwork: (network: networks.NativeNetworkRegistration) => qualifiedNevm && ['57', '5700'].includes(network.chainId) ? {} : undefined,
+    },
+    './NativeNevmWalletSend': { NativeNevmWalletSend: 'NativeNevmWalletSend' },
     './NativeGuardianHd': { NativeGuardianHd: 'NativeGuardianHd' },
     './publicSendDraft': publicSendDraft,
     './NativeAccountOverview': { NativePortfolioRoute: 'NativePortfolio' },
@@ -544,7 +549,7 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
       return dependencies[name];
     },
   });
-  let qualified = false;
+  let qualified = false, qualifiedNevm = false;
   const controllerRef = { current: null };
   const accountBridge = { onNativeCatalogue() {}, onSelectWatch() {} };
   const render = () => {
@@ -587,13 +592,14 @@ function harness(ready = false, smartAccount = false, withPairing = true, canMan
     beforeMetadataPublished(callback: () => void) { metadataPublishing = callback; },
     metadataReads: () => metadataReads,
     authoritySnapshot: () => snapshot,
+    qualifyNevm() { qualifiedNevm = true; },
     qualifyGuardian() {
       qualified = true;
     },
     selectGuardianScope(network: string, actual = network, mismatch?: 'rpc' | 'address') {
       catalogue = {
         ...catalogue, active: { ...catalogue.active, networkId: actual },
-        networks: networks.NATIVE_NETWORKS.map(n => n.id === 'zksys' && mismatch === 'rpc' ?
+        networks: networks.NATIVE_NETWORKS.map(n => n.id === network && mismatch === 'rpc' ?
           networks.createNativeNetwork({ ...n, rpcUrl: 'https://example.invalid' }) : n)
       };
       snapshot = { ...snapshot, revision: snapshot.revision + 1, account: { address: '0x' + (mismatch === 'address' ? '22' : '11').repeat(20), network } };
@@ -1515,6 +1521,55 @@ test('only local zkSYS HD Send drafts for SYS and the pinned zkSYS token can ope
     f.selectGuardianScope('syscoin-nevm');
     stale.onGuardian('', '');
     assert.notEqual(f.render().type, 'NativeGuardianHd');
+    assert.deepEqual(f.transferRequests(), []);
+  } finally { f.dispose(); }
+});
+
+test('only a pinned NEVM HD native Send opens wallet Frame review and Back keeps the draft', async () => {
+  const f = await mounted(true, false, false);
+  const payment = { recipient: '0x' + '77'.repeat(20), amount: '0.125' };
+  try {
+    const send = (token = false) => {
+      const portfolio = find(f.render(), n => n.type === 'NativePortfolio')!;
+      if (token) portfolio.props.onSendToken({ contractAddress: guardianToken.address, decimals: 18, symbol: 'SYS', name: 'SYS' });
+      else portfolio.props.onSend();
+      const form = f.render();
+      assert.equal(form.type, 'NativeSend');
+      return form.props;
+    };
+    const unpinned = send();
+    assert.equal(unpinned.onNevmWallet, undefined);
+    unpinned.onBack();
+    f.qualifyNevm();
+    for (const network of ['syscoin-nevm', 'syscoin-nevm-testnet']) {
+      f.selectGuardianScope(network);
+      const token = send(true);
+      assert.equal(token.onNevmWallet, undefined);
+      token.onBack();
+      const form = send();
+      assert.equal(form.onGuardian, undefined);
+      form.onNevmWallet(payment);
+      const page = f.render();
+      assert.equal(page.type, 'NativeNevmWalletSend');
+      assert.equal(page.props.draft.networkId, network);
+      assert.equal(page.props.draft.payment, payment);
+      page.props.assertOwner();
+      page.props.onBack(false);
+      const restored = f.render();
+      assert.equal(restored.type, 'NativeSend');
+      assert.equal(restored.props.initialDraft.recipient, payment.recipient);
+      assert.equal(restored.props.initialDraft.amount, payment.amount);
+      restored.props.onNevmWallet(payment);
+      f.render().props.onBack(true);
+      assert.notEqual(f.render().type, 'NativeSend');
+      f.selectGuardianScope(network, network, 'rpc');
+      assert.equal(find(f.render(), n => n.type === 'NativePortfolio')!.props.onSend, undefined);
+    }
+    f.selectGuardianScope('syscoin-nevm');
+    const stale = send();
+    f.selectGuardianScope('zksys');
+    stale.onNevmWallet(payment);
+    assert.notEqual(f.render().type, 'NativeNevmWalletSend');
     assert.deepEqual(f.transferRequests(), []);
   } finally { f.dispose(); }
 });

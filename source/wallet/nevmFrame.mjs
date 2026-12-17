@@ -8,6 +8,8 @@ import {
   toQuantity,
 } from 'ethers';
 
+import { nevmPaymentRecipient } from '../shared/nevmPayment.ts';
+
 import {
   NATIVE_ACCOUNT_FACTORY,
   prepareNativeAccountAction,
@@ -48,6 +50,21 @@ function limits(kind, signatureBytes) {
   };
 }
 
+// A verified but unfunded address is needed to fund the first payment.
+// Keep this distinct from RPC failures, which cannot supply a wallet view.
+export class NevmPaymentUnavailable extends Error {
+  constructor(state, shortfall = 0n) {
+    super(
+      shortfall
+        ? 'Not enough SYS for this amount and maximum fee.'
+        : 'NEVM transaction pending'
+    );
+    this.sender = state.sender;
+    this.balance = state.balance;
+    this.shortfall = shortfall;
+  }
+}
+
 function checkFunding(state, action, { maxFee, tip, maxGas }) {
   if (
     typeof maxFee !== 'bigint' ||
@@ -59,9 +76,17 @@ function checkFunding(state, action, { maxFee, tip, maxGas }) {
     tip * maxGas > maxFee
   )
     throw new Error('Invalid NEVM Frame fee cap');
-  if (state.balance < action.value + maxFee)
+  if (state.balance < action.value + maxFee) {
+    if (action.kind === 'payment')
+      throw new NevmPaymentUnavailable(
+        state,
+        action.value + maxFee - state.balance
+      );
     throw new Error('Not enough SYS for this amount and maximum fee.');
+  }
   const priced = (state.baseFee + tip) * maxGas;
+  if (action.kind === 'payment' && priced > maxFee)
+    throw new Error('NEVM fees changed. Review the payment again.');
   return priced > maxFee ? maxFee : priced;
 }
 
@@ -166,7 +191,7 @@ async function readState(request, profile, sender, at) {
     ].map((signature) => view(request, at, sender, signature))
   );
   const rotation = BigInt(epoch);
-  // This bridge profile supports only a single native owner. Never bypass
+  // This profile supports only a single native owner. Never bypass
   // an installed secondary policy or adapt it into an ordinary single sign.
   if (
     commitment === ZeroHash ||
@@ -181,15 +206,42 @@ async function readState(request, profile, sender, at) {
   return Object.freeze({ ...state, rotation, commitment });
 }
 
-// This module has no default activation or RPC endpoint. The wallet supplies
-// local release pins, independent of site parameters and RPC discovery.
+// The site and wallet entry points select different parsers. No request field
+// can turn a Bridge command into an unrestricted transfer.
+export function pairNevmWalletRpc(request, config) {
+  return pairOwner(request, Object.freeze({ ...config }), null);
+}
+
 export async function pairNevmFrameRpc(request, config) {
   const pins = Object.freeze({ ...config });
-  const paired = await loadNevmProfile(request, pins);
   const vault = getAddress(pins.vault);
   const relay = getAddress(pins.relay);
   if (vault === relay || vault === ZeroAddress || relay === ZeroAddress)
     throw new Error('Invalid NEVM bridge deployment');
+  return pairOwner(request, pins, { vault, relay });
+}
+
+function nativePayment(payment) {
+  const { recipient, value } = payment ?? {};
+  const target = nevmPaymentRecipient(recipient);
+  if (
+    Object.keys(payment ?? {}).length !== 2 ||
+    !target ||
+    typeof value !== 'bigint' ||
+    value <= 0n ||
+    value >= 1n << 256n
+  )
+    throw new Error('Invalid NEVM SYS payment');
+  return Object.freeze({
+    kind: 'payment',
+    target,
+    value,
+    data: '0x',
+  });
+}
+
+async function pairOwner(request, pins, bridge) {
+  const paired = await loadNevmProfile(request, pins);
   const pending = new Map();
 
   function locate(profile, { initialOwner, userSalt }) {
@@ -205,8 +257,7 @@ export async function pairNevmFrameRpc(request, config) {
       chainId: toQuantity(chainId),
       genesisHash,
       sender,
-      vault,
-      relay,
+      ...bridge,
     });
     return { account, at };
   }
@@ -214,8 +265,11 @@ export async function pairNevmFrameRpc(request, config) {
   async function snapshot(keys) {
     const profile = await loadNevmProfile(request, pins);
     const { account, at } = locate(profile, keys);
-    const [state] = await Promise.all([
+    const [state, pendingCount] = await Promise.all([
       readState(request, profile, account.sender, at),
+      bridge
+        ? null
+        : request('eth_getTransactionCount', [account.sender, 'pending']),
       checkCode(request, at, NATIVE_ACCOUNT_FACTORY, factoryHash),
       checkCode(
         request,
@@ -223,7 +277,7 @@ export async function pairNevmFrameRpc(request, config) {
         profile.implementation,
         profile.implementationHash
       ),
-      checkBridge(request, at, pins),
+      bridge && checkBridge(request, at, pins),
     ]);
     const block = await request('eth_getBlockByNumber', [
       profile.number,
@@ -234,6 +288,10 @@ export async function pairNevmFrameRpc(request, config) {
       word(block.hash) !== profile.blockHash
     )
       throw new Error('NEVM Frame snapshot changed');
+    // Pending is only a reason to wait. Sign against canonical state, never
+    // against a guessed owner rotation or the pool's next nonce.
+    if (!bridge && quantity(pendingCount) !== state.nonce)
+      throw new NevmPaymentUnavailable(state);
     return { profile, account, state };
   }
 
@@ -242,10 +300,16 @@ export async function pairNevmFrameRpc(request, config) {
     const owner = opening(options.owner);
     const nextOwner = opening(options.nextOwner);
     const { signatureBytes } = options;
-    const transaction = Object.freeze({ ...options.transaction });
-    const fees = options.fees && { ...options.fees };
+    const transaction = bridge && Object.freeze({ ...options.transaction });
+    const payment = bridge ? null : nativePayment(options.payment);
+    if (
+      !bridge &&
+      ('transaction' in options || 'fees' in options || signatureBytes !== 5777)
+    )
+      throw new Error('Unsupported NEVM wallet request');
+    const fees = bridge && options.fees ? { ...options.fees } : undefined;
     const { profile, account, state } = await snapshot(accountKeys);
-    const action = parseBridgeRequest(transaction, account);
+    const action = payment ?? parseBridgeRequest(transaction, account);
     const build = (prices) =>
       prepareNativeAccountAction(
         {
@@ -289,6 +353,7 @@ export async function pairNevmFrameRpc(request, config) {
       action,
       reservation,
       expectedFeeAsset: 'SYS',
+      balance: state.balance,
       feeCap: prepared.review.maxFee,
     });
 

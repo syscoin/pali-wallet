@@ -15,63 +15,86 @@ import {
 import {
   isNevmFrameMethod,
   nevmFrameNetwork,
+  nevmWalletNetwork,
   type NevmFrameNetwork,
 } from '../shared/nevmFrameNetwork.ts';
+import { parseNevmPayment, type NevmPayment } from '../shared/nevmPayment.ts';
 import { assertJsonWorkBudget } from '../utils/requestPayloadBudget.ts';
 
 import { frameNetworkTransport } from './guardianNetwork.ts';
 import { guardianVerifier } from './guardianVerifier.ts';
-import { pairNevmFrameRpc } from './nevmFrame.mjs';
+import {
+  NevmPaymentUnavailable,
+  pairNevmFrameRpc,
+  pairNevmWalletRpc,
+} from './nevmFrame.mjs';
 import type { RunSentryCrypto } from './sentryCryptoJobs.ts';
 
 export type NevmFrameReview = Readonly<{
   button: string;
   description: string;
+  infoOnly?: true;
   rows: readonly { label: string; value: string }[];
   title: string;
 }>;
 
-type Options = {
+type OwnerOptions = {
   address: string;
   checkDocument(): Promise<void>;
   current(): void;
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   index: number;
-  method: string;
   network: NevmFrameNetwork;
   onBroadcast?(id: string): void;
-  origin: string;
-  params: readonly unknown[];
   phrase: string;
   run: RunSentryCrypto;
 };
 
-const sys = (amount: bigint) => formatEther(amount) + ' SYS';
+type Options = OwnerOptions & {
+  method: string;
+  origin: string;
+  params: readonly unknown[];
+};
+
+type Session =
+  | {
+      kind: 'bridge';
+      origin: string;
+      registered: NonNullable<ReturnType<typeof nevmFrameNetwork>>;
+      transaction?: object;
+    }
+  | {
+      kind: 'wallet';
+      payment: { recipient: string; value: bigint };
+      registered: NonNullable<ReturnType<typeof nevmWalletNetwork>>;
+    };
+
+const walletSymbol = (chain: number | string) =>
+  Number(chain) === 5700 ? 'tSYS' : 'SYS';
 const row = (label: string, value: string) => ({ label, value });
 
 type FrameClient = Awaited<ReturnType<typeof pairNevmFrameRpc>>;
 type PublicAccount = Awaited<ReturnType<FrameClient['account']>>;
 type ReviewedFrame = Awaited<ReturnType<FrameClient['prepare']>>['review'];
 
+const networkName = (chain: string | number) =>
+  Number(chain) === 57 ? 'Syscoin NEVM · 57' : 'Tanenbaum NEVM · 5700';
+
 function frameReview(
-  origin: string,
+  origin: string | null,
   account: PublicAccount,
   review?: ReviewedFrame
 ): NevmFrameReview {
   const rows = [
-    row('Requesting site', origin),
-    row(
-      'Network',
-      Number(account.chainId) === 57
-        ? 'Syscoin NEVM · 57'
-        : 'Tanenbaum NEVM · 5700'
-    ),
+    ...(origin ? [row('Requesting site', origin)] : []),
+    row('Network', networkName(account.chainId)),
     row('Frame account', account.sender),
   ];
   const identity = [
     row('Genesis', account.genesisHash),
-    row('Vault', account.vault),
-    row('Relay', account.relay),
+    ...(origin
+      ? [row('Vault', account.vault), row('Relay', account.relay)]
+      : []),
   ];
   if (!review)
     return {
@@ -82,8 +105,20 @@ function frameReview(
       rows: [...rows, ...identity],
     };
   const { action } = review;
+  const symbol = origin ? 'SYS' : walletSymbol(account.chainId);
+  const sys = (amount: bigint) => formatEther(amount) + ' ' + symbol;
   let title: string, description: string, button: string;
-  if (action.kind === 'authorize') {
+  if (action.kind === 'payment' && origin === null) {
+    title = 'Send ' + symbol + ' from Frame';
+    description =
+      'This payment uses your NEVM Frame balance and rotates your SHRINCS key. If the recipient rejects the payment, the network can still charge a fee.';
+    button = 'Sign and send ' + symbol;
+    rows.push(
+      row('Frame balance', sys(review.balance)),
+      row('Recipient', action.target),
+      row('Amount', sys(action.value))
+    );
+  } else if (action.kind === 'authorize') {
     title = 'Authorize Bridge transfer';
     description =
       'This zero-value transaction publishes the transfer digest on NEVM. It costs a separate fee and rotates your SHRINCS key. Moving funds requires another approval.';
@@ -131,10 +166,10 @@ function frameReview(
     );
   } else throw Error('Unknown Frame action.');
   rows.push(
-    row('Call value', sys(action.value)),
+    ...(origin ? [row('Call value', sys(action.value))] : []),
     row('Maximum network fee', sys(review.feeCap)),
     row('Maximum total', sys(action.value + review.feeCap)),
-    row('Call target', action.target),
+    ...(origin ? [row('Call target', action.target)] : []),
     row(
       'SHRINCS owner rotation',
       String(review.rotation) + ' → ' + String(review.rotation + BigInt(1))
@@ -142,7 +177,7 @@ function frameReview(
     row('Transaction nonce', String(review.nonce)),
     row('Gas limit', String(review.maxGas)),
     row('Priority fee per gas', sys(review.tip)),
-    row('Calldata hash', keccak256(action.data)),
+    ...(origin ? [row('Calldata hash', keccak256(action.data))] : []),
     row('Signing hash', review.signingHash),
     ...identity
   );
@@ -184,27 +219,14 @@ function deriveRoot(
   }
 }
 
-/** The host owns the authenticated wallet and both document lifetimes.
- * Only the public view leaves this session before the final decision. */
 export async function openNevmFrameReview(options: Options) {
-  const {
-    index,
-    address,
-    network,
-    origin,
-    method,
-    run,
-    current,
-    checkDocument,
-    onBroadcast,
-  } = options;
-  current();
+  const { network, origin, method } = options;
+  options.current();
   const registered = nevmFrameNetwork(network, origin);
   if (!registered || !isNevmFrameMethod(method))
     throw Error(
       'NEVM Frame bridging is unavailable for this site and network.'
     );
-  const { pins, url } = registered;
   const sharing = method === 'pali_getFrameAccount';
   assertJsonWorkBudget(options.params);
   if (
@@ -215,6 +237,41 @@ export async function openNevmFrameReview(options: Options) {
   const transaction = sharing
     ? undefined
     : Object.freeze({ ...(options.params[0] as object) });
+  return openOwner(options, {
+    kind: 'bridge',
+    registered,
+    origin,
+    transaction,
+  });
+}
+
+/** This entry point belongs to the wallet's authenticated Send screen only. */
+export async function openNevmWalletReview(
+  options: OwnerOptions & { payment: NevmPayment }
+) {
+  options.current();
+  const registered = nevmWalletNetwork(options.network);
+  if (!registered) throw Error('NEVM Frame payments are unavailable.');
+  const payment = parseNevmPayment(options.payment);
+  if (!payment) throw Error('Enter a valid NEVM recipient and SYS amount.');
+  const session = await openOwner(options, {
+    kind: 'wallet',
+    registered,
+    payment,
+  });
+  if (session.sharing) {
+    session.close();
+    throw Error('Expected a SYS payment.');
+  }
+  return session;
+}
+
+/** The host owns the authenticated wallet and document lifetime. Only the
+ * public view leaves this session before the final decision. */
+async function openOwner(options: OwnerOptions, session: Session) {
+  const { index, address, run, current, checkDocument, onBroadcast } = options;
+  const { pins, url } = session.registered;
+  const origin = session.kind === 'bridge' ? session.origin : null;
   const transport = frameNetworkTransport(pins.genesisHash, url, options.fetch);
   const root = deriveRoot(
     options.phrase,
@@ -288,15 +345,18 @@ export async function openNevmFrameReview(options: Options) {
   }
   try {
     await live();
-    const client = await pairNevmFrameRpc(request, pins);
+    const client = await (session.kind === 'bridge'
+      ? pairNevmFrameRpc(request, pins)
+      : pairNevmWalletRpc(request, pins));
     const initialOwner = await opening(BigInt(0));
     const birth = { initialOwner, userSalt: ZeroHash };
     check();
-    if (sharing) {
+    if (session.kind === 'bridge' && !session.transaction) {
       root.fill(0);
       const account = await client.account(birth);
       await live();
       return {
+        sharing: true as const,
         view: frameReview(origin, account),
         close,
         async confirm() {
@@ -320,7 +380,9 @@ export async function openNevmFrameReview(options: Options) {
       owner,
       nextOwner,
       signatureBytes: 5777,
-      transaction,
+      ...(session.kind === 'bridge'
+        ? { transaction: session.transaction }
+        : { payment: session.payment }),
     });
     check();
     if (review.rotation !== rotation || review.sender !== account.sender)
@@ -332,6 +394,7 @@ export async function openNevmFrameReview(options: Options) {
     }
     await live();
     return {
+      sharing: false as const,
       view: frameReview(origin, account, review),
       close,
       async confirm() {
@@ -379,6 +442,42 @@ export async function openNevmFrameReview(options: Options) {
     };
   } catch (error) {
     close();
+    if (session.kind === 'wallet' && error instanceof NevmPaymentUnavailable) {
+      current();
+      await checkDocument();
+      current();
+      const { shortfall, balance, sender } = error;
+      const symbol = walletSymbol(pins.chainId);
+      const sys = (amount: bigint) => formatEther(amount) + ' ' + symbol;
+      const view: NevmFrameReview = {
+        infoOnly: true,
+        title: shortfall
+          ? 'More ' + symbol + ' needed'
+          : 'Wait for your pending transaction',
+        description: shortfall
+          ? 'Reduce the amount or add ' +
+            symbol +
+            ' to this Frame address on the network shown. The balance must also cover the maximum fee.'
+          : 'The network is still updating this account. Check its activity before making another payment.',
+        button: '',
+        rows: [
+          row('Network', networkName(pins.chainId)),
+          row('Frame account', sender),
+          row('Frame balance', sys(balance)),
+          ...(shortfall
+            ? [row('Additional ' + symbol + ' needed', sys(shortfall))]
+            : []),
+        ],
+      };
+      return {
+        sharing: false as const,
+        close,
+        view,
+        async confirm(): Promise<never> {
+          throw Error('No payment to sign.');
+        },
+      };
+    }
     throw error;
   }
 }
