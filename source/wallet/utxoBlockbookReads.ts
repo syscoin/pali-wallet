@@ -27,7 +27,7 @@ import {
   type VerifiedCompactOutput,
   type CompactHistoryCheckpointStore,
 } from './utxoCompactDiscovery.ts';
-import { fetchUtxoRead } from './utxoReadRetry.ts';
+import { fetchUtxoRead, isUtxoOriginPaced } from './utxoReadRetry.ts';
 
 export type UtxoBlockbookReadScope =
   | Readonly<{ kind: 'fee' | 'status'; url: string }>
@@ -327,7 +327,8 @@ export function createOwnedUtxoBlockbookRead(
           },
           JSON.stringify([base, network.genesisHash, scope.xpub]),
           scope.compactHistoryCheckpoint,
-          scope.compactHistoryCache
+          scope.compactHistoryCache,
+          () => isUtxoOriginPaced(endpoint.origin)
         )
       : undefined;
   let quotedFunding: ReadonlyMap<string, unknown> | undefined;

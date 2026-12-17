@@ -153,7 +153,8 @@ export function createCompactDiscovery(
   checkedTip: () => Promise<{ hash: string; height: number } | undefined>,
   scopeKey: string,
   checkpoint?: CompactHistoryCheckpointStore,
-  history = walletHistory
+  history = walletHistory,
+  isPaced = () => false
 ) {
   const generation = checkpoint?.notificationGeneration;
   const domain = generation
@@ -300,8 +301,11 @@ export function createCompactDiscovery(
     for (const [address, source] of addresses) {
       if (index.settled.has(address)) continue;
       const path = '/api/v2/utxo/' + address;
-      const current = await read(path);
-      const onChain = await read(path + '?confirmed=true');
+      const confirmedPath = path + '?confirmed=true';
+      // On a throttled origin, waiting for two slots can exceed one read deadline.
+      const [current, onChain] = isPaced()
+        ? [await read(path), await read(confirmedPath)]
+        : await Promise.all([read(path), read(confirmedPath)]);
       check();
       if (!Array.isArray(current) || !Array.isArray(onChain))
         throw new HistoryUnavailable('Invalid SYS successor funding response');
