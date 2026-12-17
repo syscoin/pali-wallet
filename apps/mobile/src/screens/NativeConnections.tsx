@@ -147,7 +147,7 @@ export function NativeConnections({ controller, getP2MRPaymentActive, onBack, in
   getP2MRPaymentActive?: NativeAccountView['getP2MRPaymentActive'];
   onBack(): void;
   incomingPairing?: NativePairingEntry | null;
-  onPairingHandled?(id: string): void;
+  onPairingHandled?(id: string, paired?: boolean): void;
   initialScan?: boolean;
   onScanStarted?(): void;
   onScanFinished?(): void;
@@ -233,10 +233,16 @@ export function NativeConnections({ controller, getP2MRPaymentActive, onBack, in
       if (!active || !current.active || current.revision !== revision || !latest.connectionsEnabled || latest.connectionSettingsBusy || latest.status !== 'ready' ||
           !latest.network || latest.proposals.length || latest.accountChangeReview || latest.signingReview || latest.psbtReview) return;
       handledEntry.current = incomingPairing.id;
-      onPairingHandled(incomingPairing.id);
       const expired = incomingPairing.expiresAt <= Date.now();
       setEntryExpired(expired);
-      if (!expired) void controller.pair(incomingPairing.uri).catch(() => undefined);
+      if (expired) {
+        onPairingHandled(incomingPairing.id);
+        return;
+      }
+      void controller.pair(incomingPairing.uri).then(
+        () => onPairingHandled(incomingPairing.id, true),
+        () => onPairingHandled(incomingPairing.id)
+      );
     });
     return () => { active = false; };
   }, [controller, incomingPairing, onPairingHandled, proposal, scanning, snapshot.accountChangeReview, snapshot.signingReview, snapshot.psbtReview, snapshot.network, snapshot.status, snapshot.connectionsEnabled, snapshot.connectionSettingsBusy]);

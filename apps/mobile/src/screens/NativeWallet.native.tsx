@@ -139,7 +139,7 @@ function message(error: unknown, initialImport = false): string {
 }
 
 export type NativeWalletProps = { onExit(): void; accounts?: WatchWalletBridge; initialAccountId?: string; initialSetup?: 'create' | 'import'; onSelectedNative?(id: string): void; onWalletRemoved?(): void;
-  incomingPairing?: NativePairingEntry | null; onPairingHandled?(id: string): void;
+  incomingPairing?: NativePairingEntry | null; onPairingHandled?(id: string, paired?: boolean): void;
   onExplicitNavigation?(): void;
   registerNotificationNavigationGuard?(isBlocked: () => boolean, subscribe: (listener: () => void) => () => void): () => void;
 };
