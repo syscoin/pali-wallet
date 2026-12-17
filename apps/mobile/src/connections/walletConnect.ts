@@ -489,7 +489,10 @@ export async function openWalletConnectTransport(options: {
       void close().catch(() => undefined);
     }
   };
+  let resumePeerError: (() => void) | undefined;
   const cleanup = async () => {
+    resumePeerError?.();
+    resumePeerError = undefined;
     const failures: unknown[] = [];
     const attempt = async (operation: () => unknown) => {
       try {
@@ -657,17 +660,17 @@ export async function openWalletConnectTransport(options: {
       return fail();
   };
   const rejecting = new Set<string>();
-  const rejectPeerEvent = async (name: EventName, data: Record<string, unknown>) => {
+  const rejectPeerEvent = async (name: EventName, rawId: unknown, rawTopic: unknown) => {
     if (closed) return;
     if (ownerOrStorageFailed()) {
       signalUnavailable();
       return;
     }
-    if (rejecting.size >= MAX_REQUESTS_PER_PEER) return;
     let reserved: string | undefined;
     try {
-      const id = checkedId(data.id);
+      const id = checkedId(rawId);
       if (name === 'session_proposal') {
+        if (rejecting.size >= MAX_REQUESTS_PER_PEER) return;
         const key = `proposal:${id}`;
         if (proposals.has(id) || rejecting.has(key)) return;
         if (checkedId(record(client!.proposal.get(id)).id) !== id) return;
@@ -678,11 +681,18 @@ export async function openWalletConnectTransport(options: {
           reason: { code: -32602, message: 'Invalid connection proposal' },
         });
       } else if (name === 'session_request') {
-        const topic = checkedTopic(data.topic), key = `${topic}:${id}`;
-        if (requests.has(key) || rejecting.has(key)) return;
+        const topic = checkedTopic(rawTopic), key = `${topic}:${id}`;
+        if (requests.has(key) || rejecting.has(key) || resumePeerError) return;
         if (record(client!.pendingRequest.get(id)).topic !== topic) return;
         rejecting.add(key);
         reserved = key;
+        // The SDK emits one active request across all peers. Keep its correlation
+        // outside eventTail until a refusal slot frees, or the entire queue stalls.
+        if (rejecting.size > MAX_REQUESTS_PER_PEER) {
+          await new Promise<void>(resolve => { resumePeerError = resolve; });
+          guard();
+          if (requests.has(key) || record(client!.pendingRequest.get(id)).topic !== topic) return;
+        }
         await client!.respond({
           topic,
           response: {
@@ -696,7 +706,11 @@ export async function openWalletConnectTransport(options: {
     } catch {
       if (!closed && ownerOrStorageFailed()) signalUnavailable();
     } finally {
-      if (reserved) rejecting.delete(reserved);
+      if (reserved) {
+        rejecting.delete(reserved);
+        resumePeerError?.();
+        resumePeerError = undefined;
+      }
     }
   };
   const dispatch = (name: EventName, raw: unknown) => {
@@ -856,7 +870,7 @@ export async function openWalletConnectTransport(options: {
       .then(release, () => {
         // Keep the slot through the rejection's final storage barrier without
         // blocking an unrelated session or expiry on a slow relay.
-        void rejectPeerEvent(name, data).finally(release);
+        void rejectPeerEvent(name, data.id, data.topic).finally(release);
       });
   };
   try {

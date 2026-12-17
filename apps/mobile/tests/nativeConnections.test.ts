@@ -3852,6 +3852,30 @@ test('an acknowledgment failure after dispatch reports uncertainty without retry
   }
 });
 
+test('reject frees the next review after handoff while the relay is slow', async () => {
+  const f = await connectedFixture();
+  let release!: () => void;
+  try {
+    const first = await messageRequest(f);
+    assert.ok(first);
+    f.setDispatchWait(new Promise<void>(resolve => { release = resolve; }));
+    let retired = false;
+    const rejection = f.view.rejectRequest(first.id).then(() => { retired = true; });
+    await settle();
+    assert.equal(f.handedOff.length, 1);
+    assert.equal(f.responses.length, 0);
+    assert.equal(retired, true);
+    const next = await messageRequest(f, 'eth_decrypt', ['0xab', ADDRESS], 11);
+    assert.ok(next);
+    assert.equal(next.method, 'eth_decrypt');
+    release();
+    await rejection;
+    await settle();
+    assert.equal(f.responses.length, 1);
+    assert.equal(f.view.getSnapshot().signingReview?.id, next.id);
+  } finally { release?.(); await f.controller.dispose(); }
+});
+
 test('a queued decryption waits while the displayed response is still being delivered', async () => {
   const f = await connectedFixture();
   let release!: () => void;

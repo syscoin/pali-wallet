@@ -2407,16 +2407,20 @@ export class NativeConnectionsController {
     };
     const retiring = Promise.allSettled([this.requestRetirement, smart, reservation]).then(async () => {
       if (!respondToRequest || !this.transport) return;
-      await this.transport.respond(
-        message.session.binding,
-        message.wire.id,
-        message.eoa && message.broadcastHash && message.request.method === 'wallet_sendCalls'
-          ? { result: { id: message.request.bundleId, capabilities: {} } }
-          : { error: { code: 4001, message: 'User rejected or request expired' } },
-        guard,
-        () => undefined
-      )
-        .catch(() => undefined);
+      const transport = this.transport;
+      if (message.eoa && message.broadcastHash && message.request.method === 'wallet_sendCalls') {
+        await transport.respond(message.session.binding, message.wire.id,
+          { result: { id: message.request.bundleId, capabilities: {} } }, guard, () => undefined)
+          .catch(() => undefined);
+        return;
+      }
+      // The adapter owns the refusal after handoff. A slow relay must not
+      // hold up local retirement or the next review.
+      await new Promise<void>(resolve => {
+        void transport.respond(message.session.binding, message.wire.id,
+          { error: { code: 4001, message: 'User rejected or request expired' } }, guard, resolve)
+          .then(resolve, resolve);
+      });
     });
     this.requestRetirement = retiring;
     this.publish();
