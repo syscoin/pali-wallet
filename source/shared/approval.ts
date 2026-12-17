@@ -61,6 +61,10 @@ export function decodeApprovalData(
     Object.keys(APPROVAL_METHOD_SIGNATURES) as ApprovalMethod[]
   ).find((key) => APPROVAL_METHOD_SIGNATURES[key] === selector);
   if (!method) return { isApproval: false };
+  // ABI decoders can accept appended bytes and noncanonical bool/address words.
+  // A permission summary must describe the entire call the user is signing.
+  if (data.length !== 2 + 8 + 64 * 2) return { isApproval: false };
+  const args = `0x${data.slice(10)}`;
   const standardVerified = ['ERC-20', 'ERC-721', 'ERC-1155'].includes(
     tokenStandard
   );
@@ -68,8 +72,14 @@ export function decodeApprovalData(
     if (method === 'setApprovalForAll') {
       const [operator, approved] = approvalAbi.decode(
         ['address', 'bool'],
-        `0x${data.slice(10)}`
+        args
       );
+      if (
+        approvalAbi
+          .encode(['address', 'bool'], [operator, approved])
+          .toLowerCase() !== args.toLowerCase()
+      )
+        return { isApproval: false };
       return Object.freeze({
         isApproval: true,
         approvalType: 'nft-all',
@@ -79,10 +89,13 @@ export function decodeApprovalData(
         decodedData: Object.freeze({ operator, approved }),
       });
     }
-    const [authority, value] = approvalAbi.decode(
-      ['address', 'uint256'],
-      `0x${data.slice(10)}`
-    );
+    const [authority, value] = approvalAbi.decode(['address', 'uint256'], args);
+    if (
+      approvalAbi
+        .encode(['address', 'uint256'], [authority, value])
+        .toLowerCase() !== args.toLowerCase()
+    )
+      return { isApproval: false };
     const nft = tokenStandard === 'ERC-721' && method === 'approve';
     return Object.freeze({
       isApproval: true,

@@ -4857,6 +4857,27 @@ test('a dapp transaction cannot choose a different signer or chain', async () =>
   } finally { await f.controller.dispose(); }
 });
 
+for (const method of ['eth_signTypedData_v3', 'eth_signTypedData_v4'] as const) {
+  test(`${method} requires exact bytes4 before opening a mobile review`, async () => {
+    const f = await connectedFixture({ registered: 'ethereum' });
+    const payload = (tag: string) => ({
+      ...typedMessage,
+      types: { ...typedMessage.types, Note: [{ name: 'tag', type: 'bytes4' }] },
+      message: { tag },
+    });
+    try {
+      for (const [id, tag] of ['0x1234', '0X12345678'].entries()) {
+        const invalid = await messageRequest(f, method, [ADDRESS, JSON.stringify(payload(tag))], id + 10);
+        assert.equal(invalid, null);
+        assert.deepEqual(f.responses.at(-1), { id: id + 10, result: { error: { code: -32602, message: 'Invalid signing request' } } });
+      }
+      const valid = await messageRequest(f, method, [ADDRESS, payload('0xaBcD1234')], 12);
+      assert.ok(valid?.kind === 'message');
+      assert.equal(valid.method, method);
+      assert.equal(f.signatures.length, 0);
+    } finally { await f.controller.dispose(); }
+  });
+}
 
 for (const method of ['personal_sign', 'eth_signTypedData_v4'] as const) {
   test(`a connected Ethereum site needs a fresh review for ${method}`, async () => {

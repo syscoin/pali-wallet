@@ -136,6 +136,79 @@ describe('typed-data schema work budget', () => {
     expect(JSON.stringify(data)).toBe(before);
   });
 
+  it('accepts every exact bytesN width and leaves dynamic bytes alone', () => {
+    for (let width = 1; width <= 32; width++) {
+      const type = `bytes${width}`;
+      const bytes = 'aF'.repeat(width);
+      expect(() =>
+        assertTypedDataWorkBudget(boolData(type, `0x${bytes}`))
+      ).not.toThrow();
+      for (const value of [
+        `0x${bytes.slice(2)}`,
+        `0x${bytes}00`,
+        `0X${bytes}`,
+        `0x${bytes.slice(2)}zz`,
+        1,
+        null,
+      ]) {
+        expect(() => assertTypedDataWorkBudget(boolData(type, value))).toThrow(
+          'fixed-byte'
+        );
+      }
+    }
+    expect(() =>
+      assertTypedDataWorkBudget(boolData('bytes', '0x'))
+    ).not.toThrow();
+  });
+
+  it('requires exact fixed-byte widths in the domain, nested structs, arrays and V1 fields', () => {
+    const data = {
+      primaryType: 'Message',
+      types: {
+        EIP712Domain: [{ name: 'salt', type: 'bytes32' }],
+        Message: [
+          { name: 'children', type: 'Child[1][]' },
+          { name: 'tags', type: 'bytes4[1][]' },
+        ],
+        Child: [{ name: 'tag', type: 'bytes4' }],
+      },
+      domain: { salt: `0x${'ab'.repeat(32)}` },
+      message: {
+        children: [[{ tag: '0xaBcD1234' }]],
+        tags: [['0x12345678']],
+      },
+    };
+    const before = JSON.stringify(data);
+    expect(() => assertTypedDataWorkBudget(data)).not.toThrow();
+    expect(JSON.stringify(data)).toBe(before);
+
+    for (const tag of ['0x123456', '0x1234567890', '0x1234567', '12345678']) {
+      expect(() =>
+        assertTypedDataWorkBudget({
+          ...data,
+          message: { ...data.message, children: [[{ tag }]] },
+        })
+      ).toThrow('fixed-byte');
+    }
+    expect(() =>
+      assertTypedDataWorkBudget({ ...data, domain: { salt: '0x1' } })
+    ).toThrow('fixed-byte');
+    expect(() =>
+      assertTypedDataWorkBudget({
+        ...data,
+        message: { ...data.message, tags: '0x1234' },
+      })
+    ).toThrow('fixed-byte');
+    expect(() =>
+      assertTypedDataWorkBudget([{ name: 'tag', type: 'bytes1', value: '0x1' }])
+    ).toThrow('fixed-byte');
+    expect(() =>
+      assertTypedDataWorkBudget([
+        { name: 'tag', type: 'bytes1', value: '0x12' },
+      ])
+    ).not.toThrow();
+  });
+
   it('accepts nested EIP-712 mail, permits and a fifty-item order without mutation', () => {
     const data = mail();
     const before = JSON.stringify(data);
