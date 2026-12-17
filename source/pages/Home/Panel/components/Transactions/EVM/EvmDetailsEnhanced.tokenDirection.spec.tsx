@@ -222,9 +222,14 @@ const show = () =>
 
 beforeEach(() => {
   jest.clearAllMocks();
-  globalThis.fetch = jest.fn(async () => {
-    throw new Error('Network forbidden');
-  });
+  globalThis.fetch = jest.fn(
+    async (endpoint: RequestInfo | URL, options?: RequestInit) => {
+      const url = new URL(String(endpoint));
+      if (url.origin + url.pathname !== mockState.vault.activeNetwork.apiUrl)
+        throw new Error('Network forbidden');
+      return jest.mocked(retryableFetch)(String(endpoint), options);
+    }
+  ) as typeof fetch;
   mockState = {
     vault: {
       activeAccount: { id: 0, type: 'HDAccount' },
@@ -532,6 +537,7 @@ it.each(cases)(
       }
     );
     const snapshot = JSON.stringify(mockState);
+    const initialFetchCalls = jest.mocked(globalThis.fetch).mock.calls.length;
     show();
     const expectedAmount = scenario.token
       ? basePresent
@@ -562,7 +568,7 @@ it.each(cases)(
     fireEvent.click(screen.getByText('Back'));
     await screen.findByText(expectedAmount);
     if (!basePresent) expect(screen.getByText(scenario.expected)).toBeTruthy();
-    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(initialFetchCalls);
   }
 );
 
@@ -742,7 +748,7 @@ it.each(
     expect(amount.parentElement?.textContent).toContain('+12.34 ABC');
     expect(screen.getByText('Received')).toBeTruthy();
     expect(retryableFetch).toHaveBeenCalledTimes(first === 'same' ? 2 : 6);
-    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(first === 'same' ? 2 : 6);
   }
 );
 
@@ -961,6 +967,7 @@ it.each([
       if (method === 'decodeEvmTransactionData') return null;
       throw Error('Unexpected read ' + method);
     });
+    const initialFetchCalls = jest.mocked(globalThis.fetch).mock.calls.length;
     show();
     const amount = '1.000000000000000001 ' + symbol;
     if (candidate) {
@@ -1058,7 +1065,7 @@ it.each([
       show();
       await screen.findByText('3 SYS');
     }
-    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(initialFetchCalls);
   }
 );
 
