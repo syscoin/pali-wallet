@@ -235,6 +235,21 @@ export function prepareNativeAccountAction(
   return prepare(options, chainId, false);
 }
 
+// Treat the caller's action as one immutable review input. In particular, a
+// getter must not change the method or a policy key between the checks and
+// the encoded Frame, including inside a queued release or recovery details.
+function snapshotAction(value, seen = new WeakSet()) {
+  if (value instanceof Uint8Array) return hexlify(value);
+  if (value === null || typeof value !== 'object') return value;
+  if (seen.has(value)) throw new Error('Cyclic native account action');
+  seen.add(value);
+  const copy = Array.isArray(value)
+    ? value.map((item) => snapshotAction(item, seen))
+    : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, snapshotAction(item, seen)]));
+  seen.delete(value);
+  return Object.freeze(copy);
+}
+
 function prepare(options, chainId, preview) {
   const {
     profile,
@@ -247,7 +262,7 @@ function prepare(options, chainId, preview) {
     limits,
     approvalSignatureBytes,
   } = options;
-  let { action } = options;
+  let action = snapshotAction(options.action);
   const { nonce, rotation, commitment, deployed } = state;
   const guardian = guardianSnapshot(state.guardian);
   const { kind } = action;

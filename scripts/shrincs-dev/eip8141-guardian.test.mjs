@@ -174,6 +174,81 @@ test('the same address supports optional policy setup at birth or later', () => 
   assert.throws(() => prepare({ action: { kind: 'setRecoveryModule', module: ZeroAddress } }), /protected/);
 });
 
+test('one policy snapshot supplies both approval checks and the signed method', () => {
+  const nextApproval = hash(base.nextApprover, 6n);
+  const policy = {
+    kind: 'setGuardianPolicy', recovery: active.recovery,
+    requireSpendingKey: true, approvalRotation: 6n,
+    approvalCommitment: nextApproval,
+    delay: 0n, maxSingleFee: active.maxSingleFee,
+  };
+  const normal = prepare({ action: policy }).review;
+  assert.equal(normal.action.approvalCommitment, normal.nextApproval);
+
+  let keyReads = 0;
+  const changingKey = {
+    ...policy,
+    get approvalCommitment() {
+      return ++keyReads === 1 ? nextApproval : hash(open(42), 6n);
+    },
+  };
+  const checked = prepare({ action: changingKey }).review;
+  assert.equal(keyReads, 1);
+  assert.equal(checked.signingHash, normal.signingHash);
+  assert.equal(checked.action.approvalCommitment, checked.nextApproval);
+
+  let methodReads = 0;
+  const changingMethod = {
+    ...base.action,
+    approvalCommitment: hash(open(42), 6n),
+    approvalRotation: 6n,
+    recovery: active.recovery,
+    requireSpendingKey: true,
+    delay: 0n,
+    maxSingleFee: active.maxSingleFee,
+  };
+  Object.defineProperty(changingMethod, 'kind', {
+    enumerable: true,
+    get() { return ++methodReads === 1 ? 'execute' : 'setGuardianPolicy'; },
+  });
+  const payment = prepare({ action: changingMethod }).review;
+  assert.equal(methodReads, 1);
+  assert.equal(payment.action.kind, 'execute');
+  assert.equal(payment.signingHash, prepare().review.signingHash);
+});
+
+test('queued release and recovery details use the same nested snapshot', () => {
+  const state = stateWith({ delay: 60n });
+  const release = {
+    action: { ...base.action }, fees: base.fees,
+    nextOwner: open(7), limits, signatureBytes: 564,
+  };
+  let releaseReads = 0;
+  Object.defineProperty(release.action, 'kind', {
+    enumerable: true,
+    get() { return ++releaseReads === 1 ? 'execute' : 'setGuardianPolicy'; },
+  });
+  const queued = prepare({
+    state, limits: single,
+    action: { kind: 'queueProtected', release },
+  }).review;
+  assert.equal(releaseReads, 1);
+  assert.equal(queued.action.release.action.kind, 'execute');
+
+  const { state: recovering, action } = decision(true, 'owner');
+  const normal = prepare({ state: recovering, action }).review;
+  const details = { ...action.details };
+  let detailReads = 0;
+  Object.defineProperty(details, 'nextCommitment', {
+    enumerable: true,
+    get() { return ++detailReads === 1 ? action.details.nextCommitment : bytes(99); },
+  });
+  const checked = prepare({ state: recovering, action: { ...action, details } }).review;
+  assert.equal(detailReads, 1);
+  assert.equal(checked.signingHash, normal.signingHash);
+  assert.equal(checked.action.details.nextCommitment, action.details.nextCommitment);
+});
+
 test('two real fixture signers authorize one digest and both keys rotate on app revert', async () => {
   const wasm = await WebAssembly.compile(readFileSync(new URL('./private-signer.wasm', import.meta.url)));
   const ownerSigner = await createFixtureSigner(wasm, Buffer.alloc(48, 110), true, 'zksys');
