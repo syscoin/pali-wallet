@@ -497,7 +497,7 @@ export const TransactionsPanel = () => {
           className="mt-8 min-h-[44px] text-sm underline"
           onClick={() => setFrameScope(scope)}
         >
-          Recent Frame payments
+          {t('nevmPayment.history')}
         </button>
       )}
       {isLoading && !hasTransactions && !isRetrying && TransactionSkeleton}

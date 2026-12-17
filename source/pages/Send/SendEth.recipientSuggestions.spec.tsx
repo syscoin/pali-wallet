@@ -98,9 +98,15 @@ jest.mock('react-redux', () => ({
 jest.mock('react-router-dom', () => ({ useLocation: () => mockLocation }));
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) =>
-      key.split('.').reduce((value: any, part) => value?.[part], mockLocale) ??
-      key,
+    t: (key: string, options?: { symbol?: string }) => {
+      const message =
+        key
+          .split('.')
+          .reduce((value: any, part) => value?.[part], mockLocale) ?? key;
+      return options?.symbol
+        ? message.replace('{{symbol}}', options.symbol)
+        : message;
+    },
   }),
 }));
 jest.mock('hooks/controllerStatus', () => ({
@@ -1014,5 +1020,33 @@ it.each([
       pin.mockRestore();
       openPort.mockRestore();
     }
+  }
+);
+
+it.each(locales)(
+  '%s renders the NEVM Send and history prompts in the selected language',
+  async (_language, resource) => {
+    mockLocale = resource;
+    const { default: NevmWalletSend } = await import('./NevmWalletSend');
+    const labels = resource.nevmPayment;
+    render(
+      <NevmWalletSend
+        chainId={5700}
+        draft={{ recipient: '', amount: '' }}
+        issue={() => undefined}
+        prepare={jest.fn()}
+        onExit={jest.fn()}
+      />
+    );
+    const withSymbol = (label: string) => label.replace('{{symbol}}', 'tSYS');
+    expect(
+      screen.getByRole('heading', { name: withSymbol(labels.send) })
+    ).toBeVisible();
+    expect(screen.getByLabelText(withSymbol(labels.amount))).toBeVisible();
+    expect(screen.getByLabelText(labels.address)).toBeVisible();
+    expect(screen.getByRole('button', { name: labels.review })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: labels.history }));
+    expect(screen.getByRole('heading', { name: labels.history })).toBeVisible();
+    expect(screen.getByRole('button', { name: labels.view })).toBeDisabled();
   }
 );

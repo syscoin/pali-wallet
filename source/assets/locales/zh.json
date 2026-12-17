@@ -1,4 +1,28 @@
 {
+  "nevmPayment": {
+    "history": "最近的 Frame 付款记录",
+    "storage": "在此设备上加密保存最多 30 条付款记录。",
+    "empty": "此设备上没有保存的 Frame 付款记录。",
+    "historyHint": "付款状态可能会变化。显示“未知”可能是因为设备处于离线状态。付款可能已经成功，请在再次发送前核对交易ID。",
+    "account": "Frame 账户",
+    "explorer": "在 NEVM 区块浏览器中查看交易",
+    "historyError": "无法打开付款记录。请检查钱包和密码。",
+    "view": "查看付款记录",
+    "included": "已打包进区块 · 尚未核实最终性",
+    "reverted": "已回滚",
+    "checkId": "再次发送前，请在 NEVM 上核对此交易ID。",
+    "funding": "转账金额和网络费用均由你的 NEVM Frame 账户支付。该账户有独立的地址和余额。",
+    "address": "接收方地址 (0x…)",
+    "amount": "金额 ({{symbol}})",
+    "review": "核对付款信息",
+    "send": "从 Frame 发送 {{symbol}}",
+    "uncertain": "提交状态未知",
+    "submitted": "交易已提交",
+    "interrupted": "提交状态未知。请在重试前检查你的 NEVM Frame 账户。",
+    "reviewError": "无法打开付款确认页面。请检查密码、网络和 Frame 余额。",
+    "invalid": "请输入非零 NEVM 地址和大于 0 的 {{symbol}} 金额，最多保留 18 位小数。",
+    "unsent": "付款未提交。请检查账户并重新核对付款信息。"
+  },
   "privatePayment": {
     "preview": "私有节点预览",
     "enrollment": "旧版注册地址",

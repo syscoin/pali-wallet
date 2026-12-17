@@ -1,4 +1,28 @@
 {
+  "nevmPayment": {
+    "history": "Paiements Frame récents",
+    "storage": "Jusqu’à 30 enregistrements chiffrés sur cet appareil.",
+    "empty": "Aucun paiement Frame enregistré ici.",
+    "historyHint": "Les statuts peuvent changer. « Inconnu » peut indiquer que vous êtes hors ligne. Le paiement a peut-être abouti. Vérifiez l’identifiant de la transaction avant de renvoyer le paiement.",
+    "account": "Compte Frame",
+    "explorer": "Voir la transaction dans l’explorateur NEVM",
+    "historyError": "Impossible d’afficher vos paiements. Vérifiez votre portefeuille et votre mot de passe.",
+    "view": "Voir les paiements",
+    "included": "Inclus · finalité non vérifiée",
+    "reverted": "Annulé à l’exécution",
+    "checkId": "Vérifiez cet identifiant de transaction sur NEVM avant de renvoyer le paiement.",
+    "funding": "Le montant et les frais de réseau sont prélevés sur votre compte Frame NEVM. Ce compte possède sa propre adresse et son propre solde.",
+    "address": "Adresse du destinataire (0x…)",
+    "amount": "Montant en {{symbol}}",
+    "review": "Vérifier le paiement",
+    "send": "Envoyer des {{symbol}} depuis Frame",
+    "uncertain": "Statut de l’envoi inconnu",
+    "submitted": "Transaction envoyée",
+    "interrupted": "Le statut de l’envoi est inconnu. Vérifiez votre compte Frame NEVM avant de réessayer.",
+    "reviewError": "Impossible d’afficher le récapitulatif. Vérifiez votre mot de passe, le réseau et le solde de votre compte Frame.",
+    "invalid": "Saisissez une adresse NEVM non nulle et un montant positif en {{symbol}} avec au maximum 18 décimales.",
+    "unsent": "Le paiement n’a pas été envoyé. Vérifiez votre compte, puis recommencez la vérification du paiement."
+  },
   "privatePayment": {
     "preview": "Aperçu du nœud privé",
     "enrollment": "Ancienne adresse d’inscription",

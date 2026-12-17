@@ -1,4 +1,28 @@
 {
+  "nevmPayment": {
+    "history": "Recent Frame payments",
+    "storage": "Up to 30 encrypted records on this device.",
+    "empty": "No Frame payments saved here.",
+    "historyHint": "Statuses can change. Unknown can mean you are offline. The payment may have gone through. Check its transaction ID before sending again.",
+    "account": "Frame account",
+    "explorer": "View transaction on NEVM explorer",
+    "historyError": "Could not open your payments. Check your wallet and password.",
+    "view": "View payments",
+    "included": "Included · finality not checked",
+    "reverted": "Reverted",
+    "checkId": "Check this transaction ID on NEVM before sending again.",
+    "funding": "Your NEVM Frame account pays the amount and network fee. It has its own address and balance.",
+    "address": "Recipient address (0x…)",
+    "amount": "Amount in {{symbol}}",
+    "review": "Review payment",
+    "send": "Send {{symbol}} from Frame",
+    "uncertain": "Submission status unknown",
+    "submitted": "Transaction submitted",
+    "interrupted": "Submission status unknown. Check your NEVM Frame account before retrying.",
+    "reviewError": "Could not open the review. Check your password, network and Frame balance.",
+    "invalid": "Enter a nonzero NEVM address and a positive {{symbol}} amount with up to 18 decimals.",
+    "unsent": "Payment not submitted. Check your account and start a fresh review."
+  },
   "privatePayment": {
     "preview": "Private node preview",
     "enrollment": "Legacy enrollment address",

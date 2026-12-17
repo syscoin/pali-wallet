@@ -1,4 +1,28 @@
 {
+  "nevmPayment": {
+    "history": "최근 Frame 결제 내역",
+    "storage": "이 기기에 결제 내역을 최대 30건까지 암호화해 저장합니다.",
+    "empty": "이 기기에 저장된 Frame 결제 내역이 없습니다.",
+    "historyHint": "결제 상태는 바뀔 수 있습니다. ‘알 수 없음’으로 표시되면 기기가 오프라인일 수 있습니다. 이미 결제가 완료되었을 수 있으니 다시 보내기 전에 거래 ID를 확인하세요.",
+    "account": "Frame 계정",
+    "explorer": "NEVM 탐색기에서 거래 보기",
+    "historyError": "결제 내역을 열 수 없습니다. 지갑과 비밀번호를 확인하세요.",
+    "view": "결제 내역 보기",
+    "included": "블록에 포함됨 · 최종 확정 여부 미확인",
+    "reverted": "리버트됨",
+    "checkId": "다시 보내기 전에 NEVM에서 이 거래 ID를 확인하세요.",
+    "funding": "송금액과 네트워크 수수료는 NEVM Frame 계정에서 지불됩니다. 이 계정에는 별도의 주소와 잔액이 있습니다.",
+    "address": "수신자 주소 (0x…)",
+    "amount": "송금액 ({{symbol}})",
+    "review": "결제 내용 검토",
+    "send": "Frame에서 {{symbol}} 보내기",
+    "uncertain": "제출 상태 알 수 없음",
+    "submitted": "트랜잭션 전송됨",
+    "interrupted": "제출 상태를 알 수 없습니다. 다시 시도하기 전에 NEVM Frame 계정을 확인하세요.",
+    "reviewError": "검토 화면을 열 수 없습니다. 비밀번호, 네트워크 및 Frame 잔액을 확인하세요.",
+    "invalid": "제로 주소가 아닌 NEVM 주소와 0보다 큰 {{symbol}} 금액을 입력하세요. 소수점 이하 최대 18자리까지 입력할 수 있습니다.",
+    "unsent": "결제가 제출되지 않았습니다. 계정을 확인한 후 결제 내용을 처음부터 다시 검토하세요."
+  },
   "privatePayment": {
     "preview": "비공개 노드 미리 보기",
     "enrollment": "기존 등록 주소",

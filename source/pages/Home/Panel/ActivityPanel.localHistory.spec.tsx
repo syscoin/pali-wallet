@@ -321,7 +321,7 @@ it('opens Frame history separately from Activity and closes it on a scope change
     </React.Suspense>
   );
   const view = render(route());
-  const title = 'Recent Frame payments';
+  const title = 'nevmPayment.history';
   expect(screen.queryByText(title)).toBeNull();
   const enabled = jest.spyOn(frames, 'canOpenNevmWallet').mockReturnValue(true);
   let release!: (rows: unknown[]) => void;
@@ -351,7 +351,7 @@ it('opens Frame history separately from Activity and closes it on a scope change
     expect(open).not.toHaveBeenCalled();
     expect(screen.getByText(/Syscoin NEVM Testnet/)).toBeVisible();
     fireEvent.change(password, { target: { value: 'fixture' } });
-    fireEvent.click(screen.getByRole('button', { name: 'View payments' }));
+    fireEvent.click(screen.getByRole('button', { name: 'nevmPayment.view' }));
     expect(send).toHaveBeenCalledWith({
       kind: 'frame-history',
       password: 'fixture',

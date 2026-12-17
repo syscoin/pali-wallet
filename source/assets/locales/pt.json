@@ -1,4 +1,28 @@
 {
+  "nevmPayment": {
+    "history": "Pagamentos recentes da conta Frame",
+    "storage": "Até 30 registros criptografados neste dispositivo.",
+    "empty": "Nenhum pagamento da conta Frame salvo aqui.",
+    "historyHint": "Os status podem mudar. “Desconhecido” pode indicar que você está sem conexão. O pagamento pode ter sido concluído. Confira o ID da transação antes de enviar o pagamento novamente.",
+    "account": "Conta Frame",
+    "explorer": "Ver transação no explorador da NEVM",
+    "historyError": "Não foi possível abrir seus pagamentos. Verifique sua carteira e sua senha.",
+    "view": "Ver pagamentos",
+    "included": "Incluído · finalização não verificada",
+    "reverted": "Revertido",
+    "checkId": "Confira este ID de transação na NEVM antes de enviar o pagamento novamente.",
+    "funding": "O valor e a taxa de rede são pagos pela sua conta Frame da NEVM. Essa conta tem endereço e saldo próprios.",
+    "address": "Endereço do destinatário (0x…)",
+    "amount": "Valor em {{symbol}}",
+    "review": "Revisar pagamento",
+    "send": "Enviar {{symbol}} pela conta Frame",
+    "uncertain": "Status do envio desconhecido",
+    "submitted": "Transação enviada",
+    "interrupted": "O status do envio é desconhecido. Verifique sua conta Frame da NEVM antes de tentar novamente.",
+    "reviewError": "Não foi possível abrir a revisão. Verifique sua senha, a rede e o saldo da sua conta Frame.",
+    "invalid": "Insira um endereço NEVM diferente de zero e um valor positivo em {{symbol}} com até 18 casas decimais.",
+    "unsent": "O pagamento não foi enviado. Verifique sua conta e inicie uma nova revisão."
+  },
   "privatePayment": {
     "preview": "Prévia do nó privado",
     "enrollment": "Endereço de registro anterior",

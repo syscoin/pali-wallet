@@ -2463,8 +2463,9 @@ const SendEthForm = ({
               }
               onClick={openFrame}
             >
-              Send {Number(activeNetwork.chainId) === 5700 ? 'tSYS' : 'SYS'}{' '}
-              from Frame
+              {t('nevmPayment.send', {
+                symbol: Number(activeNetwork.chainId) === 5700 ? 'tSYS' : 'SYS',
+              })}
             </Button>
           )}
 

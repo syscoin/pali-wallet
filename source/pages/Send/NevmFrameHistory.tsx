@@ -8,12 +8,12 @@ import { useController } from 'hooks/useController';
 
 import type { NevmHistoryItem } from '../../wallet/nevmFrameService';
 
-const status = {
-  unknown: 'Unknown',
-  pending: 'Pending',
-  included: 'Included · finality not checked',
-  reverted: 'Reverted',
-};
+const statusKey = {
+  unknown: 'components.unknown',
+  pending: 'send.pending',
+  included: 'nevmPayment.included',
+  reverted: 'nevmPayment.reverted',
+} as const;
 
 export default function NevmFrameHistory({
   chainId,
@@ -82,22 +82,20 @@ export default function NevmFrameHistory({
   return (
     <section className="mx-auto flex w-full max-w-md flex-col gap-4 text-left text-sm text-content-primary">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-lg font-medium">Recent Frame payments</h2>
+        <h2 className="text-lg font-medium">{t('nevmPayment.history')}</h2>
         <Button type="button" variant="ghost" onClick={onExit}>
           {t('buttons.back')}
         </Button>
       </div>
-      <p>{network?.label} · Up to 30 encrypted records on this device.</p>
+      <p>
+        {network?.label} · {t('nevmPayment.storage')}
+      </p>
       {ready && items ? (
         <>
           {items.length === 0 ? (
-            <p>No Frame payments saved here.</p>
+            <p>{t('nevmPayment.empty')}</p>
           ) : (
-            <p>
-              Statuses can change. Unknown can mean you are offline. The payment
-              may have gone through. Check its transaction ID before sending
-              again.
-            </p>
+            <p>{t('nevmPayment.historyHint')}</p>
           )}
           <ol className="space-y-4">
             {items.map((item) => (
@@ -108,28 +106,28 @@ export default function NevmFrameHistory({
                 <p className="break-all font-medium">
                   {item.amount} {item.symbol}
                 </p>
-                <p>{status[item.status]}</p>
+                <p>{t(statusKey[item.status])}</p>
                 <p className="text-content-muted">
                   {new Date(item.createdAt).toLocaleString()}
                 </p>
                 <dl className="space-y-1">
-                  <dt>Frame account</dt>
+                  <dt>{t('nevmPayment.account')}</dt>
                   <dd dir="ltr" className="select-text break-all">
                     {item.sender}
                   </dd>
-                  <dt>Recipient</dt>
+                  <dt>{t('transactions.recipient')}</dt>
                   <dd dir="ltr" className="select-text break-all">
                     {item.recipient}
                   </dd>
                   {item.fee && (
                     <>
-                      <dt>Network fee</dt>
+                      <dt>{t('send.networkFee')}</dt>
                       <dd>
                         {item.fee} {item.symbol}
                       </dd>
                     </>
                   )}
-                  <dt>Transaction ID</dt>
+                  <dt>{t('send.transactionId')}</dt>
                   <dd dir="ltr" className="select-text break-all">
                     {item.id}
                   </dd>
@@ -141,7 +139,7 @@ export default function NevmFrameHistory({
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    View transaction on NEVM explorer
+                    {t('nevmPayment.explorer')}
                   </a>
                 )}
               </li>
@@ -166,17 +164,13 @@ export default function NevmFrameHistory({
               onChange={(e) => setPassword(e.target.value)}
             />
           </label>
-          {error && (
-            <p role="alert">
-              Could not open your payments. Check your wallet and password.
-            </p>
-          )}
+          {error && <p role="alert">{t('nevmPayment.historyError')}</p>}
           <Button
             type="submit"
             disabled={!ready || busy || !password}
             loading={busy}
           >
-            View payments
+            {t('nevmPayment.view')}
           </Button>
         </form>
       )}

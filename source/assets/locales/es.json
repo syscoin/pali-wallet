@@ -1,4 +1,28 @@
 {
+  "nevmPayment": {
+    "history": "Pagos recientes de Frame",
+    "storage": "Hasta 30 registros cifrados en este dispositivo.",
+    "empty": "No hay pagos de Frame guardados aquí.",
+    "historyHint": "Los estados pueden cambiar. «Desconocido» puede indicar que no tienes conexión. Es posible que el pago se haya realizado. Comprueba el ID de la transacción antes de volver a enviarlo.",
+    "account": "Cuenta Frame",
+    "explorer": "Ver transacción en el explorador de NEVM",
+    "historyError": "No se pudieron abrir tus pagos. Revisa tu billetera y tu contraseña.",
+    "view": "Ver pagos",
+    "included": "Incluido · finalidad sin verificar",
+    "reverted": "Revertido",
+    "checkId": "Comprueba este ID de transacción en NEVM antes de volver a enviar el pago.",
+    "funding": "El importe y la comisión de red se pagan desde tu cuenta Frame de NEVM. Esta cuenta tiene su propia dirección y saldo.",
+    "address": "Dirección del destinatario (0x…)",
+    "amount": "Cantidad en {{symbol}}",
+    "review": "Revisar pago",
+    "send": "Enviar {{symbol}} desde Frame",
+    "uncertain": "Estado del envío desconocido",
+    "submitted": "Transacción enviada",
+    "interrupted": "Se desconoce el estado del envío. Revisa tu cuenta Frame de NEVM antes de volver a intentarlo.",
+    "reviewError": "No se pudo abrir la revisión. Comprueba tu contraseña, la red y el saldo de tu cuenta Frame.",
+    "invalid": "Ingresa una dirección de NEVM distinta de cero y una cantidad positiva en {{symbol}} con hasta 18 decimales.",
+    "unsent": "No se envió el pago. Revisa tu cuenta e inicia una nueva revisión."
+  },
   "privatePayment": {
     "preview": "Vista previa del nodo privado",
     "enrollment": "Dirección de registro anterior",

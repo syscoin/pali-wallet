@@ -1,4 +1,28 @@
 {
+  "nevmPayment": {
+    "history": "Letzte Frame-Zahlungen",
+    "storage": "Bis zu 30 verschlüsselte Einträge auf diesem Gerät.",
+    "empty": "Hier sind keine Frame-Zahlungen gespeichert.",
+    "historyHint": "Der Status kann sich ändern. „Unbekannt“ kann bedeuten, dass du offline bist. Die Zahlung könnte bereits erfolgt sein. Prüfe die Transaktions-ID, bevor du erneut sendest.",
+    "account": "Frame-Konto",
+    "explorer": "Transaktion im NEVM-Explorer ansehen",
+    "historyError": "Deine Zahlungen konnten nicht geöffnet werden. Prüfe deine Wallet und dein Passwort.",
+    "view": "Zahlungen ansehen",
+    "included": "Im Block enthalten · Finalität ungeprüft",
+    "reverted": "Zurückgesetzt",
+    "checkId": "Prüfe diese Transaktions-ID auf NEVM, bevor du erneut sendest.",
+    "funding": "Der Betrag und die Netzwerkgebühr werden von deinem NEVM-Frame-Konto abgebucht. Es hat eine eigene Adresse und ein eigenes Guthaben.",
+    "address": "Empfängeradresse (0x…)",
+    "amount": "Betrag in {{symbol}}",
+    "review": "Zahlung prüfen",
+    "send": "{{symbol}} vom Frame-Konto senden",
+    "uncertain": "Übermittlungsstatus unbekannt",
+    "submitted": "Transaktion übermittelt",
+    "interrupted": "Übermittlungsstatus unbekannt. Prüfe dein NEVM-Frame-Konto, bevor du es erneut versuchst.",
+    "reviewError": "Die Zahlungsprüfung konnte nicht geöffnet werden. Prüfe dein Passwort, das Netzwerk und dein Frame-Guthaben.",
+    "invalid": "Gib eine NEVM-Adresse ungleich der Nulladresse und einen positiven Betrag in {{symbol}} mit höchstens 18 Nachkommastellen ein.",
+    "unsent": "Zahlung nicht übermittelt. Prüfe dein Konto und starte die Zahlungsprüfung erneut."
+  },
   "privatePayment": {
     "preview": "Vorschau des privaten Knotens",
     "enrollment": "Bisherige Registrierungsadresse",

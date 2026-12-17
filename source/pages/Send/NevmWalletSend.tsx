@@ -56,8 +56,8 @@ export default function NevmWalletSend({
     setBusy(false);
     setError(
       confirming.current
-        ? 'Submission status unknown. Check your NEVM Frame account before retrying.'
-        : 'Could not open the review. Check your password, network and Frame balance.'
+        ? t('nevmPayment.interrupted')
+        : t('nevmPayment.reviewError')
     );
   }
   useLayoutEffect(() => {
@@ -82,7 +82,7 @@ export default function NevmWalletSend({
     if (disabled || live.current || !password || document.hidden) return;
     setPassword('');
     const problem = !isNevmPayment({ recipient, amount })
-      ? `Enter a nonzero NEVM address and a positive ${symbol} amount with up to 18 decimals.`
+      ? t('nevmPayment.invalid', { symbol })
       : issue(recipient);
     if (problem) return setError(problem);
     setError('');
@@ -107,9 +107,7 @@ export default function NevmWalletSend({
   function unsent() {
     close();
     setBusy(false);
-    setError(
-      'Payment not submitted. Check your account and start a fresh review.'
-    );
+    setError(t('nevmPayment.unsent'));
   }
   async function confirm() {
     const port = live.current;
@@ -152,16 +150,12 @@ export default function NevmWalletSend({
     <section className="mx-auto flex w-full max-w-md flex-col gap-4 text-left text-sm text-content-primary">
       <h2 className="text-lg font-medium">
         {uncertain
-          ? 'Submission status unknown'
+          ? t('nevmPayment.uncertain')
           : hash
-          ? 'Transaction submitted'
-          : view?.title || `Send ${symbol} from Frame`}
+          ? t('nevmPayment.submitted')
+          : view?.title || t('nevmPayment.send', { symbol })}
       </h2>
-      {uncertain && (
-        <p role="alert">
-          Check this transaction ID on NEVM before sending again.
-        </p>
-      )}
+      {uncertain && <p role="alert">{t('nevmPayment.checkId')}</p>}
       {hash ? (
         <>
           <p role="status" className="break-all" dir="ltr">
@@ -174,7 +168,7 @@ export default function NevmWalletSend({
               target="_blank"
               rel="noopener noreferrer"
             >
-              View transaction on NEVM explorer
+              {t('nevmPayment.explorer')}
             </a>
           )}
         </>
@@ -214,12 +208,9 @@ export default function NevmWalletSend({
           className="flex flex-col gap-4"
           onSubmit={review}
         >
-          <p>
-            Your NEVM Frame account pays the amount and network fee. It has its
-            own address and balance.
-          </p>
+          <p>{t('nevmPayment.funding')}</p>
           <label>
-            Recipient address (0x…)
+            {t('nevmPayment.address')}
             <input
               className={field}
               dir="ltr"
@@ -230,7 +221,7 @@ export default function NevmWalletSend({
             />
           </label>
           <label>
-            Amount in {symbol}
+            {t('nevmPayment.amount', { symbol })}
             <input
               className={field}
               dir="ltr"
@@ -254,7 +245,7 @@ export default function NevmWalletSend({
             />
           </label>
           <Button type="submit" loading={busy} disabled={disabled || !password}>
-            Review payment
+            {t('nevmPayment.review')}
           </Button>
         </form>
       )}
@@ -268,7 +259,7 @@ export default function NevmWalletSend({
             setHistory(true);
           }}
         >
-          Recent Frame payments
+          {t('nevmPayment.history')}
         </Button>
       )}
       {error && (
