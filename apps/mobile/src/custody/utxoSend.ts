@@ -79,6 +79,7 @@ export type NativeUtxoReplacement = Readonly<{ txid: string; mode: UtxoReplaceme
 
 export type NativeUtxoReview = Readonly<{
   signsP2MRInputs?: true;
+  mayUseCompactSignature?: true;
   transactionOptions: UtxoTransactionOptions;
   assetDisplay?: NativeUtxoAsset;
   feeSatoshis: string;
@@ -260,6 +261,7 @@ export function createNativeUtxoSend(
   };
   return Object.freeze({
     cancel,
+    ...(compact && { supportsCompactPayment: true as const }),
     isReviewCurrent(view: NativeUtxoReview): boolean {
       if (!review || review.view !== view) return false;
       try { session.assertCurrent(); } catch { return false; }
@@ -507,19 +509,29 @@ export function createNativeUtxoSend(
           check();
           await assertUnprotected(binding.review.outpoints,check);
           assertUtxoBuilderFee(result.fee, binding.review.feeSatoshis);
+          const transactionOptions = reviewUtxoTransactionOptions(binding.rbf, amount.kind === 'spt', rbf);
+          const selected = new Set(binding.review.outpoints);
+          if (authorization.paymentWatch)
+            for (const output of read.paymentSuccessors()) await authorization.paymentWatch.remember(output,check);
+          const successorInputs = read.paymentSuccessors().filter(output => selected.has(output.txid + ':' + output.vout));
+          // Only the original change outpoint can use a shorter signature. Reservation happens after approval.
+          const candidates = successorInputs.filter(output => !output.origin);
+          const mayUseCompactSignature = compact && amount.kind === 'native' && binding.signsP2MRInputs &&
+            candidates.length > 0;
+          if (mayUseCompactSignature) {
+            await binding.assertCompactFee(candidates, async () => compact);
+            check();
+          }
           const view = Object.freeze({
             ...(binding.signsP2MRInputs && { signsP2MRInputs: true as const }),
-            transactionOptions: reviewUtxoTransactionOptions(binding.rbf, amount.kind === 'spt', rbf),
+            ...(mayUseCompactSignature && { mayUseCompactSignature: true as const }),
+            transactionOptions,
             feeSatoshis: binding.review.feeSatoshis,
             outputs: binding.review.outputs,
             ...(amount.kind === 'spt' ? { assetDisplay: amount.asset } : {}),
           });
-          const selected = new Set(binding.review.outpoints);
-          if (authorization.paymentWatch)
-            for (const output of read.paymentSuccessors()) await authorization.paymentWatch.remember(output,check);
           review = { expires, binding, view, successor, usesP2MRPayment: binding.usesP2MRPayment,
-            paymentWatchPages: read.paymentWatchPages(),
-            successorInputs: read.paymentSuccessors().filter(output => selected.has(output.txid + ':' + output.vout)) };
+            paymentWatchPages: read.paymentWatchPages(), successorInputs };
           return view;
         } catch (error) {
           check();

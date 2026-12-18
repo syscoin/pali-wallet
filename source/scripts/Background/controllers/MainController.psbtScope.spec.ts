@@ -1,5 +1,3 @@
-import * as compactDatabase from '../../../wallet/utxoCompactSuccessorDb';
-import { executeSentryCryptoJob } from '../../../wallet/sentryCryptoExecution';
 jest.unmock('syscoinjs-lib');
 
 jest.mock('..', () => ({ getController: jest.fn() }));
@@ -55,6 +53,8 @@ import { utils as syscoinUtils } from 'syscoinjs-lib';
 import { UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED } from '../../../shared/utxoSendErrors';
 import { bindRegtestShrincsPayment } from '../../../wallet/p2mrPaymentSigner';
 import { signP2MRPaymentInWorker } from '../../../wallet/p2mrPaymentWasm';
+import { executeSentryCryptoJob } from '../../../wallet/sentryCryptoExecution';
+import * as compactDatabase from '../../../wallet/utxoCompactSuccessorDb';
 import * as utxoReplacement from '../../../wallet/utxoReplacement';
 import {
   UtxoSignedRecords,
@@ -1509,14 +1509,27 @@ describe('PSBT approval context', () => {
         payment: 'testnet' as const,
       },
     ].flatMap((registration) => [
+      ...(registration.chainId === 57
+        ? [
+            {
+              ...registration,
+              highRate: 0.000011,
+              replacement: undefined,
+              scenario:
+                'rejects a high-rate quote only for locally available compact change',
+            },
+          ]
+        : []),
       {
         ...registration,
+        highRate: undefined,
         replacement: undefined,
         scenario:
           'restores a mnemonic and spends confirmed change once through ordinary extension Send',
       },
       {
         ...registration,
+        highRate: undefined,
         replacement:
           registration.chainId === 57
             ? ('speed-up' as const)
@@ -1529,7 +1542,17 @@ describe('PSBT approval context', () => {
     ])
   )(
     '$scenario on $currency',
-    async ({ chainId, slip44, currency, chain, payment, replacement }) => {
+    async ({
+      chainId,
+      slip44,
+      currency,
+      chain,
+      payment,
+      replacement,
+      highRate,
+    }) => {
+      // Fund the high-rate case enough to isolate the fee guard from selection.
+      const fundingSats = highRate ? 15_000_000 : 150_000;
       selectUtxoNetwork(chainId, slip44, currency);
       state.vault.activeNetwork.utxoBackendChain = chain;
       const actualPsbtUtils = jest.requireActual(
@@ -1664,7 +1687,7 @@ describe('PSBT approval context', () => {
                   vout: 0,
                   address: page!.receive[0]!.address,
                   path: 'p2mr/0/0',
-                  value: '150000',
+                  value: String(fundingSats),
                   confirmations: 2,
                   height: 98,
                 },
@@ -1819,17 +1842,17 @@ describe('PSBT approval context', () => {
         prior.addInput(Buffer.alloc(32, 20), 0);
         prior.addOutput(
           bitcoin.address.toOutputScript(account.address, bitcoinNetwork),
-          BigInt(150000)
+          BigInt(fundingSats)
         );
         const recipient = bitcoin.payments.p2wpkh({
           hash: Buffer.alloc(20, 42),
           network: bitcoinNetwork,
         }).address!;
-        const quote = (amount: string) =>
+        const quote = (amount: string, feeRate = 0.00000001) =>
           wallet.getEstimateSysTransactionFee({
             amount,
             receivingAddress: recipient,
-            feeRate: 0.00000001,
+            feeRate,
           });
         const send = (review: Awaited<ReturnType<typeof quote>>) =>
           wallet.signSendAndSaveTransaction({
@@ -1839,6 +1862,7 @@ describe('PSBT approval context', () => {
           });
 
         const first = await quote('0.0006');
+        expect(first.mayUseCompactSignature).toBeUndefined();
         await send(first);
         const firstTx = submitted[0]!;
         if (replacement) {
@@ -1949,7 +1973,7 @@ describe('PSBT approval context', () => {
         expect(firstTx.outs).toHaveLength(3);
         expect(firstTx.outs[2]!.value).toBe(BigInt(0));
         expect(
-          BigInt(150000) - firstTx.outs[0]!.value - firstTx.outs[1]!.value
+          BigInt(fundingSats) - firstTx.outs[0]!.value - firstTx.outs[1]!.value
         ).toBe(BigInt(first.utxoFeeReview.feeSatoshis));
 
         // An independent restore finds the same coins from chain history. It has no local grant.
@@ -1970,7 +1994,7 @@ describe('PSBT approval context', () => {
           paymentWatchPages: [nextPage.descriptor],
         };
         usePaymentRecords();
-        const otherDevice = await quote('0.0003');
+        const otherDevice = await quote('0.0003', highRate);
         await send(otherDevice);
         expect(submitted[1]!.ins[0]!.index).toBe(1);
         expect(
@@ -1987,12 +2011,40 @@ describe('PSBT approval context', () => {
         state.vault.accounts.HDAccount[0] = savedAccount;
         expect((await ring.unlock('synthetic password')).canLogin).toBe(true);
         usePaymentRecords();
-        await send(await quote('0.0003'));
+        if (highRate) {
+          const before = new Map(grants);
+          const priorPosts = posts.length;
+          await expect(quote('0.0003', highRate)).rejects.toMatchObject({
+            code: 'UTXO_FEE_RATE_EXCEEDED',
+          });
+          expect(grants).toEqual(before);
+          expect(posts).toHaveLength(priorPosts);
+          expect(submitted).toHaveLength(2);
+        }
+        const localReview = await quote('0.0003');
+        expect(localReview.mayUseCompactSignature).toBe(true);
+        await send(localReview);
         const compact = submitted[2]!;
         expect(compact.ins[0]!.witness[0]).toHaveLength(548);
         expect(
           Buffer.from(compact.ins[0]!.hash).reverse().toString('hex')
         ).toBe(firstTx.getId());
+        // Both devices spend the same change output. Only the original
+        // installation can use the shorter signature after approval.
+        const restoredSpend = submitted[1]!;
+        expect(otherDevice.mayUseCompactSignature).toBe(true);
+        expect(compact.virtualSize()).toBeLessThan(restoredSpend.virtualSize());
+        for (const [spend, review] of [
+          [restoredSpend, otherDevice],
+          [compact, localReview],
+        ] as const) {
+          const fee = spend.outs.reduce(
+            (remaining, output) => remaining - output.value,
+            firstTx.outs[1]!.value
+          );
+          expect(fee).toBe(BigInt(review.utxoFeeReview.feeSatoshis));
+        }
+        if (highRate) return;
         confirmed.push(compact);
 
         // Interrupt an attempt on the next confirmed change after signing but before POST.
@@ -2059,6 +2111,7 @@ describe('PSBT approval context', () => {
           return action;
         });
         const refundReview = await quote('0.0003');
+        expect(refundReview.mayUseCompactSignature).toBeUndefined();
         expect(state.vault.accounts.HDAccount[0].paymentWatchPages).toContain(
           nextPage.descriptor
         );

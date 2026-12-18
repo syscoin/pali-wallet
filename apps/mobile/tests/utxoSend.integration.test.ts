@@ -1782,7 +1782,9 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   assert.notEqual(next,address);
   const send=await runtime.openUtxoSend!(check);
   const recipient=bitcoin.payments.p2wpkh({hash:Buffer.alloc(20,7),network:network.addressNetwork}).address!;
+  assert.equal(send.supportsCompactPayment, true);
   const review=await send.prepare({amount:'0.0015',recipient});
+  assert.equal(review.mayUseCompactSignature, undefined);
   assert.equal(review.outputs[0]?.address,recipient);
   assert(!page.change.some(c=>c.address===review.outputs[1]?.address));
   const result=await send.confirm(review,{method:'device'});
@@ -1820,6 +1822,7 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   assert.equal(credentialPort.secretReads,reads);
   const spend = await runtime.openUtxoSend!(check);
   const payment = await spend.prepare({amount:'0.0002',recipient,rbf:networkId === 'syscoin'});
+  assert.equal(payment.mayUseCompactSignature, true);
   if (networkId === 'utxo:5700') {
     canonicalHash = 'a'.repeat(64);
     interruptAfterSign = true;
@@ -1834,6 +1837,8 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   assert.equal(signed!.ins[0]!.witness[0]!.length,networkId === 'syscoin' ? 548 : 5777);
   if (networkId === 'syscoin') {
     const compactOriginal = signed!;
+    const totalOutputs = compactOriginal.outs.reduce((sum: bigint, output: { value: bigint }) => sum + output.value, 0n);
+    assert.equal(change.outs[1]!.value - totalOutputs, BigInt(payment.feeSatoshis));
     const speedUp = {txid:compactOriginal.getId(),mode:'speed-up' as const};
     await owner.dispose(); owner=open(); await owner.initialize(); await owner.unlock();
     const replace = await runtime.openUtxoSend!(check);
@@ -1852,28 +1857,31 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
     assert.notDeepEqual(signed!.outs[1]!.script,compactOriginal.outs[1]!.script);
     refund = new bitcoin.Transaction();
     refund.addInput(Buffer.alloc(32, 91), 7);
-    refund.addOutput(change.outs[1]!.script, 80000n);
+    const refundValue = 15_000_000n;
+    refund.addOutput(change.outs[1]!.script, refundValue);
     await owner.dispose();
     file = join(directory, 'refund-recovery.sqlite');
     owner = open(); await owner.initialize(); await owner.importPhrase(phrase);
     await owner.selectNetwork(network.id, owner.getSnapshot().revision, owner.getCatalogue()!.revision, check);
     await activate();
-    assert.equal((await runtime.readUtxoBalance!(network.id, address, signal)).confirmedUnits, '80000');
+    assert.equal((await runtime.readUtxoBalance!(network.id, address, signal)).confirmedUnits, String(refundValue));
     const recovered = await runtime.openUtxoSend!(check);
     const refundReview = await recovered.prepare({amount:'0.0003', recipient, rbf:true});
+    assert.equal(refundReview.mayUseCompactSignature, undefined);
     await recovered.confirm(refundReview, {method:'device'});
     assert.equal(signed!.ins.length, 1);
     assert.equal(Buffer.from(signed!.ins[0]!.hash).reverse().toString('hex'), refund.getId());
     assert.equal(signed!.ins[0]!.index, 0);
     assert.equal(signed!.ins[0]!.witness[0]!.length, 5777);
     assert.equal(signed!.outs[0]!.value, 30000n);
-    assert.equal(80000n - signed!.outs[0]!.value - signed!.outs[1]!.value, BigInt(refundReview.feeSatoshis));
+    assert.equal(refundValue - signed!.outs[0]!.value - signed!.outs[1]!.value, BigInt(refundReview.feeSatoshis));
     const first = signed!;
     assert.deepEqual(await recovered.availableReplacements(first.getId(), check), ['speed-up','cancel']);
     for (const mode of ['speed-up', 'cancel'] as const) {
       const parent = signed!;
       const fresh = await recovered.prepareReplacement({txid:parent.getId(), mode}, {kind:'automatic'});
       assert.equal(fresh.signsP2MRInputs,true);
+      assert.equal(fresh.mayUseCompactSignature, undefined);
       assert.equal(fresh.outputs.length,mode === 'cancel' ? 1 : 2);
       if (mode === 'speed-up') assert.deepEqual(fresh.outputs[0], refundReview.outputs[0]);
       const index = mode === 'cancel' ? 0 : 1;
@@ -1887,7 +1895,7 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
       assert.equal(signed!.ins[0]!.index,0);
       assert.equal(Buffer.from(signed!.outs.at(-1)!.script).subarray(2,6).toString(),'PSR1');
       assert.equal(Buffer.from(signed!.outs.at(-1)!.script).readUInt32LE(6),index);
-      assert.equal(80000n - signed!.outs.reduce((sum: bigint,item: {value:bigint})=>sum+item.value,0n), BigInt(fresh.feeSatoshis));
+      assert.equal(refundValue - signed!.outs.reduce((sum: bigint,item: {value:bigint})=>sum+item.value,0n), BigInt(fresh.feeSatoshis));
     }
     // A confirmed cancellation returns all remaining funds to its fresh vout 0.
     change = signed!; signed = undefined; refund = undefined; previous = undefined;
@@ -1895,6 +1903,11 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
     changeAddress = bitcoin.address.fromOutputScript(change.outs[0]!.script,network.addressNetwork);
     await owner.dispose(); owner=open(); await owner.initialize(); await owner.unlock();
     const afterCancel = await runtime.openUtxoSend!(check);
+    // A full-size quote at 1,100 sat/vB would exceed 5,000 sat/vB after compact signing.
+    await assert.rejects(afterCancel.prepare({
+      amount: '0.0002', recipient, feeChoice: { kind: 'custom', satPerVbyte: '1100' },
+    }), { code: 'UTXO_FEE_RATE_EXCEEDED' });
+    assert.equal(signed, undefined);
     const next = await afterCancel.prepare({amount:'0.0002',recipient});
     await afterCancel.confirm(next,{method:'device'});
     assert.equal(Buffer.from(signed!.ins[0]!.hash).reverse().toString('hex'),change.getId());

@@ -111,6 +111,7 @@ interface ISyscoinTransactionDetailsProps {
   onReviewStateChange?: (reviewError: string | null) => void;
   psbt?: string;
   reviewOnly?: boolean;
+  showRequestedRate?: boolean;
   showTechnicalDetails?: boolean;
   showTransactionOptions?: boolean;
   transaction?: any;
@@ -244,6 +245,7 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
   psbt,
   transaction,
   reviewOnly = false,
+  showRequestedRate = false,
   showTechnicalDetails = true,
   showTransactionOptions = false,
   onReviewStateChange,
@@ -495,7 +497,9 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
           {transaction.feeRate && (
             <div className="flex justify-between items-center">
               <Typography.Text className="text-brand-gray200 text-xs">
-                {t('transactions.feeRateLabel')}
+                {showRequestedRate
+                  ? t('send.requestedFeeRate')
+                  : t('transactions.feeRateLabel')}
               </Typography.Text>
               <Typography.Text className="text-white text-xs">
                 {transaction.feeRate.toFixed(8)}{' '}
@@ -1236,6 +1240,8 @@ export const SyscoinTransactionDetailsFromPSBT = React.memo(
     prevProps.psbt === nextProps.psbt &&
     prevProps.transaction?.psbt === nextProps.transaction?.psbt &&
     prevProps.reviewOnly === nextProps.reviewOnly &&
+    prevProps.showRequestedRate === nextProps.showRequestedRate &&
+    prevProps.transaction?.feeRate === nextProps.transaction?.feeRate &&
     prevProps.showTechnicalDetails === nextProps.showTechnicalDetails &&
     prevProps.showTransactionOptions === nextProps.showTransactionOptions &&
     prevProps.onReviewStateChange === nextProps.onReviewStateChange

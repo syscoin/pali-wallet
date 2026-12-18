@@ -1,8 +1,10 @@
 const { performance } = require('node:perf_hooks');
 const { isAmbiguousCommandFailure } = require('./command-runner.cjs');
 
-const READINESS_DEADLINE_MS = 30000;
-const PROBE_TIMEOUT_MS = 10000;
+const DEFAULT_READINESS = { deadlineMs: 30000, probeMs: 10000 };
+// CoreSimulator on a prebooted CI host can stall on inventory after install.
+// Bound that wait independently of the app launch and qualification deadlines.
+const HOSTED_IMPORT_READINESS = { deadlineMs: 90000, probeMs: 45000 };
 const SERVICE_LIMIT = 65536;
 const RUNTIME = /^com\.apple\.CoreSimulator\.SimRuntime\.iOS-\d+-\d+(?:-\d+)?$/;
 const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -29,7 +31,8 @@ async function prepareIosSimulator(run, device, runtime, record, options = {}) {
   assertOwnedIosDevice(device, runtime);
   const inventoryArgs = ['simctl', 'list', 'devices', '-j'];
   const serviceArgs = ['simctl', 'spawn', device, 'launchctl', 'list'];
-  const started = now(), deadline = started + READINESS_DEADLINE_MS;
+  const { deadlineMs, probeMs } = options.hostedImport === true ? HOSTED_IMPORT_READINESS : DEFAULT_READINESS;
+  const started = now(), deadline = started + deadlineMs;
   let status = 'failed', stage = 'inventory', probes = 0, deviceState = null, springboardPidPresent = false;
   let probeTimeout;
   const rememberTimeout = (error, args) => {
@@ -38,13 +41,13 @@ async function prepareIosSimulator(run, device, runtime, record, options = {}) {
   };
   const remaining = () => {
     const value = Math.floor(deadline - now());
-    if (!Number.isFinite(value) || value <= 0 || value > READINESS_DEADLINE_MS)
+    if (!Number.isFinite(value) || value <= 0 || value > deadlineMs)
       throw probeTimeout ?? Error('iOS simulator readiness deadline exceeded');
     return value;
   };
   try {
     while (true) {
-      const inventoryTimeout = Math.min(PROBE_TIMEOUT_MS, remaining());
+      const inventoryTimeout = Math.min(probeMs, remaining());
       stage = 'inventory'; probes++;
       let raw;
       try { raw = run('xcrun', inventoryArgs, false, inventoryTimeout); }
@@ -68,7 +71,7 @@ async function prepareIosSimulator(run, device, runtime, record, options = {}) {
       if (deviceState === 'unknown') throw Error('Invalid iOS simulator state');
       if (deviceState === 'Booted') {
         stage = 'springboard';
-        const timeout = Math.min(PROBE_TIMEOUT_MS, remaining());
+        const timeout = Math.min(probeMs, remaining());
         try {
           const services = inspectIosServices(run('xcrun', serviceArgs, false, timeout));
           probeTimeout = undefined;
@@ -86,8 +89,8 @@ async function prepareIosSimulator(run, device, runtime, record, options = {}) {
     const observedElapsedMs = now() - started;
     const elapsedMs = Math.max(0, Math.min(600000, observedElapsedMs));
     const evidence = Object.freeze({ version: 1, status, stage, device, runtime, deviceState,
-      springboardPidPresent, probes, elapsedMs, deadlineMs: READINESS_DEADLINE_MS,
-      deadlineExceeded: observedElapsedMs >= READINESS_DEADLINE_MS, elapsedTruncated: observedElapsedMs > 600000 });
+      springboardPidPresent, probes, elapsedMs, deadlineMs,
+      deadlineExceeded: observedElapsedMs >= deadlineMs, elapsedTruncated: observedElapsedMs > 600000 });
     if (status === 'ready') record(evidence);
     else { try { record(evidence); } catch { /* Preserve the original readiness failure. */ } }
   }

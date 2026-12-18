@@ -3980,33 +3980,49 @@ class MainController {
           )
             throw utxoQuoteFeeChanged();
         }
+        const binding = createUtxoTransactionBinding(
+          psbt,
+          summary.feeSatoshis,
+          read.assertCurrent
+        );
         const utxoFeeReview = await this.attestUtxoWalletReview(
           signing.walletReviewScope,
-          createUtxoTransactionBinding(
-            psbt,
-            summary.feeSatoshis,
-            read.assertCurrent
-          ).review,
+          binding.review,
           envelope
         );
         signing.assertWalletReviewCurrent();
+        let mayUseCompactSignature = false;
         if (capture) {
           const successor = capture.forTransaction(
             syscoinjs.utils.bitcoinjs.Transaction.fromBuffer(
               psbt.data.globalMap.unsignedTx.toBuffer()
             )
           );
-          const outpoints = new Set(utxoInputOutpoints(psbt.txInputs));
+          const outpoints = new Set(binding.outpoints);
           const inputs = read
             .paymentSuccessors()
             .filter((entry) => outpoints.has(entry.txid + ':' + entry.vout));
+          // A payment to a reused address has an origin but no compact grant.
+          const candidates = inputs.filter((input) => !input.origin);
+          mayUseCompactSignature = candidates.length > 0;
+          if (mayUseCompactSignature) {
+            await binding.assertCompactFee(candidates, () =>
+              compactSendJournal(read.assertCurrent)
+            );
+            signing.assertWalletReviewCurrent();
+          }
           if (inputs.length || successor) {
             const reviews = (this.compactPaymentReviews ??= new Map());
             reviews.set(utxoFeeReview.approvalTag, { inputs, successor });
             if (reviews.size > 64) reviews.delete(reviews.keys().next().value!);
           }
         }
-        return { ...result, psbt: envelope, utxoFeeReview };
+        return {
+          ...result,
+          psbt: envelope,
+          utxoFeeReview,
+          ...(mayUseCompactSignature && { mayUseCompactSignature }),
+        };
       });
     });
   }

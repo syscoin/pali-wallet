@@ -58,12 +58,16 @@ export const Fee = ({
   form,
   onFeeChange,
   onRawFeeChange,
+  hideFiatEstimate = false,
+  showRequestedRate = false,
 }: {
   disabled: boolean;
   form: any;
+  hideFiatEstimate?: boolean;
   onFeeChange?: (newFee: number) => void;
   onRawFeeChange?: (value: string) => void;
   recommend?: number;
+  showRequestedRate?: boolean;
 }) => {
   const { t } = useTranslation();
   const { getFiatAmount, isFiatAvailable } = usePrice();
@@ -142,9 +146,10 @@ export const Fee = ({
 
   const getPlaceholder = () => {
     if (isBitcoinBased) {
-      return t('components.feeRateLabel', {
-        currency: activeNetwork.currency.toUpperCase(),
-      });
+      const unit = activeNetwork.currency.toUpperCase();
+      return showRequestedRate
+        ? `${t('send.requestedFeeRate')} (${unit}/vbyte)`
+        : t('components.feeRateLabel', { currency: unit });
     }
     return t('components.gasPriceLabel');
   };
@@ -159,7 +164,13 @@ export const Fee = ({
   };
 
   const getEstimatedFiatCost = (feeRate: number) => {
-    if (!isFiatAvailable || !isBitcoinBased || !feeRate || feeRate <= 0)
+    if (
+      hideFiatEstimate ||
+      !isFiatAvailable ||
+      !isBitcoinBased ||
+      !feeRate ||
+      feeRate <= 0
+    )
       return null;
 
     // Use typical transaction size (300 bytes) for estimate

@@ -96,6 +96,7 @@ function describe(error: unknown): string {
     return t('mobile.sendAssetViews.utxo.thisReviewIsNoLongerAvailableOpenANewReview');
   if (code === 'UTXO_OPTIONS_CHANGED') return t('mobile.sendAssetViews.utxo.transactionOptionsChangedReviewANewQuote');
   if (error && typeof error === 'object' && 'code' in error) {
+    if (error.code === 'UTXO_FEE_RATE_EXCEEDED') return t('send.utxoEffectiveFeeTooHigh');
     if (error.code === 'PAYMENT_HISTORY_PENDING') return t('send.paymentHistoryPending');
     if (error.code === 'UTXO_NETWORK_CATCHING_UP') return t('send.networkCatchingUp');
     if (error.code === 'UTXO_SIGNED_OUTPOINT_PENDING')
@@ -548,6 +549,7 @@ export function NativeUtxoSendScreen({
                 <Text testID="native-utxo-fee">
                   {units(review.feeSatoshis)}
                 </Text>
+                {review.mayUseCompactSignature && <Text style={styles.muted}>{t('send.p2mrFeeBudget')}</Text>}
                 <Text style={styles.muted}>{t('mobile.sendAssetViews.utxo.replacebyfee')}</Text>
                 <Text>{review.transactionOptions.rbf ? t('components.enabled') : t('components.disabled')}</Text>
                 {review.transactionOptions.zdag !== undefined && <>
@@ -664,6 +666,7 @@ export function NativeUtxoSendScreen({
       {review?.signsP2MRInputs && phase === 'confirming' && !leavePrompt &&
         <NativeP2MRSigningProgress onBack={close} />}
       {feeOpen && send && <NetworkFeeSheet key={`${network.id}:${accountLabel}`} mode="utxo" choice={feeChoice}
+        requestedFeeRate={!!send.supportsCompactPayment && !asset && !replacement}
         load={signal => send.feeRecommendations(signal)} onClose={() => { if (screenActive.current) setFeeDialog(null); }}
         onApply={choice => {
           if (!screenActive.current || currentNetwork.current.network !== network || currentNetwork.current.open !== open) return;

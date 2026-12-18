@@ -8,7 +8,7 @@ import { languageMessages } from './localizationFixture.ts';
 import { screenElements, screenFixture } from './screenFixture.ts';
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
-async function fixture(language = 'en', unavailable = false, options: { mode?: 'evm' | 'utxo'; choice?: fees.EvmFeeChoice | fees.UtxoFeeChoice; load?(signal: AbortSignal): Promise<fees.EvmFeeRates | number> } = {}) {
+async function fixture(language = 'en', unavailable = false, options: { mode?: 'evm' | 'utxo'; requestedFeeRate?: boolean; choice?: fees.EvmFeeChoice | fees.UtxoFeeChoice; load?(signal: AbortSignal): Promise<fees.EvmFeeRates | number> } = {}) {
   const i18n = createInstance(); await i18n.init({ lng: language, resources: { [language]: { translation: languageMessages(language) } }, fallbackLng: false });
   const screen = screenFixture(new URL('../src/screens/NetworkFeeSheet.tsx', import.meta.url), 'NetworkFeeSheet', {
     'react-native': { KeyboardAvoidingView: 'KeyboardAvoidingView', Modal: 'Modal', ScrollView: 'ScrollView', View: 'View', StyleSheet: { create: (value: unknown) => value }, Platform: { OS: 'ios' } },
@@ -26,7 +26,7 @@ async function fixture(language = 'en', unavailable = false, options: { mode?: '
     './IdleActivityBoundary': { IdleTextInput: 'Input' },
   }, { AbortController });
   const selected: unknown[] = []; let request: AbortSignal | undefined;
-  const props = { mode: options.mode ?? 'evm', choice: options.choice ?? fees.AUTOMATIC_FEE,
+  const props = { mode: options.mode ?? 'evm', requestedFeeRate: options.requestedFeeRate, choice: options.choice ?? fees.AUTOMATIC_FEE,
     load: async (signal: AbortSignal) => { request = signal; if (unavailable) throw Error('offline'); if (options.load) return options.load(signal); if (options.mode === 'utxo') return 2e-8; return { type: 2, maxFeePerGas: '2000000000', maxPriorityFeePerGas: '1000000000' }; },
     onApply: (choice: unknown) => selected.push(choice), onClose() {} };
   const render = () => screen.render(props);
@@ -65,11 +65,26 @@ test('closing a fee sheet retires its read and late Apply cannot publish', async
 test('UTXO presets apply to the fractional quote before rounding the displayed sat/vB', async () => {
   const f = await fixture('en', false, { mode: 'utxo', load: async () => 1.1e-8 });
   try {
+    assert.equal(screenElements(f.render()).find(n => n.props.accessibilityRole === 'header')?.children.join(''), 'Network Fee');
     const labels = screenElements(f.render()).filter(node => node.type === 'Text')
       .map(node => node.children.join('')).filter(text => text.endsWith(' sat/vB'));
     assert.deepEqual(labels, ['2 sat/vB', '1 sat/vB', '2 sat/vB', '2 sat/vB']);
     f.press('mobile.feeChoice.custom');
     assert.equal(screenElements(f.render()).find(node => node.type === 'Input')!.props.value, '2');
+  } finally { f.screen.close(); }
+});
+
+test('a compact-capable SYS account labels the requested rate without changing the custom value', async () => {
+  const f = await fixture('fr', false, { mode: 'utxo', requestedFeeRate: true });
+  try {
+    const title = f.i18n.t('send.requestedFeeRate');
+    assert.equal(screenElements(f.render()).find(n => n.props.accessibilityRole === 'header')?.children.join(''), title);
+    f.press('mobile.feeChoice.custom');
+    const input = screenElements(f.render()).find(n => n.type === 'Input')!;
+    assert.equal(input.props.accessibilityLabel, `${title} (sat/vB)`);
+    input.props.onChangeText('7');
+    f.press('mobile.feeChoice.apply');
+    assert.deepEqual(f.selected, [{ kind: 'custom', satPerVbyte: '7' }]);
   } finally { f.screen.close(); }
 });
 

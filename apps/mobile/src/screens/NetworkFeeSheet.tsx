@@ -38,6 +38,7 @@ type Props = Readonly<{ onClose(): void; allowGasLimit?: boolean }> &
       }>
     | Readonly<{
         mode: 'utxo';
+        requestedFeeRate?: boolean;
         choice: UtxoFeeChoice;
         load(signal: AbortSignal): Promise<number>;
         onApply(choice: UtxoFeeChoice): void;
@@ -112,6 +113,7 @@ export function NetworkFeeSheet(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const custom = kind === 'custom';
+  const requestedRate = props.mode === 'utxo' && props.requestedFeeRate;
   const evm = typeof rates === 'object' ? rates : null;
   const priceLabel = (priority: FeePriority) => {
     if (!rates) return '—';
@@ -204,7 +206,7 @@ export function NetworkFeeSheet(props: Props) {
             <View style={s.heading}>
               <Icon name="settings" color={colors.blue} />
               <Text accessibilityRole="header" style={s.title}>
-                {t('send.networkFee')}
+                {t(requestedRate ? 'send.requestedFeeRate' : 'send.networkFee')}
               </Text>
               <IconButton
                 icon="close"
@@ -259,7 +261,9 @@ export function NetworkFeeSheet(props: Props) {
               {custom && (
                 <>
                   {field(
-                    props.mode === 'utxo'
+                    requestedRate
+                      ? `${t('send.requestedFeeRate')} (sat/vB)`
+                      : props.mode === 'utxo'
                       ? t('mobile.feeChoice.satPerVbyte')
                       : evm?.type === 0
                       ? t('mobile.feeChoice.gasPrice')

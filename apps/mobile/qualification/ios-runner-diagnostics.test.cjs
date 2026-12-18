@@ -29,7 +29,7 @@ function fixture({ inventories = [inventory()], services = SPRINGBOARD, probeCos
     invoke: (record = (value) => records.push(value)) => prepareIosSimulator(run, DEVICE, RUNTIME, record, options) };
 }
 
-function commandFixture(spawn) {
+function commandFixture(spawn, hostedImport = false) {
   let time = 0;
   const calls = [], records = [];
   const run = createCommandRunner((command, args, { timeout }) => {
@@ -39,12 +39,40 @@ function commandFixture(spawn) {
     return result;
   });
   return { calls, records, invoke: (record = (value) => records.push(value)) => prepareIosSimulator(run, DEVICE, RUNTIME, record, {
-    now: () => time, sleep: async (ms) => { time += ms; },
+    hostedImport, now: () => time, sleep: async (ms) => { time += ms; },
   }) };
 }
 
 const commandTimeout = (elapsed, message = 'public probe timeout') => ({ elapsed, status: null, signal: 'SIGTERM',
   error: Object.assign(Error(message), { code: 'ETIMEDOUT' }), stdout: SPRINGBOARD });
+
+test('slow hosted import still needs a fresh inventory and live SpringBoard before launch', async () => {
+  const f = commandFixture((args, timeout, count) => {
+    if (count === 1) return { ...commandTimeout(timeout), stdout: inventory() };
+    return args.includes('devices')
+      ? { elapsed: 34600, status: 0, stdout: inventory() }
+      : { elapsed: 2500, status: 0, stdout: SPRINGBOARD };
+  }, true);
+  await f.invoke();
+  assert.deepEqual(f.calls.map(({ args, timeout }) => [args[1], timeout]), [
+    ['list', 45000], ['list', 44500], ['spawn', 9900],
+  ]);
+  assert.deepEqual(f.records, [{ version: 1, status: 'ready', stage: 'ready', device: DEVICE, runtime: RUNTIME,
+    deviceState: 'Booted', springboardPidPresent: true, probes: 2, elapsedMs: 82600, deadlineMs: 90000,
+    deadlineExceeded: false, elapsedTruncated: false }]);
+});
+
+test('a stalled hosted import inventory cannot extend the deadline or skip ownership', async () => {
+  const f = commandFixture((_args, timeout) => commandTimeout(timeout), true);
+  await assert.rejects(f.invoke(), (error) => describeQualificationFailure(error).errorCode === 'ETIMEDOUT');
+  assert.deepEqual(f.calls.map(({ args, timeout }) => [args[1], timeout]), [['list', 45000], ['list', 44500]]);
+  assert.equal(f.records[0].stage, 'inventory');
+  assert.equal(f.records[0].deadlineExceeded, true);
+  assert.equal(f.records[0].elapsedMs, 90000);
+  const wrong = commandFixture(() => ({ status: 0, stdout: inventory({ isAvailable: false }) }), true);
+  await assert.rejects(wrong.invoke(), /unavailable or has a different runtime/);
+  assert.equal(wrong.calls.length, 1);
+});
 
 test('a typed SpringBoard probe timeout can recover only after fresh owned readiness evidence', async () => {
   const f = commandFixture((args, timeout, count) => args.includes('devices')

@@ -317,8 +317,10 @@ probe to 10 seconds. One exact `adb root` closed-transport error may proceed to
 reconnection, but app installation requires an explicit UID 0 readback. The
 original root error is retained in `android-root-readiness.json`; nonroot,
 nontransient errors and failed reconnection stop the run. No app action is retried.
-Before each iOS app launch, a separate 30-second readiness deadline requires the
-exact newly created simulator UUID to be available under the selected runtime,
+Before each iOS app launch, readiness probes share one 30-second deadline
+with up to 10 seconds per probe. Only the prebooted GitHub-hosted import
+simulator allows up to 45 seconds per probe within 90 seconds total.
+Both profiles require the exact newly created simulator UUID to be available under the selected runtime,
 Booted, and running SpringBoard. Missing, ambiguous or malformed inventory,
 truncated service inventory, or an already-running qualification app stops the
 run. Only readiness probes repeat; the app launch does not.

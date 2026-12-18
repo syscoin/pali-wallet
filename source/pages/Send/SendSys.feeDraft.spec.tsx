@@ -51,11 +51,11 @@ jest.mock('hooks/index', () => ({
     alert: mockAlert,
     navigate: jest.requireActual('react-router-dom').useNavigate(),
   }),
-  usePrice: () => ({ isFiatAvailable: false, getFiatAmount: () => '' }),
+  usePrice: () => ({ isFiatAvailable: true, getFiatAmount: () => '0.25 USD' }),
 }));
 jest.mock('state/vault/selectors', () => ({
   selectActiveAccountWithAssets: (state: any) => ({
-    account: state.vault.accounts.HDAccount[0],
+    account: state.vault.accounts[state.vault.activeAccount.type][0],
     assets: { syscoin: [] },
   }),
 }));
@@ -222,6 +222,42 @@ const Layout = () => {
     </>
   );
 };
+
+it.each(['legacy', 'HDAccount', 'Imported'])(
+  'shows the fee input with the right unit and estimate for %s',
+  async (account) => {
+    const { vault } = mockState;
+    if (account !== 'legacy') {
+      const address =
+        'sys1zj3laaeuk6q0wh34kk7c5tkm06fhx528zf393m60a6lsk4yr5wajq58zr63';
+      vault.activeAccount.type = account;
+      vault.accounts[account] = {
+        0: {
+          ...vault.accounts.HDAccount[0],
+          address,
+          xpub: account === 'Imported' ? address : 'p2mrw1:test',
+          paymentProfile: account === 'Imported' ? undefined : 'p2mr-hd-v1',
+        },
+      };
+    }
+    render(
+      <MemoryRouter initialEntries={['/send/sys']}>
+        <Layout />
+      </MemoryRouter>
+    );
+    const name =
+      account === 'HDAccount'
+        ? 'send.requestedFeeRate (SYS/vbyte)'
+        : 'components.feeRateLabel';
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('spinbutton', { name }) as HTMLInputElement).value
+      ).toBe('0.00000001')
+    );
+    if (account === 'legacy') expect(screen.getByText(/0.25 USD/)).toBeTruthy();
+    else expect(screen.queryByText(/0.25 USD/)).toBeNull();
+  }
+);
 
 it.each(['0.00000025', '0.0000000125390625', '', '-1', '0'])(
   'retains raw fee-only edit %j through Info & Help and Back without preparing a transaction',
