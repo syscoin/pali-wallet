@@ -74,7 +74,7 @@ The [shared-core audit](docs/shared-core-audit.md), [security requirements](SECU
 
 ## Run
 
-Use Node **26.12.1**, as pinned in the repository's `.nvmrc`. The mobile package owns its npm lockfile. The extension uses the root Yarn dependency graph.
+Use Node **26.15.1**, as pinned in the repository's `.nvmrc`. The mobile package owns its npm lockfile. The extension uses the root Yarn dependency graph.
 
 ```sh
 cd apps/mobile

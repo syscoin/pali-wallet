@@ -13,7 +13,7 @@ never be used with real money.
 ## Quick start
 
 ```bash
-# 1. Build the extension (use the security-patched Node 26.12.1 pinned in .nvmrc)
+# 1. Build the extension (use the security-patched Node 26.15.1 pinned in .nvmrc)
 yarn build:chrome
 
 # 2. Run all journeys (headless)

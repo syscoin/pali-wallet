@@ -26,7 +26,7 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.12.1'
+          node-version: '26.15.1'
       - name: Install pinned dependencies
         run: yarn install --frozen-lockfile
       - name: Build numbered Canary for the Web Store
