@@ -143,6 +143,22 @@ for (const chainId of genesis.keys()) {
     }), /fee cap cannot pay/);
     assert.equal(signatures, 0);
 
+    const withoutPrice = { ...input.state };
+    delete withoutPrice.baseFee;
+    for (const baseFee of [undefined, null, '0x3e8', -1n, 1n << 256n]) {
+      assert.throws(() => prepareNativeAccountAction({
+        ...input, state: { ...input.state, baseFee },
+      }, profile.chainId), /current NEVM base fee/);
+    }
+    const stale = prepareNativeAccountAction(input, profile.chainId);
+    await assert.rejects(stale.authorize({
+      approve: () => true,
+      observe: () => withoutPrice,
+      sign: () => { signatures++; return bytes(90, 548); },
+      verify: () => true,
+    }), /current NEVM base fee/);
+    assert.equal(signatures, 0);
+
     const valid = prepareNativeAccountAction({ ...input, fees: { maxFee: cap, tip: NEVM_GUARDIAN_TIP } }, profile.chainId);
     const signed = await valid.authorize({
       approve: () => true, observe: () => input.state,
@@ -227,6 +243,18 @@ for (const chainId of genesis.keys()) {
     const prepared = prepareNativeAccountAction(input, profile.chainId);
     assert.equal(prepared.review.intent.actions[0].operation, action.kind);
     assert.equal(prepared.review.tip, NEVM_GUARDIAN_TIP);
+    // The first signer's quote cannot stand in for the second signer's read.
+    let reads = 0;
+    const signed = [];
+    await assert.rejects(prepared.authorize({
+      approve: () => true,
+      observe: () => ++reads === 1 ? state : { ...state, baseFee: null },
+      sign: () => { signed.push('owner'); return bytes(90, 548); },
+      signApproval: () => { signed.push('approver'); return bytes(91, 548); },
+      verify: () => true,
+      verifyApproval: () => true,
+    }), /current NEVM base fee/);
+    assert.deepEqual(signed, ['owner']);
     for (const changed of [
       { action: { ...action, epoch: 4n } },
       { action: { ...action, deadline: 502n } },

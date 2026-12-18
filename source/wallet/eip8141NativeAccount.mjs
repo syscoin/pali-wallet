@@ -267,7 +267,8 @@ function prepare(options, chainId, preview) {
     limits,
     approvalSignatureBytes,
   } = options;
-  const fees = Object.freeze({ maxFee: options.fees.maxFee, tip: options.fees.tip });
+  const { maxFee, tip } = options.fees;
+  const fees = Object.freeze({ maxFee, tip });
   let action = snapshotAction(options.action);
   const { nonce, rotation, commitment, deployed } = state;
   const guardian = guardianSnapshot(state.guardian);
@@ -522,12 +523,18 @@ function prepare(options, chainId, preview) {
     signatureBytes: entries[0].size,
     signingHash: digest,
   });
-  if (nevmGuardian && restrictedManagement) {
-    const baseFee = typeof state.baseFee === 'bigint' &&
-      state.baseFee > profile.baseFee ? state.baseFee : profile.baseFee;
-    if (fees.maxFee < (baseFee + restrictedTip) * review.maxGas)
+  function checkManagementFee(snapshot) {
+    if (!nevmGuardian || !restrictedManagement) return;
+    // The paired header sets a floor for the quote. It cannot tell us what
+    // the network charges when either signer returns from review.
+    const { baseFee } = snapshot;
+    if (typeof baseFee !== 'bigint' || baseFee < 0n || baseFee >= 1n << 256n)
+      throw new Error('Missing or invalid current NEVM base fee');
+    const price = baseFee > profile.baseFee ? baseFee : profile.baseFee;
+    if (review.maxFee < (price + restrictedTip) * review.maxGas)
       throw new Error('NEVM Guardian fee cap cannot pay the required tip');
   }
+  checkManagementFee(state);
 
   function withWitnesses(witnesses) {
     return {
@@ -551,12 +558,7 @@ function prepare(options, chainId, preview) {
     )
       throw new Error('Native account state changed after review');
     recheckGuardian(review, observed);
-    if (nevmGuardian && restrictedManagement) {
-      const baseFee = typeof observed.baseFee === 'bigint' &&
-        observed.baseFee > profile.baseFee ? observed.baseFee : profile.baseFee;
-      if (review.maxFee < (baseFee + restrictedTip) * review.maxGas)
-        throw new Error('NEVM Guardian fee cap cannot pay the required tip');
-    }
+    checkManagementFee(observed);
   }
   // Capture only reviewed immutable bytes. A retry requires fresh review and
   // signer reservation; a signer failure may have consumed a stateful leaf.
