@@ -400,7 +400,7 @@ function pairFrameRpc(
         guardian.freezeUntil > timestamp + 604800n))
       throw new Error('Invalid Guardian freeze state');
     const recoveryState = guardian && guardian.recovery !== ZeroAddress &&
-      await readRecoveryState(request, at, sender, guardian, timestamp);
+      await readRecoveryState(request, at, sender, guardian, timestamp, chainId);
     const snapshot = {
       paidAsset,
       blockHash: hash,

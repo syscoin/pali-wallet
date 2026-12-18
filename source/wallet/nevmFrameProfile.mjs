@@ -1,6 +1,7 @@
 import { ZeroHash, getAddress, keccak256, toQuantity } from 'ethers';
 
 import { guardianDeployment } from './guardianDeployment.mjs';
+import { nevmGuardianDeployment, NEVM_GUARDIAN_PROFILE } from './nevmGuardianDeployment.mjs';
 
 // These are NEVM execution genesis hashes. The Syscoin UTXO genesis hashes
 // used to derive payment addresses describe a different chain.
@@ -14,6 +15,11 @@ const admitted = new WeakSet();
 // and a matching hash alone cannot activate another signing domain.
 export function isNevmProfile(profile, chainId) {
   return admitted.has(profile) && profile.chainId === chainId;
+}
+
+export function isNevmGuardianProfile(profile, chainId) {
+  return isNevmProfile(profile, chainId) &&
+    profile.accountProfile === NEVM_GUARDIAN_PROFILE;
 }
 
 export function word(value) {
@@ -34,6 +40,14 @@ export function quantity(value) {
 export async function loadNevmProfile(request, pins) {
   if (pins?.enabled !== true || !networks.has(pins.chainId))
     throw new Error('NEVM Frames disabled');
+  const accountProfile = pins.accountProfile;
+  const deployment = accountProfile === undefined
+    ? guardianDeployment
+    : accountProfile === NEVM_GUARDIAN_PROFILE
+    ? nevmGuardianDeployment
+    : null;
+  if (!deployment)
+    throw new Error('Unknown NEVM account profile');
   const chainId = BigInt(pins.chainId);
   const genesisHash = word(pins.genesisHash);
   if (genesisHash !== networks.get(pins.chainId))
@@ -67,7 +81,7 @@ export async function loadNevmProfile(request, pins) {
   )
     throw new Error('NEVM Frame status is stale');
   const { implementation, implementationHash, creationCode, creationCodeHash } =
-    guardianDeployment;
+    deployment;
   const proxyHash = keccak256(
     '0x363d3d373d3d3d363d73' +
       implementation.slice(2) +
@@ -84,6 +98,9 @@ export async function loadNevmProfile(request, pins) {
     proxyHash,
     creationCode,
     creationCodeHash,
+    ...(accountProfile === NEVM_GUARDIAN_PROFILE && {
+      accountProfile,
+    }),
   });
   admitted.add(profile);
   return profile;

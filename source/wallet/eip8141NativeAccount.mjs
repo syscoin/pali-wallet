@@ -30,7 +30,8 @@ import {
 } from './guardianFrame.mjs';
 import { guardianProposal, guardianRecoveryDetails } from './guardianRecoveryState.mjs';
 import { projectNativeFrameIntent } from './nativeFrameIntent.mjs';
-import { isNevmProfile } from './nevmFrameProfile.mjs';
+import { NEVM_GUARDIAN_PROFILE, NEVM_GUARDIAN_TIP } from './nevmGuardianDeployment.mjs';
+import { isNevmGuardianProfile, isNevmProfile } from './nevmFrameProfile.mjs';
 import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
 
 export const NATIVE_ACCOUNT_FACTORY =
@@ -128,15 +129,15 @@ function frame(mode, flags, target, limits, value, data, minState) {
 
 // Only the proposal ID is on the wire. Store its typed preimage with the
 // review so a later receipt can confirm the final keys after a restart.
-function decisionDetails(action, sender) {
+function decisionDetails(action, sender, chainId) {
   if (!action.approve && action.proposal === ZeroHash && action.details == null) return null;
   const d = guardianRecoveryDetails(action.details);
-  if (d.epoch !== action.epoch || guardianProposal(5757n, action.module, sender, d) !== action.proposal)
+  if (d.epoch !== action.epoch || guardianProposal(chainId, action.module, sender, d) !== action.proposal)
     throw new Error('Guardian decision differs from the reviewed replacement keys');
   return d;
 }
 
-function actionReview(action, sender, recovery) {
+function actionReview(action, sender, recovery, chainId) {
   switch (action.kind) {
     case 'execute': {
       const target = getAddress(action.target);
@@ -182,7 +183,7 @@ function actionReview(action, sender, recovery) {
         target: sender,
         value: 0n,
         ...(action.kind === 'decideRecovery' && {
-          details: decisionDetails(action, sender),
+          details: decisionDetails(action, sender, chainId),
           ...(action.approve && { signer: action.signer }),
         }),
         ...(action.kind === 'queueProtected' && { release: action.release }),
@@ -263,16 +264,17 @@ function prepare(options, chainId, preview) {
     nextOwner,
     approver,
     state,
-    fees,
     limits,
     approvalSignatureBytes,
   } = options;
+  const fees = Object.freeze({ maxFee: options.fees.maxFee, tip: options.fees.tip });
   let action = snapshotAction(options.action);
   const { nonce, rotation, commitment, deployed } = state;
   const guardian = guardianSnapshot(state.guardian);
   const { kind } = action;
   const queue = kind === 'queueProtected';
   const decision = kind === 'decideRecovery';
+  const nevmGuardian = isNevmGuardianProfile(profile, chainId);
   const approval = decision && action.approve === true;
   const protectedAccount =
     !!guardian && guardian.approvalCommitment !== ZeroHash;
@@ -285,16 +287,18 @@ function prepare(options, chainId, preview) {
   )
     throw new Error('Missing reviewed guardian state');
   const replace = kind === 'replaceFrozenGuardian';
+  const restrictedManagement = queue || decision || replace;
+  const restrictedTip = nevmGuardian ? NEVM_GUARDIAN_TIP : 0n;
   if (guardian?.frozen && !decision && !replace)
     throw new Error('Invalid frozen recovery authorization');
   if (replace && (
-    chainId !== 5757n || !dual || fees.tip !== 0n ||
+    (chainId !== 5757n && !nevmGuardian) || !dual || fees.tip !== restrictedTip ||
     guardian.recovery === ZeroAddress || getAddress(action.recovery) === guardian.recovery ||
     guardian.recoveryEpoch !== action.epoch || guardian.freezeUntil !== action.deadline ||
     guardian.queuedHash !== ZeroHash
   )) throw new Error('Invalid frozen Guardian replacement');
   if (decision) {
-    if (chainId !== 5757n || !deployed || fees.tip !== 0n)
+    if ((chainId !== 5757n && !nevmGuardian) || !deployed || fees.tip !== restrictedTip)
       throw new Error('Invalid Guardian decision');
     checkRecoveryDecision(action, state);
   }
@@ -311,7 +315,7 @@ function prepare(options, chainId, preview) {
   if (
     protectedAccount &&
     !dual &&
-    (fees.tip !== 0n || fees.maxFee > guardian.maxSingleFee)
+    (fees.tip !== restrictedTip || fees.maxFee > guardian.maxSingleFee)
   )
     throw new Error('Protected single approval exceeds fee or tip policy');
   const deployment = prepareNativeAccountDeployment(
@@ -448,7 +452,7 @@ function prepare(options, chainId, preview) {
     limits.rotate.state < count * 100000n
   )
     throw new Error('Insufficient native account rotation gas');
-  const reviewedAction = actionReview(action, sender, guardian?.recovery);
+  const reviewedAction = actionReview(action, sender, guardian?.recovery, chainId);
   if (kind === 'cancelProtected' && reviewedAction.queuedHash !== guardian.queuedHash)
     throw new Error('The Guardian request changed. Review it again.');
   const rotate = dual
@@ -503,8 +507,10 @@ function prepare(options, chainId, preview) {
         verifier: PRIVATE_SHRINCS_VERIFIER,
         factory: NATIVE_ACCOUNT_FACTORY,
         creationCode: profile.creationCode,
+        ...(nevmGuardian && { accountProfile: NEVM_GUARDIAN_PROFILE }),
       },
     }),
+    ...(nevmGuardian && { accountProfile: NEVM_GUARDIAN_PROFILE }),
     ...((tankProfile || isNevmProfile(profile, chainId)) && { maxGas: maxFrameGas(tx) }),
     maxFee: tx.maxFee,
     tip: tx.tip,
@@ -516,6 +522,12 @@ function prepare(options, chainId, preview) {
     signatureBytes: entries[0].size,
     signingHash: digest,
   });
+  if (nevmGuardian && restrictedManagement) {
+    const baseFee = typeof state.baseFee === 'bigint' &&
+      state.baseFee > profile.baseFee ? state.baseFee : profile.baseFee;
+    if (fees.maxFee < (baseFee + restrictedTip) * review.maxGas)
+      throw new Error('NEVM Guardian fee cap cannot pay the required tip');
+  }
 
   function withWitnesses(witnesses) {
     return {
@@ -539,6 +551,12 @@ function prepare(options, chainId, preview) {
     )
       throw new Error('Native account state changed after review');
     recheckGuardian(review, observed);
+    if (nevmGuardian && restrictedManagement) {
+      const baseFee = typeof observed.baseFee === 'bigint' &&
+        observed.baseFee > profile.baseFee ? observed.baseFee : profile.baseFee;
+      if (review.maxFee < (baseFee + restrictedTip) * review.maxGas)
+        throw new Error('NEVM Guardian fee cap cannot pay the required tip');
+    }
   }
   // Capture only reviewed immutable bytes. A retry requires fresh review and
   // signer reservation; a signer failure may have consumed a stateful leaf.
@@ -640,7 +658,7 @@ export async function confirmNativeAccountRotation(
   const success = receipt.status === '0x1';
   const decision = action.kind === 'decideRecovery';
   const recovered = decision && success && action.approve
-    ? decisionDetails(action, review.sender)
+    ? decisionDetails(action, review.sender, review.chainId)
     : null;
   const approvalOnly = action.signer === 'approver';
   const ownerRotation = recovered?.newRotation ?? (approvalOnly ? review.rotation : review.rotation + 1n);

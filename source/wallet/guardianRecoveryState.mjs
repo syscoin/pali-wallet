@@ -37,7 +37,7 @@ export function guardianRecoveryDetails(d) {
 }
 
 // An installed, verified module is read at the same canonical block as its account.
-export async function readRecoveryState(request, at, account, g, now) {
+export async function readRecoveryState(request, at, account, g, now, chainId) {
   async function read(name, fields) {
     const data = id(name).slice(0, 10);
     const raw = await request('eth_call', [{ to: g.recovery, data }, at]);
@@ -65,7 +65,7 @@ export async function readRecoveryState(request, at, account, g, now) {
     );
     details = guardianRecoveryDetails({ nextCommitment, newRotation, nextApproval, approvalRotation, epoch, salt });
     if ((nextApproval === ZeroHash) !== (g.approvalCommitment === ZeroHash) ||
-        guardianProposal(5757n, g.recovery, account, details) !== proposal)
+        guardianProposal(chainId, g.recovery, account, details) !== proposal)
       throw Error('Unexpected recovery proposal');
   }
   return Object.freeze({ epoch, proposal, readyAt, expiresAt, details });
