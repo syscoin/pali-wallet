@@ -64,7 +64,8 @@ test('UTXO token read is cache-only and fee read retains the existing genesis-ve
     } });
   assert.deepEqual(await host.read('wallet_getTokens', owner, new AbortController().signal, () => {}), { ethereum: [], syscoin: [{ assetGuid: '123', chainId: 57, balance: '0' }] });
   assert.deepEqual(calls, []);
-  assert.equal(await host.read('wallet_estimateFee', owner, new AbortController().signal, () => {}), 0.000001);
+  // Core quotes SYS per 1,000 virtual bytes. Keep the fractional satoshi in this RPC result.
+  assert.equal(await host.read('wallet_estimateFee', owner, new AbortController().signal, () => {}), 0.000001024);
   assert.equal((calls as string[]).filter(url => url.includes('estimatefee')).length, 1);
   assert.equal(await host.read('wallet_getBalance', owner, new AbortController().signal, () => {}), '0.99999999');
 });
