@@ -13,6 +13,10 @@ import {
   PALI_CREATE2_DEPLOYER_ADDRESS,
   PALI_MULTICALL3_CANONICAL_ADDRESS,
 } from '../../source/utils/smartAccount/deployment';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
@@ -1295,6 +1299,7 @@ test('ordinary ERC20 market numbers retain readable geometry across valid numeri
     page.on('pageerror', (error) => pageErrors.push(error.message));
     const releasePage = wallet.page;
     wallet.context.on('requestfailed', (request) => {
+      if (isAnsweredImportAbort(request)) return;
       if (isOfflineWalletReleaseAbort(request, releasePage)) return;
       if (/^https?:/.test(request.url()))
         unknownHttpFailures.push({
@@ -1350,6 +1355,7 @@ test('ordinary ERC20 market numbers retain readable geometry across valid numeri
     await wallet.step(
       'create the disposable wallet and select ordinary Ethereum Mainnet behind the deny proxy',
       async () => {
+        await installImportStatus(wallet!.context);
         await wallet!.importSeedAndCreatePassword();
         await wallet!.switchNetwork('Ethereum Mainnet', 'EVM');
         await wallet!.ensureOnHome();

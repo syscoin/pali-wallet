@@ -72,6 +72,7 @@ test('mined failed Activity keeps its status and amount readable beside a confir
       (query) =>
         `https://blockbook.syscoin.org/api/v2/xpub/${bootstrapXpub}?${query}`
     ),
+    'https://blockbook.syscoin.org/api/v2/',
     'https://blockbook.syscoin.org/api/v2/tickers/currency',
     'https://raw.githubusercontent.com/MyEtherWallet/ethereum-lists/master/src/addresses/addresses-darklist.json',
     'https://raw.githubusercontent.com/MyEtherWallet/ethereum-lists/master/src/urls/urls-darklist.json',

@@ -13,6 +13,10 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
@@ -443,6 +447,7 @@ for (const scenario of ['different-symbol', 'same-symbol'] as const) {
           }
         });
         wallet.context.on('requestfailed', (request) => {
+          if (isAnsweredImportAbort(request)) return;
           if (isOfflineWalletReleaseAbort(request, page)) return;
           if (/^https?:/.test(request.url()))
             httpFailures.push({
@@ -608,6 +613,7 @@ for (const scenario of ['different-symbol', 'same-symbol'] as const) {
                 observations.worker = value;
               }
             );
+            await installImportStatus(wallet!.context);
             await wallet!.importSeedAndCreatePassword();
             await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
             await wallet!.ensureOnHome();

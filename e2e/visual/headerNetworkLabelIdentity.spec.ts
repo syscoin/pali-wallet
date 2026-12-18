@@ -7,6 +7,10 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
@@ -571,6 +575,7 @@ for (const scenario of [
         owner
       );
       wallet.context.on('requestfailed', (request) => {
+        if (isAnsweredImportAbort(request)) return;
         if (
           isOfflineWalletReleaseAbort(request, releasePage) ||
           canceledHistory(request)
@@ -722,6 +727,7 @@ for (const scenario of [
               observations.workerIdentity = value;
             }
           );
+          await installImportStatus(wallet!.context);
           await wallet!.importSeedAndCreatePassword();
           await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
           await wallet!.switchNetwork('Syscoin NEVM', 'EVM');

@@ -8,6 +8,7 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import { installImportStatus } from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
@@ -834,6 +835,7 @@ test('manual ERC1155 token ID guidance distinguishes malformed input from health
     await wallet.step(
       'normal onboarding and exact public baseline before ERC1155 preview',
       async () => {
+        await installImportStatus(wallet!.context);
         await wallet!.importSeedAndCreatePassword();
         await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
         await wallet!.ensureOnHome();

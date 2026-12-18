@@ -8,6 +8,10 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import { createIsolatedVaultFixture } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
@@ -881,6 +885,7 @@ for (const viewport of [
       page.on('pageerror', (error) => pageErrors.push(error.message));
       const releasePage = wallet.page;
       wallet.context.on('requestfailed', (request) => {
+        if (isAnsweredImportAbort(request)) return;
         if (isOfflineWalletReleaseAbort(request, releasePage)) return;
         if (/^https?:/.test(request.url()))
           unknownHttpFailures.push({
@@ -991,6 +996,7 @@ for (const viewport of [
         async () => {
           // The harness's existing seed-field text-security mask is secret
           // sanitation only, not a candidate layout/style alteration.
+          await installImportStatus(wallet!.context);
           await wallet!.importSeedAndCreatePassword();
           await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
           await wallet!.ensureOnHome();

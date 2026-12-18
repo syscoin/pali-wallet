@@ -7,6 +7,10 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
@@ -308,6 +312,7 @@ for (const { mode, width } of availabilityCases) {
       // fixture evidence and must not be silently excused by the deny proxy.
       const releasePage = wallet.page;
       wallet.context.on('requestfailed', (request) => {
+        if (isAnsweredImportAbort(request)) return;
         if (isOfflineWalletReleaseAbort(request, releasePage)) return;
         const url = new URL(request.url());
         if (['http:', 'https:'].includes(url.protocol))
@@ -507,6 +512,7 @@ for (const { mode, width } of availabilityCases) {
       await wallet.step(
         `${mode}-${width}px: create the isolated wallet and enable normal Refresh`,
         async () => {
+          await installImportStatus(wallet!.context);
           await wallet!.importSeedAndCreatePassword();
           await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
           await wallet!.ensureOnHome();

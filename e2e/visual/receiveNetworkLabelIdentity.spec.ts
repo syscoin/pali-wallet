@@ -7,6 +7,10 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
@@ -509,6 +513,7 @@ for (const scenario of [
         }
       });
       wallet.context.on('requestfailed', (request) => {
+        if (isAnsweredImportAbort(request)) return;
         if (isOfflineWalletReleaseAbort(request, page)) return;
         if (/^https?:/.test(request.url()))
           unexpectedWalletHttpFailures.push({
@@ -670,6 +675,7 @@ for (const scenario of [
               observations.workerIdentity = value;
             }
           );
+          await installImportStatus(wallet!.context);
           await wallet!.importSeedAndCreatePassword();
           await wallet!.ensureOnHome();
           await wallet!.removeInactiveNetwork('Syscoin NEVM Testnet');

@@ -7,6 +7,10 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
@@ -558,6 +562,7 @@ for (const viewport of [
         page.on('pageerror', (error) => pageErrors.push(error.message));
         const releasePage = wallet.page;
         wallet.context.on('requestfailed', (request) => {
+          if (isAnsweredImportAbort(request)) return;
           if (isOfflineWalletReleaseAbort(request, releasePage)) return;
           if (/^https?:/.test(request.url()))
             failedRequests.push({
@@ -580,6 +585,7 @@ for (const viewport of [
         await wallet.step(
           `${prefix} real onboarding retains the pending HD profile, one recovered BIP84 account and no inventory or grants`,
           async () => {
+            await installImportStatus(wallet!.context);
             await wallet!.importSeedAndCreatePassword();
             await wallet!.restoreLegacyTestnet(firstAddress);
             await wallet!.ensureOnHome();

@@ -6,6 +6,10 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
@@ -422,6 +426,7 @@ test('SPT details retain known preview contract metadata and expose a consistent
     page.on('pageerror', (error) => pageErrors.push(error.message));
     const releasePage = wallet.page;
     wallet.context.on('requestfailed', (request) => {
+      if (isAnsweredImportAbort(request)) return;
       if (isOfflineWalletReleaseAbort(request, releasePage)) return;
       if (['http:', 'https:'].includes(new URL(request.url()).protocol))
         unknownHttpFailures.push({
@@ -492,6 +497,7 @@ test('SPT details retain known preview contract metadata and expose a consistent
     await wallet.step(
       'create the disposable wallet and prove the metadata-only GUID is absent from both inventories',
       async () => {
+        await installImportStatus(wallet!.context);
         await wallet!.importSeedAndCreatePassword();
         await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
         await wallet!.ensureOnHome();

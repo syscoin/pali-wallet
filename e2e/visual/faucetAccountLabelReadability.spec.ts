@@ -13,6 +13,10 @@ import {
   PALI_CREATE2_DEPLOYER_ADDRESS,
   PALI_MULTICALL3_CANONICAL_ADDRESS,
 } from '../../source/utils/smartAccount/deployment';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
@@ -1201,6 +1205,7 @@ for (const viewport of [
       page.on('pageerror', (error) => pageErrors.push(error.message));
       const releasePage = wallet.page;
       wallet.context.on('requestfailed', (request) => {
+        if (isAnsweredImportAbort(request)) return;
         if (isOfflineWalletReleaseAbort(request, releasePage)) return;
         if (/^https?:/.test(request.url()))
           failedRequests.push({ method: request.method(), url: request.url() });
@@ -1270,6 +1275,7 @@ for (const viewport of [
       await wallet.step(
         `${prefix} genuine zero-balance network eligibility has one public account and no grants`,
         async () => {
+          await installImportStatus(wallet!.context);
           await wallet!.importSeedAndCreatePassword();
           await wallet!.switchNetwork(NETWORK, 'EVM');
           await wallet!.ensureOnHome();

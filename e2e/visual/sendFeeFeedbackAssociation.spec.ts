@@ -5,6 +5,10 @@ import net from 'net';
 import path from 'path';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import { bitcoinHdIdentifiers } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
@@ -607,7 +611,7 @@ for (const viewport of [
       rates: { usd: 1 },
     });
     // Exact SendSys -> MainController -> SDK getRecommendedFee:
-    // fetchEstimateFee(activeNetwork.url,1), positive coin/KB result /1024.
+    // fetchEstimateFee(activeNetwork.url,1), the SDK quotes BTC per 1,000 vB.
     // No transaction estimate, UTXO, parent transaction or PSBT read is admitted.
     replies.set(FEE_URL, { result: '0.00001' });
     for (const query of [
@@ -666,6 +670,7 @@ for (const viewport of [
       });
       const releasePage = wallet.page;
       wallet.context.on('requestfailed', (request) => {
+        if (isAnsweredImportAbort(request)) return;
         if (isOfflineWalletReleaseAbort(request, releasePage)) return;
         if (/^https?:/.test(request.url()))
           httpFailures.push(request.method() + ' ' + request.url());
@@ -794,6 +799,7 @@ for (const viewport of [
               observations.workerBefore = identity;
             }
           );
+          await installImportStatus(wallet!.context);
           await wallet!.importSeedAndCreatePassword();
           await wallet!.switchNetwork('Bitcoin', 'UTXO');
           await wallet!.ensureOnHome();
@@ -870,7 +876,7 @@ for (const viewport of [
           expect(reads).toContain(FEE_URL);
           recommendation = await fee.inputValue();
           observations.recommendation = recommendation;
-          expect(Number(recommendation)).toBeCloseTo(0.00001 / 1024, 18);
+          expect(Number(recommendation)).toBeCloseTo(0.00001 / 1000, 18);
           observations.healthyFee = await fieldEvidence(page, FEE);
           expect(observations.healthyFee.dom.invalid).not.toBe('true');
           await receiver.fill(MALFORMED);

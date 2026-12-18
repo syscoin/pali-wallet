@@ -6,6 +6,10 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
@@ -196,6 +200,7 @@ for (const mode of ['padded first', 'canonical first'] as const) {
       // fixture failure and is asserted absent, never silently allowlisted.
       const releasePage = wallet.page;
       wallet.context.on('requestfailed', (request) => {
+        if (isAnsweredImportAbort(request)) return;
         if (isOfflineWalletReleaseAbort(request, releasePage)) return;
         const url = new URL(request.url());
         if (['http:', 'https:'].includes(url.protocol))
@@ -352,6 +357,7 @@ for (const mode of ['padded first', 'canonical first'] as const) {
       );
       const page = wallet.page;
       page.on('pageerror', (error) => pageErrors.push(error.message));
+      await installImportStatus(wallet.context);
       await wallet.importSeedAndCreatePassword();
       await wallet.restoreLegacyTestnet(fixture.utxo.userAddress);
       await wallet.ensureOnHome();

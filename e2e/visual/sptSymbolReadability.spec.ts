@@ -7,6 +7,7 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import { installImportStatus } from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
@@ -758,6 +759,7 @@ test('ordinary SPT preview preserves source-valid symbol readability', async ({}
         await wallet.step(
           label + ' onboard and select the ordinary default UTXO network',
           async () => {
+            await installImportStatus(wallet!.context);
             await wallet!.importSeedAndCreatePassword();
             await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
             await wallet!.ensureOnHome();
