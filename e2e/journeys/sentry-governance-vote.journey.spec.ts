@@ -167,7 +167,7 @@ test('Pali reviews and signs exact legacy governance votes without disclosing ke
             .governanceVote
         ).toEqual({
           scheme: 'secp256k1',
-          schemes: ['secp256k1', 'slh-dsa-shake-128s'],
+          schemes: ['secp256k1'],
           signal: 'funding',
           maxNodes: 20,
         });

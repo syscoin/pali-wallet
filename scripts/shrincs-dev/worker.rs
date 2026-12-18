@@ -5,7 +5,15 @@ const CONTEXT: &[u8] = b"SYS_P2MR_SHRINCS_DEV";
 const OWNER_CONTEXT: &[u8] = b"SYS_SENTRY_SHRINCS_OWNER_V1";
 
 fn signature_context(domain: u32) -> Option<&'static [u8]> {
-    match domain { 0 => Some(CONTEXT), 1 => Some(b""), 2 => Some(OWNER_CONTEXT), _ => None }
+    match domain {
+        0 => Some(CONTEXT),
+        1 => Some(b""),
+        2 => Some(OWNER_CONTEXT),
+        3 => Some(b"SYS_SENTRY_SHRINCS_FUNDING_VOTE_V1"),
+        4 => Some(b"SYS_P2MR_SHRINCS_COLD_COLLATERAL_V1"),
+        5 => Some(b"SYS_SENTRY_SHRINCS_OPERATOR_V1"),
+        _ => None,
+    }
 }
 
 struct Request {
@@ -42,7 +50,8 @@ pub extern "C" fn signature_address() -> *mut u8 {
 pub extern "C" fn run_payment(want_signature: u32, domain: u32) -> bool {
     let Some(context) = signature_context(domain) else { return false };
     REQUEST.with_borrow_mut(|r| {
-        let keys = keygen(&r.seed, Structure::unbalanced(8));
+        // Core uses depth six for operator credentials and eight for wallet keys.
+        let keys = keygen(&r.seed, Structure::unbalanced(if domain == 5 { 6 } else { 8 }));
         r.seed.fill(0);
         let Some((sk, pk)) = keys else { return false };
         // Bind the host's durable reservation to the exact derived signing key before using index zero.
@@ -91,7 +100,7 @@ pub extern "C" fn verify_payment(domain: u32) -> bool {
 
 #[no_mangle]
 pub extern "C" fn verify_short(length: usize, domain: u32) -> bool {
-    if !matches!(length, 548 | 564 | 580) { return false; }
+    if domain > 2 || !matches!(length, 548 | 564 | 580) { return false; }
     let Some(context) = signature_context(domain) else { return false };
     REQUEST.with_borrow(|r| verify(&r.digest, &r.signature[..length], context, &r.public))
 }

@@ -9,7 +9,7 @@ import { allowsPrivateAuthenticationInterruption } from './privateAuthentication
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { isP2MRPaymentBackup, importedKeyIdentity, isUtxoAccountPrivateKey, normalizeImportedKey, normalizeUtxoImport, type NativeImportView } from '../custody/importedAccounts';
+import { hasPaymentBackupPrefix, isP2MRPaymentBackup, importedKeyIdentity, isUtxoAccountPrivateKey, normalizeImportedKey, normalizeUtxoImport, type NativeImportView } from '../custody/importedAccounts';
 import { UTXO_IMPORT_LABELS, UTXO_IMPORT_TYPES, type UtxoImportAddressType } from '../core/utxoAddresses';
 import { Button, Card, colors, Header, Notice, Screen, styles, Text } from '../ui';
 
@@ -52,7 +52,7 @@ export function NativeImport({ imports, contextRevision, catalogueRevision, netw
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const extended = utxo && isUtxoAccountPrivateKey(privateKey.trim());
-  const paymentKey = utxo && (privateKey.startsWith('syspqkey1:') || privateKey.startsWith('sysshrincsdev1:'));
+  const paymentKey = utxo && hasPaymentBackupPrefix(privateKey);
   const wifOptions = utxo && !extended && !paymentKey ? { utxoAddressType } : {};
   const scope = useRef(Object.freeze({ contextRevision, catalogueRevision }));
   const lifetime = useRef<{ mounted: boolean; request: number; working: boolean; abort: AbortController | null; authentication: NativePrivateAuthenticationScope | null }>({ mounted: false, request: 0, working: false, abort: null, authentication: null });

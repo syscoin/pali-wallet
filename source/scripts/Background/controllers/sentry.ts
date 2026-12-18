@@ -406,12 +406,10 @@ export class SentryController {
         params.ownerMaster !== undefined &&
         (params.ownerMaster !== true ||
           params.role !== 'owner' ||
-          !['slh-dsa-shake-128s', 'shrincs-sha256'].includes(params.scheme))
+          params.scheme !== 'shrincs-sha256')
       )
         throw new Error('An owner master requires the PQ owner role');
       const network = getSentryNetwork(scope.network);
-      if (params.scheme === 'shrincs-sha256' && params.role !== 'owner')
-        throw new Error('SHRINCS keys require the owner role');
       const entries = normalizeSentryKeyImportEntries(
         params.entries,
         params.scheme,
@@ -445,6 +443,9 @@ export class SentryController {
                 }
               : {
                   type: 'import',
+                  ...(params.scheme === 'shrincs-sha256' && {
+                    genesisHash: SENTRY_NETWORKS[network].genesisHash,
+                  }),
                   role: params.role || 'operator',
                   scheme: params.scheme,
                   secretKey: entry.secretKey,

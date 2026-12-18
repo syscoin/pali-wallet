@@ -18,6 +18,7 @@ import type {
 } from '@sidhujag/sysweb3-sentry';
 
 export type SentryCryptoJob =
+  | { secretKey: string; type: 'deriveFourShrincsPaymentKeys' }
   | {
       digest: string;
       domain?: 'private-zksys';
@@ -45,7 +46,6 @@ export type SentryCryptoJob =
       secretKey: string;
       type: 'signGuardianFrame';
     }
-  | { digest: string; secretKey: string; type: 'signPayment' }
   | {
       genesisHash: string;
       scheme?: 'shrincs-sha256';
@@ -71,6 +71,7 @@ export type SentryCryptoJob =
     }
   | { publicKeys: string[]; type: 'votingIdentities' }
   | {
+      genesisHash?: string;
       role: SentryAuthorityRole;
       scheme: SentryAuthorityScheme;
       secretKey: string;

@@ -17,7 +17,7 @@ const locales = {
 // This separate page needs only its own messages, not the wallet UI or React.
 void i18next
   .init({
-    initImmediate: false,
+    initAsync: false,
     lng: 'en',
     fallbackLng: 'en',
     resources: { en: { translation: english } },

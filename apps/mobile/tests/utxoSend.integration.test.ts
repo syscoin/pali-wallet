@@ -1547,7 +1547,7 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
   assert.match(paymentCommitment!, /^[0-9a-f]{64}$/);
   const flow = new HdKeyExportFlow(owner, () => runtime.keyExport && testHdKeyExportRuntime(runtime.keyExport));
   const revealed = await flow.begin();
-  assert.match(revealed.privateKey, /^syspqkey1:[0-9a-f]{214}$/);
+  assert.match(revealed.privateKey, /^syspqkey2:5350514b020208[0-9a-f]{232}$/);
   assert.equal(revealed.address, address);
   flow.dispose();
   assert(!JSON.stringify(await storage.recovery.readSnapshot()).includes(revealed.privateKey));
@@ -1583,7 +1583,7 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
   const signed = submitted as InstanceType<typeof bitcoin.Transaction> | undefined;
   assert(signed);
   assert.equal(result.txid, signed.getId());
-  assert.deepEqual(signed.ins[0]!.witness.map((item: Uint8Array) => item.length), [7856, 32, 68, 33]);
+  assert.deepEqual(signed.ins[0]!.witness.map((item: Uint8Array) => item.length), [5777, 48, 68, 33]);
   assert(BigInt(next.feeSatoshis) >= BigInt(signed.virtualSize()), `fee ${next.feeSatoshis}, signed vsize ${signed.virtualSize()}`);
 });
 
@@ -1735,9 +1735,11 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
     await assert.rejects(syscoin.assertPaymentPublication!(address, signal, check));
     active = true;
     await syscoin.assertPaymentPublication!(address, signal, check);
+    const { paymentP2MRRootFromCommitment } = await import('@sidhujag/sysweb3-sentry/p2mr');
+    assert.equal(paymentP2MRRootFromCommitment(network.genesisHash, account.paymentCommitment!), page.receive[0]!.root);
     for (const method of ['sys_getAccount', 'wallet_getAccount']) {
       assert.deepEqual(await read(method), { id: account.index, label: account.label, address,
-        paymentFundingAddress: address, paymentSignatureSuite: 'shrincs-sha256-v1' });
+        paymentCommitment: account.paymentCommitment, paymentFundingAddress: address, paymentSignatureSuite: 'shrincs-sha256-v1' });
     }
     assert.equal(await read('sys_getPublicKey'), null);
     for (const unavailable of [{ ...account, hasPublicPaymentSigner: undefined }, { ...account, address: page.change[0]!.address }]) {

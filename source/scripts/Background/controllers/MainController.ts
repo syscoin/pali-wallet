@@ -247,6 +247,7 @@ import {
   bindRegtestShrincsPayment,
 } from '../../../wallet/p2mrPaymentSigner';
 import {
+  reviewSysxTransfer,
   signVerifiedPsbt,
   isP2MRScript,
   verifyPsbtEnvelope,
@@ -421,7 +422,7 @@ import {
   Contract,
   formatUnits,
   getAddress,
-  id as hashIdentity,
+  id as hashText,
   isAddress,
   keccak256,
   parseUnits,
@@ -834,6 +835,8 @@ async function compactSendJournal(check: () => void) {
       walletId
     );
 }
+
+class PublicPaymentStatusUnavailable extends Error {}
 
 class MainController {
   // Map of keyrings indexed by slip44
@@ -4174,16 +4177,18 @@ class MainController {
       account.xpub === account.address;
     if (!migrate && account.paymentProfile !== 'shrincs-pending') return;
     const keyring = this.getActiveKeyring();
+    const generation = this.walletSessionGeneration;
+    const request = this.networkRequestGeneration;
     if (
       !keyring.isUnlocked() ||
       !(await this.getP2MRPaymentActive().catch(() => false))
     )
       return;
-    const generation = this.walletSessionGeneration;
     const check = () => {
       this.assertCurrentWalletSession(generation);
       const vault = store.getState().vault;
       if (
+        request !== this.networkRequestGeneration ||
         vault.activeNetwork !== activeNetwork ||
         vault.activeAccount.id !== account.id ||
         vault.activeAccount.type !== activeAccount.type ||
@@ -4192,9 +4197,18 @@ class MainController {
         throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
     };
     check();
-    const updated = migrate
-      ? await keyring.migrateSingleAddressP2MRPaymentAccount()
-      : await keyring.activateP2MRPaymentAccount();
+    let updated: IKeyringAccountState;
+    try {
+      updated = migrate
+        ? await keyring.migrateSingleAddressP2MRPaymentAccount()
+        : await keyring.activateP2MRPaymentAccount();
+    } catch (error) {
+      check();
+      // The SDK verifies the live profile again before deriving a window.
+      // A lost activation signal leaves the account pending for another try.
+      if (error instanceof PublicPaymentStatusUnavailable) return;
+      throw error;
+    }
     check();
     await persistPaymentAccountProfile(
       updated,
@@ -5732,8 +5746,7 @@ class MainController {
     // through KeyringManager methods for security
     store.dispatch(setLastLogin());
 
-    // Run full Pali update in background (non-blocking)
-    setTimeout(() => {
+    const refreshAfterUnlock = () => {
       if (generation !== this.walletSessionGeneration) return;
       // Fetch fresh fiat prices immediately after successful unlock
       Promise.all([
@@ -5751,7 +5764,7 @@ class MainController {
             )
         ),
       ]);
-    }, 10);
+    };
 
     // Start auto-lock timer if enabled (> 0)
     const { advancedSettings } = store.getState().vaultGlobal;
@@ -5776,6 +5789,9 @@ class MainController {
     check();
     await this.refreshSelectedPaymentProfile();
     check();
+    // An activation can outlast the timer. Schedule the balance read only
+    // once it can see the newly persisted address.
+    setTimeout(refreshAfterUnlock, 10);
     return true;
   }
 
@@ -6043,9 +6059,14 @@ class MainController {
         }
       }
 
+      // Public HD accounts start pending. Probe only after setup has released
+      // its persistence lock, and leave a newer network to its own refresh.
+      const request = this.networkRequestGeneration;
+      const isCurrent = () =>
+        creationGeneration === this.walletSessionGeneration &&
+        request === this.networkRequestGeneration;
       setTimeout(() => {
-        if (creationGeneration !== this.walletSessionGeneration) return;
-        // Wrap in try-catch to prevent unhandled errors
+        if (!isCurrent()) return;
         Promise.all([
           this.setFiat().catch((error) =>
             console.error(
@@ -6053,12 +6074,18 @@ class MainController {
               error
             )
           ),
-          this.getLatestUpdateForCurrentAccount(false, true).catch((error) =>
-            console.error(
-              '[MainController] Failed to update account after wallet creation:',
-              error
+          this.refreshSelectedPaymentProfile()
+            .then(
+              () =>
+                isCurrent() &&
+                this.getLatestUpdateForCurrentAccount(false, true)
             )
-          ),
+            .catch((error) =>
+              console.error(
+                '[MainController] Failed to update account after wallet creation:',
+                error
+              )
+            ),
         ]);
       }, 10);
     } catch (error) {
@@ -8170,7 +8197,17 @@ class MainController {
     return this.withOwnedUtxoRead(
       { kind: 'status', url: network.url },
       guard,
-      (read) => read.getPublicShrincsPaymentStatus(genesisHash)
+      async (read) => {
+        const status = await read
+          .getPublicShrincsPaymentStatus(genesisHash)
+          .catch(() => undefined);
+        guard();
+        if (!status)
+          throw new PublicPaymentStatusUnavailable(
+            'SHRINCS payment release capability is unavailable'
+          );
+        return status;
+      }
     );
   }
 
@@ -8969,15 +9006,13 @@ class MainController {
     network: INetwork,
     isBitcoinBased: boolean
   ): ActivityNotificationScope {
+    // The first watch window stays fixed while receive addresses rotate.
+    // Its descriptor exceeds the scope limit and reveals unrelated addresses.
+    const key = isBitcoinBased && account.xpub ? account.xpub : account.address;
     return {
       accountId: String(accountInfo.id),
       accountType: accountInfo.type,
-      // Payment windows exceed the notification key limit. A receive address can rotate.
-      accountAddress: !isBitcoinBased
-        ? account.address
-        : account.xpub?.startsWith('p2mrw1:')
-        ? hashIdentity(account.xpub)
-        : account.xpub || account.address,
+      accountAddress: key?.startsWith('p2mrw1:') ? hashText(key) : key,
       chainId: String(network.chainId),
       networkType: isBitcoinBased ? 'utxo' : 'evm',
       networkKey: JSON.stringify([
@@ -14514,6 +14549,11 @@ class MainController {
       await this.ensureActiveAccountCompatibleWithNetwork(network);
     assertCurrent();
 
+    if (isBitcoinBased) {
+      await this.refreshSelectedPaymentProfile();
+      assertCurrent();
+    }
+
     const historySaveScope = isBitcoinBased
       ? undefined
       : this.capturePostSwitchHistoryScope(isCurrent);
@@ -15318,6 +15358,7 @@ class MainController {
       assertCurrent,
       walletReviewScope,
       assertWalletReviewCurrent,
+      dappReviewed: !!authority,
       assertSoftwareSpend,
       keyring,
       transactions: keyring.syscoinTransaction,
@@ -15423,6 +15464,7 @@ class MainController {
       ReturnType<MainController['getSentryController']>
     >;
     const host: PsbtSigningPorts = {
+      paymentAddress: signing.context.account.address,
       ledger: signing.context.account.type === KeyringAccountType.Ledger,
       network,
       sdk,
@@ -15530,6 +15572,7 @@ class MainController {
         psbt: PsbtUtils.toPali(verified.psbt),
         verified,
         review: params.utxoFeeReview ?? null,
+        dappReviewed: signing.dappReviewed,
         feeAuthorization: params.psbt?.sentryFeeAuthorization ?? null,
         read: signingRead,
         signal: read.signal,
@@ -15570,12 +15613,20 @@ class MainController {
       ) {
         throw new Error('Decoded outputs do not match the PSBT');
       }
+      const transfer = reviewSysxTransfer(
+        { psbt: verifiedPsbt, summary },
+        store.getState().vault.activeNetwork,
+        signing.context.account.address,
+        decoded
+      );
       const burn = bindVerifiedSyscoinBurn(
         verifiedPsbt.version,
         decoded.syscoin?.burn,
         summary.burnDestination
       );
       decoded.feeSatoshis = summary.feeSatoshis;
+      decoded.sysxConversionSatoshis =
+        transfer?.version === 139 ? transfer.amount : undefined;
       signing.assertCurrent();
       if (sentry) decoded.sentry = sentry;
       // The decoder copies caller-supplied display metadata. Keep it out

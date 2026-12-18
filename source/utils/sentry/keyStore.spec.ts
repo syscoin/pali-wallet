@@ -192,6 +192,9 @@ it('preserves older stored metadata while rejecting newly disallowed role and sc
 
   const saved = [...records.values()][0] as typeof stored;
   saved.keys[0]!.summary.scheme = 'shrincs-sha256';
+  // BLS and SHRINCS keys have the same width. The encrypted binding must reject a substituted role or scheme.
+  await expect(loadSentryKey({ ...scope, id: legacy.id })).rejects.toThrow();
+  saved.keys[0]!.summary.scheme = 'slh-dsa-shake-128s';
   await expect(listSentryKeys(vaultId, 'mainnet')).rejects.toThrow(
     'Invalid Sentry key storage'
   );
@@ -533,24 +536,23 @@ it('fails closed when a stored Sentry bucket is a falsy malformed value', async 
   expect(chromeStorage.setItem).not.toHaveBeenCalled();
 });
 
-it('rejects either SHAKE secret component in a protected-store label', async () => {
+it('rejects every SHRINCS credential component in a protected-store label', async () => {
   const vaultId = await getSentryVaultId('synthetic-xpub');
   const network = 'testnet';
-  const secretKey =
-    '13'.repeat(16) + '24'.repeat(16) + '35'.repeat(16) + '46'.repeat(16);
-  const shakeKey = {
+  const secretKey = '13'.repeat(16) + '24'.repeat(16) + '35'.repeat(16);
+  const pqKey = {
     role: 'operator' as const,
-    scheme: 'slh-dsa-shake-128s' as const,
-    publicKey: secretKey.slice(64),
+    scheme: 'shrincs-sha256' as const,
+    publicKey: 'aa'.repeat(48),
     secretKey,
   };
-  for (const label of [secretKey.slice(0, 32), secretKey.slice(32, 64)]) {
+  for (const label of secretKey.match(/.{32}/g)!) {
     await expect(
       saveSentryKey({
         vaultId,
         network,
         label,
-        key: shakeKey,
+        key: pqKey,
         seed,
         assertCurrent,
       })
@@ -596,7 +598,7 @@ it('persists an enrollment nonce across retries and refuses reuse after disclosu
       key: { ...key, initialOwnerOpened: true },
     })
   ).rejects.toThrow(/invalid key metadata/);
-  const pub = '51'.repeat(32);
+  const pub = '51'.repeat(48);
   const request = { intent: '52'.repeat(32), nonce: '54'.repeat(32) };
   expect(
     await ownerDisclosure(
@@ -638,8 +640,8 @@ it('persists an enrollment nonce across retries and refuses reuse after disclosu
   ).rejects.toThrow(/disclosed/);
   const imported = {
     role: 'owner' as const,
-    scheme: 'slh-dsa-shake-128s' as const,
-    publicKey: '75'.repeat(32),
+    scheme: 'shrincs-sha256' as const,
+    publicKey: '75'.repeat(48),
     secretKey: '12'.repeat(64),
     ownerMaster: true as const,
     initialOwnerOpened: true as const,

@@ -403,7 +403,7 @@ export function persistNetworkRemoval(
           code: 'UTXO_NETWORK_HAS_IMPORTED_ACCOUNTS',
         }
       );
-    if (retiringVault && retiredVault != null) {
+    if (retiringVault && retiredVault) {
       const root = retiredVault.accounts?.HDAccount?.[0];
       const rootPublicIdentity = root?.paymentIdentity ?? root?.xpub;
       if (
@@ -810,6 +810,9 @@ export function persistPaymentAccountProfile(
     () =>
       [
         ...(pagesOnly ? [] : ['paymentProfile', 'xpub', 'address']),
+        ...(!pagesOnly && account.paymentCommitment
+          ? ['paymentCommitment']
+          : []),
         ...(account.paymentWatchPages ? ['paymentWatchPages'] : []),
       ].map((property) =>
         setAccountPropertyByIdAndType({

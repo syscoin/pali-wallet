@@ -459,6 +459,7 @@ const VaultState = createSlice({
           property === 'evmTxCountByChainId' ||
           property === 'smartAccountUserOpScanByChainId' ||
           property === 'paymentProfile' ||
+          property === 'paymentCommitment' ||
           property === 'paymentWatchPages'
         ) {
           (state.accounts[type][id] as any)[property] = {};

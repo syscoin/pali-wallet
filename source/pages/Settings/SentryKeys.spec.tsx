@@ -653,7 +653,7 @@ it('reveals a specific portable owner backup only after password confirmation an
     publicKey: 'ad'.repeat(48),
     ownerMaster: true,
   };
-  const backup = 'syspqkey2:' + 'ab'.repeat(123);
+  const backup = 'syspqkey2:5350514b020202' + 'ab'.repeat(116);
   mockEmitter.mockImplementation((methods: string[]) =>
     Promise.resolve(
       methods[1] === 'exportSentryOwner' ? backup : { ...settings, keys: [key] }

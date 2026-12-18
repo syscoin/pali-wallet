@@ -531,6 +531,15 @@ export function createKeyringRuntimeFactory(
         const openKeyring = (scope: State, trezorHost?: TrezorHost) => {
           const options = { captureEvmSubmission: null, secretLifetime: 'operation' as const,
             signP2MRPayment: bindP2MRPaymentSigner(dependencies.runSentryCrypto),
+            async deriveFourShrincsPaymentKeys(secretKey: string, check: () => void) {
+              check();
+              if (!dependencies.runSentryCrypto) throw new KeyringRuntimeError('NOT_READY');
+              const { publicKey } = await dependencies.runSentryCrypto<{ publicKey: string }>(
+                { type: 'deriveFourShrincsPaymentKeys', secretKey }, check
+              );
+              check();
+              return publicKey;
+            },
             async readPublicShrincsPaymentStatus(network: State['activeNetwork'], check: () => void) {
               const guard = () => { check(); scopedPublicShrincsGenesis(network, scope.activeNetwork); };
               guard();

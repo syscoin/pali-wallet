@@ -81,6 +81,18 @@ export const bindVerifiedSyscoinBurn = (
   return Object.freeze({ ethaddress: burnDestination });
 };
 
+export function canonicalP2MRAddress(
+  script: string,
+  network?: { chainId: number; slip44: number }
+) {
+  const selected = p2mrPaymentNetwork(network);
+  if (!selected || !/^5220[0-9a-f]{64}$/i.test(script)) return undefined;
+  return bech32m.encode(p2mrPaymentParameters(selected).encoding.bech32Hrp, [
+    2,
+    ...bech32m.toWords(hexToBytes(script.slice(4))),
+  ]);
+}
+
 export const getCanonicalOutputRecipient = (
   output: NonNullable<IDecodedReviewTransaction['vout']>[number] | undefined,
   network?: { chainId: number; slip44: number }
@@ -88,12 +100,7 @@ export const getCanonicalOutputRecipient = (
   const address = output?.scriptPubKey?.addresses?.[0];
   const script = output?.scriptPubKey?.hex;
   if (script && /^5220[0-9a-f]{64}$/i.test(script)) {
-    const selected = p2mrPaymentNetwork(network);
-    if (!selected) return undefined;
-    const expected = bech32m.encode(
-      p2mrPaymentParameters(selected).encoding.bech32Hrp,
-      [2, ...bech32m.toWords(hexToBytes(script.slice(4)))]
-    );
+    const expected = canonicalP2MRAddress(script, network);
     return address === expected ? expected : undefined;
   }
   return [
@@ -306,8 +313,7 @@ export const getAssetReviewRows = (
         recipient: getCanonicalOutputRecipient(output, network),
         isBurn: output?.scriptPubKey?.type === 'nulldata',
         symbol:
-          metadata?.symbol ||
-          (asset.assetGuid === '123456' ? 'SYSX' : 'Unknown'),
+          asset.assetGuid === '123456' ? 'SYSX' : metadata?.symbol || 'Unknown',
       };
     });
   });

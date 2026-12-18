@@ -40,7 +40,6 @@ export function runBackgroundSentryWorker<T extends SentryCryptoResult>(
   const label = sentry ? 'Sentry' : 'P2MR payment';
   if (
     !sentry &&
-    job.type !== 'signPayment' &&
     job.type !== 'deriveRegtestShrincsPayment' &&
     job.type !== 'signRegtestShrincsPayment' &&
     job.type !== 'verifyRegtestShrincsPayment'

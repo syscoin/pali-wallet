@@ -146,7 +146,7 @@ export class SharedSentryVoteApprovals {
     const votingKeys = settings.keys.filter(
       (key) =>
         key.role === 'voting' &&
-        key.scheme === (pq ? 'slh-dsa-shake-128s' : 'secp256k1')
+        key.scheme === (pq ? 'shrincs-sha256' : 'secp256k1')
     );
     const pqKeys = new Map(
       pq
@@ -410,7 +410,7 @@ export class SharedSentryVoteApprovals {
                   key.role !== 'voting' ||
                   key.scheme !==
                     (approval.request.chain.era === 'pq-v4'
-                      ? 'slh-dsa-shake-128s'
+                      ? 'shrincs-sha256'
                       : 'secp256k1') ||
                   (node.publicKey && node.publicKey !== key.publicKey)
                 )

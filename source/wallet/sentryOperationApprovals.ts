@@ -867,7 +867,7 @@ export class SharedSentryOperationApprovals {
           next.secretKey = '';
         }
       }
-      let successorSuite = key.scheme === 'shrincs-sha256' ? 0xc6 : 0xc2;
+      const successorSuite = 0xc6;
       if (!bootstrap && /^0+$/.test(nonce)) {
         const settings = await this.host.getSettings(scope);
         assertCurrent();
@@ -875,27 +875,22 @@ export class SharedSentryOperationApprovals {
           (recipient) =>
             recipient.network === settings.network &&
             recipient.role === 'owner' &&
-            ['shrincs-sha256', 'slh-dsa-shake-128s'].includes(
-              recipient.scheme
-            ) &&
+            recipient.scheme === 'shrincs-sha256' &&
             sentryP2MRRoot(
               context.chain.genesisHash,
               'owner',
               recipient.publicKey,
-              recipient.scheme === 'shrincs-sha256' ? 0xc6 : 0xc2
+              successorSuite
             ) === successor
         );
         if (recipients.length !== 1)
           throw new Error(
             'The successor owner suite is not authorized by a local recipient key'
           );
-        successorSuite =
-          recipients[0]!.scheme === 'shrincs-sha256' ? 0xc6 : 0xc2;
       }
       const reviewedSuite = Number(
         review.fields.nextOwnerLeafVersion ??
-          (bootstrap ? review.fields.ownerLeafVersion : undefined) ??
-          0xc2
+          (bootstrap ? review.fields.ownerLeafVersion : undefined)
       );
       if (successorSuite !== reviewedSuite)
         throw new Error(
@@ -1098,8 +1093,7 @@ export class SharedSentryOperationApprovals {
                 let localSuccessor: string | undefined;
                 if (
                   key.role === 'owner' &&
-                  (key.scheme === 'slh-dsa-shake-128s' ||
-                    key.scheme === 'shrincs-sha256') &&
+                  key.scheme === 'shrincs-sha256' &&
                   signingRequest.operation !== 'updateService'
                 ) {
                   const bound = await this.bindOwner(

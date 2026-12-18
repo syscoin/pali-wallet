@@ -74,6 +74,7 @@ export interface IDecodedTransaction {
     };
     txtype?: string;
   };
+  sysxConversionSatoshis?: string;
   txid?: string;
   version?: number;
   vin?: Array<{
@@ -414,6 +415,9 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
   }
 
   if (!decodedTx) return null;
+  const conversion =
+    decodedTx.sysxConversionSatoshis &&
+    formatSyscoinValue(decodedTx.sysxConversionSatoshis);
   const isToken = decodedTx?.syscoin?.allocations?.assets?.length > 0;
   // The parent check permits one verified asset per input. Use that same
   // amount in both views, independent of optional PSBT display hints.
@@ -561,10 +565,14 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
         {decodedTx.syscoin?.txtype && (
           <div className="flex justify-between items-center gap-2">
             <Typography.Text className="text-brand-gray200 text-xs sm:text-sm flex-shrink-0">
-              {t('components.type')}
+              {conversion
+                ? t('transactions.sysxConversion')
+                : t('components.type')}
             </Typography.Text>
             <Typography.Text className="text-white text-xs sm:text-sm font-medium text-right">
-              {decodedTx.sentry
+              {conversion
+                ? `${conversion} ${activeNetwork.currency.toUpperCase()} → ${conversion} SYSX`
+                : decodedTx.sentry
                 ? t('sentry.feeType')
                 : translateTransactionType(
                     getTransactionTypeText(decodedTx.syscoin.txtype),
@@ -853,7 +861,9 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
                           >
                             <div className="flex justify-between items-center gap-3">
                               <Typography.Text className="text-brand-gray200 text-xs sm:text-sm">
-                                {row.isBurn
+                                {conversion
+                                  ? t('transactions.sysxOutputTotal')
+                                  : row.isBurn
                                   ? t('transactions.burnAmount')
                                   : t('send.amount')}
                                 :

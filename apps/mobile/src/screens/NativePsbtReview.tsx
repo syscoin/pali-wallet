@@ -20,6 +20,7 @@ export function NativePsbtReview({ review, controller, ledgerConnection, p2mrAcc
   const requestId = review.id;
   const authentication = useMemo(() => ({ isAuthenticating: () => controller.isRequestAuthenticating(requestId) }), [controller, requestId]);
   const identity = `${review.id}:${review.expiresAt}`, details = review.details;
+  const conversion = details?.sysxConversionSatoshis && formatBaseUnits(details.sysxConversionSatoshis, 8);
   const signsP2MR = p2mrAccount && details?.inputs.some(input => /^5220[0-9a-f]{64}$/.test(input.scriptHex));
   const [retired, setRetired] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<string | null>(null);
@@ -94,8 +95,8 @@ export function NativePsbtReview({ review, controller, ledgerConnection, p2mrAcc
     {details && <>
       {review.method === 'sys_sign' && <Text style={s.body}>{t('mobile.connections.psbt.partialBody')}</Text>}
       <Card style={s.card}>
-        <Text style={s.muted}>{t('mobile.connections.psbt.transactionType')}</Text>
-        <Text style={s.value}>{details.sentry ? t('sentry.feeType') : details.transactionType}</Text>
+        <Text style={s.muted}>{conversion ? t('transactions.sysxConversion') : t('mobile.connections.psbt.transactionType')}</Text>
+        <Text style={s.value}>{conversion ? `${conversion} ${review.symbol} → ${conversion} SYSX` : details.sentry ? t('sentry.feeType') : details.transactionType}</Text>
         <Text style={s.muted}>{t('send.networkFee')}</Text><Text testID="native-psbt-fee">{formatBaseUnits(details.feeSatoshis, review.decimals)} {review.symbol}</Text>
         <Text>{t('send.inputs')}: {details.inputs.length}</Text>
         <Text>{t('transactions.rbfLabel')} {details.transactionOptions.rbf ? t('components.enabled') : t('components.disabled')}</Text>
@@ -129,7 +130,7 @@ export function NativePsbtReview({ review, controller, ledgerConnection, p2mrAcc
         {output.address && <Text selectable style={s.value}>{output.address}</Text>}
         <Text style={s.muted}>{t('transactions.outputScript')}</Text><Text selectable style={s.value}>{output.scriptHex}</Text>
         {output.assets.map(asset => <React.Fragment key={asset.assetGuid}>
-          <Text>{asset.amount} {asset.symbol}</Text><Text style={s.muted}>{t('send.assetGuid')}: {asset.assetGuid}</Text>
+          <Text>{conversion ? t('transactions.sysxOutputTotal') : asset.isBurn ? t('transactions.burnAmount') : t('send.amount')}: {asset.amount} {asset.symbol}</Text><Text style={s.muted}>{t('send.assetGuid')}: {asset.assetGuid}</Text>
         </React.Fragment>)}
       </Card>)}
     </>}

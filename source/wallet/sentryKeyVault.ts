@@ -4,12 +4,7 @@ import { CORE_OWNER_PATH_BYTES } from '../shared/sentryOwnerBackup.ts';
 import type { SentryNetwork } from '../shared/sentryNetworks.ts';
 
 const roles = ['owner', 'operator', 'voting', 'collateral'] as const;
-const schemes = [
-  'bls-basic',
-  'slh-dsa-shake-128s',
-  'shrincs-sha256',
-  'secp256k1',
-] as const;
+const schemes = ['bls-basic', 'shrincs-sha256', 'secp256k1'] as const;
 
 /** The stored key representation produced by the Sentry SDK. */
 export type SentryAuthorityKey = {
@@ -30,7 +25,6 @@ export function isAllowedSentryKeyRoleScheme(
   return (
     roles.includes(role) &&
     schemes.includes(scheme) &&
-    (scheme !== 'shrincs-sha256' || role === 'owner') &&
     (role !== 'operator' || scheme !== 'secp256k1') &&
     (role === 'operator' || scheme !== 'bls-basic')
   );
@@ -47,7 +41,6 @@ export type SentryKeySummary = Omit<
 const publicKeyPatterns = {
   'bls-basic': /^[0-9a-f]{96}$/,
   secp256k1: /^[0-9a-f]{66}$/,
-  'slh-dsa-shake-128s': /^[0-9a-f]{64}$/,
   'shrincs-sha256': /^[0-9a-f]{96}$/,
 } satisfies Record<SentryAuthorityScheme, RegExp>;
 export function isSentryAuthorityPublicKey(
@@ -78,18 +71,13 @@ export function isSentryAuthorityKey(
     (key.ownerMaster === undefined ||
       (key.ownerMaster === true &&
         key.role === 'owner' &&
-        (key.scheme === 'slh-dsa-shake-128s' ||
-          key.scheme === 'shrincs-sha256'))) &&
+        key.scheme === 'shrincs-sha256')) &&
     isAllowedSentryKeyRoleScheme(key.role, key.scheme) &&
     isSentryAuthorityPublicKey(key.scheme, key.publicKey) &&
     typeof key.secretKey === 'string' &&
     new RegExp(
       `^[0-9a-f]{${
-        key.ownerMaster || key.scheme === 'slh-dsa-shake-128s'
-          ? 128
-          : key.scheme === 'shrincs-sha256'
-          ? 96
-          : 64
+        key.ownerMaster ? 128 : key.scheme === 'shrincs-sha256' ? 96 : 64
       }}$`
     ).test(key.secretKey)
   );
@@ -149,8 +137,7 @@ function validOwnerDisclosures(value: unknown): boolean {
     entries.length <= 1000 &&
     entries.every(
       ([id, row]) =>
-        (isSentryAuthorityPublicKey('slh-dsa-shake-128s', id) ||
-          isSentryAuthorityPublicKey('shrincs-sha256', id)) &&
+        isSentryAuthorityPublicKey('shrincs-sha256', id) &&
         !/^0+$/.test(id) &&
         (row === true ||
           (row &&
@@ -274,12 +261,9 @@ export function assertSentryKeyStore(
         (entry.summary.ownerMaster !== undefined &&
           (entry.summary.ownerMaster !== true ||
             entry.summary.role !== 'owner' ||
-            (entry.summary.scheme !== 'slh-dsa-shake-128s' &&
-              entry.summary.scheme !== 'shrincs-sha256'))) ||
-        // Older stores could contain role/scheme pairs that are no longer issued.
+            entry.summary.scheme !== 'shrincs-sha256')) ||
+        // Keep older classical metadata removable. Signing checks the role again after decryption.
         !roles.includes(entry.summary.role) ||
-        (entry.summary.scheme === 'shrincs-sha256' &&
-          entry.summary.role !== 'owner') ||
         typeof entry.summary.id !== 'string' ||
         !/^[a-f0-9-]{36}$/.test(entry.summary.id) ||
         typeof entry.summary.label !== 'string' ||

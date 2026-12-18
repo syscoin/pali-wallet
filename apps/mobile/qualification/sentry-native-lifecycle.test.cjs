@@ -85,13 +85,8 @@ test('native SDK timeout evidence requires one exact observed entry and leaves b
   const run = section('func runSentry(', 'func close()');
   assert.match(run, /self\.submitted \? \(self\.sdkStarted \? \.sdkJobTimeout : \.jobTimeout\) : \.readinessTimeout/);
   assert.equal((run.match(/asyncAfter\(deadline:/g) ?? []).length, 1);
-  assert.match(run, /var jobSeconds = 120\b/);
-  const allowance = run.match(/#if targetEnvironment\(simulator\)([\s\S]*?)#endif/)?.[1];
-  assert(allowance, 'The SHAKE timeout exception must remain simulator-only');
-  assert.match(allowance, /\["sign", "signManagement"\]\.contains\(type\)/);
-  assert.match(allowance, /key\["scheme"\] as\? String == "slh-dsa-shake-128s" \{\s*jobSeconds = 240\s*\}/);
-  assert.equal((run.match(/\bjobSeconds\s*=/g) ?? []).length, 2);
-  assert.match(run, /\.now\(\) \+ \.seconds\(jobSeconds\), execute: timeout/);
+  assert.match(run, /\.now\(\) \+ \.seconds\(120\), execute: timeout/);
+  assert.doesNotMatch(run, /slh-dsa-shake|jobSeconds/);
   const receive = section('fileprivate func receive(', 'fileprivate func fail(');
   const entry = receive.indexOf('type == "sdk-start"');
   assert(receive.indexOf('guard !isRevoked') < entry);

@@ -163,7 +163,7 @@ const SentryVote = () => {
                   {approval.network} ·{' '}
                   {t(
                     approval.request.chain.era === 'pq-v4'
-                      ? 'sentry.sLHDSASHAKE128s'
+                      ? 'sentry.shrincsSha256'
                       : 'sentry.legacy'
                   )}
                 </dd>

@@ -62,19 +62,19 @@ for (const fault of ['genesis', 'owner'] as const) test(`history refuses ${fault
 });
 
 test('both Syscoin account reads expose only the registered ordinary payment commitment', async () => {
-  const publicKey = '202122232425262728292a2b2c2d2e2f89fd81fdbb5b94129b14761bdc6bf682';
+  const publicKey = '202122232425262728292a2b2c2d2e2f017bd5a63a0ec4689a6e7ab02a58182b070d7368ea55b5e417bf875eab1a7900';
   const address = sentryP2MRAddress(paymentP2MRRoot(network.genesisHash, publicKey), 'sys');
   const paymentCommitment = paymentP2MRKeyCommitment(network.genesisHash, publicKey);
   const owner = { ...account, type: 'Imported' as const, address, xpub: address, paymentCommitment };
   const f = fixture(), signal = new AbortController().signal;
   for (const method of ['sys_getAccount', 'wallet_getAccount']) {
     const result = await f.host.read(normalizeDappSyscoinRead(method, []), owner, signal, f.check);
-    assert.deepEqual(result, { id: owner.index, label: owner.label, address, xpub: address, paymentCommitment });
+    assert.deepEqual(result, { id: owner.index, label: owner.label, address, xpub: address, paymentCommitment, paymentSignatureSuite: 'shrincs-sha256-v1' });
   }
 });
 
 test('native provider publishes a payment address only on the live matching registered network', async () => {
-  const address = sentryP2MRAddress(paymentP2MRRoot(network.genesisHash, 'aa'.repeat(32)), 'sys');
+  const address = sentryP2MRAddress(paymentP2MRRoot(network.genesisHash, 'aa'.repeat(48)), 'sys');
   const status = fixture(undefined, true), signal = new AbortController().signal;
   await status.host.assertPaymentPublication!(address, signal, status.check);
   assert.deepEqual(status.calls.map(url => new URL(url).pathname), ['/api/v2/', '/api/v2/block-index/123']);

@@ -227,7 +227,7 @@ it.each(cases)(
     const copy = resources[locale];
     const i18n = createInstance();
     await i18n.use(initReactI18next).init({
-      initImmediate: false,
+      initAsync: false,
       lng: locale,
       resources: { [locale]: { translation: copy } },
     });

@@ -1409,7 +1409,7 @@ test('Sentry key management keeps approvals public and bound to the selected wal
   let hold: ReturnType<typeof latch> | undefined;
   const calls: { bytes: Uint8Array<ArrayBuffer>; signal: AbortSignal }[] = [];
   const derive: DeriveSentryPublicKey = async (_role, scheme, bytes, signal) => {
-    assert.equal(bytes.byteLength, scheme === 'slh-dsa-shake-128s' ? 64 : 32);
+    assert.equal(bytes.byteLength, 32);
     assert.equal(bytes.byteOffset, 0);
     assert.equal(bytes.buffer.byteLength, bytes.byteLength);
     assert.equal(signal.aborted, false);
@@ -1456,11 +1456,11 @@ test('Sentry key management keeps approvals public and bound to the selected wal
     await selectNetwork(f, 'syscoin');
     assert.equal(f.runtime.getSentryKeyNetwork!(), 'mainnet');
     const manager = await open();
-    const shakeKey = '13'.repeat(16) + '24'.repeat(16) + '35'.repeat(16) + '46'.repeat(16);
+    const pqKey = '13'.repeat(16) + '24'.repeat(16) + '35'.repeat(16);
     for (const offset of [0, 32]) {
-      const privateLabel = shakeKey.slice(offset, offset + 32).toUpperCase();
+      const privateLabel = pqKey.slice(offset, offset + 32).toUpperCase();
       await assert.rejects(
-        manager.prepareImport(`Node ${privateLabel} | 0x${shakeKey}`, 'operator', 'slh-dsa-shake-128s'),
+        manager.prepareImport(`Node ${privateLabel} | 0x${pqKey}`, 'operator', 'shrincs-sha256'),
         { code: 'INVALID_INPUT' }
       );
     }
@@ -1600,14 +1600,14 @@ test('Sentry key management keeps approvals public and bound to the selected wal
       const currentManager = retirement === 'cancel' ? next : await open();
       if (retirement === 'expiry') t.mock.timers.enable({ apis: ['setTimeout'] });
       hold = latch();
-      const shake = retirement === 'background';
-      const draft = shake
-        ? 'First | ' + '32'.repeat(64) + '\nSecond | ' + '42'.repeat(64)
+      const batch = retirement === 'background';
+      const draft = batch
+        ? 'First | ' + '32'.repeat(32) + '\nSecond | ' + '42'.repeat(32)
         : input;
       const pending = currentManager.prepareImport(
         draft,
         'operator',
-        shake ? 'slh-dsa-shake-128s' : 'bls-basic'
+        'bls-basic'
       );
       const cancelled = assert.rejects(pending, { code: 'CANCELLED' });
       await hold.reached;

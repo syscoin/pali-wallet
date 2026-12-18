@@ -46,14 +46,14 @@ const makeRoot = (digit: string) => {
 };
 const seed =
   'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
-const marker = 'fc'.repeat(64);
+const marker = 'fc'.repeat(48);
 const slot = (network: SentryNetwork) => SENTRY_SLOT_KEYS[network];
 const current = () => undefined;
 const scopeChanged = { code: 'STORAGE_CHANGED' };
 const key = (index: number) => ({
   role: 'operator' as const,
-  scheme: 'slh-dsa-shake-128s' as const,
-  publicKey: index.toString(16).padStart(64, '0'),
+  scheme: 'shrincs-sha256' as const,
+  publicKey: index.toString(16).padStart(96, '0'),
   secretKey: marker,
 });
 
@@ -295,7 +295,7 @@ test('a SHRINCS owner path upgrades one encrypted record and survives a SQLite r
     const { args, vault } = await f.bind('testnet');
     const master = {
       role: 'owner' as const, scheme: 'shrincs-sha256' as const, ownerMaster: true as const,
-      publicKey: 'ab'.repeat(48), secretKey: marker,
+      publicKey: 'ab'.repeat(48), secretKey: 'fc'.repeat(64),
     };
     const [before] = await vault.saveSentryKeys({ ...args, entries: [{ label: 'Master', key: master }] });
     const ownerBackupPath = 'ba'.repeat(100);
@@ -315,7 +315,7 @@ test('a SHRINCS owner path upgrades one encrypted record and survives a SQLite r
 
 for (const master of [false, true]) test(`reopens 100 maximum-size encrypted ${master ? 'owner masters' : 'operator keys'}`, async () => {
   const material = (index: number) => master
-    ? { ...key(index), role: 'owner' as const, ownerMaster: true as const }
+    ? { ...key(index), role: 'owner' as const, ownerMaster: true as const, secretKey: 'fc'.repeat(64), ownerBackupPath: 'fa'.repeat(100) }
     : key(index);
   const f = await fixture();
   try {
@@ -338,8 +338,8 @@ for (const master of [false, true]) test(`reopens 100 maximum-size encrypted ${m
     const raw = f.raw('mainnet')!;
     const stored = JSON.parse(raw) as ISentryKeyStore;
     assert.equal(stored.keys.length, 100);
-    assert(stored.keys.every((entry) => entry.ciphertext.length === (master ? 606 : 574)));
-    assert.equal(Buffer.byteLength(raw), master ? 136719 : 131919);
+    assert(stored.keys.every((entry) => entry.ciphertext.length === (master ? 360 : 566)));
+    assert.equal(Buffer.byteLength(raw), master ? 114919 : 133919);
     assert(!raw.includes(marker) && !raw.includes(seed));
     await assert.rejects(
       vault.saveSentryKeys({ ...args, entries: [{ label, key: key(101) }] }),

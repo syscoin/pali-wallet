@@ -9,14 +9,14 @@ import type {
 } from '@sidhujag/sysweb3-sentry';
 
 export const SENTRY_ISOLATED_CHECK =
-  'native isolated Sentry SHAKE service and owner authorization vectors';
+  'native isolated Sentry SHRINCS service and owner authorization vectors';
 export const requiresIsolatedSentry = (phase: string, scenario: string) =>
   phase === 'create' && (scenario === 'import' || scenario === 'full_slh');
 
-const SECRET = '37'.repeat(48) + 'df7468cb62f0ff4e6ec27cbe18019216';
-const OWNER_SECRET = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f89fd81fdbb5b94129b14761bdc6bf682';
-const OWNER_PUBLIC = '202122232425262728292a2b2c2d2e2f89fd81fdbb5b94129b14761bdc6bf682';
-const PUBLIC = '37'.repeat(16) + 'df7468cb62f0ff4e6ec27cbe18019216';
+const SECRET = '37'.repeat(48);
+const OWNER_SECRET = 'a7'.repeat(48);
+const OWNER_PUBLIC = 'a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7e46d572555ceaa49f2f3c83c103c87c5ab357c279c62dcaf198a75472ba7bac3';
+const PUBLIC = '0e83359ef37bfddd85d09d26b1a9b5eae7ec865fab5e424868270d39ce4030062cb5034f22ed48c404429c3004b2453a';
 
 /** Uses the installed execution port, never an alternate signer or private-key encoder. */
 export async function qualifyNativeSentryIsolated(
@@ -52,15 +52,16 @@ export async function qualifyNativeSentryIsolated(
     {
       type: 'import',
       role: 'operator',
-      scheme: 'slh-dsa-shake-128s',
+      scheme: 'shrincs-sha256',
       secretKey: SECRET,
+      genesisHash: SENTRY_NETWORKS.mainnet.genesisHash,
     },
     check
   );
   let owner: SentryAuthorityKey | undefined;
   try {
     if (operator.publicKey !== PUBLIC)
-      throw new Error('QUALIFICATION_SENTRY_SHAKE_PUBLIC_KEY_FAILED');
+      throw new Error('QUALIFICATION_SENTRY_SHRINCS_PUBLIC_KEY_FAILED');
     const chain = {
       genesisHash: SENTRY_NETWORKS.mainnet.genesisHash,
       era: 'pq-v4' as const,
@@ -69,7 +70,7 @@ export async function qualifyNativeSentryIsolated(
       '010000000101010101010101010101010101010101010101010101010101010101010101010000000000ffffffff01a086010000000000015100000000';
     const collateral = '0100000001' + '02'.repeat(32) +
       '0000000000ffffffff0100a0724e18090000225220' +
-      sentryP2MRRoot(chain.genesisHash, 'collateral', 'cd'.repeat(32)) + '00000000';
+      sentryP2MRRoot(chain.genesisHash, 'collateral', 'cd'.repeat(48)) + '00000000';
     const node = {
       proTxHash: 'a1'.repeat(32),
       collateralOutpoint: { txid: decodeSentryTransaction(collateral).txid, vout: 0 },
@@ -82,7 +83,7 @@ export async function qualifyNativeSentryIsolated(
       votingKeyId: '22'.repeat(20),
       payoutScript: '76a914' + '11'.repeat(20) + '88ac',
       pqRecord: {
-        version: 1,
+        version: 2,
         profile: 1,
         keyVersion: 1,
         publicKey: PUBLIC,
@@ -95,12 +96,13 @@ export async function qualifyNativeSentryIsolated(
       pqOwnerRecord: {
         commitment: sentryP2MRRoot(chain.genesisHash, 'owner', OWNER_PUBLIC), keyVersion: 1, activatedHeight: 100,
       },
-      pqVotingCommitment: sentryP2MRRoot(chain.genesisHash, 'voting', '99'.repeat(32)),
+      pqVotingCommitment: sentryP2MRRoot(chain.genesisHash, 'voting', '99'.repeat(48)),
     };
     const context = {
       chain,
       node,
       network: SENTRY_NETWORKS.mainnet.encoding,
+      shrincsOwnerReleaseProfile: { genesisHash: chain.genesisHash, chainId: 57, hrp: 'sys', nextBlockHeight: 101, shrincsOwnerActive: true } as const,
       previousTransactions: [funding],
       registeredCollateralTransactionHex: collateral,
       maxFeeSatoshis: '10000',
@@ -121,9 +123,9 @@ export async function qualifyNativeSentryIsolated(
     );
     if (
       signed.authorizationHash !==
-      '05515469dbd8862f643564bb9c0fae0dbf004fc164a870d7e948c7240317fe85'
+      '231eb129429b33ee2038252faca016b1f89ff4ff6232b860adde027ba125ace8'
     )
-      throw new Error('QUALIFICATION_SENTRY_SHAKE_SERVICE_FAILED');
+      throw new Error('QUALIFICATION_SENTRY_SHRINCS_SERVICE_FAILED');
     const verified = await execute<SentryOperationReview>(
       {
         type: 'verifyFee',
@@ -133,11 +135,11 @@ export async function qualifyNativeSentryIsolated(
       check
     );
     if (verified.authorizationHash !== signed.authorizationHash)
-      throw new Error('QUALIFICATION_SENTRY_SHAKE_SERVICE_FAILED');
-    owner = { role: 'owner', scheme: 'slh-dsa-shake-128s', publicKey: OWNER_PUBLIC, secretKey: OWNER_SECRET };
+      throw new Error('QUALIFICATION_SENTRY_SHRINCS_SERVICE_FAILED');
+    owner = { role: 'owner', scheme: 'shrincs-sha256', publicKey: OWNER_PUBLIC, secretKey: OWNER_SECRET };
     const management = buildSentryRegistrarUpdate({
       pqOwnerOpening: OWNER_PUBLIC,
-      pqOwnerCommitment: sentryP2MRRoot(chain.genesisHash, 'owner', 'ab'.repeat(32)),
+      pqOwnerCommitment: sentryP2MRRoot(chain.genesisHash, 'owner', 'ab'.repeat(48)),
       chain,
       node,
       payoutScript: '76a914' + '33'.repeat(20) + '88ac',
@@ -166,9 +168,9 @@ export async function qualifyNativeSentryIsolated(
       ownerReview.authorizations.length !== 1 ||
       !ownerReview.authorizations[0]?.signed ||
       ownerReview.authorizations[0].digest !==
-        '4f26287fc1e77a62776c6caa62542d4fbf355e2f66458a7015d2f290105d4178'
+        'f8215bdaf1735c984730cd6f7c4779195e13c461ad11a91f679eb4a865f8d24b'
     )
-      throw new Error('QUALIFICATION_SENTRY_SHAKE_OWNER_FAILED');
+      throw new Error('QUALIFICATION_SENTRY_SHRINCS_OWNER_FAILED');
     check();
     return providedExecute;
   } finally {

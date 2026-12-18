@@ -61,9 +61,7 @@ const SentryKeys = () => {
   const [scheme, setScheme] = useState<SentryAuthorityScheme>('bls-basic');
   const [ownerMaster, setOwnerMaster] = useState(false);
   const ownerImport =
-    ownerMaster &&
-    role === 'owner' &&
-    ['slh-dsa-shake-128s', 'shrincs-sha256'].includes(scheme)
+    ownerMaster && role === 'owner' && scheme === 'shrincs-sha256'
       ? { ownerMaster: true as const }
       : {};
   const [label, setLabel] = useState('');
@@ -405,7 +403,7 @@ const SentryKeys = () => {
           ? t('sentry.legacyBLS')
           : key.scheme === 'secp256k1'
           ? t('sentry.secp256k1')
-          : t('sentry.sLHDSASHAKE128s')}{' '}
+          : t('sentry.shrincsSha256')}{' '}
         · {t(`sentry.roles.${key.role}`)}
       </p>
       <p className="mt-3 break-all font-mono text-xs">
@@ -698,27 +696,16 @@ const SentryKeys = () => {
             <select
               aria-label={t('sentry.keyType')}
               className={fieldClass}
-              value={
-                ownerMaster
-                  ? scheme === 'shrincs-sha256'
-                    ? 'shrincs-owner-master'
-                    : 'owner-master'
-                  : scheme
-              }
+              value={ownerMaster ? 'shrincs-owner-master' : scheme}
               disabled={busy}
               onChange={(e) => {
+                const master = e.target.value === 'shrincs-owner-master';
                 setScheme(
-                  e.target.value === 'owner-master'
-                    ? 'slh-dsa-shake-128s'
-                    : e.target.value === 'shrincs-owner-master'
+                  master
                     ? 'shrincs-sha256'
                     : (e.target.value as SentryAuthorityScheme)
                 );
-                setOwnerMaster(
-                  ['owner-master', 'shrincs-owner-master'].includes(
-                    e.target.value
-                  )
-                );
+                setOwnerMaster(master);
                 setSecret('');
                 setBatchText('');
                 setBackup(false);
@@ -729,19 +716,13 @@ const SentryKeys = () => {
               ) : (
                 <option value="secp256k1">{t('sentry.legacySecp256k1')}</option>
               )}
-              <option value="slh-dsa-shake-128s">
-                {t('sentry.sLHDSASHAKE128sSentryPQ')}
+              <option value="shrincs-sha256">
+                {t('sentry.shrincsSha256')}
               </option>
               {role === 'owner' && (
-                <>
-                  <option value="shrincs-sha256">SHRINCS (SHA-256)</option>
-                  <option value="shrincs-owner-master">
-                    SHRINCS (SHA-256) · {t('sentry.ownerMaster')}
-                  </option>
-                </>
-              )}
-              {role === 'owner' && (
-                <option value="owner-master">{t('sentry.ownerMaster')}</option>
+                <option value="shrincs-owner-master">
+                  {t('sentry.shrincsSha256')} · {t('sentry.ownerMaster')}
+                </option>
               )}
             </select>
           </label>
@@ -840,7 +821,11 @@ const SentryKeys = () => {
                 autoComplete: 'new-password',
                 spellCheck: false,
                 // Leave room for one extra character so an oversized paste is rejected in full.
-                maxLength: ownerMaster ? CORE_OWNER_BACKUP_MAX + 1 : 130,
+                maxLength:
+                  ownerMaster ||
+                  (scheme === 'shrincs-sha256' && role === 'voting')
+                    ? CORE_OWNER_BACKUP_MAX + 1
+                    : 130,
               }
             )}
           <label className="flex items-start gap-3 text-sm">

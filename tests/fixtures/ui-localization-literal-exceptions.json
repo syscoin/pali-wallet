@@ -297,20 +297,6 @@
       "reason": "Protocol name shared by the extension and the node."
     },
     {
-      "file": "source/pages/Settings/SentryKeys.tsx",
-      "kind": "jsx-text",
-      "text": "SHRINCS (SHA-256)",
-      "count": 1,
-      "reason": "Exact signature scheme and hash algorithm."
-    },
-    {
-      "file": "source/pages/Settings/SentryKeys.tsx",
-      "kind": "jsx-text",
-      "text": "SHRINCS (SHA-256) ·",
-      "count": 1,
-      "reason": "Exact signature scheme preceding the localized owner label."
-    },
-    {
       "file": "source/pages/Start/Start.tsx",
       "kind": "jsx-text",
       "text": "Pali",

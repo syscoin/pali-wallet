@@ -156,6 +156,18 @@ export async function runShrincsPaymentJob<T extends SentryCryptoResult>(
         ),
       } as T;
     }
+    if (job.type === 'deriveFourShrincsPaymentKeys') {
+      if (!/^[0-9a-f]{384}$/.test(job.secretKey)) throw new Error();
+      let publicKey = '';
+      for (let start = 0; start < 384; start += 96) {
+        assertSynchronousEvmFeeGuard(assertCurrent);
+        const key = await regtestShrincsPaymentInWorker(
+          job.secretKey.slice(start, start + 96)
+        );
+        publicKey += key.publicKey;
+      }
+      return { publicKey } as T;
+    }
     if (job.type === 'deriveRegtestShrincsPayment') {
       const { publicKey } = await regtestShrincsPaymentInWorker(
         job.secretKey,

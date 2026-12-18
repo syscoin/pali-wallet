@@ -115,10 +115,5 @@ export function usePrivateFreshSigner(ownedPrompt: () => boolean = noPrompt) {
       createRetainedPrivateSigner(password, await open(), options),
     [open]
   );
-  const createP2mr = useCallback(
-    async (key: string, signal?: AbortSignal) =>
-      createRetainedPrivateSigner(key, await open(signal), true),
-    [open]
-  );
-  return { host, createFresh, createP2mr };
+  return { host, createFresh };
 }

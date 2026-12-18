@@ -51,7 +51,7 @@ test('unknown and hostile exceptions cannot disclose their text or invoke access
 
 test('failure evidence refuses unknown fields, labels, codes, durations and getters', () => {
   const valid = { step: 'owner-verify', phase: 'completed', elapsedMs: 7,
-    code: 'QUALIFICATION_SENTRY_SHAKE_OWNER_FAILED' };
+    code: 'QUALIFICATION_SENTRY_SHRINCS_OWNER_FAILED' };
   assert.deepEqual(readSentryIsolatedDiagnostic(valid), valid);
   const getter = { ...valid };
   Object.defineProperty(getter, 'step', { get() { assert.fail('getter invoked'); } });

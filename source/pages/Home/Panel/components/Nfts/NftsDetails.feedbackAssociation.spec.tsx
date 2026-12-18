@@ -127,7 +127,7 @@ beforeEach(async () => {
         { translation },
       ])
     ),
-    initImmediate: false,
+    initAsync: false,
     interpolation: { escapeValue: false },
     react: { useSuspense: false },
   });

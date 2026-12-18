@@ -1,3 +1,4 @@
+import { equalBytes } from '../../../../source/utils/syscoinPsbtValues.ts';
 import { isP2MRScript } from '../../../../source/utils/p2mrPaymentPsbt.ts';
 import { p2mrPaymentNetwork } from '../../../../source/utils/syscoinPsbtReview.ts';
 import { isP2MRPaymentAddress } from '../core/utxoAddresses.ts';
@@ -89,6 +90,7 @@ export async function prepareNativeDappPsbt(request: NativePsbtRequest, lifetime
   const host: PsbtApprovalHost = {
     ledger: scope.account.type === 'Ledger',
     network: scope.network,
+    paymentAddress: scope.account.address,
     sdk: sender,
     assertCurrent: check,
     assertSoftwareSpend(inputs, outputs) {
@@ -99,7 +101,7 @@ export async function prepareNativeDappPsbt(request: NativePsbtRequest, lifetime
           (scope.account.xpub.startsWith('p2mrw1:') && p2mrPaymentNetwork(network) === 'regtest')) &&
           isP2MRPaymentAddress(scope.account.address, network)
           ? syscoinUtils.bitcoinjs.address.toOutputScript(scope.account.address, network.addressNetwork) : undefined;
-        const ordinaryInputs = inputs.filter(script => !selectedPayment || !Buffer.from(script).equals(selectedPayment));
+        const ordinaryInputs = inputs.filter(script => !selectedPayment || !equalBytes(script, selectedPayment));
         const ordinaryOutputs = outputs.map(output => output.script).filter(script => !p2mrPaymentNetwork(network) || !isP2MRScript(script));
         assertUtxoSoftwareSpend(scope.network, [...ordinaryInputs, ...ordinaryOutputs]);
         if (ports.paymentFundingAddress && ordinaryInputs.length) throw new Error('PSBT_UNEXPECTED_FUNDING_ADDRESS');

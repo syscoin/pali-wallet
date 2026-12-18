@@ -64,7 +64,7 @@ const dependencies = [
   {
     name: 'safe-buffer',
     version: '5.1.2',
-    anchor: 'level-iterator-stream',
+    anchor: 'readable-stream',
     file: 'index.js',
     match: /[\\/]node_modules[\\/]safe-buffer[\\/]index\.js$/,
     compareDependencies: 'buffer',

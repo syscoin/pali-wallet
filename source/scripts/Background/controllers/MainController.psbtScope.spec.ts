@@ -51,8 +51,10 @@ import { webcrypto } from 'crypto';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 
 import { UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED } from '../../../shared/utxoSendErrors';
-import { bindRegtestShrincsPayment } from '../../../wallet/p2mrPaymentSigner';
-import { signP2MRPaymentInWorker } from '../../../wallet/p2mrPaymentWasm';
+import {
+  bindP2MRPaymentSigner,
+  bindRegtestShrincsPayment,
+} from '../../../wallet/p2mrPaymentSigner';
 import { executeSentryCryptoJob } from '../../../wallet/sentryCryptoExecution';
 import * as compactDatabase from '../../../wallet/utxoCompactSuccessorDb';
 import * as utxoReplacement from '../../../wallet/utxoReplacement';
@@ -1091,7 +1093,7 @@ describe('PSBT approval context', () => {
       }),
       {
         captureEvmSubmission: null,
-        signP2MRPayment: signP2MRPaymentInWorker,
+        signP2MRPayment: bindP2MRPaymentSigner(executeSentryCryptoJob),
         readPublicShrincsPaymentStatus: (
           network: typeof state.vault.activeNetwork,
           check: () => void
@@ -1230,7 +1232,11 @@ describe('PSBT approval context', () => {
       expect(sign).not.toHaveBeenCalled();
       advertised = 100000;
       const honest = await wallet.getEstimateSysTransactionFee(request);
-      expect(honest.utxoFeeReview.feeSatoshis).toBe('452');
+      // Coinselect 1.2.2 reserves 148 bytes for a compressed P2PKH input.
+      const estimatedVbytes = 11 + 148 + 2 * 34;
+      expect(honest.utxoFeeReview.feeSatoshis).toBe(
+        String(estimatedVbytes * 2)
+      );
       await expect(
         wallet.signSyscoinPsbt({
           psbt: honest.psbt,
@@ -1370,6 +1376,17 @@ describe('PSBT approval context', () => {
       preparationActive = true;
       const account = await create();
       expect(account.paymentCommitment).toMatch(/^[0-9a-f]{64}$/);
+      const { projectWalletAccount } = jest.requireActual(
+        '../../../shared/dappWalletReads'
+      );
+      expect(
+        projectWalletAccount(account, state.vault.activeNetwork)
+      ).toMatchObject({
+        address: account.address,
+        xpub: account.address,
+        paymentCommitment: account.paymentCommitment,
+        paymentSignatureSuite: 'shrincs-sha256-v1',
+      });
       const recovery = wallet.storeCreatedAccount.mock.calls[0][3];
       const { readImportedRecoverySecret } = jest.requireActual(
         '../../../wallet/importedAccountRecovery'
@@ -1416,9 +1433,33 @@ describe('PSBT approval context', () => {
       };
       await expect(
         wallet.getEstimateSysTransactionFee(request)
-      ).rejects.toThrow(inactive);
+      ).rejects.toMatchObject({
+        code: 'TRANSACTION_CREATION_FAILED',
+        message: 'SHRINCS payment release capability is unavailable',
+      });
       preparationActive = true;
       const quote = await wallet.getEstimateSysTransactionFee(request);
+      // 2 sat/vB for one stateless SHRINCS input, a P2PKH recipient and P2MR change.
+      expect(quote.fee).toBe(((11 + 1525 + 34 + 43) * 2) / 1e8);
+      expect(quote.utxoFeeReview.feeSatoshis).toBe('3226');
+      for (const nativeSweep of [false, true]) {
+        const max = await wallet.getEstimateSysTransactionFee({
+          ...request,
+          amount: '0.0009',
+          isMax: true,
+          token: null,
+          ...(nativeSweep && { nativeSweep }),
+        });
+        const outputs = actualPsbtUtils.fromPali(max.psbt, network).txOutputs;
+        expect(outputs.map(({ address }) => address)).toEqual(
+          nativeSweep
+            ? [request.receivingAddress]
+            : [request.receivingAddress, expectedChange]
+        );
+        expect(outputs[0].value + BigInt(max.utxoFeeReview.feeSatoshis)).toBe(
+          BigInt(nativeSweep ? 100000 : 90000)
+        );
+      }
       const unsigned = actualPsbtUtils.fromPali(quote.psbt, network);
       expect(unsigned.txOutputs.map(({ address }) => address)).toContain(
         expectedChange
@@ -1482,7 +1523,7 @@ describe('PSBT approval context', () => {
         .fromPali(await sign(), network)
         .extractTransaction();
       expect(signed.ins[0].witness.map((value) => value.length)).toEqual([
-        7856, 32, 68, 33,
+        5777, 48, 68, 33,
       ]);
       expect(Number(quote.utxoFeeReview.feeSatoshis)).toBeGreaterThanOrEqual(
         signed.virtualSize() * 2
@@ -1823,6 +1864,20 @@ describe('PSBT approval context', () => {
         );
         indexed = tip;
         const account = await ring.activateP2MRPaymentAccount();
+        const { projectWalletAccount } = jest.requireActual(
+          '../../../shared/dappWalletReads'
+        );
+        const projection = projectWalletAccount(
+          account,
+          state.vault.activeNetwork
+        );
+        expect(projection).toMatchObject({
+          address: account.address,
+          paymentFundingAddress: account.address,
+          paymentCommitment: expect.stringMatching(/^[0-9a-f]{64}$/),
+          paymentSignatureSuite: 'shrincs-sha256-v1',
+        });
+        expect(projection).not.toHaveProperty('xpub');
         state.vault.accounts.HDAccount[0] = account;
         const nextPage = await ring.deriveP2MRPaymentWindow({
           receiveStart: 20,

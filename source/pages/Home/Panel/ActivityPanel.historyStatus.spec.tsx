@@ -4,6 +4,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 
+import { activityNotificationScopeKey } from '../../../shared/activityNotifications';
 import MasterController from 'scripts/Background/controllers/index';
 import { CancellablePromises } from 'scripts/Background/controllers/promises/cancellablesPromises';
 import TransactionsManager from 'scripts/Background/controllers/transactions';
@@ -371,6 +372,29 @@ const heldRead = () => {
   });
   return { promise, resolve };
 };
+
+it('keeps P2MR watch descriptors out of bounded activity notification scopes', () => {
+  const { vault } = mockStore.getState();
+  const account = vault.accounts.HDAccount[0];
+  const scopeFor = (
+    xpub: string,
+    isBitcoinBased = true,
+    address = account.address
+  ) =>
+    mockController.activityNotificationScope(
+      vault.activeAccount,
+      { ...account, xpub, address },
+      network,
+      isBitcoinBased
+    );
+  const watch = `p2mrw1:${'a'.repeat(2630)}`;
+  const key = activityNotificationScopeKey(scopeFor(watch));
+  expect(key).not.toContain('p2mrw1:');
+  expect(activityNotificationScopeKey(scopeFor(watch, true, 'next'))).toBe(key);
+  expect(activityNotificationScopeKey(scopeFor(watch + 'b'))).not.toBe(key);
+  expect(scopeFor(account.xpub).accountAddress).toBe(account.xpub);
+  expect(scopeFor(account.xpub, false).accountAddress).toBe(account.address);
+});
 
 it('waits for a public payment address before starting activity history', async () => {
   emptyInitialHistory();

@@ -1,14 +1,21 @@
 import { PsbtUtils } from '@sidhujag/sysweb3-keyring/cjs/utils/psbt.js';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
-import { utils as syscoinTransactionTypes } from 'syscointx-js';
+import {
+  getSyscoinTxType,
+  utils as syscoinTransactionTypes,
+} from 'syscointx-js';
 
 import { assertSynchronousEvmFeeGuard } from '../shared/evmFeeGuard.ts';
 import { p2mrPaymentParameters } from '../shared/p2mrPaymentAddress.ts';
+import { p2mrAddressChain } from '../shared/p2mrPublication.ts';
 import {
   capturePsbtEnvelope,
   type PsbtEnvelope,
 } from '../shared/psbtEnvelope.ts';
-import { parseSyscoinAssetGuid } from '../shared/syscoinAssetIds.ts';
+import {
+  parseSyscoinAssetGuid,
+  SYSX_ASSET_GUID,
+} from '../shared/syscoinAssetIds.ts';
 import {
   inspectUtxoRbf,
   reviewUtxoTransactionOptions,
@@ -28,13 +35,17 @@ import {
   bindVerifiedSyscoinBurn,
   getAssetReviewRows,
   getCanonicalOutputRecipient,
+  canonicalP2MRAddress,
   p2mrPaymentNetwork,
   getSyscoinPsbtReviewError,
   type IAssetMetadata,
 } from '../utils/syscoinPsbtReview.ts';
 import {
   createUtxoFeeReview,
+  equalBytes,
+  assertSysxPayoutData,
   assertUtxoFeeReview,
+  isPositiveSptAmount,
   getVerifiedSyscoinPsbtValueSummary,
   type UtxoFeeReview,
 } from '../utils/syscoinPsbtValues.ts';
@@ -97,6 +108,7 @@ export type PsbtApprovalReview = Readonly<{
     valueSatoshis: string;
   }>[];
   sentry: SentryFeeReview | null;
+  sysxConversionSatoshis?: string;
   transactionOptions: UtxoTransactionOptions;
   transactionType: string;
   unsignedHash: string;
@@ -130,6 +142,7 @@ export type PsbtSigningPorts = Readonly<{
   }>;
   ledger?: boolean;
   network: PsbtNetwork;
+  paymentAddress?: string;
   sdk: Pick<ISyscoinTransactions, 'signPSBT'>;
   withSignatureRelease<T>(
     operation: (markDisclosed: () => void) => Promise<T>
@@ -304,14 +317,100 @@ export async function verifyPsbtEnvelope(
   return { psbt, summary, reviewedParents };
 }
 
+type VerifiedSummary = Awaited<
+  ReturnType<typeof getVerifiedSyscoinPsbtValueSummary>
+>;
+
 export type VerifiedSigningPsbt = {
   psbt: Psbt;
   reviewedParents?: ReadonlyMap<string, Transaction>;
-  summary: Pick<
-    Awaited<ReturnType<typeof getVerifiedSyscoinPsbtValueSummary>>,
-    'feeSatoshis' | 'inputScripts'
-  >;
+  summary: Pick<VerifiedSummary, 'feeSatoshis' | 'inputScripts'> &
+    Partial<Pick<VerifiedSummary, 'burnDestination' | 'assetAllocations'>>;
 };
+
+/** Native bridge requests can spend and pay only the selected payment script. */
+export function reviewSysxTransfer(
+  { psbt, summary }: VerifiedSigningPsbt,
+  network: PsbtNetwork,
+  address?: string,
+  decoded?: NonNullable<Parameters<typeof getSyscoinPsbtReviewError>[0]>
+) {
+  const { version } = psbt;
+  const { inputScripts, assetAllocations: assets } = summary;
+  if (
+    (version !== 138 &&
+      version !== 139 &&
+      version !== 140 &&
+      version !== 141) ||
+    (!inputScripts.some(isP2MRScript) &&
+      !p2mrAddressChain(address, network.chainId))
+  )
+    return undefined;
+
+  const outputs = psbt.txOutputs;
+  const script = Buffer.from(inputScripts[0] ?? []);
+  const hex = script.toString('hex');
+  const data = outputs.findIndex((out) => out.script[0] === 0x6a);
+  const asset = assets?.[0];
+  const credit = version === 139 || version === 140;
+  const payout = credit
+    ? asset?.values[0]
+    : asset?.values.find(({ n }) => n === data);
+  const recipient = version === 141 ? summary.burnDestination : hex;
+  if (
+    !address ||
+    canonicalP2MRAddress(hex, network) !== address ||
+    inputScripts.length !== psbt.data.inputs.length ||
+    inputScripts.some((s, i) => {
+      const input = psbt.data.inputs[i];
+      return (
+        !equalBytes(script, s) ||
+        !input?.nonWitnessUtxo ||
+        input.finalScriptSig ||
+        input.finalScriptWitness ||
+        input.partialSig?.length ||
+        input.sighashType
+      );
+    }) ||
+    !recipient ||
+    !payout ||
+    assets?.length !== 1 ||
+    asset?.assetGuid !== SYSX_ASSET_GUID ||
+    asset.values.some(({ value }) => !isPositiveSptAmount(value)) ||
+    new Set(asset.values.map(({ n }) => n)).size !== asset.values.length ||
+    (version === 139
+      ? !isPositiveSptAmount(outputs[data]?.value.toString())
+      : outputs[data]?.value !== BigInt(0)) ||
+    outputs.some((out, i) => i !== data && !equalBytes(script, out.script)) ||
+    (version === 138 &&
+      (data === 0 || outputs[0]?.value.toString() !== payout.value)) ||
+    (credit &&
+      (asset.values.length !== 1 || payout.n === data || !outputs[payout.n]))
+  )
+    throw new Error('Invalid wallet-funded SYSX transfer');
+  if (version !== 141) assertSysxPayoutData(outputs[data]!.script, version);
+  if (
+    decoded &&
+    (decoded.syscoin?.txtype !== getSyscoinTxType(version) ||
+      outputs.some(({ script }, i) => {
+        const output = decoded.vout?.[i];
+        return (
+          output?.n !== i ||
+          output.scriptPubKey?.hex !== Buffer.from(script).toString('hex') ||
+          (i === data
+            ? output.scriptPubKey.type !== 'nulldata'
+            : getCanonicalOutputRecipient(output, network) !== address)
+        );
+      }))
+  )
+    throw new Error('SYSX display does not match the verified PSBT');
+  return {
+    version,
+    chainId: network.chainId,
+    recipient,
+    amount: version === 139 ? outputs[data]!.value.toString() : payout.value,
+  } as const;
+}
 
 async function verifyFee(
   host: PsbtSigningPorts,
@@ -361,7 +460,13 @@ export async function signReviewedPsbt(
       undefined,
       host.fee.getParents
     );
-    return signVerifiedPsbt(host, { ...input, psbt: envelope, verified, read });
+    return signVerifiedPsbt(host, {
+      ...input,
+      psbt: envelope,
+      verified,
+      read,
+      dappReviewed: true,
+    });
   });
 }
 
@@ -406,6 +511,7 @@ export async function signVerifiedPsbt(
   host: PsbtSigningPorts,
   input: Readonly<{
     assertCurrent(): void;
+    dappReviewed?: boolean;
     feeAuthorization: unknown;
     psbt: PsbtEnvelope;
     read: PsbtOwnedRead;
@@ -472,9 +578,21 @@ export async function signVerifiedPsbt(
       sentry && host.ledger
         ? ledgerFeeEnvelope(psbt, input.verified.reviewedParents)
         : PsbtUtils.toPali(psbt);
+    const transfer = reviewSysxTransfer(
+      input.verified,
+      host.network,
+      host.paymentAddress
+    );
+    if (transfer && !input.dappReviewed)
+      throw new Error('SYSX transfer requires dapp approval');
     const result = await host.sdk.signPSBT(
       { psbt: signingEnvelope },
-      input.read
+      transfer
+        ? {
+            ...input.read,
+            reviewedSysxTransfer: Object.freeze({ ...review, ...transfer }),
+          }
+        : input.read
     );
     check();
     const signed = capturePsbtEnvelope(result);
@@ -594,6 +712,12 @@ export async function preparePsbtApproval(
       decoded.vout.length !== summary.outputValuesSatoshis.length
     )
       throw new Error('Decoded outputs do not match the PSBT');
+    const transfer = reviewSysxTransfer(
+      { psbt, summary },
+      network,
+      capturedHost.paymentAddress,
+      decoded
+    );
     const burn = bindVerifiedSyscoinBurn(
       psbt.version,
       decoded.syscoin?.burn,
@@ -637,6 +761,9 @@ export async function preparePsbtApproval(
       method,
       origin,
       feeSatoshis: summary.feeSatoshis,
+      ...(transfer?.version === 139 && {
+        sysxConversionSatoshis: transfer.amount,
+      }),
       unsignedHash: feeReview.unsignedHash,
       transactionType: decoded.syscoin?.txtype || 'bitcoin',
       transactionOptions: reviewUtxoTransactionOptions(

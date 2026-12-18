@@ -3,9 +3,7 @@ import type { RunSentryCrypto } from '../../../../source/wallet/sentryCryptoJobs
 import { isSentryKeyValidationBusy } from '../core/sentryKeyValidation.ts';
 
 import {
-  CORE_OWNER_PREFIX, CORE_SHRINCS_OWNER_PREFIX, CORE_SHRINCS_MASTER_OFFSET, CORE_SHRINCS_MASTER_END,
-  CORE_OWNER_MASTER_OFFSET,
-  CORE_OWNER_MASTER_END,
+  CORE_SHRINCS_OWNER_PREFIX, CORE_SHRINCS_MASTER_OFFSET, CORE_SHRINCS_MASTER_END,
 } from '../../../../source/shared/sentryOwnerBackup.ts';
 import { SENTRY_NETWORKS, type SentryNetwork } from '../../../../source/shared/sentryNetworks.ts';
 import {
@@ -252,7 +250,7 @@ export function createNativeSentryKeyManagement(ports: Ports) {
           privateKey.fill(0);
         }
       }, ownerMaster).map(({ label, secretKey }, index) => {
-        const prefix = scheme === 'shrincs-sha256' ? CORE_SHRINCS_OWNER_PREFIX : CORE_OWNER_PREFIX;
+        const prefix = CORE_SHRINCS_OWNER_PREFIX;
         const portable = secretKey.startsWith(prefix);
         const hex = portable ? secretKey.slice(prefix.length) : secretKey;
         const secret = new Uint8Array(hex.length / 2);
@@ -362,7 +360,7 @@ export function createNativeSentryKeyManagement(ports: Ports) {
           try {
             if (
               typeof input !== 'string' ||
-              (ownerMaster && (role !== 'owner' || !['slh-dsa-shake-128s','shrincs-sha256'].includes(scheme) || !ports.runCrypto)) ||
+              (ownerMaster && (role !== 'owner' || scheme !== 'shrincs-sha256' || !ports.runCrypto)) ||
               (scheme === 'shrincs-sha256' && (network === 'regtest' || !ports.runCrypto)) ||
               !isAllowedSentryKeyRoleScheme(role, scheme)
             )
@@ -377,22 +375,38 @@ export function createNativeSentryKeyManagement(ports: Ports) {
           for (const { label, line, secret, portable } of entries) {
             check(approval);
             let publicKey: unknown;
+            let signingSecret = secret;
             let owner: PreparedKey['owner'];
             try {
               if (ownerMaster) {
                 const key = await ports.runCrypto!<SentryAuthorityKey>({
                   type: 'importOwnerMaster',
-                  ...(scheme === 'shrincs-sha256' && { scheme }),
-                  secretKey: (portable ? (scheme === 'shrincs-sha256' ? CORE_SHRINCS_OWNER_PREFIX : CORE_OWNER_PREFIX) : '') + toSecretHex(secret),
+                  scheme: 'shrincs-sha256',
+                  secretKey: (portable ? CORE_SHRINCS_OWNER_PREFIX : '') + toSecretHex(secret),
                   genesisHash: SENTRY_NETWORKS[network].genesisHash,
                 }, () => check(approval));
                 publicKey = key.publicKey;
                 owner = { initialOwnerOpened: key.initialOwnerOpened, ownerBackupPath: key.ownerBackupPath };
                 key.secretKey = '';
               } else if (scheme === 'shrincs-sha256') {
-                const key = await ports.runCrypto!<SentryAuthorityKey>({ type: 'import', role, scheme, secretKey: toSecretHex(secret) }, () => check(approval));
-                publicKey = key.publicKey;
-                key.secretKey = '';
+                const key = await ports.runCrypto!<SentryAuthorityKey>({
+                  type: 'import', role, scheme, genesisHash: SENTRY_NETWORKS[network].genesisHash,
+                  secretKey: (portable ? CORE_SHRINCS_OWNER_PREFIX : '') + toSecretHex(secret),
+                }, () => check(approval));
+                try {
+                  check(approval);
+                  publicKey = key.publicKey;
+                  // A portable voting backup contains the master. Keep only its role-specific seed.
+                  if (portable) {
+                    if (role !== 'voting' || !/^[0-9a-f]{96}$/.test(key.secretKey)) throw invalid();
+                    signingSecret = new Uint8Array(48);
+                    approval.secrets.push(signingSecret);
+                    for (let i = 0; i < signingSecret.length; i++)
+                      signingSecret[i] = Number.parseInt(key.secretKey.slice(2 * i, 2 * i + 2), 16);
+                  }
+                } finally {
+                  key.secretKey = '';
+                }
               } else {
                 publicKey = await derive(role, scheme, secret, approval);
               }
@@ -411,9 +425,9 @@ export function createNativeSentryKeyManagement(ports: Ports) {
               throw new NativeSentryKeysError('DUPLICATE');
             seen.add(identity);
             // Keep the authenticated path out of the public approval summary.
-            const master = portable
-              ? (scheme === 'shrincs-sha256' ? secret.subarray(CORE_SHRINCS_MASTER_OFFSET, CORE_SHRINCS_MASTER_END) : secret.subarray(CORE_OWNER_MASTER_OFFSET, CORE_OWNER_MASTER_END)) : secret;
-            keys.push({ key, label: existing?.label ?? label, secret: master, owner });
+            if (ownerMaster && portable)
+              signingSecret = secret.subarray(CORE_SHRINCS_MASTER_OFFSET, CORE_SHRINCS_MASTER_END);
+            keys.push({ key, label: existing?.label ?? label, secret: signingSecret, owner });
           }
           const review: SentryKeyImportReview = Object.freeze({
             expiresAt: approval.deadline,

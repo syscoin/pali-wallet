@@ -82,7 +82,7 @@ jest.mock('components/index', () => ({
 const showEditor = async (locale: keyof typeof resources): Promise<i18n> => {
   const instance = createInstance();
   await instance.use(initReactI18next).init({
-    initImmediate: false,
+    initAsync: false,
     lng: locale,
     fallbackLng: 'en',
     resources: Object.fromEntries(

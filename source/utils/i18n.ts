@@ -118,7 +118,7 @@ const initI18next = async () => {
   // Register a ready instance before the first await. Rendering useTranslation
   // without one changes its hook order when language storage later responds.
   await i18next.use(initReactI18next).init({
-    initImmediate: false,
+    initAsync: false,
     lng: defaultLocale,
     react: {
       useSuspense: false,

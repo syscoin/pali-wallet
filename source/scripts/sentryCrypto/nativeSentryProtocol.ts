@@ -2,7 +2,7 @@ import { PQ_FUNDING_VOTE_BYTES } from '@sidhujag/sysweb3-sentry/p2mr';
 
 import { assertJsonTextBudget } from '../../shared/jsonTextBudget.ts';
 import {
-  isCoreOwnerBackup,
+  isCoreShrincsVotingBackup,
   isCoreShrincsOwnerBackup,
 } from '../../shared/sentryOwnerBackup.ts';
 import {
@@ -73,6 +73,8 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
     throw failed();
   const job = envelope.job;
   if (!object(job)) throw failed();
+  if (job.type === 'deriveFourShrincsPaymentKeys' && !hex(job.secretKey, 192))
+    throw failed();
   const fields: Record<SentryCryptoJob['type'], string[]> = {
     verifyFee: ['type', 'context', 'request'],
     reviewOperation: ['type', 'context', 'request'],
@@ -82,7 +84,6 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
     import: ['type', 'role', 'scheme', 'secretKey'],
     importOwnerMaster: ['type', 'secretKey', 'genesisHash'],
     deriveOwner: ['type', 'secretKey'],
-    signPayment: ['type', 'secretKey', 'digest'],
     signGuardianFrame: [
       'type',
       'secretKey',
@@ -93,6 +94,7 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
     verifyRegtestShrincsPayment: ['type', 'publicKey', 'digest', 'signature'],
     signRegtestShrincsPayment: ['type', 'secretKey', 'digest'],
     deriveRegtestShrincsPayment: ['type', 'secretKey'],
+    deriveFourShrincsPaymentKeys: ['type', 'secretKey'],
     sign: ['type', 'context', 'request', 'key'],
     signManagement: ['type', 'context', 'request', 'key', 'authorizationId'],
     signVote: ['type', 'context', 'request', 'key', 'proTxHash'],
@@ -102,7 +104,9 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
     !exact(
       job,
       fields[job.type as SentryCryptoJob['type']],
-      job.type === 'deriveOwner'
+      job.type === 'import'
+        ? ['genesisHash']
+        : job.type === 'deriveOwner'
         ? ['path', 'scheme']
         : job.type === 'signManagement'
         ? ['reservedOwnerPublicKey']
@@ -138,22 +142,18 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
   if (
     job.type === 'import' &&
     (!isAllowedSentryKeyRoleScheme(job.role, job.scheme) ||
-      !hex(
-        job.secretKey,
-        job.scheme === 'slh-dsa-shake-128s'
-          ? 64
-          : job.scheme === 'shrincs-sha256'
-          ? 48
-          : 32
-      ))
+      (job.scheme === 'shrincs-sha256'
+        ? !hex(job.genesisHash, 32) ||
+          (!hex(job.secretKey, 48) &&
+            !(
+              job.role === 'voting' && isCoreShrincsVotingBackup(job.secretKey)
+            ))
+        : job.genesisHash !== undefined || !hex(job.secretKey, 32)))
   )
     throw failed();
   if (
     job.type === 'importOwnerMaster' &&
-    ((!hex(job.secretKey, 64) &&
-      !(job.scheme === 'shrincs-sha256'
-        ? isCoreShrincsOwnerBackup(job.secretKey)
-        : isCoreOwnerBackup(job.secretKey))) ||
+    ((!hex(job.secretKey, 64) && !isCoreShrincsOwnerBackup(job.secretKey)) ||
       !hex(job.genesisHash, 32))
   )
     throw failed();
@@ -164,11 +164,6 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
       !hex(job.secretKey, 48) ||
       !hex(job.expectedPublicKey, 48) ||
       !hex(job.digest, 32))
-  )
-    throw failed();
-  if (
-    job.type === 'signPayment' &&
-    (!hex(job.secretKey, 64) || !hex(job.digest, 32))
   )
     throw failed();
   if (
@@ -200,7 +195,6 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
     throw failed();
   if (
     (job.type === 'deriveOwner' || job.type === 'importOwnerMaster') &&
-    job.scheme !== undefined &&
     job.scheme !== 'shrincs-sha256'
   )
     throw failed();
@@ -264,30 +258,30 @@ function assertResult(
       throw failed();
     return;
   }
-  if (job.type === 'deriveRegtestShrincsPayment') {
+  if (
+    job.type === 'deriveRegtestShrincsPayment' ||
+    job.type === 'deriveFourShrincsPaymentKeys'
+  ) {
     if (
       !object(result) ||
       !exact(result, ['publicKey']) ||
-      !hex(result.publicKey, 48)
+      !hex(
+        result.publicKey,
+        job.type === 'deriveFourShrincsPaymentKeys' ? 192 : 48
+      )
     )
       throw failed();
     return;
   }
   if (
-    job.type === 'signPayment' ||
     job.type === 'signRegtestShrincsPayment' ||
     job.type === 'signGuardianFrame'
   ) {
     if (
       !object(result) ||
       !exact(result, ['signature']) ||
-      !hex(
-        result.signature,
-        job.type === 'signPayment' ? 7856 : job.reservedSlot === 0 ? 548 : 5777
-      ) ||
-      (job.type !== 'signPayment' &&
-        job.reservedSlot === 0 &&
-        !result.signature.startsWith('fe'))
+      !hex(result.signature, job.reservedSlot === 0 ? 548 : 5777) ||
+      (job.reservedSlot === 0 && !result.signature.startsWith('fe'))
     )
       throw failed();
     return;
@@ -310,7 +304,7 @@ function assertResult(
       ]) ||
       !isSentryAuthorityKey(result) ||
       result.role !== 'owner' ||
-      result.scheme !== (job.scheme ?? 'slh-dsa-shake-128s') ||
+      result.scheme !== job.scheme ||
       (master && result.ownerMaster !== true)
     )
       throw failed();
@@ -400,9 +394,9 @@ function assertResult(
       result.collateralOutpoint.vout !== node.collateralOutpoint.vout ||
       typeof result.voteSig !== 'string' ||
       !(job.request.chain.era === 'pq-v4'
-        ? job.key.scheme === 'slh-dsa-shake-128s' &&
+        ? job.key.scheme === 'shrincs-sha256' &&
           result.voteSig.length === PQ_FUNDING_BASE64_LENGTH &&
-          /^[A-Za-z0-9+/]+[AQgw]==$/.test(result.voteSig)
+          /^[A-Za-z0-9+/]+[AEIMQUYcgkosw048]=$/.test(result.voteSig)
         : job.key.scheme === 'secp256k1' &&
           /^[A-Za-z0-9+/]{87}=$/.test(result.voteSig)) ||
       !hex(result.signatureHash, 32) ||
@@ -467,7 +461,7 @@ function assertResult(
         'authorizationHash',
       ]) ||
       result.operation !== 'updateService' ||
-      !['bls-basic', 'slh-dsa-shake-128s'].includes(result.scheme) ||
+      !['bls-basic', 'shrincs-sha256'].includes(result.scheme) ||
       !hex(result.authorizationHash, 32)
     )
       throw failed();

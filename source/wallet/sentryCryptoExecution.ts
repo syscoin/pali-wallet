@@ -1,4 +1,3 @@
-import { bytesToHex } from '@noble/hashes/utils';
 import {
   importSentryAuthorityKey,
   isSentryOwnerDraft,
@@ -17,6 +16,7 @@ import {
 } from '@sidhujag/sysweb3-sentry';
 import {
   deriveSentryOwnerKey,
+  importSentryVotingBackup,
   SENTRY_SHRINCS_OWNER_SUITE,
   sentryP2MRRoot,
 } from '@sidhujag/sysweb3-sentry/p2mr';
@@ -24,18 +24,14 @@ import {
 import { assertSynchronousEvmFeeGuard } from '../shared/evmFeeGuard.ts';
 import {
   ownerBackupChecksum,
-  CORE_OWNER_PREFIX,
   CORE_SHRINCS_OWNER_PREFIX,
   CORE_SHRINCS_MASTER_OFFSET,
   CORE_SHRINCS_MASTER_END,
   isCoreShrincsOwnerBackup,
-  CORE_OWNER_MASTER_OFFSET,
-  CORE_OWNER_MASTER_END,
   CORE_OWNER_PATH_BYTES,
-  isCoreOwnerBackup,
+  isCoreShrincsVotingBackup,
 } from '../shared/sentryOwnerBackup.ts';
 
-import { signP2MRPaymentInWorker } from './p2mrPaymentWasm.ts';
 import { runShrincsPaymentJob } from './regtestShrincsPayment.ts';
 import type {
   SentryCryptoJob,
@@ -47,22 +43,12 @@ import {
 } from './sentryShrincsOwnerCrypto.ts';
 
 /** Authenticate a Core export before returning the canonical master to the Sentry vault. */
-async function importOwnerMaster(
-  encoded: string,
-  genesisHash: string,
-  shrincs: boolean
-) {
+async function importOwnerMaster(encoded: string, genesisHash: string) {
   const reverseHex = (hex: string) => hex.match(/../g)!.reverse().join('');
-  const [offset, end] = shrincs
-    ? ([CORE_SHRINCS_MASTER_OFFSET, CORE_SHRINCS_MASTER_END] as const)
-    : ([CORE_OWNER_MASTER_OFFSET, CORE_OWNER_MASTER_END] as const);
-  const portable = shrincs
-    ? isCoreShrincsOwnerBackup(encoded)
-    : isCoreOwnerBackup(encoded);
-  const backup = portable
-    ? encoded
-        .slice((shrincs ? CORE_SHRINCS_OWNER_PREFIX : CORE_OWNER_PREFIX).length)
-        .toLowerCase()
+  const offset = CORE_SHRINCS_MASTER_OFFSET;
+  const end = CORE_SHRINCS_MASTER_END;
+  const backup = isCoreShrincsOwnerBackup(encoded)
+    ? encoded.slice(CORE_SHRINCS_OWNER_PREFIX.length).toLowerCase()
     : undefined;
   const master = backup
     ? backup.slice(offset * 2, end * 2)
@@ -74,26 +60,19 @@ async function importOwnerMaster(
   )
     throw new Error('Invalid owner master network');
   // Portable SHRINCS keys never inherit a device's compact signing grant.
-  let initialOwnerOpened = shrincs;
   let path: string | undefined;
   if (backup) {
     const payload = backup.slice(0, -8);
     const extra = payload.length / 2 - end;
-    const opened =
-      !shrincs && (extra === 1 || extra === CORE_OWNER_PATH_BYTES + 1);
-    if (
-      !payload.startsWith(shrincs ? '5350514b020202' : '5350514b010102') ||
-      ownerBackupChecksum(payload) !== backup.slice(-8) ||
-      (opened && !payload.endsWith('01'))
-    )
+    if (ownerBackupChecksum(payload) !== backup.slice(-8))
       throw new Error('Invalid owner backup');
     if (extra >= CORE_OWNER_PATH_BYTES)
       path = payload.slice(end * 2, (end + CORE_OWNER_PATH_BYTES) * 2);
-    initialOwnerOpened ||= opened || !!path;
   }
-  const options = shrincs
-    ? { scheme: 'shrincs-sha256' as const, crypto: sentryShrincsOwnerCrypto }
-    : undefined;
+  const options = {
+    scheme: 'shrincs-sha256' as const,
+    crypto: sentryShrincsOwnerCrypto,
+  };
   const signer = await deriveSentryOwnerKey(master, undefined, options);
   signer.secretKey = '';
   if (backup && signer.publicKey !== backup.slice(14, 2 * offset))
@@ -111,7 +90,7 @@ async function importOwnerMaster(
       options
     );
     child.secretKey = '';
-    const suite = shrincs ? SENTRY_SHRINCS_OWNER_SUITE : undefined;
+    const suite = SENTRY_SHRINCS_OWNER_SUITE;
     if (sentryP2MRRoot(genesisHash, 'owner', child.publicKey, suite) !== root)
       throw new Error('Invalid owner backup derivation');
   }
@@ -119,8 +98,8 @@ async function importOwnerMaster(
     ...signer,
     secretKey: master,
     ownerMaster: true as const,
-    ...(shrincs && path && { ownerBackupPath: path }),
-    ...(initialOwnerOpened && { initialOwnerOpened: true as const }),
+    ...(path && { ownerBackupPath: path }),
+    initialOwnerOpened: true as const,
   };
 }
 
@@ -130,6 +109,7 @@ export async function executeSentryCryptoJob<T extends SentryCryptoResult>(
   assertCurrent: () => void
 ): Promise<T> {
   if (
+    job.type === 'deriveFourShrincsPaymentKeys' ||
     job.type === 'deriveRegtestShrincsPayment' ||
     job.type === 'verifyRegtestShrincsPayment' ||
     job.type === 'signRegtestShrincsPayment' ||
@@ -143,30 +123,18 @@ export async function executeSentryCryptoJob<T extends SentryCryptoResult>(
   };
   check();
   try {
-    if (job.type === 'signPayment') {
-      return complete({
-        signature: await signP2MRPaymentInWorker(job.secretKey, job.digest),
-      });
-    }
-    if (job.type === 'deriveOwner') {
+    if (job.type === 'deriveOwner' || job.type === 'importOwnerMaster') {
+      if (job.scheme !== 'shrincs-sha256')
+        throw new Error('Invalid owner scheme');
+      if (job.type === 'importOwnerMaster')
+        return complete(
+          await importOwnerMaster(job.secretKey, job.genesisHash)
+        );
       return complete(
-        await deriveSentryOwnerKey(
-          job.secretKey,
-          job.path,
-          job.scheme
-            ? { scheme: job.scheme, crypto: sentryShrincsOwnerCrypto }
-            : undefined
-        )
-      );
-    }
-    if (job.type === 'importOwnerMaster') {
-      const { scheme, secretKey, genesisHash } = job;
-      return complete(
-        await importOwnerMaster(
-          secretKey,
-          genesisHash,
-          scheme === 'shrincs-sha256'
-        )
+        await deriveSentryOwnerKey(job.secretKey, job.path, {
+          scheme: job.scheme,
+          crypto: sentryShrincsOwnerCrypto,
+        })
       );
     }
     if (job.type === 'verifyFee' || job.type === 'reviewOperation') {
@@ -212,32 +180,30 @@ export async function executeSentryCryptoJob<T extends SentryCryptoResult>(
       (job.key.role !== 'operator' || job.key.scheme === 'secp256k1')
     )
       throw new Error('Service updates require the registered operator');
-    if (job.type === 'import' && job.scheme === 'shrincs-sha256') {
-      if (job.role !== 'owner' || !/^[0-9a-f]{96}$/.test(job.secretKey))
-        throw new Error('Invalid owner seed');
-      const seed = Uint8Array.from(job.secretKey.match(/../g)!, (byte) =>
-        parseInt(byte, 16)
+    if (job.type === 'import' && isCoreShrincsVotingBackup(job.secretKey)) {
+      if (
+        job.role !== 'voting' ||
+        job.scheme !== 'shrincs-sha256' ||
+        !job.genesisHash
+      )
+        throw new Error('Invalid voting key');
+      return complete(
+        await importSentryVotingBackup(job.secretKey, job.genesisHash)
       );
-      try {
-        return complete({
-          role: 'owner',
-          scheme: 'shrincs-sha256',
-          secretKey: job.secretKey,
-          publicKey: bytesToHex(
-            await sentryShrincsOwnerCrypto.derivePublicKey(seed)
-          ),
-        });
-      } finally {
-        seed.fill(0);
-      }
     }
     const result =
       job.type === 'import'
-        ? await importSentryAuthorityKey(job.role, job.scheme, job.secretKey)
+        ? await importSentryAuthorityKey(
+            job.role,
+            job.scheme,
+            job.secretKey,
+            sentryShrincsOwnerCrypto,
+            job.genesisHash
+          )
         : job.type === 'sign'
         ? await signSentryOperation(job.request, job.context, {
             ...job.key,
-            scheme: job.key.scheme as 'bls-basic' | 'slh-dsa-shake-128s',
+            scheme: job.key.scheme as 'bls-basic' | 'shrincs-sha256',
           })
         : job.type === 'signManagement'
         ? await signSentryManagementOperation(

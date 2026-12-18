@@ -92,7 +92,7 @@ beforeAll(async () => {
   await locale.init({
     lng: 'en',
     resources: { en: { translation: english } },
-    initImmediate: false,
+    initAsync: false,
     interpolation: { escapeValue: false },
   });
 });

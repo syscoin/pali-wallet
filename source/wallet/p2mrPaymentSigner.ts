@@ -10,7 +10,7 @@ export function bindP2MRPaymentSigner(execute: RunSentryCrypto | undefined) {
     assertCurrent();
     if (!execute) throw new Error('P2MR payment signing worker is unavailable');
     const result = await execute<{ signature: string }>(
-      { type: 'signPayment', secretKey, digest },
+      { type: 'signRegtestShrincsPayment', secretKey, digest },
       assertCurrent
     );
     assertCurrent();
@@ -69,20 +69,7 @@ export function bindRegtestShrincsPayment(
       assertCurrent();
       return signature;
     },
-    async signRegtestShrincsPayment(
-      secretKey: string,
-      digest: string,
-      assertCurrent: () => void
-    ) {
-      assertCurrent();
-      if (!execute) throw new Error('Regtest payment worker unavailable');
-      const { signature } = await execute<{ signature: string }>(
-        { type: 'signRegtestShrincsPayment', secretKey, digest },
-        assertCurrent
-      );
-      assertCurrent();
-      return signature;
-    },
+    signRegtestShrincsPayment: bindP2MRPaymentSigner(execute),
   };
 }
 
