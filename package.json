@@ -199,7 +199,7 @@
     "test-exclude": "^7.0.0",
     "jws": "^4.0.1",
     "js-yaml": "^4.1.1",
-    "**/ethers/ws": "8.21.0",
+    "**/ethers/ws": "8.23.3",
     "copy-webpack-plugin/serialize-javascript": "7.1.4",
     "css-minimizer-webpack-plugin/serialize-javascript": "7.1.4",
     "**/@ledgerhq/device-contacts-kit/semver": "7.8.6",
