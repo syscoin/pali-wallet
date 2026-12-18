@@ -291,7 +291,7 @@ export function displacedNativePayment(
   owner: string
 ) {
   if (
-    !previous.nativeTransfers?.length ||
+    (!previous.nativeTransfers?.length && !previous.frameCandidateFor) ||
     previous.historySource !==
       EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTransaction ||
     !isSuccessfulFramePayment(previous) ||
@@ -341,6 +341,11 @@ export function displacedNativePayment(
   );
 }
 
+// Indexed hints can be saved for every transaction on a page. A single
+// transient receipt may contain many more logs, including unrelated events.
+const MAX_INDEXED_FRAME_TRANSFERS = 512;
+export const MAX_FRAME_RECEIPT_LOGS = 1024;
+
 export type EvmReceiptTokenTransfer = EvmNativeTransfer &
   Readonly<{ contractAddress: string }>;
 export type FrameTransfer = EvmNativeTransfer &
@@ -353,12 +358,12 @@ function readFrameTransfers(
   owner: string,
   logs?: readonly unknown[],
   partial: boolean | 'candidate' = false
-): readonly FrameTransfer[] {
+): readonly FrameTransfer[] | null {
+  if (logs && logs.length > MAX_FRAME_RECEIPT_LOGS) return null;
   const input = logs === undefined ? tx.nativeTransfers : logs;
   if (
     !Array.isArray(input) ||
     !input.length ||
-    input.length > 512 ||
     !isZkSysHistoryFrame(tx) ||
     !isMinedPlacement(tx) ||
     mapExplorerReceiptStatus(tx).isError !== (partial ? '1' : '0') ||
@@ -430,6 +435,9 @@ function readFrameTransfers(
       (from !== target && to !== target)
     )
       continue;
+    // An oversized, byte-bounded explorer page still identifies a lookup to try.
+    // Stop at the first matching hint without saving or crediting a prefix.
+    if (!logs && input.length > MAX_INDEXED_FRAME_TRANSFERS) return null;
     const previous = kept.get(logIndex);
     if (
       previous &&
@@ -460,12 +468,14 @@ export function getEvmFrameTransfers(
 ) {
   const nativeTransfers: EvmNativeTransfer[] = [];
   const tokenTransfers: EvmReceiptTokenTransfer[] = [];
-  for (const row of readFrameTransfers(tx, owner, logs, partial)) {
+  const transfers = readFrameTransfers(tx, owner, logs, partial);
+  for (const row of transfers ?? []) {
     if ('contractAddress' in row && row.contractAddress) {
       tokenTransfers.push({ ...row, contractAddress: row.contractAddress });
     } else nativeTransfers.push(row);
   }
   return {
+    incomplete: transfers === null,
     nativeTransfers: Object.freeze(nativeTransfers),
     tokenTransfers: Object.freeze(tokenTransfers),
   };
@@ -483,7 +493,8 @@ export function mapEvmAccountTransaction(
       { ...tx, nativeTransfers: item.nativeTransfers },
       owner
     );
-    if (
+    if (nativeTransfers === null) tx.frameCandidateFor = owner.toLowerCase();
+    else if (
       nativeTransfers.length ||
       (Array.isArray(item.nativeTransfers) && item.nativeTransfers.length === 0)
     )
@@ -491,17 +502,16 @@ export function mapEvmAccountTransaction(
   }
   // A failed Frame can contain completed transfers. Keep only the lookup
   // scope until the provider confirms the individual execution results.
-  if (
-    chainId === CHAIN_IDS.ZKSYS_MAINNET &&
-    item.nativeTransferCandidates &&
-    readFrameTransfers(
+  if (chainId === CHAIN_IDS.ZKSYS_MAINNET && item.nativeTransferCandidates) {
+    const candidates = readFrameTransfers(
       { ...tx, nativeTransfers: item.nativeTransferCandidates },
       owner,
       undefined,
       'candidate'
-    ).length
-  )
-    tx.frameCandidateFor = owner.toLowerCase();
+    );
+    if (candidates === null || candidates.length)
+      tx.frameCandidateFor = owner.toLowerCase();
+  }
   return tx;
 }
 
@@ -771,10 +781,11 @@ export function belongsToEvmHistoryAccount(
   return (
     getEvmHistoryDirection(tx, owner) !== 'unknown' ||
     (tx.frameCandidateFor === owner.toLowerCase() &&
-      tx.chainId === CHAIN_IDS.ZKSYS_MAINNET &&
-      isZkSysHistoryFrame(tx) &&
-      isMinedPlacement(tx) &&
-      mapExplorerReceiptStatus(tx).isError === '1') ||
+      (isSuccessfulFramePayment(tx) ||
+        (tx.chainId === CHAIN_IDS.ZKSYS_MAINNET &&
+          isZkSysHistoryFrame(tx) &&
+          isMinedPlacement(tx) &&
+          mapExplorerReceiptStatus(tx).isError === '1'))) ||
     tx.tokenRecipient?.toLowerCase() === owner.toLowerCase() ||
     tx.smartAccountExecutionFrom?.toLowerCase?.() === owner.toLowerCase()
   );
@@ -875,12 +886,15 @@ export const selectEvmHistoryRepresentatives = <
       // Timestamps belong to a hash, not the nonce shared by its replacements.
       if (existing && sameTransaction) {
         if (
-          existing.nativeTransfers?.length &&
+          (existing.nativeTransfers?.length || existing.frameCandidateFor) &&
+          !tx.frameCandidateFor &&
           tx.nativeTransfers === undefined &&
           existing.blockHash === tx.blockHash &&
+          isSuccessfulFramePayment(existing) &&
           isSuccessfulFramePayment(tx)
         ) {
           mergedTx.nativeTransfers = existing.nativeTransfers;
+          mergedTx.frameCandidateFor = existing.frameCandidateFor;
         }
         const TSTAMP_PROP = 'timestamp' as string;
         const BLOCKTIME_PROP = 'blockTime' as string;
@@ -929,8 +943,14 @@ export const selectEvmHistoryRepresentatives = <
           if (mergedTx.success !== undefined) mergedTx.success = !failed;
           if (mergedTx.status !== undefined)
             mergedTx.status = failed ? 'failed' : 'success';
-          if (failed || tx.nativeTransfers !== undefined)
+          if (
+            failed ||
+            tx.frameCandidateFor ||
+            tx.nativeTransfers !== undefined
+          ) {
             mergedTx.nativeTransfers = failed ? undefined : tx.nativeTransfers;
+            mergedTx.frameCandidateFor = tx.frameCandidateFor;
+          }
           if (failed || tx.tokenTransfer) {
             mergedTx.tokenSender = failed ? undefined : tx.tokenSender;
             mergedTx.tokenRecipient = failed ? undefined : tx.tokenRecipient;

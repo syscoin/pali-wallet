@@ -1,5 +1,6 @@
 import { getAddress } from 'ethers/address';
 
+import { MAX_FRAME_RECEIPT_LOGS } from './evmHistory.ts';
 import { findRegisteredEvmNetwork } from './evmNetworks.ts';
 
 export type EvmObservationRequest = Readonly<{
@@ -74,7 +75,7 @@ export function hasSurvivingFrameLogs(value: unknown): boolean {
       (hasValue(receipt.type) && receipt.type !== '0x6') ||
       !Array.isArray(logs) ||
       !logs.length ||
-      logs.length > 512 ||
+      logs.length > MAX_FRAME_RECEIPT_LOGS ||
       !Array.isArray(frameReceipts) ||
       frameReceipts.length > 64
     )
@@ -83,7 +84,11 @@ export function hasSurvivingFrameLogs(value: unknown): boolean {
     let failed = false;
     for (const entry of frameReceipts) {
       const frame = object(entry);
-      if (!Array.isArray(frame.logs)) return false;
+      if (
+        !Array.isArray(frame.logs) ||
+        frame.logs.length > logs.length - cursor
+      )
+        return false;
       if (frame.status !== '0x1') {
         if (
           (frame.status !== '0x0' && frame.status !== '0x2') ||

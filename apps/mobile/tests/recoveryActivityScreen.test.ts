@@ -1564,3 +1564,30 @@ test('Activity offers unsigned cancellation only after it observes the original 
     assert.deepEqual(actions, [['pending', hash]]);
   } finally { f.dispose(); }
 });
+
+test('an oversized indexed Frame stays inspectable when the receipt is unavailable', async () => {
+  const owner = '0x' + '22'.repeat(20), payer = '0x' + '33'.repeat(20);
+  const blockHash = '0x' + 'ab'.repeat(32);
+  const body = { hash, blockHash, from: payer, to: '', type: '6', value: '0', blockNumber: '3', confirmations: '4',
+    timeStamp: '1700000000', isError: '0', txreceipt_status: '1',
+    nativeTransfers: Array.from({ length: 513 }, (_, i) => ({ from: payer, to: owner, value: '1', logIndex: String(i) })) };
+  let receipt: ActivityTransactionObservation | null = null;
+  const { controller } = await indexedHistory(body, undefined, [], 'zksys', { async read() { return receipt; } });
+  const f = fixture(undefined, false, { controller, externallyConnected: true });
+  try {
+    const row = () => controller.getSnapshot().rows[0]!;
+    assert.equal(row().hash, hash);
+    assert.equal(row().display, undefined);
+    assert.equal(activityRowDirection(row(), owner), 'unknown');
+    controller.inspect(hash); await settle();
+    assert.equal(row().unavailable, true);
+    assert.equal(row().display, undefined);
+    receipt = { hash, from: payer, to: null, status: 'confirmed', transactionIndex: 0,
+      block: { number: '3', hash: blockHash }, timestamp: 1700000000000, nonce: '0', valueUnits: '0', feeUnits: null,
+      events: [{ id: hash + ':2', logIndex: '2', from: payer, to: owner, amountUnits: '5', contractAddress: null }] };
+    controller.inspect(hash); await settle();
+    assert.equal(row().unavailable, false);
+    assert.equal(activityRowDirection(row(), owner), 'received');
+    assert.equal(singleNativeTransfer(row())?.amountUnits, '5');
+  } finally { f.dispose(); }
+});

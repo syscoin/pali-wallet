@@ -467,7 +467,7 @@ const evmHash = (tx: any): string => String(tx.hash || '').toLowerCase();
 const rowKey = (tx: any) =>
   isExplorerOnlyPending(tx)
     ? evmHash(tx)
-    : tx.nativeTransfers?.length
+    : tx.nativeTransfers?.length || tx.frameCandidateFor
     ? `${tx.chainId}:${evmHash(tx)}:${tx.blockHash}`
     : '';
 

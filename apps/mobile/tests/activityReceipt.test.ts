@@ -838,3 +838,18 @@ test('retired Activity reads keep physical slots until an ignored abort drains',
   } finally { held.resolve(); }
   assert.equal((await next)?.status, 'confirmed');
 });
+
+test('a sparse Frame receipt can place its only credit after 512 unrelated logs', async () => {
+  const network = getNativeNetwork('zksys');
+  const outer = { from: OTHER, to: null, value: '0x0', type: '0x6' };
+  const logs = Array.from({ length: 513 }, (_, index) => log({
+    logIndex: '0x' + index.toString(16),
+    ...(index === 512 ? { address: '0xfffffffffffffffffffffffffffffffffffffffe' } : { topics: [], data: '0x' }),
+  }));
+  const f = fixture(call => call.method === 'eth_getTransactionByHash' ? tx(outer) :
+    call.method === 'eth_getTransactionReceipt' ? receipt({ ...outer, logs }) : undefined, undefined, network);
+  const result = await f.reader.read(HASH, OWNER, signal(), () => undefined, network);
+  assert.equal(result?.events.length, 1);
+  assert.equal(result?.events[0]?.logIndex, '512');
+  assert.equal(result?.events[0]?.contractAddress, null);
+});

@@ -104,3 +104,44 @@ it('requires the exact ordered logs of successful frames within a failed transac
   ])
     expect(hasSurvivingFrameLogs({ ...mixed, ...changes })).toBe(false);
 });
+
+it('checks the whole ordered projection across the 512th log before accepting a retained payment', () => {
+  const placement = {
+    transactionHash: hash,
+    transactionIndex: '0x0',
+    blockNumber: '0x2',
+    blockHash: hash,
+  };
+  const logs = Array.from({ length: 513 }, (_, index) => ({
+    ...placement,
+    address: from,
+    topics: [],
+    data: '0x',
+    logIndex: '0x' + index.toString(16),
+  }));
+  const success = (items: typeof logs) => ({ status: '0x1', logs: items });
+  const failed = { status: '0x0', logs: [] };
+  const mixed = {
+    ...placement,
+    status: '0x0',
+    type: '0x6',
+    logs,
+    frameReceipts: [
+      success(logs.slice(0, 512)),
+      failed,
+      success(logs.slice(512)),
+    ],
+  };
+  expect(hasSurvivingFrameLogs(mixed)).toBe(true);
+  expect(
+    hasSurvivingFrameLogs({ ...mixed, logs: [...logs.slice(0, 512), logs[0]] })
+  ).toBe(false);
+  const tooMany = [...logs, ...logs];
+  expect(
+    hasSurvivingFrameLogs({
+      ...mixed,
+      logs: tooMany,
+      frameReceipts: [success(tooMany), failed],
+    })
+  ).toBe(false);
+});

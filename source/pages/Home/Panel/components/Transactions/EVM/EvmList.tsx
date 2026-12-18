@@ -539,11 +539,11 @@ const EvmTransactionItem = React.memo(
       );
     }
 
-    if (isFailed) {
-      const candidate =
-        currentAddress &&
-        tx.frameCandidateFor === currentAddress &&
-        isZkSysHistoryFrame(tx);
+    const candidate =
+      currentAddress &&
+      tx.frameCandidateFor === currentAddress &&
+      isZkSysHistoryFrame(tx);
+    if (isFailed || candidate) {
       return (
         <div
           data-transaction-hash={tx.hash}

@@ -759,6 +759,8 @@ it.each([
   'combined',
   'partial',
   'candidate',
+  'large',
+  'oversized',
   'token-only',
   'unknown',
   'empty',
@@ -827,6 +829,7 @@ it.each([
       input: '0xdeadbeef',
     };
     const candidate = source === 'candidate';
+    const oversized = source === 'oversized' || source === 'large';
     const wire = candidate
       ? {
           ...outer,
@@ -838,8 +841,14 @@ it.each([
         }
       : {
           ...outer,
-          nativeTransfers:
-            source === 'mixed' ? [incoming, outgoing] : [incoming],
+          nativeTransfers: oversized
+            ? Array.from({ length: 513 }, (_, i) => ({
+                ...incoming,
+                logIndex: String(i),
+              }))
+            : source === 'mixed'
+            ? [incoming, outgoing]
+            : [incoming],
         };
     const event = {
       ...mined,
@@ -875,7 +884,10 @@ it.each([
     expect(page.error).toBeUndefined();
     mockRows = validateAndManageUserTransactions(page.transactions!) as any[];
     expect(mockRows).toHaveLength(1);
-    if (candidate)
+    if (oversized) {
+      expect(mockRows[0].frameCandidateFor).toBe(OWNER.toLowerCase());
+      expect(mockRows[0].nativeTransfers).toBeUndefined();
+    } else if (candidate)
       expect(mockRows[0]).toMatchObject({
         nativeTransfers: [],
         frameCandidateFor: OWNER.toLowerCase(),
@@ -908,18 +920,22 @@ it.each([
       index: Number(logIndex),
       transactionIndex: 0,
     });
-    const logs =
-      source === 'empty'
-        ? []
-        : source === 'missing'
-        ? undefined
-        : source === 'outgoing'
-        ? [log(outgoing)]
-        : source === 'mixed'
-        ? [log(incoming), log(outgoing)]
-        : token
-        ? [log(incoming), log(debit, TOKEN), log(debit, TOKEN)]
-        : [log(incoming)];
+    const logs = oversized
+      ? Array.from({ length: source === 'large' ? 513 : 1025 }, (_, index) => ({
+          ...log(incoming),
+          index,
+        }))
+      : source === 'empty'
+      ? []
+      : source === 'missing'
+      ? undefined
+      : source === 'outgoing'
+      ? [log(outgoing)]
+      : source === 'mixed'
+      ? [log(incoming), log(outgoing)]
+      : token
+      ? [log(incoming), log(debit, TOKEN), log(debit, TOKEN)]
+      : [log(incoming)];
     const detail = {
       ...outer,
       chainId,
@@ -970,7 +986,7 @@ it.each([
     const initialFetchCalls = jest.mocked(globalThis.fetch).mock.calls.length;
     show();
     const amount = '1.000000000000000001 ' + symbol;
-    if (candidate) {
+    if (candidate || oversized) {
       await screen.findByText('transactions.seeDetails');
       expect(screen.queryByText('Received')).toBeNull();
       expect(screen.queryByText('Sent')).toBeNull();
@@ -1006,7 +1022,17 @@ it.each([
       await waitFor(() =>
         expect(screen.getByTestId('Gas Used').textContent).toBe('41,000')
       );
-      if (source === 'partial' || candidate) {
+      if (source === 'large') {
+        const events = within(screen.getByTestId('receipt-events'));
+        expect(events.getAllByText(amount)).toHaveLength(513);
+        expect(header.queryByText(amount)).toBeNull();
+      } else if (oversized) {
+        await header.findByText(
+          'transactions.eventLogs · settings.unavailable'
+        );
+        expect(header.queryByText('Confirmed')).toBeNull();
+        expect(header.queryByText(amount)).toBeNull();
+      } else if (source === 'partial' || candidate) {
         await header.findByText('send.partiallyReverted');
         expect(header.queryByText('Confirmed')).toBeNull();
         expect(header.queryByText(amount)).toBeNull();

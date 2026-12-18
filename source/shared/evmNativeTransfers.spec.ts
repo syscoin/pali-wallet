@@ -436,3 +436,64 @@ it('keeps an indexed failed Frame as a scoped lookup without crediting a payment
     ).toBeUndefined();
   }
 });
+
+it('retains large account-only Frames without persisting a prefix or borrowing its amount', () => {
+  const events = Array.from({ length: 513 }, (_, index) => ({
+    ...transfer,
+    logIndex: String(index),
+  }));
+  const logs = events.map((_, index) => ({ ...receiptLog, index }));
+  const tx = mapEvmAccountTransaction(
+    { ...frame, nativeTransfers: events },
+    5757,
+    owner
+  );
+  expect(tx.frameCandidateFor).toBe(owner);
+  expect(tx.nativeTransfers).toBeUndefined();
+  expect(belongsToEvmHistoryAccount(tx, owner)).toBe(true);
+  expect(belongsToEvmHistoryAccount(tx, from)).toBe(false);
+  expect(getEvmHistoryDirection(tx, owner)).toBe('unknown');
+  const verified = getEvmFrameTransfers(tx, owner, logs);
+  expect(verified.nativeTransfers.map((event) => event.logIndex)).toEqual(
+    logs.map((log) => log.index)
+  );
+  expect(
+    getEvmFrameTransfers(tx, owner, [
+      ...logs,
+      { ...receiptLog, index: 0, removed: true },
+    ]).nativeTransfers
+  ).toEqual([]);
+  const sparse = logs.map((log, index) =>
+    index === 512 ? log : { ...log, topics: [] }
+  );
+  expect(getEvmFrameTransfers(tx, owner, sparse).nativeTransfers).toEqual([
+    { ...transfer, logIndex: 512 },
+  ]);
+  expect(getEvmFrameTransfers(tx, owner, [...logs, ...logs])).toMatchObject({
+    incomplete: true,
+    nativeTransfers: [],
+    tokenTransfers: [],
+  });
+  const failed = mapEvmAccountTransaction(
+    {
+      ...frame,
+      isError: '1',
+      nativeTransfers: [],
+      nativeTransferCandidates: events,
+    },
+    5757,
+    owner
+  );
+  expect(belongsToEvmHistoryAccount(failed, owner)).toBe(true);
+  expect(failed.nativeTransfers).toEqual([]);
+  const corrected = mapEvmAccountTransaction(frame, 5757, owner);
+  expect(
+    selectEvmHistoryRepresentatives([corrected, tx])[0].nativeTransfers
+  ).toBeUndefined();
+  expect(
+    selectEvmHistoryRepresentatives([tx, corrected])[0].frameCandidateFor
+  ).toBeUndefined();
+  expect(belongsToEvmHistoryAccount(markEvmHistoryOrphaned(tx), owner)).toBe(
+    false
+  );
+});
