@@ -53,7 +53,7 @@ export async function regtestShrincsPaymentInWorker(
   );
 }
 
-// Only the wallet's one-use Guardian grant can select this operation.
+// Only a wallet-reserved single-use Frame slot can select this operation.
 // The ordinary private-zkSYS signing API remains stateless.
 export async function signGuardianFrameInWorker(
   job: Extract<SentryCryptoJob, { type: 'signGuardianFrame' }>

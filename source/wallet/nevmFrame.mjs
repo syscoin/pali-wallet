@@ -302,22 +302,57 @@ async function pairOwner(request, pins, bridge, site = false) {
     return { profile, account, state };
   }
 
-  async function prepare(options) {
+  async function finalizedOwner(sender, blockHash) {
+    const at = { blockHash, requireCanonical: true };
+    const [state] = await Promise.all([
+      readState(request, paired, sender, at),
+      checkCode(request, at, NATIVE_ACCOUNT_FACTORY, factoryHash),
+      checkCode(request, at, paired.implementation, paired.implementationHash),
+    ]);
+    return state;
+  }
+
+  // A locally nominated successor must also be the deployed owner at finality.
+  // Keep NEVM's header, code and nonce checks independent of the zkSYS RPC.
+  async function confirmed({ profile, state }) {
+    if (!state.deployed || state.rotation === 0n) return false;
+    const [header, pendingCount] = await Promise.all([
+      request('eth_getBlockByNumber', ['finalized', false]),
+      bridge ? request('eth_getTransactionCount', [state.sender, 'pending']) : null,
+    ]);
+    if (!header || quantity(header.number) > quantity(profile.number) ||
+        (bridge && quantity(pendingCount) !== state.nonce)) return false;
+    const hash = word(header.hash);
+    if (BigInt(hash) === 0n) return false;
+    const stable = await finalizedOwner(state.sender, hash);
+    const again = await request('eth_getBlockByNumber', [header.number, false]);
+    return again?.number === header.number && word(again.hash) === hash &&
+      stable.deployed && stable.rotation === state.rotation &&
+      stable.nonce === state.nonce && stable.commitment === state.commitment;
+  }
+
+  async function prepare(options, preferCompact = false) {
     const accountKeys = identity(options);
     const owner = opening(options.owner);
     const nextOwner = opening(options.nextOwner);
-    const { signatureBytes } = options;
+    const requestedBytes = options.signatureBytes ?? 5777;
     const transaction = bridge && Object.freeze({ ...options.transaction });
     const payment = bridge || site ? null : nativePayment(options.payment);
     const siteCall = site ? Object.freeze({ ...options.call }) : undefined;
     const price = site ? options.gasPrice : undefined;
     if (
-      !bridge &&
-      ('transaction' in options || 'fees' in options || signatureBytes !== 5777)
+      requestedBytes !== 5777 ||
+      (!bridge && ('transaction' in options || 'fees' in options))
     )
       throw new Error('Unsupported NEVM wallet request');
     const fees = bridge && options.fees ? { ...options.fees } : undefined;
-    const { profile, account, state } = await snapshot(accountKeys);
+    const snap = await snapshot(accountKeys);
+    const { profile, account, state } = snap;
+    // Only the authenticated wallet can ask for a compact quote. Once
+    // reviewed, a different gas budget requires a new confirmation.
+    const compact = !site && preferCompact === true &&
+      await confirmed(snap).catch(() => false);
+    const signatureBytes = compact ? 548 : 5777;
     const action = site
       ? Object.freeze(normalizeNativeFrameCall(siteCall, account.sender))
       : payment ?? parseBridgeRequest(transaction, account);
@@ -377,7 +412,10 @@ async function pairOwner(request, pins, bridge, site = false) {
     });
 
     async function observe() {
-      const current = (await snapshot(accountKeys)).state;
+      const freshSnapshot = await snapshot(accountKeys);
+      if (compact && !(await confirmed(freshSnapshot)))
+        throw new Error('NEVM Frame owner finality changed. Review again.');
+      const current = freshSnapshot.state;
       const fresh = checkFunding(current, action, review);
       if (price !== undefined && fresh !== reservation)
         throw new Error('The NEVM gas quote changed.');
@@ -412,15 +450,7 @@ async function pairOwner(request, pins, bridge, site = false) {
     },
     // A receive confirmation must also match the owner at finality. It may
     // not advertise an address based on an unfinalized owner rotation.
-    async finalizedOwner(sender, blockHash) {
-      const at = { blockHash, requireCanonical: true };
-      const [state] = await Promise.all([
-        readState(request, paired, sender, at),
-        checkCode(request, at, NATIVE_ACCOUNT_FACTORY, factoryHash),
-        checkCode(request, at, paired.implementation, paired.implementationHash),
-      ]);
-      return state;
-    },
+    finalizedOwner,
     async state(keys) {
       const { account, state } = await snapshot(identity(keys));
       return Object.freeze({ ...state, account });

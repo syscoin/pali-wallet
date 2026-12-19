@@ -19,6 +19,11 @@ import * as networkPolicy from '../shared/nevmFrameNetwork';
 
 import { decodeFrameTransaction, frameTransactionId } from './eip8141Frame.mjs';
 import { guardianDeployment } from './guardianDeployment.mjs';
+import {
+  frameOwnerSlots,
+  rememberGuardianCreation,
+  takeGuardianCreation,
+} from './guardianOrigin';
 import { parseBridgeRequest } from './nevmFrameBridge.mjs';
 import {
   openNevmFrameReview,
@@ -33,6 +38,8 @@ import {
 } from './nevmPaymentHistory';
 import { localPaymentLock } from './privateReceiptJournal';
 import { runShrincsPaymentJob } from './regtestShrincsPayment';
+import type { RunSentryCrypto } from './sentryCryptoJobs';
+import type { UtxoCompactStore } from './utxoCompactSuccessor';
 
 const origin = 'https://bridge.invalid';
 const phrase = 'test test test test test test test test test test test junk';
@@ -883,3 +890,200 @@ it('reviews one stripped SYSX burn payable to this Frame only', async () => {
     data: request.data,
   });
 });
+
+async function compactWallet() {
+  const { options, payment, rpc, sent } = walletFixture();
+  const entries = new Map<string, string>();
+  const generator = {};
+  const instance = '09'.repeat(16);
+  const store: UtxoCompactStore = {
+    async update(key, decide) {
+      const value = decide(entries.get(key));
+      if (value === undefined) return false;
+      entries.set(key, value);
+      return true;
+    },
+  };
+  rememberGuardianCreation(generator, phrase);
+  await takeGuardianCreation(generator, phrase, true)!(
+    store,
+    instance,
+    options.current
+  );
+  const fresh = (wallet = instance) =>
+    frameOwnerSlots(store, wallet, phrase, options.current);
+  const send = (slotsFor = fresh(), run: RunSentryCrypto = options.run) =>
+    openNevmWalletReview({ ...options, payment, slotsFor, run });
+  const compact = (session: { view: { rows: readonly { label: string }[] } }) =>
+    session.view.rows.some((r) => r.label === 'SHRINCS signature');
+  const first = await send();
+  expect(compact(first)).toBe(false);
+  await first.confirm();
+  const initial = decodeFrameTransaction(sent[0]);
+  expect(initial.frames[0].data).toHaveLength(2 + 2 * (112 + 5777));
+  const rotation = new Interface([
+    'function rotateCommitment(bytes32 successor)',
+  ]);
+  const [successor] = rotation.decodeFunctionData(
+    'rotateCommitment',
+    initial.frames.at(-2).data
+  );
+  const sender = getAddress(initial.sender);
+  const latest = '0x' + '89'.repeat(32);
+  const state = {
+    finalized: blockHash as string | null,
+    canonical: blockHash,
+    confirmed: successor as string,
+    pending: '0x2',
+    count: '0x2',
+    rotation: word(1),
+  };
+  const methods = {
+    'ownerRotation()': word(1),
+    'ownerCommitment()': successor,
+    'validator()': ZeroHash,
+    'recoveryModule()': ZeroHash,
+    'approvalCommitment()': ZeroHash,
+  };
+  function active(method: string, params: any[]) {
+    if (method === 'eth_getFrameStatus')
+      return {
+        ...(rpc(method, params) as object),
+        blockNumber: '0x2',
+        blockHash: latest,
+      };
+    if (method === 'eth_getBlockByNumber' && params[0] !== '0x0') {
+      if (params[0] === 'finalized' && !state.finalized) return null;
+      const tip = params[0] === '0x2';
+      return {
+        number: tip ? '0x2' : '0x1',
+        hash: tip
+          ? latest
+          : params[0] === 'finalized'
+          ? state.finalized
+          : state.canonical,
+        baseFeePerGas: '0x3b9aca00',
+      };
+    }
+    if ((params[0]?.to ?? params[0]) === sender) {
+      const stable = params[1]?.blockHash === state.finalized;
+      if (method === 'eth_getTransactionCount')
+        return params[1] === 'pending'
+          ? state.pending
+          : stable
+          ? state.count
+          : '0x2';
+      if (method === 'eth_getCode')
+        return (
+          '0x363d3d373d3d3d363d73' +
+          guardianDeployment.implementation.slice(2) +
+          '5af43d82803e903d91602b57fd5bf3'
+        );
+      if (method === 'eth_call') {
+        const values = stable
+          ? {
+              ...methods,
+              'ownerCommitment()': state.confirmed,
+              'ownerRotation()': state.rotation,
+            }
+          : methods;
+        return Object.entries(values).find(
+          ([sig]) => id(sig).slice(0, 10) === params[0].data
+        )?.[1];
+      }
+    }
+    return rpc(method, params);
+  }
+  options.fetch.mockImplementation(async (_url, init) => {
+    const wire = JSON.parse(init.body as string);
+    const answer = ({ id: rpcId, method, params }: any) => ({
+      id: rpcId,
+      jsonrpc: '2.0',
+      result: active(method, params),
+    });
+    return Response.json(Array.isArray(wire) ? wire.map(answer) : answer(wire));
+  });
+  return { send, compact, state, sent, fresh, entries, sender, options };
+}
+
+it('uses a locally signed, finalized successor once, across wallet reopens and concurrent approvals', async () => {
+  const { send, compact, sent, fresh } = await compactWallet();
+  const restored = await send(fresh('a5'.repeat(16)));
+  expect(compact(restored)).toBe(false);
+  restored.close();
+  const a = await send(),
+    b = await send();
+  expect(compact(a)).toBe(true);
+  expect(compact(b)).toBe(true);
+  const attempts = await Promise.allSettled([a.confirm(), b.confirm()]);
+  expect(attempts.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+  expect(attempts.filter((r) => r.status === 'rejected')[0]).toMatchObject({
+    reason: expect.objectContaining({
+      message: expect.stringMatching(/slot changed/),
+    }),
+  });
+  expect(sent).toHaveLength(2);
+  const tx = decodeFrameTransaction(sent[1]);
+  expect(tx.frames[0].executionGas).toBe(BigInt(10100));
+  expect(tx.frames[0].data).toHaveLength(2 + 2 * (112 + 548));
+  const retry = await send();
+  expect(compact(retry)).toBe(false);
+  retry.close();
+}, 20000);
+
+it('falls back before review and never changes an approved compact fee or signature length', async () => {
+  const { send, compact, state, sent, entries } = await compactWallet();
+  const good = { ...state };
+  for (const uncertain of [
+    { finalized: null },
+    { canonical: word(55) },
+    { confirmed: word(7) },
+    { rotation: word(0) },
+    { count: '0x3' },
+  ]) {
+    Object.assign(state, good, uncertain);
+    const review = await send();
+    expect(compact(review)).toBe(false);
+    review.close();
+  }
+  Object.assign(state, good);
+  const prepared = await send();
+  expect(compact(prepared)).toBe(true);
+  state.confirmed = word(7);
+  await expect(prepared.confirm()).rejects.toThrow(/finality changed/);
+  expect(sent).toHaveLength(1);
+  Object.assign(state, good);
+  const again = await send();
+  expect(compact(again)).toBe(true);
+  entries.clear();
+  await expect(again.confirm()).rejects.toThrow(/slot changed/);
+  expect(sent).toHaveLength(1);
+  const disabled = await send();
+  expect(compact(disabled)).toBe(false);
+  await disabled.confirm();
+  const fallback = decodeFrameTransaction(sent[1]);
+  expect(fallback.frames[0].executionGas).toBe(BigInt(80100));
+  expect(fallback.frames[0].data).toHaveLength(2 + 2 * (112 + 5777));
+  expect(entries.size).toBe(0);
+}, 20000);
+
+it('commits the slot before the signer, including when the worker loses its reply', async () => {
+  const { send, compact, fresh, sent, entries } = await compactWallet();
+  let called = 0;
+  const run: RunSentryCrypto = async (job, check) => {
+    if (job.type === 'signGuardianFrame') {
+      called++;
+      expect(job.reservedSlot).toBe(0);
+      expect([...entries.values()][0]).toMatch(/1$/);
+      throw Error('worker stopped');
+    }
+    return runShrincsPaymentJob(job, check);
+  };
+  const review = await send(fresh(), run);
+  await expect(review.confirm()).rejects.toThrow(/worker stopped/);
+  expect(called).toBe(1);
+  expect(sent).toHaveLength(1);
+  const retry = await send();
+  expect(compact(retry)).toBe(false);
+  retry.close();
+}, 15000);

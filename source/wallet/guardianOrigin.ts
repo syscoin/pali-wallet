@@ -24,7 +24,7 @@ function row(vault: Vault, fingerprint: string) {
 // The marker and every consumed position live in one CAS row. Dropping the
 // row disables the whole grant. A checksum also catches truncated records.
 const encode = (id: string, body: string) =>
-  'g1' + digest(id + '/' + body) + body;
+  (body.includes(':') ? 'g2' : 'g1') + digest(id + '/' + body) + body;
 
 export function takeGuardianCreation(
   host: object,
@@ -52,13 +52,79 @@ export function takeGuardianCreation(
 }
 export type GuardianOrigin = ReturnType<typeof takeGuardianCreation>;
 
-export function guardianHdSlots(
+type Marks = Map<string, string>;
+type Ledger = { guardian: Marks; successors: Marks };
+
+function parseMarks(body: string, width: number, label: number) {
+  const marks: Marks = new Map();
+  for (let i = 0; i < body.length; i += width) {
+    const key = body.slice(i, i + label);
+    if (marks.has(key)) return;
+    marks.set(key, body.slice(i + label, i + width));
+  }
+  return marks;
+}
+
+function decode(id: string, value: unknown): Ledger | undefined {
+  if (typeof value !== 'string') return;
+  const body = value.slice(66);
+  if (encode(id, body) !== value) return;
+  const [legacy = '', owners, ...extra] = body.split(':');
+  if (
+    extra.length ||
+    !/^(?:[0-7][0-9a-f]{7}[01][0-9a-f]{32})*$/.test(legacy) ||
+    (owners !== undefined && !/^(?:[0-9a-f]{144}[01])+$/.test(owners))
+  )
+    return;
+  const guardian = parseMarks(legacy, 41, 9);
+  const successors = parseMarks(owners ?? '', 145, 64);
+  if (guardian && successors) return { guardian, successors };
+}
+
+const flatten = (marks: Marks) =>
+  Array.from(marks, ([label, value]) => label + value).join('');
+
+// The same strict transaction protects the creation marker, Guardian positions
+// and single-owner successors. A missing row must never initialize a wallet.
+function frameOrigin(
   store: Store,
   vault: Vault,
   phrase: string,
   current: Current
 ) {
   const id = row(vault, digest(phrase));
+  return async (write: boolean, change: (ledger: Ledger) => boolean) => {
+    current();
+    if (!store || !id) return false;
+    let eligible = false;
+    try {
+      const committed = await store.update(id, (old) => {
+        current();
+        const ledger = decode(id, old);
+        eligible = !!ledger && change(ledger);
+        if (!write || !eligible || !ledger) return;
+        const { guardian, successors } = ledger;
+        return encode(
+          id,
+          flatten(guardian) + (successors.size ? ':' + flatten(successors) : '')
+        );
+      });
+      current();
+      return write ? committed === true && eligible : eligible;
+    } catch {
+      current();
+      return false;
+    }
+  };
+}
+
+export function guardianHdSlots(
+  store: Store,
+  vault: Vault,
+  phrase: string,
+  current: Current
+) {
+  const access = frameOrigin(store, vault, phrase, current);
   return (account: number) => {
     if (!Number.isInteger(account) || account < 0 || account > 0x7fffffff)
       throw Error('Invalid Guardian account.');
@@ -68,40 +134,11 @@ export function guardianHdSlots(
     async function advance(key: GuardianKey, reserve: boolean) {
       const position = guardianPosition(key);
       const label = hd + (key.role === 'owner' ? '0' : '1');
-      current();
-      if (!store || !id) return false;
-      let eligible = false;
-      try {
-        const committed = await store.update(id, (old) => {
-          current();
-          if (
-            typeof old !== 'string' ||
-            !/^g1[0-9a-f]{64}(?:[0-7][0-9a-f]{7}[01][0-9a-f]{32})*$/.test(old)
-          )
-            return;
-          const body = old.slice(66);
-          if (encode(id, body) !== old) return;
-          const marks = new Map<string, string>();
-          for (let i = 0; i < body.length; i += 41) {
-            const prefix = body.slice(i, i + 9);
-            if (marks.has(prefix)) return;
-            marks.set(prefix, body.slice(i + 9, i + 41));
-          }
-          if ((marks.get(label) ?? '') >= position) return;
-          eligible = true;
-          if (!reserve) return;
-          marks.set(label, position);
-          return encode(
-            id,
-            Array.from(marks, ([prefix, mark]) => prefix + mark).join('')
-          );
-        });
-        current();
-        return reserve ? committed : eligible;
-      } catch {
-        current();
-        return false;
-      }
+      return access(reserve, ({ guardian }) => {
+        if ((guardian.get(label) ?? '') >= position) return false;
+        if (reserve) guardian.set(label, position);
+        return true;
+      });
     }
     return {
       async guardianNext(_backup: unknown, key: GuardianKey) {
@@ -113,6 +150,60 @@ export function guardianHdSlots(
       },
       async observeGuardian(_backup: unknown, key: GuardianKey) {
         await advance(key, true);
+      },
+    };
+  };
+}
+
+function keyId(publicKey: string) {
+  if (!/^0x[0-9a-f]{96}$/i.test(publicKey)) throw Error('Invalid Frame key.');
+  return digest(publicKey.toLowerCase());
+}
+
+// Only a locally signed rotation can nominate a successor. Keep one entry per
+// initial key. The position comes from the signed action, never from a new
+// counter. A late reply cannot reissue a used slot or replace a newer key.
+export function frameOwnerSlots(
+  store: Store,
+  vault: Vault,
+  phrase: string,
+  current: Current
+) {
+  const access = frameOrigin(store, vault, phrase, current);
+  return (initialPublicKey: string, rotation: bigint, publicKey: string) => {
+    const stream = keyId(initialPublicKey);
+    const position = (n: bigint) =>
+      guardianPosition({
+        role: 'owner',
+        generation: BigInt(0),
+        rotation: n,
+      }).slice(16);
+    const expected = position(rotation) + keyId(publicKey);
+    const match = (write: boolean) =>
+      access(write, ({ successors }) => {
+        if (successors.get(stream) !== expected + '0') return false;
+        if (write) successors.set(stream, expected + '1');
+        return true;
+      });
+    return {
+      async next() {
+        return (await match(false)) ? (0 as const) : null;
+      },
+      async reserve() {
+        if (!(await match(true)))
+          throw Error('Frame slot changed. Review again.');
+      },
+      async recordSuccessor(nextPublicKey: string) {
+        const next = position(rotation + BigInt(1));
+        const key = keyId(nextPublicKey);
+        return access(true, ({ successors }) => {
+          if ((successors.get(stream)?.slice(0, 16) ?? '') >= next)
+            return false;
+          for (const mark of successors.values())
+            if (mark.slice(16, 80) === key) return false;
+          successors.set(stream, next + key + '0');
+          return true;
+        });
       },
     };
   };

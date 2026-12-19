@@ -515,7 +515,7 @@ private enum CompactSlots {
     let watch = key.hasPrefix("sys-payment-watch-v1.")
     let format = key.hasPrefix("sys-payment-v1.")
       ? "^sys-compact-utxo-v1:(pending|reserved|retired):[0-9a-f]{64}/[0-9a-f]{64}:[0-9a-f]{64}:[0-9]{1,10}:5220[0-9a-f]{64}$"
-      : key.hasPrefix("pali-frame-v1.") ? "^g1[0-9a-f]{64}([0-7][0-9a-f]{7}[01][0-9a-f]{32})*$"
+      : key.hasPrefix("pali-frame-v1.") ? "^(g1[0-9a-f]{64}([0-7][0-9a-f]{7}[01][0-9a-f]{32})*|g2[0-9a-f]{64}([0-7][0-9a-f]{7}[01][0-9a-f]{32})*:([0-9a-f]{144}[01])+)$"
       : watch ? "^(unowned|[0-9a-f]{96}:5220[0-9a-f]{64})$"
       : "^(initial|active|retired|used|[0-9a-f]{96})$"
     guard next.range(of: format, options: .regularExpression) != nil

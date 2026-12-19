@@ -1,13 +1,4 @@
-import { hkdf } from '@noble/hashes/hkdf';
-import { sha256 } from '@noble/hashes/sha256';
-import {
-  ZeroHash,
-  formatEther,
-  formatUnits,
-  hexlify,
-  isHexString,
-  keccak256,
-} from 'ethers';
+import { ZeroHash, formatEther, formatUnits, hexlify, keccak256 } from 'ethers';
 
 import {
   isNevmFrameMethod,
@@ -20,8 +11,10 @@ import { assertJsonWorkBudget } from '../utils/requestPayloadBudget.ts';
 
 import { frameHdRoot as deriveRoot } from './frameHdRoot.ts';
 import { openFrameMessage } from './frameMessageService.ts';
+import { frameOwnerKeys } from './frameOwnerKeys.ts';
 import { frameNetworkTransport } from './guardianNetwork.ts';
-import { guardianVerifier } from './guardianVerifier.ts';
+import type { frameOwnerSlots } from './guardianOrigin.ts';
+import { guardianVerifier, signHdFrame } from './guardianVerifier.ts';
 import {
   NevmPaymentUnavailable,
   pairNevmFrameRpc,
@@ -33,6 +26,7 @@ import {
   paymentJournal,
   type NevmHistoryJournal,
 } from './nevmPaymentHistory.ts';
+import { frameSlotSize } from './privateFrameSlots.ts';
 import type { RunSentryCrypto } from './sentryCryptoJobs.ts';
 
 export type {
@@ -58,6 +52,7 @@ type OwnerOptions = {
   onBroadcast?(id: string): void;
   phrase: string;
   run: RunSentryCrypto;
+  slotsFor?: ReturnType<typeof frameOwnerSlots>;
 };
 
 type Options = OwnerOptions & {
@@ -185,6 +180,9 @@ function frameReview(
       'SHRINCS owner rotation',
       String(review.rotation) + ' → ' + String(review.rotation + BigInt(1))
     ),
+    ...(review.signatureBytes === frameSlotSize(0)
+      ? [row('SHRINCS signature', 'Compact · 548 bytes')]
+      : []),
     row('Transaction nonce', String(review.nonce)),
     row('Gas limit', String(review.maxGas)),
     row('Priority fee per gas', sys(review.tip)),
@@ -356,38 +354,12 @@ async function openOwner(options: OwnerOptions, session: Session) {
     }
     return transport.request(name, args);
   };
-  // A stateless signature avoids sharing or repurposing any compact slot
-  // reservations across bridged chains, backups or restored devices.
-  const key = (rotation: bigint, label: string, bytes: number) => {
-    check();
-    return hkdf(
-      sha256,
-      root,
-      'shrincs-private-v1',
-      'owner/' + rotation + '/' + label,
-      bytes
-    );
-  };
-  async function opening(rotation: bigint) {
-    const secret = key(rotation, 'key', 48);
-    try {
-      const { publicKey } = await run<{ publicKey: string }>(
-        {
-          type: 'deriveRegtestShrincsPayment',
-          domain: 'private-zksys',
-          secretKey: hexlify(secret).slice(2),
-        },
-        check
-      );
-      if (!isHexString('0x' + publicKey, 48)) throw Error('Invalid Frame key.');
-      return Object.freeze({
-        publicKey: '0x' + publicKey,
-        salt: hexlify(key(rotation, 'salt', 32)),
-      });
-    } finally {
-      secret.fill(0);
-    }
-  }
+  const { opening, key } = frameOwnerKeys(
+    root,
+    BigInt(pins.chainId),
+    run,
+    check
+  );
   try {
     await live();
     const client = await (session.kind === 'bridge'
@@ -420,15 +392,23 @@ async function openOwner(options: OwnerOptions, session: Session) {
     const owner =
       rotation === BigInt(0) ? initialOwner : await opening(rotation);
     const nextOwner = await opening(rotation + BigInt(1));
-    const { review, authorize } = await client.prepare({
-      ...birth,
-      owner,
-      nextOwner,
-      signatureBytes: 5777,
-      ...(session.kind === 'bridge'
-        ? { transaction: session.transaction }
-        : { payment: session.payment }),
-    });
+    const slots =
+      session.kind === 'wallet'
+        ? options.slotsFor?.(initialOwner.publicKey, rotation, owner.publicKey)
+        : undefined;
+    const eligible = (await slots?.next()) === 0;
+    await live();
+    const { review, authorize } = await client.prepare(
+      {
+        ...birth,
+        owner,
+        nextOwner,
+        ...(session.kind === 'bridge'
+          ? { transaction: session.transaction }
+          : { payment: session.payment }),
+      },
+      eligible
+    );
     check();
     if (review.rotation !== rotation || review.sender !== account.sender)
       throw Error('Frame owner changed.');
@@ -454,21 +434,28 @@ async function openOwner(options: OwnerOptions, session: Session) {
             },
             async sign(digest: string, size: number) {
               await live();
-              if (review.signingHash !== digest || size !== 5777)
+              if (
+                review.signingHash !== digest ||
+                size !== review.signatureBytes
+              )
                 throw Error('Frame digest changed.');
-              const secret = key(rotation, 'key', 48);
+              const compact = size === frameSlotSize(0);
+              if (compact) {
+                if (!eligible || !slots)
+                  throw Error('Missing Frame reservation.');
+                await slots.reserve();
+                await live();
+              } else if (size !== frameSlotSize(null))
+                throw Error('Invalid Frame signature size.');
+              const secret = key(rotation, 'key');
               try {
-                const { signature } = await run<{ signature: string }>(
-                  {
-                    type: 'signRegtestShrincsPayment',
-                    domain: 'private-zksys',
-                    digest: digest.slice(2),
-                    secretKey: hexlify(secret).slice(2),
-                  },
-                  check
+                return await signHdFrame(
+                  run,
+                  check,
+                  hexlify(secret).slice(2),
+                  digest,
+                  compact ? { index: 0, publicKey: owner.publicKey } : null
                 );
-                check();
-                return '0x' + signature;
               } finally {
                 secret.fill(0);
               }
@@ -476,6 +463,10 @@ async function openOwner(options: OwnerOptions, session: Session) {
             verify: guardianVerifier(run, check),
           });
           check();
+          // Only locally signed, verified bytes can nominate a successor.
+          // A failed journal write leaves the next payment stateless.
+          await slots?.recordSuccessor(nextOwner.publicKey);
+          await live();
           dispatch = { raw: signed.raw, id: signed.id, sender: account.sender };
           const result = await client.broadcast(signed.raw);
           await live();

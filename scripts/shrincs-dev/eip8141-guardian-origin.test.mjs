@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { guardianHdSlots, rememberGuardianCreation, takeGuardianCreation } from '../../source/wallet/guardianOrigin.ts';
+import { frameOwnerSlots, guardianHdSlots, rememberGuardianCreation, takeGuardianCreation } from '../../source/wallet/guardianOrigin.ts';
 
 const phrase = 'synthetic wallet';
 const vault = 'ab'.repeat(16);
@@ -116,4 +116,69 @@ test('missing, unavailable or truncated state never allows a later compact posit
     const slots = guardianHdSlots(backend, vault, phrase, current)(0);
     assert.equal(await next(slots, later), null);
   }
+});
+
+const publicKey = byte => '0x' + byte.repeat(48);
+const [initial, first, second, another] = ['11', 'ab', '22', '33'].map(publicKey);
+const owners = (store, binding = vault) => frameOwnerSlots(store, binding, phrase, current);
+
+test('the signed successor, Guardian marks and wallet origin share one durable row', async () => {
+  const { store, rows, open } = await fixture();
+  const local = owners(store);
+  await spend(open());
+  const account = local(initial, 0n, initial);
+  assert.equal(await account.next(), null);
+  assert.equal(await account.recordSuccessor(first), true);
+  assert.equal(await next(open()), null);
+  assert.equal(await local(initial, 1n, second).next(), null);
+  assert.equal(await local(initial, 2n, first).next(), null);
+  assert.equal(await owners(store, 'cd'.repeat(16))(initial, 1n, first).next(), null);
+  assert.equal(await owners(store, 'cd'.repeat(16))(initial, 0n, initial).recordSuccessor(first), false);
+  assert.equal(await local(another, 0n, another).recordSuccessor(first), false);
+  await spend(open(1));
+  const reopen = () => owners(store)(initial, 1n, publicKey('AB'));
+  assert.equal(await reopen().next(), 0);
+  assert.equal(await account.recordSuccessor(first), false);
+  const raced = await Promise.allSettled(Array.from({length: 32}, () => reopen().reserve()));
+  assert.equal(raced.filter(r => r.status === 'fulfilled').length, 1);
+  assert.equal(await reopen().next(), null);
+  assert.equal(await account.recordSuccessor(first), false);
+  assert.equal(await local(another, 0n, another).recordSuccessor(first), false);
+  await assert.rejects(reopen().reserve(), /slot changed/);
+  assert.equal(await reopen().recordSuccessor(second), true);
+  assert.equal(await account.recordSuccessor(first), false);
+  assert.equal(await reopen().next(), null);
+  assert.equal(await local(initial, 2n, second).next(), 0);
+  assert.equal(await next(open(1)), null);
+  assert.equal(rows.size, 1);
+  const [[id, record]] = rows;
+  assert.match(record, /^g2[0-9a-f]{146}:[0-9a-f]{144}0$/);
+  for (const broken of [record.slice(0, -1), record.slice(0, -1)+'1', record.split(':')[0], undefined]) {
+    rows.set(id, broken);
+    assert.equal(await local(initial, 2n, second).next(), null);
+    assert.equal(await next(open(2)), null);
+    assert.equal(await account.recordSuccessor(first), false);
+    await assert.rejects(local(initial, 2n, second).reserve(), /slot changed/);
+  }
+});
+
+test('compact reservations survive a lost reply and a rejected second CAS decision', async () => {
+  const { store, rows } = await fixture();
+  const local = owners(store);
+  await local(initial, 0n, initial).recordSuccessor(first);
+  const lost = { async update(id, decide) {
+    await store.update(id, decide);
+    throw Error('lost response');
+  }};
+  await assert.rejects(owners(lost)(initial, 1n, first).reserve(), /slot changed/);
+  assert.equal(await local(initial, 1n, first).next(), null);
+  await local(initial, 1n, first).recordSuccessor(second);
+  const raced = { async update(id, decide) {
+    assert.equal(typeof decide(rows.get(id)), 'string');
+    await local(initial, 2n, second).reserve();
+    return store.update(id, decide);
+  }};
+  await assert.rejects(owners(raced)(initial, 2n, second).reserve(), /slot changed/);
+  assert.equal(await local(initial, 2n, second).next(), null);
+  assert.equal(await owners(undefined)(initial, 2n, second).next(), null);
 });

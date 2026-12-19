@@ -9,7 +9,7 @@ import { frameJournalCipher } from './frameJournalCipher.ts';
 import { checkedGuardianJob, guardianCustody } from './guardianCustody.mjs';
 import { guardianDeployment } from './guardianDeployment.mjs';
 import { guardianRolePath } from './guardianRole.mjs';
-import { guardianVerifier } from './guardianVerifier.ts';
+import { guardianVerifier, signHdFrame } from './guardianVerifier.ts';
 
 const chainId = guardianDeployment.chainId;
 
@@ -46,16 +46,12 @@ function hdKeys(root, run, check, slots) {
     async sign(job) {
       if (job.index !== null && (job.index !== 0 || !slots)) throw Error('No compact signing grant.');
       const { signingHash } = await checkedGuardianJob(job, opening);
-      return withKey(job.key, async secretKey => {
-        const digest = signingHash.slice(2);
-        const { signature } = await run(job.index === 0 ? {
-          type: 'signGuardianFrame', secretKey, digest, reservedSlot: 0,
-          expectedPublicKey: (job.key.role === 'owner' ? job.plan.owner : job.plan.approver).publicKey.slice(2),
-        } : {
-          type: 'signRegtestShrincsPayment', domain: 'private-zksys', digest, secretKey,
-        }, check);
-        return '0x' + signature;
-      });
+      const reservation = job.index === 0 ? {
+        index: job.index,
+        publicKey: (job.key.role === 'owner' ? job.plan.owner : job.plan.approver).publicKey,
+      } : null;
+      return withKey(job.key, secretKey =>
+        signHdFrame(run, check, secretKey, signingHash, reservation));
     },
   }));
 }

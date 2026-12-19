@@ -5,7 +5,7 @@ import { isNevmPayment, type NevmPayment } from '../../../../source/shared/nevmP
 import { hasNevmFrameNetwork, nevmFrameNetwork, nevmWalletNetwork } from '../../../../source/shared/nevmFrameNetwork.ts';
 import type { NativeFrameHost, NativeFrameApproval } from '../connections/nevmFrames.ts';
 import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
-import { guardianHdSlots, rememberGuardianCreation, takeGuardianCreation, type GuardianOrigin } from '../../../../source/wallet/guardianOrigin.ts';
+import { frameOwnerSlots, guardianHdSlots, rememberGuardianCreation, takeGuardianCreation, type GuardianOrigin } from '../../../../source/wallet/guardianOrigin.ts';
 import { paymentSuccessorWatch } from './paymentSuccessorWatch.ts';
 import { isP2MRPaymentRegistration, REGTEST_SHRINCS_GENESIS, readPaymentWindowBalance, requiredPaymentWatchRange, scopedPublicShrincsGenesis } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { isMnemonicPaymentAccount, isPendingShrincsAccount } from '../../../../source/wallet/accountRecords.ts';
@@ -2314,7 +2314,9 @@ export function createKeyringRuntimeFactory(
             };
             try {
               await withOwner('transaction', async options => {
-                review = await openNevmWalletReview({ ...options, payment, run, onBroadcast });
+                review = await openNevmWalletReview({ ...options, payment, run, onBroadcast,
+                  slotsFor: frameOwnerSlots(dependencies.guardianSlotStore, verifiedIdentity?.pairFingerprint, options.phrase, check),
+                });
               });
               check();
               const prepared = review;

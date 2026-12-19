@@ -1,6 +1,7 @@
 import { isNevmPayment, type NevmPayment } from '../../../shared/nevmPayment';
 import { canUseNevmWallet } from '../../../shared/nevmWalletPort';
 import { openFrameSite } from '../../../wallet/frameSiteService';
+import { frameOwnerSlots } from '../../../wallet/guardianOrigin';
 import { isLegacyEvmWalletKey } from '../../../wallet/legacyEvmWalletKey';
 import {
   openNevmFrameReview,
@@ -9,10 +10,27 @@ import {
   type NevmHistoryJournal,
 } from '../../../wallet/nevmFrameService';
 import { runShrincsPaymentJob } from '../../../wallet/regtestShrincsPayment';
+import { extensionUtxoCompactSuccessorStore } from '../../../wallet/utxoCompactSuccessorDb';
 import store from 'state/store';
 import { walletPersistenceMutex } from 'utils/asyncMutex';
 
 import type { GuardianWallet } from './guardianWallet';
+
+async function ownerSlots(
+  host: GuardianWallet,
+  phrase: string,
+  current: () => void
+) {
+  const vault = await host.localVaultId?.(current);
+  current();
+  if (vault && globalThis.indexedDB)
+    return frameOwnerSlots(
+      extensionUtxoCompactSuccessorStore(globalThis.indexedDB),
+      vault,
+      phrase,
+      current
+    );
+}
 
 export function prepareFrame(
   options: Omit<Parameters<typeof openNevmFrameReview>[0], 'run'>
@@ -125,6 +143,7 @@ export async function openWalletPayment(
   let attempted: string | undefined;
   const review = await openNevmWalletReview({
     ...owner,
+    slotsFor: await ownerSlots(host, owner.phrase, current),
     onBroadcast(id) {
       attempted = id;
     },
