@@ -5,11 +5,12 @@ import React from 'react';
 
 import NevmFrame from './NevmFrame';
 
+let mockEventName = 'pali_sendFrameTransaction';
 jest.mock('hooks/useQuery', () => ({
   useQueryData: () => ({
     approvalId: 'worker-request',
     host: 'https://bridge.invalid',
-    eventName: 'pali_sendFrameTransaction',
+    eventName: mockEventName,
   }),
 }));
 jest.mock('hooks/useController', () => ({
@@ -48,6 +49,7 @@ const review = {
 };
 const command = jest.fn();
 beforeEach(() => {
+  mockEventName = 'pali_sendFrameTransaction';
   command
     .mockReset()
     .mockImplementationOnce((_message, reply) => reply({ view: review }));
@@ -110,4 +112,36 @@ it('leaves ambiguous submission visible and prevents a retry', async () => {
   );
   expect(screen.queryByText('Send SYS')).toBeNull();
   expect(window.close).not.toHaveBeenCalled();
+});
+
+it('shows the exact text after unlocking and needs a separate signature click', async () => {
+  mockEventName = 'pali_signFrameMessage';
+  const message = 'My   statement 42';
+  command
+    .mockReset()
+    .mockImplementationOnce((_message, reply) =>
+      reply({
+        view: {
+          title: 'Sign a Frame message',
+          description: 'No transaction.',
+          rows: [{ label: 'Message', value: message }],
+          button: 'Sign message',
+        },
+      })
+    )
+    .mockImplementationOnce((_message, reply) => reply({ approved: true }));
+  render(<NevmFrame />);
+  expect(screen.getByText('Review a Frame signature')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('sentry.walletPassword'), {
+    target: { value: 'fixture' },
+  });
+  fireEvent.click(screen.getByText('Review'));
+  const sign = await screen.findByText('Sign message');
+  expect(screen.getByText('Message').nextElementSibling?.textContent).toBe(
+    message
+  );
+  expect(command).toHaveBeenCalledTimes(1);
+  fireEvent.click(sign);
+  await waitFor(() => expect(window.close).toHaveBeenCalledTimes(1));
+  expect(command.mock.calls[1][0].command).toEqual({ kind: 'approve' });
 });

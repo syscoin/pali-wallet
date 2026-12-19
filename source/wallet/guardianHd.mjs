@@ -4,6 +4,7 @@ import { mnemonicToSeedSync } from 'bip39';
 import { HDNodeWallet, ZeroHash, getAddress, hexlify, id, isHexString } from 'ethers';
 
 import { prepareNativeAccountDeployment } from './eip8141NativeAccount.mjs';
+import { zksysHdRoot, zksysHdScope as scope } from './frameHdRoot.ts';
 import { frameJournalCipher } from './frameJournalCipher.ts';
 import { checkedGuardianJob, guardianCustody } from './guardianCustody.mjs';
 import { guardianDeployment } from './guardianDeployment.mjs';
@@ -11,8 +12,6 @@ import { guardianRolePath } from './guardianRole.mjs';
 import { guardianVerifier } from './guardianVerifier.ts';
 
 const chainId = guardianDeployment.chainId;
-const scope = 'Pali/zkSYS/Frame/v1';
-const path = index => 'account/60/5757/' + index;
 
 // No derivation path or role seed is accepted from an RPC or another device.
 function hdKeys(root, run, check, slots) {
@@ -116,7 +115,7 @@ export async function guardianHdAccess({ phrase, index, accounts, current, run, 
         if (evm.deriveChild(entry.index).address !== getAddress(entry.address))
           throw Error('Saved account does not match this wallet.');
         const name = entry.index === index ? 'primary' : 'hd-' + entry.index;
-        const root = hkdf(sha256, seed, scope, path(entry.index), 48);
+        const root = zksysHdRoot(seed, entry.index);
         roots.set(name, root);
         keys.set(name, hdKeys(root, run, check, slotsFor?.(entry.index)));
         names.set(name, entry.label || 'Account ' + (entry.index + 1));

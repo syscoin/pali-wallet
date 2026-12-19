@@ -12,7 +12,7 @@ import {
   type DappMessageMethod,
 } from '../../../shared/dappMessageRequest';
 import { assertDappTypedDataChain } from '../../../shared/dappTypedDataValidation';
-import { isNevmFrameMethod } from '../../../shared/nevmFrameNetwork';
+import { isFrameDappMethod } from '../../../shared/frameMessage';
 import {
   prepareDappEncryptionApproval,
   type DappEncryptionSdk,
@@ -48,7 +48,7 @@ export const watchConnectedMessageSignGrant = ({
   if (
     (!isDappMessageMethod(method) &&
       !isDappEncryptionMethod(method) &&
-      !isNevmFrameMethod(method)) ||
+      !isFrameDappMethod(method)) ||
     !sender?.documentId ||
     matchAttestedDappOrigin(sender.url, sender.origin) !== host ||
     getMessageSignGrantReplacement(signal)

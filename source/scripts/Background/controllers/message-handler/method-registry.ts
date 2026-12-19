@@ -1,3 +1,7 @@
+import {
+  frameMessageMethod,
+  hasFrameMessages,
+} from '../../../../shared/frameMessage';
 import { hasNevmFrameNetwork } from '../../../../shared/nevmFrameNetwork';
 
 import {
@@ -74,6 +78,9 @@ export const METHOD_REGISTRY: MethodRegistry = {
   },
 
   // ===== Wallet Methods =====
+  ...(hasFrameMessages()
+    ? { [frameMessageMethod]: frameMethod(frameMessageMethod) }
+    : {}),
   ...(hasNevmFrameNetwork
     ? {
         pali_getFrameAccount: frameMethod('pali_getFrameAccount'),

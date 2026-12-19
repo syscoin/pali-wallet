@@ -103,14 +103,19 @@ export default function NevmFrame() {
     >
       <section className="min-w-0 rounded-xl border border-brand-blue600 bg-bkg-2 p-4">
         <h2 className="font-medium">
-          {view?.title || 'Review a Bridge request'}
+          {view?.title ||
+            (eventName === 'pali_signFrameMessage'
+              ? 'Review a Frame signature'
+              : 'Review a Bridge request')}
         </h2>
         {!view && (
           <p className="mt-2 break-all text-sm text-brand-gray200">{host}</p>
         )}
         <p className="mt-3 text-sm">
           {view?.description ||
-            'Enter your Pali password to verify your NEVM Frame account. You can review the details before approving.'}
+            (eventName === 'pali_signFrameMessage'
+              ? 'Enter your Pali password to check the Frame owner. You will review the request before signing.'
+              : 'Enter your Pali password to verify your NEVM Frame account. You can review the details before approving.')}
         </p>
       </section>
       {view ? (
@@ -118,7 +123,7 @@ export default function NevmFrame() {
           {view.rows.map(({ label, value }) => (
             <div key={label}>
               <dt className="text-brand-gray200">{label}</dt>
-              <dd className="break-all" dir="ltr">
+              <dd className="whitespace-pre-wrap break-all" dir="ltr">
                 {value}
               </dd>
             </div>

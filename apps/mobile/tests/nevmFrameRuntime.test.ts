@@ -42,6 +42,7 @@ const hook = registerHooks({
     assert(source.includes(declaration) && source.includes(payments));
     return { shortCircuit: true, format: 'module-typescript',
       source: source.replace(declaration, 'const deployments = [' + JSON.stringify(pins) + '];')
+        .replace('const walletDeployments: readonly WalletDeployment[] = [];', 'const walletDeployments = [' + JSON.stringify({ chainId:57, genesisHash, enabled:true }) + '];')
         .replace(payments, 'const hasShrincsPayments = true;') };
   },
 });
@@ -137,6 +138,18 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
     assert.notEqual(account.sender, selected.address);
     assert.deepEqual(jobs, ['deriveRegtestShrincsPayment']);
     assert.equal(sent.length, 0);
+    assert(frame.supportsMessages && frame.available(origin, 'pali_signFrameMessage'));
+    const message = await prepare('pali_signFrameMessage', [{ chainId: 57, purpose: 'receive',
+      challenge: id('mobile receive'), expiresAt: Math.floor(Date.now()/1000) + 180 }]);
+    assert.equal(message.view.rows.find(row => row.label === 'Frame account')?.value, account.sender);
+    assert(!jobs.includes('signRegtestShrincsPayment'));
+    const proof = await message.confirm() as { address: string; signature: string; origin: string };
+    assert.equal(proof.address, account.sender);
+    assert.equal(proof.origin, origin);
+    assert.equal(proof.signature.length, 2 + 5777 * 2);
+    assert.deepEqual(jobs.slice(-2), ['signRegtestShrincsPayment', 'verifyRegtestShrincsPayment']);
+    assert.equal(sent.length, 0);
+    await assert.rejects(message.confirm());
     const value = 10n ** 18n;
     const data = new Interface(['function freezeBurnP2MR(uint256,address,uint256,bytes32)'])
       .encodeFunctionData('freezeBurnP2MR', [value, ZeroAddress, 0n, '0x' + '92'.repeat(32)]);

@@ -19,6 +19,10 @@ Acceptance must demonstrate the same flow from extension and mobile:
 
 This account-creation change does not implement compact successor enrollment or public spend qualification.
 
+## Confirm a receiving address
+
+For transfers between networks, use the **destination** Frame address. A site can ask for a [stateless confirmation](frame-message.md) from the selected HD account on a registered network. Confirming the address does not authorize a transfer, grant permission for future signatures or consume a payment slot.
+
 ## NEVM
 
 NEVM (57 / 5700) is distinct from zkSYS (5757). The public PQ account route needs a matched Sysgeth Frames implementation, exact chain/genesis, native account factory, verifier, and canonical successor receipts. Until those are verified, do not publish a new NEVM PQ receive address, accept a PQ send or signing request there, or substitute ECDSA for that route. The zkSYS fixture is not a NEVM capability signal.

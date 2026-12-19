@@ -1,3 +1,4 @@
+import { allowsFrameMessages, frameMessageMethod, hasFrameMessages } from '../../../../source/shared/frameMessage.ts';
 import type { NevmHistoryItem, NevmHistoryJournal } from '../../../../source/wallet/nevmFrameService.ts';
 import { isNevmPayment, type NevmPayment } from '../../../../source/shared/nevmPayment.ts';
 import { hasNevmFrameNetwork, nevmFrameNetwork, nevmWalletNetwork } from '../../../../source/shared/nevmFrameNetwork.ts';
@@ -5468,13 +5469,17 @@ export function createKeyringRuntimeFactory(
               check();
               return { snapshot, selected, account, network, approval, check, binding };
             };
-            const nevmFrame: NativeFrameHost | undefined = hasNevmFrameNetwork && credentialVault && dependencies.runSentryCrypto ? {
-              available(origin) {
+            const nevmFrame: NativeFrameHost | undefined = (hasNevmFrameNetwork || hasFrameMessages()) && credentialVault && dependencies.runSentryCrypto ? {
+              supportsBridge: hasNevmFrameNetwork,
+              supportsMessages: hasFrameMessages(),
+              available(origin, method) {
                 if (!catalogueSnapshot || !connectionNetwork || connectionNetwork.kind !== sdk.INetworkType.Ethereum ||
                     connectionNetworkId !== catalogueSnapshot.active.networkId) return false;
                 const network = catalogueSnapshot.networks.find(entry => entry.id === connectionNetworkId);
                 return !!network && !!findKnownNativeNetwork(network.id, network) &&
-                  !!nevmFrameNetwork(connectionNetwork, origin) && !!nevmFrameNetwork(network, origin);
+                  (method === frameMessageMethod
+                    ? allowsFrameMessages(connectionNetwork, origin) && allowsFrameMessages(network, origin)
+                    : !!nevmFrameNetwork(connectionNetwork, origin) && !!nevmFrameNetwork(network, origin));
               },
               prepare(input) {
                 return runPrivateDomain(async ownerGeneration => {
@@ -5489,7 +5494,7 @@ export function createKeyringRuntimeFactory(
                   const network = getNativeNetwork(input.networkId, snapshot.networks);
                   const ring = keyring;
                   const account = state.accounts.HDAccount[selected.index];
-                  if (!run || !nevmFrame?.available(origin) || selected.type !== 'HDAccount' ||
+                  if (!run || !nevmFrame?.available(origin, request.method) || selected.type !== 'HDAccount' ||
                       selected.id !== input.accountId || selected.slip44 !== 60 || input.networkId !== snapshot.active.networkId ||
                       !account || account.paymentProfile || checkedAccount(account, selected.index, network.id, snapshot.utxoNetworks).address !== selected.address)
                     throw new KeyringRuntimeError('NOT_READY');
@@ -5498,7 +5503,7 @@ export function createKeyringRuntimeFactory(
                     if (selectedAccount() !== selected || state.accounts.HDAccount[selected.index] !== account ||
                         state.activeNetwork.kind !== sdk.INetworkType.Ethereum ||
                         state.activeNetwork.chainId !== Number(network.chainId) || state.activeNetwork.url !== network.rpcUrl ||
-                        !nevmFrame.available(origin)) throw new KeyringRuntimeError('CANCELLED');
+                        !nevmFrame.available(origin, request.method)) throw new KeyringRuntimeError('CANCELLED');
                   };
                   check();
                   const { openNevmFrameReview } = await import('../../../../source/wallet/nevmFrameService.ts');
@@ -5506,7 +5511,7 @@ export function createKeyringRuntimeFactory(
                   check();
                   let review: NativeFrameApproval | undefined;
                   try {
-                    const purpose = request.method === 'pali_getFrameAccount' ? 'secret-read' : 'transaction';
+                    const purpose = request.method === 'pali_sendFrameTransaction' ? 'transaction' : 'secret-read';
                     await withSoftwareSecret(purpose, approval.signal, check, async secret => {
                       const phrase = await ring.getSeed(secret);
                       check();

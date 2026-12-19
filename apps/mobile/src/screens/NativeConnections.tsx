@@ -38,7 +38,7 @@ function permissionRows(methods: readonly string[]) {
   for (const method of methods) {
     if (['eth_accounts', 'eth_requestAccounts', 'sys_requestAccounts'].includes(method)) continue;
     if (['eth_sendTransaction', 'pali_sendFrameTransaction', 'wallet_sendCalls', 'sys_sign', 'sys_signAndSend'].includes(method)) groups.add('requestTransactions');
-    else if (/^(personal_sign|eth_signTypedData(?:_v[34])?|sys_signSentryOperation|sys_signSentryVote)$/.test(method)) groups.add('requestSignatures');
+    else if (/^(pali_signFrameMessage|personal_sign|eth_signTypedData(?:_v[34])?|sys_signSentryOperation|sys_signSentryVote)$/.test(method)) groups.add('requestSignatures');
     else if (['eth_getEncryptionPublicKey', 'eth_decrypt'].includes(method)) groups.add('requestEncryption');
     else if (['wallet_switchEthereumChain', 'wallet_addEthereumChain', 'wallet_watchAsset', 'sys_switchChain', 'eth_changeUTXOEVM', 'sys_changeUTXOEVM'].includes(method)) groups.add('requestNetwork');
     else if (['pali_getFrameAccount', 'wallet_prepareSmartAccount', 'wallet_requestSmartAccountModuleInstall', 'wallet_requestSmartAccountModuleUninstall', 'wallet_requestPermissions', 'wallet_revokePermissions', 'sys_linkSentryNode'].includes(method)) groups.add('requestAccount');

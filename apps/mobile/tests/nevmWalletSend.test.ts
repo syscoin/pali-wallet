@@ -126,7 +126,14 @@ for (const { chainId, genesisHash } of pins) test('wallet-only NEVM SYS Send bin
     if (owner.getCatalogue()!.active.networkId !== network)
       await owner.selectNetwork(network, owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => undefined);
     const host = await runtime.openConnectionHost();
-    assert.equal(host.nevmFrame, undefined);
+    // Registering a wallet owner enables consent to a signature on 57.
+    // The Bridge's separate address and transaction interfaces remain closed.
+    const frame = host.nevmFrame;
+    assert(frame && frame.supportsMessages && !frame.supportsBridge);
+    const origin = 'https://bridge.invalid';
+    assert.equal(frame.available(origin, 'pali_signFrameMessage'), chainId === 57);
+    assert(!frame.available(origin, 'pali_getFrameAccount'));
+    assert(!frame.available(origin, 'pali_sendFrameTransaction'));
     assert(!('openNevmWallet' in host) && !('readNevmWalletHistory' in host));
     const { networkId, accountId } = owner.getCatalogue()!.active;
     const address = owner.getSnapshot().account!.address;

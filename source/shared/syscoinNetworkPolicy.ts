@@ -37,7 +37,7 @@ export function getPqFrameLaunchNetworkMode(
   const id = Number(network.chainId);
   if (!supportedEvm.has(id)) return 'unsupported';
   const official = EVM_NETWORK_DEFINITIONS.find(
-    ({ network }) => network.chainId === id
+    (entry) => entry.network.chainId === id
   );
   try {
     if (
@@ -95,7 +95,7 @@ export function legacyEvmSigningDisabledReason(
 ): string {
   switch (getPqFrameLaunchNetworkMode(network)) {
     case 'zkSYS-frames':
-      return 'zkSYS requires a post-quantum Frame account. Pali cannot sign public zkSYS requests yet.';
+      return 'zkSYS requires a post-quantum Frame account. Legacy signing is unavailable on zkSYS.';
     case 'nevm-frames':
     case 'ethereum-frames':
       return 'An ordinary account requires an approved request. A post-quantum Frame account requires its own signer.';
@@ -149,7 +149,7 @@ export function assertZksysDappPolicy(
   )
     throw Object.assign(
       new Error(
-        'Pali does not sign messages or submit transactions for sites on zkSYS.'
+        'Pali blocks legacy signatures and website transaction submissions on zkSYS. Use pali_signFrameMessage for supported messages.'
       ),
       { code: 4200 }
     );

@@ -1,12 +1,9 @@
 import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha256';
-import { mnemonicToSeedSync } from 'bip39';
 import {
-  HDNodeWallet,
   ZeroHash,
   formatEther,
   formatUnits,
-  getAddress,
   hexlify,
   isHexString,
   keccak256,
@@ -21,6 +18,8 @@ import {
 import { parseNevmPayment, type NevmPayment } from '../shared/nevmPayment.ts';
 import { assertJsonWorkBudget } from '../utils/requestPayloadBudget.ts';
 
+import { frameHdRoot as deriveRoot } from './frameHdRoot.ts';
+import { openFrameMessage } from './frameMessageService.ts';
 import { frameNetworkTransport } from './guardianNetwork.ts';
 import { guardianVerifier } from './guardianVerifier.ts';
 import {
@@ -196,44 +195,10 @@ function frameReview(
   return { title, description, button, rows };
 }
 
-function deriveRoot(
-  phrase: string,
-  index: number,
-  address: string,
-  chainId: number,
-  genesis: string
-) {
-  if (
-    !Number.isSafeInteger(index) ||
-    index < 0 ||
-    index >= 0x80000000 ||
-    !phrase.trim()
-  )
-    throw Error('Select a software HD wallet.');
-  const seed = mnemonicToSeedSync(phrase);
-  try {
-    // The existing EVM address identifies the granted HD account only. Its
-    // signing key never authorizes a Frame or a Bridge login.
-    const account = HDNodeWallet.fromSeed(seed)
-      .derivePath("m/44'/60'/0'/0")
-      .deriveChild(index);
-    if (account.address !== getAddress(address))
-      throw Error('Wallet account changed.');
-    return hkdf(
-      sha256,
-      seed,
-      'Pali/NEVM/Frame/v1',
-      'account/60/' + chainId + '/' + genesis.toLowerCase() + '/' + index,
-      48
-    );
-  } finally {
-    seed.fill(0);
-  }
-}
-
 export async function openNevmFrameReview(options: Options) {
   const { network, origin, method } = options;
   options.current();
+  if (method === 'pali_signFrameMessage') return openFrameMessage(options);
   const registered = nevmFrameNetwork(network, origin);
   if (!registered || !isNevmFrameMethod(method))
     throw Error(

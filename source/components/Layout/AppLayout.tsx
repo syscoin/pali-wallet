@@ -198,7 +198,7 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
     // External dApp routes
     if (path === '/external/connect-wallet')
       return t('connections.connectAccount');
-    if (path === '/external/nevm-frame') return 'NEVM Frame';
+    if (path === '/external/nevm-frame') return t('settings.pqFrameAccount');
     if (path === '/external/sentry-operation') return t('sentry.sentryUpdate');
     if (path === '/external/sentry-link') return t('sentry.linkSentryNode');
     if (path === '/external/sentry-vote')

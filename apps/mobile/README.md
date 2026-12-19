@@ -153,7 +153,7 @@ Native onboarding offers wallet creation, phrase restoration and watch-only acco
 
 The native build uses Pali Mobile's public [WalletConnect project ID](https://dashboard.walletconnect.com/). Set `EXPO_PUBLIC_WALLETCONNECT_PROJECT_ID` at build time to select another project. This public client identifier is separate from the Chrome Web Store extension ID.
 
-Connect by link or QR code, select the account and network, and review permissions. On Ethereum (1) and NEVM (57 and 5700), review each transaction or message request for an ordinary account separately. On zkSYS (5757 and 57057), dapps cannot use Pali to sign messages, sign transactions or relay signed transactions. Public reads, saved sessions and revocation remain available. A hardware wallet return requires a fresh unlock and confirmation.
+Connect by link or QR code, select the account and network, and review permissions. On Ethereum (1) and NEVM (57 and 5700), review each transaction or message request for an ordinary account separately. On zkSYS (5757 and 57057), sites cannot request an ECDSA signature, send a transaction or relay a signed transaction. On a registered 5757 or 57 deployment, a verified WalletConnect site can ask for a [Frame message signature](../../docs/frame-message.md). Review the site, text and account before signing. Public reads, saved sessions and revocation remain available. A hardware wallet return requires a fresh unlock and confirmation.
 
 ## Shared code and dependencies
 

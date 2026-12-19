@@ -1,4 +1,4 @@
-import { isNevmFrameMethod } from '../../../../source/shared/nevmFrameNetwork.ts';
+import { frameMessageMethod, isFrameDappMethod, readFrameMessageParams } from '../../../../source/shared/frameMessage.ts';
 import { NEVM_FRAME_METHODS, type NativeFrameApproval, type NevmFrameRequest } from './nevmFrames.ts';
 import { getDappOrigin } from '../../../../source/utils/dappOrigin.ts';
 import { p2mrAddressChain, publishedP2MRAccountResponse, publishedP2MRAddress } from '../../../../source/shared/p2mrPublication.ts';
@@ -150,7 +150,7 @@ type CallsRequest = Readonly<{
 }>;
 type SigningRequest = NevmFrameRequest | DappMessageRequest | DappEncryptionRequest | TransactionRequest | CallsRequest | SmartAccountModuleRequest;
 function isFrameRequest(request: SigningRequest): request is NevmFrameRequest {
-  return isNevmFrameMethod(request.method);
+  return isFrameDappMethod(request.method);
 }
 function isModuleRequest(request: SigningRequest): request is SmartAccountModuleRequest {
   return isSmartAccountModuleRequestMethod(request.method);
@@ -652,15 +652,19 @@ export class NativeConnectionsController {
     ];
   }
   private transportMethods(): readonly string[] {
-    return this.host?.nevmFrame ? [...METHODS, ...NEVM_FRAME_METHODS] : METHODS;
+    const frame = this.host?.nevmFrame;
+    if (!frame) return METHODS;
+    // A qualified owner key can sign without any vault or bridge deployment.
+    return [...METHODS, ...(frame.supportsBridge ? NEVM_FRAME_METHODS : []),
+      ...(frame.supportsMessages ? [frameMessageMethod] : [])];
   }
   private supportedMethods(accountType?: string, verifiedOrigin?: string | null): readonly string[] {
     const context = this.host && this.options.source.getSnapshot().phase === 'ready' ? this.host.context() : undefined;
     const scope = context && this.chainScope(context);
     return this.transportMethods().filter((method) => {
-      if (isNevmFrameMethod(method))
+      if (isFrameDappMethod(method))
         return scope?.kind === 'ethereum' && (!accountType || accountType === 'HDAccount') &&
-          !!verifiedOrigin && this.host?.nevmFrame?.available(verifiedOrigin) === true;
+          !!verifiedOrigin && this.host?.nevmFrame?.available(verifiedOrigin, method) === true;
       if (isLegacyEvmDappSigningMethod(method))
         return !!context && canReviewEvmDappRequest(method, context.network, accountType);
       if (method === 'wallet_changeAccount') return true;
@@ -1997,7 +2001,7 @@ export class NativeConnectionsController {
       }, () => this.check(), () => {});
       return;
     }
-    if (isNevmFrameMethod(request.method) || request.method === 'eth_sendTransaction' || isDappMessageMethod(request.method) || isDappEncryptionMethod(request.method)) {
+    if (isFrameDappMethod(request.method) || request.method === 'eth_sendTransaction' || isDappMessageMethod(request.method) || isDappEncryptionMethod(request.method)) {
       await this.queueSigningRequest(request);
       return;
     }
@@ -2469,10 +2473,10 @@ export class NativeConnectionsController {
         )
     );
     if (!permitted) return reject(4100, 'Method or account is not authorized');
-    if (isNevmFrameMethod(wire.method)) {
+    if (isFrameDappMethod(wire.method)) {
       if (wire.freshness !== 'fresh' || wire.verification.validation !== 'VALID' || wire.verification.isScam ||
           account.type !== 'HDAccount' || account.id !== context.activeAccountId ||
-          !this.host!.nevmFrame?.available(origin) || saved)
+          !this.host!.nevmFrame?.available(origin, wire.method) || saved)
         return reject(4100, 'A fresh verified Frame request for the active HD account is required');
     } else if (!isDappEncryptionMethod(wire.method) && !canReviewEvmDappRequest(wire.method, context.network, account.type))
       return reject(4200, legacyEvmSigningDisabledReason(context.network));
@@ -2487,12 +2491,13 @@ export class NativeConnectionsController {
       return reject(-32005, 'Too many requests');
     let request: SigningRequest | undefined;
     try {
-      if (isNevmFrameMethod(wire.method)) {
+      if (isFrameDappMethod(wire.method)) {
         assertProviderRequestBudget({ method: wire.method, params: wire.params });
         const params = wire.params === undefined ? [] : wire.params;
         if (!Array.isArray(params) || params.length !== (wire.method === 'pali_getFrameAccount' ? 0 : 1))
           throw new Error('Invalid Frame request');
-        request = { method: wire.method, params };
+        request = { method: wire.method, params: wire.method === frameMessageMethod
+          ? [readFrameMessageParams(params, Number(context.network.chainId))] : params };
       } else if (wire.method === 'eth_sendTransaction') {
         if (!Array.isArray(wire.params) || wire.params.length !== 1)
           throw new Error('Invalid transaction parameters');
@@ -3245,7 +3250,7 @@ export class NativeConnectionsController {
     const check = () => {
       approval.assertCurrent();
       if (this.transport !== transport || this.host?.context().activeAccountId !== message.accountId ||
-          !frameHost.available(origin)) failure('CONTEXT_CHANGED');
+          !frameHost.available(origin, request.method)) failure('CONTEXT_CHANGED');
     };
     const checkDocument = async () => {
       check();

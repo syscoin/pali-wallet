@@ -1,6 +1,11 @@
 import {
+  allowsFrameMessages,
+  frameMessageMethod,
+  hasFrameMessages,
+  isFrameDappMethod,
+} from '../../../shared/frameMessage';
+import {
   hasNevmFrameNetwork,
-  isNevmFrameMethod,
   nevmFrameNetwork,
 } from '../../../shared/nevmFrameNetwork';
 import {
@@ -18,7 +23,7 @@ import type { IEnhancedRequestContext } from '../controllers/message-handler/typ
 
 // Classic extension workers need to discover their packaged chunks at startup.
 const signer =
-  hasNevmFrameNetwork &&
+  (hasNevmFrameNetwork || hasFrameMessages()) &&
   import(
     /* webpackChunkName: "guardian-hd" */ '../controllers/nevmFrame'
   ).catch(() => undefined);
@@ -40,8 +45,10 @@ export function captureFrameApproval({
     sender.tab?.id === undefined ||
     !sender.documentId ||
     matchAttestedDappOrigin(sender.url, sender.origin) !== host ||
-    !isNevmFrameMethod(method) ||
-    !nevmFrameNetwork(vault.activeNetwork, host) ||
+    !isFrameDappMethod(method) ||
+    !(method === frameMessageMethod
+      ? allowsFrameMessages(vault.activeNetwork, host)
+      : nevmFrameNetwork(vault.activeNetwork, host)) ||
     type !== 'HDAccount' ||
     !isLegacyEvmWalletKey(type, account) ||
     account.id !== id

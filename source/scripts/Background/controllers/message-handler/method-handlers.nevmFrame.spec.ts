@@ -30,8 +30,14 @@ jest.mock('../../../../shared/nevmFrameNetwork', () => ({
   nevmFrameNetwork: () => ({}),
 }));
 
+jest.mock('../../../../shared/guardianNetworkConfig', () => ({
+  guardianNetworkConfig: () => ({
+    genesis: '0x' + '33'.repeat(32),
+    url: 'https://rpc-zk.syscoin.org',
+  }),
+}));
 const host = 'https://bridge.invalid';
-const method = 'pali_sendFrameTransaction';
+const sendMethod = 'pali_sendFrameTransaction';
 const hash = '0x' + '91'.repeat(32);
 const site = {
   tab: { id: 5 },
@@ -42,7 +48,7 @@ const site = {
 };
 const params = [{ data: 'reviewed' }];
 
-function setup() {
+function setup(method = sendMethod, siteParams: unknown[] = params) {
   (crypto as any).randomUUID = jest
     .fn()
     .mockReturnValueOnce('review-id')
@@ -117,7 +123,13 @@ function setup() {
   (self as any).removeEventListener = jest.fn();
   const open = (sender = site) =>
     new WalletMethodHandler().handle({
-      originalRequest: { host, method, params, sender, type: 'METHOD_REQUEST' },
+      originalRequest: {
+        host,
+        method,
+        params: siteParams,
+        sender,
+        type: 'METHOD_REQUEST',
+      },
       methodConfig: getMethodConfig(method)!,
     } as any);
   const begin = async () => {
@@ -195,7 +207,7 @@ it('only the registered popup can ask for a view and then submit its worker-held
   expect(f.getSeed).not.toHaveBeenCalled();
   expect(await send(unlock)).toEqual({ view: { title: 'Frame review' } });
   expect(mockPrepare).toHaveBeenCalledWith(
-    expect.objectContaining({ params, method, origin: host })
+    expect.objectContaining({ params, method: sendMethod, origin: host })
   );
   expect(f.confirm).not.toHaveBeenCalled();
   expect(await send({ kind: 'approve' })).toEqual({ approved: true });
@@ -238,4 +250,33 @@ it('refuses an unattested site or an approval without a prior review', async () 
   await failure;
   expect(f.confirm).not.toHaveBeenCalled();
   expect(f.getSeed).not.toHaveBeenCalled();
+});
+
+it('delivers the separate Frame message result only after the bound site and popup approve it', async () => {
+  const method = 'pali_signFrameMessage';
+  const request = [
+    {
+      purpose: 'receive',
+      chainId: 5757,
+      challenge: hash,
+      expiresAt: Math.floor(Date.now() / 1000) + 180,
+    },
+  ];
+  const f = setup(method, request);
+  const reply = {
+    address: '0x' + '12'.repeat(20),
+    signature: '0xff' + '34'.repeat(5776),
+  };
+  f.confirm.mockResolvedValueOnce(reply as never);
+  const { pending, send } = await f.begin();
+  expect(await send({ kind: 'unlock', password: 'synthetic' })).toEqual({
+    view: { title: 'Frame review' },
+  });
+  expect(mockPrepare).toHaveBeenCalledWith(
+    expect.objectContaining({ method, params: request, origin: host })
+  );
+  expect(f.confirm).not.toHaveBeenCalled();
+  expect(await send({ kind: 'approve' })).toEqual({ approved: true });
+  expect(await pending).toEqual(reply);
+  expect(f.close).toHaveBeenCalled();
 });

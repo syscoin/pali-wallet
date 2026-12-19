@@ -389,6 +389,17 @@ async function pairOwner(request, pins, bridge) {
       const { rotation } = await readState(request, paired, account.sender, at);
       return { account, rotation };
     },
+    // A receive confirmation must also match the owner at finality. It may
+    // not advertise an address based on an unfinalized owner rotation.
+    async finalizedOwner(sender, blockHash) {
+      const at = { blockHash, requireCanonical: true };
+      const [state] = await Promise.all([
+        readState(request, paired, sender, at),
+        checkCode(request, at, NATIVE_ACCOUNT_FACTORY, factoryHash),
+        checkCode(request, at, paired.implementation, paired.implementationHash),
+      ]);
+      return state;
+    },
     async state(keys) {
       const { account, state } = await snapshot(identity(keys));
       return Object.freeze({ ...state, account });

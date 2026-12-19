@@ -12,6 +12,10 @@ import {
 import { projectDappPermissions } from '../../../../shared/dappPermissions.ts';
 import { projectWalletAccount } from '../../../../shared/dappWalletReads';
 import {
+  frameMessageMethod,
+  parseFrameMessage,
+} from '../../../../shared/frameMessage';
+import {
   isNevmFrameMethod,
   nevmFrameNetwork,
 } from '../../../../shared/nevmFrameNetwork';
@@ -1509,7 +1513,15 @@ export const frameLaunchSigningMiddleware: Middleware = async (
 
 const frameBridgePolicyMiddleware: Middleware = (context, next) => {
   const { method, host, params = [] } = context.originalRequest;
-  if (isNevmFrameMethod(method)) {
+  if (method === frameMessageMethod) {
+    try {
+      parseFrameMessage(params, store.getState().vault.activeNetwork, host);
+    } catch {
+      throw cleanErrorStack(
+        ethErrors.rpc.invalidParams('Frame message unavailable or expired.')
+      );
+    }
+  } else if (isNevmFrameMethod(method)) {
     if (!nevmFrameNetwork(store.getState().vault.activeNetwork, host))
       throw cleanErrorStack(
         ethErrors.provider.unsupportedMethod(
