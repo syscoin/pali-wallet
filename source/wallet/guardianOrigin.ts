@@ -76,6 +76,9 @@ function decode(id: string, value: unknown): Ledger | undefined {
     (owners !== undefined && !/^(?:[0-9a-f]{144}[01])+$/.test(owners))
   )
     return;
+  // Hex widths mirror the native storage format. Guardian records contain
+  // account + role (8 + 1) and a position (32). A single-owner record is
+  // initial key (64), rotation (16), successor key (64) and spent flag (1).
   const guardian = parseMarks(legacy, 41, 9);
   const successors = parseMarks(owners ?? '', 145, 64);
   if (guardian && successors) return { guardian, successors };

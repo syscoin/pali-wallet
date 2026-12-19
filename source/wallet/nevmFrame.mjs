@@ -445,8 +445,8 @@ async function pairOwner(request, pins, bridge, site = false) {
     // including the Bridge and fee policy, after the key has been derived.
     async pairedOwner(keys) {
       const { account, at } = locate(paired, identity(keys));
-      const { rotation } = await readState(request, paired, account.sender, at);
-      return { account, rotation };
+      const { rotation, nonce } = await readState(request, paired, account.sender, at);
+      return { account, rotation, nonce };
     },
     // A receive confirmation must also match the owner at finality. It may
     // not advertise an address based on an unfinalized owner rotation.

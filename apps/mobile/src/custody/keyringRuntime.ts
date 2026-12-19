@@ -5533,7 +5533,16 @@ export function createKeyringRuntimeFactory(
                           } : undefined,
                         });
                       } else {
-                        review = await openNevmFrameReview({ ...owner, onBroadcast, method: request.method, params: request.params });
+                        const store = dependencies.nevmHistory;
+                        const submitting = request.method === 'pali_sendFrameTransaction';
+                        if (submitting && (!store || !walletCrypto || walletCrypto !== globalThis.crypto))
+                          throw new KeyringRuntimeError('NOT_READY');
+                        review = await openNevmFrameReview({ ...owner, onBroadcast, method: request.method, params: request.params,
+                          ...(submitting && store && walletCrypto && {
+                            journal: { ...store, crypto: walletCrypto },
+                            slotsFor: frameOwnerSlots(dependencies.guardianSlotStore, verifiedIdentity?.pairFingerprint, phrase, check),
+                          }),
+                        });
                       }
                     }, null, null, { authentication, assertCurrent: check });
                     check();

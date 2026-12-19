@@ -236,7 +236,7 @@ it('recovers an encrypted attempt after a lost reply without sending, signing or
   options.fetch.mockImplementation(async (url, init) => {
     const body = JSON.parse(init.body as string);
     if (body.method === 'eth_sendRawTransaction') {
-      expect(store.size).toBe(1);
+      expect(store.size).toBe(2);
       sent.push(body.params[0]);
       throw Error('lost reply');
     }
@@ -248,7 +248,8 @@ it('recovers an encrypted attempt after a lost reply without sending, signing or
   const tx = decodeFrameTransaction(sent[0]);
   const hash = frameTransactionId(tx);
   const sender = getAddress(tx.sender);
-  const [key, ciphertext] = [...store.entries()][0];
+  const [[, sealedFrame], [key, ciphertext]] = [...store.entries()];
+  expect(sealedFrame).not.toContain(sent[0].slice(2));
   expect(key).toMatch(/^pali\.nevm\.v1\.0x[0-9a-f]{64}$/);
   expect(ciphertext).toMatch(/^0x[0-9a-f]+$/);
   for (const secret of [
@@ -390,7 +391,7 @@ it('recovers an encrypted attempt after a lost reply without sending, signing or
     url: network.url,
   });
   await expect(readNevmWalletHistory(reopen)).resolves.toEqual([]);
-  expect(store.size).toEqual(1);
+  expect(store.size).toEqual(2);
   store.set(
     key,
     ciphertext.slice(0, -2) + (ciphertext.endsWith('00') ? '01' : '00')
@@ -401,7 +402,13 @@ it('recovers an encrypted attempt after a lost reply without sending, signing or
 
 it('does not dispatch if encrypted history cannot be read back or the document retires during storage', async () => {
   const { options, sent, payment, retire } = walletFixture();
-  const journal = { ...options.journal, write: async () => undefined };
+  let writes = 0;
+  const journal = {
+    ...options.journal,
+    write: async (k: string, v: string) => {
+      if (++writes === 1) await options.journal.write(k, v);
+    },
+  };
   const failed = await openNevmWalletReview({ ...options, payment, journal });
   await expect(failed.confirm()).rejects.toThrow(/history/);
   const next = await openNevmWalletReview({
@@ -891,6 +898,15 @@ it('reviews one stripped SYSX burn payable to this Frame only', async () => {
   });
 });
 
+const noNewSignature: RunSentryCrypto = (job, check) => {
+  if (
+    job.type === 'signGuardianFrame' ||
+    job.type === 'signRegtestShrincsPayment'
+  )
+    throw Error('Must reuse the exact signed bytes.');
+  return runShrincsPaymentJob(job, check);
+};
+
 async function compactWallet() {
   const { options, payment, rpc, sent } = walletFixture();
   const entries = new Map<string, string>();
@@ -1019,16 +1035,17 @@ it('uses a locally signed, finalized successor once, across wallet reopens and c
   expect(attempts.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
   expect(attempts.filter((r) => r.status === 'rejected')[0]).toMatchObject({
     reason: expect.objectContaining({
-      message: expect.stringMatching(/slot changed/),
+      message: expect.stringMatching(/slot changed|Another submission/),
     }),
   });
   expect(sent).toHaveLength(2);
   const tx = decodeFrameTransaction(sent[1]);
   expect(tx.frames[0].executionGas).toBe(BigInt(10100));
   expect(tx.frames[0].data).toHaveLength(2 + 2 * (112 + 548));
-  const retry = await send();
-  expect(compact(retry)).toBe(false);
-  retry.close();
+  const retry = await send(fresh(), noNewSignature);
+  expect(retry.view.title).toMatch(/Resubmit/);
+  await expect(retry.confirm()).resolves.toBe(frameTransactionId(tx));
+  expect(sent[2]).toBe(sent[1]);
 }, 20000);
 
 it('falls back before review and never changes an approved compact fee or signature length', async () => {
@@ -1087,3 +1104,145 @@ it('commits the slot before the signer, including when the worker loses its repl
   expect(compact(retry)).toBe(false);
   retry.close();
 }, 15000);
+
+it('shares a key between Send and Bridge and only retries the exact approved deposit after a lost reply', async () => {
+  const { options, send, compact, fresh, sent, sender } = await compactWallet();
+  jest
+    .spyOn(networkPolicy, 'nevmFrameNetwork')
+    .mockReturnValue({ pins, url: network.url });
+  const bridge = (run = options.run) =>
+    openNevmFrameReview({
+      ...options,
+      journal: { ...options.journal, lock: localPaymentLock() },
+      method: 'pali_sendFrameTransaction',
+      slotsFor: fresh(),
+      params: [deposit(sender)],
+      run,
+    });
+  const submit = options.fetch.getMockImplementation()!;
+  let lose = true;
+  options.fetch.mockImplementation(async (url, init) => {
+    const reply = await submit(url, init);
+    if (
+      lose &&
+      JSON.parse(init.body as string).method === 'eth_sendRawTransaction'
+    ) {
+      lose = false;
+      throw Error('lost reply');
+    }
+    return reply;
+  });
+  const payment = await send();
+  const depositReview = await bridge();
+  expect(compact(payment)).toBe(true);
+  expect(compact(depositReview)).toBe(true);
+  await expect(depositReview.confirm()).rejects.toThrow();
+  await expect(payment.confirm()).rejects.toThrow(
+    /Another submission|slot changed/
+  );
+  expect(sent).toHaveLength(2);
+  const tx = decodeFrameTransaction(sent[1]);
+  expect(tx.frames[0].executionGas).toBe(BigInt(10100));
+  expect(tx.frames[0].data).toHaveLength(2 + 2 * (112 + 548));
+  expect(tx.frames.at(-1)).toMatchObject({
+    target: vault,
+    data: deposit(sender).data,
+  });
+  const hash = frameTransactionId(tx);
+  const previous = await bridge(noNewSignature);
+  expect(previous.view.button).toBe('Resubmit');
+  await expect(previous.confirm()).resolves.toBe(hash);
+  expect(sent[1]).toEqual(sent[2]);
+  const replacement = await send();
+  expect(replacement.view.button).toBe('Replace');
+  expect(replacement.view.rows).toContainEqual({
+    label: 'Earlier transaction',
+    value: hash,
+  });
+  expect(compact(replacement)).toBe(false);
+  await replacement.confirm();
+  const replaced = decodeFrameTransaction(sent[3]);
+  expect(replaced.nonce).toBe(tx.nonce);
+  expect(replaced.frames[0].executionGas).toBe(BigInt(80100));
+  expect(replaced.frames[0].data).toHaveLength(2 + 2 * (112 + 5777));
+}, 20000);
+
+it('rechecks the earlier signed transaction and does not nest mobile storage locks', async () => {
+  const { options, sent, payment } = walletFixture();
+  let locked = false;
+  const journal: NevmHistoryJournal = {
+    ...options.journal,
+    async lock(_key, task) {
+      if (locked) throw Error('nested lock');
+      locked = true;
+      try {
+        return await task();
+      } finally {
+        locked = false;
+      }
+    },
+  };
+  const first = await openNevmWalletReview({ ...options, payment, journal });
+  const hash = await first.confirm();
+  const again = await openNevmWalletReview({
+    ...options,
+    payment,
+    journal,
+    run: noNewSignature,
+  });
+  expect(again.view.button).toBe('Resubmit');
+  expect(await again.confirm()).toBe(hash);
+  expect(sent[1]).toBe(sent[0]);
+  const changed = await openNevmWalletReview({
+    ...options,
+    journal,
+    payment: { ...payment, amount: '0.4' },
+  });
+  expect(changed.view.button).toBe('Replace');
+  expect(changed.view.rows).toContainEqual({
+    label: 'Earlier transaction',
+    value: hash,
+  });
+  changed.close();
+  expect(sent).toHaveLength(2);
+});
+
+it.each(['authorize', 'relay'] as const)(
+  'quotes a compact %s for the same finalized wallet key and reuses its exact bytes',
+  async (action) => {
+    const { options, compact, fresh, sent, sender } = await compactWallet();
+    jest
+      .spyOn(networkPolicy, 'nevmFrameNetwork')
+      .mockReturnValue({ pins, url: network.url });
+    const depositAction = parseBridgeRequest(deposit(sender), {
+      ...account,
+      sender,
+    });
+    if (depositAction.kind !== 'deposit') throw Error();
+    const input =
+      action === 'relay'
+        ? relayRequest(sender)
+        : authorize(sender, depositAction.address);
+    const open = (run = options.run) =>
+      openNevmFrameReview({
+        ...options,
+        method: 'pali_sendFrameTransaction',
+        slotsFor: fresh(),
+        params: [input],
+        run,
+      });
+    const view = await open();
+    expect(compact(view)).toBe(true);
+    const hash = await view.confirm();
+    const tx = decodeFrameTransaction(sent[1]);
+    expect(tx.frames[0].executionGas).toBe(BigInt(10100));
+    expect(tx.frames[0].data).toHaveLength(2 + 2 * (112 + 548));
+    expect(tx.frames.at(-1)?.data).toBe(input.data);
+    expect(frameTransactionId(tx)).toBe(hash);
+    const retry = await open(noNewSignature);
+    expect(retry.view.button).toBe('Resubmit');
+    await expect(retry.confirm()).resolves.toBe(hash);
+    expect(sent[1]).toEqual(sent[2]);
+  },
+  20000
+);

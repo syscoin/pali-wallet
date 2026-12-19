@@ -23,19 +23,40 @@ async function ownerSlots(
 ) {
   const vault = await host.localVaultId?.(current);
   current();
-  if (vault && globalThis.indexedDB)
-    return frameOwnerSlots(
-      extensionUtxoCompactSuccessorStore(globalThis.indexedDB),
-      vault,
-      phrase,
-      current
-    );
+  if (!vault) return;
+  try {
+    const factory = globalThis.indexedDB;
+    if (factory)
+      return frameOwnerSlots(
+        extensionUtxoCompactSuccessorStore(factory),
+        vault,
+        phrase,
+        current
+      );
+  } catch {
+    // A browser storage policy can deny even reading the IndexedDB getter.
+    current();
+  }
 }
 
-export function prepareFrame(
-  options: Omit<Parameters<typeof openNevmFrameReview>[0], 'run'>
-) {
-  return openNevmFrameReview({ ...options, run: runShrincsPaymentJob });
+export async function prepareFrame({
+  access,
+  ...options
+}: Omit<
+  Parameters<typeof openNevmFrameReview>[0],
+  'run' | 'slotsFor' | 'journal'
+> & {
+  access: GuardianWallet;
+}) {
+  if (options.method !== 'pali_sendFrameTransaction')
+    return openNevmFrameReview({ ...options, run: runShrincsPaymentJob });
+  const slotsFor = await ownerSlots(access, options.phrase, options.current);
+  return openNevmFrameReview({
+    ...options,
+    journal,
+    slotsFor,
+    run: runShrincsPaymentJob,
+  });
 }
 
 const journal: NevmHistoryJournal = {

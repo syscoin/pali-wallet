@@ -12,6 +12,7 @@ import { assertJsonWorkBudget } from '../utils/requestPayloadBudget.ts';
 import { frameHdRoot as deriveRoot } from './frameHdRoot.ts';
 import { openFrameMessage } from './frameMessageService.ts';
 import { frameOwnerKeys } from './frameOwnerKeys.ts';
+import { frameSiteJournal } from './frameSiteJournal.ts';
 import { frameNetworkTransport } from './guardianNetwork.ts';
 import type { frameOwnerSlots } from './guardianOrigin.ts';
 import { guardianVerifier, signHdFrame } from './guardianVerifier.ts';
@@ -48,6 +49,7 @@ type OwnerOptions = {
   current(): void;
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   index: number;
+  journal?: NevmHistoryJournal;
   network: NevmFrameNetwork;
   onBroadcast?(id: string): void;
   phrase: string;
@@ -89,7 +91,8 @@ const networkName = (chain: string | number) =>
 function frameReview(
   origin: string | null,
   account: PublicAccount,
-  review?: ReviewedFrame
+  review?: ReviewedFrame,
+  previous?: { id: string; signingHash: string }
 ): NevmFrameReview {
   const rows = [
     ...(origin ? [row('Requesting site', origin)] : []),
@@ -190,6 +193,19 @@ function frameReview(
     row('Signing hash', review.signingHash),
     ...identity
   );
+  if (previous) {
+    const same = previous.signingHash === review.signingHash;
+    rows.unshift(row('Earlier transaction', previous.id));
+    title = same
+      ? 'Resubmit signed transaction'
+      : 'Replace a submitted transaction';
+    button = same ? 'Resubmit' : 'Replace';
+    description =
+      (same
+        ? 'Resend the same signed transaction with its original nonce. '
+        : 'Another transaction was signed for this nonce. Either transaction could execute. Check the earlier transaction first. ') +
+      description;
+  }
   return { title, description, button, rows };
 }
 
@@ -388,30 +404,72 @@ async function openOwner(options: OwnerOptions, session: Session) {
         },
       };
     }
-    const { account, rotation } = await client.pairedOwner(birth);
+    const journal = options.journal;
+    if (!journal) throw Error('Frame submission history is unavailable.');
+    const { account, rotation, nonce } = await client.pairedOwner(birth);
+    const prior = await frameSiteJournal(
+      journal,
+      root,
+      pins.genesisHash,
+      {
+        chainId: BigInt(pins.chainId),
+        sender: account.sender,
+        nonce,
+      },
+      check
+    )(
+      async (previous) =>
+        previous && {
+          id: previous.id,
+          signingHash: previous.signingHash,
+          signatureBytes: previous.signatureBytes,
+        }
+    );
+    await live();
     const owner =
       rotation === BigInt(0) ? initialOwner : await opening(rotation);
     const nextOwner = await opening(rotation + BigInt(1));
-    const slots =
-      session.kind === 'wallet'
-        ? options.slotsFor?.(initialOwner.publicKey, rotation, owner.publicKey)
-        : undefined;
-    const eligible = (await slots?.next()) === 0;
-    await live();
-    const { review, authorize } = await client.prepare(
-      {
-        ...birth,
-        owner,
-        nextOwner,
-        ...(session.kind === 'bridge'
-          ? { transaction: session.transaction }
-          : { payment: session.payment }),
-      },
-      eligible
+    const slots = options.slotsFor?.(
+      initialOwner.publicKey,
+      rotation,
+      owner.publicKey
     );
+    const eligible = !prior && (await slots?.next()) === 0;
+    await live();
+    const plan = {
+      ...birth,
+      owner,
+      nextOwner,
+      ...(session.kind === 'bridge'
+        ? { transaction: session.transaction }
+        : { payment: session.payment }),
+    };
+    // An identical retry can still quote the saved compact proof after the
+    // grant has been consumed. A replacement needs its own stateless quote.
+    const compactRetry = prior?.signatureBytes === frameSlotSize(0);
+    let prepared = await client.prepare(plan, eligible || compactRetry);
+    if (
+      compactRetry &&
+      prepared.review.signatureBytes === frameSlotSize(0) &&
+      prepared.review.signingHash !== prior?.signingHash
+    ) {
+      prepared = await client.prepare(plan);
+    }
+    const { review, authorize } = prepared;
     check();
-    if (review.rotation !== rotation || review.sender !== account.sender)
+    if (
+      review.rotation !== rotation ||
+      review.nonce !== nonce ||
+      review.sender !== account.sender
+    )
       throw Error('Frame owner changed.');
+    const locked = frameSiteJournal(
+      journal,
+      root,
+      pins.genesisHash,
+      review,
+      check
+    );
     if (review.action.kind === 'authorize') {
       if (review.action.origin !== origin)
         throw Error('Bridge origin changed.');
@@ -420,52 +478,62 @@ async function openOwner(options: OwnerOptions, session: Session) {
     await live();
     return {
       sharing: false as const,
-      view: frameReview(origin, account, review),
+      view: frameReview(origin, account, review, prior),
       close,
       async confirm() {
         if (claimed) throw Error('Frame request already handled.');
         claimed = true;
         try {
           await live();
-          const signed = await authorize({
-            async approve(reviewed: ReviewedFrame) {
-              await live();
-              return reviewed === review;
-            },
-            async sign(digest: string, size: number) {
-              await live();
-              if (
-                review.signingHash !== digest ||
-                size !== review.signatureBytes
-              )
-                throw Error('Frame digest changed.');
-              const compact = size === frameSlotSize(0);
-              if (compact) {
-                if (!eligible || !slots)
-                  throw Error('Missing Frame reservation.');
-                await slots.reserve();
+          const signed = await locked(async (previous, save) => {
+            if (previous?.id !== prior?.id)
+              throw Error('Another submission was recorded. Review again.');
+            const result = await authorize({
+              async approve(reviewed: ReviewedFrame) {
                 await live();
-              } else if (size !== frameSlotSize(null))
-                throw Error('Invalid Frame signature size.');
-              const secret = key(rotation, 'key');
-              try {
-                return await signHdFrame(
-                  run,
-                  check,
-                  hexlify(secret).slice(2),
-                  digest,
-                  compact ? { index: 0, publicKey: owner.publicKey } : null
-                );
-              } finally {
-                secret.fill(0);
-              }
-            },
-            verify: guardianVerifier(run, check),
+                return reviewed === review;
+              },
+              async sign(digest: string, size: number) {
+                await live();
+                if (
+                  review.signingHash !== digest ||
+                  size !== review.signatureBytes
+                )
+                  throw Error('Frame digest changed.');
+                if (previous?.signature) return previous.signature;
+                const compact = size === frameSlotSize(0);
+                if (compact) {
+                  if (!eligible || !slots)
+                    throw Error('Missing Frame reservation.');
+                  await slots.reserve();
+                  await live();
+                } else if (size !== frameSlotSize(null))
+                  throw Error('Invalid Frame signature size.');
+                const secret = key(rotation, 'key');
+                try {
+                  return await signHdFrame(
+                    run,
+                    check,
+                    hexlify(secret).slice(2),
+                    digest,
+                    compact ? { index: 0, publicKey: owner.publicKey } : null
+                  );
+                } finally {
+                  secret.fill(0);
+                }
+              },
+              verify: guardianVerifier(run, check),
+            });
+            await live();
+            // An exact retry must match the entire verified envelope. It can
+            // neither consume another slot nor nominate a successor again.
+            await save(result);
+            if (!previous?.signature)
+              await slots?.recordSuccessor(nextOwner.publicKey);
+            return result;
           });
-          check();
-          // Only locally signed, verified bytes can nominate a successor.
-          // A failed journal write leaves the next payment stateless.
-          await slots?.recordSuccessor(nextOwner.publicKey);
+          // Release the submission lock before taking the payment history lock.
+          // Both locks use the same wallet-wide queue on mobile.
           await live();
           dispatch = { raw: signed.raw, id: signed.id, sender: account.sender };
           const result = await client.broadcast(signed.raw);

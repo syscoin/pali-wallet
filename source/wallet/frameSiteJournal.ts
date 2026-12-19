@@ -1,6 +1,6 @@
 import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha256';
-import { dataSlice, getAddress, keccak256 } from 'ethers';
+import { dataLength, dataSlice, getAddress, keccak256 } from 'ethers';
 
 import { NEVM_HISTORY_PREFIX } from '../shared/nevmHistoryKey.ts';
 
@@ -13,14 +13,21 @@ import { frameJournalCipher } from './frameJournalCipher.ts';
 import type { NevmHistoryJournal } from './nevmPaymentHistory.ts';
 
 type Attempt = Readonly<{ id: string; raw: string }>;
+type Prior = Attempt & {
+  signature?: string;
+  signatureBytes: number;
+  signingHash: string;
+};
+// One full 128 KiB envelope plus AES-GCM nonce and tag, encoded as hex.
+const sealedLimit = 2 + 2 * (128 * 1024 + 12 + 16);
 type Scope = Readonly<{
   chainId: bigint;
   nonce: bigint;
   sender: string;
-  signingHash: string;
+  signingHash?: string;
 }>;
 
-// Keep only the last signed site call for this HD owner. An acknowledgement
+// Send, Bridge and site calls share the same owner nonce. An acknowledgement
 // can be lost after submission. A fresh approval of the same intent reuses
 // the signed bytes, even after the application restarts.
 export function frameSiteJournal(
@@ -36,7 +43,7 @@ export function frameSiteJournal(
     NEVM_HISTORY_PREFIX + keccak256(hkdf(sha256, root, domain, 'index', 32));
   return async function locked<T>(
     use: (
-      prior: (Attempt & { signature?: string }) | undefined,
+      prior: Prior | undefined,
       save: (attempt: Attempt) => Promise<void>
     ) => Promise<T>
   ): Promise<T> {
@@ -51,9 +58,9 @@ export function frameSiteJournal(
         current();
         const saved = await store.read(slot);
         current();
-        let prior: (Attempt & { signature?: string }) | undefined;
+        let prior: Prior | undefined;
         if (saved !== null) {
-          if (typeof saved !== 'string' || saved.length > 131072)
+          if (typeof saved !== 'string' || saved.length > sealedLimit)
             throw Error('Invalid Frame submission record.');
           const raw = await cipher.openFrame(slot, saved);
           const tx = decodeFrameTransaction(raw);
@@ -67,12 +74,15 @@ export function frameSiteJournal(
               'Check the previous Frame submission before continuing.'
             );
           if (tx.nonce === scope.nonce) {
+            const signingHash = frameSigningHash(tx);
             prior = {
               raw,
+              signingHash,
+              signatureBytes: dataLength(tx.frames[0].data) - 112,
               id: frameTransactionId(tx),
               // The builder verifies the signature and the resulting full
               // envelope must match the stored transaction byte for byte.
-              ...(frameSigningHash(tx) === scope.signingHash && {
+              ...(signingHash === scope.signingHash && {
                 signature: dataSlice(tx.frames[0].data, 64 + 48),
               }),
             };
@@ -80,6 +90,7 @@ export function frameSiteJournal(
         }
         return await use(prior, async (attempt) => {
           current();
+          if (!scope.signingHash) throw Error('A reviewed Frame is required.');
           if (prior?.signature !== undefined) {
             if (attempt.id !== prior.id || attempt.raw !== prior.raw)
               throw Error('The prior signed Frame changed.');
@@ -87,6 +98,8 @@ export function frameSiteJournal(
           }
           const sealed = await cipher.sealFrame(slot, attempt.raw);
           current();
+          if (sealed.length > sealedLimit)
+            throw Error('Frame submission exceeds the storage limit.');
           await store.write(slot, sealed);
           current();
           const readback = await store.read(slot);

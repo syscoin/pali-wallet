@@ -176,6 +176,7 @@ export function captureFrameApproval({
               )
             : await api.prepareFrame({
                 ...request,
+                access,
                 method,
                 params,
                 onBroadcast,
