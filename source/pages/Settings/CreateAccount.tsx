@@ -111,7 +111,11 @@ const CreateAccount = () => {
       <section className="space-y-3 text-center">
         <h2>{t('settings.pqFrameAccount')}</h2>
         <p>{t('settings.pqFrameAccountUnavailable')}</p>
-        <Button type="button" onClick={() => navigateBack(navigate, location)}>
+        <Button
+          variant="secondary"
+          type="button"
+          onClick={() => navigateBack(navigate, location)}
+        >
           {t('buttons.back')}
         </Button>
       </section>

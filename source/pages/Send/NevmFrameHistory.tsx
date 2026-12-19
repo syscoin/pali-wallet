@@ -166,6 +166,8 @@ export default function NevmFrameHistory({
           </label>
           {error && <p role="alert">{t('nevmPayment.historyError')}</p>}
           <Button
+            variant="primary"
+            fullWidth
             type="submit"
             disabled={!ready || busy || !password}
             loading={busy}

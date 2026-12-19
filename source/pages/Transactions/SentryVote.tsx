@@ -247,18 +247,18 @@ const SentryVote = () => {
         </>
       )}
       <PageActionFooter error={error || undefined}>
-        <div className="flex flex-wrap gap-3">
+        <div className="flex justify-center gap-3">
           <Button
+            variant="secondary"
             type="button"
-            className="flex-1"
             disabled={busy}
             onClick={() => void cancel()}
           >
             {t('buttons.cancel')}
           </Button>
           <Button
+            variant="primary"
             type="submit"
-            className="flex-1"
             disabled={
               busy ||
               !approval ||

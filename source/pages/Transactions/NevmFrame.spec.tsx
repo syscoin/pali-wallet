@@ -30,11 +30,7 @@ jest.mock('components/index', () => ({
       {children}
     </div>
   ),
-  Button: ({ children, loading, ...props }: any) => (
-    <button {...props} aria-busy={loading}>
-      {children}
-    </button>
-  ),
+  Button: jest.requireActual('components/Button').Button,
 }));
 
 const address = 'sys1z' + 'q'.repeat(58);
@@ -137,6 +133,8 @@ it('shows the exact text after unlocking and needs a separate signature click', 
   });
   fireEvent.click(screen.getByText('Review'));
   const sign = await screen.findByText('Sign message');
+  expect(sign).toHaveClass('bg-button-primary');
+  expect(screen.getByText('buttons.cancel')).toHaveClass('bg-button-secondary');
   expect(screen.getByText('Message').nextElementSibling?.textContent).toBe(
     message
   );

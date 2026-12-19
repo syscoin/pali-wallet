@@ -145,12 +145,18 @@ export default function NevmFrame() {
         )
       )}
       <PageActionFooter error={error || undefined}>
-        <div className="flex flex-wrap gap-3">
-          <Button type="button" disabled={busy} onClick={() => window.close()}>
+        <div className="flex justify-center gap-3">
+          <Button
+            variant="secondary"
+            type="button"
+            disabled={busy}
+            onClick={() => window.close()}
+          >
             {t('buttons.cancel')}
           </Button>
           {!error && (
             <Button
+              variant="primary"
               type="submit"
               loading={busy}
               disabled={

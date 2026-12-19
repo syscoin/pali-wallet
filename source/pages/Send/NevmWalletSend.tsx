@@ -186,12 +186,19 @@ export default function NevmWalletSend({
             ))}
           </dl>
           {view.infoOnly ? (
-            <Button type="button" onClick={() => setView(undefined)}>
+            <Button
+              variant="secondary"
+              fullWidth
+              type="button"
+              onClick={() => setView(undefined)}
+            >
               {t('buttons.back')}
             </Button>
           ) : (
             !error && (
               <Button
+                variant="primary"
+                fullWidth
                 type="button"
                 loading={busy}
                 disabled={disabled}
@@ -244,7 +251,13 @@ export default function NevmWalletSend({
               onChange={(e) => setPassword(e.target.value)}
             />
           </label>
-          <Button type="submit" loading={busy} disabled={disabled || !password}>
+          <Button
+            variant="primary"
+            fullWidth
+            type="submit"
+            loading={busy}
+            disabled={disabled || !password}
+          >
             {t('nevmPayment.review')}
           </Button>
         </form>

@@ -197,6 +197,10 @@ it.each([57, 5757] as const)(
       label: 'Frame account',
       value: result.address,
     });
+    expect(session.view.rows).toContainEqual({
+      label: 'Signing key changes',
+      value: '0 (original key)',
+    });
     expect(result).toMatchObject({
       chainId,
       origin,
@@ -210,7 +214,12 @@ it.each([57, 5757] as const)(
     expect(result.signature.startsWith('0xff')).toBe(true);
     await expect(session.confirm()).rejects.toThrow(/already/);
     await rotate();
-    const rotated = await (await openFrameMessage(options)).confirm();
+    const next = await openFrameMessage(options);
+    expect(next.view.rows).toContainEqual({
+      label: 'Signing key changes',
+      value: '1',
+    });
+    const rotated = await next.confirm();
     expect(rotated.address).toBe(result.address);
     expect(rotated.rotation).toBe('1');
     expect(rotated.publicKey).not.toEqual(result.publicKey);

@@ -443,6 +443,8 @@ const SentryKeys = () => {
         </p>
         {error && (
           <Button
+            variant="secondary"
+            fullWidth
             type="button"
             onClick={() => setReadAttempt((value) => value + 1)}
           >
@@ -485,6 +487,8 @@ const SentryKeys = () => {
           </p>
           <div className="flex flex-wrap gap-3">
             <Button
+              variant="primary"
+              fullWidth
               type="button"
               onClick={() => {
                 setMode('generate');
@@ -497,6 +501,8 @@ const SentryKeys = () => {
               {t('sentry.createShrincsOwner')}
             </Button>
             <Button
+              variant="secondary"
+              fullWidth
               type="button"
               onClick={() => {
                 setMode('import');
@@ -514,6 +520,8 @@ const SentryKeys = () => {
               {t('sentry.importSentryKey')}
             </Button>
             <Button
+              variant="secondary"
+              fullWidth
               type="button"
               onClick={() => {
                 setServiceUrl(settings.serviceUrl);
@@ -922,6 +930,7 @@ const SentryKeys = () => {
       <PageActionFooter error={error || undefined}>
         {isList && error && (
           <Button
+            variant="secondary"
             type="button"
             onClick={() => setReadAttempt((value) => value + 1)}
           >
@@ -931,6 +940,7 @@ const SentryKeys = () => {
         {!isList && (
           <div className="flex flex-wrap gap-3">
             <Button
+              variant="secondary"
               type="button"
               onClick={back}
               disabled={busy}
@@ -942,6 +952,7 @@ const SentryKeys = () => {
             </Button>
             {!(mode === 'export' && shownBackup) && (
               <Button
+                variant="primary"
                 type="submit"
                 disabled={
                   busy ||

@@ -113,7 +113,13 @@ function review(
             },
           ]
         : [{ label: 'Message', value: input.message }]),
-      { label: 'Owner rotation', value: String(state.rotation) },
+      {
+        label: 'Signing key changes',
+        value:
+          state.rotation === BigInt(0)
+            ? '0 (original key)'
+            : String(state.rotation),
+      },
       {
         label: 'Expires',
         value: new Date(input.expiresAt * 1000).toISOString(),

@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { SentryManagementFields } from 'components/TransactionDetails/SentryManagementFields';
 import { Button, Icon, PageActionFooter } from 'components/index';
+import { SentryManagementFields } from 'components/TransactionDetails/SentryManagementFields';
 import { useQueryData, useUtils } from 'hooks/index';
 import { useController } from 'hooks/useController';
 import { dispatchBackgroundEvent } from 'utils/browser';
@@ -333,18 +333,18 @@ const SentryOperation = () => {
         </>
       )}
       <PageActionFooter error={error || undefined}>
-        <div className="flex flex-wrap gap-3">
+        <div className="flex justify-center gap-3">
           <Button
+            variant="secondary"
             type="button"
-            className="flex-1"
             onClick={() => void cancel()}
             disabled={busy}
           >
             {t('buttons.cancel')}
           </Button>
           <Button
+            variant="primary"
             type="submit"
-            className="flex-1"
             disabled={
               busy ||
               !password ||
