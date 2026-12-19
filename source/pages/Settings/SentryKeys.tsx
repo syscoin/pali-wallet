@@ -963,7 +963,7 @@ const SentryKeys = () => {
                   (isImport && (!canImport || !backup))
                 }
                 loading={busy}
-                className="flex-1"
+                className="flex-1 [&_svg]:w-6"
               >
                 {mode === 'export'
                   ? t('sentry.revealOwnerBackup')
