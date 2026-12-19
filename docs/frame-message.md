@@ -6,9 +6,9 @@ Use the built-in network and a software HD account. The website must use HTTPS. 
 
 ## Availability
 
-The wallet enables the method for registered destinations only. The NEVM wallet deployment on chain 57 and the zkSYS genesis on chain 5757 each require independent qualification. The public configuration currently has neither registration. The network selector alone cannot activate them.
+The wallet enables the method for registered destinations only. Syscoin NEVM (57), Tanenbaum NEVM (5700) and zkSYS (5757) each require independent qualification. The public configuration currently has no registered deployments. The network selector alone cannot activate them.
 
-An Ethereum (1), NEVM (57) or zkSYS (5757) connection can request a receiving address on 57 or 5757. For general messages, select the same chain in Pali first. Existing website transaction policy is unchanged. Do not substitute an ECDSA signature if the method is unavailable or declined.
+An Ethereum (1), NEVM (57) or zkSYS (5757) connection can request a receiving address on 57 or 5757. A Tanenbaum NEVM connection can request a receiving address on 5700 only. For general messages, select the same chain in Pali first. A message signature gives the site no permission to send a transaction. See [site transactions](pq-launch-account-policy.md#site-transactions) for the separate approval flow. Do not substitute an ECDSA signature if the method is unavailable or declined.
 
 ## Ask the user to confirm their address
 

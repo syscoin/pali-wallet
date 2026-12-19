@@ -18,7 +18,7 @@ export const isFrameDappMethod = (
 
 export type FrameMessage = Readonly<
   {
-    chainId: 57 | 5757;
+    chainId: 57 | 5700 | 5757;
     challenge: string;
     expiresAt: number;
   } & ({ purpose: 'receive' } | { message: string; purpose: 'message' })
@@ -31,12 +31,12 @@ export function frameMessageTarget(chainId: number) {
     const config = guardianNetworkConfig();
     if (config) return { chainId, ...config } as const;
   }
-  if (chainId === 57) {
+  if (chainId === 57 || chainId === 5700) {
     const registered = EVM_NETWORK_DEFINITIONS.find(
       (entry) => entry.network.chainId === chainId
     );
     const config = registered && nevmWalletNetwork(registered.network);
-    if (config)
+    if (config?.pins.chainId === chainId)
       return {
         chainId,
         genesis: config.pins.genesisHash,
@@ -46,8 +46,12 @@ export function frameMessageTarget(chainId: number) {
   }
 }
 
-export function hasFrameMessages() {
+function hasMainnetTarget() {
   return !!(frameMessageTarget(5757) || frameMessageTarget(57));
+}
+
+export function hasFrameMessages() {
+  return hasMainnetTarget() || !!frameMessageTarget(5700);
 }
 
 export function allowsFrameMessages(network: NevmFrameNetwork, origin: string) {
@@ -55,11 +59,12 @@ export function allowsFrameMessages(network: NevmFrameNetwork, origin: string) {
     return (
       !!network &&
       network.slip44 === 60 &&
-      [1, 57, 5757].includes(Number(network.chainId)) &&
       getPqFrameLaunchNetworkMode(network) !== 'unsupported' &&
       origin.startsWith('https://') &&
       new URL(origin).origin === origin &&
-      hasFrameMessages()
+      (Number(network.chainId) === 5700
+        ? !!frameMessageTarget(5700)
+        : [1, 57, 5757].includes(Number(network.chainId)) && hasMainnetTarget())
     );
   } catch {
     return false;
@@ -84,7 +89,9 @@ export function readFrameMessageParams(
     !['chainId', 'purpose', 'challenge', 'expiresAt'].every((key) =>
       keys.includes(key)
     ) ||
-    (chainId !== 57 && chainId !== 5757) ||
+    (chainId !== 57 && chainId !== 5757 && chainId !== 5700) ||
+    // Testnet cannot ask for a mainnet identity or vice versa.
+    (chainId === 5700) !== (sourceChainId === 5700) ||
     typeof expiresAt !== 'number' ||
     !Number.isSafeInteger(expiresAt) ||
     expiresAt <= now ||

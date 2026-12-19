@@ -99,7 +99,12 @@ function review(
       { label: 'Requesting site', value: origin },
       {
         label: 'Network',
-        value: input.chainId === 5757 ? 'zkSYS · 5757' : 'Syscoin NEVM · 57',
+        value:
+          input.chainId === 5757
+            ? 'zkSYS · 5757'
+            : input.chainId === 5700
+            ? 'Tanenbaum NEVM · 5700'
+            : 'Syscoin NEVM · 57',
       },
       { label: 'Frame account', value: state.address },
       ...(receive
@@ -200,7 +205,8 @@ export async function openFrameMessage(options: Options) {
             throw Error('The Frame owner is unavailable.');
         }
       } else {
-        if (target?.chainId !== 57) throw Error('Unregistered Frame network.');
+        if (target?.chainId !== 57 && target?.chainId !== 5700)
+          throw Error('Unregistered Frame network.');
         const nevm = await pairNevmWalletRpc(request, target.pins);
         tip = await nevm.state({ initialOwner, userSalt: ZeroHash });
         address = tip.account.sender;

@@ -265,6 +265,47 @@ it.each([ZeroAddress, '0x' + '52'.repeat(20)])(
   40000
 );
 
+it.each([
+  [57, 1, 'Ethereum (1)'],
+  [5700, 11155111, 'Sepolia (11155111)'],
+] as const)(
+  'shows the requested transfer destination and exact amount on %d',
+  async (cid, domain, networkLabel) => {
+    const { review, broadcasts } = await setup(cid);
+    const data = concat([
+      id('transferRemote(uint32,bytes32,uint256)').slice(0, 10),
+      AbiCoder.defaultAbiCoder().encode(
+        ['uint32', 'address', 'uint256'],
+        [domain, to, parseEther('1')]
+      ),
+    ]);
+    const router = '0x' + 'cd'.repeat(20);
+    const call = await review({
+      to: router,
+      data,
+      value: toQuantity(parseEther('1') + BigInt(2)),
+    });
+    expect(call.view.rows).toEqual(
+      expect.arrayContaining([
+        { label: 'Recipient', value: to },
+        { label: 'Requested destination', value: networkLabel },
+        { label: 'Amount in base units', value: parseEther('1').toString() },
+        {
+          label: 'Value',
+          value: '1.000000000000000002 ' + (cid === 57 ? 'SYS' : 'tSYS'),
+        },
+        { label: 'Call data', value: data },
+      ])
+    );
+    await call.confirm();
+    expect(decodeFrameTransaction(broadcasts[0]).frames.at(-1)).toMatchObject({
+      target: router,
+      data,
+      value: parseEther('1') + BigInt(2),
+    });
+  }
+);
+
 it('requires a consistent withdrawal review and shows the approval spender before signing', async () => {
   const { review, jobs } = await setup(5757);
   const { request } = interopWithdrawal(ZeroAddress);

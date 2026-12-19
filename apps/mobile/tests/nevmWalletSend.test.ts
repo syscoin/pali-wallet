@@ -7,6 +7,8 @@ import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { toQuantity } from 'ethers';
 
+import type { DappGrant } from '../../../source/shared/dappTypes.ts';
+import { createDappSigningApproval } from '../../../source/wallet/dappSigningApproval.ts';
 import { localPaymentLock } from '../../../source/wallet/privateReceiptJournal.ts';
 import type { NevmHistoryJournal } from '../../../source/wallet/nevmFrameService.ts';
 import { guardianDeployment } from '../../../source/wallet/guardianDeployment.mjs';
@@ -126,12 +128,12 @@ for (const { chainId, genesisHash } of pins) test('wallet-only NEVM SYS Send bin
     if (owner.getCatalogue()!.active.networkId !== network)
       await owner.selectNetwork(network, owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => undefined);
     const host = await runtime.openConnectionHost();
-    // Registering a wallet owner enables consent to a signature on 57.
+    // A registered owner can confirm its address on either NEVM network.
     // The Bridge's separate address and transaction interfaces remain closed.
     const frame = host.nevmFrame;
     assert(frame && frame.supportsMessages && !frame.supportsBridge);
     const origin = 'https://bridge.invalid';
-    assert.equal(frame.available(origin, 'pali_signFrameMessage'), chainId === 57);
+    assert(frame.available(origin, 'pali_signFrameMessage'));
     assert(!frame.available(origin, 'pali_getFrameAccount'));
     assert(!frame.available(origin, 'pali_sendFrameTransaction'));
     assert(!('openNevmWallet' in host) && !('readNevmWalletHistory' in host));
@@ -193,6 +195,29 @@ for (const { chainId, genesisHash } of pins) test('wallet-only NEVM SYS Send bin
     assert.deepEqual(jobs.slice(-2), ['signRegtestShrincsPayment', 'verifyRegtestShrincsPayment']);
     assert(sent[0]!.startsWith('0x06'));
     await assert.rejects(review.confirm());
+    const selected = host.context().accounts.find(a => a.id === accountId)!;
+    const grant: DappGrant = { accountId: selected.index, accountType: selected.type as DappGrant['accountType'],
+      chain: 'ethereum' as DappGrant['chain'], chainId, date: 1, host: origin };
+    const approval = createDappSigningApproval({
+      readScope: () => ({ account: { ...selected, id: selected.index }, grant, isBitcoinBased: false,
+        network: host.context().network, sessionGeneration: host.sessionGeneration() }),
+      subscribe: changed => owner.subscribe(changed),
+    });
+    try {
+      const receive = await frame.prepare({ origin, accountId, networkId, approval,
+        request: { method: 'pali_signFrameMessage', params: [{ chainId, purpose: 'receive',
+          challenge: '0x' + '42'.repeat(32), expiresAt: Math.floor(Date.now() / 1000) + 180 }] },
+        authentication: createTestPrivateAuthentication(approval.assertCurrent),
+        checkDocument: async () => approval.assertCurrent(), onBroadcast() { assert.fail('Unexpected send'); } });
+      assert.equal(receive.view.rows.find(r => r.label === 'Frame account')?.value, fundingAddress);
+      const proof = await receive.confirm() as { address: string; signature: string; origin: string };
+      assert.equal(proof.address, fundingAddress);
+      assert.equal(proof.origin, origin);
+      assert.equal(proof.signature.length, 2 + 5777 * 2);
+      assert.equal(sent.length, 1);
+    } finally {
+      approval.dispose();
+    }
     const stale = await open(draft);
     await owner.lock();
     await assert.rejects(stale.confirm());

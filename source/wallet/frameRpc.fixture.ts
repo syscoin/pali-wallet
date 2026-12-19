@@ -182,7 +182,7 @@ function fixture(chainId: 57 | 5700 | 5757) {
     phrase,
     address,
     index: 0,
-    network: network(chainId === 5757 ? 57 : 5757),
+    network: network(chainId === 5700 ? 5700 : chainId === 5757 ? 57 : 5757),
     params: [input(chainId)],
     method: frameMessageMethod,
     checkDocument: jest.fn(async () => undefined),

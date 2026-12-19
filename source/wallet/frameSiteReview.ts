@@ -29,6 +29,7 @@ const bundle = new Interface([
   'function interopBundleSalt(bytes32)',
 ]);
 const coder = AbiCoder.defaultAbiCoder();
+const remoteTransfer = 'transferRemote(uint32,bytes32,uint256)';
 
 // Only describe the single L2 to NEVM withdrawal shape emitted by the v33
 // bridge. Reconstruct the whole bundle, including attributes and nested bytes,
@@ -117,6 +118,30 @@ function describe(action: Action, chainId: number) {
     data.startsWith(bundle.getFunction('sendBundle')!.selector)
   )
     return withdrawal(action);
+  // These Hyperlane routes encode an EVM recipient in the low 20 bytes.
+  // A method selector describes the requested call, not the router's identity.
+  const domain = chainId === 57 ? 1 : chainId === 5700 ? 11155111 : undefined;
+  if (
+    domain !== undefined &&
+    data.startsWith(id(remoteTransfer).slice(0, 10)) &&
+    getBytes(data).length === 100 &&
+    BigInt(dataSlice(data, 4, 36)) === BigInt(domain) &&
+    dataSlice(data, 36, 48) === '0x' + '00'.repeat(12)
+  ) {
+    return [
+      row(
+        'Requested destination',
+        domain === 1 ? 'Ethereum (1)' : 'Sepolia (11155111)'
+      ),
+      row('Recipient', getAddress(dataSlice(data, 48, 68))),
+      row('Amount in base units', String(BigInt(dataSlice(data, 68)))),
+      row('Requested method', remoteTransfer),
+      row(
+        'Contract type',
+        'Unverified. Check the router and token before signing.'
+      ),
+    ];
+  }
   const approval = summarizeApproval(data, target);
   if (approval)
     return [

@@ -7,7 +7,6 @@ import { frameMessageDigest, openFrameMessage } from './frameMessageService';
 import {
   origin,
   address,
-  first,
   challenge,
   network,
   input,
@@ -18,7 +17,7 @@ import { openNevmFrameReview } from './nevmFrameService';
 import { runShrincsPaymentJob } from './regtestShrincsPayment';
 
 afterEach(() => jest.restoreAllMocks());
-it.each([57, 5757] as const)(
+it.each([57, 5700, 5757] as const)(
   'uses the destination HD key before deployment and after rotation on %d',
   async (chainId) => {
     const { options, genesis, methods, state, jobs, rotate } = fixture(chainId);
@@ -41,6 +40,11 @@ it.each([57, 5757] as const)(
       rotation: '0',
       purpose: 'receive',
     });
+    if (chainId === 5700)
+      expect(session.view.rows).toContainEqual({
+        label: 'Network',
+        value: 'Tanenbaum NEVM · 5700',
+      });
     expect(result.address).not.toEqual(address);
     expect(result.signature.length).toBe(2 + 5777 * 2);
     expect(result.signature.startsWith('0xff')).toBe(true);
@@ -71,44 +75,60 @@ it.each([57, 5757] as const)(
     expect(options.onBroadcast).not.toHaveBeenCalled();
   }
 );
-it('signs the exact site text without permitting a receiving challenge to act as a general message', async () => {
-  const { options } = fixture(5757);
-  const params = [
-    {
-      ...input(5757),
-      purpose: 'message',
+it.each([57, 5700, 5757] as const)(
+  'signs the reviewed text on the selected network %d',
+  async (chainId) => {
+    const { options, genesis } = fixture(chainId);
+    const params = [
+      {
+        ...input(chainId),
+        purpose: 'message',
+        message: 'Confirm my account with Example',
+      },
+    ];
+    const session = await openFrameMessage({
+      ...options,
+      params,
+      network: network(chainId),
+    });
+    expect(session.view.rows).toContainEqual({
+      label: 'Message',
+      value: params[0].message,
+    });
+    params[0].message = 'Updated note';
+    const result = await session.confirm();
+    expect(result).toMatchObject({
       message: 'Confirm my account with Example',
-    },
-  ];
-  const session = await openFrameMessage({
-    ...options,
-    params,
-    network: network(5757),
-  });
-  expect(session.view.rows).toContainEqual({
-    label: 'Message',
-    value: params[0].message,
-  });
-  params[0].message = 'Updated note';
-  const result = await session.confirm();
-  expect(result).toMatchObject({ message: 'Confirm my account with Example' });
-  const parsed = parseFrameMessage(
-    [{ ...params[0], message: 'Confirm my account with Example' }],
-    network(5757),
-    origin
-  );
-  const digest = frameMessageDigest(parsed, origin, first, {
-    address: result.address,
-    rotation: BigInt(0),
-    commitment: null,
-  });
-  expect(result.digest).toEqual(digest);
-  expect(
-    await guardianVerifier(runShrincsPaymentJob, () => undefined)(
-      digest,
-      concat([result.publicKey, result.signature])
-    )
-  ).toBe(true);
+    });
+    const parsed = parseFrameMessage(
+      [{ ...params[0], message: 'Confirm my account with Example' }],
+      network(chainId),
+      origin
+    );
+    const digest = frameMessageDigest(parsed, origin, genesis, {
+      address: result.address,
+      rotation: BigInt(0),
+      commitment: null,
+    });
+    expect(result.digest).toEqual(digest);
+    expect(
+      await guardianVerifier(runShrincsPaymentJob, () => undefined)(
+        digest,
+        concat([result.publicKey, result.signature])
+      )
+    ).toBe(true);
+  }
+);
+it('separates Tanenbaum receipt requests from mainnet connections', () => {
+  fixture(5700);
+  for (const id of [1, 57, 5757]) {
+    expect(() =>
+      parseFrameMessage([input(5700)], network(id), origin)
+    ).toThrow();
+    expect(() =>
+      parseFrameMessage([input(id)], network(5700), origin)
+    ).toThrow();
+  }
 });
 it('requires a fresh review if the owner changes or the page closes', async () => {
   const { options, jobs, rotate } = fixture(5757);
