@@ -1,5 +1,3 @@
-import { p2mrAddressChain } from '../../shared/p2mrPublication';
-import { useP2MRAccountListPublication } from 'hooks/useP2MRPublication';
 import React, {
   useState,
   useRef,
@@ -10,6 +8,8 @@ import React, {
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 
+import { frameSiteNetwork } from '../../shared/frameSite';
+import { p2mrAddressChain } from '../../shared/p2mrPublication';
 import { LazyAccountBalance } from 'components/AccountBalance';
 import { AccountIdenticon } from 'components/AccountIdenticon';
 import { LoadingSvg } from 'components/Icon/Icon';
@@ -20,6 +20,7 @@ import { getAccountReviewTokens, TokenIconStack } from 'components/TokenIcon';
 import { useQueryData, useUtils } from 'hooks/index';
 import { useController } from 'hooks/useController';
 import { useIncrementalList } from 'hooks/useIncrementalList';
+import { useP2MRAccountListPublication } from 'hooks/useP2MRPublication';
 import { resolveDappAccount } from 'state/dapp/accountScope';
 import { RootState } from 'state/store';
 import { selectAccountAssets } from 'state/vault/selectors';
@@ -428,6 +429,11 @@ export const ChangeAccount = () => {
               : t('connections.selectAccountToConnect')}
           </p>
 
+          {accountType === 'HDAccount' && frameSiteNetwork(activeNetwork) && (
+            <p className="text-xs text-brand-graylight mt-2">
+              {t('connections.reviewFrameAddress')}
+            </p>
+          )}
           {showTrezorUtxoDisclaimer && (
             <div className="mt-3 p-3 bg-red-900/20 border border-red-500 rounded-lg">
               <p className="text-red-400 text-xs">

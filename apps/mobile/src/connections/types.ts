@@ -165,7 +165,7 @@ export type NativeConnectionsSnapshot = Readonly<{
     verification: WalletConnectVerification;
     expiresAt: number | null;
     requiredMethods: readonly string[];
-    methodsByAccount: readonly Readonly<{ accountId: string; methods: readonly string[]; canApprove: boolean }>[];
+    methodsByAccount: readonly Readonly<{ accountId: string; methods: readonly string[]; canApprove: boolean; frameSender?:string|null }>[];
     canApprove: boolean;
   }>[];
   sessions: readonly Readonly<{

@@ -23,6 +23,17 @@ This account-creation change does not implement compact successor enrollment or 
 
 For transfers between networks, use the **destination** Frame address. A site can ask for a [stateless confirmation](frame-message.md) from the selected HD account on a registered network. Confirming the address does not authorize a transfer, grant permission for future signatures or consume a payment slot.
 
+## Site transactions
+
+An HTTPS site can request a type-6 transaction from a phrase-backed HD account on a registered deployment. The extension and mobile WalletConnect share the same transaction builder. Pali supports separate profiles for Syscoin NEVM (57), Tanenbaum NEVM (5700), and zkSYS (5757). The default deployment lists are empty pending qualification. The zkSYS testnet (57057) needs its own v33 profile. Selecting a custom RPC does not register a deployment.
+
+1. Connect the wallet on the sending network. Verify the site and approve sharing the Frame address. A new WalletConnect session must show the same address that Pali reviewed. Reconnect after changing profiles.
+2. The site can check `wallet_getCapabilities` for that address and chain. The `paliFrame` entry advertises type `0x6`. It does not promise sponsorship or atomic batching.
+3. Request one `eth_sendTransaction` call with the approved Frame address as `from`, a `to` address, and optional `chainId`, `value` and `data`. Pali chooses the nonce, gas limits, proof and any deployment or key rotation. NEVM also accepts a current `gasPrice` quote. A website cannot request a raw signature, override the proof or use this path for Guardian policy changes.
+4. Review the network, recipient or contract, amount, call data and maximum fee. A zkSYS withdrawal must use the recipient’s NEVM address. Cancel if you cannot verify what the contract will do. Only **Send now** submits a new transaction. A transaction ID by itself does not establish success or finality.
+
+Site transactions use a stateless SHRINCS signature. The wallet encrypts the last signed submission for this account and network and reads it back before asking the node to publish it. If the reply is lost, check the original transaction first. A fresh approval of the same transaction at the same nonce can reuse the signed bytes. A changed transaction at that nonce requires an explicit replacement review. Either transaction could execute. A local record does not transfer to another device with the wallet phrase.
+
 ## NEVM
 
 NEVM (57 / 5700) is distinct from zkSYS (5757). The public PQ account route needs a matched Sysgeth Frames implementation, exact chain/genesis, native account factory, verifier, and canonical successor receipts. Until those are verified, do not publish a new NEVM PQ receive address, accept a PQ send or signing request there, or substitute ECDSA for that route. The zkSYS fixture is not a NEVM capability signal.

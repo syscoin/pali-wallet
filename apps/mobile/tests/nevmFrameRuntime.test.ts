@@ -86,7 +86,13 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
   const sdk = await loadNativeKeyringSdk();
   const connection = nodeConnection(':memory:').connection;
   let runtime!: KeyringRuntime;
+  const storage = new Map<string, string>();
   const factory = createKeyringRuntimeFactory({
+    nevmHistory: {
+      async read(key) { return storage.get(key) ?? null; },
+      async write(key, value) { storage.set(key, value); },
+      async lock(_key, f) { return f(); },
+    },
     credentialPort, isAuthenticationActive: () => false, slhExecution: null, readEvmRetirement: null,
     ensureCryptoReady: async () => undefined,
     openStorage: () => SqliteWalletStorage.open(connection, digest, INSTALLATION, true),
@@ -122,14 +128,16 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
     assert(frame.available(origin));
     const grant: DappGrant = { accountId: selected.index, accountType: selected.type as DappGrant['accountType'],
       chain: 'ethereum' as DappGrant['chain'], chainId: 57, date: 1, host: origin };
-    function prepare(method: NevmFrameMethod, params: unknown[]) {
+    function prepare(method: NevmFrameMethod, params: unknown[], sender?: string) {
       const approval = createDappSigningApproval({
         readScope: () => ({ account: { ...selected, id: selected.index }, grant, isBitcoinBased: false,
           network: host.context().network, sessionGeneration: host.sessionGeneration() }),
         subscribe: changed => owner.subscribe(changed),
       });
       t.after(() => approval.dispose());
-      return frame!.prepare({ request: { method, params }, origin, accountId: accountId!, networkId, approval,
+      const request = method === 'eth_sendTransaction' ? { method, params, sender: sender! } as const :
+        method === 'eth_requestAccounts' ? { method, params: [] as [] } as const : { method, params };
+      return frame!.prepare({ request, origin, accountId: accountId!, networkId, approval,
         authentication: createTestPrivateAuthentication(approval.assertCurrent),
         checkDocument: async () => approval.assertCurrent(), onBroadcast(hash) { sentHash = hash; } });
     }
@@ -165,10 +173,29 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
     assert(sent[0]!.startsWith('0x06'));
     assert.deepEqual(jobs.slice(-2), ['signRegtestShrincsPayment', 'verifyRegtestShrincsPayment']);
     await assert.rejects(pending.confirm());
+    const disclosure = await prepare('eth_requestAccounts', []);
+    assert.equal(await disclosure.confirm(), account.sender);
+    const proposal = [{from: account.sender, chainId:'0x39', to: '0x' + '62'.repeat(20), value:'0x2', data:'0x'}];
+    const ordinary = await prepare('eth_sendTransaction', proposal, account.sender);
+    assert.equal(ordinary.view.rows.find(row => row.label === 'From')?.value, account.sender);
+    assert.equal(sent.length, 1);
+    const calls = () => jobs.filter(job => job === 'signRegtestShrincsPayment').length;
+    const before = calls();
+    const siteHash = await ordinary.confirm();
+    assert.equal(siteHash, sentHash);
+    assert.equal(storage.size, 1);
+    await assert.rejects(ordinary.confirm());
+    assert.equal(sent.length, 2);
+    const same = await prepare('eth_sendTransaction', proposal, account.sender);
+    assert.equal(same.view.button, 'Resubmit');
+    assert.equal(await same.confirm(), siteHash);
+    assert.equal(calls(), before + 1);
+    assert.equal(sent[1], sent[2]);
+    assert(sent[1]!.startsWith('0x06'));
     const stale = await prepare('pali_sendFrameTransaction', [tx]);
     await owner.lock();
     await assert.rejects(stale.confirm());
     stale.close();
-    assert.equal(sent.length, 1);
+    assert.equal(sent.length, 3);
   } finally { await owner.dispose(); }
 });

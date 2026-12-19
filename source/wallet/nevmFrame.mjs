@@ -15,6 +15,7 @@ import {
   prepareNativeAccountAction,
   prepareNativeAccountDeployment,
 } from './eip8141NativeAccount.mjs';
+import { normalizeNativeFrameCall } from './nativeFrameCallRequest.mjs';
 import { parseBridgeRequest } from './nevmFrameBridge.mjs';
 import { loadNevmProfile, quantity, word } from './nevmFrameProfile.mjs';
 
@@ -44,7 +45,7 @@ function limits(kind, signatureBytes) {
     verify: { execution: 65536n, state: 0n },
     rotate: { execution: 64000n, state: 100000n },
     send:
-      kind === 'relay'
+      kind === 'relay' || kind === 'execute'
         ? { execution: 2000000n, state: 1000000n }
         : { execution: 300000n, state: 400000n },
   };
@@ -212,6 +213,12 @@ export function pairNevmWalletRpc(request, config) {
   return pairOwner(request, Object.freeze({ ...config }), null);
 }
 
+// Keep the site envelope separate from strict wallet-only SYS payments and
+// the origin-bound, pinned native bridge commands.
+export function pairNevmSiteRpc(request, config) {
+  return pairOwner(request, Object.freeze({ ...config }), null, true);
+}
+
 export async function pairNevmFrameRpc(request, config) {
   const pins = Object.freeze({ ...config });
   const vault = getAddress(pins.vault);
@@ -240,7 +247,7 @@ function nativePayment(payment) {
   });
 }
 
-async function pairOwner(request, pins, bridge) {
+async function pairOwner(request, pins, bridge, site = false) {
   const paired = await loadNevmProfile(request, pins);
   const pending = new Map();
 
@@ -301,7 +308,9 @@ async function pairOwner(request, pins, bridge) {
     const nextOwner = opening(options.nextOwner);
     const { signatureBytes } = options;
     const transaction = bridge && Object.freeze({ ...options.transaction });
-    const payment = bridge ? null : nativePayment(options.payment);
+    const payment = bridge || site ? null : nativePayment(options.payment);
+    const siteCall = site ? Object.freeze({ ...options.call }) : undefined;
+    const price = site ? options.gasPrice : undefined;
     if (
       !bridge &&
       ('transaction' in options || 'fees' in options || signatureBytes !== 5777)
@@ -309,7 +318,9 @@ async function pairOwner(request, pins, bridge) {
       throw new Error('Unsupported NEVM wallet request');
     const fees = bridge && options.fees ? { ...options.fees } : undefined;
     const { profile, account, state } = await snapshot(accountKeys);
-    const action = payment ?? parseBridgeRequest(transaction, account);
+    const action = site
+      ? Object.freeze(normalizeNativeFrameCall(siteCall, account.sender))
+      : payment ?? parseBridgeRequest(transaction, account);
     const build = (prices) =>
       prepareNativeAccountAction(
         {
@@ -333,12 +344,18 @@ async function pairOwner(request, pins, bridge) {
 
     // Fee is an aggregate wei cap. The signed tip is per gas. Neither field
     // changes the reserved witness length or gas budget.
+    // BridgeHub quotes its L1 charge at a specific effective gas price.
+    // Bound any site-supplied quote to the normal wallet tip, then require
+    // that price on each fresh observation. A site never chooses the tip.
     const tip = 1000000000n;
+    if (price !== undefined && (typeof price !== 'bigint' || price <= 0n ||
+        price < state.baseFee || price > state.baseFee + tip))
+      throw new Error('Request a fresh NEVM gas quote.');
     const prepared = build(
       fees ?? {
         tip,
         maxFee:
-          (2n * state.baseFee + tip) * build({ tip, maxFee: 0n }).review.maxGas,
+          (price ?? (2n * state.baseFee + tip)) * build({ tip, maxFee: 0n }).review.maxGas,
       }
     );
     if (
@@ -347,6 +364,8 @@ async function pairOwner(request, pins, bridge) {
     )
       throw new Error('Unsupported NEVM Frame');
     const reservation = checkFunding(state, action, prepared.review);
+    if (price !== undefined && reservation !== price * prepared.review.maxGas)
+      throw new Error('Review the updated NEVM gas quote.');
     const review = Object.freeze({
       ...prepared.review,
       genesisHash: profile.genesisHash,
@@ -359,7 +378,9 @@ async function pairOwner(request, pins, bridge) {
 
     async function observe() {
       const current = (await snapshot(accountKeys)).state;
-      checkFunding(current, action, review);
+      const fresh = checkFunding(current, action, review);
+      if (price !== undefined && fresh !== reservation)
+        throw new Error('The NEVM gas quote changed.');
       checkFresh(action);
       return current;
     }

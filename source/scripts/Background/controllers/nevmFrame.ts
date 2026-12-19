@@ -1,5 +1,6 @@
 import { isNevmPayment, type NevmPayment } from '../../../shared/nevmPayment';
 import { canUseNevmWallet } from '../../../shared/nevmWalletPort';
+import { openFrameSite } from '../../../wallet/frameSiteService';
 import { isLegacyEvmWalletKey } from '../../../wallet/legacyEvmWalletKey';
 import {
   openNevmFrameReview,
@@ -29,6 +30,20 @@ const journal: NevmHistoryJournal = {
       walletPersistenceMutex.runExclusive(task)
     ),
 };
+
+export function prepareSite(
+  options: Omit<Parameters<typeof openFrameSite>[0], 'run' | 'transaction'>,
+  transaction?: Omit<
+    NonNullable<Parameters<typeof openFrameSite>[0]['transaction']>,
+    'journal'
+  >
+) {
+  return openFrameSite({
+    ...options,
+    run: runShrincsPaymentJob,
+    transaction: transaction && { ...transaction, journal },
+  });
+}
 
 async function unlockWallet(
   host: GuardianWallet,

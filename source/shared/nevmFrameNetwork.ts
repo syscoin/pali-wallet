@@ -18,10 +18,13 @@ type Deployment = Readonly<{
 // Add an entry only after the chain, site and deployed bridge have been
 // qualified together. A site, custom RPC or saved network cannot register one.
 const deployments: readonly Deployment[] = [];
-// Wallet Send does not grant a site access or depend on a live bridge.
+// Wallet Send and site calls share a factory. Each site still needs consent.
 // Qualify the factory and account implementation on each chain first.
 type WalletDeployment = Pick<Deployment, 'chainId' | 'enabled' | 'genesisHash'>;
 const walletDeployments: readonly WalletDeployment[] = [];
+export const hasNevmWalletNetwork = walletDeployments.some(
+  (entry) => entry.enabled
+);
 // Both SDK generations expose a payment commitment. Only the SHRINCS
 // generation reconstructs the 0xc4 receiver the Bridge will actually pay.
 function supportsFramePayments() {

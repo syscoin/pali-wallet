@@ -56,6 +56,12 @@ export type DappSessionHost<
   notifyConnection(origin: string, connected: boolean): void;
   now(): number;
   permissions: DappPermissionPort;
+  /** Project the consenting wallet on the selected chain, without changing custody. */
+  projectAccount?(
+    account: Account,
+    grant: IDApp,
+    network: INetwork
+  ): Account | null;
   providerAvailability(id: string): Promise<void>;
   reportError(operation: string, error: unknown): void;
   /** Resolve immutable recipients before queuing public-event delivery. */
@@ -279,7 +285,9 @@ export function createDappSessions<Account extends DappPublicAccount>(
       return null;
     if (!matchesDappAccountReference(grant, account, wallet.network))
       return null;
-    return account;
+    return host.projectAccount
+      ? host.projectAccount(account, grant, wallet.network)
+      : account;
   };
   const currentConnection = (origin: string) => {
     const connection = get(origin),
@@ -476,6 +484,16 @@ export function createDappSessions<Account extends DappPublicAccount>(
     host.notifyConnection(origin, false);
     disconnectedEvents(origin);
   };
+  const publishAccount = async (origin: string) => {
+    const visible = getAccount(origin);
+    if (sessions[origin] && !host.wallet().isBitcoinBased)
+      sessions[origin].activeAddress = visible?.address ?? null;
+    await dispatchEvent(
+      origin,
+      { method: ACCOUNT_EVENT, params: visible ? [visible.address] : [] },
+      ACCOUNT_EVENT
+    );
+  };
   const grantAccountPermission = (
     origin: string,
     accountId: number,
@@ -521,6 +539,7 @@ export function createDappSessions<Account extends DappPublicAccount>(
       slip44 = network.slip44 ?? 57;
     if (isBitcoinBased && (!Number.isSafeInteger(slip44) || !xpub))
       throw new Error('Account reference is not available');
+    if (!connectionDetails) delete grant.frameAccount;
     if (isBitcoinBased) grant.utxoAccount = { slip44, xpub };
     else delete grant.utxoAccount;
     stageReplacement?.(grant);
@@ -570,20 +589,19 @@ export function createDappSessions<Account extends DappPublicAccount>(
           throw new Error('Permission grant context changed');
         sessions[origin] ??= { activeAddress: '', approvalOpen: false };
         if (connectionDetails) host.notifyConnection(origin, true);
+        const visible = getAccount(origin);
         sessions[origin].activeAddress = isBitcoinBased
           ? account.xpub
-          : account.address;
+          : visible?.address ?? null;
         if (isBitcoinBased)
           void dispatchEvent(
             origin,
             { method: XPUB_EVENT, params: account.xpub },
             XPUB_EVENT
           );
-        void dispatchEvent(
-          origin,
-          { method: ACCOUNT_EVENT, params: [account.address] },
-          ACCOUNT_EVENT
-        );
+        // No interim disconnect while a first Frame address is under review.
+        // Replacing an existing grant must still clear the previous address.
+        if (visible || existing) void publishAccount(origin);
         return { account, network, isBitcoinBased, date };
       })
       .finally(() => {
@@ -627,13 +645,16 @@ export function createDappSessions<Account extends DappPublicAccount>(
     context: IDAppAccountSelectionContext
   ) =>
     grantAccountPermission(origin, accountId, accountType, context).then(
-      ({ account, network, isBitcoinBased, date }) =>
-        projectDappPermissions(
+      ({ account, network, isBitcoinBased, date }) => {
+        const visible = host.projectAccount ? getAccount(origin) : account;
+        if (!visible) return [];
+        return projectDappPermissions(
           origin,
-          account.address,
+          visible.address,
           date,
           isBitcoinBased ? undefined : [network.chainId]
-        )
+        );
+      }
     );
   const captureAccountSessionRetirement = (
     accountId: number,
@@ -875,6 +896,7 @@ export function createDappSessions<Account extends DappPublicAccount>(
     get,
     getAll,
     getAccount,
+    publishAccount,
     isConnected,
     hasApproval: (origin: string) => sessions[origin]?.approvalOpen ?? false,
     setApprovalOpen: (origin: string, open: boolean) => {

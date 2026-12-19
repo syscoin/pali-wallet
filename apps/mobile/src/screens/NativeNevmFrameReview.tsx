@@ -38,7 +38,7 @@ export function NativeNevmFrameReviewScreen({ review, controller }: {
     if (blocked || AppState.currentState !== 'active' || !focused.current) return;
     void controller.approveRequest(id, review.revision, false).catch(() => undefined);
   };
-  const share = review.method !== 'pali_sendFrameTransaction';
+  const share = review.method !== 'pali_sendFrameTransaction' && review.method !== 'eth_sendTransaction';
   const fault = error === 'DELIVERY_UNCERTAIN'
     ? t(broadcastHash ? 'mobile.infrastructure.unknown' : 'mobile.connections.psbt.deliveryBody')
     : review.advisories.length ? t('blacklist.recipientBlacklisted')

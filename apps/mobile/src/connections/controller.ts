@@ -1,3 +1,5 @@
+import { frameSiteCall, frameSiteNetwork } from '../../../../source/shared/frameSite.ts';
+import { FrameProposals, frameSessionAddress } from './frameSession.ts';
 import { frameMessageMethod, isFrameDappMethod, readFrameMessageParams } from '../../../../source/shared/frameMessage.ts';
 import { NEVM_FRAME_METHODS, type NativeFrameApproval, type NevmFrameRequest } from './nevmFrames.ts';
 import { getDappOrigin } from '../../../../source/utils/dappOrigin.ts';
@@ -150,7 +152,7 @@ type CallsRequest = Readonly<{
 }>;
 type SigningRequest = NevmFrameRequest | DappMessageRequest | DappEncryptionRequest | TransactionRequest | CallsRequest | SmartAccountModuleRequest;
 function isFrameRequest(request: SigningRequest): request is NevmFrameRequest {
-  return isFrameDappMethod(request.method);
+  return isFrameDappMethod(request.method) || request.method === 'eth_sendTransaction' && 'sender' in request;
 }
 function isModuleRequest(request: SigningRequest): request is SmartAccountModuleRequest {
   return isSmartAccountModuleRequestMethod(request.method);
@@ -165,7 +167,7 @@ function isTransactionRequest(
   request: SigningRequest
 ): request is TransactionRequest | CallsRequest {
   return (
-    request.method === 'eth_sendTransaction' ||
+    request.method === 'eth_sendTransaction' && 'transaction' in request ||
     request.method === 'wallet_sendCalls'
   );
 }
@@ -308,6 +310,7 @@ export class NativeConnectionsController {
   private status: 'ready' | 'pairing' | 'approving' | 'unavailable' = 'ready';
   private error: NativeConnectionError | null = null;
   private readonly connections = new Map<string, Connected>();
+  private readonly frameProposals = new FrameProposals();
   private readonly proposals = new Map<number, WalletConnectProposal>();
   private readonly requests = new Map<string, PendingSigning>();
   private readonly controls: NativeDappControlRequests;
@@ -665,6 +668,14 @@ export class NativeConnectionsController {
       if (isFrameDappMethod(method))
         return scope?.kind === 'ethereum' && (!accountType || accountType === 'HDAccount') &&
           !!verifiedOrigin && this.host?.nevmFrame?.available(verifiedOrigin, method) === true;
+      if (context && (!accountType || accountType === 'HDAccount') && frameSiteNetwork(context.network)) {
+        if (isLegacyEvmDappSigningMethod(method))
+          return method === 'eth_sendTransaction' && !!verifiedOrigin &&
+            this.host?.nevmFrame?.available(verifiedOrigin, method) === true;
+        // A different signer, HD wallet inventory or account change needs
+        // a distinct namespace, never the underlying EOA of this sender.
+        if (method === 'wallet_changeAccount' || isDappEncryptionMethod(method) || isDappWalletRead(method)) return false;
+      }
       if (isLegacyEvmDappSigningMethod(method))
         return !!context && canReviewEvmDappRequest(method, context.network, accountType);
       if (method === 'wallet_changeAccount') return true;
@@ -695,11 +706,13 @@ export class NativeConnectionsController {
     await assertActive(address, signal, check);
     check();
   }
-  private accountAnchor(account: ReturnType<NativeConnectionHost['context']>['accounts'][number], scope: DappChainScope): string {
+  private accountAnchor(account: { address:string; xpub:string }, scope: DappChainScope): string {
     return scope.kind === 'ethereum' ? account.address : this.host!.syscoin.anchor(account.xpub);
   }
   private permits(connection: Connected, wire: WalletConnectRequest, account: ReturnType<NativeConnectionHost['context']>['accounts'][number], scope: DappChainScope): boolean {
-    const chain = dappCaipChain(scope), anchor = this.accountAnchor(account, scope), expected = `${chain}:${anchor}`;
+    const site = connection.engine.get(connection.session.binding.origin)?.frameAccount;
+    const chain = dappCaipChain(scope), anchor = site ? site.sender : this.accountAnchor(account, scope), expected = `${chain}:${anchor}`;
+    if (site && (site.owner !== account.address || isDappWalletRead(wire.method) || wire.method === 'wallet_changeAccount')) return false;
     return wire.chainId === chain && Object.values(connection.session.namespaces).some(namespace => namespace.methods.includes(wire.method) && namespace.accounts.some(value => scope.kind === 'ethereum' ? value.toLowerCase() === expected.toLowerCase() : value === expected));
   }
   private canApprove(
@@ -717,6 +730,11 @@ export class NativeConnectionsController {
     const scope = this.chainScope(context), chain = dappCaipChain(scope), family = dappNamespace(scope);
     const account = context.accounts.find((value) => value.id === accountId);
     if (accountId && !account) return false;
+    if (account?.type === 'HDAccount' && frameSiteNetwork(context.network)) {
+      const origin = getDappOrigin(proposal.metadata.url);
+      if (account.id !== context.activeAccountId || proposal.verification.validation !== 'VALID' || !origin ||
+          !this.host?.nevmFrame?.available(origin, 'eth_requestAccounts')) return false;
+    }
     const supported = this.supportedMethods(account?.type,
       proposal.verification.validation === 'VALID' && (!account || account.id === context.activeAccountId)
         ? getDappOrigin(proposal.metadata.url) : null);
@@ -801,6 +819,10 @@ export class NativeConnectionsController {
                   accountId: account.id,
                   methods: Object.freeze(this.proposalPermissions(proposal, context!, account).methods),
                   canApprove: this.canApprove(proposal, account.id),
+                  ...(account.type === 'HDAccount' && frameSiteNetwork(context!.network) ? {
+                    frameSender: this.frameProposals.get(proposal, context!, account, this.host!.sessionGeneration(),
+                      this.options.source.getSnapshot().revision)?.sender ?? null,
+                  } : {}),
                 })) : []),
                 canApprove: this.canApprove(proposal),
               })
@@ -828,7 +850,7 @@ export class NativeConnectionsController {
                       grant.chainId === context?.network.chainId
                         ? context.networkLabel
                         : `Chain ${grant.chainId}`,
-                    address: grant.chainId === context?.network.chainId && grant.chain === context.network.kind ? account?.address ?? null : null,
+                    address: grant.chainId === context?.network.chainId && grant.chain === context.network.kind ? engine.getAccount(session.binding.origin)?.address ?? null : null,
                     expiresAt: session.expiry * 1000,
                     methods: Object.freeze([...new Set(Object.values(session.namespaces).flatMap(namespace => namespace.methods))]),
                     returnTarget: createDappReturnTarget(session.binding.origin, { validation: 'UNKNOWN', isScam: false }),
@@ -994,7 +1016,9 @@ export class NativeConnectionsController {
     if (this.options.source.getSnapshot().phase !== 'ready' || !context.unlocked || !grant || grant.chain !== context.network.kind || grant.chainId !== context.network.chainId) return true;
     const account = context.accounts.find(value => value.index === grant.accountId && value.type === grant.accountType);
     if (!account) return false;
-    const scope = this.chainScope(context), expected = `${dappCaipChain(scope)}:${this.accountAnchor(account, scope)}`;
+    const sender = connection.engine.getAccount(connection.session.binding.origin);
+    if (!sender) return false;
+    const scope = this.chainScope(context), expected = `${dappCaipChain(scope)}:${this.accountAnchor(sender, scope)}`;
     return Object.values(connection.session.namespaces).some(namespace => namespace.accounts.some(value => scope.kind === 'ethereum' ? value.toLowerCase() === expected.toLowerCase() : value === expected));
   }
   private connection(session: WalletConnectSession): Connected {
@@ -1023,6 +1047,7 @@ export class NativeConnectionsController {
         host.context().accounts.find(
             (account) => account.index === id && account.type === type
           ),
+      projectAccount: (account, grant, network) => frameSessionAddress(account, network, grant),
       canPublishAccount: (account) => !!account,
       isAccountAvailable: (account, _type, network) =>
         !!account && (network.kind === 'ethereum' || network.kind === 'syscoin'),
@@ -1385,7 +1410,14 @@ export class NativeConnectionsController {
       if (site.isBlacklisted) return failure('BLOCKED_SITE');
       const scope = this.chainScope(context), chain = dappCaipChain(scope), family = dappNamespace(scope);
       const { methods, events } = this.proposalPermissions(proposal, context, account);
-      const anchor = this.accountAnchor(account, scope);
+      const frameAccount = this.frameProposals.get(proposal, context, account, this.host!.sessionGeneration(), sourceRevision);
+      if (frameAccount === null) {
+        await this.frameProposals.prepare(this.host!, proposal, account, sourceRevision, action.signal,
+          this.options.bindAuthentication, (check) => this.options.source.subscribe(() => check()), guard);
+        guard();
+        return;
+      }
+      const anchor = frameAccount?.sender ?? this.accountAnchor(account, scope);
       if (p2mrAddressChain(anchor)) await this.assertPaymentPublication(anchor, action.signal, guard);
       const session = await this.transport!.approve(
         proposal,
@@ -1405,6 +1437,7 @@ export class NativeConnectionsController {
       await connected.engine.connect(
         {
           host: session.binding.origin,
+          ...(frameAccount && { frameAccount }),
           accountId: account.index,
           accountType: account.type as KeyringAccountType,
           chain: context.network.kind,
@@ -1885,7 +1918,8 @@ export class NativeConnectionsController {
       const context = this.host!.controls.context(), revision = this.options.source.getSnapshot().revision;
       const grant = connection.engine.get(origin);
       const account = grant && context?.accounts.find(value => value.slip44 === 60 && value.index === grant.accountId && value.type === grant.accountType);
-      const ceiling = grant?.chain === 'ethereum' && wire.chainId === `eip155:${grant.chainId}` && account && Object.values(session.namespaces).some(namespace => namespace.methods.includes(wire.method) && namespace.accounts.some(value => value.toLowerCase() === `${wire.chainId}:${account.address}`.toLowerCase()));
+      const address = grant?.frameAccount?.sender ?? account?.address;
+      const ceiling = grant?.chain === 'ethereum' && wire.chainId === `eip155:${grant.chainId}` && account && address && Object.values(session.namespaces).some(namespace => namespace.methods.includes(wire.method) && namespace.accounts.some(value => value.toLowerCase() === `${wire.chainId}:${address}`.toLowerCase()));
       if (!context || this.options.source.getSnapshot().phase !== 'ready' || !ceiling || !grant || !account) {
         return await respond(wire.method === 'wallet_getPermissions' ? { result: [] } : { error: { code: 4100, message: 'A new connection approval is required' } });
       }
@@ -1896,7 +1930,7 @@ export class NativeConnectionsController {
       };
       // Like the extension's connected shortcut: existing authority is returned,
       // never replaced by the current display account or an unnegotiated chain.
-      return await respond({ result: projectDappPermissions(origin, account.address, grant.date, [grant.chainId]) }, check);
+      return await respond({ result: projectDappPermissions(origin, address, grant.date, [grant.chainId]) }, check);
     } finally { if (this.permissionRequests.get(key) === connection) this.permissionRequests.delete(key); finish(); }
   }
   private async respondRead(wire: WalletConnectRequest) {
@@ -1995,7 +2029,11 @@ export class NativeConnectionsController {
         failure('CONTEXT_CHANGED');
     };
     let responseGuard = guard;
-    if (isLegacyEvmDappSigningMethod(request.method) && !canReviewEvmDappRequest(request.method, context.network, grant?.accountType)) {
+    const frameCall = request.method === 'eth_sendTransaction' && grant?.frameAccount &&
+      grant.accountType === 'HDAccount' && grant.chainId === context.network.chainId &&
+      frameSiteNetwork(context.network)?.genesis === grant.frameAccount.genesis;
+    if (isLegacyEvmDappSigningMethod(request.method) && !frameCall &&
+        (grant?.frameAccount || !canReviewEvmDappRequest(request.method, context.network, grant?.accountType))) {
       await this.transport!.respond(request.session.binding, request.id, {
         error: { code: 4200, message: legacyEvmSigningDisabledReason(context.network) },
       }, () => this.check(), () => {});
@@ -2051,6 +2089,9 @@ export class NativeConnectionsController {
               context.network.chainId === grant.chainId
                 ? {
                     chainId: context.network.chainId,
+                    frameSupported: !!grant.frameAccount && nativeAccount.id === context.activeAccountId &&
+                      this.host?.nevmFrame?.available(request.session.binding.origin, 'eth_sendTransaction') === true &&
+                      this.permits(connected, { ...request, method: 'eth_sendTransaction' }, nativeAccount, this.chainScope(context)),
                     batchSupported: false,
                     atomicSupported: false,
                   }
@@ -2281,8 +2322,10 @@ export class NativeConnectionsController {
       context?.networkId === message.networkId &&
       (!isFrameRequest(message.request) || context.activeAccountId === message.accountId) &&
       JSON.stringify(context.network) === message.networkFingerprint &&
-      account?.address === message.review.address &&
-      account.xpub === message.accountXpub &&
+      !!account && account.xpub === message.accountXpub &&
+      (isFrameRequest(message.request)
+        ? message.connection.engine.getAccount(message.session.binding.origin)?.address === message.review.address
+        : account.address === message.review.address) &&
       this.requests.get(message.id) === message &&
       this.connections.get(sessionKey(message.session)) ===
         message.connection &&
@@ -2463,17 +2506,14 @@ export class NativeConnectionsController {
       return reject(4100, 'Account is unavailable');
     if (wire.chainId !== `eip155:${context.network.chainId}` || grant.chainId !== context.network.chainId)
       return reject(4901, 'Requested chain is not selected');
-    const permitted = Object.values(connection.session.namespaces).some(
-      (namespace) =>
-        namespace.methods.includes(wire.method) &&
-        namespace.accounts.some(
-          (id) =>
-            id.toLowerCase() ===
-            `${wire.chainId}:${account.address}`.toLowerCase()
-        )
-    );
+    const permitted = this.permits(connection, wire, account, this.chainScope(context));
     if (!permitted) return reject(4100, 'Method or account is not authorized');
-    if (isFrameDappMethod(wire.method)) {
+    const site = grant.frameAccount;
+    const siteSend = wire.method === 'eth_sendTransaction' && !!site;
+    if (site && (!siteSend && !isFrameDappMethod(wire.method) ||
+        connection.engine.getAccount(origin)?.address !== site.sender))
+      return reject(4100, 'Request requires the connected Frame account');
+    if (isFrameDappMethod(wire.method) || (siteSend && wire.method === 'eth_sendTransaction')) {
       if (wire.freshness !== 'fresh' || wire.verification.validation !== 'VALID' || wire.verification.isScam ||
           account.type !== 'HDAccount' || account.id !== context.activeAccountId ||
           !this.host!.nevmFrame?.available(origin, wire.method) || saved)
@@ -2491,7 +2531,13 @@ export class NativeConnectionsController {
       return reject(-32005, 'Too many requests');
     let request: SigningRequest | undefined;
     try {
-      if (isFrameDappMethod(wire.method)) {
+      if (site && wire.method === 'eth_sendTransaction') {
+        assertProviderRequestBudget({ method:wire.method, params:wire.params });
+        if (!Array.isArray(wire.params)) throw Error('Invalid Frame transaction');
+        const { request: call, gasPrice } = frameSiteCall(wire.params, Number(context.network.chainId), site.sender);
+        request = { method:wire.method, sender:site.sender, params:[{...call,
+          ...(gasPrice !== undefined && {gasPrice:'0x'+gasPrice.toString(16)})}] };
+      } else if (isFrameDappMethod(wire.method)) {
         assertProviderRequestBudget({ method: wire.method, params: wire.params });
         const params = wire.params === undefined ? [] : wire.params;
         if (!Array.isArray(params) || params.length !== (wire.method === 'pali_getFrameAccount' ? 0 : 1))
@@ -2599,7 +2645,7 @@ export class NativeConnectionsController {
         origin,
         verification: wire.verification,
         accountLabel: account.label,
-        address: account.address,
+        address: site?.sender ?? account.address,
         networkLabel: context.networkLabel,
         registrationHash: iconRegistrationHash,
         chainId: String(context.network.chainId),
@@ -2916,7 +2962,7 @@ export class NativeConnectionsController {
             approval.assertCurrent, this.requestAuthentication(message)
           ).catch((error: unknown) => {
             approval.assertCurrent();
-            if (message.request.method !== 'eth_sendTransaction' || message.review.kind !== 'transaction') throw error;
+            if (message.request.method !== 'eth_sendTransaction' || !('transaction' in message.request) || message.review.kind !== 'transaction') throw error;
             const call = message.request.transaction;
             const wasRetry = message.review.retryPreparation;
             const retryPreparation = error instanceof EvmTransferReadError && error.code === 'UNAVAILABLE' &&
@@ -3183,6 +3229,7 @@ export class NativeConnectionsController {
       revision !== this.revision ||
       (this.requests.values().next().value !== message || Math.min(this.accountChanges.firstOrder, this.controls.firstOrder, this.sentry.firstOrder, this.psbt.firstOrder, this.handoffs.firstOrder) < message.queueOrder) ||
       message.request.method !== 'eth_sendTransaction' ||
+      !('transaction' in message.request) ||
       message.review.kind === 'message' ||
       message.dispatched ||
       message.broadcastHash
@@ -3289,8 +3336,8 @@ export class NativeConnectionsController {
       return;
     }
     if (message.review.frame !== message.frame.view) return failure('REQUEST_EXPIRED');
-    if (request.method === 'pali_sendFrameTransaction') {
-      // Only query the address list after the wallet validated the pinned Bridge target.
+    if (request.method === 'pali_sendFrameTransaction' || request.method === 'eth_sendTransaction') {
+      // Check the normalized target after the wallet has prepared the review.
       const target = (request.params[0] as { to: string }).to;
       const status = await this.options.checkAddress(target);
       await checkDocument();

@@ -135,7 +135,7 @@ export function isLegacyEvmDappSigningMethod(method: string): boolean {
   );
 }
 
-/** The wallet owns zkSYS spending. A custom endpoint does not change that policy. */
+/** Only the separate, reviewed Frame route can submit a site call on zkSYS. */
 export function assertZksysDappPolicy(
   method: string,
   network: WalletNetworkPolicyInput
@@ -149,7 +149,7 @@ export function assertZksysDappPolicy(
   )
     throw Object.assign(
       new Error(
-        'Pali blocks legacy signatures and website transaction submissions on zkSYS. Use pali_signFrameMessage for supported messages.'
+        'This request requires a supported zkSYS Frame account. Legacy signatures and raw submissions are unavailable.'
       ),
       { code: 4200 }
     );

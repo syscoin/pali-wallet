@@ -343,6 +343,7 @@
     "connectRequest": "连接请求",
     "currentActiveAccount": "当前活动账户",
     "noAccountsAvailable": "没有可用账户",
+    "reviewFrameAddress": "请选择钱包。在下一个页面上核对 Frame 地址后，再与此网站共享。",
     "selectDifferentAccountHint": "选择其他账户将切换连接",
     "trezorUtxoBridgeUnsupported": "Syscoin Bridge 不支持 UTXO 账户使用 Trezor。",
     "searchAccounts": "搜索账户",

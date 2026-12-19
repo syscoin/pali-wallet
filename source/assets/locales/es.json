@@ -343,6 +343,7 @@
     "connectRequest": "Solicitud de conexión",
     "currentActiveAccount": "Cuenta activa actual",
     "noAccountsAvailable": "No hay cuentas disponibles",
+    "reviewFrameAddress": "Elige una billetera. En la siguiente pantalla, comprueba su dirección Frame antes de compartirla con este sitio.",
     "selectDifferentAccountHint": "Al seleccionar otra cuenta, se cambiará la conexión",
     "trezorUtxoBridgeUnsupported": "Syscoin Bridge no admite Trezor para cuentas UTXO.",
     "searchAccounts": "Buscar cuentas",

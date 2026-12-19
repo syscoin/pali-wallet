@@ -138,7 +138,7 @@ function readGrant(value: unknown, origin: string): DappGrant {
   if (
     required.some((name) => !Object.hasOwn(grant, name)) ||
     Object.keys(grant).some(
-      (name) => ![...required, 'logo', 'utxoAccount'].includes(name)
+      (name) => ![...required, 'logo', 'utxoAccount','frameAccount'].includes(name)
     ) ||
     !Number.isSafeInteger(grant.accountId) ||
     Number(grant.accountId) < 0 ||
@@ -156,6 +156,17 @@ function readGrant(value: unknown, origin: string): DappGrant {
       (typeof grant.logo !== 'string' || grant.logo.length > 2048))
   )
     return invalid();
+  if (grant.frameAccount !== undefined) {
+    const frame = fields(grant.frameAccount, ['owner', 'sender', 'genesis']);
+    if (grant.chain !== 'ethereum' || grant.accountType !== 'HDAccount' ||
+        ![57,5700,5757].includes(Number(grant.chainId)) ||
+        typeof frame.owner !== 'string' || !/^0x[0-9a-f]{40}$/i.test(frame.owner) ||
+        typeof frame.sender !== 'string' || !/^0x[0-9a-f]{40}$/i.test(frame.sender) ||
+        frame.owner.toLowerCase() === frame.sender.toLowerCase() ||
+        typeof frame.genesis !== 'string' || !/^0x[0-9a-f]{64}$/i.test(frame.genesis))
+      return invalid();
+    Object.freeze(frame);
+  }
   if (grant.utxoAccount !== undefined) {
     const reference = fields(grant.utxoAccount, ['slip44', 'xpub']);
     if (

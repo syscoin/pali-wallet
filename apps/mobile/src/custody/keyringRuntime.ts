@@ -1,3 +1,4 @@
+import { frameSiteOrigin, hasFrameSiteNetworks } from '../../../../source/shared/frameSite.ts';
 import { allowsFrameMessages, frameMessageMethod, hasFrameMessages } from '../../../../source/shared/frameMessage.ts';
 import type { NevmHistoryItem, NevmHistoryJournal } from '../../../../source/wallet/nevmFrameService.ts';
 import { isNevmPayment, type NevmPayment } from '../../../../source/shared/nevmPayment.ts';
@@ -5469,7 +5470,7 @@ export function createKeyringRuntimeFactory(
               check();
               return { snapshot, selected, account, network, approval, check, binding };
             };
-            const nevmFrame: NativeFrameHost | undefined = (hasNevmFrameNetwork || hasFrameMessages()) && credentialVault && dependencies.runSentryCrypto ? {
+            const nevmFrame: NativeFrameHost | undefined = (hasFrameSiteNetworks || hasNevmFrameNetwork || hasFrameMessages()) && credentialVault && dependencies.runSentryCrypto ? {
               supportsBridge: hasNevmFrameNetwork,
               supportsMessages: hasFrameMessages(),
               available(origin, method) {
@@ -5477,7 +5478,9 @@ export function createKeyringRuntimeFactory(
                     connectionNetworkId !== catalogueSnapshot.active.networkId) return false;
                 const network = catalogueSnapshot.networks.find(entry => entry.id === connectionNetworkId);
                 return !!network && !!findKnownNativeNetwork(network.id, network) &&
-                  (method === frameMessageMethod
+                  (method === 'eth_sendTransaction' || method === 'eth_requestAccounts'
+                    ? !!dependencies.nevmHistory && !!walletCrypto && frameSiteOrigin(connectionNetwork, origin) && frameSiteOrigin(network, origin)
+                    : method === frameMessageMethod
                     ? allowsFrameMessages(connectionNetwork, origin) && allowsFrameMessages(network, origin)
                     : !!nevmFrameNetwork(connectionNetwork, origin) && !!nevmFrameNetwork(network, origin));
               },
@@ -5511,16 +5514,25 @@ export function createKeyringRuntimeFactory(
                   check();
                   let review: NativeFrameApproval | undefined;
                   try {
-                    const purpose = request.method === 'pali_sendFrameTransaction' ? 'transaction' : 'secret-read';
+                    const purpose = request.method === 'pali_sendFrameTransaction' || request.method === 'eth_sendTransaction' ? 'transaction' : 'secret-read';
                     await withSoftwareSecret(purpose, approval.signal, check, async secret => {
                       const phrase = await ring.getSeed(secret);
                       check();
                       if (typeof phrase !== 'string' || !ring.isSeedValid(phrase)) throw new KeyringRuntimeError('OPERATION_FAILED');
-                      review = await openNevmFrameReview({
-                        phrase, index: selected.index, address: selected.address, network, origin, run,
-                        current: check, checkDocument, onBroadcast, method: request.method, params: request.params,
-                        fetch: dependencies.connectionFetch ?? walletFetch,
-                      });
+                      const owner = { phrase, index: selected.index, address: selected.address, network, origin, run,
+                        current: check, checkDocument, fetch: dependencies.connectionFetch ?? walletFetch };
+                      if (request.method === 'eth_requestAccounts' || request.method === 'eth_sendTransaction') {
+                        const { openFrameSite } = await import('../../../../source/wallet/frameSiteService.ts');
+                        const store = dependencies.nevmHistory;
+                        if (!store || !walletCrypto || walletCrypto !== globalThis.crypto) throw new KeyringRuntimeError('NOT_READY');
+                        review = await openFrameSite({ ...owner,
+                          transaction: request.method === 'eth_sendTransaction' ? {
+                            params: request.params, sender:request.sender, onBroadcast, journal:{ ...store, crypto:walletCrypto }
+                          } : undefined,
+                        });
+                      } else {
+                        review = await openNevmFrameReview({ ...owner, onBroadcast, method: request.method, params: request.params });
+                      }
                     }, null, null, { authentication, assertCurrent: check });
                     check();
                     const prepared = review;

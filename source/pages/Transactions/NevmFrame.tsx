@@ -85,8 +85,10 @@ export default function NevmFrame() {
       }
     } catch {
       setError(
-        view && eventName === 'pali_sendFrameTransaction'
-          ? 'Submission status unknown. Check the Frame account on NEVM before retrying.'
+        view &&
+          (eventName === 'pali_sendFrameTransaction' ||
+            eventName === 'eth_sendTransaction')
+          ? 'Submission status unknown. Check the Frame account before retrying.'
           : 'The review is unavailable. Close this window and request it again.'
       );
     } finally {
@@ -106,6 +108,11 @@ export default function NevmFrame() {
           {view?.title ||
             (eventName === 'pali_signFrameMessage'
               ? 'Review a Frame signature'
+              : eventName === 'eth_sendTransaction'
+              ? 'Review a Frame transaction'
+              : eventName === 'eth_requestAccounts' ||
+                eventName === 'wallet_requestPermissions'
+              ? 'Connect your Frame account'
               : 'Review a Bridge request')}
         </h2>
         {!view && (
@@ -115,7 +122,7 @@ export default function NevmFrame() {
           {view?.description ||
             (eventName === 'pali_signFrameMessage'
               ? 'Enter your Pali password to check the Frame owner. You will review the request before signing.'
-              : 'Enter your Pali password to verify your NEVM Frame account. You can review the details before approving.')}
+              : 'Enter your Pali password to verify your Frame account. You can review the details before approving.')}
         </p>
       </section>
       {view ? (

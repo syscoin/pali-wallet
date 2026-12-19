@@ -343,6 +343,7 @@
     "connectRequest": "Connect Request",
     "currentActiveAccount": "Current Active Account",
     "noAccountsAvailable": "No accounts available",
+    "reviewFrameAddress": "Choose a wallet. On the next screen, check its Frame address before sharing it with this site.",
     "selectDifferentAccountHint": "Selecting a different account will switch the connection",
     "trezorUtxoBridgeUnsupported": "Trezor is not supported for UTXO accounts on Syscoin Bridge.",
     "searchAccounts": "Search accounts",

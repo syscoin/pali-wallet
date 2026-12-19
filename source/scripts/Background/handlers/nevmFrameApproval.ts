@@ -5,6 +5,12 @@ import {
   isFrameDappMethod,
 } from '../../../shared/frameMessage';
 import {
+  frameSiteOrigin,
+  hasFrameSiteNetworks,
+  isSiteConnection,
+  isSiteRequest,
+} from '../../../shared/frameSite';
+import {
   hasNevmFrameNetwork,
   nevmFrameNetwork,
 } from '../../../shared/nevmFrameNetwork';
@@ -13,7 +19,9 @@ import {
   dappSigningApprovalExpired,
 } from '../../../wallet/dappSigningApproval';
 import { isLegacyEvmWalletKey } from '../../../wallet/legacyEvmWalletKey';
+import { approveFrameAddress } from '../controllers/frameSiteAccounts';
 import { guardianWallets } from '../controllers/guardianWallet';
+import { clearProviderCache } from '../controllers/message-handler/provider-cache';
 import { getController } from 'scripts/Background';
 import store from 'state/store';
 import { matchAttestedDappOrigin } from 'utils/dappOrigin';
@@ -23,7 +31,7 @@ import type { IEnhancedRequestContext } from '../controllers/message-handler/typ
 
 // Classic extension workers need to discover their packaged chunks at startup.
 const signer =
-  (hasNevmFrameNetwork || hasFrameMessages()) &&
+  (hasFrameSiteNetworks || hasNevmFrameNetwork || hasFrameMessages()) &&
   import(
     /* webpackChunkName: "guardian-hd" */ '../controllers/nevmFrame'
   ).catch(() => undefined);
@@ -35,7 +43,12 @@ export function captureFrameApproval({
   signal,
   params = [],
 }: IEnhancedRequestContext['originalRequest']) {
-  const { wallet } = getController();
+  const { wallet, dapp } = getController();
+  const site = isSiteRequest(method);
+  const projected =
+    method === 'eth_sendTransaction'
+      ? dapp.getAccount(host)?.address
+      : undefined;
   const access = guardianWallets.get(wallet);
   const { vault } = store.getState();
   const { id, type } = vault.activeAccount;
@@ -45,10 +58,13 @@ export function captureFrameApproval({
     sender.tab?.id === undefined ||
     !sender.documentId ||
     matchAttestedDappOrigin(sender.url, sender.origin) !== host ||
-    !isFrameDappMethod(method) ||
-    !(method === frameMessageMethod
-      ? allowsFrameMessages(vault.activeNetwork, host)
-      : nevmFrameNetwork(vault.activeNetwork, host)) ||
+    (method === 'eth_sendTransaction' && !projected) ||
+    !(site
+      ? frameSiteOrigin(vault.activeNetwork, host)
+      : isFrameDappMethod(method) &&
+        (method === frameMessageMethod
+          ? allowsFrameMessages(vault.activeNetwork, host)
+          : nevmFrameNetwork(vault.activeNetwork, host))) ||
     type !== 'HDAccount' ||
     !isLegacyEvmWalletKey(type, account) ||
     account.id !== id
@@ -96,6 +112,7 @@ export function captureFrameApproval({
     | Awaited<
         ReturnType<typeof import('../controllers/nevmFrame').prepareFrame>
       >
+    | Awaited<ReturnType<typeof import('../controllers/nevmFrame').prepareSite>>
     | undefined;
   let busy = false,
     retired = false;
@@ -141,18 +158,28 @@ export function captureFrameApproval({
           const phrase = await access.getSeed(command.password);
           current();
           if (!keyring.isSeedValid(phrase)) throw Error();
-          session = await api.prepareFrame({
-            method,
+          const request = {
             origin: host,
-            params,
             phrase,
             index: id,
             address: account.address,
             network: vault.activeNetwork,
             current,
             checkDocument,
-            onBroadcast,
-          });
+          };
+          session = site
+            ? await api.prepareSite(
+                request,
+                projected
+                  ? { params, sender: projected, onBroadcast }
+                  : undefined
+              )
+            : await api.prepareFrame({
+                ...request,
+                method,
+                params,
+                onBroadcast,
+              });
           await checkDocument();
           return { view: session.view };
         }
@@ -164,6 +191,23 @@ export function captureFrameApproval({
           throw dappSigningApprovalExpired();
         const value = await session.confirm();
         await checkDocument();
+        if (isSiteConnection(method)) {
+          const grant = store.getState().dapp.dapps[host];
+          if (typeof value !== 'string' || grant?.host !== host)
+            throw dappSigningApprovalExpired();
+          approveFrameAddress(
+            grant,
+            vault.activeNetwork,
+            account,
+            wallet.getWalletStateGeneration(),
+            value
+          );
+          clearProviderCache();
+          if (dapp.getAccount(host)?.address !== value)
+            throw dappSigningApprovalExpired();
+          await dapp.publishAccount(host);
+          await checkDocument();
+        }
         retired = true;
         return { value };
       } catch (error) {

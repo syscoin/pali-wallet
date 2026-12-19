@@ -64,6 +64,7 @@ const ADDRESS = '0x' + '11'.repeat(20),
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 function fixture(
   options: {
+    Controller?: typeof NativeConnectionsController;
     requestAuthentication?: boolean;
     nevmFrame?: NativeConnectionHost['nevmFrame'];
     registered?: string;
@@ -656,7 +657,7 @@ function fixture(
     }
     return value;
   });
-  const controller = new NativeConnectionsController({
+  const controller = new (options.Controller ?? NativeConnectionsController)({
     bindAuthentication: (scope, check) => options.requestAuthentication ? privateAuthentication.bindNativePrivateAuthentication(scope, { assertCurrent: check, isPromptActive: () => promptActive }) : bindTestRequestAuthentication(scope, check),
     openExternalUrl: async url => { externalUrls.push(url); },
     async activateAccount(accountId, expectedRevision, guard) {
@@ -760,7 +761,7 @@ function fixture(
         approve: async (_proposal, namespaces, guard) => {
           guard();
           approved++;
-          if (!options.utxo) assert.equal(namespaces.eip155!.methods.includes('personal_sign'), !!registered && [1, 57, 5700].includes(network.chainId) && !smart);
+          if (!options.utxo) assert.equal(namespaces.eip155!.methods.includes('personal_sign'), !!registered && [1, 57, 5700].includes(network.chainId) && !smart && !options.Controller);
           await approveWait;
           Object.assign(session, { namespaces });
           return session;
@@ -5134,3 +5135,78 @@ test('a retired Smart Account has no Ethereum signing methods even on the regist
     assert.equal(f.signatures.length + f.preparedTransactions.length, 0);
   } finally { await f.controller.dispose(); }
 });
+
+for (const registered of ['syscoin-nevm', 'syscoin-nevm-testnet', 'zksys']) {
+  test(registered + ' binds the reviewed Frame sender to the WalletConnect namespace before allowing one call', async () => {
+    const { frameSiteController } = await import('./fixtures/frameSiteController.ts');
+    const Controller = await frameSiteController();
+    const sender = '0x' + '63'.repeat(20);
+    const hash = '0x' + '72'.repeat(32);
+    const cid = Number(getNativeNetwork(registered).chainId);
+    const chain = 'eip155:' + cid;
+    const opened:string[] = [], signed:string[] = [];
+    const nevmFrame: NonNullable<NativeConnectionHost['nevmFrame']> = {
+      supportsMessages:true, supportsBridge:false,
+      available: origin => origin === ORIGIN,
+      async prepare({ request, origin, approval, onBroadcast, authentication, checkDocument }) {
+        privateAuthentication.assertNativePrivateAuthentication(authentication);
+        assert.equal(origin,ORIGIN);
+        approval.assertCurrent();
+        await checkDocument();
+        opened.push(request.method);
+        if (request.method === 'eth_sendTransaction') assert.equal(request.sender, sender);
+        return {
+          view:{ title:'Review', description:'Frame', rows:[{label:'Sender',value:sender}], button:'Approve' },
+          close() {},
+          async confirm() {
+            await checkDocument();
+            approval.assertCurrent();
+            if (request.method === 'eth_requestAccounts') return sender;
+            signed.push(request.method);
+            onBroadcast(hash);
+            return hash;
+          },
+        };
+      },
+    };
+    const f = fixture({ Controller, registered, nevmFrame, capabilities:true, batch:true });
+    try {
+      await settle();
+      await f.view.pair('wc:fixture');
+      f.event({ type:'proposal', proposal:{...f.proposal,verification:verifiedBridge} });
+      const choose = () => f.view.approve(3,'hd:60:0',registered,f.view.getSnapshot().revision);
+      const projection = () => f.view.getSnapshot().proposals[0]!.methodsByAccount[0]!;
+      assert.equal(projection().frameSender,null);
+      assert(projection().methods.includes('eth_sendTransaction'));
+      assert(!projection().methods.includes('personal_sign'));
+      assert(!projection().methods.includes('wallet_sendCalls'));
+      await choose();
+      assert.equal(projection().frameSender,sender);
+      assert.equal(f.approved(),0);
+      await choose();
+      assert.equal(f.approved(),1);
+      assert.deepEqual(f.session.namespaces.eip155!.accounts,[chain+':'+sender]);
+      assert.equal(f.view.getSnapshot().sessions[0]!.address,sender);
+      await messageRequest(f,'eth_accounts',[],50,verifiedBridge);
+      assert.deepEqual(f.responses.at(-1),{id:50,result:{result:[sender]}});
+      const chainId = '0x'+cid.toString(16);
+      await messageRequest(f,'wallet_getCapabilities',[sender,[chainId]],51,verifiedBridge);
+      assert.deepEqual(f.responses.at(-1),{id:51,result:{result:{[chainId]:{paliFrame:{type:'0x6',supported:true}}}}});
+      const tx = {from:sender,to:frameTarget,value:'0x2',chainId};
+      assert.equal(await messageRequest(f,'eth_sendTransaction',[{...tx,from:ADDRESS}],52,verifiedBridge),null);
+      assert.equal(await messageRequest(f,'eth_sendTransaction',[tx],53,UNKNOWN),null);
+      const first = await messageRequest(f,'eth_sendTransaction',[tx],54,verifiedBridge);
+      assert(first?.kind === 'nevm-frame' && !first.frame);
+      assert.equal(first.address,sender);
+      await f.view.approveRequest(first.id, first.revision, false);
+      const ready = f.view.getSnapshot().signingReview;
+      assert(ready?.kind === 'nevm-frame' && ready.frame);
+      assert.deepEqual(signed,[]);
+      assert.deepEqual(opened,['eth_requestAccounts','eth_sendTransaction']);
+      await f.view.approveRequest(ready.id,ready.revision,false);
+      assert.deepEqual(signed,['eth_sendTransaction']);
+      assert.deepEqual(f.responses.at(-1),{id:54,result:{result:hash}});
+      assert.equal(f.signatures.length+f.preparedTransactions.length,0);
+    } finally {await f.controller.dispose();}
+  });
+}

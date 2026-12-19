@@ -4,22 +4,25 @@ import type { createDappSigningApproval } from '../../../../source/wallet/dappSi
 import type { NativePrivateAuthentication } from '../custody/privateAuthentication.ts';
 
 export const NEVM_FRAME_METHODS = ['pali_getFrameAccount', 'pali_sendFrameTransaction'] as const;
-export type NevmFrameMethod = typeof NEVM_FRAME_METHODS[number] | typeof frameMessageMethod;
+type BridgeOrMessage = typeof NEVM_FRAME_METHODS[number] | typeof frameMessageMethod;
+export type NevmFrameMethod = BridgeOrMessage | 'eth_sendTransaction' | 'eth_requestAccounts';
 
-export type NevmFrameRequest = Readonly<{ method: NevmFrameMethod; params: unknown[] }>;
+export type NevmFrameRequest =
+  | Readonly<{ method: BridgeOrMessage; params: unknown[] }>
+  | Readonly<{ method: 'eth_sendTransaction'; sender: string; params: unknown[] }>;
 export type NativeFrameApproval = Readonly<{
   view: NevmFrameReview;
   confirm(): Promise<unknown>;
   close(): void;
 }>;
 
-/** Session grants expose the HD account only. Each Frame disclosure needs its own consent. */
+/** The HD index stays local. A registered chain can expose a reviewed Frame sender. */
 export type NativeFrameHost = Readonly<{
   supportsBridge: boolean;
   supportsMessages: boolean;
   available(origin: string, method?: NevmFrameMethod): boolean;
   prepare(input: Readonly<{
-    request: NevmFrameRequest;
+    request: NevmFrameRequest | Readonly<{method:'eth_requestAccounts'; params: []}>;
     origin: string;
     accountId: string;
     networkId: string;

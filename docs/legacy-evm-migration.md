@@ -10,8 +10,13 @@ PQ Frame address on the same network. Verify the recipient and network before
 sending. The legacy account pays the normal transfer fee. The Frame receives
 the funds without granting the old key any signing authority.
 
-On registered Ethereum (1) and NEVM (57 or 5700) networks, connected sites
-can request a separate review for each transaction or message from an
-ordinary account. This applies to the extension and mobile WalletConnect.
-On zkSYS (5757 or 57057), dapps cannot request ECDSA signing. The isolated
-Frame profile still needs public-network qualification.
+For existing accounts, use the wallet’s Send screen to move funds. A site
+connection does not migrate a balance. Once Pali registers a Frame deployment
+for NEVM (57 or 5700), a site connecting to a phrase-backed HD account on
+that network asks you to share the separate Frame address. Check the address
+again after changing networks.
+
+Connected sites can continue to request ordinary account reviews on Ethereum.
+On zkSYS (5757 or 57057), Pali refuses ECDSA signing. See the
+[Frame site connection policy](pq-launch-account-policy.md#site-transactions)
+for the separate type-6 path and its registration requirements.

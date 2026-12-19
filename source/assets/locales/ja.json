@@ -343,6 +343,7 @@
     "connectRequest": "接続リクエスト",
     "currentActiveAccount": "現在のアクティブアカウント",
     "noAccountsAvailable": "利用可能なアカウントがありません",
+    "reviewFrameAddress": "ウォレットを選択してください。次の画面で Frame アドレスを確認してから、このサイトと共有してください。",
     "selectDifferentAccountHint": "別のアカウントを選択すると接続が切り替わります",
     "trezorUtxoBridgeUnsupported": "Syscoin BridgeではUTXOアカウントのTrezorをサポートしていません。",
     "searchAccounts": "アカウントを検索",

@@ -343,6 +343,7 @@
     "connectRequest": "Запрос на подключение",
     "currentActiveAccount": "Текущий активный аккаунт",
     "noAccountsAvailable": "Нет доступных аккаунтов",
+    "reviewFrameAddress": "Выберите кошелёк. На следующем экране проверьте его адрес Frame, прежде чем поделиться им с этим сайтом.",
     "selectDifferentAccountHint": "При выборе другого аккаунта подключение будет переключено",
     "trezorUtxoBridgeUnsupported": "Syscoin Bridge не поддерживает Trezor для UTXO-аккаунтов.",
     "searchAccounts": "Поиск аккаунтов",

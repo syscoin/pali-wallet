@@ -357,7 +357,7 @@ export function NativeConnections({ controller, getP2MRPaymentActive, onBack, in
 
   return <SafeAreaView edges={['top']} style={s.container}><Screen gap={14} scrollResetKey={proposal ? `proposal:${proposal.id}` : 'connections'} footer={proposal ? <View style={s.actions}>
     <Button title={t('buttons.reject')} variant="secondary" style={s.action} onPress={() => invoke(() => controller.reject(proposal.id))} />
-    <Button title={snapshot.status === 'approving' ? t('mobile.connections.connecting') : t('buttons.connect')}
+    <Button title={snapshot.status === 'approving' ? t('mobile.connections.connecting') : selectedPermissions?.frameSender === null ? t('mobile.importAccount.review') : t('buttons.connect')}
       style={s.action} disabled={busy || expired || !selectedPermissions?.canApprove || !selectedAccountId || !snapshot.network}
       onPress={() => {
         if (selectedAccountId && selectedPermissions?.canApprove && snapshot.network && !expired) invoke(() => controller.approve(proposal.id, selectedAccountId, snapshot.network!.id, snapshot.revision));
@@ -387,6 +387,10 @@ export function NativeConnections({ controller, getP2MRPaymentActive, onBack, in
             {account.id === selectedAccountId && <Icon name="check" color={colors.blue} size={20} />}
           </IdlePressable>)}
         </View>
+        {selectedPermissions?.frameSender !== undefined && <View style={s.fact}>
+          <Text style={s.factLabel}>{t('settings.pqFrameAccount')}</Text>
+          <Text selectable style={s.factValue}>{selectedPermissions.frameSender ?? t('mobile.importAccount.review')}</Text>
+        </View>}
         {renderPermissions(selectedPermissions?.methods ?? [], proposal)}
         {!selectedPermissions?.canApprove && proposal.verification.validation !== 'INVALID' && !proposal.verification.isScam && <Notice title={t('mobile.connections.unsupportedTitle')} body={t('mobile.connections.unsupportedBody')} />}
       </> : <Card style={s.card}>
