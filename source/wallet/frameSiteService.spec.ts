@@ -189,6 +189,107 @@ it('does not dispatch after the wallet, signing policy or local journal changes'
 const coder = AbiCoder.defaultAbiCoder();
 const selector = (signature: string) => id(signature).slice(0, 10);
 
+function hubDeposit(
+  kind: 'native' | 'unversioned' | 'registered',
+  refund?: string
+) {
+  const receiver = getAddress('0x' + 'ef'.repeat(20));
+  const router = getAddress('0x' + 'ce'.repeat(20));
+  const token = getAddress('0x' + 'bc'.repeat(20));
+  const asset = id('registered token');
+  const native = kind === 'native';
+  const amount = native ? parseEther('1') : BigInt(1200000);
+  const mint = parseEther('0.02') + (native ? amount : BigInt(0));
+  const method = native
+    ? 'requestL2TransactionDirect'
+    : 'requestL2TransactionTwoBridges';
+  const tuple = native
+    ? '(uint256,uint256,address,uint256,bytes,uint256,uint256,bytes[],address)'
+    : '(uint256,uint256,uint256,uint256,uint256,address,address,uint256,bytes)';
+  const burn = coder.encode(
+    ['uint256', 'address', 'address'],
+    [amount, receiver, token]
+  );
+  const payload =
+    kind === 'registered'
+      ? concat(['0x01', coder.encode(['bytes32', 'bytes'], [asset, burn])])
+      : coder.encode(
+          ['address', 'uint256', 'address'],
+          [token, amount, receiver]
+        );
+  const fields = native
+    ? [5757, mint, receiver, amount, '0x', 1000000, 800, [], refund ?? receiver]
+    : [5757, mint, 0, 1000000, 800, refund ?? receiver, router, 0, payload];
+  const data = concat([
+    selector(method + '(' + tuple + ')'),
+    coder.encode([tuple], [fields]),
+  ]);
+  return {
+    receiver,
+    token,
+    asset,
+    router,
+    request: { to: to.toLowerCase(), data, value: toQuantity(mint) },
+  };
+}
+
+it.each(['native', 'registered'] as const)(
+  'reviews the exact %s zkSYS deposit, with separate refund address and fee',
+  async (kind) => {
+    const { review, broadcasts } = await setup(57);
+    const { receiver, token, router, asset, request } = hubDeposit(kind);
+    const draft = await review(request);
+    expect(draft.view.rows).toEqual(
+      expect.arrayContaining([
+        { label: 'Requested destination', value: 'zkSYS (5757)' },
+        { label: 'zkSYS recipient', value: receiver },
+        { label: 'Refund recipient', value: receiver },
+        { label: 'L2 fee budget', value: '0.02 SYS' },
+        {
+          label: 'Contract type',
+          value: expect.stringContaining('Unverified'),
+        },
+        ...(kind === 'native'
+          ? [{ label: 'Deposit amount', value: '1.0 SYS' }]
+          : [
+              { label: 'L1 token', value: token },
+              { label: 'Asset router', value: router },
+              { label: 'Amount in base units', value: '1200000' },
+            ]),
+        ...(kind === 'registered' ? [{ label: 'Asset ID', value: asset }] : []),
+      ])
+    );
+    await draft.confirm();
+    expect(decodeFrameTransaction(broadcasts[0]).frames.at(-1)).toMatchObject({
+      mode: 2,
+      target: request.to,
+      data: request.data,
+      value: BigInt(request.value),
+    });
+  },
+  40000
+);
+
+it('retains the generic review for a different refund, value or call shape', async () => {
+  const { review, jobs } = await setup(57);
+  const { request } = hubDeposit('registered');
+  for (const other of [
+    hubDeposit('native', to).request,
+    hubDeposit('registered', to).request,
+    hubDeposit('unversioned').request,
+    { ...request, value: '0x0' },
+    { ...request, data: request.data + '00' },
+  ]) {
+    const draft = await review(other);
+    expect(draft.view.rows.map((r) => r.label)).toContain('Contract call');
+    expect(draft.view.rows.map((r) => r.label)).not.toContain(
+      'zkSYS recipient'
+    );
+    draft.close();
+  }
+  expect(jobs.some((job) => job.startsWith('sign'))).toBe(false);
+}, 40000);
+
 function interopWithdrawal(token: string) {
   const receiver = '0x' + '47'.repeat(20);
   const amount = parseEther('1');

@@ -109,9 +109,114 @@ function withdrawal({ data, value }: Action) {
   }
 }
 
+const direct = 'requestL2TransactionDirect';
+const twoBridges = 'requestL2TransactionTwoBridges';
+const bridgeHub = new Interface([
+  'function requestL2TransactionDirect((uint256,uint256,address,uint256,bytes,uint256,uint256,bytes[],address)) payable',
+  'function requestL2TransactionTwoBridges((uint256,uint256,uint256,uint256,uint256,address,address,uint256,bytes)) payable',
+]);
+
+// v33 uses the versioned asset payload even on the first deposit. Check the
+// router payload independently of the hub's outer tuple.
+function tokenDeposit(payload: string) {
+  const registered = ['bytes32', 'bytes'];
+  const burnTypes = ['uint256', 'address', 'address'];
+  if (payload.startsWith('0x01')) {
+    const [asset, burn] = coder.decode(registered, dataSlice(payload, 1));
+    const [amount, receiver, token] = coder.decode(burnTypes, burn);
+    if (
+      asset !== ZeroHash &&
+      coder.encode(burnTypes, [amount, receiver, token]) === burn &&
+      '0x01' + coder.encode(registered, [asset, burn]).slice(2) === payload
+    )
+      return { token, amount, receiver, asset };
+  }
+}
+
+// Decode only the bridge's simple deposits. A matching selector does not
+// authenticate a deployment. Other calls retain the generic data review.
+function deposit({ data, value }: Action) {
+  const method = [direct, twoBridges].find((name) =>
+    data.startsWith(bridgeHub.getFunction(name)!.selector)
+  );
+  if (!method) return;
+  try {
+    const [request] = bridgeHub.decodeFunctionData(method, data);
+    const [destination, mint] = request;
+    if (
+      destination !== BigInt(5757) ||
+      mint !== value ||
+      bridgeHub.encodeFunctionData(method, [request]) !== data
+    )
+      return;
+    const rows = [
+      row('Request', 'Review deposit request'),
+      row('Requested destination', 'zkSYS (5757)'),
+    ];
+    if (method === direct) {
+      const [, , receiver, amount, calldata, gas, pubdata, deps, refund] =
+        request;
+      if (
+        receiver === ZeroAddress ||
+        receiver !== refund ||
+        amount <= BigInt(0) ||
+        mint < amount ||
+        gas === BigInt(0) ||
+        pubdata === BigInt(0) ||
+        calldata !== '0x' ||
+        deps.length !== 0
+      )
+        return;
+      rows.push(
+        row('zkSYS recipient', receiver),
+        row('Deposit amount', formatEther(amount) + ' SYS'),
+        row('Refund recipient', refund),
+        row('L2 fee budget', formatEther(mint - amount) + ' SYS')
+      );
+    } else {
+      const [, , l2Value, gas, pubdata, refund, router, routerValue, payload] =
+        request;
+      const decoded = tokenDeposit(payload);
+      if (
+        !decoded ||
+        decoded.receiver === ZeroAddress ||
+        decoded.receiver !== refund ||
+        decoded.token === ZeroAddress ||
+        decoded.amount <= BigInt(0) ||
+        router === ZeroAddress ||
+        routerValue !== BigInt(0) ||
+        l2Value !== BigInt(0) ||
+        gas === BigInt(0) ||
+        pubdata === BigInt(0)
+      )
+        return;
+      rows.push(
+        row('zkSYS recipient', decoded.receiver),
+        row('L1 token', decoded.token),
+        row('Amount in base units', String(decoded.amount)),
+        row('Refund recipient', refund),
+        row('L2 fee budget', formatEther(mint) + ' SYS'),
+        row('Asset router', router),
+        row('Asset ID', decoded.asset)
+      );
+    }
+    rows.push(
+      row('Contract type', 'Unverified BridgeHub. Check the address.'),
+      row('Requested method', method)
+    );
+    return rows;
+  } catch {
+    return;
+  }
+}
+
 function describe(action: Action, chainId: number) {
   const { target, data } = action;
   if (data === '0x') return [];
+  if (chainId === 57) {
+    const details = deposit(action);
+    if (details) return details;
+  }
   if (
     chainId === 5757 &&
     target.toLowerCase() === interop &&

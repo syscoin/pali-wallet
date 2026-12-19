@@ -4567,14 +4567,15 @@ test('same-account request is a read-only public projection and another account 
     assert.equal(review.selectedAccountId, 'hd:60:0'); assert.equal(f.preparedAccountUpdates.length, 0);
   } finally { await f.controller.dispose(); }
 });
-for (const boundary of ['reject', 'lock', 'expiry', 'network'] as const) test(`account selection ${boundary} cannot perform a later switch`, async () => {
+for (const boundary of ['reject', 'lock', 'expiry', 'network'] as const) test(`account selection ${boundary} cannot perform a later switch`, async (t) => {
+  if (boundary === 'expiry') t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
   const f = await connectedFixture({ accountSwitch: true, secondAccount: true });
   try {
     const review = await accountChangeRequest(f, [], boundary === 'expiry' ? Date.now() + 30 : undefined); assert(review);
     f.view.selectConnectionAccount(review.id, 'hd:60:1', review.revision);
     if (boundary === 'reject') await f.view.rejectAccountChange(review.id);
     if (boundary === 'lock') f.lock();
-    if (boundary === 'expiry') await new Promise(resolve => setTimeout(resolve, 40));
+    if (boundary === 'expiry') t.mock.timers.tick(30);
     if (boundary === 'network') f.selectChain(10);
     await settle();
     await assert.rejects(f.view.approveAccountChange(review.id, f.view.getSnapshot().revision));

@@ -32,6 +32,17 @@ An HTTPS site can request a type-6 transaction from a phrase-backed HD account o
 3. Request one `eth_sendTransaction` call with the approved Frame address as `from`, a `to` address, and optional `chainId`, `value` and `data`. Pali chooses the nonce, gas limits, proof and any deployment or key rotation. NEVM also accepts a current `gasPrice` quote. A website cannot request a raw signature, override the proof or use this path for Guardian policy changes.
 4. Review the network, recipient or contract, amount, call data and maximum fee. A zkSYS withdrawal must use the recipient’s NEVM address. Cancel if you cannot verify what the contract will do. Only **Send now** submits a new transaction. A transaction ID by itself does not establish success or finality.
 
+For a direct NEVM deposit to zkSYS, check the destination, receiving address,
+refund address and L2 fee budget. Pali shows the native SYS amount or the
+token contract, asset ID and raw amount. Check the BridgeHub and router
+addresses against the deployment. A decoded request cannot authenticate a
+contract. If Pali shows only a generic contract call, cancel and check the
+route before signing.
+
+Receiving approval proves control of a key. A freeze, custom validator,
+spending approval commitment or installed recovery module prevents Pali
+from submitting zkSYS website transactions, including withdrawals.
+
 Site transactions use a stateless SHRINCS signature. The wallet encrypts the last signed submission for this account and network and reads it back before asking the node to publish it. If the reply is lost, check the original transaction first. A fresh approval of the same transaction at the same nonce can reuse the signed bytes. A changed transaction at that nonce requires an explicit replacement review. Either transaction could execute. A local record does not transfer to another device with the wallet phrase.
 
 ## NEVM

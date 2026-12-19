@@ -371,6 +371,29 @@ async function request(
   return event.request;
 }
 
+for (const change of ['reorder','remove-method','new-account'] as const) test(`pending request preserves the same session grants only (${change})`, async () => {
+  const f = fixture(), transport = await openWalletConnectTransport(f.options);
+  try {
+    const pending = await request(f);
+    const next = structuredClone(rawSession);
+    const { accounts, chains, events, methods } = next.namespaces.eip155;
+    next.namespaces.eip155 = { methods: methods.reverse(), events: events.reverse(), chains, accounts };
+    if (change === 'remove-method') methods.pop();
+    if (change === 'new-account') accounts.push('eip155:1:0x' + '22'.repeat(20));
+    f.sessions.set(TOPIC, next);
+    const result = transport.respond(pending.session.binding, pending.id, { result: 'ok' }, () => {}, () => {});
+    if (change === 'reorder') {
+      await result;
+      assert.equal(f.responders.length, 1);
+      assert.deepEqual(methods, ['eth_chainId', 'personal_sign']);
+      assert.deepEqual(pending.session.namespaces.eip155!.methods, ['personal_sign', 'eth_chainId']);
+    } else {
+      await assert.rejects(result);
+      assert.equal(f.responders.length, 0);
+    }
+  } finally { await transport.close(); }
+});
+
 test('public response transport admits supported structured results and retains bounded error data', async () => {
   const f = fixture(), transport = await openWalletConnectTransport(f.options);
   const pending = await request(f);

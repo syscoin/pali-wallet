@@ -330,6 +330,20 @@ function namespaces(value: unknown): WalletConnectNamespaces {
   }
   return Object.freeze(data) as WalletConnectNamespaces;
 }
+// Keep the wire session intact. WalletConnect can return the same grants in
+// another order between opening a request and handing off its response.
+function sessionSnapshot(current: WalletConnectSession): string {
+  const grants = Object.keys(current.namespaces).sort().map(name => {
+    const scope = current.namespaces[name]!;
+    return [name, Object.keys(scope).sort().map(field => {
+      const value = (scope as Record<string, unknown>)[field];
+      return [field, ['accounts', 'methods', 'events', 'chains'].includes(field) && Array.isArray(value)
+        ? [...value].sort() : value];
+    })];
+  });
+  return JSON.stringify({ ...current, namespaces: grants });
+}
+
 function session(value: unknown): WalletConnectSession {
   const data = record(copy(value));
   const peer = record(data.peer),
@@ -612,7 +626,7 @@ export async function openWalletConnectTransport(options: {
     if (requests.get(key) !== admitted || dispatchedRequests.has(key) || admitted.wire.expiresAt <= Date.now()) return false;
     try {
       const current = readSession(binding), pending = record(client!.pendingRequest.get(id));
-      return JSON.stringify(current) === admitted.session && pending.topic === binding.topic &&
+      return sessionSnapshot(current) === admitted.session && pending.topic === binding.topic &&
         JSON.stringify({ params: copy(pending.params, DAPP_REQUEST_LIMITS.bytes + 1024),
           verification: readVerification(pending.verifyContext, current.metadata.url) }) === admitted.serialized;
     } catch { return false; }
@@ -825,7 +839,7 @@ export async function openWalletConnectTransport(options: {
           )
             return fail();
           const historical = await readHistory(current.binding.topic, id, options.assertOwner);
-          if (JSON.stringify(readSession(current.binding)) !== JSON.stringify(current)) return fail();
+          if (sessionSnapshot(readSession(current.binding)) !== sessionSnapshot(current)) return fail();
           const currentHistoryMatches = unresolvedHistoryMatches(historical, current.binding.topic, id, payload);
           const wire: WalletConnectRequest = Object.freeze({
               freshness: replayProofUnavailable || seenRequest || !currentHistoryMatches ||
@@ -842,7 +856,7 @@ export async function openWalletConnectTransport(options: {
                   : immutable(copy(request.params, DAPP_REQUEST_LIMITS.bytes)),
               verification,
             });
-          requests.set(key, Object.freeze({ bytes: requestBytes, serialized, wire, session: JSON.stringify(current), history: historical }));
+          requests.set(key, Object.freeze({ bytes: requestBytes, serialized, wire, session: sessionSnapshot(current), history: historical }));
           event = { type: 'request', request: wire };
         } else if (name === 'session_update') {
           event = {
@@ -1231,7 +1245,7 @@ export async function openWalletConnectTransport(options: {
             }
             if (!negotiated) return fail();
             const expected = Object.freeze({ ...original, namespaces: namespaces(next) });
-            const expectedSerialized = JSON.stringify(expected);
+            const expectedSerialized = sessionSnapshot(expected);
             const historical = await requestOwned(readHistory(binding.topic, id, assertRequestCurrent));
             assertTransportCurrent();
             if (historical !== admitted.history ||
@@ -1250,7 +1264,7 @@ export async function openWalletConnectTransport(options: {
               if (requests.get(key) !== admitted || dispatchedRequests.has(key)) return false;
               try {
                 const current = readSession(binding), pending = record(client!.pendingRequest.get(id));
-                return JSON.stringify(current) === expectedSerialized && pending.topic === binding.topic &&
+                return sessionSnapshot(current) === expectedSerialized && pending.topic === binding.topic &&
                   JSON.stringify({ params: copy(pending.params, DAPP_REQUEST_LIMITS.bytes + 1024),
                     verification: readVerification(pending.verifyContext, current.metadata.url) }) === admitted.serialized;
               } catch { return false; }
