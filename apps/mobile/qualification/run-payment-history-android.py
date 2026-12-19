@@ -47,18 +47,22 @@ def main():
         )
         return result.stdout.strip() if result.returncode == 0 else ""
 
-    if (adb("emu", "avd", "name").splitlines()[0] != args.avd or
-            adb("shell", "getprop", "ro.boot.qemu") != "1" or
-            adb("shell", "getprop", "sys.boot_completed") != "1" or
-            adb("shell", "getprop", "ro.build.version.sdk") != "35"):
-        raise RuntimeError("expected the named booted API 35 emulator")
-    if adb("shell", "pm", "path", PACKAGE, check=False):
-        raise RuntimeError("expected a fresh synthetic AVD without the qualification app")
+    def require_fresh_avd():
+        if (adb("emu", "avd", "name").partition("\n")[0] != args.avd or
+                adb("shell", "getprop", "ro.boot.qemu") != "1" or
+                adb("shell", "getprop", "sys.boot_completed") != "1" or
+                adb("shell", "getprop", "ro.build.version.sdk") != "35"):
+            raise RuntimeError("expected the named booted API 35 emulator")
+        if adb("shell", "pm", "path", PACKAGE, check=False):
+            raise RuntimeError("expected a fresh synthetic AVD without the qualification app")
+
+    require_fresh_avd()
     args.evidence.mkdir(parents=True, exist_ok=False)
-    adb("root")
-    adb("wait-for-device")
-    if adb("shell", "id", "-u") != "0":
-        raise RuntimeError("a debuggable emulator image is required to read the reports")
+    subprocess.run([
+        "node", Path(__file__).with_name("payment-android-readiness.cjs"), args.serial,
+        str(args.adb_port), args.evidence / "android-root-readiness.json",
+    ], check=True, timeout=120)
+    require_fresh_avd()
     adb("shell", "svc", "wifi", "disable")
     adb("shell", "svc", "data", "disable")
     adb("install", str(apk), timeout=120)
